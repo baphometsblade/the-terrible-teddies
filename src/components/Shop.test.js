@@ -7,6 +7,7 @@ import { useGameStore } from '@/stores/gameStore';
 import { NAUGHTY_LIST_SEASON } from '@/data/naughtyList';
 import { applySeasonSnapshot, resetSeasonSnapshot, seasonsForPacks, setSeasonPreview } from '@/lib/seasons';
 import { peekLine } from '@/lib/seasonDoorCopy';
+import { closesLine, floorPacks, floorProgress, weightLine } from '@/lib/seasonFloorCopy';
 
 // A route to gems (the Battle Pass confirm when the balance is short, the
 // empty Card Packs table) opens the Shop on its gems tab, not on Card Packs.
@@ -106,6 +107,8 @@ describe('the Naughty List peek', () => {
   afterEach(() => {
     resetSeasonSnapshot();
     setSeasonPreview('');
+    const fresh = useGameStore.getInitialState();
+    useGameStore.setState({ ownedCards: [...fresh.ownedCards], coins: fresh.coins, cardPacks: fresh.cardPacks, seasonQuest: { ...fresh.seasonQuest } });
   });
 
   const load = (status) => applySeasonSnapshot({
@@ -129,11 +132,38 @@ describe('the Naughty List peek', () => {
   });
 
   it('says the party is in every pack only once the server has opened it', () => {
+    useGameStore.setState({ ownedCards: ['xm-santa', 'xm-desk'] });
     load('active');
     render({ initialTab: 'season' });
     const panel = host.querySelector('[data-season-state="active"]');
-    expect(panel.textContent).toContain('In every pack while the party is on');
+    expect(panel.textContent).toContain(floorPacks(NAUGHTY_LIST_SEASON.pack_weight_boost));
+    expect(panel.textContent).toContain(weightLine(3));
+    expect(panel.textContent).not.toMatch(/\d+(\.\d+)?%/);
+    expect(panel.textContent).toContain(floorProgress(2, 10));
+    expect(panel.textContent).toContain(closesLine(NAUGHTY_LIST_SEASON.ends_at));
+    expect(panel.textContent).toContain('Sleazy Santa');
+    expect(panel.textContent).toContain('On your list');
+    expect(panel.textContent).toContain('Not yet');
     expect(panel.textContent).not.toContain(peekLine(10));
+    expect(panel.querySelector('[data-season-weight]')).not.toBeNull();
+    expect(panel.querySelector('img')).not.toBeNull();
+  });
+
+  it('pays a quest from the list once it is ready, and not twice', () => {
+    load('active');
+    useGameStore.setState({
+      coins: 100,
+      cardPacks: 0,
+      seasonQuest: { seasonId: 'naughty-list', wins: 1, cards: 0, packs: 0, claimed: [] },
+    });
+    render({ initialTab: 'season' });
+    const take = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Take Stay for the speech');
+    expect(take).toBeTruthy();
+    act(() => take.click());
+    expect(useGameStore.getState().coins).toBe(180);
+    expect(useGameStore.getState().seasonQuest.claimed).toContain('nl-stay');
+    act(() => take.click());
+    expect(useGameStore.getState().coins).toBe(180);
   });
 });
 

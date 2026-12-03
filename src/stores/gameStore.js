@@ -41,7 +41,8 @@ import { catchUpFor } from '@/lib/catchUp';
 import { storyChapters, STORY_CHAPTERS } from '@/lib/storyCampaign';
 import { plaqueById, plaqueBonus } from '@/lib/plaques';
 import { syncConvenience, syncPackWin, requestPackRoll } from '@/lib/packSync';
-import { collectiblePool, getSeasonSnapshot, isCardAvailable } from '@/lib/seasons';
+import { collectiblePool, getSeasonSnapshot, isCardAvailable, seasonsForPacks } from '@/lib/seasons';
+import { weightedPick, weightedRows } from '@/lib/packRoll';
 import { BUNDLED_SEASON_IDS, evergreenCards } from '@/data/seasonsCatalog';
 import { bumpSeasonQuest, normalizeSeasonQuest, questReady, questsFor } from '@/lib/seasonQuests';
 
@@ -1925,12 +1926,19 @@ export const useGameStore = create(
         } else {
           // Offline fallback only. A signed-in open uses settle_pack_open.
           // Seasonal ids stay out until that server snapshot says active.
+          // The pick is the same within-rarity weight the server applies
+          // (pack_weight_boost), so a quiet server still deals the party.
+          const pick = (rarity, rng) => weightedPick(
+            weightedRows(ALL_CARDS, rarity, seasonsForPacks(getSeasonSnapshot())),
+            rng,
+          );
           const rolled = rollPack({
             size: slots.size,
             table: PACK_ODDS.standard,
             rng: random,
             pity: nextPity,
             cardsByRarity: cardsByRarity(collectiblePool(ALL_CARDS)),
+            pick,
           });
           rolledCards = rolled.cards;
           nextPity = rolled.pity;

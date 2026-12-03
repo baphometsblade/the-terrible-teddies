@@ -8,6 +8,8 @@ import {
 import {
   DOOR_BUTTON, DOOR_DUE, DOOR_KICKER, DOOR_ODDS, DOOR_UNKNOWN, DOOR_WAIT, doorClock, peekLine,
 } from '@/lib/seasonDoorCopy';
+import { FLOOR_BUTTON, FLOOR_DUE, FLOOR_KICKER, floorClock, floorProgress } from '@/lib/seasonFloorCopy';
+import { useGameStore } from '@/stores/gameStore';
 import SeasonBanner from './SeasonBanner';
 
 let mounted = [];
@@ -44,6 +46,7 @@ afterEach(() => {
   mounted = [];
   resetSeasonSnapshot();
   setSeasonPreview('');
+  useGameStore.setState({ ownedCards: [...useGameStore.getInitialState().ownedCards] });
   vi.useRealTimers();
 });
 
@@ -87,13 +90,25 @@ describe('the season door', () => {
     expect(render().textContent).toContain(DOOR_UNKNOWN);
   });
 
-  it('keeps an open season on the floor', () => {
+  it('keeps an open season on the floor and counts who you already hold', () => {
+    useGameStore.setState({ ownedCards: ['xm-desk', 'xm-santa'] });
     load('active');
     const open = render({ onOpen() {} });
     expect(open.querySelector('[data-season-state]').getAttribute('data-season-state')).toBe('active');
-    expect(open.textContent).toContain('On the floor for');
-    expect(open.querySelector('button').textContent).toBe('The Naughty List');
+    expect(open.textContent).toContain(FLOOR_KICKER);
+    expect(open.querySelector('[data-season-clock]').textContent).toBe(floorClock('40d 14h'));
+    expect(open.querySelector('[data-season-progress]').textContent).toBe(floorProgress(2, 10));
+    expect(open.textContent).not.toContain('Same odds');
+    expect(open.querySelector('button').textContent).toBe(FLOOR_BUTTON);
     expect(open.querySelector('button').className).toContain('btn-brass');
+  });
+
+  it('says the door is due to close without inventing a new season locally', () => {
+    load('active', { ends_at: '2026-11-27T00:00:00.000Z' });
+    const host = render();
+    expect(host.textContent).toContain(FLOOR_DUE);
+    expect(host.textContent).not.toContain('Leaves in');
+    expect(seasonsForPacks().map((row) => row.status)).toEqual(['active']);
   });
 
   it('a preview dresses the floor and still says the packs are waiting', () => {

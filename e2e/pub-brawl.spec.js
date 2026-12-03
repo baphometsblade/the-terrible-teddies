@@ -148,7 +148,10 @@ test('two players finish a pub brawl', async ({ browser }) => {
     if (await over.count() && await over.first().isVisible().catch(() => false)) return 'over';
     const keep = page.getByRole('button', { name: 'Keep the hand' });
     if (await keep.isVisible().catch(() => false)) {
-      await keep.click();
+      // The button unmounts as the mulligan lands. A click that already
+      // went through can still be retrying against the detached node until
+      // the whole test times out. Bound it, and try again next pass.
+      await keep.click({ timeout: 5_000 }).catch(() => {});
       return 'keep';
     }
     const face = page.getByRole('button', { name: 'Hit their face' });

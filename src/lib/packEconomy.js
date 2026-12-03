@@ -97,8 +97,13 @@ const cardOf = (pool, rng) => {
  * Roll one pack. `rng` returns a number in [0, 1). `table` is the shared
  * odds (PACK_ODDS.standard). Every source passes that same table. Pity is
  * the count of opens since a rare or better; this open is included.
+ *
+ * `pick(rarity, rng)` chooses the card once the rarity is rolled. Without
+ * it, every card of that rarity is equally likely. The live season passes
+ * the same weights settle_pack_open uses, so a quiet server does not flatten
+ * the party.
  */
-export const rollPack = ({ size, table, rng, pity, cardsByRarity }) => {
+export const rollPack = ({ size, table, rng, pity, cardsByRarity, pick }) => {
   const n = Math.max(0, Math.floor(Number(size) || 0));
   const total = table.reduce((sum, [, w]) => sum + w, 0);
   const rarities = [];
@@ -121,8 +126,13 @@ export const rollPack = ({ size, table, rng, pity, cardsByRarity }) => {
   } else if (rarities.some((r) => RARE_OR_BETTER.has(r))) {
     nextPity = 0;
   }
+  const drawn = (rarity) => {
+    const weighted = pick ? pick(rarity, rng) : null;
+    if (weighted) return weighted;
+    return cardOf(cardsByRarity[rarity], rng) || cardOf(cardsByRarity.common, rng);
+  };
   const cards = rarities.map((rarity) => {
-    const card = cardOf(cardsByRarity[rarity], rng) || cardOf(cardsByRarity.common, rng);
+    const card = drawn(rarity);
     return card ? { ...card, rarity: card.rarity } : null;
   }).filter(Boolean);
   return { cards, rarities, pity: nextPity, pityHit };
