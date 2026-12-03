@@ -4,8 +4,9 @@ import { Progress } from '@/components/ui/progress';
 import { useGameStore, ALL_CARDS, coinsForDuplicate } from '../stores/gameStore';
 import { bookOf } from '@/lib/collectionBook';
 import { BUNDLED_SEASON_IDS, evergreenCards } from '@/data/seasonsCatalog';
-import { showInAlbum } from '@/lib/seasons';
-import { useVisibleSeasons } from '@/hooks/useSeasonSnapshot';
+import { countdownMs, formatCountdown, showInAlbum } from '@/lib/seasons';
+import { useSeasonClock, useSeasonSnapshot, useVisibleSeasons } from '@/hooks/useSeasonSnapshot';
+import { closesLine, floorClock, floorProgress, ownedOf } from '@/lib/seasonFloorCopy';
 import VaultMark from './VaultMark';
 import { nextStarTarget, starCost, starSetReady, starringUnlocked, starCount } from '@/lib/cardStars';
 import { starMark } from '@/lib/retentionMarks';
@@ -115,12 +116,19 @@ const CollectionBook = () => {
     ownedCards, claimedSets, claimCollectionSet, cardStars, coins, claimedStarSets,
     raiseCardStar, claimStarSet,
   } = useGameStore();
+  const snap = useSeasonSnapshot();
   const seasons = useVisibleSeasons();
+  const live = seasons.find((row) => row.status === 'active') || null;
+  const elapsed = useSeasonClock(live?.id || '', snap.serverNow, live?.status || '');
   const evergreen = evergreenCards(ALL_CARDS);
   const rows = bookOf(evergreen, ownedCards);
   const seasonal = ALL_CARDS.filter((card) => (
     BUNDLED_SEASON_IDS.has(card.id) && showInAlbum(card.id, ownedCards.includes(card.id), seasons, BUNDLED_SEASON_IDS)
   ));
+  const partyHeld = ownedOf(seasonal.map((card) => card.id), ownedCards);
+  const partyProgress = floorProgress(partyHeld, seasonal.length);
+  const partyLeft = live ? countdownMs(live, snap.serverNow, elapsed) : null;
+  const partyClock = partyLeft == null || partyLeft <= 0 ? '' : formatCountdown(partyLeft);
   const [said, setSaid] = useState('');
   const starsOpen = starringUnlocked(ownedCards);
 
@@ -158,6 +166,20 @@ const CollectionBook = () => {
         <section className="panel-glass rounded-2xl p-4">
           <h2 className="font-display text-lg font-extrabold text-white">The Naughty List</h2>
           <p className="mt-1 text-sm text-plush-200">Office party. They leave the packs when the night does. Copies you own stay.</p>
+          {partyClock ? (
+            <p className="mt-1 font-display text-base font-extrabold tabular-nums text-brass-200" data-season-clock>{floorClock(partyClock)}</p>
+          ) : null}
+          {live ? <p className="text-sm text-plush-300">{closesLine(live.ends_at)}</p> : null}
+          {partyProgress ? (
+            <>
+              <p className="mt-2 text-sm text-plush-200" data-season-progress>{partyProgress}</p>
+              <Progress
+                value={seasonal.length ? (partyHeld / seasonal.length) * 100 : 0}
+                aria-label={`The Naughty List: ${partyHeld} of ${seasonal.length}`}
+                className="mt-2 h-2 bg-night-950/70 ring-1 ring-inset ring-white/[0.06] [&>div]:bg-gradient-to-r [&>div]:from-brass-200 [&>div]:to-brass-500"
+              />
+            </>
+          ) : null}
           <ul className="mt-3 space-y-2">
             {seasonal.map((card) => (
               <li key={card.id} className="text-sm text-plush-200">

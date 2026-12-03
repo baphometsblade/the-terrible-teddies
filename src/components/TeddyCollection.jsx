@@ -321,6 +321,7 @@ const TeddyCollection = () => {
   const [query, setQuery] = useState('');
   const [rarityFilter, setRarityFilter] = useState('all');
   const [showOwned, setShowOwned] = useState(true);
+  const [party, setParty] = useState('all');
   const [bookOpen, setBookOpen] = useState(false);
   const artVariant = gridArtVariant(useMediaQuery(CARD_ZOOM_QUERY));
 
@@ -357,12 +358,22 @@ const TeddyCollection = () => {
     return RARITY_ORDER.indexOf(a.rarity) - RARITY_ORDER.indexOf(b.rarity);
   });
 
+  // Seasonal cards the album is allowed to show. The filter exists only then,
+  // so a night with no party does not add a key the strip was not measured for.
+  const partyIds = new Set(
+    allCardsWithOwnership
+      .filter((card) => BUNDLED_SEASON_IDS.has(card.id) && showInAlbum(card.id, card.owned, seasons, BUNDLED_SEASON_IDS))
+      .map((card) => card.id),
+  );
+  const partyOn = partyIds.size > 0;
+
   const matchesFilters = (card) => {
     if (!showInAlbum(card.id, card.owned, seasons, BUNDLED_SEASON_IDS)) return false;
     if (showOwned && !card.owned) return false;
     if (!showOwned && card.owned) return false;
     if (filter !== 'all' && card.type !== filter) return false;
     if (rarityFilter !== 'all' && card.rarity !== rarityFilter) return false;
+    if (partyOn && party === 'list' && !partyIds.has(card.id)) return false;
     if (!cardMatchesQuery(card, query)) return false;
     return true;
   };
@@ -541,6 +552,27 @@ const TeddyCollection = () => {
               fit once pushed the whole document 52px sideways at 390px. Here
               it scrolls inside its strip on a phone, and from sm the well
               wraps when the strip is narrower than it (see FilterGroup). */}
+          {partyOn && (
+            <FilterGroup id="collection-filter-party" label="Party">
+              <button
+                type="button"
+                onClick={() => setParty('all')}
+                aria-pressed={party !== 'list'}
+                className={seg(party !== 'list')}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                onClick={() => setParty('list')}
+                aria-pressed={party === 'list'}
+                className={seg(party === 'list')}
+              >
+                The List
+              </button>
+            </FilterGroup>
+          )}
+
           <FilterGroup id="collection-filter-rarity" label="Rarity" className="sm:flex-wrap sm:justify-center">
             {['all', ...RARITY_ORDER].map(rarity => (
               <button

@@ -2,6 +2,8 @@ import { useId } from 'react';
 import { PACK_ODDS, PACK_SLOTS } from '@/stores/gameStore';
 import { SELLBACK_RATE } from '@/lib/packEconomy';
 import { RARITY, RARITY_METAL, RARITY_ORDER } from '@/lib/rarity';
+import { useSeasonOnTheFloor } from '@/hooks/useSeasonSnapshot';
+import { weightLine } from '@/lib/seasonFloorCopy';
 import { useDialog } from '@/hooks/useDialog';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { DialogClose } from '@/components/ui/game-chrome';
@@ -16,6 +18,15 @@ import { PACK_LOOK } from './PackArt';
 export const TIER_NAME = { regular: 'Card Pack', premium: 'Premium Pack', legendary: 'Legendary Pack' };
 const TIERS = ['regular', 'premium', 'legendary'];
 const label = (rarity) => rarity.charAt(0).toUpperCase() + rarity.slice(1);
+
+// The within-rarity weight, posted beside the rarity table while a season
+// the server marked active is on. Empty otherwise. Not a drop rate.
+const SeasonWeightNote = ({ className = '' }) => {
+  const floor = useSeasonOnTheFloor();
+  const line = floor?.status === 'active' ? weightLine(floor.pack_weight_boost) : '';
+  if (!line) return null;
+  return <p className={className} data-season-weight="">{line}</p>;
+};
 
 const percent = (weight, total) => {
   const p = (weight / total) * 100;
@@ -79,6 +90,7 @@ export const PackOddsGuide = () => {
       <p className="mx-auto mt-2 max-w-md text-[11px] leading-relaxed text-plush-300">
         Premium Pack and Legendary Pack use these same odds, the same pity and the same sell-back. Gems buy time, not better cards.
       </p>
+      <SeasonWeightNote className="mx-auto mt-2 max-w-md text-[11px] leading-relaxed text-plush-200" />
     </div>
   );
 };
@@ -137,6 +149,7 @@ export const PackOddsDialog = ({ onClose }) => {
             );
           })}
         </div>
+        <SeasonWeightNote className="mt-4 text-xs leading-relaxed text-plush-200" />
         <p className="mt-4 text-xs leading-relaxed text-plush-300">
           {`Every card is rolled on this one table, whichever pack you bought. A rare or better lands at least every ${10} packs. Duplicates sell back at ${Math.round(SELLBACK_RATE * 100)}% of the bar price, less after the day’s cap. Every 6th pack pays a coin bonus. Gem packs use these same odds, the same pity and the same sell-back. They do not roll better cards.`}
         </p>

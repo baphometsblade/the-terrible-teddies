@@ -230,6 +230,31 @@ describe('pack weighting', () => {
     useGameStore.getState().openCardPack('regular', () => 0.5);
     expect(useGameStore.getState().seasonQuest).toMatchObject({ seasonId: 'naughty-list', packs: 1 });
   });
+
+  it('deals the boosted card from the store open, not a flat pick inside the rarity', () => {
+    const rows = weightedRows(ALL_CARDS, 'legendary', [season('active', { pack_weight_boost: 3 })]);
+    const santa = rows.find((row) => row.card.id === 'xm-santa');
+    const before = rows.slice(0, rows.indexOf(santa)).reduce((sum, row) => sum + row.weight, 0);
+    const total = rows.reduce((sum, row) => sum + row.weight, 0);
+    const pickAt = (before + 0.01) / total;
+    const flat = rows.map((row) => row.card);
+    const uniformAt = Math.min(flat.length - 1, Math.floor(pickAt * flat.length));
+    expect(flat[uniformAt].id).not.toBe('xm-santa');
+
+    useGameStore.setState({ cardPacks: 1, premiumPacks: 0, legendaryPacks: 0, ownedCards: [1] });
+    applySeasonSnapshot({
+      serverNow: '2026-12-15T00:00:00.000Z',
+      seasons: [season('active')],
+      loaded: true,
+      previewId: '',
+    });
+    let call = 0;
+    const opened = useGameStore.getState().openCardPack('regular', () => {
+      call += 1;
+      return call % 2 === 1 ? 0 : pickAt;
+    });
+    expect(opened.cards[0].id).toBe('xm-santa');
+  });
 });
 
 describe('vaulted cards', () => {
