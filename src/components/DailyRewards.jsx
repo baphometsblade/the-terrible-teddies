@@ -13,6 +13,8 @@ import { Medallion, DialogClose } from '@/components/ui/game-chrome';
 import { getTimeUntilReset } from '@/lib/resetTimer';
 import { pickKicker, pickPaidSub, dayReadyTitle, CARD_DAY_LEAD_IN } from '@/lib/dailyLines';
 import { tomorrowLine } from '@/lib/nextStool';
+import { collectiblePool } from '@/lib/seasons';
+import { plaqueBonus } from '@/lib/plaques';
 
 // The pack opening's own card reveal, loaded only when a claim draws cards.
 // Its module is the whole Card Packs dialog (with its store tiles, pack art and
@@ -192,7 +194,16 @@ const GrantedCard = ({ card, index, dealt, turned, settled }) => (
 );
 
 const NextReward = ({ now, currentDay }) => {
-  const next = tomorrowLine(currentDay, DAILY_REWARDS);
+  const ownedCards = useGameStore((s) => s.ownedCards);
+  const streak = useGameStore((s) => s.consecutiveLogins);
+  const plaques = useGameStore((s) => s.claimedPlaques);
+  const available = collectiblePool(ALL_CARDS).filter((card) => !ownedCards.includes(card.id)).length;
+  // Tomorrow's claim records one more night, if they come back.
+  const next = tomorrowLine(currentDay, DAILY_REWARDS, {
+    streak: Math.max(1, streak) + 1,
+    availableCards: available,
+    plaqueCoins: plaqueBonus(plaques),
+  });
   return (
     <div className="mt-3 text-sm text-plush-300">
       {next ? <p data-tomorrow="">{next}</p> : null}
