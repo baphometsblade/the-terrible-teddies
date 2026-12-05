@@ -5,6 +5,7 @@
 import { supabase } from '../supabase.js';
 import { playerFacingError } from '../network.js';
 import { PUBLIC_ORIGIN } from './ladder.js';
+import { LADDER_RETRY_MS } from '../rewardTicket.js';
 import { toGhostId } from './ghostDeck.js';
 import { challengePlan } from './friends.js';
 
@@ -74,7 +75,7 @@ export function reportLadderResult(matchId, won, wait = (ms) => new Promise((res
   const job = (async () => {
     let receipt = await call('report_ladder_result', { p_match_id: matchId, p_won: won });
     if (receipt.reason === 'early') {
-      await wait(9000);
+      await wait(LADDER_RETRY_MS);
       receipt = await call('report_ladder_result', { p_match_id: matchId, p_won: won });
     }
     const tauntId = Number(taunt);

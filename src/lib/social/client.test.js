@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '../supabase.js';
 import { challengeFriend, reportLadderResult, ticketFrom, reasonText, isMissingRpc, loadWeekly } from './client.js';
+import { LADDER_RETRY_MS } from '../rewardTicket.js';
 
 vi.mock('../supabase.js', () => ({ supabase: { rpc: vi.fn() } }));
 
@@ -15,7 +16,8 @@ describe('ladder client', () => {
       .mockResolvedValueOnce({ data: { ok: false, reason: 'early' }, error: null })
       .mockResolvedValueOnce({ data: { ok: true, won: true, delta: 12, rating: 1012 }, error: null });
     const receipt = await reportLadderResult('match-1', true, wait);
-    expect(wait).toHaveBeenCalledWith(9000);
+    expect(wait).toHaveBeenCalledWith(LADDER_RETRY_MS);
+    expect(LADDER_RETRY_MS).toBeGreaterThan(15_000);
     expect(receipt.delta).toBe(12);
     expect(supabase.rpc).toHaveBeenNthCalledWith(1, 'report_ladder_result', {
       p_match_id: 'match-1', p_won: true,

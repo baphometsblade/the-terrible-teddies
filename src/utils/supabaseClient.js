@@ -101,8 +101,12 @@ export const setHouseTitle = async (titleId) => {
 export const claimRetentionMark = async (mark) => {
   const { data, error } = await supabase.rpc('claim_retention_mark', { p_mark: mark });
   if (error) {
-    console.error('Error recording a retention mark:', error);
-    return { ok: false, missing: titleRpcMissing(error) };
+    // PT403 is the server saying the mark was not earned. The save still
+    // holds the local claim; this is not a failure to log.
+    if (String(error?.code || '') !== 'PT403') {
+      console.error('Error recording a retention mark:', error);
+    }
+    return { ok: false, missing: titleRpcMissing(error), earned: String(error?.code || '') !== 'PT403' };
   }
   return { ok: true, fresh: data === true };
 };

@@ -40,7 +40,7 @@ import { trackRow } from '@/lib/levelTrack';
 import { catchUpFor } from '@/lib/catchUp';
 import { storyChapters, STORY_CHAPTERS } from '@/lib/storyCampaign';
 import { plaqueById, plaqueBonus } from '@/lib/plaques';
-import { syncConvenience, syncPackWin, requestPackRoll } from '@/lib/packSync';
+import { syncConvenience, requestPackRoll } from '@/lib/packSync';
 
 // Nonces this tab already applied. A second look at the same receipt must
 // not grant the cards and the coins again.
@@ -1414,7 +1414,8 @@ export const useGameStore = create(
         // would drift from the figure weekCoinsEarned tracks the moment any
         // multiplier (like the Coin Doubler) applies.
         get().addCoins(coinsThisBattle);
-        if (won) syncPackWin().catch(() => {});
+        // The binder win is redeemed by the board, with the ticket the server
+        // issued when the fight was dealt. A bare call is not a win.
 
         get().checkAchievement('first_win', newWins >= 1);
         get().checkAchievement('win_10', newWins >= 10);
