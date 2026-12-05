@@ -11,7 +11,8 @@ import { useGameStore, ALL_CARDS, DAILY_REWARDS } from '@/stores/gameStore';
 import { celebrate } from '@/lib/celebrate';
 import { getTimeUntilReset } from '@/lib/resetTimer';
 import { DAILY_KICKERS, DAILY_PAID_SUBS, CARD_DAY_LEAD_IN } from '@/lib/dailyLines';
-import { tomorrowLine } from '@/lib/nextStool';
+import { DAILY_CARD_SUBSTITUTE, tomorrowLine } from '@/lib/nextStool';
+import { weekCoinBonus } from '@/lib/loginStreak';
 import { collectiblePool } from '@/lib/seasons';
 import { plaqueBonus } from '@/lib/plaques';
 import { readFileSync } from 'fs';
@@ -187,6 +188,30 @@ describe('Daily Rewards', () => {
       plaqueCoins: plaqueBonus(state.claimedPlaques),
     }));
     expect(get().coins).toBe(0);
+  });
+
+  it('quotes the week bonus once the next claim crosses a week, and coins for a card that cannot be dealt', () => {
+    useGameStore.setState({ lastLoginDate: NOW.toDateString(), consecutiveLogins: 7, claimedPlaques: [] });
+    render();
+    const bonus = weekCoinBonus(DAILY_REWARDS[0].coins, 8);
+    expect(bonus).toBeGreaterThan(0);
+    expect(host.querySelector('[data-tomorrow]').textContent).toBe(`Tomorrow: ${DAILY_REWARDS[0].coins + bonus} coins.`);
+
+    act(() => {
+      useGameStore.setState({
+        ownedCards: ALL_CARDS.map((card) => card.id),
+        lastLoginDate: null,
+        consecutiveLogins: 20,
+        coins: 0,
+        claimedPlaques: [],
+      });
+    });
+    render();
+    expect(host.querySelector('[data-tomorrow]')).toBeNull();
+    act(() => button('Claim').click());
+    expect(get().consecutiveLogins).toBe(1);
+    expect(host.querySelector('[data-tomorrow]').textContent)
+      .toBe(`Tomorrow: ${DAILY_REWARDS[1].coins + DAILY_REWARDS[1].cards * DAILY_CARD_SUBSTITUTE} coins.`);
   });
 
   it('turns back into a claim when the panel is left open past midnight', () => {

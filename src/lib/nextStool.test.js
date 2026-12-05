@@ -10,8 +10,12 @@ describe('tomorrow’s stool', () => {
   it('names the next row of the daily table, and wraps the seventh onto the first', () => {
     for (let day = 1; day <= DAILY_REWARDS.length; day++) {
       const row = rowAfter(day);
-      expect(tomorrowLine(day, DAILY_REWARDS)).toBe(`Tomorrow: ${prizeWords(row)}.`);
-      expect(prizeWords(row)).toContain(String(row.coins));
+      const line = tomorrowLine(day, DAILY_REWARDS);
+      expect(line).toBe(`Tomorrow: ${prizeWords(row)}.`);
+      expect(line).toContain(`${row.coins} coin`);
+      if (row.gems) expect(line).toContain(`${row.gems} gem`);
+      if (row.cards) expect(line).toContain(`${row.cards} card`);
+      if (row.packs) expect(line).toContain(row.packs === 1 ? '1 card pack' : `${row.packs} card packs`);
     }
     expect(tomorrowLine(2, DAILY_REWARDS)).not.toMatch(/!/);
   });
@@ -29,8 +33,13 @@ describe('tomorrow’s stool', () => {
 
     const streak = 8;
     const first = DAILY_REWARDS[0];
-    const later = effectiveDailyGrant({ reward: first, streak, availableCards: 99, plaqueCoins: plaqueBonus(['plaque_10']) });
-    expect(later.coins).toBe(first.coins + weekCoinBonus(first.coins, streak) + plaqueBonus(['plaque_10']));
+    const plaque = plaqueBonus(['plaque_10']);
+    const later = effectiveDailyGrant({ reward: first, streak, availableCards: 99, plaqueCoins: plaque });
+    const quoted = tomorrowLine(DAILY_REWARDS.length, DAILY_REWARDS, { streak, availableCards: 99, plaqueCoins: plaque });
+    expect(later.coins).toBe(first.coins + weekCoinBonus(first.coins, streak) + plaque);
+    expect(weekCoinBonus(first.coins, streak)).toBeGreaterThan(0);
+    expect(quoted).toContain(String(later.coins));
+    expect(quoted).not.toBe(`Tomorrow: ${prizeWords(first)}.`);
   });
 
   it('says a single prize as one noun, and nothing when the table is empty', () => {
