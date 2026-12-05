@@ -111,3 +111,37 @@ export function scrubSentryEvent(event) {
   return next;
 }
 
+// Streamed spans (traceLifecycle: 'stream') replaced the transaction event.
+// `name` is the old description / transaction name. `attributes` is the old
+// `data`, and it is also where the page URL, its query and request headers
+// moved. beforeSendSpan may change a span and must not drop one.
+const SPAN_URL_KEYS = new Set(['url', 'url.full', 'http.url', 'location']);
+const SPAN_DROP_ATTR = /(cookie|authorization)|^(client\.address|url\.query|url\.fragment|http\.query|http\.fragment|user\.(email|id|ip|ip_address|name|username))$/i;
+
+function scrubSpanAttributes(attributes) {
+  if (!attributes || typeof attributes !== 'object') return attributes;
+  const next = deepRedact(attributes);
+  for (const key of Object.keys(next)) {
+    if (SPAN_DROP_ATTR.test(key)) {
+      delete next[key];
+      continue;
+    }
+    if (SPAN_URL_KEYS.has(key) && typeof next[key] === 'string') {
+      const value = next[key];
+      next[key] = /^https?:\/\//i.test(value) ? stripUrl(value) : stripQuery(value);
+    }
+  }
+  return next;
+}
+
+/** Same privacy scrub as a transaction event, on the span stream mode actually sends. */
+export function scrubSentrySpan(span) {
+  if (!span || typeof span !== 'object') return span;
+  const next = { ...span };
+  if (typeof next.name === 'string') next.name = stripQuery(redactText(next.name));
+  if (typeof next.description === 'string') next.description = stripQuery(redactText(next.description));
+  if (next.attributes && typeof next.attributes === 'object') next.attributes = scrubSpanAttributes(next.attributes);
+  if (next.data && typeof next.data === 'object') next.data = scrubSpanAttributes(next.data);
+  return next;
+}
+

@@ -89,8 +89,15 @@ export function initializeSentry(env = import.meta.env, load = () => import('./s
         replaysSessionSampleRate: 0,
         replaysOnErrorSampleRate: 0,
         maxBreadcrumbs: 50,
+        // Stream mode is the SDK default and does not emit transaction
+        // events, so beforeSendTransaction and ignoreTransactions never run
+        // and the SDK warns if they are set. Span names and attributes are
+        // scrubbed in beforeSendSpan instead. There is no ignoreTransactions
+        // list to move; the ResizeObserver noise filter below is ignoreErrors
+        // and still applies to error events. Error events still go through
+        // beforeSend.
         beforeSend: Sentry.scrubSentryEvent,
-        beforeSendTransaction: Sentry.scrubSentryEvent,
+        beforeSendSpan: Sentry.scrubSentrySpan,
         beforeBreadcrumb: Sentry.scrubCrumb,
         ignoreErrors: [
           // Browser noise with no stack and nothing to fix.

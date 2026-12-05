@@ -10,4 +10,4 @@ export {
   withScope,
   browserTracingIntegration,
 } from '@sentry/react';
-export { scrubSentryEvent, scrubCrumb } from './sentryScrub.js';
+export { scrubSentryEvent, scrubSentrySpan, scrubCrumb } from './sentryScrub.js';
