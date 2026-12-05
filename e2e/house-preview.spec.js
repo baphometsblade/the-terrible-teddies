@@ -129,8 +129,10 @@ test('a practice hand plays, ends, and badges every legal target', async ({ page
   const noise = await watch(page);
   await page.goto('/');
   await page.getByRole('button', { name: 'Play a hand first' }).click();
-  const keep = page.getByRole('button', { name: 'Keep hand' });
-  if (await keep.isVisible().catch(() => false)) await keep.click();
+  // Keep hand is pressed by the session page fixture (a dispatched click).
+  // A second, real click here races that press: the button unmounts mid-click
+  // and Playwright retries until the test timeout. That showed up on desktop
+  // after the mulligan had already closed ("You kept the hand.").
   await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
   await page.getByRole('button', { name: 'Play Quickie Quinn' }).first().click();
   await expect(page.locator('[data-field="player"]')).toHaveCount(1, SLOW);
