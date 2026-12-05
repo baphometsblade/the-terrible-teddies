@@ -12,6 +12,7 @@ import { SCRIM_PAD } from '@/lib/safeArea';
 import { Medallion, DialogClose } from '@/components/ui/game-chrome';
 import { getTimeUntilReset } from '@/lib/resetTimer';
 import { pickKicker, pickPaidSub, dayReadyTitle, CARD_DAY_LEAD_IN } from '@/lib/dailyLines';
+import { tomorrowLine } from '@/lib/nextStool';
 
 // The pack opening's own card reveal, loaded only when a claim draws cards.
 // Its module is the whole Card Packs dialog (with its store tiles, pack art and
@@ -190,12 +191,18 @@ const GrantedCard = ({ card, index, dealt, turned, settled }) => (
   </div>
 );
 
-const NextReward = ({ now }) => (
-  <p className="mt-3 inline-flex items-center gap-1.5 text-sm text-plush-300">
-    <Clock aria-hidden="true" className="h-3.5 w-3.5 text-brass-300" strokeWidth={2.4} />
-    Next reward in <span className="font-display font-bold tabular-nums text-brass-200">{getTimeUntilReset(false, now)}</span>
-  </p>
-);
+const NextReward = ({ now, currentDay }) => {
+  const next = tomorrowLine(currentDay, DAILY_REWARDS);
+  return (
+    <div className="mt-3 text-sm text-plush-300">
+      {next ? <p data-tomorrow="">{next}</p> : null}
+      <p className={`${next ? 'mt-1' : ''} inline-flex items-center gap-1.5`}>
+        <Clock aria-hidden="true" className="h-3.5 w-3.5 text-brass-300" strokeWidth={2.4} />
+        Next reward in <span className="font-display font-bold tabular-nums text-brass-200">{getTimeUntilReset(false, now)}</span>
+      </p>
+    </div>
+  );
+};
 
 const DailyRewards = ({ onClose }) => {
   const {
@@ -466,7 +473,7 @@ const DailyRewards = ({ onClose }) => {
                     You already own every card, so {reward.substitutedCards === 1 ? 'the card was' : 'the cards were'} paid in coins. Nobody likes a completionist.
                   </p>
                 )}
-                <div><NextReward now={now} /></div>
+                <div><NextReward now={now} currentDay={reward.day} /></div>
               </>
             )}
 
@@ -476,7 +483,7 @@ const DailyRewards = ({ onClose }) => {
                   <Check className="h-6 w-6 text-emerald-300" strokeWidth={2.6} />
                 </div>
                 <h3 className="mt-3 font-display text-xl font-extrabold text-white">You already got yours.</h3>
-                <NextReward now={now} />
+                <NextReward now={now} currentDay={currentDay} />
               </>
             )}
           </div>

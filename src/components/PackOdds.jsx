@@ -1,6 +1,7 @@
 import { useId } from 'react';
-import { PACK_ODDS, PACK_SLOTS } from '@/stores/gameStore';
-import { SELLBACK_RATE } from '@/lib/packEconomy';
+import { PACK_ODDS, PACK_SLOTS, useGameStore } from '@/stores/gameStore';
+import { BONUS_EVERY, PITY_EVERY, SELLBACK_RATE } from '@/lib/packEconomy';
+import { ordinal, pityProgressLine } from '@/lib/pityCopy';
 import { RARITY, RARITY_METAL, RARITY_ORDER } from '@/lib/rarity';
 import { useSeasonOnTheFloor } from '@/hooks/useSeasonSnapshot';
 import { weightLine } from '@/lib/seasonFloorCopy';
@@ -78,6 +79,7 @@ export const OddsRow = ({ rows, className = '' }) => (
  */
 export const PackOddsGuide = () => {
   const standard = describePackOdds('regular');
+  const pity = useGameStore((s) => s.packPity);
   return (
     <div className="text-center">
       <h3 className="label-caps tracking-[0.1em] sm:tracking-[0.16em] text-plush-300 mb-2.5">Drop rates — per card</h3>
@@ -89,6 +91,9 @@ export const PackOddsGuide = () => {
       </dl>
       <p className="mx-auto mt-2 max-w-md text-[11px] leading-relaxed text-plush-300">
         Premium Pack and Legendary Pack use these same odds, the same pity and the same sell-back. Gems buy time, not better cards.
+      </p>
+      <p className="mx-auto mt-2 max-w-md text-[11px] leading-relaxed text-plush-200" data-pity="">
+        {pityProgressLine(pity)}
       </p>
       <SeasonWeightNote className="mx-auto mt-2 max-w-md text-[11px] leading-relaxed text-plush-200" />
     </div>
@@ -103,6 +108,7 @@ export const PackOddsGuide = () => {
 export const PackOddsDialog = ({ onClose }) => {
   const ref = useDialog(onClose);
   const titleId = useId();
+  const pity = useGameStore((s) => s.packPity);
   return (
     <div className={`fixed inset-0 z-[60] dialog-scrim flex items-start justify-center ${SCRIM_PAD} overflow-y-auto`}>
       <div
@@ -151,8 +157,9 @@ export const PackOddsDialog = ({ onClose }) => {
         </div>
         <SeasonWeightNote className="mt-4 text-xs leading-relaxed text-plush-200" />
         <p className="mt-4 text-xs leading-relaxed text-plush-300">
-          {`Every card is rolled on this one table, whichever pack you bought. A rare or better lands at least every ${10} packs. Duplicates sell back at ${Math.round(SELLBACK_RATE * 100)}% of the bar price, less after the day’s cap. Every 6th pack pays a coin bonus. Gem packs use these same odds, the same pity and the same sell-back. They do not roll better cards.`}
+          {`Every card is rolled on this one table, whichever pack you bought. A rare or better lands at least every ${PITY_EVERY} quiet packs. Duplicates sell back at ${Math.round(SELLBACK_RATE * 100)}% of the bar price, less after the day’s cap. Every ${ordinal(BONUS_EVERY)} pack pays a coin bonus. Gem packs use these same odds, the same pity and the same sell-back. They do not roll better cards.`}
         </p>
+        <p className="mt-2 text-xs leading-relaxed text-plush-200" data-pity="">{pityProgressLine(pity)}</p>
       </div>
     </div>
   );

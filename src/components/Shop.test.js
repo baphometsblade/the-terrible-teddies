@@ -8,6 +8,7 @@ import { NAUGHTY_LIST_SEASON } from '@/data/naughtyList';
 import { applySeasonSnapshot, resetSeasonSnapshot, seasonsForPacks, setSeasonPreview } from '@/lib/seasons';
 import { peekLine } from '@/lib/seasonDoorCopy';
 import { closesLine, floorPacks, floorProgress, weightLine } from '@/lib/seasonFloorCopy';
+import { pityProgressLine } from '@/lib/pityCopy';
 
 // A route to gems (the Battle Pass confirm when the balance is short, the
 // empty Card Packs table) opens the Shop on its gems tab, not on Card Packs.
@@ -28,6 +29,17 @@ afterEach(() => {
   act(() => root?.unmount());
   host?.remove();
   MotionGlobalConfig.skipAnimations = false;
+});
+
+describe('the pity line on Card Packs', () => {
+  afterEach(() => useGameStore.setState(useGameStore.getInitialState(), true));
+
+  it('says how close this wallet is to a guaranteed rare', () => {
+    useGameStore.setState({ packPity: 7 });
+    render({});
+    expect(host.querySelector('[data-pity]').textContent).toBe(pityProgressLine(7));
+    expect(host.querySelector('[data-pity]').textContent).not.toMatch(/epic|legendary|!/i);
+  });
 });
 
 describe('Shop initialTab', () => {

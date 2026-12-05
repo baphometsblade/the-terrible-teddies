@@ -1,7 +1,8 @@
 import { useId } from 'react';
 import { useGameStore, ALL_CARDS } from '@/stores/gameStore';
 import { CONVENIENCE, deckSlotsFor, storageSlotsFor } from '@/lib/convenience';
-import { EARNED_OPENS_PER_DAY, SELLBACK_FULL_CAP } from '@/lib/packEconomy';
+import { EARNED_OPENS_PER_DAY } from '@/lib/packEconomy';
+import { packHouseLine, pityProgressLine } from '@/lib/pityCopy';
 import { useDialog } from '@/hooks/useDialog';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { DialogClose } from '@/components/ui/game-chrome';
@@ -51,8 +52,9 @@ export const BarTab = ({ onClose }) => {
           </div>
         </dl>
         <p className="mt-3 text-xs leading-relaxed text-plush-300">
-          {opensLeft} Sell-back pays 40% until {SELLBACK_FULL_CAP.toLocaleString()} coins in a day, then half of that. Every 6th pack pays a bonus. Pity is a rare or better every 10 quiet packs. Gem packs use the same numbers.
+          {opensLeft} {packHouseLine()}
         </p>
+        <p className="mt-2 text-xs leading-relaxed text-plush-200" data-pity="">{pityProgressLine(state.packPity)}</p>
         <p className="mt-2 text-xs text-plush-300">
           {`Saved decks ${state.savedDecks.length}/${slots}. Binder ${state.ownedCards.length}/${binder}.`}
         </p>

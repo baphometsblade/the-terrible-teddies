@@ -2,12 +2,13 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MotionGlobalConfig } from 'framer-motion';
-import { useGameStore } from '@/stores/gameStore';
+import { ALL_CARDS, useGameStore } from '@/stores/gameStore';
 import { BATTLE_PASS_REWARDS, countReadyRewards } from '@/lib/battlePass';
 import { getCurrentSeason } from '@/utils/season';
 import { BAR_CLOCK, CLOSED_NOTES } from '@/lib/barClock';
 import { HERO_LINES, FOOTER_LINES, SHIPPED_FOOTER, TILE_LINES, streakLine, resetMenuVisits } from '@/lib/menuLines';
 import { houseRank } from '@/lib/houseRank';
+import { evergreenCards } from '@/data/seasonsCatalog';
 import MainMenu from './MainMenu';
 import BattlePass from './BattlePass';
 
@@ -322,5 +323,51 @@ describe('the menu\'s lines', () => {
       expect(streak(render(MainMenu))).toBe(streakLine(n));
       if (n >= 2) expect(streakLine(n)).toContain(`${n}-win streak`);
     }
+  });
+});
+
+const collectionTile = (host) => host.querySelector('[data-dest="collection"]');
+
+describe('the collection tile', () => {
+  const commons = () => evergreenCards(ALL_CARDS).filter((card) => card.rarity === 'common');
+
+  it('badges a finished set as ready, and a one-card chase without the brass trim', () => {
+    const owned = commons();
+    useGameStore.setState({ ownedCards: owned.map((card) => card.id), claimedSets: [] });
+    const ready = collectionTile(render(MainMenu));
+    expect(ready.className).toContain('trim-brass');
+    expect(document.getElementById(ready.getAttribute('aria-describedby')).textContent).toBe('1 ready');
+
+    useGameStore.setState({ ownedCards: owned.slice(0, -1).map((card) => card.id), claimedSets: [] });
+    const chase = collectionTile(render(MainMenu));
+    expect(chase.className).not.toContain('trim-brass');
+    expect(document.getElementById('menu-badge-collection').textContent).toBe('1 away');
+  });
+
+  it('stays quiet for a fresh binder and after the set is claimed', () => {
+    const quiet = collectionTile(render(MainMenu));
+    expect(quiet.hasAttribute('aria-describedby')).toBe(false);
+    useGameStore.setState({
+      ownedCards: commons().map((card) => card.id),
+      claimedSets: ['common'],
+    });
+    expect(collectionTile(render(MainMenu)).hasAttribute('aria-describedby')).toBe(false);
+  });
+});
+
+describe('the first night', () => {
+  it('appears after the tutorial and leaves once this is not night one', () => {
+    expect(render(MainMenu).querySelector('[data-first-night]')).toBeNull();
+    useGameStore.setState({
+      tutorialCompleted: true, totalBattles: 0, packOpens: 0, level: 1, lastLoginDate: null, coins: 500,
+    });
+    const night = render(MainMenu).querySelector('[data-first-night]');
+    expect(night.textContent).toContain('Sit one fight');
+    expect(night.textContent).toContain('Take the stool');
+    expect(night.textContent).toContain('Gems do not buy a better card.');
+    const pack = [...night.querySelectorAll('button')].find((button) => button.textContent.startsWith('Open one pack'));
+    expect(pack.className).toContain('min-h-11');
+    useGameStore.setState({ totalBattles: 1, lastLoginDate: 'taken', packOpens: 1 });
+    expect(render(MainMenu).querySelector('[data-first-night]')).toBeNull();
   });
 });

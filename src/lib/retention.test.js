@@ -7,7 +7,7 @@ import {
 import { resolveLogin, weekCoinBonus, calendarGap, STREAK_CYCLE } from './loginStreak';
 import { comebackFor, COMEBACK_AFTER_DAYS, COMEBACK_CAP_DAYS } from './comeback';
 import { loginNotes } from './retentionCopy';
-import { bookOf, COLLECTION_SETS, normalizeClaimedSets } from './collectionBook';
+import { albumAttention, albumLead, bookOf, COLLECTION_SETS, normalizeClaimedSets } from './collectionBook';
 import { TITLES, titleById, titleForAchievement, TITLE_NAME_MAX } from './titles';
 import {
   rerollPatch, visibleChallenges, normalizeRerolls, weekKeyOf,
@@ -173,6 +173,28 @@ describe('collection book', () => {
     const common = bookOf(ALL_CARDS, commons).find((row) => row.id === 'common');
     expect(common.complete).toBe(true);
     expect(common.missing).toEqual([]);
+  });
+
+  it('asks for a finished set before a set that is one card short', () => {
+    const rows = bookOf(ALL_CARDS, []);
+    expect(albumAttention(rows, [])).toBeNull();
+    const commons = ALL_CARDS.filter((card) => card.rarity === 'common');
+    const almost = bookOf(ALL_CARDS, commons.slice(0, -1).map((card) => card.id));
+    const chase = albumAttention(almost, []);
+    expect(chase).toMatchObject({
+      kind: 'one', badge: '1 away', accent: false, name: 'The Easy Yes', card: commons.at(-1).name,
+    });
+    expect(albumLead(chase)).toBe(`One card from The Easy Yes: ${commons.at(-1).name}.`);
+    const full = bookOf(ALL_CARDS, commons.map((card) => card.id));
+    const ready = albumAttention(full, []);
+    expect(ready).toMatchObject({ kind: 'ready', count: 1, badge: '1 ready', accent: true });
+    expect(albumLead(ready)).toBe('The Easy Yes is full. The house owes you a round.');
+    expect(albumAttention(full, ['common'])).toBeNull();
+    const two = bookOf(ALL_CARDS, [
+      ...commons.map((card) => card.id),
+      ...ALL_CARDS.filter((card) => card.rarity === 'uncommon').map((card) => card.id),
+    ]);
+    expect(albumLead(albumAttention(two, []))).toBe('2 sets are full. The house owes you a round.');
   });
 
   it('winks in the blurb and keeps the line short enough for a phone', () => {
