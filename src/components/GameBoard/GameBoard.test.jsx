@@ -973,9 +973,8 @@ describe("Chuck's round on the chip", () => {
     const onFirst = preview();
     await act(async () => { buttons[1].focus(); });
     expect(preview()).not.toBe(onFirst);
-    const both = `${onFirst} ${preview()}`;
-    expect(both).toMatch(new RegExp(tails[0]));
-    expect(both).toMatch(new RegExp(tails[1]));
+    expect(`${onFirst} ${preview()}`).toMatch(/Ted/);
+    expect(`${onFirst} ${preview()}`).toMatch(/Whiskers/);
   });
 
   it('reads a quiet stool back when the turn returns, in the chip and the log', async () => {
