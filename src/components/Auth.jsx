@@ -53,6 +53,12 @@ const failure = (error) => ({
   field: ADDRESS_CODES.has(error?.code) ? 'email' : 'password',
 });
 
+// Set when a practice hand is left, and cleared once that return has put
+// the focus on its button. A later visit to this screen (a sign-out, with
+// no reload) is not that return: the heading takes the focus again.
+let practiceReturnArmed = false;
+export const notePracticeReturn = () => { practiceReturnArmed = true; };
+
 const Auth = ({ onPractice, practiceReturns = 0 }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -88,17 +94,18 @@ const Auth = ({ onPractice, practiceReturns = 0 }) => {
     }
   }, [mode, signedUpAs]);
   // The door (or the practice board) took the focus with it. The heading is
-  // where a screen reader starts, as it is on every other screen. A return
-  // from a practice hand focuses the button that is still there instead.
+  // where a screen reader starts, as it is on every other screen. Only the
+  // mount that is the return from a practice hand focuses the button that is
+  // still there. A later mount, after a sign-out, focuses the heading again:
+  // practiceReturns stays raised, and the practice button may no longer be
+  // drawn. The flag stays armed across StrictMode's second effect pass (its
+  // cleanup cancels the timer that would clear it) and drops once that pass
+  // has settled.
   useEffect(() => {
-    if (practiceReturns) return undefined;
-    return focusWhenReady('[data-screen-root="auth"] h1');
-  }, [practiceReturns]);
-  // Back from a practice hand, the next step is the one that is still there:
-  // another hand, or the sign-up that keeps the one just played.
-  useEffect(() => {
-    if (!practiceReturns) return;
+    if (!practiceReturnArmed) return focusWhenReady('[data-screen-root="auth"] h1');
     (practiceRef.current || signUpRef.current)?.focus();
+    const timer = setTimeout(() => { practiceReturnArmed = false; }, 0);
+    return () => clearTimeout(timer);
   }, [practiceReturns]);
   const gate = useGameStore((s) => practiceGate(s));
   // The practice fight's chunk is the board. Start it once this screen is

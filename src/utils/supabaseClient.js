@@ -107,13 +107,22 @@ export const claimRetentionMark = async (mark) => {
   return { ok: true, fresh: data === true };
 };
 
+// The account the in-flight RPC will run as. Local session read, no network.
+// A result is applied only when this still matches the save it would credit.
+export const sessionUserId = async () => {
+  const { data } = await supabase.auth.getSession();
+  return data?.session?.user?.id ?? null;
+};
+
 // Tonight's door. A missing migration, a signed-out session, or a closed
 // season answers null: the door stays hidden and nothing is credited.
+// Any other error is thrown, so a failed read is not stored as "no door".
 const readPartyDoor = async (fn) => {
   const { data, error } = await supabase.rpc(fn);
   if (error) {
-    if (!titleRpcMissing(error)) console.error('Party door:', error.message);
-    return null;
+    if (titleRpcMissing(error)) return null;
+    console.error('Party door:', error.message);
+    throw error;
   }
   return parsePartyDoor(data);
 };

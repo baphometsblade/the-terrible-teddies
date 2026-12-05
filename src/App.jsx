@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { useSupabaseAuth } from './hooks/useSupabaseAuth';
-import Auth from './components/Auth';
+import Auth, { notePracticeReturn } from './components/Auth';
 import MainMenu from './components/MainMenu';
 import { StarterOffer } from './components/StarterOffer';
 import { Toaster } from "@/components/ui/toaster";
@@ -190,6 +190,7 @@ function AppScreens() {
     setPracticing(true);
   }, []);
   const leavePractice = useCallback(() => {
+    notePracticeReturn();
     setPracticing(false);
     setPracticeReturns((n) => n + 1);
   }, []);
