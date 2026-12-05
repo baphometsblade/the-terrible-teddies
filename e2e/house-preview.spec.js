@@ -151,7 +151,10 @@ test('the offline page is the shell\'s own', async ({ page, pageErrors }) => {
   await stubSupabase(page);
   const noise = await watch(page);
   await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Sign In' }).or(page.getByRole('heading', { name: 'Terrible Teddies' }))).toBeVisible(SLOW);
+  // The menu shows both the title and Sign In, so an .or() of the two
+  // trips Playwright's strict mode once both have painted. The heading
+  // is on the landing and the menu, which is enough to know the shell booted.
+  await expect(page.getByRole('heading', { name: 'Terrible Teddies', level: 1 })).toBeVisible(SLOW);
   await page.waitForFunction(async () => {
     const reg = await navigator.serviceWorker?.ready;
     return Boolean(reg?.active && navigator.serviceWorker.controller);
