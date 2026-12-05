@@ -25,8 +25,11 @@ import { chuckTip } from '@/lib/chuckTips';
 import { pulse } from '@/lib/haptics';
 import { TILE_LINES, streakLine, heroLineForVisit, footerLineForVisit, recordMenuVisit, SHIPPED_FOOTER } from '@/lib/menuLines';
 import { dailyFightFor } from '@/lib/dailyFight';
+import { albumAttention, bookOf } from '@/lib/collectionBook';
+import { evergreenCards } from '@/data/seasonsCatalog';
 import CardFan from './CardFan';
 import NeonSign from './NeonSign';
+import FirstNight from './FirstNight';
 
 // Scatter/timing for the drifting background teddies. Hoisted to module scope
 // and made deterministic: these were Math.random() calls inside the render
@@ -123,7 +126,7 @@ const MainMenu = ({
     syncPeriods, ownedCards,
     seasonXP, claimedBattlePassRewards, hasBattlePassPremium, syncSeason,
     dailyKey, dailyResult, dailyStreak,
-    equippedAvatar, hapticsEnabled,
+    equippedAvatar, hapticsEnabled, claimedSets,
   } = useGameStore();
   const [aside] = useState(() => chuckTip(useGameStore.getState()));
   const startFight = () => {
@@ -213,6 +216,9 @@ const MainMenu = ({
   // challenges) are counted separately, and the tile used to show nothing to
   // open while three were waiting.
   const packsToOpen = (cardPacks ?? 0) + (premiumPacks ?? 0) + (legendaryPacks ?? 0);
+  // A finished album set pays coins the menu never mentioned. One card short
+  // is a chase, not a claim, so it badges without the brass trim.
+  const album = albumAttention(bookOf(evergreenCards(ALL_CARDS), ownedCards), claimedSets);
 
   // Everything except Battle, which is the hero. `accent` marks the
   // destinations that are currently asking for attention, each with a badge
@@ -235,7 +241,7 @@ const MainMenu = ({
     { id: 'shop', title: 'Shop', description: TILE_LINES.shop, icon: Store, action: onShop },
     { id: 'packs', title: 'Card Packs', description: TILE_LINES.packs, icon: Package, action: onCardPacks, badge: packsToOpen > 0 ? `${packsToOpen} to open` : null, accent: packsToOpen > 0 },
     { id: 'deck', title: 'Deck Builder', description: TILE_LINES.deck, icon: Layers, action: onDeckBuilder },
-    { id: 'collection', title: 'Collection', description: TILE_LINES.collection, icon: LibraryBig, action: onCollection },
+    { id: 'collection', title: 'Collection', description: TILE_LINES.collection, icon: LibraryBig, action: onCollection, badge: album?.badge ?? null, accent: Boolean(album?.accent) },
     { id: 'leaderboard', title: 'Rankings', description: TILE_LINES.leaderboard, icon: Medal, action: onLeaderboard },
     { id: 'wardrobe', title: 'Wardrobe', description: TILE_LINES.wardrobe, icon: Palette, action: onWardrobe },
     { id: 'pub', title: 'Pub Brawl', description: TILE_LINES.pub, icon: Beer, action: onPub },
@@ -496,6 +502,8 @@ const MainMenu = ({
           ))}
         </div>
       </nav>
+
+      <FirstNight onFight={startFight} onStool={onDailyRewards} onPacks={onCardPacks} />
       </main>
 
       <motion.p

@@ -177,6 +177,7 @@ describe('Daily Rewards', () => {
     expect(button('Continue')).toBeTruthy();
     expect(button('Claim')).toBeUndefined();
     expect(host.textContent).toContain(`Next reward in ${getTimeUntilReset(false, NOW)}`);
+    expect(host.querySelector('[data-tomorrow]').textContent).toBe('Tomorrow: 100 coins and 5 gems.');
     expect(get().coins).toBe(0);
   });
 

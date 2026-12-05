@@ -20,6 +20,7 @@ import { ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { StoreTile, storeItems, bestValuePackId, useStoreBuy } from './StoreTile';
 import { PackOddsDialog } from './PackOdds';
 import { BarTab, Shortcuts } from './BarTab';
+import { pityProgressLine } from '@/lib/pityCopy';
 
 const GEM_BUNDLES = [
   { id: 'gems_small', gems: 50, price: 0.99, bonus: 0, popular: false },
@@ -150,7 +151,7 @@ const TAB_MOTION = {
 // `initialTab` is the tab it opens on: App sends a route to gems (the Battle
 // Pass confirm, the empty Card Packs table) straight to "Buy Gems".
 const Shop = ({ onClose, initialTab = 'packs' }) => {
-  const { coins, gems, gemDebt, cardPacks, premiumPacks, legendaryPacks, coinDoublerExpiresAt, dismissStarterOffer } = useGameStore();
+  const { coins, gems, gemDebt, cardPacks, premiumPacks, legendaryPacks, coinDoublerExpiresAt, dismissStarterOffer, packPity } = useGameStore();
   // Purchases re-render via the store subscription, but time ELAPSING is not a
   // store write — a dialog left open across the expiry would keep advertising
   // an "Active" booster that recordBattleResult (which recomputes from
@@ -405,6 +406,7 @@ const Shop = ({ onClose, initialTab = 'packs' }) => {
             {activeTab === 'packs' && (
               <motion.div key="packs" {...TAB_MOTION}>
                 <SectionHeading>Standard packs</SectionHeading>
+                <p className="mb-3 text-xs text-plush-200" data-pity="">{pityProgressLine(packPity)}</p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   {coinPacks.map(item => (
                     <StoreTile key={item.id} item={item} bestValue={item.id === bestValue} onBuy={handleBuyItem} />

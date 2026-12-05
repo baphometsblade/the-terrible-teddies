@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Check, BookOpen } from 'lucide-react';
 import { Progress } from '@/components/ui/progress';
 import { useGameStore, ALL_CARDS, coinsForDuplicate } from '../stores/gameStore';
-import { bookOf } from '@/lib/collectionBook';
+import { albumAttention, albumLead, bookOf } from '@/lib/collectionBook';
 import { BUNDLED_SEASON_IDS, evergreenCards } from '@/data/seasonsCatalog';
 import { countdownMs, formatCountdown, showInAlbum } from '@/lib/seasons';
 import { useSeasonClock, useSeasonSnapshot, useVisibleSeasons } from '@/hooks/useSeasonSnapshot';
@@ -122,6 +122,7 @@ const CollectionBook = () => {
   const elapsed = useSeasonClock(live?.id || '', snap.serverNow, live?.status || '');
   const evergreen = evergreenCards(ALL_CARDS);
   const rows = bookOf(evergreen, ownedCards);
+  const lead = albumLead(albumAttention(rows, claimedSets));
   const seasonal = ALL_CARDS.filter((card) => (
     BUNDLED_SEASON_IDS.has(card.id) && showInAlbum(card.id, ownedCards.includes(card.id), seasons, BUNDLED_SEASON_IDS)
   ));
@@ -161,6 +162,7 @@ const CollectionBook = () => {
             : 'Fill a tier. The house buys the next round, once.'}
         </p>
       </div>
+      {lead ? <p className="px-1 text-sm font-semibold text-brass-200" data-album-chase="">{lead}</p> : null}
       <div role="status" className="sr-only">{said}</div>
       {seasonal.length > 0 && (
         <section className="panel-glass rounded-2xl p-4">

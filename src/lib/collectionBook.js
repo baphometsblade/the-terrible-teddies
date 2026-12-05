@@ -48,3 +48,45 @@ export const bookOf = (cards, ownedIds) => {
     };
   });
 };
+
+/**
+ * What the album is asking for. A finished set that has not been claimed
+ * wins: the coins are already earned and easy to miss. Otherwise the first
+ * set that is one card short, in the book's order (commons before the key).
+ * Null when nothing is close. `rows` is bookOf's.
+ */
+export const albumAttention = (rows, claimedIds = []) => {
+  const claimed = new Set(claimedIds || []);
+  const ready = (rows || []).filter((row) => row.complete && !claimed.has(row.id));
+  if (ready.length) {
+    return {
+      kind: 'ready',
+      count: ready.length,
+      badge: `${ready.length} ready`,
+      accent: true,
+      names: ready.map((row) => row.name),
+    };
+  }
+  const one = (rows || []).find((row) => row.total > 0 && row.missing.length === 1);
+  if (!one) return null;
+  return {
+    kind: 'one',
+    count: 1,
+    badge: '1 away',
+    accent: false,
+    setId: one.id,
+    name: one.name,
+    card: one.missing[0].name,
+  };
+};
+
+/** The sentence the book puts above the sets. Empty when nothing is close. */
+export const albumLead = (attention) => {
+  if (!attention) return '';
+  if (attention.kind === 'ready') {
+    return attention.count === 1
+      ? `${attention.names[0]} is full. The house owes you a round.`
+      : `${attention.count} sets are full. The house owes you a round.`;
+  }
+  return `One card from ${attention.name}: ${attention.card}.`;
+};
