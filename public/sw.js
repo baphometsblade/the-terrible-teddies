@@ -54,7 +54,10 @@ self.addEventListener('notificationclick', function (event) {
 
 self.addEventListener('fetch', function (event) {
   if (event.request.mode !== 'navigate') return;
-  event.respondWith(fetch(event.request).catch(function () {
+  // cache: 'reload' so a cached index.html cannot answer a dead network and
+  // leave the loader up. The shell does not keep a bundle; a failed navigation
+  // is the offline page.
+  event.respondWith(fetch(event.request, { cache: 'reload' }).catch(function () {
     // 200, and never stored: a 503 is an error page some browsers replace
     // with their own, and a cached copy of this document would be the game
     // the next time the network is up.

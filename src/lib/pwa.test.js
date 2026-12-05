@@ -65,7 +65,7 @@ describe('the installable shell', () => {
     const sw = read('public/sw.js');
     expect(sw).not.toMatch(/caches\b/);
     expect(sw).toContain("event.request.mode !== 'navigate'");
-    expect(sw).toContain('fetch(event.request)');
+    expect(sw).toContain("fetch(event.request, { cache: 'reload' })");
     expect(sw).toContain('Could not reach the bar');
     expect(sw).toContain('status: 200');
     expect(sw).toContain('no-store');

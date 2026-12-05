@@ -3,7 +3,7 @@
 // element, so a phone with no hover still sees the outcome.
 
 import {
-  canSwingFace, effectiveAttack, gainedFuryStack, getValidTargets, resolveCreatureHit,
+  canSwingFace, describeBlockedTarget, effectiveAttack, gainedFuryStack, getValidTargets, resolveCreatureHit,
 } from '@/utils/battleUtils';
 
 export const previewStrike = (attacker, target, attackerField, ctx, bonus = 0) => {
@@ -88,6 +88,18 @@ export const strikePrompt = ({
     tail: `${face.dmg} on ${foeName}`,
     full: `${attacker.name} goes for ${foeName}'s mouth, for ${face.dmg}.`,
   };
+};
+
+/**
+ * Name for a card the swing cannot reach. The bare `Attack ${name}` is what a
+ * legal target says when the preview failed to compute, so a hidden bear
+ * (Heels-in-Hand Holly, while stealth holds) must not wear it: that label,
+ * with no −N / Kills / 0, is how a blocked card was read as a broken aim.
+ */
+export const blockedAttackLabel = (card, defenderField) => {
+  const blocked = describeBlockedTarget(card, defenderField);
+  if (!blocked) return `Attack ${card?.name || 'them'}`;
+  return `${blocked.title}. ${blocked.description}`;
 };
 
 /** The short mark painted on a legal target while an attacker is chosen. */

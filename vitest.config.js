@@ -31,7 +31,9 @@ export default defineConfig({
     // them stops them being committed but not collected, since vitest globs the
     // filesystem, not the index. Spreading configDefaults keeps vitest's own
     // exclusions (node_modules, dist, ...) which a bare array would replace.
-    exclude: [...configDefaults.exclude, 'src/__*__/**'],
+    // e2e/ is Playwright. A spec named *.spec.js under src/ is Vitest; one
+    // under e2e/ must not be collected if an include glob is ever widened.
+    exclude: [...configDefaults.exclude, 'src/__*__/**', 'e2e/**'],
     restoreMocks: true,
   },
 });
