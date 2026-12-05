@@ -11,6 +11,8 @@ import DialogErrorBoundary from './components/DialogErrorBoundary';
 // round-trip in front of the screen whose entire job is covering a round-trip.
 import BootScreen from './components/BootScreen';
 import { motion, AnimatePresence } from 'framer-motion';
+import { LookPrefs, MotionPreference } from './components/MotionPreference';
+import { refreshPartyDoor } from './hooks/usePartyDoor';
 import { useGameStore, ALL_CARDS } from './stores/gameStore';
 import { fetchServerGemBalance, ensurePlayerProfile, isSupabaseConfigured } from './utils/supabaseClient';
 import analytics from './utils/analytics';
@@ -172,7 +174,7 @@ const BackButton = ({ onClick }) => (
   </button>
 );
 
-function App() {
+function AppScreens() {
   const { session, loading } = useSupabaseAuth();
 
   // Pick up anything another tab saved while this one was in the background,
@@ -400,7 +402,7 @@ function App() {
   };
   const toGems = (closeFrom) => routeTo(closeFrom, () => openShop('gems'));
 
-  const { tutorialCompleted, setTutorialCompleted, lastLoginDate, pendingAchievements, reconcileServerGems, dailyKey, dailyResult, dailyStreak, dailyBest } = useGameStore();
+  const { tutorialCompleted, setTutorialCompleted, lastLoginDate, pendingAchievements, reconcileServerGems, reconcilePartyDoor, dailyKey, dailyResult, dailyStreak, dailyBest } = useGameStore();
   const { toast } = useToast();
 
   // Show achievement unlock toasts — every queued achievement, one after another.
@@ -557,6 +559,14 @@ function App() {
           if (serverBalance !== null) reconcileServerGems(serverBalance, uid);
         })
         .catch((err) => console.error('Gem reconcile failed:', err));
+      // The party-door purse, after the save that will be played is the one
+      // in the store. A door claimed on another device credits the rise
+      // above this save's mark and nothing already counted.
+      refreshPartyDoor()
+        .then((door) => {
+          if (door) reconcilePartyDoor(door.purse, uid);
+        })
+        .catch((err) => console.error('Party door reconcile failed:', err));
     };
     // A session that has changed again (or ended) before the chunk arrived is
     // left to the effect run that replaced it.
@@ -606,7 +616,7 @@ function App() {
       clearTimeout(fallback);
       document.removeEventListener('visibilitychange', countWait);
     };
-  }, [session, reconcileServerGems]);
+  }, [session, reconcileServerGems, reconcilePartyDoor]);
 
   // Detect Stripe Checkout return
   useEffect(() => {
@@ -1114,6 +1124,18 @@ function App() {
         )}
       </div>
     </ErrorBoundary>
+  );
+}
+
+function App() {
+  useEffect(() => {
+    import('./lib/productEvents').then((mod) => mod.installProductObservers()).catch(() => {});
+  }, []);
+  return (
+    <MotionPreference>
+      <LookPrefs />
+      <AppScreens />
+    </MotionPreference>
   );
 }
 

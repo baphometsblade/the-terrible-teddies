@@ -5,6 +5,8 @@ import { useGameStore } from '@/stores/gameStore';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { DOOR_BUTTON, DOOR_DUE, DOOR_KICKER, DOOR_ODDS, DOOR_UNKNOWN, DOOR_WAIT, doorClock } from '@/lib/seasonDoorCopy';
 import { FLOOR_BUTTON, FLOOR_DUE, FLOOR_KICKER, floorClock, floorProgress, ownedOf } from '@/lib/seasonFloorCopy';
+import { PARTY_DONE, PARTY_SEE, partyShut } from '@/lib/partyDoor';
+import { usePartyDoor } from '@/hooks/usePartyDoor';
 
 const BANNER = '/seasons/naughty-list-banner.webp';
 
@@ -32,6 +34,7 @@ const SeasonBanner = ({ onOpen }) => {
   const serverNow = snap.serverNow;
   const elapsed = useSeasonClock(seasonId, serverNow, mode);
   const ownedCards = useGameStore((state) => state.ownedCards);
+  const { door } = usePartyDoor();
 
   useEffect(() => {
     if (import.meta.env.MODE === 'test') return undefined;
@@ -84,6 +87,11 @@ const SeasonBanner = ({ onOpen }) => {
         <img
           src={BANNER}
           alt=""
+          width={1280}
+          height={420}
+          decoding="async"
+          fetchPriority="low"
+          loading="lazy"
           className={`pointer-events-none absolute inset-0 h-full w-full object-cover ${upcoming ? 'opacity-25' : 'opacity-40'}`}
           onError={() => setArt(false)}
         />
@@ -121,6 +129,11 @@ const SeasonBanner = ({ onOpen }) => {
               {progress ? (
                 <p className="text-sm leading-snug text-plush-200" data-season-progress>{progress}</p>
               ) : null}
+              {door?.open && !upcoming && !preview ? (
+                <p className="text-sm leading-snug text-plush-100" data-party-door="">
+                  {door.claimed ? PARTY_DONE : partyShut(door.night, door.nights)}
+                </p>
+              ) : null}
             </>
           )}
         </div>
@@ -130,7 +143,7 @@ const SeasonBanner = ({ onOpen }) => {
             onClick={onOpen}
             className={`${upcoming ? 'btn-glass' : 'btn-brass'} h-11 w-full shrink-0 rounded-xl px-4 font-display text-sm font-bold sm:w-auto ${FOCUS_OUTLINE}`}
           >
-            {upcoming ? DOOR_BUTTON : FLOOR_BUTTON}
+            {upcoming ? DOOR_BUTTON : (door?.open && !door.claimed && !preview ? PARTY_SEE : FLOOR_BUTTON)}
           </button>
         )}
       </div>

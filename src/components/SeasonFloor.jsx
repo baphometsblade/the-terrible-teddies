@@ -9,6 +9,8 @@ import {
   FLOOR_KICKER, closesLine, floorClock, floorPacks, floorProgress, ownedOf,
 } from '@/lib/seasonFloorCopy';
 import { questReady, questState, questsFor } from '@/lib/seasonQuests';
+import { usePartyDoor } from '@/hooks/usePartyDoor';
+import PartyDoor from './PartyDoor';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { Progress } from '@/components/ui/progress';
@@ -31,6 +33,7 @@ const SeasonFloor = ({ season, comingSoon }) => {
   const ownedCards = useGameStore((state) => state.ownedCards);
   const seasonQuest = useGameStore((state) => state.seasonQuest);
   const [said, setSaid] = useState('');
+  const party = usePartyDoor();
   if (!season) return null;
 
   const preview = !comingSoon && season.status === 'preview';
@@ -85,6 +88,45 @@ const SeasonFloor = ({ season, comingSoon }) => {
         </>
       )}
 
+      {live && (
+        <PartyDoor door={party.door} pending={party.pending} said={party.said} onClaim={party.claim} />
+      )}
+
+      {quests.length > 0 && (
+        <div className="mt-5 border-t border-white/10 pt-4">
+          <h4 className="font-display text-lg font-extrabold text-white">While the party is on</h4>
+          <ul className="mt-2 space-y-3">
+            {quests.map((quest) => {
+              const done = questProgress.claimed.includes(quest.id);
+              const ready = questReady(quest, questProgress);
+              const have = questProgress[quest.stat] || 0;
+              return (
+                <li key={quest.id} className="text-sm text-plush-200">
+                  <span className="font-semibold text-white">{quest.name}. </span>
+                  {quest.line} {have}/{quest.target}.
+                  {ready && (
+                    <button
+                      type="button"
+                      onClick={() => claim(quest)}
+                      onKeyDown={ignoreKeyRepeat}
+                      className={`btn-brass mt-2 flex h-11 w-full items-center justify-center rounded-xl px-4 font-display text-sm font-bold sm:w-auto ${FOCUS_OUTLINE}`}
+                    >
+                      {`Take ${quest.name}`}
+                    </button>
+                  )}
+                  {done && (
+                    <span className="mt-1 flex items-center gap-1.5 text-plush-300">
+                      <Check aria-hidden="true" className="h-4 w-4 text-emerald-300" strokeWidth={3} />
+                      Taken.
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
       {live ? (
         <ul className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
           {ids.map((id) => {
@@ -126,41 +168,6 @@ const SeasonFloor = ({ season, comingSoon }) => {
             );
           })}
         </ul>
-      )}
-
-      {quests.length > 0 && (
-        <div className="mt-5 border-t border-white/10 pt-4">
-          <h4 className="font-display text-lg font-extrabold text-white">While the party is on</h4>
-          <ul className="mt-2 space-y-3">
-            {quests.map((quest) => {
-              const done = questProgress.claimed.includes(quest.id);
-              const ready = questReady(quest, questProgress);
-              const have = questProgress[quest.stat] || 0;
-              return (
-                <li key={quest.id} className="text-sm text-plush-200">
-                  <span className="font-semibold text-white">{quest.name}. </span>
-                  {quest.line} {have}/{quest.target}.
-                  {ready && (
-                    <button
-                      type="button"
-                      onClick={() => claim(quest)}
-                      onKeyDown={ignoreKeyRepeat}
-                      className={`btn-brass mt-2 flex h-11 w-full items-center justify-center rounded-xl px-4 font-display text-sm font-bold sm:w-auto ${FOCUS_OUTLINE}`}
-                    >
-                      {`Take ${quest.name}`}
-                    </button>
-                  )}
-                  {done && (
-                    <span className="mt-1 flex items-center gap-1.5 text-plush-300">
-                      <Check aria-hidden="true" className="h-4 w-4 text-emerald-300" strokeWidth={3} />
-                      Taken.
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
       )}
     </div>
   );

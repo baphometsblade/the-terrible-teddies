@@ -93,6 +93,29 @@ const Auth = ({ onPractice, practiceReturns = 0 }) => {
     (practiceRef.current || signUpRef.current)?.focus();
   }, [practiceReturns]);
   const gate = useGameStore((s) => practiceGate(s));
+  // The practice fight's chunk is the board. Start it once this screen is
+  // up and the browser is idle, so the tap is not the thing that begins the
+  // download, and so the download does not compete with the form becoming
+  // usable.
+  useEffect(() => {
+    if (gate !== 'offer' || !onPractice) return undefined;
+    let dead = false;
+    const run = () => {
+      if (!dead) import('./GameBoard/GameBoard').catch(() => {});
+    };
+    let cancel = () => {};
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(run, { timeout: 1500 });
+      cancel = () => window.cancelIdleCallback(id);
+    } else {
+      const id = setTimeout(run, 400);
+      cancel = () => clearTimeout(id);
+    }
+    return () => {
+      dead = true;
+      cancel();
+    };
+  }, [gate, onPractice]);
 
   // Typing again clears what the last attempt said.
   const changeField = (setter) => (e) => {

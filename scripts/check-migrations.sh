@@ -3031,6 +3031,111 @@ BEGIN
 END $$;
 SQL
 
+echo "==> Asserting party doors: Brisbane day, one claim, fixed coins, no anon, no direct write"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_a     UUID := 'a71a71a7-1111-4111-8111-111111111181';
+  v_b     UUID := 'b72b72b7-2222-4222-8222-222222222282';
+  v_json  JSONB;
+  v_rows  INTEGER;
+  v_open  BOOLEAN;
+  v_today DATE;
+  i       INTEGER;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_a), (v_b) ON CONFLICT DO NOTHING;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND p.proname = 'claim_party_door' AND p.prosecdef
+      AND p.pronargs = 0
+      AND EXISTS (SELECT 1 FROM unnest(p.proconfig) c WHERE c LIKE 'search_path=%')
+  ) THEN
+    RAISE EXCEPTION 'claim_party_door is not a zero-arg SECURITY DEFINER with a pinned search_path';
+  END IF;
+
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.party_doors'::regclass) THEN
+    RAISE EXCEPTION 'RLS is not enabled on party_doors';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND p.proname IN ('claim_party_door', 'party_door_view', 'party_door_payload')
+      AND has_function_privilege('anon', p.oid, 'EXECUTE')
+  ) THEN
+    RAISE EXCEPTION 'anon can EXECUTE a party door function';
+  END IF;
+
+  v_today := (pg_catalog.now() AT TIME ZONE 'Australia/Brisbane')::date;
+  SELECT EXISTS (
+    SELECT 1 FROM public.card_seasons s
+    WHERE s.id = 'naughty-list'
+      AND v_today >= (s.starts_at AT TIME ZONE 'Australia/Brisbane')::date
+      AND v_today < (s.ends_at AT TIME ZONE 'Australia/Brisbane')::date
+  ) INTO v_open;
+
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+
+  BEGIN
+    INSERT INTO public.party_doors (user_id, season_id, door_date, coins)
+    VALUES (v_a, 'naughty-list', v_today, 40);
+    RAISE EXCEPTION 'authenticated inserted a party door directly';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  IF NOT v_open THEN
+    v_json := public.claim_party_door();
+    IF v_json->>'open' IS DISTINCT FROM 'false' THEN
+      RAISE EXCEPTION 'a closed party answered %', v_json;
+    END IF;
+  ELSE
+    v_json := public.claim_party_door();
+    IF v_json->>'fresh' IS DISTINCT FROM 'true' OR (v_json->>'coins')::int IS DISTINCT FROM 40
+       OR (v_json->>'purse')::int IS DISTINCT FROM 40
+       OR v_json->>'door_date' IS DISTINCT FROM to_char(v_today, 'YYYY-MM-DD') THEN
+      RAISE EXCEPTION 'the first door was %', v_json;
+    END IF;
+    v_json := public.claim_party_door();
+    IF v_json->>'fresh' IS DISTINCT FROM 'false' OR (v_json->>'purse')::int IS DISTINCT FROM 40 THEN
+      RAISE EXCEPTION 'a second claim the same night paid again: %', v_json;
+    END IF;
+    -- Six more calls fill the window of eight. The ninth is refused.
+    FOR i IN 1..6 LOOP
+      PERFORM public.claim_party_door();
+    END LOOP;
+    BEGIN
+      PERFORM public.claim_party_door();
+      RAISE EXCEPTION 'the 9th claim in a minute was allowed';
+    EXCEPTION WHEN SQLSTATE 'PT429' THEN NULL;
+    END;
+  END IF;
+
+  RESET ROLE;
+
+  SELECT count(*) INTO v_rows FROM public.party_doors WHERE user_id = v_a;
+  IF v_open AND v_rows <> 1 THEN
+    RAISE EXCEPTION 'the open night stored % doors', v_rows;
+  END IF;
+  IF NOT v_open AND v_rows <> 0 THEN
+    RAISE EXCEPTION 'a closed night stored a door';
+  END IF;
+  SELECT count(*) INTO v_rows FROM public.party_doors WHERE user_id = v_b;
+  IF v_rows <> 0 THEN RAISE EXCEPTION 'another account received a door'; END IF;
+
+  -- B cannot see A's door through the view.
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_b::text, 'role', 'authenticated')::text, true);
+  v_json := public.party_door_view();
+  IF v_open AND (v_json->>'purse')::int IS DISTINCT FROM 0 THEN
+    RAISE EXCEPTION 'another account saw the purse: %', v_json;
+  END IF;
+
+  RAISE NOTICE 'party door assertions passed';
+END $$;
+SQL
+
 echo "==> Policies hoist auth.uid() and every foreign key has a covering index"
 "${PSQL[@]}" <<'SQL'
 -- The two performance-advisor lints this schema once failed, asserted here

@@ -5,9 +5,11 @@ import path from 'node:path';
 // path needed it until TeddyCard (drawn by the main menu) struck its cost on
 // BrassCoin, and that one import put the whole module in the entry chunk for
 // every visitor. The coin is now a leaf module (coin.jsx) that game-chrome
-// re-exports. This walks the static imports from src/main.jsx — dynamic
-// import() is the lazy boundary and is not followed — and fails if
-// game-chrome is reachable again.
+// re-exports. This walks static imports — dynamic import() is the lazy
+// boundary and is not followed — and fails if game-chrome is reachable.
+//
+// The age gate's entry stops at main.jsx's dynamic import of App. The game
+// chunk is walked from App.jsx, which is where the menu and the coin live.
 const SRC = path.resolve(__dirname, '../..');
 const EXTENSIONS = ['', '.js', '.jsx', '/index.js', '/index.jsx'];
 
@@ -26,7 +28,7 @@ const resolveImport = (from, spec) => {
 // `import x from '…'`, `import '…'` and `export … from '…'`, not `import(…)`.
 const STATIC_IMPORT = /^\s*(?:import|export)\s+(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]/gm;
 
-const bootGraph = () => {
+const graphFrom = (start) => {
   const seen = new Set();
   const walk = (file) => {
     if (seen.has(file) || !/\.jsx?$/.test(file)) return;
@@ -37,23 +39,35 @@ const bootGraph = () => {
       if (target) walk(target);
     }
   };
-  walk(path.join(SRC, 'main.jsx'));
+  walk(path.join(SRC, start));
   return seen;
 };
 
 describe('the boot path', () => {
-  const graph = bootGraph();
   const rel = (f) => path.relative(SRC, f);
+  const door = graphFrom('main.jsx');
+  const game = graphFrom('App.jsx');
 
-  it('finds the modules it should (the walk still works)', () => {
-    const files = [...graph].map(rel);
-    expect(files).toContain('App.jsx');
+  it('paints the door without the game, the store, or the card catalog', () => {
+    const files = [...door].map(rel);
+    expect(files).toContain(path.join('components', 'DoorGate.jsx'));
+    expect(files).toContain(path.join('components', 'BootScreen.jsx'));
+    expect(files).not.toContain('App.jsx');
+    expect(files).not.toContain(path.join('stores', 'gameStore.js'));
+    expect(files).not.toContain(path.join('components', 'MainMenu.jsx'));
+    expect(files).not.toContain(path.join('lib', 'productEvents.js'));
+  });
+
+  it('finds the menu and the coin once the game chunk is the root', () => {
+    const files = [...game].map(rel);
     expect(files).toContain(path.join('components', 'MainMenu.jsx'));
     expect(files).toContain(path.join('components', 'TeddyCard.jsx'));
     expect(files).toContain(path.join('components', 'ui', 'coin.jsx'));
   });
 
-  it('does not reach game-chrome.jsx, which belongs to the lazy dialogs', () => {
-    expect([...graph].map(rel)).not.toContain(path.join('components', 'ui', 'game-chrome.jsx'));
+  it('does not reach game-chrome.jsx from the door or the game chunk', () => {
+    const chrome = path.join('components', 'ui', 'game-chrome.jsx');
+    expect([...door].map(rel)).not.toContain(chrome);
+    expect([...game].map(rel)).not.toContain(chrome);
   });
 });

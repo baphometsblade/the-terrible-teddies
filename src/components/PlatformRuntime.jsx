@@ -1,7 +1,6 @@
 import { useEffect } from 'react';
 import { useSupabaseAuth } from '@/hooks/useSupabaseAuth';
 import { loadFeatureFlags } from '@/lib/featureFlags';
-import { armWebVitals } from '@/lib/productEvents';
 import { hasAnalyticsConsent } from '@/lib/consent';
 import { supabase } from '@/utils/supabaseClient';
 import { noteFailure, noteSuccess } from '@/lib/supabaseHealth';
@@ -18,7 +17,9 @@ const PlatformRuntime = () => {
   }, []);
 
   useEffect(() => {
-    if (hasAnalyticsConsent()) armWebVitals();
+    if (hasAnalyticsConsent()) {
+      import('@/lib/productEvents').then((mod) => mod.armWebVitals()).catch(() => {});
+    }
   }, []);
 
   useEffect(() => {

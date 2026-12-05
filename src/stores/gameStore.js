@@ -45,6 +45,7 @@ import { collectiblePool, getSeasonSnapshot, isCardAvailable, seasonsForPacks } 
 import { weightedPick, weightedRows } from '@/lib/packRoll';
 import { BUNDLED_SEASON_IDS, evergreenCards } from '@/data/seasonsCatalog';
 import { bumpSeasonQuest, normalizeSeasonQuest, questReady, questsFor } from '@/lib/seasonQuests';
+import { PARTY_DOOR_COINS, PARTY_PURSE_CAP } from '@/lib/partyDoor';
 
 export const ALL_CARDS = [
   // Common (Starter Cards)
@@ -294,6 +295,10 @@ const initialState = {
   // credited locally. Login/purchase only credits the positive delta above this
   // mark, so spent gems are never restored by re-reading the server balance.
   lastSyncedServerGems: 0,
+  // Coins already credited from the party-door purse. Login and a claim
+  // credit only the rise above this, so a door taken on another device
+  // lands once and a re-read cannot pay it again. Reset keeps the mark.
+  lastSyncedPartyCoins: 0,
   // Which account this save belongs to. The persisted store is one device-wide
   // localStorage key, so without an owner stamp a second account signing in on
   // the same device inherits the first player's coins, cards, level AND their
@@ -652,7 +657,7 @@ export const normalizeSave = (persisted) => {
   for (const k of ['coins', 'gems', 'xp', 'level', 'cardPacks', 'premiumPacks',
     'legendaryPacks', 'weekWins', 'weekCoinsEarned', 'weekStreak', 'weekBestStreak', 'weekNewCards',
     'consecutiveLogins', 'totalWins', 'totalLosses', 'currentWinStreak', 'bestWinStreak',
-    'lastSyncedServerGems', 'cloudRev', 'gemDebt', 'dailyStreak', 'dailyBest',
+    'lastSyncedServerGems', 'lastSyncedPartyCoins', 'cloudRev', 'gemDebt', 'dailyStreak', 'dailyBest',
     'comebackWins', 'streakShields', 'weekBattles', 'weekDamage', 'weekCards',
     'packPity', 'packOpens', 'packCoinSpent', 'packCoinBack', 'sellbackToday',
     'earnedOpensToday', 'skipsToday', 'paidRerollsToday', 'crawlGateUntil', 'weekPvpWins']) {
@@ -678,6 +683,13 @@ export const normalizeSave = (persisted) => {
   s.crawlGatedStop = dayish(persisted?.crawlGatedStop);
   // A debt is a count of gems: never negative, which would be a credit.
   s.gemDebt = Math.max(0, s.gemDebt);
+  // A party-door mark is a whole number of doors, never a credit and never
+  // past the purse the server will admit.
+  {
+    const whole = Number.isInteger(s.lastSyncedPartyCoins) ? s.lastSyncedPartyCoins : 0;
+    const stepped = whole - (whole % PARTY_DOOR_COINS);
+    s.lastSyncedPartyCoins = Math.min(PARTY_PURSE_CAP, Math.max(0, stepped));
+  }
   s.pendingGemCharges = Array.isArray(persisted?.pendingGemCharges)
     ? persisted.pendingGemCharges.filter((n) => typeof n === 'number' && n > 0 && n < 100000).slice(0, 20)
     : [];
@@ -966,6 +978,19 @@ export const useGameStore = create(
       noteServerGemSpend: (balance) => {
         if (typeof balance !== 'number' || Number.isNaN(balance)) return;
         set({ lastSyncedServerGems: balance });
+      },
+
+      // Credit party-door coins the server has recorded and this save has
+      // not. A purse that falls, or that is not a whole number of the
+      // door's coins, changes nothing: doors are not clawed back, and a
+      // made-up total is not a purse.
+      reconcilePartyDoor: (purse, forUserId = null) => {
+        if (!Number.isInteger(purse) || purse < 0 || purse > PARTY_PURSE_CAP) return;
+        if (purse % PARTY_DOOR_COINS !== 0) return;
+        const state = get();
+        if (forUserId && state.ownerUserId && state.ownerUserId !== forUserId) return;
+        const delta = purse - state.lastSyncedPartyCoins;
+        if (delta > 0) set({ coins: state.coins + delta, lastSyncedPartyCoins: purse });
       },
       spendGems: (amount) => {
         const state = get();
@@ -2226,6 +2251,9 @@ export const useGameStore = create(
         // next different sign-in take the wiping branch that zeroes the mark.
         ownerUserId: get().ownerUserId,
         lastSyncedServerGems: get().lastSyncedServerGems,
+        // Same rule as the gem mark: wiping it would pay every door again
+        // on the next reconcile, after the reset had already taken the coins.
+        lastSyncedPartyCoins: get().lastSyncedPartyCoins,
         // And the cloud save's bookkeeping, so the reset reaches the account
         // as an ordinary change from the rev this device was in step with.
         // Zeroed, the reset save would read as one this device never synced,
@@ -2246,7 +2274,8 @@ export const useGameStore = create(
       // exception escapes before React mounts. This one does not throw.
       storage: createJSONStorage(() => browserLocalStorage()),
       // 6 is the polish wardrobe. 7 runs normalizeSave for the back room.
-      version: 7,
+      // 8 records the party-door purse mark.
+      version: 8,
       // Don't persist in-flight UI state
       partialize: (state) => {
         const {
