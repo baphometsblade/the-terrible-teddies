@@ -6,8 +6,10 @@ import { LADDER_RETRY_MS, REWARD_FLOOR_MS, REWARD_RETRY_MS } from './rewardTicke
 
 const dir = resolve(process.cwd(), 'supabase/migrations');
 const files = readdirSync(dir).filter((name) => name.endsWith('.sql')).sort();
-const latest = files.at(-1);
-const sql = readFileSync(resolve(dir, latest), 'utf8');
+// Named, not files.at(-1): a later migration must not make this suite read
+// the wrong file.
+const MIGRATION = '20261205210000_server_reward_proof.sql';
+const sql = readFileSync(resolve(dir, MIGRATION), 'utf8');
 
 function bodyOf(name) {
   const re = new RegExp(
@@ -20,8 +22,8 @@ function bodyOf(name) {
 
 describe('server reward proof', () => {
   it('is the migration after every one that was already on main', () => {
-    expect(latest).toBe('20261205210000_server_reward_proof.sql');
-    expect(latest > '20261205200000_perf_advisor_money_rls.sql').toBe(true);
+    expect(files).toContain(MIGRATION);
+    expect(files.indexOf(MIGRATION)).toBeGreaterThan(files.indexOf('20261205200000_perf_advisor_money_rls.sql'));
   });
 
   it('redeems a house win from a server ticket, once, after the floor', () => {
@@ -50,6 +52,17 @@ describe('server reward proof', () => {
     expect(report.body).toMatch(/social_rate_limit\('social_result'\)/);
     expect(report.body).not.toMatch(/p_rating|p_delta/);
     expect(LADDER_RETRY_MS).toBeGreaterThan(15_000);
+  });
+
+  it('locks both ladder rows in uuid order before the attested cap reads one', () => {
+    const { body } = bodyOf('report_ladder_result');
+    const low = body.indexOf('ladder_touch(v_low)');
+    const high = body.indexOf('ladder_touch(v_high)');
+    const cap = body.indexOf('SELECT day_attested');
+    expect(low).toBeGreaterThan(-1);
+    expect(high).toBeGreaterThan(low);
+    expect(cap).toBeGreaterThan(high);
+    expect(body).not.toMatch(/ladder_touch\(v_uid\)/);
   });
 
   it('pays a live brawl only when the stored winner agrees', () => {

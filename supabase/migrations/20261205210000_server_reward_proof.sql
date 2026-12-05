@@ -209,10 +209,20 @@ BEGIN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'early');
   END IF;
 
+  -- Both ladder rows are locked in uuid order before anything reads or moves
+  -- them, so a challenger and a ghost reporting against each other at the
+  -- same moment cannot deadlock.
+  IF v_uid < v_match.ghost_id THEN
+    v_low := v_uid; v_high := v_match.ghost_id;
+  ELSE
+    v_low := v_match.ghost_id; v_high := v_uid;
+  END IF;
+  PERFORM public.ladder_touch(v_low);
+  PERFORM public.ladder_touch(v_high);
+
   -- Twenty-four attested wins a day. Past that the ticket still closes, so
   -- it cannot be replayed tomorrow, and neither book moves.
   IF v_won THEN
-    PERFORM public.ladder_touch(v_uid);
     SELECT day_attested INTO v_attested FROM public.ladder_players WHERE user_id = v_uid;
     IF COALESCE(v_attested, 0) >= 24 THEN
       UPDATE public.ladder_matches SET
@@ -230,14 +240,6 @@ BEGIN
 
   v_delta := public.ladder_delta(v_match.challenger_rating, v_match.ghost_rating, v_won);
   v_theirs := public.ladder_delta(v_match.ghost_rating, v_match.challenger_rating, NOT v_won);
-
-  IF v_uid < v_match.ghost_id THEN
-    v_low := v_uid; v_high := v_match.ghost_id;
-  ELSE
-    v_low := v_match.ghost_id; v_high := v_uid;
-  END IF;
-  PERFORM public.ladder_touch(v_low);
-  PERFORM public.ladder_touch(v_high);
 
   IF v_uid = v_low THEN
     v_applied := public.ladder_grant(v_uid, v_delta, v_won);
