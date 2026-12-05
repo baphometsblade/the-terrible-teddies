@@ -114,14 +114,19 @@ export const sessionUserId = async () => {
   return data?.session?.user?.id ?? null;
 };
 
-// Tonight's door. A missing migration, a signed-out session, or a closed
-// season answers null: the door stays hidden and nothing is credited.
-// Any other error is thrown, so a failed read is not stored as "no door".
+// Tonight's door. A closed season answers null: the door stays hidden and
+// nothing is credited. A missing migration is thrown, like a network error,
+// so the client can ask again once the function exists. It is not stored as
+// "there is no door".
 const readPartyDoor = async (fn) => {
   const { data, error } = await supabase.rpc(fn);
   if (error) {
-    if (titleRpcMissing(error)) return null;
     console.error('Party door:', error.message);
+    if (titleRpcMissing(error)) {
+      const missing = new Error('party door unavailable');
+      missing.code = 'party_door_unavailable';
+      throw missing;
+    }
     throw error;
   }
   return parsePartyDoor(data);

@@ -18,15 +18,36 @@ let snapshotUid = null;
 let readFailed = false;
 const listeners = new Set();
 
-const publish = (door, uid) => {
-  snapshot = door;
-  snapshotUid = uid;
-  for (const listener of listeners) listener(door, uid);
+// A read or a claim that never answers must not hold the button. Long enough
+// for a slow round trip, short enough that a hung request can be tried again.
+const READ_MS = 12000;
+const CLAIM_MS = 20000;
+
+const withDeadline = (work, ms, label) => {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(label);
+      err.code = 'timeout';
+      reject(err);
+    }, ms);
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 };
 
 const stillCurrent = (uid, serial) => (
   latestSerial.get(uid) === serial && useGameStore.getState().ownerUserId === uid
 );
+
+const markReadFailed = (uid, serial) => {
+  if (stillCurrent(uid, serial)) readFailed = true;
+};
+
+const publish = (door, uid) => {
+  snapshot = door;
+  snapshotUid = uid;
+  for (const listener of listeners) listener(door, uid);
+};
 
 export function dropPartyDoor() {
   nextSerial += 1;
@@ -55,17 +76,37 @@ export function refreshPartyDoor(forUserId, { fresh = false } = {}) {
   latestSerial.set(uid, serial);
   let promise;
   promise = (async () => {
-    const asked = await sessionUserId();
-    if (!stillCurrent(uid, serial) || asked !== uid) return null;
-    let door;
+    let asked;
     try {
-      door = await fetchPartyDoor();
+      asked = await sessionUserId();
     } catch (err) {
-      if (stillCurrent(uid, serial)) readFailed = true;
+      markReadFailed(uid, serial);
       throw err;
     }
-    const still = await sessionUserId();
-    if (!stillCurrent(uid, serial) || still !== uid) return null;
+    if (!stillCurrent(uid, serial)) return null;
+    if (asked !== uid) {
+      markReadFailed(uid, serial);
+      return null;
+    }
+    let door;
+    try {
+      door = await withDeadline(fetchPartyDoor(), READ_MS, 'party door timed out');
+    } catch (err) {
+      markReadFailed(uid, serial);
+      throw err;
+    }
+    let still;
+    try {
+      still = await sessionUserId();
+    } catch (err) {
+      markReadFailed(uid, serial);
+      throw err;
+    }
+    if (!stillCurrent(uid, serial)) return null;
+    if (still !== uid) {
+      markReadFailed(uid, serial);
+      return null;
+    }
     readFailed = false;
     publish(door, uid);
     if (door) useGameStore.getState().reconcilePartyDoor(door.purse, uid);
@@ -97,9 +138,12 @@ export function publishPartyDoor(door, uid) {
 export function settlePartyClaim({ next, uid }) {
   if (!uid || useGameStore.getState().ownerUserId !== uid) return null;
   if (!next) return PARTY_QUIET;
-  publishPartyDoor(next, uid);
+  // A claim that left before midnight must not paint yesterday's "already
+  // open" over the door a newer read has already shown for tonight.
+  const olderThanShown = snapshotUid === uid && snapshot?.doorDate && next.doorDate < snapshot.doorDate;
+  if (!olderThanShown) publishPartyDoor(next, uid);
   useGameStore.getState().reconcilePartyDoor(next.purse, uid);
-  return next.claimed ? partyPaid(next.coins) : PARTY_QUIET;
+  return olderThanShown ? null : (next.claimed ? partyPaid(next.coins) : PARTY_QUIET);
 }
 
 export function subscribePartyDoor(listener) {
@@ -147,6 +191,7 @@ export function usePartyDoor() {
     claimToken.current += 1;
     busy.current = false;
     setPending(false);
+    setSaid('');
     if (import.meta.env.MODE === 'test') return undefined;
     if (!uid) {
       setHeld(null);
@@ -157,8 +202,17 @@ export function usePartyDoor() {
     const unsub = subscribePartyDoor((next, nextUid) => {
       if (nextUid === uid) setHeld(next ? { uid, door: next } : null);
     });
-    const ask = (fresh = false) => refreshPartyDoor(uid, { fresh }).catch((err) => {
+    let retries = 0;
+    let retryTimer = 0;
+    const ask = (fresh = false) => refreshPartyDoor(uid, { fresh }).then(() => {
+      retries = 0;
+    }).catch((err) => {
       console.error('Party door:', err?.message || err);
+      // One short run of retries while the tab is open. After that, coming
+      // back to the tab or Brisbane midnight asks again. Not a loop.
+      if (document.visibilityState !== 'visible' || retries >= 3) return;
+      retries += 1;
+      retryTimer = window.setTimeout(() => ask(true), 4000 * retries);
     });
     ask(false);
     // A tab that stays open across Brisbane midnight would otherwise keep
@@ -182,6 +236,7 @@ export function usePartyDoor() {
     document.addEventListener('visibilitychange', onVis);
     return () => {
       clearTimeout(timer);
+      clearTimeout(retryTimer);
       document.removeEventListener('visibilitychange', onVis);
       unsub();
     };
@@ -194,19 +249,28 @@ export function usePartyDoor() {
     const token = claimToken.current;
     busy.current = true;
     setPending(true);
+    let gaveUp = false;
+    const giveUp = setTimeout(() => {
+      gaveUp = true;
+      if (claimToken.current !== token) return;
+      busy.current = false;
+      setPending(false);
+      setSaid(PARTY_QUIET);
+    }, CLAIM_MS);
     (async () => {
       const asked = await sessionUserId();
       if (claimToken.current !== token || asked !== claimUid || useGameStore.getState().ownerUserId !== claimUid) return;
-      const next = await claimPartyDoorRpc();
+      const next = await withDeadline(claimPartyDoorRpc(), CLAIM_MS, 'party door claim timed out');
       const still = await sessionUserId();
       if (claimToken.current !== token || still !== claimUid || useGameStore.getState().ownerUserId !== claimUid) return;
       const line = settlePartyClaim({ next, uid: claimUid });
-      if (line) setSaid(line);
+      if (line && !gaveUp) setSaid(line);
     })().catch((err) => {
       console.error('Party door:', err?.message || err);
-      if (claimToken.current === token && useGameStore.getState().ownerUserId === claimUid) setSaid(PARTY_QUIET);
+      if (!gaveUp && claimToken.current === token && useGameStore.getState().ownerUserId === claimUid) setSaid(PARTY_QUIET);
     }).finally(() => {
-      if (claimToken.current !== token) return;
+      clearTimeout(giveUp);
+      if (gaveUp || claimToken.current !== token) return;
       busy.current = false;
       setPending(false);
     });

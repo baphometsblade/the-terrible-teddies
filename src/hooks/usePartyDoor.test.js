@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGameStore } from '@/stores/gameStore';
-import { PARTY_DOOR_COINS, brisbaneDate, parsePartyDoor } from '@/lib/partyDoor';
+import { PARTY_DOOR_COINS, brisbaneDate, parsePartyDoor, shiftIsoDate } from '@/lib/partyDoor';
 import {
   partyDoorNeedsRetry, publishPartyDoor, refreshPartyDoor, resetPartyDoorForTests,
   settlePartyClaim, subscribePartyDoor,
@@ -113,16 +113,39 @@ describe('the party door, per account', () => {
 
   it('keeps the last good door when a read fails, and asks again', async () => {
     const today = brisbaneDate();
-    fetchPartyDoor.mockResolvedValueOnce(parsed('2026-12-05', []));
+    const seen = [];
+    const unsub = subscribePartyDoor((door) => seen.push(door?.doorDate ?? null));
+    fetchPartyDoor.mockResolvedValueOnce(parsed(today, []));
     await refreshPartyDoor('account-a');
     fetchPartyDoor.mockRejectedValueOnce(new Error('offline'));
     await expect(refreshPartyDoor('account-a', { fresh: true })).rejects.toThrow('offline');
+    expect(seen).toEqual([today]);
     expect(partyDoorNeedsRetry(today)).toBe(true);
-    fetchPartyDoor.mockResolvedValueOnce(parsed('2026-12-05', ['2026-12-05']));
+    fetchPartyDoor.mockResolvedValueOnce(parsed(today, [today]));
     const door = await refreshPartyDoor('account-a', { fresh: true });
     expect(door.claimed).toBe(true);
     expect(partyDoorNeedsRetry(today)).toBe(false);
     expect(useGameStore.getState().coins).toBe(500 + PARTY_DOOR_COINS);
+    expect(seen).toEqual([today, today]);
+    unsub();
+  });
+
+  it('does not let a claim from the previous night cover tonight', async () => {
+    const today = brisbaneDate();
+    const yesterday = shiftIsoDate(today, -1);
+    const seen = [];
+    const unsub = subscribePartyDoor((door) => seen.push(door?.doorDate ?? null));
+    fetchPartyDoor.mockResolvedValueOnce(parsed(today, []));
+    await refreshPartyDoor('account-a');
+    expect(settlePartyClaim({ next: parsed(yesterday, [yesterday]), uid: 'account-a' })).toBeNull();
+    expect(seen).toEqual([today]);
+    unsub();
+  });
+
+  it('treats a session that is not this account as a failed read', async () => {
+    sessionUserId.mockResolvedValue('someone-else');
+    await expect(refreshPartyDoor('account-a')).resolves.toBeNull();
+    expect(partyDoorNeedsRetry(brisbaneDate())).toBe(true);
   });
 
   it('credits a purse a refresh found, and a one-argument publish stays on this account', () => {
