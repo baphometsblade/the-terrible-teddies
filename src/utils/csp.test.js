@@ -162,6 +162,7 @@ describe('CSP script-src hash matches the actual inline script in index.html', (
     const celebrate = readFileSync(resolve(process.cwd(), 'src/lib/celebrate.js'), 'utf8');
     expect(celebrate).toMatch(/from 'canvas-confetti'/);
     expect(celebrate).not.toMatch(/useWorker:\s*false/);
+    // The call that actually builds the worker is e2e/csp-worker.spec.js.
   });
 
   it('index.html has no dynamically-injected inline event-handler or style attributes', () => {
