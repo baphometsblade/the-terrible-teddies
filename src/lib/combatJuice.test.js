@@ -29,6 +29,14 @@ describe('pulseImpact', () => {
     vi.unstubAllGlobals();
   });
 
+  it('stays quiet when the Haptics switch is off', () => {
+    const vibrate = vi.fn(() => true);
+    vi.stubGlobal('navigator', { vibrate });
+    expect(pulseImpact(classifyHit({ dmg: 1, killed: true }), { enabled: false })).toBe(false);
+    expect(vibrate).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
   it('asks for a short pattern when vibrate exists', () => {
     const vibrate = vi.fn(() => true);
     vi.stubGlobal('navigator', { vibrate });
@@ -62,6 +70,14 @@ describe('motionReduced', () => {
     document.documentElement.dataset.motion = 'on';
     expect(motionReduced()).toBe(false);
     delete document.documentElement.dataset.motion;
+  });
+});
+
+describe('the Haptics switch is what a hard hit asks', () => {
+  const board = readFileSync(resolve(process.cwd(), 'src/components/GameBoard/GameBoard.jsx'), 'utf8');
+
+  it('passes the switch into the buzz', () => {
+    expect(board).toMatch(/pulseImpact\(wave\.impact, \{[^}]*enabled: useGameStore\.getState\(\)\.hapticsEnabled/s);
   });
 });
 

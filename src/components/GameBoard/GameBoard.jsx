@@ -22,7 +22,7 @@ import { PRACTICE } from '@/lib/practice';
 import { fatigueForEmptyDraw, fatigueLine } from '@/lib/fatigue';
 import { applyMulligan, mulliganKeptLine, mulliganOpponentDeck, mulliganOpponentLine, mulliganSwapLine } from '@/lib/mulligan';
 import { anchorCoachTarget } from '@/lib/coachAnchor';
-import { shouldFatigue } from '@/lib/dailyFight';
+import { nightlyReturn, shouldFatigue } from '@/lib/dailyFight';
 import { syncBattleResult, syncPlayerLevel } from '../../utils/supabaseClient';
 import { OPPONENT_ENERGY_BY_DIFFICULTY } from '../../utils/opponentAI';
 import { planOpponentPlays, planAttackTarget, orderAttackers, mindLine } from '../../utils/opponentMind';
@@ -582,12 +582,20 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     gems,
     cardPacks,
     unlockedCosmetics,
+    dailyKey,
+    dailyResult,
+    dailyStreak,
   } = useGameStore();
 
   // Battle Pass cosmetics: premium card frames on the player's own cards (never
   // Chuck's), and unlocked table emotes. Pure derivations, cheap per render.
   const cosmeticBorder = bestOwnedBorder(unlockedCosmetics);
   const emotes = ownedEmotes(unlockedCosmetics);
+  // The tile already says one sitting. The result says the same thing, from
+  // the record settleDaily just wrote, and does not offer another fight.
+  const nightlyLine = daily && dailyKey === daily.key
+    ? nightlyReturn({ dailyResult, dailyStreak }).line
+    : null;
 
   // Accumulate per-game stats for challenge/achievement tracking
   // damageTaken is what the 'Flawless' achievement actually means. Final HP
@@ -980,7 +988,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     if (wave) {
       const gen = ++shakeGen.current;
       setBoardShake(wave.shake);
-      pulseImpact(wave.impact, { reduced: motionReduced() });
+      pulseImpact(wave.impact, {
+        reduced: motionReduced(),
+        enabled: useGameStore.getState().hapticsEnabled,
+      });
       safeTimeout(() => {
         if (shakeGen.current === gen) setBoardShake(null);
       }, 420);
@@ -3060,6 +3071,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               {practice && (
                 <p className="relative mb-5 text-sm leading-snug text-plush-200">{PRACTICE.result}</p>
               )}
+              {nightlyLine && (
+                <p data-nightly-return="" role="status" className="relative mb-4 text-sm font-semibold leading-snug text-brass-200">
+                  {nightlyLine}
+                </p>
+              )}
               {/* Upsell nudge — only shown when player is low on resources */}
               {!practice && (cardPacks === 0 || gems < 50) && (onOpenShop || onBackToMenu) && (
                 <motion.div
@@ -3108,14 +3124,16 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     Pressed from the keys, the focus goes on to the new game's
                     End Turn: this button goes with the panel, and the focus
                     went to the page. A ladder ticket is one result, so it
-                    has no Play Again: Menu takes the focus instead. A practice
-                    hand's first focus is the sign-up that keeps the tab. */}
+                    has no Play Again: Menu takes the focus instead. A nightly
+                    sitting is the same: the tile says no rematch, and Play
+                    Again was a second fight the night had already closed.
+                    A practice hand's first focus is the sign-up that keeps the tab. */}
                 {practice && onBackToMenu && (
                   <button type="button" data-autofocus="" onClick={onBackToMenu} className={`${ACTION} btn-brass w-full`}>
                     {PRACTICE.keep}
                   </button>
                 )}
-                {!brawl && (
+                {!brawl && !daily && (
                   <button
                     type="button"
                     data-autofocus={practice ? undefined : ''}
@@ -3129,7 +3147,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   </button>
                 )}
                 {onBackToMenu && !practice && (
-                  <button type="button" data-autofocus={brawl ? '' : undefined} onClick={onBackToMenu} className={`${ACTION} btn-glass min-w-[6rem]`}>
+                  <button type="button" data-autofocus={brawl || daily ? '' : undefined} onClick={onBackToMenu} className={`${ACTION} btn-glass min-w-[6rem]`}>
                     Menu
                   </button>
                 )}

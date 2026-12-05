@@ -108,6 +108,30 @@ export const shouldFatigue = ({ deckEmpty, turn, fatigueFromTurn }) =>
  * A win continues the streak only when yesterday was also a win. A missed day
  * starts it over. A loss zeroes it.
  */
+/**
+ * What the menu badge and the result panel say once tonight is booked.
+ * A win keeps the streak in view. A loss says when to come back: "Sat"
+ * read as a weekday. An unplayed night is just open. No exclamation marks.
+ */
+export const nightlyReturn = ({ dailyResult, dailyStreak } = {}) => {
+  if (dailyResult === 'win') {
+    const n = Number(dailyStreak) || 0;
+    return {
+      badge: `${n} streak`,
+      line: n > 1
+        ? `Streak ${n}. The seat is cold until tomorrow.`
+        : 'Tonight is on the books. The seat is cold until tomorrow.',
+    };
+  }
+  if (dailyResult === 'loss') {
+    return {
+      badge: 'Tomorrow',
+      line: 'You sat tonight. Come back tomorrow.',
+    };
+  }
+  return { badge: 'Open', line: null };
+};
+
 export const nextDailyRecord = (state, won, key) => {
   if (!key || (state?.dailyKey === key && state?.dailyResult)) return null;
   const continued = won && state?.dailyResult === 'win' && state?.dailyKey === previousLocalDate(key);

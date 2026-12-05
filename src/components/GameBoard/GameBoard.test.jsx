@@ -14,6 +14,12 @@ vi.mock('../../utils/supabaseClient', () => ({
 // jsdom has no canvas to throw confetti on; the tests only need to know it
 // was asked for.
 vi.mock('@/lib/celebrate', () => ({ celebrate: vi.fn() }));
+// A finished fight posts its tape. There is no backend here, and the client
+// reads a session off supabase, which the store mock above does not export.
+vi.mock('@/lib/replay/client', () => ({
+  saveReplay: () => Promise.resolve(null),
+  openReplay: () => {},
+}));
 // Chuck's crew is random every fight. A test that needs his damage to be
 // countable sets `fixedCrew.cards` to the crew it wants, and gets exactly
 // that; with none set, the real builder deals as it always does.
@@ -82,6 +88,10 @@ beforeEach(() => {
     difficulty: 'easy',
     firstFightSeen: false,
     currentDeck: fresh.currentDeck,
+    dailyKey: null,
+    dailyResult: null,
+    dailyStreak: 0,
+    dailyBest: 0,
   });
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -175,6 +185,26 @@ describe('GameBoard', () => {
     expect(said).toContain(modifier.rules);
     const hp = container.querySelector('[aria-label^="Your health"]')?.getAttribute('aria-label');
     expect(hp).toContain('25 of');
+  });
+
+  it('closes a nightly sitting on the result: no rematch, and tomorrow is named', async () => {
+    const modifier = MODIFIERS.find((mod) => mod.id === 'open-bar');
+    await renderBoard({
+      onBackToMenu: () => {},
+      daily: {
+        key: '2026-11-06',
+        modifier,
+        crewName: 'The Door Staff',
+        deck: ALL_CARDS.filter((card) => card.type === 'action').slice(0, 4),
+      },
+    });
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+    expect(button('Play Again')).toBeUndefined();
+    expect(button('Menu')?.hasAttribute('data-autofocus')).toBe(true);
+    expect(container.querySelector('[data-nightly-return]')?.textContent).toBe('You sat tonight. Come back tomorrow.');
+    expect(useGameStore.getState().dailyResult).toBe('loss');
+    expect(useGameStore.getState().dailyKey).toBe('2026-11-06');
   });
 
   it('charges fatigue when the opening draw finds an empty deck', async () => {
