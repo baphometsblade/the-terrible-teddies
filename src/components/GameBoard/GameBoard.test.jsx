@@ -279,6 +279,23 @@ describe('GameBoard result panel', () => {
     celebrate.mockClear();
   });
 
+  it('asks a practice hand to sign up, and does not send them to the shop', async () => {
+    useGameStore.setState(useGameStore.getInitialState(), true);
+    const onBackToMenu = vi.fn();
+    await renderBoard({ practice: true, onBackToMenu });
+    expect(container.querySelector('[data-practice]')?.textContent).toBe('Practice');
+    expect(container.querySelector('h1').textContent).toBe('Practice battle against Chuck');
+    const panel = await concede();
+    expect(button('Sign up to keep the tab')).not.toBeUndefined();
+    expect(panel.querySelector('[data-autofocus]')?.textContent).toBe('Sign up to keep the tab');
+    expect(panel.textContent).toContain('This tab stays on this device until you sign up.');
+    expect(panel.textContent).not.toContain('Visit Shop');
+    expect(button('Play Again')).not.toBeUndefined();
+    expect(button('← Sign in')).not.toBeUndefined();
+    await act(async () => button('Sign up to keep the tab').click());
+    expect(onBackToMenu).toHaveBeenCalledTimes(1);
+  });
+
   it('shows the XP bar, and no level-up when there was none', async () => {
     seed({ level: 1, xp: 10, seasonXP: 10 });
     await renderBoard({ onBackToMenu: () => {} });
