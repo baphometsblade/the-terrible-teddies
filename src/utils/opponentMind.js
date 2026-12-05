@@ -103,10 +103,14 @@ const planHard = ({ deck, field, energy, maxField, enemyField, ownHp, maxHp }) =
 };
 
 const planEasy = ({ deck, field, energy, maxField, ownHp = 30, maxHp = 30 }) => {
-  const greedy = chooseOpponentPlays(deck, field.length, energy, maxField, field);
-  if (greedy.plays.length <= 1) return greedy;
-  const live = greedy.plays.filter((card) => wouldLand(card, { field, deck, ownHp, maxHp }));
-  const pool = live.length ? live : greedy.plays;
+  // Affordable on its own, against the turn's energy. A dearer heal dealt
+  // first must not spend the budget and hide a cheaper body behind it.
+  const candidates = deck.filter((card) => (
+    chooseOpponentPlays([card], field.length, energy, maxField, field).plays.length === 1
+  ));
+  if (candidates.length === 0) return { plays: [], remainingDeck: deck, energyLeft: energy };
+  const live = candidates.filter((card) => wouldLand(card, { field, deck, ownHp, maxHp }));
+  const pool = live.length ? live : candidates;
   const play = pool.reduce((best, card) => (
     costOf(card, field) < costOf(best, field) ? card : best
   ));

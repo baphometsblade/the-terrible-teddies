@@ -84,6 +84,17 @@ describe('planOpponentPlays', () => {
     expect(mind.remainingDeck.map((c) => c.id)).toEqual([75]);
   });
 
+  it('on easy skips a dearer full-bar heal when a cheaper body fits the same energy', () => {
+    const heal = { id: 75, name: 'Hair', type: 'special', cost: 3, effect: 'heal', amount: 5, attack: 0, defense: 0 };
+    const body = card(5, 2, 2, 2);
+    const mind = planOpponentPlays({
+      difficulty: 'easy', deck: [heal, body], field: [], energy: 3, ownHp: 30, maxHp: 30,
+    });
+    expect(mind.plays.map((c) => c.id)).toEqual([5]);
+    expect(mind.remainingDeck.map((c) => c.id)).toEqual([75]);
+    expect(mind.energyLeft).toBe(1);
+  });
+
   it('on easy still drinks when the heal is the only card it can afford', () => {
     const heal = { id: 75, name: 'Hair', type: 'special', cost: 1, effect: 'heal', amount: 5, attack: 0, defense: 0 };
     const body = card(5, 3, 2, 2);
