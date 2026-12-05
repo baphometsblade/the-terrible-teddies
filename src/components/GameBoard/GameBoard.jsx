@@ -24,6 +24,8 @@ import { applyMulligan, mulliganKeptLine, mulliganOpponentDeck, mulliganOpponent
 import { anchorCoachTarget } from '@/lib/coachAnchor';
 import { nightlyReturn, shouldFatigue } from '@/lib/dailyFight';
 import { syncBattleResult, syncPlayerLevel } from '../../utils/supabaseClient';
+import { closeRewardTicket, issueRewardTicket, syncPackWin } from '@/lib/packSync';
+import { armRewardTicket, createRewardSlot, settleRewardTicket } from '@/lib/rewardTicket';
 import { OPPONENT_ENERGY_BY_DIFFICULTY } from '../../utils/opponentAI';
 import { planOpponentPlays, planAttackTarget, orderAttackers, mindLine, holdLine } from '../../utils/opponentMind';
 import { attackLabel, blockedAttackLabel, faceAside, previewStrike, strikeBadge, strikePrompt } from '@/lib/combatPreview';
@@ -607,6 +609,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // nightly fight, so a re-render cannot re-deal the table.
   const brawlRef = useRef(brawl);
   brawlRef.current = brawl;
+  const practiceRef = useRef(practice);
+  practiceRef.current = practice;
+  // The server ticket for this house or practice fight. A ladder brawl has
+  // its own ticket and does not open one of these.
+  const rewardRef = useRef(createRewardSlot());
   const brawlSettledRef = useRef(false);
   const tauntRef = useRef(null);
   const [tauntPick, setTauntPick] = useState(null);
@@ -830,6 +837,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       // the streak or the challenges. One result, attested to the server.
       if (settleBrawl(false)) return;
       abandonHandledRef.current = true;
+      if (!rewardRef.current.settled) {
+        settleRewardTicket(rewardRef.current, false, syncPackWin, closeRewardTicket).catch(() => {});
+      }
       settleDaily(false);
       const stats = battleStatsRef.current;
       // The local record persists synchronously through the store — that is what
@@ -1198,6 +1208,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     barRef.current = { playerCut: 0, opponentCut: 0, playerTab: 0, opponentTab: 0 };
     const { currentDeck, difficulty: aiDifficulty } = useGameStore.getState();
     const brawlSpec = brawlRef.current;
+    if (!brawlSpec) {
+      armRewardTicket(
+        rewardRef.current,
+        practiceRef.current ? 'practice' : 'house',
+        issueRewardTicket,
+      ).catch(() => {});
+    }
     // A saved deck is piloted at normal, whatever the player has Chuck set to.
     dealtDifficultyRef.current = brawlSpec ? 'normal' : aiDifficulty;
     // Build player deck from store's currentDeck (card IDs mapped to ALL_CARDS)
@@ -1375,6 +1392,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           battleStatsRef.current.cardsPlayed,
           battleStatsRef.current.damageTaken
         );
+        settleRewardTicket(rewardRef.current, true, syncPackWin, closeRewardTicket).catch(() => {});
         const { coinsGain } = result;
         setBattleRewards(rewardsFrom(result, battleStatsRef.current));
         showLevelUp(result.progress);
@@ -1425,6 +1443,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           playerHealth,
           battleStatsRef.current.cardsPlayed
         );
+        settleRewardTicket(rewardRef.current, false, syncPackWin, closeRewardTicket).catch(() => {});
         const { coinsGain } = result;
         setBattleRewards(rewardsFrom(result, battleStatsRef.current));
         showLevelUp(result.progress);

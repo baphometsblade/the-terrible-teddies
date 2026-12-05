@@ -1438,6 +1438,28 @@ BEGIN
     RAISE EXCEPTION 'a ninth challenge link in a day was allowed: %', v_json;
   END IF;
 
+  -- Past 24 attested wins the ticket closes and neither book moves.
+  DELETE FROM public.ladder_matches WHERE challenger_id = v_a OR ghost_id = v_a;
+  DELETE FROM public.rate_limits WHERE user_id IN (v_a, v_b);
+  UPDATE public.ladder_players SET day_attested = 24 WHERE user_id = v_a;
+  SELECT wins, rating INTO v_wins, v_rating FROM public.ladder_players WHERE user_id = v_a;
+  SELECT rating INTO v_b_rating FROM public.ladder_players WHERE user_id = v_b;
+  v_json := public.open_challenge(v_code);
+  v_match := (v_json->>'match_id')::uuid;
+  IF v_match IS NULL THEN RAISE EXCEPTION 'attested-cap setup failed: %', v_json; END IF;
+  UPDATE public.ladder_matches
+     SET created_at = pg_catalog.now() - INTERVAL '1 minute'
+   WHERE id = v_match;
+  v_json := public.report_ladder_result(v_match, true, false);
+  IF (v_json->>'capped') IS DISTINCT FROM 'true' OR (v_json->>'delta')::int <> 0 THEN
+    RAISE EXCEPTION 'a win past the daily attested cap still paid: %', v_json;
+  END IF;
+  IF (SELECT wins FROM public.ladder_players WHERE user_id = v_a) <> v_wins
+     OR (SELECT rating FROM public.ladder_players WHERE user_id = v_a) <> v_rating
+     OR (SELECT rating FROM public.ladder_players WHERE user_id = v_b) <> v_b_rating THEN
+    RAISE EXCEPTION 'a capped win moved the book';
+  END IF;
+
   RAISE NOTICE 'social ladder assertions passed';
 END $$;
 SQL
@@ -1608,6 +1630,24 @@ BEGIN
     RAISE EXCEPTION 'an unknown mark was accepted';
   EXCEPTION WHEN invalid_parameter_value THEN NULL;
   END;
+
+  BEGIN
+    PERFORM claim_retention_mark('plaque_10');
+    RAISE EXCEPTION 'an unearned plaque was stored';
+  EXCEPTION WHEN SQLSTATE 'PT403' THEN NULL;
+  END;
+
+  RESET ROLE;
+  INSERT INTO public.players (user_id, level, total_damage_dealt)
+  VALUES (v_a, 10, 0)
+  ON CONFLICT (user_id) DO UPDATE SET level = 10, total_damage_dealt = 0;
+  INSERT INTO public.reward_tickets (user_id, kind, created_at, redeemed_at, won, counted)
+  VALUES
+    (v_a, 'house', pg_catalog.now() - INTERVAL '2 minutes', pg_catalog.now(), true, true),
+    (v_a, 'house', pg_catalog.now() - INTERVAL '3 minutes', pg_catalog.now(), true, true);
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
 
   SELECT claim_retention_mark('plaque_10') INTO v_fresh;
   IF v_fresh IS NOT TRUE THEN RAISE EXCEPTION 'the first plaque mark was not fresh (%)', v_fresh; END IF;
@@ -3215,6 +3255,8 @@ DECLARE
   v_wins INTEGER;
   v_gems INTEGER;
   v_denied BOOLEAN;
+  v_json JSONB;
+  v_ticket UUID;
 BEGIN
   IF EXISTS (
     SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -3226,15 +3268,60 @@ BEGIN
     RAISE EXCEPTION 'a client role can EXECUTE a rate-limit helper';
   END IF;
 
+  IF EXISTS (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND p.proname = 'record_pack_win'
+      AND pg_get_function_identity_arguments(p.oid) = ''
+  ) THEN
+    RAISE EXCEPTION 'record_pack_win() still counts a bare call';
+  END IF;
+
   PERFORM set_config('request.jwt.claims',
     json_build_object('sub', '$PACK_USER', 'role', 'authenticated')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM public.record_pack_win();
-  PERFORM public.record_pack_win();
+  v_json := public.issue_reward_ticket('house');
+  v_ticket := (v_json->>'ticket_id')::uuid;
+  IF v_ticket IS NULL THEN RAISE EXCEPTION 'no house ticket: %', v_json; END IF;
+  v_json := public.record_pack_win(v_ticket);
+  IF v_json->>'reason' IS DISTINCT FROM 'early' THEN
+    RAISE EXCEPTION 'an instant pack win was accepted: %', v_json;
+  END IF;
+  RESET ROLE;
+  UPDATE public.reward_tickets
+     SET created_at = pg_catalog.now() - INTERVAL '1 minute'
+   WHERE id = v_ticket;
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', '$PACK_USER', 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM public.record_pack_win(v_ticket);
+  PERFORM public.record_pack_win(v_ticket);
   RESET ROLE;
   SELECT wins INTO v_wins FROM public.pack_wallet WHERE user_id = '$PACK_USER';
   IF v_wins IS DISTINCT FROM 1 THEN
     RAISE EXCEPTION 'a retried pack win counted % times', v_wins;
+  END IF;
+
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', '$PACK_USER', 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_json := public.issue_reward_ticket('house');
+  v_ticket := (v_json->>'ticket_id')::uuid;
+  IF v_ticket IS NULL THEN RAISE EXCEPTION 'no second house ticket: %', v_json; END IF;
+  RESET ROLE;
+  UPDATE public.reward_tickets
+     SET created_at = pg_catalog.now() - INTERVAL '1 minute'
+   WHERE id = v_ticket;
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', '$PACK_USER', 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_json := public.record_pack_win(v_ticket);
+  IF v_json->>'reason' IS DISTINCT FROM 'repeat' THEN
+    RAISE EXCEPTION 'a second win inside 2 seconds was not collapsed: %', v_json;
+  END IF;
+  RESET ROLE;
+  SELECT wins INTO v_wins FROM public.pack_wallet WHERE user_id = '$PACK_USER';
+  IF v_wins IS DISTINCT FROM 1 THEN
+    RAISE EXCEPTION 'a collapsed pack win counted % times', v_wins;
   END IF;
   UPDATE public.pack_wallet
      SET win_marked_at = pg_catalog.now() - INTERVAL '3 seconds'
@@ -3242,7 +3329,7 @@ BEGIN
   PERFORM set_config('request.jwt.claims',
     json_build_object('sub', '$PACK_USER', 'role', 'authenticated')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM public.record_pack_win();
+  PERFORM public.record_pack_win(v_ticket);
   RESET ROLE;
   SELECT wins INTO v_wins FROM public.pack_wallet WHERE user_id = '$PACK_USER';
   IF v_wins IS DISTINCT FROM 2 THEN
@@ -3438,6 +3525,142 @@ if [ "$PACK_B" != "true" ] || [ "$PACK_OPENS" != "1" ] || [ "$PACK_RECEIPTS" != 
   exit 1
 fi
 echo "    ok   an overlapping pack nonce replayed the stored roll"
+
+echo "==> Asserting reward tickets, retention evidence, and live brawl settlement"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_house UUID := 'd0d0d0d0-d0d0-40d0-80d0-d0d0d0d0d0d0';
+  v_other UUID := 'e1e1e1e1-e1e1-41e1-81e1-e1e1e1e1e1e1';
+  v_win   UUID := 'f2f2f2f2-f2f2-42f2-82f2-f2f2f2f2f2f2';
+  v_lose  UUID := 'a3a3a3a3-a3a3-43a3-83a3-a3a3a3a3a3a3';
+  v_match UUID := 'b4b4b4b4-b4b4-44b4-84b4-b4b4b4b4b4b4';
+  v_json  JSONB;
+  v_ticket UUID;
+  v_wins  INTEGER;
+  v_pvp   INTEGER;
+  v_fresh BOOLEAN;
+  v_denied BOOLEAN;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_house), (v_other), (v_win), (v_lose) ON CONFLICT DO NOTHING;
+
+  IF EXISTS (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND p.proname IN ('issue_reward_ticket', 'record_pack_win', 'close_reward_ticket', 'claim_retention_mark')
+      AND has_function_privilege('anon', p.oid, 'EXECUTE')
+  ) THEN
+    RAISE EXCEPTION 'anon can execute a reward function';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND p.proname IN ('retention_earned', 'pvp_settle')
+      AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
+  ) THEN
+    RAISE EXCEPTION 'authenticated can execute a server-only reward helper';
+  END IF;
+
+  v_denied := FALSE;
+  BEGIN
+    EXECUTE 'SET LOCAL ROLE authenticated';
+    SELECT 1 FROM public.reward_tickets;
+    RAISE EXCEPTION 'authenticated read reward_tickets';
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_denied := TRUE;
+  END;
+  EXECUTE 'RESET ROLE';
+  IF NOT v_denied THEN RAISE EXCEPTION 'reward_tickets are readable'; END IF;
+
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_house::text, 'role', 'authenticated')::text, true);
+  v_json := public.issue_reward_ticket('house');
+  v_ticket := (v_json->>'ticket_id')::uuid;
+  UPDATE public.reward_tickets SET created_at = pg_catalog.now() - INTERVAL '1 minute' WHERE id = v_ticket;
+  PERFORM public.close_reward_ticket(v_ticket);
+  v_json := public.record_pack_win(v_ticket);
+  IF v_json->>'reason' IS DISTINCT FROM 'spent' THEN
+    RAISE EXCEPTION 'a closed ticket still counted as a win: %', v_json;
+  END IF;
+  SELECT COALESCE((SELECT wins FROM public.pack_wallet WHERE user_id = v_house), 0) INTO v_wins;
+  IF v_wins IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'a closed ticket moved wins to %', v_wins; END IF;
+
+  v_json := public.issue_reward_ticket('house');
+  v_ticket := (v_json->>'ticket_id')::uuid;
+  UPDATE public.reward_tickets SET created_at = pg_catalog.now() - INTERVAL '1 minute' WHERE id = v_ticket;
+  INSERT INTO public.pack_wallet (user_id, wins, reward_wins_today, reward_wins_day, win_marked_at)
+  VALUES (
+    v_house, 0, 48,
+    (pg_catalog.now() AT TIME ZONE 'utc')::date,
+    pg_catalog.now() - INTERVAL '1 hour'
+  )
+  ON CONFLICT (user_id) DO UPDATE SET
+    wins = 0,
+    reward_wins_today = 48,
+    reward_wins_day = EXCLUDED.reward_wins_day,
+    win_marked_at = EXCLUDED.win_marked_at;
+  v_json := public.record_pack_win(v_ticket);
+  IF (v_json->>'counted')::boolean IS NOT FALSE OR v_json->>'reason' IS DISTINCT FROM 'capped' THEN
+    RAISE EXCEPTION 'the 49th pack win of the day was counted: %', v_json;
+  END IF;
+  SELECT wins INTO v_wins FROM public.pack_wallet WHERE user_id = v_house;
+  IF v_wins IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'a capped pack win moved wins to %', v_wins; END IF;
+
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_other::text, 'role', 'authenticated')::text, true);
+  v_json := public.record_pack_win(v_ticket);
+  IF v_json->>'reason' IS DISTINCT FROM 'missing' THEN
+    RAISE EXCEPTION 'another account redeemed the ticket: %', v_json;
+  END IF;
+
+  -- A full legendary set in the server ledger can be starred. Commons cannot.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_house::text, 'role', 'authenticated')::text, true);
+  BEGIN
+    PERFORM public.claim_retention_mark('star_legendary');
+    RAISE EXCEPTION 'an empty legendary set was starred';
+  EXCEPTION WHEN SQLSTATE 'PT403' THEN NULL;
+  END;
+  INSERT INTO public.pack_owned (user_id, card_id)
+  SELECT v_house, c.id FROM public.pack_catalog c
+  WHERE c.rarity = 'legendary' AND public.pack_card_in_pool(c.id);
+  SELECT public.claim_retention_mark('star_legendary') INTO v_fresh;
+  IF v_fresh IS NOT TRUE THEN RAISE EXCEPTION 'a complete legendary set was refused'; END IF;
+
+  -- Live brawl: too fast, then agreed, then the same result does not pay twice.
+  INSERT INTO public.pvp_matches (
+    id, kind, status, version, seed, state, setup, rules, state_hash,
+    winner_seat, finish_reason, created_at
+  ) VALUES (
+    v_match, 'friend', 'finished', 2, 1,
+    '{"winner":"a","reason":"hp"}'::jsonb,
+    '{}'::jsonb, '{}'::jsonb, 'h',
+    'a', 'hp', pg_catalog.now()
+  );
+  INSERT INTO public.pvp_players (match_id, user_id, seat, rating, display_name) VALUES
+    (v_match, v_win, 'a', 1000, 'Ada'),
+    (v_match, v_lose, 'b', 1000, 'Bea');
+  INSERT INTO public.pvp_actions (match_id, action_id, user_id, turn_number, version, intent)
+  VALUES (v_match, gen_random_uuid(), v_win, 1, 1, '{"type":"end"}'::jsonb);
+
+  v_json := public.pvp_settle(v_match, '{"winner":"a"}'::jsonb, 'hp');
+  IF v_json->>'error' IS DISTINCT FROM 'early' THEN
+    RAISE EXCEPTION 'an instant brawl was paid: %', v_json;
+  END IF;
+  v_json := public.pvp_settle(v_match, '{"winner":"b"}'::jsonb, 'hp');
+  IF v_json->>'error' IS DISTINCT FROM 'disagree' THEN
+    RAISE EXCEPTION 'a disagreeing winner was accepted: %', v_json;
+  END IF;
+  UPDATE public.pvp_matches SET created_at = pg_catalog.now() - INTERVAL '1 minute' WHERE id = v_match;
+  v_json := public.pvp_settle(v_match, '{"winner":"a"}'::jsonb, 'hp');
+  IF (v_json->>'ok') IS DISTINCT FROM 'true' OR (v_json->>'winner_delta')::int <> 12 THEN
+    RAISE EXCEPTION 'an agreed brawl did not pay +12: %', v_json;
+  END IF;
+  v_json := public.pvp_settle(v_match, '{"winner":"a"}'::jsonb, 'hp');
+  IF (v_json->>'winner_delta')::int <> 12 THEN
+    RAISE EXCEPTION 'a second settle changed the receipt: %', v_json;
+  END IF;
+  SELECT pvp_wins INTO v_pvp FROM public.ladder_players WHERE user_id = v_win;
+  IF v_pvp IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'the brawl paid % times', v_pvp; END IF;
+
+  RAISE NOTICE 'reward proof assertions passed';
+END $$;
+SQL
 
 echo "==> Migrations apply cleanly and the security properties hold"
 

@@ -1,0 +1,56 @@
+// Clocks shared with supabase/migrations/20261205210000_server_reward_proof.sql.
+// A house or practice win cannot be proven from the client, so the server
+// only counts one that redeems a ticket it issued, after this long, and the
+// client retries once when the server says the fight was still too short.
+export const REWARD_FLOOR_MS = 15_000;
+export const REWARD_RETRY_MS = 16_000;
+export const LADDER_RETRY_MS = 16_000;
+
+export function createRewardSlot() {
+  return { current: null, settled: null };
+}
+
+/**
+ * Ask for a ticket for the fight that just started. The previous fight's
+ * settle is awaited first, so Play Again cannot abandon a win that is still
+ * being redeemed. The id lives on this fight, not on the slot, so the next
+ * deal cannot overwrite it.
+ */
+export function armRewardTicket(slot, kind, issue) {
+  const previous = slot.settled;
+  let id = null;
+  const ready = (async () => {
+    if (previous) await previous.catch(() => {});
+    try {
+      const issued = await issue(kind);
+      id = issued?.ticket_id ?? null;
+    } catch {
+      id = null;
+    }
+    return id;
+  })();
+  const fight = { ready, takeId: () => id, settled: null };
+  slot.current = fight;
+  slot.settled = null;
+  return ready;
+}
+
+/**
+ * Redeem the ticket for the fight currently dealt, once. A second call (the
+ * result and an unmount) returns the same job. The issue is awaited, so a
+ * fast win still has an id.
+ */
+export function settleRewardTicket(slot, won, syncWin, closeTicket) {
+  const fight = slot.current;
+  if (!fight) return Promise.resolve(null);
+  if (fight.settled) return fight.settled;
+  const job = (async () => {
+    await fight.ready.catch(() => {});
+    const id = fight.takeId();
+    if (!id) return null;
+    return won ? syncWin(id) : closeTicket(id);
+  })();
+  fight.settled = job;
+  slot.settled = job;
+  return job;
+}
