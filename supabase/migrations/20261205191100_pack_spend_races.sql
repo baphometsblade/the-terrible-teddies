@@ -31,6 +31,21 @@
 ALTER TABLE public.pack_wallet
   ADD COLUMN IF NOT EXISTS win_marked_at TIMESTAMPTZ;
 
+-- A pack open and a shortcut share (user_id, nonce). receipt_kind says which
+-- write it was, so one cannot replay as the other. pity is the counter after
+-- that open; a replay has to return it or the client keeps a stale bar.
+-- Both columns are nullable. Existing receipts stay NULL and still replay
+-- as whatever their card_ids already say. No table rewrite.
+ALTER TABLE public.pack_receipts
+  ADD COLUMN IF NOT EXISTS receipt_kind TEXT,
+  ADD COLUMN IF NOT EXISTS pity INTEGER;
+
+ALTER TABLE public.pack_receipts
+  DROP CONSTRAINT IF EXISTS pack_receipts_kind;
+ALTER TABLE public.pack_receipts
+  ADD CONSTRAINT pack_receipts_kind
+  CHECK (receipt_kind IS NULL OR receipt_kind IN ('pack', 'shortcut'));
+
 CREATE OR REPLACE FUNCTION public.settle_pack_open(p_nonce TEXT, p_source TEXT)
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -60,6 +75,7 @@ DECLARE
   v_cap     INTEGER;
   v_steps   INTEGER;
   v_rare    BOOLEAN := FALSE;
+  v_kind    TEXT;
   v_ids     TEXT[] := ARRAY[]::TEXT[];
   v_kept    TEXT[] := ARRAY[]::TEXT[];
   v_seen    TEXT[] := ARRAY[]::TEXT[];
@@ -76,18 +92,23 @@ BEGIN
     RAISE EXCEPTION 'bad pack' USING ERRCODE = '22023';
   END IF;
 
-  -- 481516 is the pack-nonce lock namespace, not a card id.
+  -- Same key buy_convenience takes, so the two cannot pass the receipt
+  -- check together.
   PERFORM pg_catalog.pg_advisory_xact_lock(
-    481516,
-    pg_catalog.hashtext(v_uid::text || ':' || p_nonce)
+    pg_catalog.hashtext('receipt:' || v_uid::text),
+    pg_catalog.hashtext(p_nonce)
   );
 
-  SELECT coins, card_ids, kept_ids INTO v_coins, v_ids, v_kept
+  SELECT coins, card_ids, kept_ids, pity, receipt_kind
+    INTO v_coins, v_ids, v_kept, v_pity, v_kind
   FROM public.pack_receipts WHERE user_id = v_uid AND nonce = p_nonce;
   IF FOUND THEN
+    IF v_kind = 'shortcut' OR (v_kind IS NULL AND v_ids IS NULL) THEN
+      RAISE EXCEPTION 'bad nonce' USING ERRCODE = '22023';
+    END IF;
     RETURN pg_catalog.jsonb_build_object(
       'ok', true, 'coins', v_coins, 'card_ids', COALESCE(v_ids, ARRAY[]::TEXT[]),
-      'kept_ids', COALESCE(v_kept, ARRAY[]::TEXT[]), 'replay', true
+      'kept_ids', COALESCE(v_kept, ARRAY[]::TEXT[]), 'pity', v_pity, 'replay', true
     );
   END IF;
 
@@ -201,8 +222,8 @@ BEGIN
   UPDATE public.pack_wallet
      SET pity = v_pity, opens = v_opens, sellback_coins = v_sold, sellback_day = v_day
    WHERE user_id = v_uid;
-  INSERT INTO public.pack_receipts (user_id, nonce, coins, card_ids, kept_ids)
-  VALUES (v_uid, p_nonce, v_coins, v_ids, v_kept);
+  INSERT INTO public.pack_receipts (user_id, nonce, coins, card_ids, kept_ids, pity, receipt_kind)
+  VALUES (v_uid, p_nonce, v_coins, v_ids, v_kept, v_pity, 'pack');
   RETURN pg_catalog.jsonb_build_object(
     'ok', true, 'coins', v_coins, 'card_ids', v_ids, 'kept_ids', v_kept,
     'pity', v_pity, 'replay', false
@@ -229,9 +250,11 @@ BEGIN
   FROM public.pack_wallet WHERE user_id = v_uid
   FOR UPDATE;
 
-  -- A retry of the same win, or a second call still in flight, is not a
-  -- second win. A later win is two seconds later and still rate-limited.
-  IF v_marked IS NOT NULL AND v_marked > pg_catalog.now() - INTERVAL '2 seconds' THEN
+  -- After the row lock. clock_timestamp() is the time we actually hold the
+  -- row, not the transaction start, so a caller who waited does not treat
+  -- a fresh mark as already two seconds old. The RPC takes no win id; two
+  -- calls still in flight are one win, and a later win is two seconds later.
+  IF v_marked IS NOT NULL AND v_marked > pg_catalog.clock_timestamp() - INTERVAL '2 seconds' THEN
     RETURN;
   END IF;
 
@@ -240,7 +263,7 @@ BEGIN
   END IF;
 
   UPDATE public.pack_wallet
-     SET wins = wins + 1, win_marked_at = pg_catalog.now()
+     SET wins = wins + 1, win_marked_at = pg_catalog.clock_timestamp()
    WHERE user_id = v_uid;
 END;
 $$;
@@ -260,6 +283,8 @@ DECLARE
   v_cap   INTEGER;
   v_used  INTEGER;
   v_day   DATE;
+  v_ids   TEXT[];
+  v_kind  TEXT;
 BEGIN
   IF v_uid IS NULL THEN
     RAISE EXCEPTION 'not signed in' USING ERRCODE = 'PT401';
@@ -268,13 +293,18 @@ BEGIN
     RAISE EXCEPTION 'bad nonce' USING ERRCODE = '22023';
   END IF;
 
-  -- 481517 is the shortcut-nonce lock namespace.
+  -- Same key settle_pack_open takes.
   PERFORM pg_catalog.pg_advisory_xact_lock(
-    481517,
-    pg_catalog.hashtext(v_uid::text || ':' || p_nonce)
+    pg_catalog.hashtext('receipt:' || v_uid::text),
+    pg_catalog.hashtext(p_nonce)
   );
 
-  IF EXISTS (SELECT 1 FROM public.pack_receipts WHERE user_id = v_uid AND nonce = p_nonce) THEN
+  SELECT card_ids, receipt_kind INTO v_ids, v_kind
+  FROM public.pack_receipts WHERE user_id = v_uid AND nonce = p_nonce;
+  IF FOUND THEN
+    IF v_kind = 'pack' OR v_ids IS NOT NULL THEN
+      RAISE EXCEPTION 'bad nonce' USING ERRCODE = '22023';
+    END IF;
     SELECT gems INTO v_gems FROM public.user_gems WHERE user_id = v_uid;
     RETURN pg_catalog.jsonb_build_object('ok', true, 'replay', true, 'charged', 0, 'balance', COALESCE(v_gems, 0));
   END IF;
@@ -361,7 +391,8 @@ BEGIN
        SET used = used + 1
      WHERE user_id = v_uid AND day = v_day AND sku = p_sku;
   END IF;
-  INSERT INTO public.pack_receipts (user_id, nonce, coins) VALUES (v_uid, p_nonce, 0);
+  INSERT INTO public.pack_receipts (user_id, nonce, coins, receipt_kind)
+  VALUES (v_uid, p_nonce, 0, 'shortcut');
   RETURN pg_catalog.jsonb_build_object('ok', true, 'charged', v_price, 'balance', v_gems, 'replay', false);
 END;
 $$;

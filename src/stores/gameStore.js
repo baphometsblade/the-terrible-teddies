@@ -41,6 +41,10 @@ import { catchUpFor } from '@/lib/catchUp';
 import { storyChapters, STORY_CHAPTERS } from '@/lib/storyCampaign';
 import { plaqueById, plaqueBonus } from '@/lib/plaques';
 import { syncConvenience, syncPackWin, requestPackRoll } from '@/lib/packSync';
+
+// Nonces this tab already applied. A second look at the same receipt must
+// not grant the cards and the coins again.
+const appliedPackNonces = new Set();
 import { collectiblePool, getSeasonSnapshot, isCardAvailable, seasonsForPacks } from '@/lib/seasons';
 import { weightedPick, weightedRows } from '@/lib/packRoll';
 import { BUNDLED_SEASON_IDS, evergreenCards } from '@/data/seasonsCatalog';
@@ -2034,10 +2038,17 @@ export const useGameStore = create(
           const has = [requestedType, 'legendary', 'premium', 'regular'].some((t) => state[field[t]] > 0);
           return has ? { blocked: 'cap', cards: [], dupeCoins: 0 } : null;
         }
-        const nonce = `pack-${Date.now().toString(36)}-${requestedType}`;
+        const nonce = `pack-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${requestedType}`;
         try {
           const receipt = await requestPackRoll(nonce, requestedType);
-          if (receipt) return get().applyServerPack(requestedType, receipt);
+          if (receipt) {
+            if (receipt.replay && appliedPackNonces.has(nonce)) {
+              return { cards: [], dupeCoins: 0, pity: receipt.pity, replay: true };
+            }
+            const applied = get().applyServerPack(requestedType, receipt);
+            if (applied) appliedPackNonces.add(nonce);
+            return applied;
+          }
         } catch { /* the local roll still opens the pack */ }
         return get().openCardPack(requestedType);
       },

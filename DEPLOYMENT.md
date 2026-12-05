@@ -345,9 +345,11 @@ Point `ALLOWED_ORIGIN` (Supabase secret) at the deployed domain.
   unaffected; they come only from the webhook. A cheat-proof leaderboard would
   need battles resolved on the server.
 - The rate limiter accepts only actions the system uses
-  (`checkout`, `battle_result`, `level_sync`, plus the platform actions
+  (`checkout`, `battle_result`, `level_sync`, the platform actions
   `admin_stats`, `activity_ping`, `match_log`, `data_export` and
-  `data_delete`), so it cannot be used to write unlimited rows.
+  `data_delete`, and the pack actions `pack_open`, `convenience` and
+  `pack_win`), so it cannot be used to write unlimited rows. House titles
+  spend the same counter under the fixed action `house_title`.
 - Spending gems can't be undone by re-reading the server balance:
   `reconcileServerGems` credits only purchases above a high-water mark. A
   server total that moves *down* is a refund or chargeback reversal, and is

@@ -10,6 +10,7 @@ const rateSql = readFileSync(
   resolve(process.cwd(), 'supabase/migrations/20261205191000_atomic_rate_limits.sql'),
   'utf8',
 );
+const storeSql = readFileSync(resolve(process.cwd(), 'src/stores/gameStore.js'), 'utf8');
 const spendSql = readFileSync(
   resolve(process.cwd(), 'supabase/migrations/20261205191100_pack_spend_races.sql'),
   'utf8',
@@ -34,6 +35,8 @@ describe('atomic rate limits', () => {
     expect(readAt).toBeGreaterThan(lockAt);
     expect(body).not.toMatch(/ON CONFLICT \(user_id, action_type\) DO UPDATE\s+SET request_count = public\.rate_limits\.request_count \+ 1/);
     expect(body).toMatch(/v_count >= p_max/);
+    expect(body).toMatch(/clock_timestamp\(\)/);
+    expect(body).not.toMatch(/window_start = pg_catalog\.now\(\)/);
     expect(rateSql).toMatch(/FUNCTION public\.consume_rate_limit\([\s\S]*?SET search_path = ''/);
   });
 
@@ -93,14 +96,32 @@ describe('pack and gem races', () => {
     expect(body).not.toMatch(/withdraw|cash_out|payout/i);
   });
 
-  it('collapses a retried binder win', () => {
+  it('collapses a retried binder win before it spends the rate limit', () => {
     const body = bodyOf(spendSql, 'record_pack_win');
-    const lockAt = body.indexOf('FOR UPDATE');
-    const markAt = body.indexOf('win_marked_at');
+    const guard = body.indexOf('IF v_marked IS NOT NULL AND v_marked > pg_catalog.clock_timestamp()');
+    const back = body.indexOf('RETURN;', guard);
     const limitAt = body.indexOf("check_rate_limit('pack_win')");
-    expect(lockAt).toBeGreaterThan(-1);
-    expect(markAt).toBeGreaterThan(-1);
-    expect(markAt).toBeLessThan(limitAt);
+    expect(guard).toBeGreaterThan(-1);
+    expect(back).toBeGreaterThan(guard);
+    expect(limitAt).toBeGreaterThan(back);
     expect(spendSql).toMatch(/ADD COLUMN IF NOT EXISTS win_marked_at TIMESTAMPTZ/);
+  });
+
+  it('uses one receipt lock and will not replay a pack as a shortcut', () => {
+    const pack = bodyOf(spendSql, 'settle_pack_open');
+    const shortcut = bodyOf(spendSql, 'buy_convenience');
+    const key = "hashtext('receipt:' || v_uid::text)";
+    expect(pack).toContain(key);
+    expect(shortcut).toContain(key);
+    expect(pack).toMatch(/v_kind = 'shortcut'/);
+    expect(shortcut).toMatch(/v_kind = 'pack'/);
+    expect(pack).toMatch(/'pity', v_pity/);
+    expect(spendSql).toMatch(/ADD COLUMN IF NOT EXISTS pity INTEGER/);
+  });
+
+  it('gives every pack open its own nonce and does not apply one twice', () => {
+    expect(storeSql).toMatch(/pack-\$\{Date\.now\(\)\.toString\(36\)\}-\$\{Math\.random\(\)/);
+    expect(storeSql).toMatch(/appliedPackNonces/);
+    expect(storeSql).toMatch(/receipt\.replay && appliedPackNonces\.has\(nonce\)/);
   });
 });

@@ -3250,6 +3250,31 @@ BEGIN
     RAISE EXCEPTION 'a refused shield moved the balance to %', v_gems;
   END IF;
   UPDATE public.user_gems SET gems = 100 WHERE user_id = '$SHIELD_USER';
+
+  -- One nonce is one receipt. A shortcut cannot replay as a pack, or the
+  -- other way round.
+  INSERT INTO public.user_gems (user_id, gems) VALUES ('$RATE_USER', 40)
+  ON CONFLICT (user_id) DO UPDATE SET gems = 40;
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', '$RATE_USER', 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM public.buy_convenience('shared-nonce-1', 'quest_reroll');
+  v_denied := FALSE;
+  BEGIN
+    PERFORM public.settle_pack_open('shared-nonce-1', 'regular');
+  EXCEPTION WHEN invalid_parameter_value THEN
+    v_denied := TRUE;
+  END;
+  IF NOT v_denied THEN RAISE EXCEPTION 'a shortcut nonce opened a pack'; END IF;
+  PERFORM public.settle_pack_open('shared-nonce-2', 'regular');
+  v_denied := FALSE;
+  BEGIN
+    PERFORM public.buy_convenience('shared-nonce-2', 'quest_reroll');
+  EXCEPTION WHEN invalid_parameter_value THEN
+    v_denied := TRUE;
+  END;
+  RESET ROLE;
+  IF NOT v_denied THEN RAISE EXCEPTION 'a pack nonce bought a shortcut'; END IF;
 END \$\$;
 SQL
 

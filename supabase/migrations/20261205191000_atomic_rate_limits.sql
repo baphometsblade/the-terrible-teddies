@@ -59,7 +59,10 @@ BEGIN
     pg_catalog.hashtext(p_action)
   );
 
-  v_cutoff := pg_catalog.now() - pg_catalog.make_interval(secs => p_window);
+  -- clock_timestamp(), not now(). now() is the transaction start, so a
+  -- caller who waited on the lock longer than the window would store a
+  -- start that is already expired and the next caller would reset it.
+  v_cutoff := pg_catalog.clock_timestamp() - pg_catalog.make_interval(secs => p_window);
 
   SELECT window_start, request_count INTO v_window_start, v_count
   FROM public.rate_limits
@@ -68,13 +71,13 @@ BEGIN
 
   IF NOT FOUND THEN
     INSERT INTO public.rate_limits (user_id, action_type, window_start, request_count)
-    VALUES (p_uid, p_action, pg_catalog.now(), 1);
+    VALUES (p_uid, p_action, pg_catalog.clock_timestamp(), 1);
     RETURN TRUE;
   END IF;
 
   IF v_window_start < v_cutoff THEN
     UPDATE public.rate_limits
-    SET window_start = pg_catalog.now(), request_count = 1
+    SET window_start = pg_catalog.clock_timestamp(), request_count = 1
     WHERE user_id = p_uid AND action_type = p_action;
     RETURN TRUE;
   END IF;
@@ -116,13 +119,13 @@ BEGIN
 
   IF NOT FOUND THEN
     INSERT INTO public.push_hourly (user_id, window_start, sent)
-    VALUES (p_user, pg_catalog.now(), 1);
+    VALUES (p_user, pg_catalog.clock_timestamp(), 1);
     RETURN TRUE;
   END IF;
 
-  IF v_window < pg_catalog.now() - INTERVAL '1 hour' THEN
+  IF v_window < pg_catalog.clock_timestamp() - INTERVAL '1 hour' THEN
     UPDATE public.push_hourly
-       SET window_start = pg_catalog.now(), sent = 1
+       SET window_start = pg_catalog.clock_timestamp(), sent = 1
      WHERE user_id = p_user;
     RETURN TRUE;
   END IF;
@@ -398,6 +401,43 @@ BEGIN
 END;
 $$;
 
+-- Same empty-row hole, inlined. Ten wears a minute, action name fixed.
+CREATE OR REPLACE FUNCTION public.set_house_title(p_title TEXT)
+RETURNS TEXT
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_uid   UUID := auth.uid();
+  v_title TEXT := pg_catalog.btrim(COALESCE(p_title, ''::text));
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'not signed in' USING ERRCODE = 'PT401';
+  END IF;
+
+  IF pg_catalog.char_length(v_title) > 24 THEN
+    RAISE EXCEPTION 'unknown title' USING ERRCODE = '22023';
+  END IF;
+  IF v_title <> '' AND v_title NOT IN (
+    'lucky', 'counsel', 'connected', 'too_old', 'seven',
+    'regular', 'closing', 'upstairs', 'staff', 'last_call'
+  ) THEN
+    RAISE EXCEPTION 'unknown title' USING ERRCODE = '22023';
+  END IF;
+
+  IF NOT public.consume_rate_limit(v_uid, 'house_title', 10, 60) THEN
+    RAISE EXCEPTION 'slow down' USING ERRCODE = 'PT429';
+  END IF;
+
+  UPDATE public.players
+  SET house_title = NULLIF(v_title, ''::text)
+  WHERE user_id = v_uid;
+
+  RETURN NULLIF(v_title, ''::text);
+END;
+$$;
+
 ALTER FUNCTION public.consume_rate_limit(UUID, TEXT, INTEGER, INTEGER) OWNER TO postgres;
 ALTER FUNCTION public.consume_push_hour(UUID) OWNER TO postgres;
 ALTER FUNCTION public.check_rate_limit(TEXT) OWNER TO postgres;
@@ -406,6 +446,7 @@ ALTER FUNCTION public.pvp_rate(UUID, TEXT) OWNER TO postgres;
 ALTER FUNCTION public.claim_retention_mark(TEXT) OWNER TO postgres;
 ALTER FUNCTION public.claim_party_door() OWNER TO postgres;
 ALTER FUNCTION public.push_enqueue(UUID, TEXT, UUID, TEXT, BOOLEAN) OWNER TO postgres;
+ALTER FUNCTION public.set_house_title(TEXT) OWNER TO postgres;
 
 -- Helpers trust the uid their caller passes. Clients must not reach them.
 -- A direct anon grant from default privileges survives REVOKE FROM PUBLIC,
@@ -429,3 +470,6 @@ REVOKE ALL ON FUNCTION public.claim_party_door() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.claim_party_door() TO authenticated;
 
 REVOKE ALL ON FUNCTION public.push_enqueue(UUID, TEXT, UUID, TEXT, BOOLEAN) FROM PUBLIC, anon, authenticated;
+
+REVOKE ALL ON FUNCTION public.set_house_title(TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.set_house_title(TEXT) TO authenticated;
