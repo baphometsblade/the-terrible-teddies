@@ -975,8 +975,9 @@ describe("Chuck's round on the chip", () => {
     expect(preview()).not.toBe(onFirst);
     // Which two of the three bears are still hittable depends on the deal.
     // The prompt has to name two different ones as focus moves between them.
-    const named = ['Ted', 'Whiskers', 'Spare'].filter((name) => `${onFirst} ${preview()}`.includes(name));
-    expect(named.length).toBeGreaterThanOrEqual(2);
+    const both = `${onFirst} ${preview()}`;
+    expect(both).toMatch(new RegExp(tails[0]));
+    expect(both).toMatch(new RegExp(tails[1]));
   });
 
   it('reads a quiet stool back when the turn returns, in the chip and the log', async () => {
