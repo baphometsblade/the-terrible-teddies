@@ -146,6 +146,24 @@ describe('CSP script-src hash matches the actual inline script in index.html', (
     }
   });
 
+  it('lets canvas-confetti\'s blob worker run, and does not loosen script-src to do it', () => {
+    // canvas-confetti's default cannon (the one celebrate() calls, including
+    // Rally) builds a Worker from a blob URL on the first burst. With no
+    // worker-src, script-src is the fallback and that burst is blocked.
+    // The worker is this library's own source, so worker-src may name blob:
+    // and 'self' (the service worker). script-src stays free of blob:.
+    const vercelConfig = JSON.parse(readFileSync(resolve(process.cwd(), 'vercel.json'), 'utf8'));
+    const cspHeader = vercelConfig.headers
+      .flatMap((h) => h.headers)
+      .find((h) => h.key === 'Content-Security-Policy')?.value;
+    const directive = (name) => cspHeader.split(';').map((d) => d.trim()).find((d) => d.startsWith(`${name} `));
+    expect(directive('worker-src')).toBe("worker-src 'self' blob:");
+    expect(directive('script-src')).not.toMatch(/blob:|unsafe-eval|unsafe-inline/);
+    const celebrate = readFileSync(resolve(process.cwd(), 'src/lib/celebrate.js'), 'utf8');
+    expect(celebrate).toMatch(/from 'canvas-confetti'/);
+    expect(celebrate).not.toMatch(/useWorker:\s*false/);
+  });
+
   it('index.html has no dynamically-injected inline event-handler or style attributes', () => {
     // Both would be silently dropped by this CSP (script-src has no
     // 'unsafe-inline'; style-src's 'unsafe-inline' only covers markup that's
