@@ -10,6 +10,13 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test, expect, stubSupabase, SLOW } from './helpers/session.js';
 
+// The suite otherwise runs with reduced motion, and canvas-confetti then
+// returns before it draws. The worker is built on the way into that return
+// today, but a later release can move the check earlier and this test would
+// stay green without ever creating one. Motion stays on for this file, and
+// the burst has to construct a blob worker before the assertions run.
+test.use({ contextOptions: { reducedMotion: 'no-preference' } });
+
 const csp = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'))
   .headers.flatMap((group) => group.headers)
   .find((header) => header.key === 'Content-Security-Policy').value;
@@ -29,9 +36,18 @@ test('a practice battle\'s confetti worker is allowed by the production CSP', as
   const violations = [];
   await page.addInitScript(() => {
     window.__cspViolations = [];
+    window.__blobWorkers = 0;
     document.addEventListener('securitypolicyviolation', (event) => {
       window.__cspViolations.push(`${event.violatedDirective} ${event.blockedURI}`);
     });
+    const NativeWorker = window.Worker;
+    function CountingWorker(url, options) {
+      const worker = new NativeWorker(url, options);
+      if (String(url).startsWith('blob:')) window.__blobWorkers += 1;
+      return worker;
+    }
+    CountingWorker.prototype = NativeWorker.prototype;
+    window.Worker = CountingWorker;
   });
   page.on('console', (msg) => {
     if (/content security policy|violates the following/i.test(msg.text())) violations.push(msg.text());
@@ -78,11 +94,14 @@ test('a practice battle\'s confetti worker is allowed by the production CSP', as
   const cannon = page.getByRole('button', { name: 'Premature Confetti emote' });
   await expect(cannon).toBeVisible();
   await cannon.click();
-  // The worker is created inside the burst, before reduced motion can skip
-  // the drawing. Give that report a moment: an immediate check passes while
-  // the violation is still in flight, which is how this used to look green.
-  await page.waitForTimeout(1000);
-  expect(await page.evaluate(() => window.__cspViolations ?? [])).toEqual([]);
+  // Wait until the burst has either built its blob worker or been refused.
+  // A fixed delay finishes while that report is still in flight.
+  await expect.poll(() => page.evaluate(() => (
+    window.__blobWorkers > 0 || (window.__cspViolations && window.__cspViolations.length > 0)
+  )), { timeout: 5_000 }).toBe(true);
+  await expect(page.locator('body > canvas')).toBeAttached();
+  expect(await page.evaluate(() => window.__blobWorkers)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => window.__cspViolations)).toEqual([]);
   expect(violations).toEqual([]);
   expect(pageErrors, pageErrors.map((error) => error.message).join('\n')).toEqual([]);
 });

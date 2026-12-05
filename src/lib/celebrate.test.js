@@ -18,6 +18,10 @@ describe('celebrate', () => {
     celebrate({ particleCount: 80, spread: 70 });
     expect(confetti).toHaveBeenCalledTimes(1);
     expect(confetti).toHaveBeenCalledWith({ disableForReducedMotion: true, particleCount: 80, spread: 70 });
+    // Absent means the library's own default, which builds the blob worker.
+    // false would skip it and hide a CSP regression. e2e/csp-worker.spec.js
+    // counts that worker under the production policy.
+    expect(confetti.mock.calls[0][0].useWorker).not.toBe(false);
   });
 
   it('fires nothing when the player has turned Animations off', () => {
