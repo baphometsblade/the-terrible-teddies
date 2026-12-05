@@ -146,6 +146,27 @@ describe('CSP script-src hash matches the actual inline script in index.html', (
     }
   });
 
+  it('stays strict: the US Sentry ingest host and worker-src are both present', () => {
+    // connect-src may name the ingest host the US DSN uses, and nothing
+    // broader on sentry.io (no UI host, no blanket *.sentry.io). worker-src
+    // stays the confetti rule. script-src stays free of blob and unsafe-*.
+    const vercelConfig = JSON.parse(readFileSync(resolve(process.cwd(), 'vercel.json'), 'utf8'));
+    const cspHeader = vercelConfig.headers
+      .flatMap((h) => h.headers)
+      .find((h) => h.key === 'Content-Security-Policy')?.value;
+    const directive = (name) => cspHeader.split(';').map((d) => d.trim()).find((d) => d.startsWith(`${name} `));
+    expect(directive('default-src')).toBe("default-src 'self'");
+    expect(directive('object-src')).toBe("object-src 'none'");
+    expect(directive('base-uri')).toBe("base-uri 'self'");
+    expect(directive('worker-src')).toBe("worker-src 'self' blob:");
+    expect(directive('script-src')).not.toMatch(/unsafe-inline|unsafe-eval|blob:|\*/);
+    const connect = directive('connect-src');
+    expect(connect).toContain('https://*.ingest.us.sentry.io');
+    expect(connect).not.toContain('https://*.sentry.io');
+    expect(connect).not.toContain('https://sentry.io');
+    expect(connect).not.toContain('https://browser.sentry.io');
+  });
+
   it('lets canvas-confetti\'s blob worker run, and does not loosen script-src to do it', () => {
     // canvas-confetti's default cannon (the one celebrate() calls, including
     // Rally) builds a Worker from a blob URL on the first burst. With no

@@ -65,6 +65,15 @@ describe('the boot path', () => {
     expect(files).toContain(path.join('components', 'ui', 'coin.jsx'));
   });
 
+  it('does not pull the Sentry SDK into the age-gate entry', () => {
+    // sentry.js is the gate (no DSN, no import). The SDK and the scrubber
+    // ride the dynamic import and must stay out of this graph.
+    const files = [...door].map(rel);
+    expect(files).toContain(path.join('lib', 'sentry.js'));
+    expect(files).not.toContain(path.join('lib', 'sentryClient.js'));
+    expect(files).not.toContain(path.join('lib', 'sentryScrub.js'));
+  });
+
   it('does not reach game-chrome.jsx from the door or the game chunk', () => {
     const chrome = path.join('components', 'ui', 'game-chrome.jsx');
     expect([...door].map(rel)).not.toContain(chrome);

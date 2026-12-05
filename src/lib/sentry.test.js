@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { sentryEnabled, sentryRelease, sentryEnvironment, SENTRY_TEST_PARAM } from './sentry';
 import { redactText, scrubSentryEvent } from './sentryScrub';
 
@@ -13,7 +13,20 @@ describe('sentry redaction', () => {
     expect(redactText('POST /token?refresh_token=r3fr3shv4lue&x=1')).toBe('POST /token?refresh_token=[redacted]&x=1');
     expect(redactText('{"apikey":"sb_publishable_123","ok":1}')).toBe('{"apikey":"[redacted]","ok":1}');
     expect(redactText('no account for mark.w+tt@example.co.uk')).toBe('no account for [email]');
+    expect(redactText('sb_publishable_abcdefghijklmnopqrstuvwxyz')).toBe('[supabase-key]');
+    expect(redactText('used sb_secret_abcdefghijklmnopqrstuvwxyz today')).toBe('used [supabase-key] today');
     expect(redactText('Cannot read properties of undefined')).toBe('Cannot read properties of undefined');
+  });
+
+  it('scrubs a Supabase key out of an exception and a breadcrumb', () => {
+    const out = scrubSentryEvent({
+      exception: { values: [{ type: 'Error', value: 'header sb_publishable_abcdefghijklmnopqrstuvwxyz' }] },
+      breadcrumbs: [{ category: 'console', message: 'sb_secret_abcdefghijklmnopqrstuvwxyz' }],
+    });
+    expect(out.exception.values[0].value).toBe('header [supabase-key]');
+    expect(out.breadcrumbs[0].message).toBe('[supabase-key]');
+    expect(JSON.stringify(out)).not.toContain('sb_publishable_');
+    expect(JSON.stringify(out)).not.toContain('sb_secret_');
   });
 
   it('scrubs every place an event carries text, and drops identity', () => {
@@ -63,5 +76,55 @@ describe('sentry gating and tags', () => {
     expect(sentryEnvironment({ VITE_SENTRY_ENVIRONMENT: 'preview' })).toBe('preview');
     expect(sentryEnvironment({})).toBe('production');
     expect(SENTRY_TEST_PARAM).toBe('tt-sentry-test');
+  });
+});
+
+describe('initializeSentry', () => {
+  async function fresh() {
+    vi.resetModules();
+    return import('./sentry.js');
+  }
+
+  it('does not load or init the SDK when the DSN is unset', async () => {
+    const { initializeSentry } = await fresh();
+    const load = vi.fn();
+    initializeSentry({ PROD: true, VITE_SENTRY_DSN: '' }, load);
+    initializeSentry({ PROD: true, VITE_SENTRY_DSN: 'nope' }, load);
+    initializeSentry({ PROD: false, VITE_SENTRY_DSN: DSN }, load);
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it('inits once, with PII off and no replay, when a production DSN is set', async () => {
+    const { initializeSentry } = await fresh();
+    const init = vi.fn();
+    const load = vi.fn(async () => ({
+      init,
+      browserTracingIntegration: () => ({ name: 'BrowserTracing' }),
+      scrubSentryEvent: (event) => event,
+      scrubCrumb: (crumb) => crumb,
+      captureException: vi.fn(),
+      withScope: (fn) => fn({ setTag() {}, setLevel() {} }),
+    }));
+    const env = {
+      PROD: true,
+      VITE_SENTRY_DSN: DSN,
+      VITE_SENTRY_RELEASE: 'terrible-teddies@abc',
+      VITE_SENTRY_ENVIRONMENT: 'production',
+    };
+    initializeSentry(env, load);
+    await vi.waitFor(() => expect(init).toHaveBeenCalledTimes(1));
+    initializeSentry(env, load);
+    expect(load).toHaveBeenCalledTimes(1);
+    const opts = init.mock.calls[0][0];
+    expect(opts.dsn).toBe(DSN);
+    expect(opts.sendDefaultPii).toBe(false);
+    expect(opts.release).toBe('terrible-teddies@abc');
+    expect(opts.environment).toBe('production');
+    expect(opts.tracesSampleRate).toBeLessThanOrEqual(0.05);
+    expect(opts.replaysSessionSampleRate).toBe(0);
+    expect(opts.replaysOnErrorSampleRate).toBe(0);
+    expect(opts.integrations).toEqual([{ name: 'BrowserTracing' }]);
+    expect(opts.beforeSend).toBeTypeOf('function');
+    expect(opts.beforeBreadcrumb).toBeTypeOf('function');
   });
 });
