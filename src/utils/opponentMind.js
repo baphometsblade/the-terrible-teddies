@@ -9,6 +9,7 @@
 import { damageToCreatureHp, effectiveAttack, effectiveCost, getValidTargets } from './battleUtils';
 import { chooseAttackTarget, chooseOpponentPlays } from './opponentAI';
 import { OPPONENT_NAME } from './teddyTalk';
+import { cardWouldDoSomething } from '../components/GameBoard/turn';
 
 export const MIND_LINES = {
   easy: `${OPPONENT_NAME} is swinging wild. Aim was never his strong suit.`,
@@ -18,7 +19,23 @@ export const MIND_LINES = {
 
 export const mindLine = (difficulty) => MIND_LINES[difficulty] || MIND_LINES.normal;
 
+/** Hard refuses a swing that would only wake a fury it cannot finish. */
+export const holdLine = (name) => `${name} holds. Hitting that one only makes it meaner.`;
+
 const costOf = (card, field) => effectiveCost(card, field) ?? 0;
+
+const hpOf = (card) => card.currentHp ?? card.defense ?? 0;
+
+const hitCtx = (health) => (Number.isFinite(health) ? { health } : undefined);
+
+// The same "would this change anything" rule the End Turn button uses.
+// A heal into a full bar and a buff into an empty table are legal and useless.
+const wouldLand = (card, { field, deck, ownHp, maxHp }) => cardWouldDoSomething(card, {
+  field,
+  health: ownHp,
+  maxHealth: maxHp ?? 30,
+  deckSize: Math.max(0, (deck?.length || 1) - 1),
+});
 
 const scoreCard = (card, field, enemyField, ownHp, already) => {
   const board = [...field, ...already];
@@ -49,7 +66,7 @@ const scoreCard = (card, field, enemyField, ownHp, already) => {
   return score;
 };
 
-const planHard = ({ deck, field, energy, maxField, enemyField, ownHp }) => {
+const planHard = ({ deck, field, energy, maxField, enemyField, ownHp, maxHp }) => {
   const plays = [];
   const left = [...deck];
   let energyLeft = energy;
@@ -70,15 +87,31 @@ const planHard = ({ deck, field, energy, maxField, enemyField, ownHp }) => {
     energyLeft -= costOf(card, [...field, ...plays]);
     plays.push(card);
   }
-  if (plays.length === 0) return chooseOpponentPlays(deck, field.length, energy, maxField, field);
+  if (plays.length === 0) {
+    const worth = deck.filter((card) => wouldLand(card, { field, deck, ownHp, maxHp }));
+    if (worth.length === 0) return { plays: [], remainingDeck: deck, energyLeft: energy };
+    const greedy = chooseOpponentPlays(worth, field.length, energy, maxField, field);
+    const played = new Set(greedy.plays);
+    return {
+      plays: greedy.plays,
+      remainingDeck: deck.filter((card) => !played.has(card)),
+      energyLeft: greedy.energyLeft,
+    };
+  }
   const played = new Set(plays);
   return { plays, remainingDeck: deck.filter((c) => !played.has(c)), energyLeft };
 };
 
-const planEasy = ({ deck, field, energy, maxField }) => {
-  const greedy = chooseOpponentPlays(deck, field.length, energy, maxField, field);
-  if (greedy.plays.length <= 1) return greedy;
-  const play = greedy.plays.reduce((best, card) => (
+const planEasy = ({ deck, field, energy, maxField, ownHp = 30, maxHp = 30 }) => {
+  // Affordable on its own, against the turn's energy. A dearer heal dealt
+  // first must not spend the budget and hide a cheaper body behind it.
+  const candidates = deck.filter((card) => (
+    chooseOpponentPlays([card], field.length, energy, maxField, field).plays.length === 1
+  ));
+  if (candidates.length === 0) return { plays: [], remainingDeck: deck, energyLeft: energy };
+  const live = candidates.filter((card) => wouldLand(card, { field, deck, ownHp, maxHp }));
+  const pool = live.length ? live : candidates;
+  const play = pool.reduce((best, card) => (
     costOf(card, field) < costOf(best, field) ? card : best
   ));
   return {
@@ -101,8 +134,9 @@ export const planOpponentPlays = ({
   maxField = 3,
   enemyField = [],
   ownHp = 30,
+  maxHp = 30,
 } = {}) => {
-  const args = { deck, field, energy, maxField, enemyField, ownHp };
+  const args = { deck, field, energy, maxField, enemyField, ownHp, maxHp };
   if (difficulty === 'hard') return planHard(args);
   if (difficulty === 'easy') return planEasy(args);
   return chooseOpponentPlays(deck, field.length, energy, maxField, field);
@@ -117,45 +151,100 @@ const worstTarget = (targets) => targets.reduce((best, t) => {
   return hp > bestHp ? t : best;
 });
 
+const preferThreat = (pool) => pool.reduce((best, t) => {
+  const atk = t.attack ?? 0;
+  const bestAtk = best.attack ?? 0;
+  if (atk !== bestAtk) return atk > bestAtk ? t : best;
+  return hpOf(t) < hpOf(best) ? t : best;
+});
+
+const growsFury = (card) => card.ability === 'fury' && (card.furyStacks ?? 0) < 3;
+
 /**
- * Who this attacker hits. Easy picks the smallest threat. Normal and Hard
- * take the kill the neutral chooser already prefers.
+ * Hard's target, once the easy and normal stools have been ruled out.
+ * A kill now beats a chip. A fury the whole wave can finish is worth the
+ * chip that sets it up. A fury that would survive the wave is left alone
+ * when anything else is legal, and held entirely when it is the only bear.
+ */
+const hardTarget = ({ attacker, targets, attackerField, company = [], health, bonus = 0 }) => {
+  const ctx = hitCtx(health);
+  const dmg = (a, t) => damageToCreatureHp(a, t, attackerField, bonus, ctx);
+  const personal = targets.filter((t) => dmg(attacker, t) >= hpOf(t));
+  if (personal.length) return preferThreat(personal);
+
+  const crew = [attacker, ...company.filter((c) => c && c.ability !== 'blackout' && c.instanceId !== attacker.instanceId)];
+  const finishable = targets.filter((t) => crew.reduce((n, a) => n + dmg(a, t), 0) >= hpOf(t));
+  if (finishable.length) return preferThreat(finishable);
+
+  const safe = targets.filter((t) => !growsFury(t));
+  if (safe.length) return preferThreat(safe);
+  return null;
+};
+
+/**
+ * Who this attacker hits. Easy picks the smallest threat. Normal takes the
+ * kill the neutral chooser already prefers. Hard will not feed a fury the
+ * wave cannot finish: it returns null, and the board holds the swing.
+ * `company` is the attackers still to swing after this one.
  */
 export const planAttackTarget = ({
   difficulty = 'normal',
   attacker,
   targets,
   attackerField,
+  company = [],
+  health,
+  bonus = 0,
 } = {}) => {
   if (!targets || targets.length === 0) return null;
   if (difficulty === 'easy' && targets.length > 1) return worstTarget(targets);
-  return chooseAttackTarget(targets, attacker, attackerField);
+  if (difficulty !== 'hard') return chooseAttackTarget(targets, attacker, attackerField);
+  return hardTarget({ attacker, targets, attackerField, company, health, bonus });
 };
 
-const killsBlocker = (attacker, blockers, attackerField) => blockers.some((t) => (
-  damageToCreatureHp(attacker, t, attackerField) >= (t.currentHp ?? t.defense ?? 0)
-));
+const bestKill = (attacker, targets, attackerField, health, bonus = 0) => {
+  const ctx = hitCtx(health);
+  let best = null;
+  for (const t of targets) {
+    if (damageToCreatureHp(attacker, t, attackerField, bonus, ctx) < hpOf(t)) continue;
+    const threat = t.attack ?? 0;
+    const hp = hpOf(t);
+    if (!best || threat > best.threat || (threat === best.threat && hp < best.hp)) {
+      best = { threat, hp };
+    }
+  }
+  return best;
+};
 
 /**
- * Hard sends the bear who can drop a Catcall or a Wingman first, then the
- * hardest hit. Easy and Normal keep the order the field already has.
+ * Hard sends the smallest bear that can kill the scariest legal target,
+ * so the big swing is still around once the Catcall is on the floor.
+ * Bears that cannot kill anything follow, hardest hit first. A Blackout
+ * goes last: it does not aim, and it must not spend the kill the others
+ * were lining up. Easy and Normal keep the order the field already has.
  */
 export const orderAttackers = ({
   difficulty = 'normal',
   attackers = [],
   attackerField = [],
   enemyField = [],
+  health,
+  bonus = 0,
 } = {}) => {
   if (difficulty !== 'hard' || attackers.length < 2) return attackers;
-  const blockers = getValidTargets(null, enemyField).filter((t) => t.ability === 'taunt' || t.ability === 'protect');
+  const targets = getValidTargets(null, enemyField);
+  const ctx = hitCtx(health);
   return attackers.map((card, index) => ({ card, index })).sort((a, b) => {
-    if (blockers.length) {
-      const rank = Number(killsBlocker(b.card, blockers, attackerField))
-        - Number(killsBlocker(a.card, blockers, attackerField));
-      if (rank) return rank;
+    if (a.card.ability === 'blackout' || b.card.ability === 'blackout') {
+      if (a.card.ability === b.card.ability) return a.index - b.index;
+      return a.card.ability === 'blackout' ? 1 : -1;
     }
-    const swing = effectiveAttack(b.card, attackerField) - effectiveAttack(a.card, attackerField);
-    if (swing) return swing;
+    const ka = bestKill(a.card, targets, attackerField, health, bonus);
+    const kb = bestKill(b.card, targets, attackerField, health, bonus);
+    if (!!ka !== !!kb) return ka ? -1 : 1;
+    if (ka && kb && ka.threat !== kb.threat) return kb.threat - ka.threat;
+    const swing = effectiveAttack(a.card, attackerField, ctx) - effectiveAttack(b.card, attackerField, ctx);
+    if (swing) return ka ? swing : -swing;
     return a.index - b.index;
   }).map(({ card }) => card);
 };
