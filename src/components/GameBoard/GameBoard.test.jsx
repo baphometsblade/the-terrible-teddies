@@ -131,7 +131,11 @@ describe('GameBoard', () => {
   it('walks a first easy fight from Warming Up to the first swing, once', async () => {
     useGameStore.setState({ difficulty: 'easy', firstFightSeen: false, totalBattles: 0 });
     await renderBoard({ onBackToMenu: () => {} });
-    expect(container.querySelector('[data-first-fight]')?.getAttribute('data-first-fight')).toBe('warming');
+    const tip = container.querySelector('[data-first-fight]');
+    expect(tip?.getAttribute('data-first-fight')).toBe('warming');
+    const hand = container.querySelector('[data-hand-id]')?.closest('[data-coach-scroll]');
+    expect(hand.contains(tip)).toBe(false);
+    expect(tip.compareDocumentPosition(hand) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(container.querySelectorAll('[data-coach-target]')).toHaveLength(1);
     const skip = [...container.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Skip');
     await act(async () => { skip.click(); });

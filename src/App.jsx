@@ -13,6 +13,7 @@ import BootScreen from './components/BootScreen';
 import { motion, AnimatePresence } from 'framer-motion';
 import { LookPrefs, MotionPreference } from './components/MotionPreference';
 import { refreshPartyDoor } from './hooks/usePartyDoor';
+import { applyPageTitle } from './lib/pageTitle';
 import { useGameStore, ALL_CARDS } from './stores/gameStore';
 import { fetchServerGemBalance, ensurePlayerProfile, isSupabaseConfigured } from './utils/supabaseClient';
 import analytics from './utils/analytics';
@@ -116,18 +117,6 @@ const DialogLoader = ({ onCancel }) => {
       </div>
     </div>
   );
-};
-
-// Each screen's name in the tab and the task switcher. The menu is the game's
-// own name; signed out (and while booting) the page keeps index.html's
-// fuller title, which is also what a search result shows.
-const BASE_TITLE = typeof document !== 'undefined' ? document.title : '';
-const SCREEN_TITLES = {
-  menu: 'Terrible Teddies',
-  game: 'Battle · Terrible Teddies',
-  collection: 'Card Collection · Terrible Teddies',
-  deck: 'Deck Builder · Terrible Teddies',
-  pub: 'Pub Brawl · Terrible Teddies',
 };
 
 // The three drains below raise announcements (use-toast's `queue: true`):
@@ -256,11 +245,7 @@ function AppScreens() {
   }, [session]);
 
   useEffect(() => {
-    document.title = signedIn
-      ? SCREEN_TITLES[currentScreen] ?? SCREEN_TITLES.menu
-      : practicing
-        ? SCREEN_TITLES.game
-        : BASE_TITLE;
+    applyPageTitle({ signedIn, screen: currentScreen, practicing });
   }, [signedIn, currentScreen, practicing]);
 
   useEffect(() => {
@@ -562,7 +547,7 @@ function AppScreens() {
       // The party-door purse, after the save that will be played is the one
       // in the store. A door claimed on another device credits the rise
       // above this save's mark and nothing already counted.
-      refreshPartyDoor()
+      refreshPartyDoor(uid)
         .then((door) => {
           if (door) reconcilePartyDoor(door.purse, uid);
         })

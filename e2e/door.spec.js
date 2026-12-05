@@ -13,6 +13,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { test, expect, stubSupabase, seedSignedIn, passTheLanding, SESSION, SLOW } from './helpers/session.js';
 import { DOOR_KEY, doorRecord } from '../src/lib/door.js';
 import { CONTENT_NOTICE } from '../src/lib/contentNotice.js';
+import { PUBLIC_TITLE } from '../src/lib/publicCopy.js';
 
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 const pad = (n) => String(n).padStart(2, '0');
@@ -116,6 +117,8 @@ test.describe('a new device', () => {
     await answer(page, ADULT);
     await expect(theGame(page)).toBeVisible(SLOW);
     await expect(page.getByRole('heading', { name: 'ID.' })).toHaveCount(0);
+    await expect(page).toHaveTitle(PUBLIC_TITLE);
+    await expect(page.getByRole('heading', { name: 'Terrible Teddies', level: 1 })).toBeFocused();
 
     const stored = await record(page);
     expect(stored).toMatchObject({ v: 1, state: 'pass' });
@@ -135,6 +138,7 @@ test.describe('a new device', () => {
     await page.reload();
     await expect(theGame(page)).toBeVisible(SLOW);
     await expect(page.getByRole('heading', { name: 'ID.' })).toHaveCount(0);
+    await expect(page).toHaveTitle(PUBLIC_TITLE);
     const other = await context.newPage();
     await other.goto('/');
     await expect(theGame(other)).toBeVisible(SLOW);

@@ -139,7 +139,14 @@ const Scene = ({ phase, onVerdict, onOpened }) => {
   const onOpenedRef = useRef(onOpened);
   onOpenedRef.current = onOpened;
 
-  useEffect(() => { document.title = DOOR_COPY.title; }, []);
+  // While the gate is up the tab says so. On the way out, put back whatever
+  // the page had — the game chunk is often already loaded by then, and it
+  // must not inherit this title (see src/lib/pageTitle.js).
+  useEffect(() => {
+    const previous = document.title;
+    document.title = DOOR_COPY.title;
+    return () => { document.title = previous; };
+  }, []);
   // The h1 takes the focus, as a screen's heading does (screenFocus.js), so
   // a screen reader starts at "ID." and the keyboard at the form below it.
   useEffect(() => focusWhenReady('[data-screen-root="door"] h1'), []);

@@ -3787,6 +3787,31 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           </div>
         </div>
 
+        {/* The first-fight coach sits above the hand, in the flow, and the
+            hand's own padding stays the room a raised card lifts into. It
+            used to be absolute inside that padding, so the bar covered the
+            tops of the cards — the fan's corners, and a raised card — and
+            took the taps meant for them. */}
+        {coachCopy && (
+          <div
+            role="status"
+            data-first-fight={coachStep}
+            className="mx-3 mb-1 flex min-h-11 shrink-0 items-center gap-2 rounded-xl bg-night-950/95 px-2 py-1 ring-1 ring-brass-300/40 sm:mx-6"
+          >
+            <p className="min-w-0 flex-1 text-xs font-semibold leading-snug text-plush-100 line-clamp-2">
+              <span className="text-brass-200">{coachCopy.title}. </span>
+              {coachCopy.body}
+            </p>
+            <button
+              type="button"
+              className={`btn-glass inline-flex h-11 shrink-0 items-center justify-center rounded-xl px-3 text-xs font-bold ${FOCUS_OUTLINE}`}
+              onClick={finishFirstFight}
+            >
+              Skip
+            </button>
+          </div>
+        )}
+
         {/* Player's hand. The cards overlap to fit the screen (see fitHand),
             and the strip only scrolls once they cannot overlap any further,
             with its edges faded then to say there is more. The cards sit in a
@@ -3806,24 +3831,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
             ? '[mask-image:linear-gradient(90deg,transparent,#000_16px,#000_calc(100%-16px),transparent)]'
             : ''}`}
         >
-          {coachCopy && (
-            <div
-              data-first-fight={coachStep}
-              className="absolute inset-x-3 top-0 z-30 flex h-11 items-center gap-2 rounded-xl bg-night-950/95 px-2 ring-1 ring-brass-300/40 sm:inset-x-6"
-            >
-              <p className="min-w-0 flex-1 truncate text-xs font-semibold text-plush-100">
-                <span className="text-brass-200">{coachCopy.title}. </span>
-                {coachCopy.body}
-              </p>
-              <button
-                type="button"
-                className={`${ACTION} btn-glass h-11 shrink-0 px-3 text-xs`}
-                onClick={finishFirstFight}
-              >
-                Skip
-              </button>
-            </div>
-          )}
           <div className="mx-auto flex w-max gap-2">
             {/* Keyed by game, as the rows are: Play Again remounts the hand,
                 rather than playing the last game's cards out beside the new

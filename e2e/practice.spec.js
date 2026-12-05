@@ -6,6 +6,8 @@ import { mkdirSync } from 'node:fs';
 import { test, expect, stubSupabase, SLOW } from './helpers/session.js';
 import { NAUGHTY_LIST_SEASON } from '../src/data/naughtyList.js';
 import { PRACTICE } from '../src/lib/practice.js';
+import { PUBLIC_TITLE } from '../src/lib/publicCopy.js';
+import { SCREEN_TITLES } from '../src/lib/pageTitle.js';
 import { floorClock } from '../src/lib/seasonFloorCopy.js';
 
 const ART = '/opt/cursor/artifacts/practice-hand';
@@ -52,6 +54,8 @@ test('a fresh device can sit one hand, then is asked to keep the tab', async ({ 
   await page.setViewportSize(VIEWPORTS[0]);
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible(SLOW);
+  await expect(page).toHaveTitle(PUBLIC_TITLE);
+  await expect(page.getByRole('heading', { name: 'Terrible Teddies', level: 1 })).toBeFocused();
 
   for (const viewport of VIEWPORTS) {
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
@@ -90,6 +94,13 @@ test('a fresh device can sit one hand, then is asked to keep the tab', async ({ 
   await expect(page.getByRole('heading', { name: 'Practice battle against Chuck' })).toBeVisible(SLOW);
   await expect(page.locator('[data-practice]')).toHaveText(PRACTICE.chip);
   await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
+  await expect(page).toHaveTitle(SCREEN_TITLES.game);
+  // The opening hand is kept before the coach speaks. A click that removes
+  // its own button makes Playwright retry until the test clock runs out, so
+  // dispatch the click and then wait for the tip.
+  const keep = page.getByRole('button', { name: 'Keep hand' });
+  if (await keep.isVisible().catch(() => false)) await keep.dispatchEvent('click');
+  await expect(page.locator('[data-first-fight]')).toBeVisible();
   await settle(page);
 
   for (const viewport of VIEWPORTS) {
@@ -98,8 +109,31 @@ test('a fresh device can sit one hand, then is asked to keep the tab', async ({ 
     await settle(page);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, `the table runs off at ${viewport.width}`).toBeLessThanOrEqual(1);
+    const covered = await page.evaluate(() => {
+      const tip = document.querySelector('[data-first-fight]');
+      if (!tip) return -1;
+      const tipBox = tip.getBoundingClientRect();
+      const cards = [...document.querySelectorAll('[data-hand-id]')];
+      const hits = cards.filter((card) => {
+        const r = card.getBoundingClientRect();
+        const overlapX = Math.min(tipBox.right, r.right) - Math.max(tipBox.left, r.left);
+        const overlapY = Math.min(tipBox.bottom, r.bottom) - Math.max(tipBox.top, r.top);
+        if (overlapX > 0.5 && overlapY > 0.5) return true;
+        const points = [
+          [r.left + r.width / 2, r.top + Math.min(8, r.height / 2)],
+          [r.left + r.width / 2, r.top + r.height / 2],
+        ];
+        return points.some(([x, y]) => {
+          const hit = document.elementFromPoint(x, y);
+          return hit && (hit === tip || tip.contains(hit));
+        });
+      });
+      return hits.length;
+    });
+    expect(covered, `the coach covers cards at ${viewport.width}x${viewport.height}`).toBe(0);
     await axe(page);
     await page.screenshot({ path: `${ART}/table-${viewport.name}.png` });
+    if (viewport.name === 'phone') await page.screenshot({ path: `${ART}/coach-phone.png` });
   }
 
   await page.setViewportSize({ width: 390, height: 844 });
