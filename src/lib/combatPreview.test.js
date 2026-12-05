@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { previewFace, previewStrike, strikePrompt } from './combatPreview';
+import { attackLabel, faceAside, previewFace, previewStrike, strikeBadge, strikePrompt } from './combatPreview';
 
 const bear = (over) => ({
   type: 'action', instanceId: 'a', name: 'Barry', attack: 4, defense: 2, ability: 'none', ...over,
@@ -27,6 +27,53 @@ describe('previewStrike', () => {
     );
     expect(fury.fury).toBe(true);
     expect(fury.hpLeft).toBe(3);
+  });
+
+  it('turns a swing into a badge and a name a screen reader can hear before it lands', () => {
+    const kill = previewStrike(bear({ attack: 4 }), bear({ instanceId: 't', name: 'Sally', defense: 2, currentHp: 2 }), []);
+    expect(strikeBadge(kill)).toBe('Kills');
+    expect(attackLabel('Sally', kill)).toBe('Attack Sally for 4. Ruins them, and 2 keeps going.');
+
+    const chip = previewStrike(bear({ attack: 1 }), bear({ instanceId: 'm', name: 'Mickey', defense: 4, currentHp: 4 }), []);
+    expect(strikeBadge(chip)).toBe('−1');
+    expect(attackLabel('Mickey', chip)).toBe('Attack Mickey for 1. 3 HP left.');
+
+    const shield = previewStrike(
+      bear({ attack: 4 }),
+      bear({ instanceId: 's', name: 'Landlord', ability: 'shield', defense: 5, currentHp: 5 }),
+      [],
+    );
+    expect(attackLabel('Landlord', shield)).toBe('Attack Landlord for 2. 3 HP left. Rubber takes the edge off.');
+
+    const glance = previewStrike(
+      bear({ attack: 1 }),
+      bear({ instanceId: 'g', name: 'Luxe', ability: 'shield', defense: 5, currentHp: 5 }),
+      [],
+    );
+    expect(strikeBadge(glance)).toBe('0');
+    expect(attackLabel('Luxe', glance)).toBe('Attack Luxe for 0. 5 HP left. Rubber takes the edge off.');
+
+    const waked = previewStrike(
+      bear({ attack: 1 }),
+      bear({ instanceId: 'f', name: 'Cuddles', ability: 'fury', attack: 2, defense: 4, currentHp: 4 }),
+      [],
+    );
+    expect(attackLabel('Cuddles', waked)).toBe('Attack Cuddles for 1. 3 HP left. That wakes the whiskey.');
+
+    const blind = bear({ name: 'Blackout Betty', ability: 'blackout', attack: 3 });
+    expect(attackLabel('Anybody', previewStrike(blind, bear({ defense: 2, currentHp: 2 }), []), blind))
+      .toBe('Attack a bear. Blackout Betty picks. About 3 if it lands clean.');
+  });
+});
+
+describe('faceAside', () => {
+  it('prices a clean mouth, a trap, and a Quickie that has to wait', () => {
+    const attacker = bear({ name: 'Barry', attack: 3, summoningSick: false });
+    expect(faceAside({ attacker, attackerField: [attacker], defenderField: [] })).toBe('3 on Chuck.');
+    const trap = { type: 'trap', name: 'Honey Trap', amount: 4, instanceId: 't' };
+    expect(faceAside({ attacker, attackerField: [attacker], defenderField: [trap] })).toBe('Honey Trap bites back for 4.');
+    const rush = bear({ name: 'Quickie Quinn', ability: 'rush', summoningSick: true, attack: 2 });
+    expect(faceAside({ attacker: rush, attackerField: [rush], defenderField: [] })).toBe('Chuck waits. Creatures only this turn.');
   });
 });
 

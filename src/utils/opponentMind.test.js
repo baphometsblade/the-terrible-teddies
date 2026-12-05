@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planAttackTarget, planOpponentPlays, orderAttackers, mindLine } from './opponentMind';
+import { planAttackTarget, planOpponentPlays, orderAttackers, mindLine, holdLine } from './opponentMind';
 import { chooseOpponentPlays } from './opponentAI';
 
 const card = (id, cost, attack = 1, defense = 1, extra = {}) => ({
@@ -52,6 +52,53 @@ describe('planOpponentPlays', () => {
     });
     expect(mind.plays.map((c) => c.id)).toEqual([96]);
   });
+
+  it('on hard leaves a full-bar heal in the deck', () => {
+    const heal = { id: 75, name: 'Hair', type: 'special', cost: 2, effect: 'heal', amount: 5, attack: 0, defense: 0 };
+    const mind = planOpponentPlays({
+      difficulty: 'hard', deck: [heal], field: [], energy: 4, ownHp: 30, maxHp: 30,
+    });
+    expect(mind.plays).toEqual([]);
+    expect(mind.remainingDeck.map((c) => c.id)).toEqual([75]);
+    expect(mind.energyLeft).toBe(4);
+  });
+
+  it('on easy skips a wasted heal when a body fits in the same energy', () => {
+    const heal = { id: 75, name: 'Hair', type: 'special', cost: 1, effect: 'heal', amount: 5, attack: 0, defense: 0 };
+    const body = card(5, 2, 2, 2);
+    const mind = planOpponentPlays({
+      difficulty: 'easy', deck: [heal, body], field: [], energy: 3, ownHp: 30, maxHp: 30,
+    });
+    expect(mind.plays.map((c) => c.id)).toEqual([5]);
+    expect(mind.remainingDeck.map((c) => c.id)).toEqual([75]);
+  });
+
+  it('on easy still drinks when the heal is the only card it can afford', () => {
+    const heal = { id: 75, name: 'Hair', type: 'special', cost: 1, effect: 'heal', amount: 5, attack: 0, defense: 0 };
+    const body = card(5, 3, 2, 2);
+    const mind = planOpponentPlays({
+      difficulty: 'easy', deck: [heal, body], field: [], energy: 1, ownHp: 30, maxHp: 30,
+    });
+    expect(mind.plays.map((c) => c.id)).toEqual([75]);
+  });
+
+  it('on easy takes a cheap heal once the bar is actually down', () => {
+    const heal = { id: 75, name: 'Hair', type: 'special', cost: 1, effect: 'heal', amount: 5, attack: 0, defense: 0 };
+    const body = card(5, 2, 2, 2);
+    const mind = planOpponentPlays({
+      difficulty: 'easy', deck: [heal, body], field: [], energy: 3, ownHp: 10, maxHp: 30,
+    });
+    expect(mind.plays.map((c) => c.id)).toEqual([75]);
+  });
+
+  it('on easy does not pump an empty table when a body is sitting there', () => {
+    const buff = { id: 80, name: 'Pump', type: 'special', cost: 1, effect: 'buff', amount: 2, attack: 0, defense: 0 };
+    const body = card(5, 2, 2, 2);
+    const mind = planOpponentPlays({
+      difficulty: 'easy', deck: [buff, body], field: [], energy: 3, ownHp: 30,
+    });
+    expect(mind.plays.map((c) => c.id)).toEqual([5]);
+  });
 });
 
 describe('planAttackTarget', () => {
@@ -73,6 +120,61 @@ describe('planAttackTarget', () => {
     });
     expect(pick.id).toBe(4);
   });
+
+  it('on hard chips a bear that will not grow, not the fury it cannot finish', () => {
+    const fury = card(2, 1, 5, 6, { ability: 'fury', currentHp: 6, instanceId: 'f' });
+    const safe = card(3, 1, 4, 6, { currentHp: 6, instanceId: 's' });
+    const attacker = card(9, 1, 2, 2, { instanceId: 'a' });
+    const pick = planAttackTarget({
+      difficulty: 'hard', attacker, targets: [fury, safe], attackerField: [attacker],
+    });
+    expect(pick.id).toBe(3);
+  });
+
+  it('on hard holds when the only swing would wake a fury it cannot finish', () => {
+    const fury = card(2, 1, 4, 6, { ability: 'fury', currentHp: 6, instanceId: 'f' });
+    const attacker = card(9, 1, 2, 2, { instanceId: 'a' });
+    expect(planAttackTarget({
+      difficulty: 'hard', attacker, targets: [fury], attackerField: [attacker], company: [],
+    })).toBeNull();
+    expect(holdLine(attacker.name)).toBe('c9 holds. Hitting that one only makes it meaner.');
+    expect(holdLine(attacker.name)).not.toMatch(/!/);
+  });
+
+  it('on hard chips a fury the rest of the wave can finish, even if a louder bear is standing there', () => {
+    const fury = card(2, 1, 2, 5, { ability: 'fury', currentHp: 5, instanceId: 'f' });
+    const brute = card(3, 1, 6, 8, { currentHp: 8, instanceId: 'b' });
+    const small = card(1, 1, 2, 1, { instanceId: 's' });
+    const big = card(4, 1, 3, 1, { instanceId: 'g' });
+    const pick = planAttackTarget({
+      difficulty: 'hard',
+      attacker: small,
+      targets: [fury, brute],
+      attackerField: [small, big],
+      company: [big],
+    });
+    expect(pick.id).toBe(2);
+  });
+
+  it('on normal still pokes the loudest bear, fury included', () => {
+    const fury = card(2, 1, 5, 6, { ability: 'fury', currentHp: 6, instanceId: 'f' });
+    const safe = card(3, 1, 4, 6, { currentHp: 6, instanceId: 's' });
+    const attacker = card(9, 1, 2, 2, { instanceId: 'a' });
+    const pick = planAttackTarget({
+      difficulty: 'normal', attacker, targets: [fury, safe], attackerField: [attacker],
+    });
+    expect(pick.id).toBe(2);
+  });
+
+  it('on hard still chips a fury that is already as mean as it gets', () => {
+    const fury = card(2, 1, 5, 6, { ability: 'fury', furyStacks: 3, currentHp: 6, instanceId: 'f' });
+    const runt = card(3, 1, 1, 4, { currentHp: 4, instanceId: 'r' });
+    const attacker = card(9, 1, 2, 2, { instanceId: 'a' });
+    const pick = planAttackTarget({
+      difficulty: 'hard', attacker, targets: [fury, runt], attackerField: [attacker],
+    });
+    expect(pick.id).toBe(2);
+  });
 });
 
 describe('orderAttackers', () => {
@@ -93,6 +195,19 @@ describe('orderAttackers', () => {
     const a = card(1, 1, 5, 1);
     const b = card(2, 1, 1, 1);
     expect(orderAttackers({ difficulty: 'normal', attackers: [a, b] })).toEqual([a, b]);
+  });
+
+  it('on hard sends the smallest bear that can drop the Catcall, and keeps the big swing', () => {
+    const small = card(1, 1, 4, 1, { instanceId: 's' });
+    const big = card(2, 1, 6, 1, { instanceId: 'b' });
+    const taunt = card(6, 1, 2, 4, { ability: 'taunt', currentHp: 4, instanceId: 't' });
+    const ordered = orderAttackers({
+      difficulty: 'hard',
+      attackers: [big, small],
+      attackerField: [big, small],
+      enemyField: [taunt],
+    });
+    expect(ordered.map((c) => c.id)).toEqual([1, 2]);
   });
 });
 

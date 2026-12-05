@@ -87,3 +87,45 @@ export const strikePrompt = ({
     full: `${attacker.name} goes for ${foeName}'s mouth, for ${face.dmg}.`,
   };
 };
+
+/** The short mark painted on a legal target while an attacker is chosen. */
+export const strikeBadge = (hit) => {
+  if (!hit) return '';
+  if (hit.kills) return 'Kills';
+  // A shield can take a 1-attack swing to nothing. "−0" reads as a broken counter.
+  if (!hit.dmg) return '0';
+  return `−${hit.dmg}`;
+};
+
+/**
+ * The accessible name of a target. The card's own words stay the description,
+ * so this is only the swing. A Blackout does not name a bear: it picks.
+ */
+export const attackLabel = (name, hit, attacker) => {
+  if (attacker?.ability === 'blackout') {
+    const n = hit?.dmg ?? attacker.attack ?? 0;
+    return `Attack a bear. ${attacker.name} picks. About ${n} if it lands clean.`;
+  }
+  if (!hit) return `Attack ${name}`;
+  if (hit.kills) {
+    return hit.overkill
+      ? `Attack ${name} for ${hit.dmg}. Ruins them, and ${hit.overkill} keeps going.`
+      : `Attack ${name} for ${hit.dmg}. Ruins them.`;
+  }
+  let line = `Attack ${name} for ${hit.dmg}. ${hit.hpLeft} HP left.`;
+  if (hit.halved) line += ' Rubber takes the edge off.';
+  if (hit.fury) line += ' That wakes the whiskey.';
+  return line;
+};
+
+/** What the face button's description says. The name itself stays put. */
+export const faceAside = ({
+  foeName = 'Chuck', attacker, attackerField = [], defenderField = [], health,
+} = {}) => {
+  const trap = (defenderField || []).find((c) => c.type === 'trap');
+  if (trap) return `${trap.name} bites back for ${trap.amount || 3}.`;
+  const ctx = Number.isFinite(health) ? { health } : undefined;
+  const face = previewFace(attacker, attackerField, ctx);
+  if (face.blocked) return `${foeName} waits. Creatures only this turn.`;
+  return `${face.dmg} on ${foeName}.`;
+};

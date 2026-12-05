@@ -25,11 +25,11 @@ import { anchorCoachTarget } from '@/lib/coachAnchor';
 import { nightlyReturn, shouldFatigue } from '@/lib/dailyFight';
 import { syncBattleResult, syncPlayerLevel } from '../../utils/supabaseClient';
 import { OPPONENT_ENERGY_BY_DIFFICULTY } from '../../utils/opponentAI';
-import { planOpponentPlays, planAttackTarget, orderAttackers, mindLine } from '../../utils/opponentMind';
-import { strikePrompt } from '@/lib/combatPreview';
+import { planOpponentPlays, planAttackTarget, orderAttackers, mindLine, holdLine } from '../../utils/opponentMind';
+import { attackLabel, faceAside, previewStrike, strikeBadge, strikePrompt } from '@/lib/combatPreview';
 import { classifyHit, withImpact, pulseImpact, motionReduced, strongestShake } from '@/lib/combatJuice';
 import { hitAside, hitFlavor } from '@/lib/critTalk';
-import { emptySlip, notePlay, noteHit, noteHeal, slipLine } from '@/lib/turnSlip';
+import { emptySlip, foeLine, notePlay, noteHit, noteHeal, noteHold, shownRound, slipLine } from '@/lib/turnSlip';
 import './combatFeel.css';
 import { buildOpponentDeck, OPPONENT_HEALTH_MOD_BY_DIFFICULTY } from '../../utils/opponentDeck';
 import { TAUNTS, tauntLine } from '@/lib/social/taunts';
@@ -973,6 +973,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const [fx, setFx] = useState([]);
   const [boardShake, setBoardShake] = useState(null);
   const [turnSlip, setTurnSlip] = useState(emptySlip);
+  // His round, kept on the chip until this one actually does something.
+  const [foeNote, setFoeNote] = useState('');
+  const foeSlipRef = useRef(emptySlip());
   const [houseRule, setHouseRule] = useState(STANDARD_RULE);
   const [mvp, setMvp] = useState(null);
   const [recap, setRecap] = useState([]);
@@ -1314,6 +1317,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // with one copy of each.) Chuck's opening line goes between the intro and
     // the hand-over, in the order it is said.
     setTurnSlip(emptySlip());
+    setFoeNote('');
     const intro = [brawlSpec
       ? `${brawlSpec.rivalName || 'A rival'} stepped out. The deck stayed. Still warm.`
       : `${OPPONENT_NAME} slams his deck on the table with ${crewName} at his back. Difficulty: ${aiDifficulty.toUpperCase()} ${crewTaunt(crewName)}`];
@@ -1994,6 +1998,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
 
   // Opponent AI turn
   const executeOpponentTurn = () => {
+    foeSlipRef.current = emptySlip();
     setThinkingLine(boardLine('thinking'));
     addToBattleLog(boardLine('chuckTurn'));
 
@@ -2062,7 +2067,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       energy: energyBudget,
       maxField: MAX_FIELD_SIZE,
       enemyField: readyCreatures(playerField),
-      ownHp: opponentHealth,
+      ownHp: owed.paid ? owed.health : opponentHealth,
+      maxHp: opponentMaxHealth,
     });
     // Bar specials settle first. Creatures the opponent plays this turn then
     // run their arrivals on a ready copy of the player's field, so a kiss or
@@ -2090,6 +2096,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       };
       if (committed.energyCut) barRef.current.playerCut += committed.energyCut;
       if (committed.due) barRef.current.opponentTab += committed.due;
+      if (committed.healed) foeSlipRef.current = noteHeal(foeSlipRef.current, committed.healed);
       addToBattleLog(committed.log);
     }
     let wavePlayer = readyCreatures(playerField);
@@ -2118,7 +2125,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       wavePlayer = arrival.enemyField;
       waveOppHp = arrival.ownHp;
       wavePlayerHp = arrival.enemyHp;
-      if (arrival.damageToEnemy) battleStatsRef.current.damageTaken += arrival.damageToEnemy;
+      if (arrival.damageToEnemy) {
+        battleStatsRef.current.damageTaken += arrival.damageToEnemy;
+        foeSlipRef.current = noteHit(foeSlipRef.current, { damage: arrival.damageToEnemy, swing: false });
+      }
+      if (arrival.healing) foeSlipRef.current = noteHeal(foeSlipRef.current, arrival.healing);
       arrival.logs.forEach(addToBattleLog);
     }
     opponentSide = { ...opponentSide, health: waveOppHp, field: waveOpp };
@@ -2130,6 +2141,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       if (wavePlayerHp !== playerHealth) setPlayerHealth(wavePlayerHp);
       playSound('cardPlay');
       plays.forEach(c => {
+        foeSlipRef.current = notePlay(foeSlipRef.current);
         addToBattleLog(fillLine(boardLine('chuckPlays'), { card: c.name }));
         noteHouse('b', { t: 'play', c: c.id });
       });
@@ -2166,15 +2178,17 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         attackers: waveOpp.filter(canAttack),
         attackerField: auraField,
         enemyField: livePlayerField,
+        health: opponentSide.health,
       });
 
-      swingers.forEach(card => {
+      swingers.forEach((card, index) => {
         // Creature blockers (taunt/protect/normal) must be dealt with first.
         const targets = getValidTargets(opponentField, livePlayerField);
 
         if (targets.length > 0) {
-          // Easy swings at the smallest threat. Normal and Hard take a kill
-          // when one is there. Resolve against HP the way the player does.
+          // Easy swings at the smallest threat. Normal takes a kill when one
+          // is there. Hard will not feed a fury the rest of this wave cannot
+          // finish, and sends the smallest killer of a Catcall in first.
           const target = card.ability === 'blackout'
             ? pickBlackoutTarget(targets)
             : planAttackTarget({
@@ -2182,9 +2196,17 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               attacker: card,
               targets,
               attackerField: auraField,
+              company: swingers.slice(index + 1),
+              health: opponentSide.health,
             });
+          if (!target) {
+            logs.push(holdLine(card.name));
+            foeSlipRef.current = noteHold(foeSlipRef.current);
+            return;
+          }
           if (card.ability === 'hungover') hungoverSwung.push(card.instanceId);
           const { survivor, overkill, dmg } = resolveCreatureHit(card, target, auraField, houseRule.damage || 0, { health: opponentSide.health });
+          foeSlipRef.current = noteHit(foeSlipRef.current, { damage: dmg, killed: !survivor, face: survivor ? 0 : overkill });
           const impact = classifyHit({ dmg, killed: !survivor, overkill });
           const flavor = hitFlavor({ dmg, killed: !survivor, overkill });
           const mark = (event) => withImpact(flavor ? { ...event, flavor } : event, impact);
@@ -2245,6 +2267,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           // this turn counts. Mirrors the player-side fix at attackOpponentDirectly.
           const oppFaceDamage = effectiveAttack(card, auraField, { health: opponentSide.health }) + (houseRule.damage || 0);
           const faceKill = oppFaceDamage >= Math.max(0, playerHealth - faceDamage);
+          foeSlipRef.current = noteHit(foeSlipRef.current, { damage: oppFaceDamage, face: oppFaceDamage });
           const impact = classifyHit({ dmg: oppFaceDamage, killed: faceKill, overkill: 0 });
           const flavor = hitFlavor({ dmg: oppFaceDamage, killed: faceKill, overkill: 0 });
           faceDamage += oppFaceDamage;
@@ -2312,6 +2335,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         barRef.current.playerCut = 0;
         setPlayerEnergy(nextEnergy);
         setPhase('draw');
+        const summary = foeLine(foeSlipRef.current, brawlRef.current?.rivalName || OPPONENT_NAME);
+        setFoeNote(summary);
+        addToBattleLog(summary);
         addToBattleLog(boardLine('yourTurn'));
         noteHouse('b', { t: 'end' });
         noteBooth(addToBattleLog, lastBoothRef);
@@ -2396,6 +2422,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     setAimId(null);
     setBoardShake(null);
     setTurnSlip(emptySlip());
+    setFoeNote('');
     setLeaveMode(null);
     setBattleLog([]);
     setFx([]);
@@ -3248,9 +3275,16 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   const validTargets = getValidTargets(playerField, opponentField);
                   const isValidTarget = validTargets.find(t => t.instanceId === card.instanceId);
                   const hittable = targetingMode && isValidTarget;
+                  const blind = liveAttacker?.ability === 'blackout';
+                  const aimed = hittable && liveAttacker
+                    ? previewStrike(liveAttacker, card, playerField, { health: playerHealth })
+                    : null;
+                  const attackName = hittable
+                    ? attackLabel(card.name, aimed, blind ? liveAttacker : null)
+                    : `Attack ${card.name}`;
                   const press = {
                     ...describedPress(
-                      pressable((e) => attackTarget(card, e), `Attack ${card.name}`, targetingMode),
+                      pressable((e) => attackTarget(card, e), attackName, targetingMode),
                       `desc-field-${card.instanceId}`,
                     ),
                     ...(hittable ? {
@@ -3258,6 +3292,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                       onPointerLeave: () => setAimId((id) => (id === card.instanceId ? null : id)),
                     } : {}),
                   };
+                  const inspect = inspectHandlers({ id: card.instanceId, from: 'opponent' }, { hold: 'preview' });
+                  const badgePx = legibleSize(10, fieldZoom);
 
                   return (
                     <FieldSlot
@@ -3270,7 +3306,15 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                       data-coach-target={coachCardId === card.instanceId ? '' : undefined}
                       className={`relative rounded-[10px] ${FOCUS_OUTLINE} ${hittable ? 'cursor-crosshair' : ''}`}
                       press={press}
-                      {...inspectHandlers({ id: card.instanceId, from: 'opponent' }, { hold: 'preview' })}
+                      {...inspect}
+                      onFocus={(e) => {
+                        inspect.onFocus?.(e);
+                        if (hittable) setAimId(card.instanceId);
+                      }}
+                      onBlur={(e) => {
+                        inspect.onBlur?.(e);
+                        if (hittable) setAimId((id) => (id === card.instanceId ? null : id));
+                      }}
                     >
                       <div
                         data-target-ring={hittable ? '' : undefined}
@@ -3309,7 +3353,18 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                         <CardWords id={`desc-field-${card.instanceId}`} card={card} press={press}>
                           {describeCard(card, { attack: effectiveAttack(card, opponentField, { health: opponentHealth }), aura: attackAuraNote(card, opponentField, { health: opponentHealth }) })}
                         </CardWords>
-                        {hittable && (
+                        {hittable && aimed && !blind && (
+                          <span
+                            data-target-mark=""
+                            data-strike-outcome={aimed.kills ? 'kill' : 'hit'}
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -top-3 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold leading-[14px] text-white ring-2 ring-red-200 shadow-lg"
+                            style={badgePx > 10 ? { fontSize: badgePx, lineHeight: `${Math.round(badgePx * 1.15)}px` } : undefined}
+                          >
+                            {strikeBadge(aimed)}
+                          </span>
+                        )}
+                        {hittable && blind && (
                           <span data-target-mark="" className="absolute -top-2.5 -right-2.5 z-20 grid h-7 w-7 place-items-center rounded-full bg-red-600 ring-2 ring-red-200 shadow-lg" aria-hidden="true">
                             <Crosshair className="h-4 w-4 text-white" />
                           </span>
@@ -3325,6 +3380,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     whileFocus={{ scale: 1.04 }}
                     className={`w-24 h-36 rounded-[10px] border-2 border-dashed border-red-400/80 bg-red-950/50 shadow-[0_0_22px_rgba(248,113,113,0.35)] flex flex-col items-center justify-center gap-2 cursor-crosshair ${FOCUS_OUTLINE}`}
                     {...pressable(attackOpponentDirectly, opponentField.some(c => c.type === 'trap') ? 'Strike (springs trap)' : 'Attack opponent directly')}
+                    aria-description={liveAttacker ? faceAside({
+                      foeName: brawl?.rivalName || OPPONENT_NAME,
+                      attacker: liveAttacker,
+                      attackerField: playerField,
+                      defenderField: opponentField,
+                      health: playerHealth,
+                    }) : undefined}
                     onPointerEnter={() => setAimId('face')}
                     onPointerLeave={() => setAimId((id) => (id === 'face' ? null : id))}
                     onFocus={() => setAimId('face')}
@@ -3706,7 +3768,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               </p>
             )}
             <p data-turn-slip="" className="max-w-full truncate px-2 text-center text-[11px] leading-4 text-plush-200">
-              {slipLine(turnSlip)}
+              {shownRound(turnSlip, foeNote)}
             </p>
             <div role="group" aria-label="Battle actions" className="flex min-h-11 flex-row flex-wrap items-center justify-center gap-2 md:flex-col md:items-stretch">
               <button

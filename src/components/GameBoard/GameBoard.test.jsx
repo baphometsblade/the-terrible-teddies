@@ -390,6 +390,32 @@ describe('GameBoard result panel', () => {
     expect(container.querySelector('[data-turn-slip]')?.textContent).toMatch(/played 1/);
   });
 
+  it('prints what the swing will do on the target, and says it in the name', async () => {
+    fixedCrew.cards = [{
+      id: 201, name: 'Loan-Shark Larry', attack: 2, defense: 1, type: 'action', cost: 2, ability: 'taunt', rarity: 'common',
+    }];
+    useGameStore.setState({ currentDeck: [96, 96, 96, 96, 96, 96], firstFightSeen: true });
+    try {
+      await renderBoard({ onBackToMenu: () => {} });
+      await act(() => new Promise((resolve) => { setTimeout(resolve, 700); }));
+      const play = container.querySelector('[aria-label="Play Quickie Quinn"]');
+      expect(play).not.toBeNull();
+      await act(async () => { play.click(); });
+      const swing = container.querySelector('[aria-label="Select Quickie Quinn to attack"]');
+      expect(swing).not.toBeNull();
+      await act(async () => { swing.click(); });
+      const mark = container.querySelector('[data-strike-outcome="kill"]');
+      expect(mark?.textContent).toBe('Kills');
+      const target = mark?.closest('[role="button"]');
+      expect(target?.getAttribute('aria-label')).toBe('Attack Loan-Shark Larry for 1. Ruins them.');
+      expect(container.querySelector('[data-strike-preview]')?.textContent).toMatch(/ruins Larry/);
+      await act(async () => { target.focus(); });
+      expect(container.querySelector('[data-strike-preview]')?.textContent).toMatch(/ruins Larry/);
+    } finally {
+      fixedCrew.cards = null;
+    }
+  });
+
   it('prints the Tab with this battle\'s figures and Chuck\'s running bill', async () => {
     useGameStore.setState({ currentDeck: [4, 4, 4, 4, 4, 4], totalDamageDealt: 4800 });
     await renderBoard({ onBackToMenu: () => {} });
@@ -819,5 +845,38 @@ describe('GameBoard opening line', () => {
     vi.setSystemTime(new Date(2027, 0, 15, 5, 0));
     await renderBoard({ onBackToMenu: () => {} });
     expect(QUIPS.gameStart).toContain(opener());
+  });
+});
+
+describe("Chuck's round on the chip", () => {
+  const advance = (ms) => act(async () => { vi.advanceTimersByTime(ms); });
+  const advanceUntil = async (done, limitMs = 8000) => {
+    for (let waited = 0; !done() && waited < limitMs; waited += 100) await advance(100);
+    expect(done(), 'the board never got there').toBeTruthy();
+  };
+
+  beforeEach(() => {
+    fixedCrew.cards = [
+      { id: 999, name: 'Test Bruiser', attack: 1, defense: 9, type: 'action', cost: 99, ability: 'none', rarity: 'common' },
+      { id: 997, name: 'Test Spare', attack: 0, defense: 1, type: 'action', cost: 99, ability: 'none', rarity: 'common' },
+      { id: 996, name: 'Test Spare', attack: 0, defense: 1, type: 'action', cost: 99, ability: 'none', rarity: 'common' },
+    ];
+    useGameStore.setState({ currentDeck: [4, 4, 4, 4, 4, 4], firstFightSeen: true, difficulty: 'easy' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    fixedCrew.cards = null;
+  });
+
+  it('reads a quiet stool back when the turn returns, in the chip and the log', async () => {
+    await renderBoard({ onBackToMenu: () => {} });
+    await advanceUntil(() => button('End Turn'));
+    await act(async () => button('End Turn').click());
+    await advanceUntil(() => !button('End Turn'));
+    await advanceUntil(() => button('End Turn'));
+    expect(container.querySelector('[data-turn-slip]')?.textContent).toBe("Chuck's round: passed the bottle.");
+    const log = [...container.querySelectorAll('[role="log"] > div')].map((e) => e.textContent);
+    expect(log).toContain("Chuck's round: passed the bottle.");
   });
 });
