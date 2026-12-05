@@ -169,7 +169,6 @@ const TEXT_SIZES = [
 const InstallBlock = () => {
   const [installed, setInstalled] = useState(() => isInstalled());
   const [offer, setOffer] = useState(null);
-  const [note, setNote] = useState('');
   useEffect(() => listenForInstall(setOffer), []);
   useEffect(() => {
     const onChange = () => setInstalled(isInstalled());
@@ -189,7 +188,8 @@ const InstallBlock = () => {
           onClick={async () => {
             const outcome = await offer.prompt();
             if (outcome === 'accepted') setInstalled(true);
-            else setNote('Left in the browser. The offer stands, whenever you are feeling brave.');
+            // The prompt is one use. listenForInstall clears every offer,
+            // this one included, so a second tap is not left looking live.
           }}
         >
           <Smartphone aria-hidden="true" className="h-4 w-4" strokeWidth={2.2} />
@@ -202,7 +202,6 @@ const InstallBlock = () => {
             : 'If the browser offers to install this site, take it. The icon is harder to explain than the habit.'}
         </p>
       )}
-      {note && <p role="status" className="mt-2 text-xs text-plush-300">{note}</p>}
     </div>
   );
 };

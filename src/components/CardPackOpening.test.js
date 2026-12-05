@@ -257,6 +257,11 @@ describe('the flavor line under the table', () => {
       expect(line().getAttribute('data-flavor-of')).toBe(String(BEST));
       // Beside the line, for a screen reader: whose it is.
       expect(zone().querySelector('[data-flavor-name]').textContent).toBe(card(BEST).name);
+      const share = host.querySelector('[data-share-pull]');
+      expect(share.getAttribute('aria-label')).toMatch(/^Share this pull\./);
+      expect(share.getAttribute('aria-label')).toMatch(/18 plus/);
+      expect(share.getAttribute('aria-label')).not.toContain(card(BEST).name);
+      expect(share.textContent).not.toContain(card(BEST).description);
     });
 
     it('is real content under the table, not a control, a live region or hidden', async () => {
@@ -386,5 +391,28 @@ describe('the flavor line under the table', () => {
       expect(zone()).not.toBeNull();
       expect(line()).toBeNull();
     });
+  });
+});
+
+describe('Open all', () => {
+  it('shares every card that came out, not only the ten on the table', async () => {
+    const all = Array.from({ length: 12 }, (_, i) => ({
+      id: i + 1,
+      rarity: i < 11 ? 'common' : 'legendary',
+      name: `Secret ${i}`,
+      description: `private joke ${i}`,
+    }));
+    useGameStore.setState({
+      cardPacks: 3,
+      instantOpen: true,
+      openAllPacks: async () => [{ cards: all, dupeCoins: 0 }],
+    });
+    render();
+    await act(async () => { buttonNamed('Open all').click(); });
+    const share = host.querySelector('[data-share-pull]');
+    expect(share).toBeTruthy();
+    expect(share.getAttribute('aria-label')).toContain('11 common · 1 legendary');
+    expect(share.getAttribute('aria-label')).not.toContain('Secret');
+    expect(host.querySelectorAll('[data-reveal-card]').length).toBeLessThanOrEqual(10);
   });
 });

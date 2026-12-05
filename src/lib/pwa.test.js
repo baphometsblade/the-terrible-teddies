@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
-import { registerShell, isInstalled, listenForInstall } from './pwa';
+import { registerShell, isInstalled, listenForInstall, resetInstallCapture } from './pwa';
 
 const read = (rel) => readFileSync(resolve(process.cwd(), rel), 'utf8');
 
@@ -23,26 +23,42 @@ describe('the installable shell', () => {
     expect(isInstalled({}, () => { throw new Error('no'); })).toBe(false);
   });
 
-  it('holds the browser prompt instead of letting it fire on its own', async () => {
-    let handler;
+  it('holds one prompt for every listener, and clears every offer once it is used', async () => {
+    const listeners = [];
     const target = {
-      addEventListener: (_name, fn) => { handler = fn; },
-      removeEventListener: () => { handler = null; },
+      addEventListener: (_name, fn) => { listeners.push(fn); },
+      removeEventListener: (_name, fn) => {
+        const at = listeners.indexOf(fn);
+        if (at >= 0) listeners.splice(at, 1);
+      },
     };
-    let held = null;
-    const stop = listenForInstall((offer) => { held = offer; }, target);
+    const seen = { a: [], b: [] };
+    const stopA = listenForInstall((offer) => { seen.a.push(offer); }, target);
+    const stopB = listenForInstall((offer) => { seen.b.push(offer); }, target);
+    expect(listeners).toHaveLength(1);
+    expect(seen.a.at(-1)).toBeNull();
     const raw = {
       preventDefault() { raw.defaulted = true; },
       prompt() { raw.prompted = true; },
-      userChoice: Promise.resolve({ outcome: 'accepted' }),
+      userChoice: Promise.resolve({ outcome: 'dismissed' }),
     };
-    handler(raw);
+    listeners[0](raw);
     expect(raw.defaulted).toBe(true);
-    expect(await held.prompt()).toBe('accepted');
+    const offer = seen.a.at(-1);
+    expect(offer).toBeTruthy();
+    expect(seen.b.at(-1)).toBe(offer);
+    expect(await offer.prompt()).toBe('dismissed');
     expect(raw.prompted).toBe(true);
-    expect(await held.prompt()).toBe('unavailable');
-    stop();
-    expect(handler).toBeNull();
+    expect(seen.a.at(-1)).toBeNull();
+    expect(seen.b.at(-1)).toBeNull();
+    expect(await offer.prompt()).toBe('unavailable');
+    stopA();
+    listeners[0](raw);
+    expect(seen.a.at(-1)).toBeNull();
+    expect(seen.b.at(-1)).toBeTruthy();
+    stopB();
+    resetInstallCapture(target);
+    expect(listeners).toHaveLength(0);
   });
 
   it('never caches a bundle: navigations are network-first and nothing else is touched', () => {
@@ -51,6 +67,10 @@ describe('the installable shell', () => {
     expect(sw).toContain("event.request.mode !== 'navigate'");
     expect(sw).toContain('fetch(event.request)');
     expect(sw).toContain('Could not reach the bar');
+    expect(sw).toContain('status: 200');
+    expect(sw).toContain('no-store');
+    expect(sw).toContain('noindex');
+    expect(sw).not.toContain('status: 503');
     expect(sw).toContain("addEventListener('push'");
     expect(sw).toContain('showNotification');
     expect(sw).toContain("addEventListener('notificationclick'");
