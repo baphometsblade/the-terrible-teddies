@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { ALL_CARDS } from '@/stores/gameStore';
 import {
-  MODIFIERS, CREWS, dailyFightFor, resolveCrew, localDateKey, nextDailyRecord, shouldFatigue, previousLocalDate,
+  MODIFIERS, CREWS, dailyFightFor, resolveCrew, localDateKey, nextDailyRecord, nightlyReturn, shouldFatigue, previousLocalDate,
 } from './dailyFight';
 
 describe('the nightly fight', () => {
@@ -54,5 +54,22 @@ describe('the nightly fight', () => {
     expect(skipped.dailyStreak).toBe(1);
     const loss = nextDailyRecord(second, false, '2026-11-08');
     expect(loss).toMatchObject({ dailyResult: 'loss', dailyStreak: 0, dailyBest: 2 });
+  });
+
+  it('tells a finished night when to come back, and leaves an open night open', () => {
+    expect(nightlyReturn({})).toEqual({ badge: 'Open', line: null });
+    expect(nightlyReturn({ dailyResult: 'win', dailyStreak: 1 })).toEqual({
+      badge: '1 streak',
+      line: 'Tonight is on the books. The seat is cold until tomorrow.',
+    });
+    expect(nightlyReturn({ dailyResult: 'win', dailyStreak: 4 }).badge).toBe('4 streak');
+    expect(nightlyReturn({ dailyResult: 'win', dailyStreak: 4 }).line).toBe('Streak 4. The seat is cold until tomorrow.');
+    const loss = nightlyReturn({ dailyResult: 'loss', dailyStreak: 0 });
+    expect(loss.badge).toBe('Tomorrow');
+    expect(loss.line).toBe('You sat tonight. Come back tomorrow.');
+    expect(loss.badge).not.toBe('Sat');
+    for (const spoken of [nightlyReturn({ dailyResult: 'win', dailyStreak: 3 }), loss]) {
+      expect(spoken.line).not.toMatch(/!/);
+    }
   });
 });

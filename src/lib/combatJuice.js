@@ -37,8 +37,9 @@ export const motionReduced = () => {
  * Buzz, if this browser can and the player has not asked for quiet.
  * Returns whether a vibration was requested. Never throws.
  */
-export const pulseImpact = (impact, { reduced = false } = {}) => {
-  if (reduced || !impact?.haptic) return false;
+export const pulseImpact = (impact, { reduced = false, enabled = true } = {}) => {
+  // The Haptics switch is off until asked. A hard hit stays visual either way.
+  if (reduced || enabled === false || !impact?.haptic) return false;
   const vibrate = typeof navigator !== 'undefined' ? navigator.vibrate : undefined;
   if (typeof vibrate !== 'function') return false;
   try {
