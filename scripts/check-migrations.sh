@@ -3183,6 +3183,221 @@ BEGIN
 END $$;
 SQL
 
+echo "==> Asserting rate limits and gem spends hold under overlap"
+# The empty-row bypass only shows up when a second caller arrives while the
+# first still holds the lock a fresh insert would not have taken. Hold that
+# exact advisory key, then time a checkout: it has to wait. After the wait,
+# five checkouts fill the window and the sixth is refused.
+RATE_USER='d4d4d4d4-d4d4-44d4-84d4-d4d4d4d4d4d4'
+SHIELD_USER='e5e5e5e5-e5e5-45e5-85e5-e5e5e5e5e5e5'
+PACK_USER='f6f6f6f6-f6f6-46f6-86f6-f6f6f6f6f6f6'
+"${PSQL[@]}" -c "INSERT INTO auth.users (id) VALUES ('$RATE_USER'), ('$SHIELD_USER'), ('$PACK_USER') ON CONFLICT DO NOTHING;"
+"${PSQL[@]}" -c "INSERT INTO public.user_gems (user_id, gems) VALUES ('$SHIELD_USER', 100) ON CONFLICT (user_id) DO UPDATE SET gems = 100;"
+"${PSQL[@]}" <<SQL
+DO \$\$
+DECLARE
+  v_wins INTEGER;
+  v_gems INTEGER;
+  v_denied BOOLEAN;
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND p.proname IN ('consume_rate_limit', 'consume_push_hour')
+      AND (has_function_privilege('anon', p.oid, 'EXECUTE')
+        OR has_function_privilege('authenticated', p.oid, 'EXECUTE')
+        OR has_function_privilege('service_role', p.oid, 'EXECUTE'))
+  ) THEN
+    RAISE EXCEPTION 'a client role can EXECUTE a rate-limit helper';
+  END IF;
+
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', '$PACK_USER', 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM public.record_pack_win();
+  PERFORM public.record_pack_win();
+  RESET ROLE;
+  SELECT wins INTO v_wins FROM public.pack_wallet WHERE user_id = '$PACK_USER';
+  IF v_wins IS DISTINCT FROM 1 THEN
+    RAISE EXCEPTION 'a retried pack win counted % times', v_wins;
+  END IF;
+  UPDATE public.pack_wallet
+     SET win_marked_at = pg_catalog.now() - INTERVAL '3 seconds'
+   WHERE user_id = '$PACK_USER';
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', '$PACK_USER', 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM public.record_pack_win();
+  RESET ROLE;
+  SELECT wins INTO v_wins FROM public.pack_wallet WHERE user_id = '$PACK_USER';
+  IF v_wins IS DISTINCT FROM 2 THEN
+    RAISE EXCEPTION 'a later pack win did not count (wins %)', v_wins;
+  END IF;
+
+  UPDATE public.user_gems SET gems = 10 WHERE user_id = '$SHIELD_USER';
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', '$SHIELD_USER', 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_denied := FALSE;
+  BEGIN
+    PERFORM public.buy_convenience('shield-short', 'streak_shield');
+  EXCEPTION WHEN SQLSTATE 'PT403' THEN
+    v_denied := TRUE;
+  END;
+  RESET ROLE;
+  IF NOT v_denied THEN RAISE EXCEPTION 'a 15-gem shield was sold for 10 gems'; END IF;
+  SELECT gems INTO v_gems FROM public.user_gems WHERE user_id = '$SHIELD_USER';
+  IF v_gems IS DISTINCT FROM 10 THEN
+    RAISE EXCEPTION 'a refused shield moved the balance to %', v_gems;
+  END IF;
+  UPDATE public.user_gems SET gems = 100 WHERE user_id = '$SHIELD_USER';
+END \$\$;
+SQL
+
+"${PSQL[@]}" >/dev/null <<SQL &
+SET application_name = 'rate-holder';
+BEGIN;
+SELECT pg_catalog.pg_advisory_xact_lock(
+  pg_catalog.hashtext('rate:' || '$RATE_USER'),
+  pg_catalog.hashtext('checkout')
+);
+SELECT pg_sleep(4);
+COMMIT;
+SQL
+RATE_HOLDER=$!
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  locked=$("${PSQL[@]}" -tA -c "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'rate-holder' AND query LIKE '%pg_sleep%';")
+  if [ "$locked" = "1" ]; then break; fi
+  sleep 0.1
+done
+if [ "$locked" != "1" ]; then
+  echo "    FAIL rate-limit holder never reached its sleep" >&2
+  wait "$RATE_HOLDER" || true
+  exit 1
+fi
+RATE_MS=$(python3 - <<PY
+import subprocess, time
+sql = """
+BEGIN;
+SELECT set_config('request.jwt.claims', json_build_object('sub','$RATE_USER','role','authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+SELECT public.check_rate_limit('checkout');
+COMMIT;
+"""
+start = time.monotonic()
+run = subprocess.run(["psql", "$DB", "-v", "ON_ERROR_STOP=1", "-q", "-t", "-A"], input=sql, text=True, capture_output=True)
+elapsed = time.monotonic() - start
+print(f"{elapsed:.3f}")
+if run.returncode != 0:
+    raise SystemExit(run.stderr)
+PY
+)
+python3 - <<PY
+elapsed = float("$RATE_MS")
+if elapsed < 1.5:
+    raise SystemExit(f"checkout did not wait on the empty-row lock ({elapsed:.3f}s)")
+PY
+wait "$RATE_HOLDER"
+RATE_FILL=$("${PSQL[@]}" -tA <<SQL | tail -n 1
+BEGIN;
+SELECT set_config('request.jwt.claims', json_build_object('sub','$RATE_USER','role','authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+SELECT (
+  public.check_rate_limit('checkout')
+  AND public.check_rate_limit('checkout')
+  AND public.check_rate_limit('checkout')
+  AND public.check_rate_limit('checkout')
+  AND NOT public.check_rate_limit('checkout')
+)::text;
+COMMIT;
+SQL
+)
+if [ "$RATE_FILL" != "true" ]; then
+  echo "    FAIL checkout window was not 5 after the waited first call (got $RATE_FILL)" >&2
+  exit 1
+fi
+echo "    ok   a second checkout waited, and the sixth in the window was refused"
+
+# Overlapping streak shields. The first purchase holds its transaction open.
+# The second must wait, then be refused, and the balance moves by 15 once.
+"${PSQL[@]}" >/dev/null <<SQL &
+SET application_name = 'shield-holder';
+BEGIN;
+SELECT set_config('request.jwt.claims', json_build_object('sub','$SHIELD_USER','role','authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+SELECT public.buy_convenience('shield-race-a', 'streak_shield');
+RESET ROLE;
+SELECT pg_sleep(4);
+COMMIT;
+SQL
+SHIELD_HOLDER=$!
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  holding=$("${PSQL[@]}" -tA -c "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'shield-holder' AND query LIKE '%pg_sleep%';")
+  if [ "$holding" = "1" ]; then break; fi
+  sleep 0.1
+done
+if [ "$holding" != "1" ]; then
+  echo "    FAIL shield holder never reached its sleep" >&2
+  wait "$SHIELD_HOLDER" || true
+  exit 1
+fi
+SHIELD_B=$("${PSQL[@]}" -v ON_ERROR_STOP=1 -q -t -A <<SQL 2>&1 || true
+BEGIN;
+SELECT set_config('request.jwt.claims', json_build_object('sub','$SHIELD_USER','role','authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+SELECT public.buy_convenience('shield-race-b', 'streak_shield');
+COMMIT;
+SQL
+)
+wait "$SHIELD_HOLDER"
+SHIELD_GEMS=$("${PSQL[@]}" -tA -c "SELECT gems FROM public.user_gems WHERE user_id = '$SHIELD_USER';")
+SHIELD_USED=$("${PSQL[@]}" -tA -c "SELECT used FROM public.convenience_uses WHERE user_id = '$SHIELD_USER' AND sku = 'streak_shield';")
+if [ "$SHIELD_GEMS" != "85" ] || [ "$SHIELD_USED" != "1" ] || ! grep -q 'daily cap' <<<"$SHIELD_B"; then
+  echo "    FAIL overlapping shields: gems=$SHIELD_GEMS used=$SHIELD_USED second=$SHIELD_B" >&2
+  exit 1
+fi
+echo "    ok   the second shield waited and was not charged"
+
+# Overlapping pack nonce. The waiter must replay the stored roll, not error
+# and not open a second pack.
+"${PSQL[@]}" >/dev/null <<SQL &
+SET application_name = 'pack-holder';
+BEGIN;
+SELECT set_config('request.jwt.claims', json_build_object('sub','$PACK_USER','role','authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+SELECT public.settle_pack_open('race-nonce-1', 'regular');
+RESET ROLE;
+SELECT pg_sleep(4);
+COMMIT;
+SQL
+PACK_HOLDER=$!
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  holding=$("${PSQL[@]}" -tA -c "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'pack-holder' AND query LIKE '%pg_sleep%';")
+  if [ "$holding" = "1" ]; then break; fi
+  sleep 0.1
+done
+if [ "$holding" != "1" ]; then
+  echo "    FAIL pack holder never reached its sleep" >&2
+  wait "$PACK_HOLDER" || true
+  exit 1
+fi
+PACK_B=$("${PSQL[@]}" -v ON_ERROR_STOP=1 -q -t -A <<SQL 2>&1 || true
+BEGIN;
+SELECT set_config('request.jwt.claims', json_build_object('sub','$PACK_USER','role','authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+SELECT public.settle_pack_open('race-nonce-1', 'regular')->>'replay';
+COMMIT;
+SQL
+)
+wait "$PACK_HOLDER"
+PACK_OPENS=$("${PSQL[@]}" -tA -c "SELECT opens FROM public.pack_wallet WHERE user_id = '$PACK_USER';")
+PACK_RECEIPTS=$("${PSQL[@]}" -tA -c "SELECT count(*) FROM public.pack_receipts WHERE user_id = '$PACK_USER' AND nonce = 'race-nonce-1';")
+PACK_B=$(printf '%s\n' "$PACK_B" | tail -n 1)
+if [ "$PACK_B" != "true" ] || [ "$PACK_OPENS" != "1" ] || [ "$PACK_RECEIPTS" != "1" ]; then
+  echo "    FAIL overlapping pack nonce: replay=$PACK_B opens=$PACK_OPENS receipts=$PACK_RECEIPTS" >&2
+  exit 1
+fi
+echo "    ok   an overlapping pack nonce replayed the stored roll"
+
 echo "==> Migrations apply cleanly and the security properties hold"
 
 # Every card the client can roll has a catalog row. A future set that is
