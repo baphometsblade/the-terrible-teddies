@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SHOP_ITEMS } from '@/stores/gameStore';
-import { firstNightSteps, tutorialDue } from './firstNight';
+import { FIRST_NIGHT_COPY, FIRST_NIGHT_LINE_MAX, FIRST_NIGHT_TITLE_MAX, firstNightSteps, tutorialDue } from './firstNight';
 
 const fresh = {
   tutorialCompleted: true,
@@ -60,5 +60,13 @@ describe('the first night', () => {
       expect(step.note.length).toBeLessThanOrEqual(56);
       expect(`${step.label} ${step.note}`).not.toMatch(/!/);
     }
+  });
+
+  it('keeps the heading and the line inside the panel', () => {
+    expect(FIRST_NIGHT_COPY.title.length).toBeLessThanOrEqual(FIRST_NIGHT_TITLE_MAX);
+    expect(FIRST_NIGHT_COPY.line.length).toBeLessThanOrEqual(FIRST_NIGHT_LINE_MAX);
+    expect(`${FIRST_NIGHT_COPY.title} ${FIRST_NIGHT_COPY.line}`).not.toMatch(/!/);
+    expect(FIRST_NIGHT_COPY.title).toBe(FIRST_NIGHT_COPY.title.trim());
+    expect(FIRST_NIGHT_COPY.line).toBe(FIRST_NIGHT_COPY.line.trim());
   });
 });

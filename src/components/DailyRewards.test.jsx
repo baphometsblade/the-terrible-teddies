@@ -7,10 +7,13 @@ import { createRoot } from 'react-dom/client';
 vi.mock('@/lib/celebrate', () => ({ celebrate: vi.fn() }));
 
 import DailyRewards from './DailyRewards';
-import { useGameStore, ALL_CARDS } from '@/stores/gameStore';
+import { useGameStore, ALL_CARDS, DAILY_REWARDS } from '@/stores/gameStore';
 import { celebrate } from '@/lib/celebrate';
 import { getTimeUntilReset } from '@/lib/resetTimer';
 import { DAILY_KICKERS, DAILY_PAID_SUBS, CARD_DAY_LEAD_IN } from '@/lib/dailyLines';
+import { tomorrowLine } from '@/lib/nextStool';
+import { collectiblePool } from '@/lib/seasons';
+import { plaqueBonus } from '@/lib/plaques';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 
@@ -177,7 +180,12 @@ describe('Daily Rewards', () => {
     expect(button('Continue')).toBeTruthy();
     expect(button('Claim')).toBeUndefined();
     expect(host.textContent).toContain(`Next reward in ${getTimeUntilReset(false, NOW)}`);
-    expect(host.querySelector('[data-tomorrow]').textContent).toBe('Tomorrow: 100 coins and 5 gems.');
+    const state = get();
+    expect(host.querySelector('[data-tomorrow]').textContent).toBe(tomorrowLine(2, DAILY_REWARDS, {
+      streak: state.consecutiveLogins + 1,
+      availableCards: collectiblePool(ALL_CARDS).filter((card) => !state.ownedCards.includes(card.id)).length,
+      plaqueCoins: plaqueBonus(state.claimedPlaques),
+    }));
     expect(get().coins).toBe(0);
   });
 

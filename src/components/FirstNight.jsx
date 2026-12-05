@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react';
 import { useGameStore } from '@/stores/gameStore';
-import { firstNightSteps } from '@/lib/firstNight';
+import { FIRST_NIGHT_COPY, firstNightSteps } from '@/lib/firstNight';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 
 // The menu's crib sheet after the tutorial. Under the tiles, so Battle's
@@ -23,8 +23,8 @@ const FirstNight = ({ onFight, onStool, onPacks }) => {
       data-first-night=""
       className="relative z-10 mx-auto mt-4 w-full max-w-6xl rounded-2xl panel-glass px-4 py-3"
     >
-      <h2 className="font-display text-lg font-extrabold leading-tight text-white">First night</h2>
-      <p className="mt-0.5 text-sm text-plush-300">Three things. Then the house knows your name.</p>
+      <h2 className="font-display text-lg font-extrabold leading-tight text-white">{FIRST_NIGHT_COPY.title}</h2>
+      <p className="mt-0.5 text-sm text-plush-300">{FIRST_NIGHT_COPY.line}</p>
       <ul className="mt-3 space-y-2">
         {steps.map((step) => (
           <li key={step.id} data-first-step={step.id} data-done={step.done ? 'yes' : 'no'}>

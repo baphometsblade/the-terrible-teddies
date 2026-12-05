@@ -15,7 +15,8 @@ import { CHUCK_CATALOG } from '@/data/chuckCrew';
 import { LAST_ORDERS_CARDS } from '@/data/expansion-last-orders';
 import { MORNING_AFTER_CARDS } from '@/data/expansionMorningAfter';
 import { NAUGHTY_LIST_CARDS } from '@/data/naughtyList';
-import { resolveLogin, weekCoinBonus } from '@/lib/loginStreak';
+import { resolveLogin } from '@/lib/loginStreak';
+import { effectiveDailyGrant } from '@/lib/nextStool';
 import { comebackFor } from '@/lib/comeback';
 import { battleCoins } from '@/lib/battleCoins';
 import { DAILY_POOL, WEEKLY_POOL, normalizeRerolls, replacementFor, rerollPatch, visibleChallenges, weekKeyOf } from '@/lib/questReroll';
@@ -1594,63 +1595,54 @@ export const useGameStore = create(
         // The table is the day's rate. A long bender adds a percentage of it,
         // and an absence of three nights or more adds the comeback tab. Both
         // are part of this one claim, so neither can be taken twice.
-        const bonusCoins = weekCoinBonus(reward.coins, newConsecutive);
         const comeback = resolution.usedShield ? null : comebackFor(resolution.gap);
         const plaqueCoins = plaqueBonus(state.claimedPlaques);
-        const extraCoins = bonusCoins + (comeback?.coins || 0) + plaqueCoins;
-        const extraPacks = comeback?.packs || 0;
+        // The same grant the "tomorrow" line quotes, so a full collection is
+        // not promised a card the claim will pay as coins.
+        const availableCards = reward.cards > 0
+          ? collectiblePool(ALL_CARDS).filter(c => !state.ownedCards.includes(c.id))
+          : [];
+        const grant = effectiveDailyGrant({
+          reward,
+          streak: newConsecutive,
+          availableCards: reward.cards > 0 ? availableCards.length : Infinity,
+          plaqueCoins,
+          comebackCoins: comeback?.coins || 0,
+          comebackPacks: comeback?.packs || 0,
+        });
 
         set({
           lastLoginDate: today,
           consecutiveLogins: newConsecutive,
           streakShields: resolution.shields,
-          coins: state.coins + reward.coins + extraCoins,
-          ...creditGems(state, reward.gems || 0),
-          cardPacks: state.cardPacks + reward.packs + extraPacks,
+          coins: state.coins + grant.coins,
+          ...creditGems(state, grant.gems),
+          cardPacks: state.cardPacks + grant.packs,
           ...(state.firstSeenDate ? {} : { firstSeenDate: today }),
         });
 
-        // Track what was ACTUALLY handed over, not what the table promised.
-        // Card rewards can only draw from cards the player doesn't own, so a
-        // full (or nearly full) collection converts the shortfall to coins —
-        // and the claim panel renders whatever comes back from here. Returning
-        // the untouched reward made it announce "+3 cards" to a player who
-        // received none of them.
-        let grantedCards = 0;
-        let substituteCoins = 0;
         // Which cards, not only how many: the panel shows them. It used to
         // get a count, so a day that handed over a rare said "+1" and never
-        // which card it was.
+        // which card it was. The shortfall is already in grant.coins.
         let cardIds = [];
-        if (reward.cards > 0) {
-          const availableCards = collectiblePool(ALL_CARDS).filter(c => !state.ownedCards.includes(c.id));
-          const randomCards = shuffleDeck(availableCards)
-            .slice(0, reward.cards)
-            .map(c => c.id);
-          if (randomCards.length > 0) get().addCards(randomCards);
-          grantedCards = randomCards.length;
-          cardIds = randomCards;
-          // Collection complete (or nearly): honor the promised cards as coins
-          // so the daily reward is never silently empty.
-          const shortfall = reward.cards - grantedCards;
-          if (shortfall > 0) {
-            substituteCoins = shortfall * 50;
-            get().addCoins(substituteCoins);
-          }
+        if (grant.cards > 0) {
+          cardIds = shuffleDeck(availableCards).slice(0, grant.cards).map(c => c.id);
+          if (cardIds.length > 0) get().addCards(cardIds);
         }
 
         get().checkAchievement('daily_7', newConsecutive >= 7);
         get().checkAchievement('daily_30', newConsecutive >= 30);
         return {
           ...reward,
-          cards: grantedCards,
+          cards: cardIds.length,
           cardIds,
-          coins: reward.coins + extraCoins + substituteCoins,
-          packs: reward.packs + extraPacks,
-          substitutedCards: reward.cards - grantedCards,
+          coins: grant.coins,
+          gems: grant.gems,
+          packs: grant.packs,
+          substitutedCards: grant.substitutedCards,
           day: dayIndex + 1,
           consecutive: newConsecutive,
-          bonusCoins,
+          bonusCoins: grant.bonusCoins,
           plaqueCoins,
           comeback,
           usedShield: resolution.usedShield,

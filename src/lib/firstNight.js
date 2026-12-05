@@ -10,6 +10,15 @@
 
 import { nextCoinPack } from './packSources';
 
+// The panel's own lines. The steps below are the rest of the table.
+// Title is one line of the heading; the line under it may wrap once at 320.
+export const FIRST_NIGHT_TITLE_MAX = 18;
+export const FIRST_NIGHT_LINE_MAX = 52;
+export const FIRST_NIGHT_COPY = Object.freeze({
+  title: 'First night',
+  line: 'Three things. Then the house knows your name.',
+});
+
 const whole = (value) => Math.max(0, Math.floor(Number(value) || 0));
 
 const packNote = (coins) => {
