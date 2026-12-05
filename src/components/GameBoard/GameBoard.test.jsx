@@ -414,6 +414,87 @@ describe('GameBoard result panel', () => {
     }
   });
 
+  const holly = (over = {}) => ({
+    id: 'ma-1', name: 'Heels-in-Hand Holly', attack: 2, defense: 2, type: 'action',
+    cost: 2, ability: 'stealth', rarity: 'common', instanceId: 'holly', ...over,
+  });
+  const aimQuickie = async () => {
+    await act(() => new Promise((resolve) => { setTimeout(resolve, 700); }));
+    const play = container.querySelector('[aria-label="Play Quickie Quinn"]');
+    expect(play).not.toBeNull();
+    await act(async () => { play.click(); });
+    const swing = container.querySelector('[aria-label="Select Quickie Quinn to attack"]');
+    expect(swing).not.toBeNull();
+    await act(async () => { swing.click(); });
+  };
+
+  it('badges a revealed Heels-in-Hand Holly, and keeps the badge across a re-render', async () => {
+    fixedCrew.cards = [holly()];
+    useGameStore.setState({ currentDeck: [96, 96, 96, 96, 96, 96], firstFightSeen: true });
+    try {
+      await renderBoard({ onBackToMenu: () => {} });
+      await aimQuickie();
+      const mark = container.querySelector('[data-strike-outcome]');
+      expect(mark?.textContent).toBe('−1');
+      const target = mark?.closest('[role="button"]');
+      expect(target?.getAttribute('aria-label')).toBe('Attack Heels-in-Hand Holly for 1. 1 HP left.');
+      expect(target?.getAttribute('aria-label')).not.toBe('Attack Heels-in-Hand Holly');
+      await act(async () => { useGameStore.setState({ coins: useGameStore.getState().coins + 1 }); });
+      expect(container.querySelector('[data-strike-outcome]')?.textContent).toBe('−1');
+    } finally {
+      fixedCrew.cards = null;
+    }
+  });
+
+  it('does not leave a stealthed Holly as a bare Attack label with no outcome', async () => {
+    fixedCrew.cards = [holly({ stealthActive: true })];
+    useGameStore.setState({ currentDeck: [96, 96, 96, 96, 96, 96], firstFightSeen: true });
+    try {
+      await renderBoard({ onBackToMenu: () => {} });
+      await aimQuickie();
+      expect(container.querySelector('[data-strike-outcome]')).toBeNull();
+      const button = container.querySelector('[aria-label*="Heels-in-Hand Holly"]');
+      expect(button).not.toBeNull();
+      expect(button.getAttribute('aria-label')).toBe(
+        'Can\u2019t see it, can\u2019t hit it. Heels-in-Hand Holly is in stealth this turn. Try again once it shows itself.',
+      );
+      expect(button.getAttribute('aria-label')).not.toBe('Attack Heels-in-Hand Holly');
+    } finally {
+      fixedCrew.cards = null;
+    }
+  });
+
+  it('puts the face swing\'s damage on an element aria-describedby can reach', async () => {
+    fixedCrew.cards = [{
+      id: 'ma-8', name: 'Read Receipt', attack: 0, defense: 0, type: 'trap', cost: 2,
+      effect: 'damage', amount: 3, rarity: 'common', instanceId: 'trap',
+    }];
+    useGameStore.setState({ currentDeck: [4, 4, 4, 4, 4, 4], firstFightSeen: true });
+    try {
+      await renderBoard({ onBackToMenu: () => {} });
+      await act(() => new Promise((resolve) => { setTimeout(resolve, 700); }));
+      await act(async () => container.querySelector('[aria-label="Play Bar-Fight Barry"]').click());
+      await act(async () => button('End Turn').click());
+      let swing = null;
+      for (let waited = 0; waited < 8000 && !swing; waited += 100) {
+        await act(() => new Promise((resolve) => { setTimeout(resolve, 100); }));
+        swing = container.querySelector('[aria-label="Select Bar-Fight Barry to attack"]');
+      }
+      expect(swing).not.toBeNull();
+      await act(async () => { swing.click(); });
+      const face = container.querySelector('[data-face-attack]');
+      expect(face).not.toBeNull();
+      const id = face.getAttribute('aria-describedby');
+      expect(id).toBe('battle-face-attack-desc');
+      const described = container.querySelectorAll(`[id="${id}"]`);
+      expect(described).toHaveLength(1);
+      expect(described[0].textContent).toBe('Read Receipt bites back for 3.');
+      expect(face.contains(described[0])).toBe(true);
+    } finally {
+      fixedCrew.cards = null;
+    }
+  });
+
   it('prints the Tab with this battle\'s figures and Chuck\'s running bill', async () => {
     useGameStore.setState({ currentDeck: [4, 4, 4, 4, 4, 4], totalDamageDealt: 4800 });
     await renderBoard({ onBackToMenu: () => {} });
@@ -885,12 +966,16 @@ describe("Chuck's round on the chip", () => {
     expect(marks).toHaveLength(2);
     const preview = () => container.querySelector('[data-strike-preview]')?.textContent;
     const buttons = marks.map((mark) => mark.closest('[role="button"]'));
+    const tail = (label) => (label.match(/Attack (.+?) for/)?.[1] || '').split(' ').pop();
+    const tails = buttons.map((el) => tail(el.getAttribute('aria-label')));
+    expect(tails.every(Boolean)).toBe(true);
     await act(async () => { buttons[0].focus(); });
     const onFirst = preview();
     await act(async () => { buttons[1].focus(); });
     expect(preview()).not.toBe(onFirst);
-    expect(`${onFirst} ${preview()}`).toMatch(/Ted/);
-    expect(`${onFirst} ${preview()}`).toMatch(/Whiskers/);
+    const both = `${onFirst} ${preview()}`;
+    expect(both).toMatch(new RegExp(tails[0]));
+    expect(both).toMatch(new RegExp(tails[1]));
   });
 
   it('reads a quiet stool back when the turn returns, in the chip and the log', async () => {

@@ -26,7 +26,7 @@ import { nightlyReturn, shouldFatigue } from '@/lib/dailyFight';
 import { syncBattleResult, syncPlayerLevel } from '../../utils/supabaseClient';
 import { OPPONENT_ENERGY_BY_DIFFICULTY } from '../../utils/opponentAI';
 import { planOpponentPlays, planAttackTarget, orderAttackers, mindLine, holdLine } from '../../utils/opponentMind';
-import { attackLabel, faceAside, previewStrike, strikeBadge, strikePrompt } from '@/lib/combatPreview';
+import { attackLabel, blockedAttackLabel, faceAside, previewStrike, strikeBadge, strikePrompt } from '@/lib/combatPreview';
 import { classifyHit, withImpact, pulseImpact, motionReduced, strongestShake } from '@/lib/combatJuice';
 import { hitAside, hitFlavor } from '@/lib/critTalk';
 import { emptySlip, foeLine, notePlay, noteHit, noteHeal, noteHold, noteTrap, shownRound, slipLine } from '@/lib/turnSlip';
@@ -2530,6 +2530,35 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       bonus: houseRule.damage || 0,
     })
     : null;
+  // Marks follow the objects getValidTargets just returned, every render.
+  // A card that set excludes used to keep the bare "Attack <name>" a missing
+  // preview would use — Holly, while stealth held — and the badge only
+  // appeared once the flag cleared. The name now says the block.
+  const aimMarks = new Map();
+  if (targetingMode && liveAttacker) {
+    const blind = liveAttacker.ability === 'blackout';
+    const aimCtx = Number.isFinite(playerHealth) ? { health: playerHealth } : undefined;
+    for (const target of getValidTargets(playerField, opponentField)) {
+      const hit = previewStrike(liveAttacker, target, playerField, aimCtx, houseRule.damage || 0);
+      aimMarks.set(target, {
+        hit,
+        blind,
+        badge: blind ? '' : strikeBadge(hit),
+        label: attackLabel(target.name, hit, blind ? liveAttacker : null),
+      });
+    }
+  }
+  const faceAimId = 'battle-face-attack-desc';
+  const faceLine = directTargets && liveAttacker
+    ? faceAside({
+      foeName: brawl?.rivalName || OPPONENT_NAME,
+      attacker: liveAttacker,
+      attackerField: playerField,
+      defenderField: opponentField,
+      health: playerHealth,
+      bonus: houseRule.damage || 0,
+    })
+    : '';
   const latestLog = battleLog.length > 0 ? battleLog[battleLog.length - 1].message : '';
   // Whoever spoke last, for the centre line below xl (see the bubbles).
   const speech = [oppQuip && { ...oppQuip, who: 'opponent' }, playerQuip && { ...playerQuip, who: 'player' }]
@@ -3283,16 +3312,14 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     playing the last game's cards out as if they had died. */}
                 <AnimatePresence key={gameId}>
                 {opponentField.map((card) => {
-                  const validTargets = getValidTargets(playerField, opponentField);
-                  const isValidTarget = validTargets.find(t => t.instanceId === card.instanceId);
-                  const hittable = targetingMode && isValidTarget;
-                  const blind = liveAttacker?.ability === 'blackout';
-                  const aimed = hittable && liveAttacker
-                    ? previewStrike(liveAttacker, card, playerField, { health: playerHealth }, houseRule.damage || 0)
-                    : null;
-                  const attackName = hittable
-                    ? attackLabel(card.name, aimed, blind ? liveAttacker : null)
-                    : `Attack ${card.name}`;
+                  const mark = aimMarks.get(card);
+                  const hittable = Boolean(mark);
+                  const aimed = mark?.hit ?? null;
+                  const blind = Boolean(mark?.blind);
+                  // A bear the rules exclude is still a button, so the click
+                  // can say why. Its name must not be the bare "Attack <name>"
+                  // a legal target uses when the outcome failed to render.
+                  const attackName = hittable ? mark.label : blockedAttackLabel(card, opponentField);
                   const press = {
                     ...describedPress(
                       pressable((e) => attackTarget(card, e), attackName, targetingMode),
@@ -3364,15 +3391,15 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                         <CardWords id={`desc-field-${card.instanceId}`} card={card} press={press}>
                           {describeCard(card, { attack: effectiveAttack(card, opponentField, { health: opponentHealth }), aura: attackAuraNote(card, opponentField, { health: opponentHealth }) })}
                         </CardWords>
-                        {hittable && aimed && !blind && (
+                        {hittable && mark.badge && (
                           <span
                             data-target-mark=""
                             data-strike-outcome={aimed.kills ? 'kill' : 'hit'}
                             aria-hidden="true"
-                            className="pointer-events-none absolute -top-3 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold leading-[14px] text-white ring-2 ring-red-200 shadow-lg"
+                            className="pointer-events-none absolute top-8 left-1/2 z-30 w-fit -translate-x-1/2 whitespace-nowrap rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold leading-[14px] text-white ring-2 ring-red-200 shadow-lg"
                             style={badgePx > 10 ? { fontSize: badgePx, lineHeight: `${Math.round(badgePx * 1.15)}px` } : undefined}
                           >
-                            {strikeBadge(aimed)}
+                            {mark.badge}
                           </span>
                         )}
                         {hittable && blind && (
@@ -3391,14 +3418,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     whileFocus={{ scale: 1.04 }}
                     className={`w-24 h-36 rounded-[10px] border-2 border-dashed border-red-400/80 bg-red-950/50 shadow-[0_0_22px_rgba(248,113,113,0.35)] flex flex-col items-center justify-center gap-2 cursor-crosshair ${FOCUS_OUTLINE}`}
                     {...pressable(attackOpponentDirectly, opponentField.some(c => c.type === 'trap') ? 'Strike (springs trap)' : 'Attack opponent directly')}
-                    aria-description={liveAttacker ? faceAside({
-                      foeName: brawl?.rivalName || OPPONENT_NAME,
-                      attacker: liveAttacker,
-                      attackerField: playerField,
-                      defenderField: opponentField,
-                      health: playerHealth,
-                      bonus: houseRule.damage || 0,
-                    }) : undefined}
+                    data-face-attack=""
+                    aria-describedby={faceLine ? faceAimId : undefined}
                     onPointerEnter={() => setAimId('face')}
                     onPointerLeave={() => setAimId((id) => (id === 'face' ? null : id))}
                     onFocus={() => setAimId('face')}
@@ -3407,6 +3428,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     <span className="text-red-200 text-xs font-bold text-center px-1">
                       {opponentField.some(c => c.type === 'trap') ? 'Strike (springs trap)' : 'Attack Directly'}
                     </span>
+                    {faceLine && <span id={faceAimId} className="sr-only">{faceLine}</span>}
                   </motion.div>
                 )}
               </div>

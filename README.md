@@ -81,11 +81,22 @@ All run in CI on every PR:
    battle damage math, deck/season helpers, the opponent AI, the cloud save's
    decision rules, the Stripe webhook's event routing, and tests that hold
    the copy (tutorial, shop, odds) to the live game tables.
-2. **End-to-end** (Playwright): boots the real app against a stubbed backend
-   and covers every screen and dialog — battles, packs, the stores, the
-   Battle Pass, cloud saves, purchases, password reset — plus an axe-core
-   accessibility audit, phone-width layout checks and 44px touch targets.
-   The smoke spec runs a second time against the production build.
+2. **End-to-end** (Playwright, `npm run test:e2e`): boots the real app
+   against a stubbed backend and covers every screen and dialog — battles,
+   packs, the stores, the Battle Pass, cloud saves, purchases, password
+   reset — plus an axe-core accessibility audit, phone-width layout checks
+   and 44px touch targets. The smoke spec runs a second time against the
+   production build. `e2e/house-preview.spec.js` is the production-bundle
+   pass: `playwright.config.js` builds with `vite build` and serves `dist/`
+   on `vite preview` (port 8091). It runs twice, as the `desktop` project
+   (1280×800) and the `mobile` project (390×844). Supabase is route-stubbed.
+   The spec walks the age gate (landing, "I'm old enough", `#door-dob`
+   `1990-01-01`, "Check my age"), a practice hand (keep, play, end turn,
+   Chuck's round chip, an outcome badge on every legal target), the
+   service worker's offline page, and the on-screen offline status. It fails
+   on a console error or a CSP
+   violation against the policy in `vercel.json`. Vitest does not collect
+   `e2e/` (`vitest.config.js` excludes it).
 3. **Migrations**: every SQL file is applied to a real PostgreSQL 16 and the
    resulting grants and security properties are asserted.
 4. **Lint + build** gates alongside them.

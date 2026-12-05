@@ -1,8 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { attackLabel, faceAside, previewFace, previewStrike, strikeBadge, strikePrompt } from './combatPreview';
+import { attackLabel, blockedAttackLabel, faceAside, previewFace, previewStrike, strikeBadge, strikePrompt } from './combatPreview';
 
 const bear = (over) => ({
   type: 'action', instanceId: 'a', name: 'Barry', attack: 4, defense: 2, ability: 'none', ...over,
+});
+
+describe('a hidden bear', () => {
+  const holly = (over) => bear({
+    instanceId: 'holly', name: 'Heels-in-Hand Holly', ability: 'stealth', attack: 2, defense: 2, currentHp: 2, ...over,
+  });
+
+  it('does not name a stealthed Holly as a swing with no outcome', () => {
+    const hidden = holly({ stealthActive: true });
+    expect(blockedAttackLabel(hidden, [hidden])).toBe(
+      'Can\u2019t see it, can\u2019t hit it. Heels-in-Hand Holly is in stealth this turn. Try again once it shows itself.',
+    );
+    expect(blockedAttackLabel(hidden, [hidden])).not.toBe('Attack Heels-in-Hand Holly');
+  });
+
+  it('prices her again once stealth has cleared, keyword and all', () => {
+    const shown = holly({ stealthActive: false });
+    const hit = previewStrike(bear({ attack: 1, name: 'Quickie Quinn' }), shown, []);
+    expect(hit.kills).toBe(false);
+    expect(hit.dmg).toBe(1);
+    expect(strikeBadge(hit)).toBe('−1');
+    expect(attackLabel(shown.name, hit)).toBe('Attack Heels-in-Hand Holly for 1. 1 HP left.');
+    expect(blockedAttackLabel(shown, [shown])).toBe('Attack Heels-in-Hand Holly');
+  });
 });
 
 describe('previewStrike', () => {
