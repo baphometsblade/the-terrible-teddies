@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { browserLocalStorage } from '@/lib/safeStorage';
+import { parsePartyDoor } from '@/lib/partyDoor';
 
 // The current project. A deploy that sets the Vite variables uses those; a
 // build that does not still talks to this project rather than a retired one.
@@ -105,6 +106,20 @@ export const claimRetentionMark = async (mark) => {
   }
   return { ok: true, fresh: data === true };
 };
+
+// Tonight's door. A missing migration, a signed-out session, or a closed
+// season answers null: the door stays hidden and nothing is credited.
+const readPartyDoor = async (fn) => {
+  const { data, error } = await supabase.rpc(fn);
+  if (error) {
+    if (!titleRpcMissing(error)) console.error('Party door:', error.message);
+    return null;
+  }
+  return parsePartyDoor(data);
+};
+
+export const fetchPartyDoor = () => readPartyDoor('party_door_view');
+export const claimPartyDoorRpc = () => readPartyDoor('claim_party_door');
 
 export const setPlayerUsername = async (username, userId = null) => {
   const uid = await resolveUserId(userId);

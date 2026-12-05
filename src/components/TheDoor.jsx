@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { useReducedMotionConfig } from 'framer-motion';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { MotionConfig, MotionConfigContext, useReducedMotionConfig } from 'framer-motion';
 import { CircleAlert } from 'lucide-react';
 import { CONTENT_NOTICE } from '@/lib/contentNotice';
 import { checkDateOfBirth, openingMs } from '@/lib/door';
@@ -206,18 +206,30 @@ const Scene = ({ phase, onVerdict, onOpened }) => {
  * onDecline, and onOpened says the door is open and the game may be mounted.
  * The turning away is not here: the gate draws it itself (DoorDeclined.jsx).
  */
+// The game's MotionConfig lives in the App chunk, which this screen does not
+// wait for. The context default is "never", which would ignore the OS
+// preference, so the door supplies "user" only in that case. A parent that
+// already chose (the game, or a test) is left as it is.
+const DoorMotion = ({ children }) => {
+  const parent = useContext(MotionConfigContext);
+  if (parent && parent.reducedMotion !== 'never') return children;
+  return <MotionConfig reducedMotion="user">{children}</MotionConfig>;
+};
+
 const TheDoor = ({ state, onPass, onDecline, onOpened }) => (
-  <Scene
-    phase={state === 'opening' ? 'opening' : 'ask'}
-    onVerdict={(verdict) => {
-      // Only an explicit answer moves the door. Anything else (a stale
-      // 'invalid' reaching here) is nothing, never a decline: a decline is
-      // for good on this device.
-      if (verdict === 'in') onPass();
-      else if (verdict === 'under') onDecline();
-    }}
-    onOpened={onOpened}
-  />
+  <DoorMotion>
+    <Scene
+      phase={state === 'opening' ? 'opening' : 'ask'}
+      onVerdict={(verdict) => {
+        // Only an explicit answer moves the door. Anything else (a stale
+        // 'invalid' reaching here) is nothing, never a decline: a decline is
+        // for good on this device.
+        if (verdict === 'in') onPass();
+        else if (verdict === 'under') onDecline();
+      }}
+      onOpened={onOpened}
+    />
+  </DoorMotion>
 );
 
 export default TheDoor;

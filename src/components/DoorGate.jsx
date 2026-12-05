@@ -84,7 +84,13 @@ const DoorGate = ({ children }) => {
   }, [state]);
 
   useEffect(() => {
-    if (state === 'ask') warmTheDoor();
+    if (state !== 'ask') return;
+    // The door is up, so the player is busy with it. Start the game chunk
+    // now, and it is usually parsed before the swing finishes. A fresh
+    // landing does not reach this: the door is not mounted until they ask
+    // to come in, so the first paint does not share its connection.
+    warmTheDoor();
+    if (import.meta.env.MODE !== 'test') import('../App.jsx').catch(() => {});
   }, [state]);
 
   // Two tabs can both be showing the door. When one declines, the other must

@@ -101,6 +101,14 @@ export const hideSourceMaps = () => ({
 // only GameBoard imports, so it stays in that chunk.
 export const manualChunks = (id) => {
   if (!id.includes("node_modules")) return undefined;
+  // React stays its own chunk. Left to chance, Rollup parked it inside the
+  // Sentry and Framer chunks, and the age-gate entry had to import those
+  // whole libraries just to call useState.
+  if (
+    id.includes("/node_modules/react/")
+    || id.includes("/node_modules/react-dom/")
+    || id.includes("/node_modules/scheduler/")
+  ) return "react";
   if (id.includes("@sentry")) return "sentry";
   if (id.includes("web-vitals")) return "web-vitals";
   if (id.includes("framer-motion")) return "animations";

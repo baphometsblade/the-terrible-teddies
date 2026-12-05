@@ -1,5 +1,6 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import { useGameStore, ALL_CARDS, ACHIEVEMENTS, LAST_CALL_HP, SHOP_ITEMS, PACK_ODDS, PACK_SLOTS, rollRarity, DAILY_REWARDS, dailyClaimDay, keptThroughReset, STARTING_GEMS, SAVE_FIELDS, normalizeSave, serverCreditAt } from './gameStore';
+import { PARTY_DOOR_COINS, PARTY_PURSE_CAP } from '@/lib/partyDoor';
 import { getCurrentSeason, getSeason } from '@/utils/season';
 import { BATTLE_PASS_REWARDS } from '@/lib/battlePass';
 
@@ -311,6 +312,39 @@ describe('reconcileServerGems (closes the gem-respend exploit)', () => {
     get().reconcileServerGems(NaN);
     expect(get().gems).toBe(10);
     expect(get().lastSyncedServerGems).toBe(0);
+  });
+});
+
+describe('reconcilePartyDoor', () => {
+  it('credits the rise in the server purse once, and not a made-up total', () => {
+    useGameStore.setState({ coins: 500, lastSyncedPartyCoins: 0, ownerUserId: 'u-1' });
+    get().reconcilePartyDoor(PARTY_DOOR_COINS, 'u-1');
+    expect(get().coins).toBe(500 + PARTY_DOOR_COINS);
+    expect(get().lastSyncedPartyCoins).toBe(PARTY_DOOR_COINS);
+    get().reconcilePartyDoor(PARTY_DOOR_COINS, 'u-1');
+    expect(get().coins).toBe(500 + PARTY_DOOR_COINS);
+    get().reconcilePartyDoor(PARTY_DOOR_COINS * 2, 'u-1');
+    expect(get().coins).toBe(500 + PARTY_DOOR_COINS * 2);
+    get().reconcilePartyDoor(PARTY_PURSE_CAP + PARTY_DOOR_COINS, 'u-1');
+    get().reconcilePartyDoor(7, 'u-1');
+    get().reconcilePartyDoor(PARTY_DOOR_COINS, 'someone-else');
+    expect(get().coins).toBe(500 + PARTY_DOOR_COINS * 2);
+  });
+
+  it('does not pay the same doors again after a reset', () => {
+    useGameStore.setState({ coins: 500, lastSyncedPartyCoins: 0 });
+    get().reconcilePartyDoor(PARTY_DOOR_COINS * 3);
+    get().resetProgress();
+    const after = get().coins;
+    get().reconcilePartyDoor(PARTY_DOOR_COINS * 3);
+    expect(get().coins).toBe(after);
+    expect(get().lastSyncedPartyCoins).toBe(PARTY_DOOR_COINS * 3);
+  });
+
+  it('repairs a forged mark down to whole doors', () => {
+    const saved = normalizeSave({ lastSyncedPartyCoins: 50, coins: 10 });
+    expect(saved.lastSyncedPartyCoins).toBe(PARTY_DOOR_COINS);
+    expect(normalizeSave({ lastSyncedPartyCoins: 99999 }).lastSyncedPartyCoins).toBe(PARTY_PURSE_CAP);
   });
 });
 

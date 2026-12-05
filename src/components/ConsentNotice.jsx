@@ -4,7 +4,13 @@ import { readConsent, writeConsent } from '@/lib/consent';
 import { flagEnabled, loadFeatureFlags } from '@/lib/featureFlags';
 import { dropQueuedAnalytics, initializePostHog } from '@/utils/analytics';
 import analytics from '@/utils/analytics';
-import { armWebVitals } from '@/lib/productEvents';
+
+// productEvents watches the game store. A static import here would put that
+// store, and the card catalog, on the age-gate path. The vitals reporter
+// starts after the choice, which is after the door.
+const startVitals = () => {
+  import('@/lib/productEvents').then((mod) => mod.armWebVitals()).catch(() => {});
+};
 
 const BUTTON = `inline-flex h-11 items-center justify-center rounded-xl px-4 font-display text-base font-bold ${FOCUS_OUTLINE}`;
 
@@ -46,7 +52,7 @@ const ConsentNotice = () => {
   useEffect(() => {
     if (choice !== 'granted') return;
     initializePostHog();
-    armWebVitals();
+    startVitals();
   }, [choice]);
 
   if (!visible) return null;
@@ -56,7 +62,7 @@ const ConsentNotice = () => {
     setChoice(next);
     if (next === 'granted') {
       initializePostHog();
-      armWebVitals();
+      startVitals();
     } else {
       dropQueuedAnalytics();
       analytics.reset();
