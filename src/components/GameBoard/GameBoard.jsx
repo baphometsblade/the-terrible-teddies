@@ -18,6 +18,7 @@ import { pickResultCopy, RESULT_TITLES, RESULT_SUBLINES } from '../../utils/resu
 import { LAST_CALL_BANNER, lastCallLog, BOARD_LINES, fillLine, pickLine } from '@/lib/houseLines';
 import { noteBooth } from '@/lib/boothAi';
 import { FIRST_FIGHT, firstFightStep } from '@/lib/firstFight';
+import { PRACTICE } from '@/lib/practice';
 import { fatigueForEmptyDraw, fatigueLine } from '@/lib/fatigue';
 import { applyMulligan, mulliganKeptLine, mulliganOpponentDeck, mulliganOpponentLine, mulliganSwapLine } from '@/lib/mulligan';
 import { anchorCoachTarget } from '@/lib/coachAnchor';
@@ -566,7 +567,7 @@ const GameOverDialog = ({ label, onEscape, children }) => {
  * handler). While a game is live it asks first; once the game is over, or
  * before it has dealt, it leaves at once.
  */
-const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, daily = null, brawl = null }, ref) {
+const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, daily = null, brawl = null, practice = false }, ref) {
   // Get store data
   // Not the deck or the difficulty: a game is dealt from a snapshot of
   // those (see the deal below), so nothing the store does mid-game can reach
@@ -2932,7 +2933,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       {/* The screen's heading, for a screen reader and for App, which puts
           the focus here when the battle opens (the tile that opened it is
           gone by then). The table says it visually. */}
-      <h1 className="sr-only">Battle against {brawl?.rivalName || OPPONENT_NAME}</h1>
+      <h1 className="sr-only">{practice ? 'Practice battle' : 'Battle'} against {brawl?.rivalName || OPPONENT_NAME}</h1>
       <div className="absolute inset-0 grain pointer-events-none" aria-hidden="true" />
       {/* The house lights: last call's cold wash over the room, under all
           the content beside the grain, so no text sits under it (index.css,
@@ -2964,7 +2965,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           onClick={requestLeave}
           className={`btn-glass absolute top-[calc(0.375rem+env(safe-area-inset-top))] sm:top-[calc(0.625rem+env(safe-area-inset-top))] left-4 z-40 inline-flex h-11 items-center rounded-xl px-4 text-sm font-semibold ${FOCUS_OUTLINE}`}
         >
-          ← Menu
+          {practice ? PRACTICE.leave : '← Menu'}
         </button>
       )}
 
@@ -3055,8 +3056,12 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   word. */}
               <NightSlip mvp={mvp} recap={recap} onWatch={replayId ? () => openReplay({ id: replayId }) : null} />
               <BarTab rewards={battleRewards} footer={resultCopy?.footer} />
+              {/* A practice hand has no shop. The line says where the tab lives. */}
+              {practice && (
+                <p className="relative mb-5 text-sm leading-snug text-plush-200">{PRACTICE.result}</p>
+              )}
               {/* Upsell nudge — only shown when player is low on resources */}
-              {(cardPacks === 0 || gems < 50) && (onOpenShop || onBackToMenu) && (
+              {!practice && (cardPacks === 0 || gems < 50) && (onOpenShop || onBackToMenu) && (
                 <motion.div
                   initial={reducedMotion ? false : { opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -3095,7 +3100,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   </div>
                 </div>
               )}
-              <div className="relative flex gap-3 justify-center">
+              <div className={`relative flex justify-center gap-3 ${practice ? 'flex-col' : ''}`}>
                 {/* The dialog's first focus (useDialog's data-autofocus), so
                     Enter plays again. The upsell above comes first in the
                     DOM, and it used to take the focus for every player low
@@ -3103,21 +3108,27 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     Pressed from the keys, the focus goes on to the new game's
                     End Turn: this button goes with the panel, and the focus
                     went to the page. A ladder ticket is one result, so it
-                    has no Play Again: Menu takes the focus instead. */}
+                    has no Play Again: Menu takes the focus instead. A practice
+                    hand's first focus is the sign-up that keeps the tab. */}
+                {practice && onBackToMenu && (
+                  <button type="button" data-autofocus="" onClick={onBackToMenu} className={`${ACTION} btn-brass w-full`}>
+                    {PRACTICE.keep}
+                  </button>
+                )}
                 {!brawl && (
                   <button
                     type="button"
-                    data-autofocus=""
+                    data-autofocus={practice ? undefined : ''}
                     onClick={(e) => {
                       if (viaKeys(e)) refocusRef.current = { kind: 'turn', from: e.currentTarget };
                       restartGame();
                     }}
-                    className={`${ACTION} btn-brass min-w-[8rem]`}
+                    className={`${ACTION} ${practice ? 'btn-glass w-full' : 'btn-brass min-w-[8rem]'}`}
                   >
                     Play Again
                   </button>
                 )}
-                {onBackToMenu && (
+                {onBackToMenu && !practice && (
                   <button type="button" data-autofocus={brawl ? '' : undefined} onClick={onBackToMenu} className={`${ACTION} btn-glass min-w-[6rem]`}>
                     Menu
                   </button>
@@ -3137,6 +3148,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
             <Avatar ring={OPPONENT_RING} />
             <div className="min-w-0">
               <div className="font-display font-extrabold text-white leading-tight truncate max-w-[7rem] sm:max-w-none">{brawl?.rivalName || OPPONENT_NAME}</div>
+              {practice && (
+                <div data-practice="" className="truncate text-[11px] font-semibold text-brass-200 max-w-[8rem] sm:max-w-none">{PRACTICE.chip}</div>
+              )}
               {daily && (
                 <div data-daily="" className="truncate text-[11px] font-semibold text-brass-200 max-w-[8rem] sm:max-w-none">{daily.modifier.name}</div>
               )}

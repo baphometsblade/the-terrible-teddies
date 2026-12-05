@@ -183,11 +183,24 @@ function App() {
   // to). One state, so the two can never disagree.
   const [nav, setNav] = useState({ screen: 'menu', from: null });
   const currentScreen = nav.screen;
+  // A hand dealt before an account exists. The door has already been passed
+  // (App only mounts inside it). The fight writes the local save; signing up
+  // adopts it. A session appearing underneath ends the hand.
+  const [practicing, setPracticing] = useState(false);
+  const [practiceReturns, setPracticeReturns] = useState(0);
   const navigateTo = useCallback((screen) => {
     setNav((n) => (n.screen === screen ? n : { screen, from: n.screen }));
     // The board chunk and the card pictures start together, on the tap,
     // rather than when the first hand paints.
     if (screen === 'game') preloadCardThumbs(useGameStore.getState().currentDeck);
+  }, []);
+  const startPractice = useCallback(() => {
+    preloadCardThumbs(useGameStore.getState().currentDeck);
+    setPracticing(true);
+  }, []);
+  const leavePractice = useCallback(() => {
+    setPracticing(false);
+    setPracticeReturns((n) => n + 1);
   }, []);
   // The Deck Builder's and the battle board's leave guards (each one's
   // requestLeave): "← Menu" and the system's Back go through them.
@@ -222,17 +235,36 @@ function App() {
   // included. Dialogs hold Back above this (useDialog), so it reaches the
   // screen once they are closed. See src/lib/historyGuard.js.
   useEffect(() => {
+    if (practicing) {
+      return holdBack(() => {
+        if (gameBoardRef.current) gameBoardRef.current.requestLeave();
+        else leavePractice();
+      });
+    }
     if (!signedIn || currentScreen === 'menu') return undefined;
     const guard = { game: gameBoardRef, deck: deckBuilderRef, pub: pubRef }[currentScreen];
     return holdBack(() => {
       if (guard?.current) guard.current.requestLeave();
       else navigateTo('menu');
     });
-  }, [signedIn, currentScreen, navigateTo]);
+  }, [practicing, leavePractice, signedIn, currentScreen, navigateTo]);
 
   useEffect(() => {
-    document.title = signedIn ? SCREEN_TITLES[currentScreen] ?? SCREEN_TITLES.menu : BASE_TITLE;
-  }, [signedIn, currentScreen]);
+    if (session) setPracticing(false);
+  }, [session]);
+
+  useEffect(() => {
+    document.title = signedIn
+      ? SCREEN_TITLES[currentScreen] ?? SCREEN_TITLES.menu
+      : practicing
+        ? SCREEN_TITLES.game
+        : BASE_TITLE;
+  }, [signedIn, currentScreen, practicing]);
+
+  useEffect(() => {
+    if (!practicing) return undefined;
+    return focusWhenReady('[data-screen-root="game"] h1');
+  }, [practicing]);
 
   // The pre-JS loader (index.html) fades out over whatever React draws first.
   // Over BootScreen that is a matched cross-fade: the same medallion and
@@ -1027,8 +1059,20 @@ function App() {
             </Suspense>
             </DialogErrorBoundary>
           </>
+        ) : practicing ? (
+          <div data-screen-root="game" className="relative">
+            <DialogErrorBoundary resetKey="practice" onDismiss={leavePractice}>
+              <Suspense fallback={<DialogLoader onCancel={leavePractice} />}>
+                <GameBoard
+                  ref={gameBoardRef}
+                  practice
+                  onBackToMenu={leavePractice}
+                />
+              </Suspense>
+            </DialogErrorBoundary>
+          </div>
         ) : (
-          <Auth />
+          <Auth onPractice={startPractice} practiceReturns={practiceReturns} />
         )}
 
         {/* Purchase verification renders whether or not a session was
