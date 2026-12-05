@@ -88,10 +88,15 @@ const planHard = ({ deck, field, energy, maxField, enemyField, ownHp, maxHp }) =
     plays.push(card);
   }
   if (plays.length === 0) {
-    const greedy = chooseOpponentPlays(deck, field.length, energy, maxField, field);
-    const live = greedy.plays.some((card) => wouldLand(card, { field, deck, ownHp, maxHp }));
-    if (!live) return { plays: [], remainingDeck: deck, energyLeft: energy };
-    return greedy;
+    const worth = deck.filter((card) => wouldLand(card, { field, deck, ownHp, maxHp }));
+    if (worth.length === 0) return { plays: [], remainingDeck: deck, energyLeft: energy };
+    const greedy = chooseOpponentPlays(worth, field.length, energy, maxField, field);
+    const played = new Set(greedy.plays);
+    return {
+      plays: greedy.plays,
+      remainingDeck: deck.filter((card) => !played.has(card)),
+      energyLeft: greedy.energyLeft,
+    };
   }
   const played = new Set(plays);
   return { plays, remainingDeck: deck.filter((c) => !played.has(c)), energyLeft };
@@ -157,9 +162,9 @@ const growsFury = (card) => card.ability === 'fury' && (card.furyStacks ?? 0) < 
  * chip that sets it up. A fury that would survive the wave is left alone
  * when anything else is legal, and held entirely when it is the only bear.
  */
-const hardTarget = ({ attacker, targets, attackerField, company = [], health }) => {
+const hardTarget = ({ attacker, targets, attackerField, company = [], health, bonus = 0 }) => {
   const ctx = hitCtx(health);
-  const dmg = (a, t) => damageToCreatureHp(a, t, attackerField, 0, ctx);
+  const dmg = (a, t) => damageToCreatureHp(a, t, attackerField, bonus, ctx);
   const personal = targets.filter((t) => dmg(attacker, t) >= hpOf(t));
   if (personal.length) return preferThreat(personal);
 
@@ -185,18 +190,19 @@ export const planAttackTarget = ({
   attackerField,
   company = [],
   health,
+  bonus = 0,
 } = {}) => {
   if (!targets || targets.length === 0) return null;
   if (difficulty === 'easy' && targets.length > 1) return worstTarget(targets);
   if (difficulty !== 'hard') return chooseAttackTarget(targets, attacker, attackerField);
-  return hardTarget({ attacker, targets, attackerField, company, health });
+  return hardTarget({ attacker, targets, attackerField, company, health, bonus });
 };
 
-const bestKill = (attacker, targets, attackerField, health) => {
+const bestKill = (attacker, targets, attackerField, health, bonus = 0) => {
   const ctx = hitCtx(health);
   let best = null;
   for (const t of targets) {
-    if (damageToCreatureHp(attacker, t, attackerField, 0, ctx) < hpOf(t)) continue;
+    if (damageToCreatureHp(attacker, t, attackerField, bonus, ctx) < hpOf(t)) continue;
     const threat = t.attack ?? 0;
     const hp = hpOf(t);
     if (!best || threat > best.threat || (threat === best.threat && hp < best.hp)) {
@@ -219,6 +225,7 @@ export const orderAttackers = ({
   attackerField = [],
   enemyField = [],
   health,
+  bonus = 0,
 } = {}) => {
   if (difficulty !== 'hard' || attackers.length < 2) return attackers;
   const targets = getValidTargets(null, enemyField);
@@ -228,8 +235,8 @@ export const orderAttackers = ({
       if (a.card.ability === b.card.ability) return a.index - b.index;
       return a.card.ability === 'blackout' ? 1 : -1;
     }
-    const ka = bestKill(a.card, targets, attackerField, health);
-    const kb = bestKill(b.card, targets, attackerField, health);
+    const ka = bestKill(a.card, targets, attackerField, health, bonus);
+    const kb = bestKill(b.card, targets, attackerField, health, bonus);
     if (!!ka !== !!kb) return ka ? -1 : 1;
     if (ka && kb && ka.threat !== kb.threat) return kb.threat - ka.threat;
     const swing = effectiveAttack(a.card, attackerField, ctx) - effectiveAttack(b.card, attackerField, ctx);

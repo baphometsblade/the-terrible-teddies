@@ -74,6 +74,26 @@ describe('faceAside', () => {
     expect(faceAside({ attacker, attackerField: [attacker], defenderField: [trap] })).toBe('Honey Trap bites back for 4.');
     const rush = bear({ name: 'Quickie Quinn', ability: 'rush', summoningSick: true, attack: 2 });
     expect(faceAside({ attacker: rush, attackerField: [rush], defenderField: [] })).toBe('Chuck waits. Creatures only this turn.');
+    expect(faceAside({ attacker: rush, attackerField: [rush], defenderField: [trap] }))
+      .toBe('Chuck waits. Creatures only this turn.');
+  });
+
+  it('adds a house-rule point before it says whether the swing kills', () => {
+    const hit = previewStrike(
+      bear({ attack: 1 }),
+      bear({ instanceId: 't', defense: 2, currentHp: 2 }),
+      [],
+      undefined,
+      1,
+    );
+    expect(hit.dmg).toBe(2);
+    expect(hit.kills).toBe(true);
+    expect(faceAside({
+      attacker: bear({ attack: 3, summoningSick: false }),
+      attackerField: [bear({ attack: 3 })],
+      defenderField: [],
+      bonus: 1,
+    })).toBe('4 on Chuck.');
   });
 });
 

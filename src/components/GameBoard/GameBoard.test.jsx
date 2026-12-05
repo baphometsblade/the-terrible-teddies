@@ -409,8 +409,6 @@ describe('GameBoard result panel', () => {
       const target = mark?.closest('[role="button"]');
       expect(target?.getAttribute('aria-label')).toBe('Attack Loan-Shark Larry for 1. Ruins them.');
       expect(container.querySelector('[data-strike-preview]')?.textContent).toMatch(/ruins Larry/);
-      await act(async () => { target.focus(); });
-      expect(container.querySelector('[data-strike-preview]')?.textContent).toMatch(/ruins Larry/);
     } finally {
       fixedCrew.cards = null;
     }
@@ -867,6 +865,32 @@ describe("Chuck's round on the chip", () => {
   afterEach(() => {
     vi.useRealTimers();
     fixedCrew.cards = null;
+  });
+
+  it('moves the prompt onto the bear the keys land on', async () => {
+    fixedCrew.cards = [
+      { id: 301, name: 'Repo Ted', attack: 2, defense: 3, type: 'action', cost: 1, ability: 'none', rarity: 'common', instanceId: 'o-301' },
+      { id: 302, name: 'Whiskey Whiskers', attack: 1, defense: 1, type: 'action', cost: 1, ability: 'none', rarity: 'common', instanceId: 'o-302' },
+      { id: 303, name: 'Test Spare', attack: 0, defense: 1, type: 'action', cost: 99, ability: 'none', rarity: 'common', instanceId: 'o-303' },
+    ];
+    useGameStore.setState({ currentDeck: [4, 4, 4, 4, 4, 4], firstFightSeen: true, difficulty: 'easy' });
+    await renderBoard({ onBackToMenu: () => {} });
+    await advanceUntil(() => button('End Turn'));
+    await act(async () => container.querySelector('[aria-label="Play Bar-Fight Barry"]').click());
+    await act(async () => button('End Turn').click());
+    await advanceUntil(() => !button('End Turn'));
+    await advanceUntil(() => button('End Turn'));
+    await act(async () => container.querySelector('[aria-label="Select Bar-Fight Barry to attack"]').click());
+    const marks = [...container.querySelectorAll('[data-strike-outcome]')];
+    expect(marks).toHaveLength(2);
+    const preview = () => container.querySelector('[data-strike-preview]')?.textContent;
+    const buttons = marks.map((mark) => mark.closest('[role="button"]'));
+    await act(async () => { buttons[0].focus(); });
+    const onFirst = preview();
+    await act(async () => { buttons[1].focus(); });
+    expect(preview()).not.toBe(onFirst);
+    expect(`${onFirst} ${preview()}`).toMatch(/Ted/);
+    expect(`${onFirst} ${preview()}`).toMatch(/Whiskers/);
   });
 
   it('reads a quiet stool back when the turn returns, in the chip and the log', async () => {

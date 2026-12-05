@@ -29,7 +29,7 @@ import { planOpponentPlays, planAttackTarget, orderAttackers, mindLine, holdLine
 import { attackLabel, faceAside, previewStrike, strikeBadge, strikePrompt } from '@/lib/combatPreview';
 import { classifyHit, withImpact, pulseImpact, motionReduced, strongestShake } from '@/lib/combatJuice';
 import { hitAside, hitFlavor } from '@/lib/critTalk';
-import { emptySlip, foeLine, notePlay, noteHit, noteHeal, noteHold, shownRound, slipLine } from '@/lib/turnSlip';
+import { emptySlip, foeLine, notePlay, noteHit, noteHeal, noteHold, noteTrap, shownRound, slipLine } from '@/lib/turnSlip';
 import './combatFeel.css';
 import { buildOpponentDeck, OPPONENT_HEALTH_MOD_BY_DIFFICULTY } from '../../utils/opponentDeck';
 import { TAUNTS, tauntLine } from '@/lib/social/taunts';
@@ -2030,11 +2030,16 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // of attacks.
     const activeOpponentField = opponentField.map(c => ({ ...c, stealthActive: false }));
     setOpponentField(prev => prev.map(c => ({ ...c, stealthActive: false })));
+    // The mend is applied to the HP this turn plans from. A queued setState
+    // would still show the pre-mend number to the heal check, and a later
+    // absolute write for the tab would wipe the mend.
+    let hpNow = opponentHealth;
     if (houseRule.boss && bossMends(activeOpponentField)) {
-      const room = Math.max(0, opponentMaxHealth - opponentHealth);
+      const room = Math.max(0, opponentMaxHealth - hpNow);
       const healed = Math.min(BOSS_HEAL, room);
       if (healed > 0) {
-        setOpponentHealth((hp) => Math.min(opponentMaxHealth, hp + healed));
+        hpNow = Math.min(opponentMaxHealth, hpNow + healed);
+        foeSlipRef.current = noteHeal(foeSlipRef.current, healed);
         addToBattleLog(`Donna is still catcalling. ${OPPONENT_NAME} mends ${healed}.`);
         pushFx([{ face: 'opponent', tone: 'heal', text: `+${healed}` }]);
       }
@@ -2044,12 +2049,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // budget (difficulty-scaled) while the field has room. Only played cards
     // leave the deck, so a full board never mills it.
     // At the difficulty this game was dealt at, not the live setting.
-    const owed = payTab(opponentHealth, barRef.current.opponentTab);
+    const owed = payTab(hpNow, barRef.current.opponentTab);
     barRef.current.opponentTab = 0;
+    hpNow = owed.health;
+    if (hpNow !== opponentHealth) setOpponentHealth(hpNow);
     if (owed.paid) {
-      setOpponentHealth(owed.health);
       addToBattleLog(`${OPPONENT_NAME} pays the tab. -${owed.paid} HP.`);
-      if (owed.health <= 0) return;
+      if (hpNow <= 0) return;
     }
     const energyBudget = energyAfterCut(
       (OPPONENT_ENERGY_BY_DIFFICULTY[dealtDifficultyRef.current] ?? OPPONENT_ENERGY_BY_DIFFICULTY.normal)
@@ -2067,7 +2073,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       energy: energyBudget,
       maxField: MAX_FIELD_SIZE,
       enemyField: readyCreatures(playerField),
-      ownHp: owed.paid ? owed.health : opponentHealth,
+      ownHp: hpNow,
       maxHp: opponentMaxHealth,
     });
     // Bar specials settle first. Creatures the opponent plays this turn then
@@ -2179,6 +2185,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         attackerField: auraField,
         enemyField: livePlayerField,
         health: opponentSide.health,
+        bonus: houseRule.damage || 0,
       });
 
       swingers.forEach((card, index) => {
@@ -2198,6 +2205,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               attackerField: auraField,
               company: swingers.slice(index + 1),
               health: opponentSide.health,
+              bonus: houseRule.damage || 0,
             });
           if (!target) {
             logs.push(holdLine(card.name));
@@ -2255,6 +2263,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           if (trapDamage > 0) waveFx.push({ face: 'opponent', hit: true, tone: 'damage', text: `−${trapDamage}` });
           livePlayerField = livePlayerField.filter(c => c.instanceId !== trap.instanceId);
           playSound('trap');
+          foeSlipRef.current = noteTrap(foeSlipRef.current);
           logs.push(`Your ${trap.name} sprang! ${OPPONENT_NAME} ate ${trapDamage} damage. Delicious.`);
           const taxed = applyInterest(card, trap);
           if (taxed.attack !== card.attack) {
@@ -2301,6 +2310,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       const oppTip = tabTip(opponentSide.field);
       if (oppTip) {
         setOpponentHealth((hp) => Math.min(opponentMaxHealth, hp + oppTip));
+        foeSlipRef.current = noteHeal(foeSlipRef.current, oppTip);
         logs.push(`The tab tops ${OPPONENT_NAME} up. +${oppTip} HP.`);
       }
       if (faceDamage > 0) {
@@ -2517,6 +2527,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       focusId: aimId,
       foeName: OPPONENT_NAME,
       health: playerHealth,
+      bonus: houseRule.damage || 0,
     })
     : null;
   const latestLog = battleLog.length > 0 ? battleLog[battleLog.length - 1].message : '';
@@ -3277,7 +3288,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   const hittable = targetingMode && isValidTarget;
                   const blind = liveAttacker?.ability === 'blackout';
                   const aimed = hittable && liveAttacker
-                    ? previewStrike(liveAttacker, card, playerField, { health: playerHealth })
+                    ? previewStrike(liveAttacker, card, playerField, { health: playerHealth }, houseRule.damage || 0)
                     : null;
                   const attackName = hittable
                     ? attackLabel(card.name, aimed, blind ? liveAttacker : null)
@@ -3386,6 +3397,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                       attackerField: playerField,
                       defenderField: opponentField,
                       health: playerHealth,
+                      bonus: houseRule.damage || 0,
                     }) : undefined}
                     onPointerEnter={() => setAimId('face')}
                     onPointerLeave={() => setAimId((id) => (id === 'face' ? null : id))}

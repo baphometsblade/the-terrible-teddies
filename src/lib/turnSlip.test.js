@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptySlip, foeLine, noteHeal, noteHit, noteHold, notePlay, shownRound, slipLine } from './turnSlip';
+import { emptySlip, foeLine, noteHeal, noteHit, noteHold, notePlay, noteTrap, shownRound, slipLine } from './turnSlip';
 
 describe('turn slip', () => {
   it('reads a quiet round as a quiet round', () => {
@@ -41,6 +41,16 @@ describe('the other side of the round', () => {
     const long = foeLine(slip, 'The Wrong-Number Wingman Who Would Not Leave');
     expect(long.length).toBeLessThanOrEqual(80);
     expect(long).toBe("The Wrong-Number Wingman Who Would Not Leave's round: dealt 4, dropped 1.");
+  });
+
+  it('keeps a held swing in the line when the round also did something else', () => {
+    const slip = noteHold(notePlay(emptySlip()));
+    expect(foeLine(slip)).toBe("Chuck's round: played 1, held a swing.");
+  });
+
+  it('calls a trap a trap, not a pass and not a glance', () => {
+    expect(foeLine(noteTrap(emptySlip()))).toBe("Chuck's round: walked into a trap.");
+    expect(foeLine(noteTrap(notePlay(emptySlip())))).toBe("Chuck's round: played 1, walked into a trap.");
   });
 
   it('keeps his line up until this round actually does something', () => {

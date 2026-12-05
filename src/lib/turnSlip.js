@@ -23,6 +23,12 @@ export const noteHold = (slip) => {
   return { ...base, holds: (base.holds || 0) + 1 };
 };
 
+/** A face swing that walked into a trap instead of a mouth. */
+export const noteTrap = (slip) => {
+  const base = slip || emptySlip();
+  return { ...base, swings: (base.swings || 0) + 1, traps: (base.traps || 0) + 1 };
+};
+
 export const noteHeal = (slip, amount) => {
   const base = slip || emptySlip();
   return { ...base, healed: base.healed + (amount || 0) };
@@ -55,14 +61,24 @@ export const slipLine = (slip) => {
  * What the other stool did, in the same words. Shown when the turn comes
  * back, until this side actually plays or swings.
  */
+const foeBits = (s) => {
+  const bits = roundBits(s);
+  if (s.holds) bits.push(s.holds === 1 ? 'held a swing' : `held ${s.holds}`);
+  if (s.traps) bits.push(s.traps === 1 ? 'walked into a trap' : `walked into ${s.traps} traps`);
+  return bits;
+};
+
 export const foeLine = (slip, name = 'Chuck') => {
   const s = slip || emptySlip();
-  if (!hasNews(s)) {
-    if (s.holds) return `${name}'s round: held the swing.`;
+  const bits = foeBits(s);
+  if (!bits.length) {
     if (s.swings) return `${name}'s round: swung, and it glanced off.`;
     return `${name}'s round: passed the bottle.`;
   }
-  const line = `${name}'s round: ${roundBits(s).join(', ')}.`;
+  if (bits.length === 1 && s.holds === 1 && !hasNews(s) && !s.traps) {
+    return `${name}'s round: held the swing.`;
+  }
+  const line = `${name}'s round: ${bits.join(', ')}.`;
   if (line.length <= LOG_MAX) return line;
   return `${name}'s round: dealt ${s.damage}, dropped ${s.kills}.`;
 };

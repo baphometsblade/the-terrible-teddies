@@ -53,6 +53,17 @@ describe('planOpponentPlays', () => {
     expect(mind.plays.map((c) => c.id)).toEqual([96]);
   });
 
+  it('on hard drops a full-bar heal even when a body the score disliked is also affordable', () => {
+    const heal = { id: 75, name: 'Hair', type: 'special', cost: 1, effect: 'heal', amount: 5, attack: 0, defense: 0 };
+    const body = card(5, 3, 1, 1);
+    const mind = planOpponentPlays({
+      difficulty: 'hard', deck: [heal, body], field: [], energy: 4, ownHp: 30, maxHp: 30,
+    });
+    expect(mind.plays.map((c) => c.id)).toEqual([5]);
+    expect(mind.remainingDeck.map((c) => c.id)).toEqual([75]);
+    expect(mind.energyLeft).toBe(1);
+  });
+
   it('on hard leaves a full-bar heal in the deck', () => {
     const heal = { id: 75, name: 'Hair', type: 'special', cost: 2, effect: 'heal', amount: 5, attack: 0, defense: 0 };
     const mind = planOpponentPlays({
@@ -129,6 +140,17 @@ describe('planAttackTarget', () => {
       difficulty: 'hard', attacker, targets: [fury, safe], attackerField: [attacker],
     });
     expect(pick.id).toBe(3);
+  });
+
+  it('on hard counts a house-rule point, so a 1-attack swing can finish a 2 HP fury', () => {
+    const fury = card(2, 1, 4, 2, { ability: 'fury', currentHp: 2, instanceId: 'f' });
+    const attacker = card(9, 1, 1, 2, { instanceId: 'a' });
+    expect(planAttackTarget({
+      difficulty: 'hard', attacker, targets: [fury], attackerField: [attacker],
+    })).toBeNull();
+    expect(planAttackTarget({
+      difficulty: 'hard', attacker, targets: [fury], attackerField: [attacker], bonus: 1,
+    }).id).toBe(2);
   });
 
   it('on hard holds when the only swing would wake a fury it cannot finish', () => {
