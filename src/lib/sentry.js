@@ -1,8 +1,8 @@
 // Error monitoring. The SDK is fetched only in a production build whose
 // VITE_SENTRY_DSN is a real DSN, and only after the age door has let the device in (DoorGate calls
 // initializeSentry from the same place it starts analytics). A deploy with
-// no DSN never downloads it. Source maps are built hidden and moved out of
-// dist/ so the site does not serve them; see vite.config.js.
+// no DSN never downloads it and never calls Sentry.init. Source maps are
+// built hidden and are not served; see vite.config.js.
 
 import { noteFailure } from './supabaseHealth.js';
 
@@ -65,17 +65,20 @@ const flush = () => {
   }
 };
 
-export function initializeSentry() {
+// `load` is the dynamic import. Tests pass their own so a missing DSN can
+// be shown to never fetch the SDK. Production uses the default.
+export function initializeSentry(env = import.meta.env, load = () => import('./sentryClient.js')) {
   if (client || starting || typeof window === 'undefined') return;
-  if (!sentryEnabled()) return;
-  const dsn = readSentryDsn();
+  if (!sentryEnabled(env)) return;
+  const dsn = readSentryDsn(env);
   starting = true;
-  import('./sentryClient.js')
+  Promise.resolve()
+    .then(load)
     .then((Sentry) => {
       Sentry.init({
         dsn,
-        release: sentryRelease(),
-        environment: sentryEnvironment(),
+        release: sentryRelease(env),
+        environment: sentryEnvironment(env),
         sendDefaultPii: false,
         // Performance: one page load in twenty. No trace headers go to any
         // other origin (Supabase, PostHog), so no CORS preflight changes.

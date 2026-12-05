@@ -375,15 +375,22 @@ Optional environment variables, set in the Vercel project and rebuilt:
 
 | Variable | What it does |
 | --- | --- |
-| `VITE_SENTRY_DSN` | Loads Sentry after the age door. Unset, the SDK is never downloaded. |
+| `VITE_SENTRY_DSN` | Loads Sentry after the age door. Unset, the SDK is never downloaded and nothing is sent. |
+| `VITE_SENTRY_ENVIRONMENT` | Optional. Overrides `VERCEL_ENV` on events (`production` or `preview`). |
+| `VITE_SENTRY_RELEASE` | Optional. Overrides `terrible-teddies@<VERCEL_GIT_COMMIT_SHA>`. |
+| `SENTRY_AUTH_TOKEN` | Build only. When set, `@sentry/vite-plugin` uploads source maps. Never prefix with `VITE_` and never commit it. Unset, the build makes no Sentry request. |
+| `SENTRY_ORG` | Build, optional. Defaults to `matrix-monster` (the org on `us.sentry.io`). |
+| `SENTRY_PROJECT` | Build, optional. Defaults to `terrible-teddies`. Set this to the project slug once the project exists. |
+| `SENTRY_URL` | Build, optional. Defaults to `https://us.sentry.io`. |
 | `VITE_PRODUCT_ANALYTICS` | `1` records match, pack, shop and funnel events. Needs `VITE_POSTHOG_KEY` and the cookie notice. Unset or `off` records nothing. |
 | `VITE_SITE_URL` | Absolute origin for the link-preview tags. Unset, the build uses `https://terribleteddies.vercel.app`. |
 
-Source maps are built with `sourcemap: 'hidden'` and moved to `sourcemaps/`
-outside `dist/`, so the site does not serve them. To read a production stack
-in Sentry, upload that directory with `sentry-cli` from a trusted machine
-(`SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT`). The app runs without
-that upload; traces are just minified until you do it.
+Source maps are built with `sourcemap: 'hidden'`. The browser is not told
+where they are, and they are not left in `dist/` (moved to `sourcemaps/`,
+which is gitignored, or dropped by the uploader). A build with
+`SENTRY_AUTH_TOKEN` set uploads them to the `matrix-monster` org and then
+removes them from the output. The app runs without that token; stacks stay
+minified until the project exists and the token is set in Vercel.
 
 Players download their account or delete it from Settings. Deletion removes
 the auth user, the profile and the cloud save. Purchase rows stay, with the

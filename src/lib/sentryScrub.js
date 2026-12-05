@@ -19,6 +19,9 @@ const stripQuery = (text) => (typeof text === 'string' ? text.replace(/[?#][^\s]
 // message, a breadcrumb, a console line. Each is replaced, not dropped, so the
 // event still reads.
 const REDACTIONS = [
+  // Supabase's newer key format (sb_publishable_ / sb_secret_), wherever it
+  // sits in a message. The legacy anon key is a JWT and is caught below.
+  [/\bsb_(?:secret|publishable)_[\w-]+/gi, '[supabase-key]'],
   // A JWT (Supabase access tokens, the anon key): three base64url parts.
   [/\beyJ[\w-]{6,}\.[\w-]{6,}\.[\w-]{6,}/g, '[jwt]'],
   // An Authorization header value, wherever it is quoted.

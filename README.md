@@ -48,6 +48,31 @@ See `CLAUDE.md` for architecture notes and `DEPLOYMENT.md` for the full
 production deployment runbook (Supabase migrations, edge functions, Stripe
 webhook, Vercel).
 
+## Error reporting
+
+Sentry (`@sentry/react`) loads only after the age door, and only in a
+production build whose `VITE_SENTRY_DSN` is set. With no DSN the SDK is never
+downloaded and `Sentry.init` never runs. The crash screen stays the on-brand
+"We dropped a tray." boundary; it reports through the SDK without putting it
+in the age-gate entry chunk. No session replay, `sendDefaultPii` is off, and
+emails, auth tokens and Supabase keys are scrubbed before an event is sent.
+
+Set these in the Vercel project (not in git):
+
+| Variable | Where | What |
+| --- | --- | --- |
+| `VITE_SENTRY_DSN` | Client, build time | Turns reporting on. Unset means zero Sentry traffic. |
+| `VITE_SENTRY_ENVIRONMENT` | Client, optional | Overrides `VERCEL_ENV` (`production` / `preview`). |
+| `VITE_SENTRY_RELEASE` | Client, optional | Overrides `terrible-teddies@<VERCEL_GIT_COMMIT_SHA>`. |
+| `SENTRY_AUTH_TOKEN` | Build only | Uploads source maps via `@sentry/vite-plugin`. Omit it and the build uploads nothing. Never prefix with `VITE_` and never commit it. |
+| `SENTRY_ORG` | Build, optional | Defaults to `matrix-monster`. |
+| `SENTRY_PROJECT` | Build, optional | Defaults to `terrible-teddies`. Must match the Sentry project slug. |
+| `SENTRY_URL` | Build, optional | Defaults to `https://us.sentry.io`. |
+
+Source maps are `hidden` and are not served from `dist/`. The org is
+`matrix-monster` on `us.sentry.io`; the project itself is created separately.
+Details in `DEPLOYMENT.md`.
+
 ## Testing
 
 All run in CI on every PR:
