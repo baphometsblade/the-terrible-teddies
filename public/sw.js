@@ -13,12 +13,13 @@ self.addEventListener('activate', function (event) {
 
 var OFFLINE = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
   + '<meta name="viewport" content="width=device-width, initial-scale=1">'
+  + '<meta name="robots" content="noindex">'
   + '<title>Terrible Teddies</title>'
   + '<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#100e0c;color:#f7f1e8;font-family:system-ui,sans-serif;text-align:center;padding:24px}'
   + 'h1{font-size:1.4rem;margin:0 0 8px}p{color:#cbb59a;margin:0 0 16px}'
   + 'a{display:inline-block;font-weight:700;background:#fbbf24;color:#100e0c;text-decoration:none;border-radius:12px;padding:12px 20px;min-height:44px;line-height:20px}</style>'
-  + '</head><body><div><h1>Could not reach the bar</h1>'
-  + '<p>Check your connection, then reload.</p>'
+  + '</head><body><div><p>18+</p><h1>Could not reach the bar</h1>'
+  + '<p>Check your connection, then reload. The door asks again once you are back.</p>'
   + '<a href="/">Reload</a></div></body></html>';
 
 self.addEventListener('push', function (event) {
@@ -54,9 +55,15 @@ self.addEventListener('notificationclick', function (event) {
 self.addEventListener('fetch', function (event) {
   if (event.request.mode !== 'navigate') return;
   event.respondWith(fetch(event.request).catch(function () {
+    // 200, and never stored: a 503 is an error page some browsers replace
+    // with their own, and a cached copy of this document would be the game
+    // the next time the network is up.
     return new Response(OFFLINE, {
-      status: 503,
-      headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      status: 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+      },
     });
   }));
 });

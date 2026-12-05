@@ -257,6 +257,11 @@ describe('the flavor line under the table', () => {
       expect(line().getAttribute('data-flavor-of')).toBe(String(BEST));
       // Beside the line, for a screen reader: whose it is.
       expect(zone().querySelector('[data-flavor-name]').textContent).toBe(card(BEST).name);
+      const share = host.querySelector('[data-share-pull]');
+      expect(share.getAttribute('aria-label')).toMatch(/^Share this pull\./);
+      expect(share.getAttribute('aria-label')).toMatch(/18 plus/);
+      expect(share.getAttribute('aria-label')).not.toContain(card(BEST).name);
+      expect(share.textContent).not.toContain(card(BEST).description);
     });
 
     it('is real content under the table, not a control, a live region or hidden', async () => {

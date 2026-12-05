@@ -55,6 +55,7 @@ const SetRow = ({ row, claimed, onClaim, star, onStar, starReady, starClaimed, o
           <button
             type="button"
             aria-expanded={open}
+            aria-label={open ? `Hide the list, ${row.name}` : `${row.name}. Haven’t had, ${row.missing.length}`}
             onClick={() => setOpen((value) => !value)}
             className={`btn-glass h-11 rounded-lg px-3 font-display text-sm font-bold ${FOCUS_OUTLINE}`}
           >
@@ -65,6 +66,7 @@ const SetRow = ({ row, claimed, onClaim, star, onStar, starReady, starClaimed, o
           <button
             type="button"
             onClick={onClaim}
+            aria-label={`Claim ${row.name}`}
             className={`btn-brass h-11 rounded-lg px-4 font-display text-sm font-bold ${FOCUS_OUTLINE}`}
           >
             Claim
@@ -83,6 +85,7 @@ const SetRow = ({ row, claimed, onClaim, star, onStar, starReady, starClaimed, o
           <button
             type="button"
             onClick={onStar}
+            aria-label={`${row.name}. Another round, ${star.cost} coins`}
             className={`btn-glass h-11 rounded-lg px-3 font-display text-sm font-bold ${FOCUS_OUTLINE}`}
           >
             Another round, {star.cost} coins
@@ -92,6 +95,7 @@ const SetRow = ({ row, claimed, onClaim, star, onStar, starReady, starClaimed, o
           <button
             type="button"
             onClick={onStarClaim}
+            aria-label={`${row.name}. They all stayed`}
             className={`btn-brass h-11 rounded-lg px-3 font-display text-sm font-bold ${FOCUS_OUTLINE}`}
           >
             They all stayed

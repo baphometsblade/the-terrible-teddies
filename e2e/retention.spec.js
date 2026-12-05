@@ -42,7 +42,7 @@ test('the collection book lists a set, its missing cards, and returns to the alb
   await book.click();
   await expect(page.getByRole('heading', { name: 'The Easy Yes' })).toBeVisible();
   await expect(page.getByText('They said yes before the drinks landed.')).toBeVisible();
-  await page.getByRole('button', { name: /^Haven’t had, / }).first().click();
+  await page.getByRole('button', { name: /^The Easy Yes\. Haven’t had, / }).click();
   await expect(page.getByRole('listitem').first()).toBeVisible();
   await page.getByRole('button', { name: 'Back to the cards', exact: true }).click();
   await expect(page.getByRole('button', { name: /^View / }).first()).toBeVisible();

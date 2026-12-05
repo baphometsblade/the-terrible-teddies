@@ -7,6 +7,7 @@
 // storefront whose unaffordable tiles went dead. None of it depends on what a
 // pack happens to pull: the assertions hold for any roll.
 import { test, expect, bootToMainMenu, SLOW } from './helpers/session.js';
+import { PUBLIC_SITE_ORIGIN } from '../src/lib/publicCopy.js';
 
 const RANK = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
 
@@ -550,3 +551,29 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 640, height: 800 }
     expect(lines).toBe(1);
   });
 }
+
+// The finished pull can be shown to someone who has not passed the door.
+// The sheet gets a rarity tally and the public site. The card's name does not.
+test('shares a finished pull as a tally and the front door', async ({ page }) => {
+  await seed(page, { cardPacks: 1, premiumPacks: 0, legendaryPacks: 0, animationsEnabled: false });
+  await page.evaluate(() => {
+    window.__shared = null;
+    navigator.share = (data) => {
+      window.__shared = data;
+      return Promise.resolve();
+    };
+    navigator.canShare = () => false;
+  });
+  const dialog = await openCardPacks(page);
+  await dialog.getByRole('button', { name: /^Open Pack/ }).click();
+  const share = dialog.getByRole('button', { name: /Share this pull/ });
+  await expect(share).toBeVisible(SLOW);
+  const shown = (await dialog.locator('[data-flavor-name]').innerText()).trim();
+  await share.click();
+  await expect.poll(() => page.evaluate(() => window.__shared && window.__shared.url)).toBe(`${PUBLIC_SITE_ORIGIN}/`);
+  const payload = await page.evaluate(() => window.__shared);
+  expect(payload.text).toMatch(/18\+/);
+  expect(payload.text).not.toContain(shown);
+  expect(payload.title).toBe('Terrible Teddies');
+  await expect(dialog.getByRole('status').filter({ hasText: 'They meet the door first' })).toBeVisible();
+});

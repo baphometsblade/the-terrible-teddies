@@ -36,5 +36,6 @@ describe('the album chase', () => {
     useGameStore.setState({ ownedCards: commons().map((card) => card.id), claimedSets: [] });
     render();
     expect(host.querySelector('[data-album-chase]').textContent).toBe('The Easy Yes is full. The house owes you a round.');
+    expect(host.querySelector('button[aria-label="Claim The Easy Yes"]')).toBeTruthy();
   });
 });

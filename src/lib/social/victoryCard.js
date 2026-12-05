@@ -132,18 +132,22 @@ export function canvasBlob(canvas) {
  * caller should keep the image on screen and offer a save.
  */
 export async function shareCard(blob, spec, nav = typeof navigator === 'undefined' ? undefined : navigator) {
-  const text = `${spec.name} · ${spec.tier} · ${spec.rating}. Terrible Teddies. Your move.`;
-  const title = 'Terrible Teddies';
+  const text = spec.shareText
+    || `${spec.name} · ${spec.tier} · ${spec.rating}. Terrible Teddies. Your move.`;
+  const title = spec.shareTitle || 'Terrible Teddies';
+  // A url is the public front door. Ladder cards leave it off; a pull sets it
+  // so the sheet carries a link a mate can open, and that link is the age gate.
+  const payload = spec.url ? { text, title, url: spec.url } : { text, title };
   if (!nav || typeof nav.share !== 'function') return 'download';
   try {
     const file = blob && typeof File === 'function'
       ? new File([blob], spec.fileName, { type: 'image/png' })
       : null;
     if (file && typeof nav.canShare === 'function' && nav.canShare({ files: [file] })) {
-      await nav.share({ files: [file], text, title });
+      await nav.share({ files: [file], ...payload });
       return 'shared';
     }
-    await nav.share({ text, title });
+    await nav.share(payload);
     return 'shared-text';
   } catch (error) {
     if (error && error.name === 'AbortError') return 'dismissed';

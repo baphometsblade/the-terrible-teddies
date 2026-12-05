@@ -51,6 +51,10 @@ describe('the installable shell', () => {
     expect(sw).toContain("event.request.mode !== 'navigate'");
     expect(sw).toContain('fetch(event.request)');
     expect(sw).toContain('Could not reach the bar');
+    expect(sw).toContain('status: 200');
+    expect(sw).toContain('no-store');
+    expect(sw).toContain('noindex');
+    expect(sw).not.toContain('status: 503');
     expect(sw).toContain("addEventListener('push'");
     expect(sw).toContain('showNotification');
     expect(sw).toContain("addEventListener('notificationclick'");

@@ -17,6 +17,7 @@ import { StoreTile, storeItems, bestValuePackId, useStoreBuy } from './StoreTile
 import { PackOddsGuide } from './PackOdds';
 import { pickRevealLines, freshLine, dupesLine } from '@/lib/packLines';
 import { packCeremonyLine } from '@/lib/packCeremony';
+import PullShare from './PullShare';
 import { RARITY, RARITY_ORDER } from '@/lib/rarity';
 import { revealOrder, waveRanges, tableLayout } from '@/lib/packReveal';
 import { nextCoinPack, nextGemPack, nextPassPack, nextDailyPack } from '@/lib/packSources';
@@ -835,6 +836,7 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards }) =
                       {openLabel}
                     </button>
                   )}
+                  <PullShare cards={pulledCards} />
                   <button ref={doneRef} type="button" onClick={resetAndClose} className={`${ACTION} btn-glass sm:min-w-[7rem] px-6 text-base`}>
                     Done
                   </button>

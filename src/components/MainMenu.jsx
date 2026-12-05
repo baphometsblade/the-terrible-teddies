@@ -30,6 +30,7 @@ import { evergreenCards } from '@/data/seasonsCatalog';
 import CardFan from './CardFan';
 import NeonSign from './NeonSign';
 import FirstNight from './FirstNight';
+import HomeScreenOffer from './HomeScreenOffer';
 
 // Scatter/timing for the drifting background teddies. Hoisted to module scope
 // and made deterministic: these were Math.random() calls inside the render
@@ -504,6 +505,7 @@ const MainMenu = ({
       </nav>
 
       <FirstNight onFight={startFight} onStool={onDailyRewards} onPacks={onCardPacks} />
+      <HomeScreenOffer />
       </main>
 
       <motion.p

@@ -558,6 +558,67 @@ for (const [part, hour] of NIGHT) {
   });
 }
 
+// A new account's checklist. The seeded menu already has the tutorial done and
+// no fights, so the list is on the menu the audits above scan; this pins it
+// by name, including the step that is only a tick.
+test('the first-night checklist has no WCAG 2.1 A/AA violations', async ({ page }) => {
+  const list = page.getByRole('region', { name: 'First night' });
+  await expect(list).toBeVisible(SLOW);
+  await expect(list.getByRole('button', { name: 'Sit one fight' })).toBeVisible();
+  await expectNoViolations(page, 'first night');
+});
+
+// The finished pull's Share control. The tally is public; the card's name is
+// not part of the button.
+test('a finished pack with its share control has no WCAG 2.1 A/AA violations', async ({ page }) => {
+  await page.addInitScript(() => {
+    const stored = JSON.parse(localStorage.getItem('terrible-teddies-storage'));
+    Object.assign(stored.state, { cardPacks: 1, premiumPacks: 0, legendaryPacks: 0, animationsEnabled: false });
+    localStorage.setItem('terrible-teddies-storage', JSON.stringify(stored));
+  });
+  await page.reload();
+  await page.getByRole('button', { name: 'Card Packs', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Card packs' });
+  await expect(dialog).toBeVisible(SLOW);
+  await dialog.getByRole('button', { name: /^Open Pack/ }).click();
+  const share = dialog.getByRole('button', { name: /Share this pull/ });
+  await expect(share).toBeVisible(SLOW);
+  const label = await share.getAttribute('aria-label');
+  const shown = await dialog.locator('[data-flavor-name]').textContent();
+  expect(label).toMatch(/18 plus/);
+  expect(label).not.toContain(shown.trim());
+  await expectNoViolations(page, 'finished pack');
+});
+
+// The install offer only exists once the browser asks. Dispatch that event
+// and audit the menu with the two new controls on it.
+test('the home-screen offer has no WCAG 2.1 A/AA violations', async ({ page }) => {
+  await page.evaluate(() => {
+    const event = new Event('beforeinstallprompt', { cancelable: true });
+    event.prompt = () => {};
+    event.userChoice = Promise.resolve({ outcome: 'dismissed' });
+    window.dispatchEvent(event);
+  });
+  const offer = page.getByRole('region', { name: 'Add to Home Screen' });
+  await expect(offer).toBeVisible();
+  await expect(offer.getByRole('button', { name: 'Take the bar home' })).toBeVisible();
+  await expectNoViolations(page, 'home screen offer');
+});
+
+// Terms and privacy are the pages linked from the door. They are not the
+// game, and the door does not wrap them.
+test.describe('the legal pages', () => {
+  test.use({ doorPassed: false });
+
+  for (const [path, heading] of [['/terms', 'Terms of use'], ['/privacy', 'Privacy']]) {
+    test(`${heading} has no WCAG 2.1 A/AA violations`, async ({ page }) => {
+      await page.goto(path);
+      await expect(page.getByRole('heading', { name: heading, level: 1 })).toBeVisible(SLOW);
+      await expectNoViolations(page, heading);
+    });
+  }
+});
+
 // The door: what a device that has never answered it sees (the specs above
 // start past it). Its scene and its plain turning away are each audited,
 // here as at the other widths in e2e/door.spec.js.

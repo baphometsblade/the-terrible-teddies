@@ -130,11 +130,14 @@ test.describe('the sign-in screen', () => {
   test.describe('on a phone', () => {
     test.use({ viewport: { width: 390, height: 844 } });
 
-    test('leaves the fan out, so Sign In stays well above the fold', async ({ page }) => {
+    test('leaves the fan out, so Sign In stays well above the fold, with no WCAG 2.1 A/AA violations', async ({ page }) => {
       await signedOut(page);
       await expect(page.locator('main img')).toHaveCount(0);
       const signIn = await page.getByRole('button', { name: 'Sign In' }).boundingBox();
       expect(signIn.y + signIn.height).toBeLessThanOrEqual(844);
+      await page.waitForTimeout(900);
+      const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(results.violations.map((v) => `${v.id}: ${v.nodes.length} node(s)`).join('\n')).toBe('');
     });
   });
 });
