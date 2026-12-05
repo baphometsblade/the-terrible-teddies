@@ -9,6 +9,7 @@ import { BAR_CLOCK, CLOSED_NOTES } from '@/lib/barClock';
 import { HERO_LINES, FOOTER_LINES, SHIPPED_FOOTER, TILE_LINES, streakLine, resetMenuVisits } from '@/lib/menuLines';
 import { houseRank } from '@/lib/houseRank';
 import { evergreenCards } from '@/data/seasonsCatalog';
+import { FIRST_NIGHT_COPY } from '@/lib/firstNight';
 import MainMenu from './MainMenu';
 import BattlePass from './BattlePass';
 
@@ -362,6 +363,8 @@ describe('the first night', () => {
       tutorialCompleted: true, totalBattles: 0, packOpens: 0, level: 1, lastLoginDate: null, coins: 500,
     });
     const night = render(MainMenu).querySelector('[data-first-night]');
+    expect(night.textContent).toContain(FIRST_NIGHT_COPY.title);
+    expect(night.textContent).toContain(FIRST_NIGHT_COPY.line);
     expect(night.textContent).toContain('Sit one fight');
     expect(night.textContent).toContain('Take the stool');
     expect(night.textContent).toContain('Gems do not buy a better card.');
