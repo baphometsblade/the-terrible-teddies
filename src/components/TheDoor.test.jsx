@@ -198,6 +198,18 @@ describe('the door, asking', () => {
     expect(document.title).toBe(DOOR_COPY.title);
   });
 
+  it('gives the previous title back when the door leaves', () => {
+    const previous = 'Terrible Teddies — 18+ Card Battler';
+    document.title = previous;
+    render();
+    expect(document.title).toBe(DOOR_COPY.title);
+    const { host, root } = mounted[0];
+    act(() => root.unmount());
+    host.remove();
+    mounted.shift();
+    expect(document.title).toBe(previous);
+  });
+
   // index.html's loader fades out over whatever React draws first; the door
   // is not the loader's layout, so it hands the loader off as App does.
   it('hands the loader off at once', () => {

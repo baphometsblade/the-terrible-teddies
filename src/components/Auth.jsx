@@ -9,6 +9,7 @@ import { PASSWORD_MIN_LENGTH } from '@/lib/authLanding';
 import { ALL_CARDS, useGameStore } from '../stores/gameStore';
 import { CONTENT_NOTICE } from '@/lib/contentNotice';
 import { PRACTICE, practiceGate } from '@/lib/practice';
+import { focusWhenReady } from '@/lib/screenFocus';
 import CardFan from './CardFan';
 import SeasonLine from './SeasonLine';
 import DialogErrorBoundary from './DialogErrorBoundary';
@@ -86,6 +87,13 @@ const Auth = ({ onPractice, practiceReturns = 0 }) => {
       to.current?.focus();
     }
   }, [mode, signedUpAs]);
+  // The door (or the practice board) took the focus with it. The heading is
+  // where a screen reader starts, as it is on every other screen. A return
+  // from a practice hand focuses the button that is still there instead.
+  useEffect(() => {
+    if (practiceReturns) return undefined;
+    return focusWhenReady('[data-screen-root="auth"] h1');
+  }, [practiceReturns]);
   // Back from a practice hand, the next step is the one that is still there:
   // another hand, or the sign-up that keeps the one just played.
   useEffect(() => {
@@ -197,7 +205,7 @@ const Auth = ({ onPractice, practiceReturns = 0 }) => {
           than a lone banner landmark with the form outside every landmark.
           From lg it is two columns: the card fan, spanning both rows, beside
           the title over the form. */}
-      <main className="relative w-full max-w-md lg:max-w-none lg:w-auto lg:grid lg:grid-cols-[270px_28rem] lg:items-center lg:gap-x-20">
+      <main data-screen-root="auth" className="relative w-full max-w-md lg:max-w-none lg:w-auto lg:grid lg:grid-cols-[270px_28rem] lg:items-center lg:gap-x-20">
         {wide && (
           <CardFan
             cards={KEY_ART}
@@ -220,7 +228,7 @@ const Auth = ({ onPractice, practiceReturns = 0 }) => {
           </div>
           {/* text-5xl wraps below 375px, and a gradient clipped to text then
               stretches over both lines: one word pale, the other dark. */}
-          <h1 className="font-display font-extrabold text-[2.5rem] min-[375px]:text-5xl sm:text-6xl leading-none tracking-tight whitespace-nowrap text-brass-gradient">
+          <h1 tabIndex={-1} className="font-display font-extrabold text-[2.5rem] min-[375px]:text-5xl sm:text-6xl leading-none tracking-tight whitespace-nowrap text-brass-gradient focus:outline-none">
             Terrible Teddies
           </h1>
           <p className="mt-2 font-display text-base font-semibold leading-snug text-plush-200 [@media(min-height:720px)]:mt-3 [@media(min-height:720px)]:text-lg">

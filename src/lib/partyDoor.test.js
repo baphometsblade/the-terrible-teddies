@@ -1,9 +1,10 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   PARTY_BUTTON, PARTY_DONE, PARTY_DOOR_COINS, PARTY_KICKER, PARTY_PURSE_CAP, PARTY_QUIET, PARTY_SEE,
-  cellLabel, doorWindow, parsePartyDoor, partyNight, partyOffer, partyPaid, partyShut, shiftIsoDate,
+  brisbaneDate, cellLabel, doorWindow, msUntilBrisbaneDate, parsePartyDoor, partyDoorStale,
+  partyNight, partyOffer, partyPaid, partyShut, shiftIsoDate,
 } from './partyDoor';
 
 const openDoor = (patch = {}) => parsePartyDoor({
@@ -68,8 +69,26 @@ describe('the party door', () => {
     expect(partyOffer(PARTY_DOOR_COINS)).toContain(String(PARTY_DOOR_COINS));
   });
 
+  it('is the version the hosted database recorded, so a later push does not re-apply it', () => {
+    const files = readdirSync(resolve(process.cwd(), 'supabase/migrations'))
+      .filter((name) => name.includes('party_doors'));
+    expect(files).toEqual(['20261205132039_party_doors.sql']);
+  });
+
+  it('rolls the door at Brisbane midnight, and treats an older night as stale', () => {
+    const before = new Date('2026-12-04T13:59:00.000Z');
+    const after = new Date('2026-12-04T14:00:00.000Z');
+    expect(brisbaneDate(before)).toBe('2026-12-04');
+    expect(brisbaneDate(after)).toBe('2026-12-05');
+    expect(msUntilBrisbaneDate(before.getTime())).toBe(60_000);
+    expect(msUntilBrisbaneDate(after.getTime())).toBe(24 * 60 * 60 * 1000);
+    expect(partyDoorStale('2026-12-04', before)).toBe(false);
+    expect(partyDoorStale('2026-12-04', after)).toBe(true);
+    expect(partyDoorStale('', after)).toBe(false);
+  });
+
   it('matches the migration: fixed coins, no client date, definer, and no anon execute', () => {
-    const sql = readFileSync(resolve(process.cwd(), 'supabase/migrations/20261205120000_party_doors.sql'), 'utf8');
+    const sql = readFileSync(resolve(process.cwd(), 'supabase/migrations/20261205132039_party_doors.sql'), 'utf8');
     expect(sql).toMatch(new RegExp(`v_coins\\s+integer\\s*:=\\s*${PARTY_DOOR_COINS}`, 'i'));
     expect(sql).toMatch(/FUNCTION public\.claim_party_door\(\)/);
     expect(sql).toMatch(/FUNCTION public\.party_door_view\(\)/);
@@ -79,6 +98,7 @@ describe('the party door', () => {
     expect(sql).toMatch(/ENABLE ROW LEVEL SECURITY/);
     expect(sql).toMatch(/REVOKE ALL ON TABLE public\.party_doors FROM PUBLIC, anon, authenticated/);
     expect(sql).toMatch(/REVOKE ALL ON FUNCTION public\.claim_party_door\(\) FROM PUBLIC, anon/);
+    expect(sql).toMatch(/REVOKE ALL ON FUNCTION public\.party_door_payload\(BOOLEAN\) FROM PUBLIC, anon, authenticated/);
     expect(sql).toMatch(/Australia\/Brisbane/);
     expect(sql).not.toMatch(/p_date|p_coins|p_day/);
   });

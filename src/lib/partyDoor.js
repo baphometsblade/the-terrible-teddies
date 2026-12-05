@@ -1,5 +1,5 @@
 // Tonight's door on The Naughty List. The server names the Brisbane day and
-// the coins (supabase/migrations/20261205120000_party_doors.sql). This module
+// the coins (supabase/migrations/20261205132039_party_doors.sql). This module
 // only checks that answer and words it. A payload that does not match the
 // purse is ignored, so a made-up total cannot be credited.
 
@@ -83,3 +83,31 @@ export function doorWindow(door) {
 const CELL_WORD = { ready: 'ready', opened: 'opened', missed: 'missed', later: 'later' };
 
 export const cellLabel = (cell) => `Night ${cell.night}, ${CELL_WORD[cell.state] || 'later'}`;
+
+// Brisbane is UTC+10 all year (no daylight saving). The migration pins the
+// same boundary: 14:00 UTC is the next Brisbane date. The client uses it only
+// to decide when to ask the server again. The server still names the day.
+const BRISBANE_OFFSET_MS = 10 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function brisbaneDate(now = new Date()) {
+  const date = now instanceof Date ? now : new Date(now);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Australia/Brisbane',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
+/** Milliseconds until the next Brisbane calendar date. Never zero. */
+export function msUntilBrisbaneDate(now = Date.now()) {
+  const into = (now + BRISBANE_OFFSET_MS) % DAY_MS;
+  return into === 0 ? DAY_MS : DAY_MS - into;
+}
+
+/** True when the door on screen is a previous Brisbane date. */
+export function partyDoorStale(doorDate, now = new Date()) {
+  if (typeof doorDate !== 'string' || doorDate.length === 0) return false;
+  return doorDate !== brisbaneDate(now);
+}
