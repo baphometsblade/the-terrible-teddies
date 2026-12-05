@@ -4,7 +4,7 @@ import '@fontsource/baloo-2/latin-600.css'
 import '@fontsource/baloo-2/latin-800.css'
 import './index.css'
 import { applyBootPrefs, readBootPrefs } from './lib/bootPrefs'
-import { registerShell } from './lib/pwa'
+import { armInstallPrompt, registerShell } from './lib/pwa'
 import ErrorBoundary from './components/ErrorBoundary'
 import OfflineNotice from './components/OfflineNotice'
 import DoorGate from './components/DoorGate'
@@ -45,6 +45,9 @@ try {
   const root = ReactDOM.createRoot(document.getElementById('root'));
 
   registerShell();
+  // Before the door, so a prompt that fires while the player is still
+  // answering is still there when the menu mounts.
+  armInstallPrompt();
 
   root.render(
     <React.StrictMode>

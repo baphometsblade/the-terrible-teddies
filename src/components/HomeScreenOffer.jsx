@@ -11,7 +11,6 @@ const HomeScreenOffer = () => {
   const [installed, setInstalled] = useState(() => isInstalled());
   const [offer, setOffer] = useState(null);
   const [hidden, setHidden] = useState(false);
-  const [note, setNote] = useState('');
 
   useEffect(() => listenForInstall(setOffer), []);
   useEffect(() => {
@@ -23,9 +22,8 @@ const HomeScreenOffer = () => {
   if (installed || hidden || !offer) return null;
 
   const accept = async () => {
-    const outcome = await offer.prompt();
+    const outcome = await offer?.prompt();
     if (outcome === 'accepted') setInstalled(true);
-    else setNote('Left in the browser. The offer stands.');
   };
 
   return (
@@ -52,7 +50,6 @@ const HomeScreenOffer = () => {
           Not now
         </button>
       </div>
-      {note ? <p role="status" className="mt-2 text-xs text-plush-300">{note}</p> : null}
     </section>
   );
 };

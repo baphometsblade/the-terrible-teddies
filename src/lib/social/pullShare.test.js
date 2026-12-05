@@ -14,7 +14,14 @@ describe('a shared pull stays on the public side of the door', () => {
     expect(spec.url).toBe(`${PUBLIC_SITE_ORIGIN}/`);
     expect(words).toMatch(/18\+/);
     expect(words).not.toMatch(EXPLICIT);
-    expect(spec.line).toMatch(/common|uncommon|rare|epic|legendary/);
+    const counts = { common: 0, uncommon: 0, rare: 0, epic: 0, legendary: 0 };
+    for (const card of cards) if (counts[card.rarity] != null) counts[card.rarity] += 1;
+    const line = ['common', 'uncommon', 'rare', 'epic', 'legendary']
+      .filter((rarity) => counts[rarity] > 0)
+      .map((rarity) => `${counts[rarity]} ${rarity}`)
+      .join(' · ');
+    expect(spec.line).toBe(line);
+    expect(spec.counts).toEqual(counts);
     for (const card of ALL_CARDS) {
       expect(words).not.toContain(card.name);
       if (card.description) expect(words).not.toContain(card.description);
@@ -27,6 +34,12 @@ describe('a shared pull stays on the public side of the door', () => {
     expect(pullSpec([{ rarity: 'legendary', name: 'Not For The Sheet' }]).title).toBe('A legendary came out');
     expect(pullSpec([{ rarity: 'epic' }, { rarity: 'rare' }]).title).toBe('An epic came out');
     expect(pullSpec([{ rarity: 'rare' }]).title).toBe('A pack opened');
+    expect(pullSpec([
+      { rarity: 'common' },
+      { rarity: 'rare' },
+      { rarity: 'rare' },
+      { rarity: 'legendary' },
+    ]).line).toBe('1 common · 2 rare · 1 legendary');
     const empty = pullSpec([]);
     expect(empty.line).toBe('The table is set');
     expect(empty.url).toBe(`${PUBLIC_SITE_ORIGIN}/`);

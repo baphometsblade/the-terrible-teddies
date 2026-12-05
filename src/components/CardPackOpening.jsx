@@ -74,6 +74,8 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards }) =
   // The pull in display order (revealOrder: the best card last). The store's
   // own order is untouched; this is only the order the cards are shown in.
   const [pulledCards, setPulledCards] = useState(null);
+  // Open all shows ten cards and shares every card those packs held.
+  const [shareCards, setShareCards] = useState(null);
   const [dupeCoins, setDupeCoins] = useState(0);
   const [revealed, setRevealed] = useState([]);
   // Cards in the held beat before an epic or legendary turns.
@@ -457,6 +459,7 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards }) =
     pullRef.current = null;
     chargingRef.current = new Set();
     setPulledCards(null);
+    setShareCards(null);
     setDupeCoins(0);
     setRevealedNow([]);
     setCharging([]);
@@ -778,8 +781,10 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards }) =
                     const opened = await openAllPacks();
                     if (!opened?.length) return;
                     const coinsBack = opened.reduce((n, pack) => n + (pack.dupeCoins || 0), 0);
-                    const shown = opened.flatMap((pack) => pack.cards).slice(0, 10);
+                    const all = opened.flatMap((pack) => pack.cards);
+                    const shown = all.slice(0, 10);
                     setPulledCards(shown);
+                    setShareCards(all);
                     setDupeCoins(coinsBack);
                     setRevealedNow(shown.map(() => true));
                     setIsOpening(false);
@@ -836,7 +841,7 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards }) =
                       {openLabel}
                     </button>
                   )}
-                  <PullShare cards={pulledCards} />
+                  <PullShare cards={shareCards || pulledCards} />
                   <button ref={doneRef} type="button" onClick={resetAndClose} className={`${ACTION} btn-glass sm:min-w-[7rem] px-6 text-base`}>
                     Done
                   </button>

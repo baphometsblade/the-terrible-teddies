@@ -1,7 +1,8 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import HomeScreenOffer from './HomeScreenOffer';
+import { resetInstallCapture } from '@/lib/pwa';
 
 let host;
 let root;
@@ -19,9 +20,11 @@ afterEach(() => {
   host?.remove();
 });
 
+beforeEach(() => resetInstallCapture());
+
 const offer = () => {
   const event = new Event('beforeinstallprompt', { cancelable: true });
-  event.prompt = () => {};
+  event.prompt = vi.fn();
   event.userChoice = Promise.resolve({ outcome: 'accepted' });
   act(() => { window.dispatchEvent(event); });
   return event;
@@ -40,10 +43,9 @@ describe('the home-screen offer', () => {
   it('leaves once the player accepts, and can be dismissed', async () => {
     render();
     const event = offer();
-    event.prompt = () => {};
-    event.userChoice = Promise.resolve({ outcome: 'accepted' });
     const take = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Take the bar home');
     await act(async () => { take.click(); });
+    expect(event.prompt).toHaveBeenCalledTimes(1);
     expect(host.querySelector('[data-install-offer]')).toBeNull();
     act(() => root.unmount());
     host.remove();
