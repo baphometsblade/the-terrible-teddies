@@ -3,6 +3,7 @@
 // keeps the local result.
 
 import { supabase } from '@/utils/supabaseClient';
+import { REWARD_RETRY_MS } from '@/lib/rewardTicket';
 
 export const requestPackRoll = async (nonce, source) => {
   const { data: sessionData } = await supabase.auth.getSession();
@@ -26,8 +27,47 @@ export const syncConvenience = async (nonce, sku) => {
   return data;
 };
 
-export const syncPackWin = async () => {
-  const { data: sessionData } = await supabase.auth.getSession();
-  if (!sessionData?.session) return;
-  await supabase.rpc('record_pack_win');
+async function withSession(run) {
+  try {
+    if (!supabase?.auth?.getSession) return null;
+    const { data } = await supabase.auth.getSession();
+    if (!data?.session) return null;
+    return await run();
+  } catch {
+    return null;
+  }
+}
+
+/** A server ticket for the house or practice fight that is about to start. */
+export const issueRewardTicket = (kind) => withSession(async () => {
+  const { data, error } = await supabase.rpc('issue_reward_ticket', { p_kind: kind });
+  if (error || !data?.ticket_id) return null;
+  return data;
+});
+
+/**
+ * Redeem one ticket as a win. The server refuses a ticket that is still
+ * inside the floor; that refusal is retried once, after it.
+ */
+export const syncPackWin = async (ticketId, wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); })) => {
+  if (!ticketId) return null;
+  return withSession(async () => {
+    let { data, error } = await supabase.rpc('record_pack_win', { p_ticket: ticketId });
+    if (!error && data?.reason === 'early') {
+      await wait(REWARD_RETRY_MS);
+      ({ data, error } = await supabase.rpc('record_pack_win', { p_ticket: ticketId }));
+    }
+    if (error || !data) return null;
+    return data;
+  });
+};
+
+/** A loss or a walk-away. The ticket cannot be redeemed as a win later. */
+export const closeRewardTicket = (ticketId) => {
+  if (!ticketId) return Promise.resolve(null);
+  return withSession(async () => {
+    const { data, error } = await supabase.rpc('close_reward_ticket', { p_ticket: ticketId });
+    if (error || !data) return null;
+    return data;
+  });
 };

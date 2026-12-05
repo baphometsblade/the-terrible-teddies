@@ -102,11 +102,7 @@ export function scrubSentryEvent(event) {
   if (next.contexts) next.contexts = deepRedact(next.contexts);
   if (next.tags) next.tags = deepRedact(next.tags);
   if (Array.isArray(next.breadcrumbs)) next.breadcrumbs = next.breadcrumbs.map(scrubCrumb);
-  if (Array.isArray(next.spans)) {
-    next.spans = next.spans.map((span) => (span && typeof span === 'object'
-      ? { ...span, description: stripQuery(redactText(span.description)), data: deepRedact(span.data) }
-      : span));
-  }
+  if (Array.isArray(next.spans)) next.spans = next.spans.map(scrubSentrySpan);
   if (next.transaction) next.transaction = stripQuery(redactText(next.transaction));
   return next;
 }
@@ -115,14 +111,17 @@ export function scrubSentryEvent(event) {
 // `name` is the old description / transaction name. `attributes` is the old
 // `data`, and it is also where the page URL, its query and request headers
 // moved. beforeSendSpan may change a span and must not drop one.
-const SPAN_URL_KEYS = new Set(['url', 'url.full', 'http.url', 'location']);
-const SPAN_DROP_ATTR = /(cookie|authorization)|^(client\.address|url\.query|url\.fragment|http\.query|http\.fragment|user\.(email|id|ip|ip_address|name|username))$/i;
+const SPAN_URL_KEYS = new Set(['url', 'url.full', 'http.url', 'http.target', 'location']);
+const SPAN_DROP_ATTR = /(cookie|authorization|referrer|referer)|^(client\.address|url\.query|url\.fragment|http\.query|http\.fragment|user\.(email|id|ip|ip_address|name|username))$/i;
+const SPAN_HEADER = /^http\.request\.header\./i;
 
 function scrubSpanAttributes(attributes) {
   if (!attributes || typeof attributes !== 'object') return attributes;
   const next = deepRedact(attributes);
   for (const key of Object.keys(next)) {
-    if (SPAN_DROP_ATTR.test(key)) {
+    // Namespaced request headers (apikey, authorization, cookie, referrer)
+    // travel on the span even when the bare header name was already dropped.
+    if (SPAN_HEADER.test(key) || SPAN_DROP_ATTR.test(key)) {
       delete next[key];
       continue;
     }

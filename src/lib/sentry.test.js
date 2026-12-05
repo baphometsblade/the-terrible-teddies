@@ -57,7 +57,7 @@ describe('sentry redaction', () => {
     expect(out.breadcrumbs[1].message).toBe('sent [jwt]');
     expect(out.breadcrumbs[2].data).toEqual({ from: 'https://terribleteddies.vercel.app/', to: 'https://terribleteddies.vercel.app/duel/XYZ' });
     expect(out.spans[0].description).toBe('GET https://p.supabase.co/rest/v1/players');
-    expect(out.spans[0].data['http.url']).toBe('https://p.supabase.co/x?apikey=[redacted]');
+    expect(out.spans[0].data['http.url']).toBe('https://p.supabase.co/x');
     expect(JSON.stringify(out)).not.toMatch(/a@b\.co|eyJ|Bearer x/);
   });
 
@@ -72,6 +72,11 @@ describe('sentry redaction', () => {
         'url.query': 'access_token=abcdefghijklmnop',
         'url.fragment': 'room',
         'http.request.header.cookie': ['session=secret'],
+        'http.request.header.apikey': 'sb_secret_abcdefghijklmnopqrstuvwxyz',
+        'http.request.header.authorization': 'Bearer abcdefghijklmnop',
+        'http.target': '/rest/v1/players?apikey=sb_secret_abcdefghijklmnopqrstuvwxyz&referrer=https://evil.test/a',
+        'http.url': 'https://p.supabase.co/rest/v1/players?user_id=eq.1&referrer=https://evil.test/a',
+        referrer: 'https://evil.test/secret',
         'client.address': '1.2.3.4',
         'user.email': 'a@b.co',
         note: 'from a@b.co',
@@ -87,6 +92,11 @@ describe('sentry redaction', () => {
     expect(span.attributes['url.query']).toBeUndefined();
     expect(span.attributes['url.fragment']).toBeUndefined();
     expect(span.attributes['http.request.header.cookie']).toBeUndefined();
+    expect(span.attributes['http.request.header.apikey']).toBeUndefined();
+    expect(span.attributes['http.request.header.authorization']).toBeUndefined();
+    expect(span.attributes['http.target']).toBe('/rest/v1/players');
+    expect(span.attributes['http.url']).toBe('https://p.supabase.co/rest/v1/players');
+    expect(span.attributes.referrer).toBeUndefined();
     expect(span.attributes['client.address']).toBeUndefined();
     expect(span.attributes['user.email']).toBeUndefined();
     expect(span.attributes.apikey).toBeUndefined();
