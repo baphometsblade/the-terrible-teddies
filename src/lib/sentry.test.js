@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { sentryEnabled, sentryRelease, sentryEnvironment, SENTRY_TEST_PARAM } from './sentry';
-import { redactText, scrubSentryEvent } from './sentryScrub';
+import { redactText, scrubSentryEvent, scrubSentrySpan, scrubCrumb } from './sentryScrub';
 
 const DSN = 'https://abc123@o1.ingest.us.sentry.io/12';
 const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U';
@@ -60,6 +60,42 @@ describe('sentry redaction', () => {
     expect(out.spans[0].data['http.url']).toBe('https://p.supabase.co/x?apikey=[redacted]');
     expect(JSON.stringify(out)).not.toMatch(/a@b\.co|eyJ|Bearer x/);
   });
+
+  it('scrubs a streamed span the way a transaction used to be scrubbed', () => {
+    const raw = {
+      name: `pageload /play?access_token=${'abcdefghijklmnop'}`,
+      description: `GET https://p.supabase.co/rest/v1/players?user_id=eq.1`,
+      is_segment: true,
+      attributes: {
+        'sentry.op': 'pageload',
+        'url.full': 'https://terribleteddies.vercel.app/play?access_token=abcdefghijklmnop#room',
+        'url.query': 'access_token=abcdefghijklmnop',
+        'url.fragment': 'room',
+        'http.request.header.cookie': ['session=secret'],
+        'client.address': '1.2.3.4',
+        'user.email': 'a@b.co',
+        note: 'from a@b.co',
+        apikey: 'sb_secret_abcdefghijklmnopqrstuvwxyz',
+      },
+    };
+    const span = scrubSentrySpan(raw);
+    expect(span.name).toBe('pageload /play');
+    expect(span.description).toBe('GET https://p.supabase.co/rest/v1/players');
+    expect(span.is_segment).toBe(true);
+    expect(span.attributes['sentry.op']).toBe('pageload');
+    expect(span.attributes['url.full']).toBe('https://terribleteddies.vercel.app/play');
+    expect(span.attributes['url.query']).toBeUndefined();
+    expect(span.attributes['url.fragment']).toBeUndefined();
+    expect(span.attributes['http.request.header.cookie']).toBeUndefined();
+    expect(span.attributes['client.address']).toBeUndefined();
+    expect(span.attributes['user.email']).toBeUndefined();
+    expect(span.attributes.apikey).toBeUndefined();
+    expect(span.attributes.note).toBe('from [email]');
+    expect(JSON.stringify(span)).not.toMatch(/abcdefghijklmnop|a@b\.co|sb_secret_|1\.2\.3\.4|session=secret/);
+    expect(raw.name).toContain('access_token=');
+    expect(scrubSentrySpan(null)).toBeNull();
+    expect(scrubSentrySpan(undefined)).toBeUndefined();
+  });
 });
 
 describe('sentry gating and tags', () => {
@@ -100,8 +136,9 @@ describe('initializeSentry', () => {
     const load = vi.fn(async () => ({
       init,
       browserTracingIntegration: () => ({ name: 'BrowserTracing' }),
-      scrubSentryEvent: (event) => event,
-      scrubCrumb: (crumb) => crumb,
+      scrubSentryEvent,
+      scrubSentrySpan,
+      scrubCrumb,
       captureException: vi.fn(),
       withScope: (fn) => fn({ setTag() {}, setLevel() {} }),
     }));
@@ -124,7 +161,53 @@ describe('initializeSentry', () => {
     expect(opts.replaysSessionSampleRate).toBe(0);
     expect(opts.replaysOnErrorSampleRate).toBe(0);
     expect(opts.integrations).toEqual([{ name: 'BrowserTracing' }]);
-    expect(opts.beforeSend).toBeTypeOf('function');
-    expect(opts.beforeBreadcrumb).toBeTypeOf('function');
+    expect(opts.beforeSend).toBe(scrubSentryEvent);
+    expect(opts.beforeSendSpan).toBe(scrubSentrySpan);
+    expect(opts.beforeBreadcrumb).toBe(scrubCrumb);
+    expect(opts.beforeSendTransaction).toBeUndefined();
+    expect(opts.ignoreTransactions).toBeUndefined();
+    expect(opts.ignoreErrors).toEqual([
+      'ResizeObserver loop limit exceeded',
+      'ResizeObserver loop completed with undelivered notifications',
+    ]);
+    expect(opts.beforeSendSpan({
+      name: 'GET https://p.supabase.co/rest/v1/players?user_id=eq.1',
+      attributes: { 'sentry.op': 'http.client', 'url.full': 'https://p.supabase.co/rest/v1/players?user_id=eq.1' },
+    })).toEqual({
+      name: 'GET https://p.supabase.co/rest/v1/players',
+      attributes: { 'sentry.op': 'http.client', 'url.full': 'https://p.supabase.co/rest/v1/players' },
+    });
+  });
+
+  it('sends the deliberate test error once and takes the parameter out of the address', async () => {
+    const { initializeSentry } = await fresh();
+    const captureException = vi.fn();
+    const setTag = vi.fn();
+    const setLevel = vi.fn();
+    const previous = window.location.href;
+    window.history.replaceState(window.history.state, '', '/?tt-sentry-test=1&keep=1');
+    const load = vi.fn(async () => ({
+      init: vi.fn(),
+      browserTracingIntegration: () => ({ name: 'BrowserTracing' }),
+      scrubSentryEvent,
+      scrubSentrySpan,
+      scrubCrumb,
+      captureException,
+      withScope: (fn) => fn({ setTag, setLevel }),
+    }));
+    try {
+      initializeSentry({ PROD: true, VITE_SENTRY_DSN: DSN }, load);
+      await vi.waitFor(() => expect(captureException).toHaveBeenCalledTimes(1));
+      const error = captureException.mock.calls[0][0];
+      expect(error).toBeInstanceOf(Error);
+      expect(error.message).toBe('Deliberate Sentry test error (tt-sentry-test)');
+      expect(setTag).toHaveBeenCalledWith('deliberate_test', 'true');
+      expect(setLevel).toHaveBeenCalledWith('error');
+      expect(window.location.search).toBe('?keep=1');
+      initializeSentry({ PROD: true, VITE_SENTRY_DSN: DSN }, load);
+      expect(captureException).toHaveBeenCalledTimes(1);
+    } finally {
+      window.history.replaceState(window.history.state, '', previous);
+    }
   });
 });
