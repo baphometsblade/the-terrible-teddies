@@ -18,7 +18,7 @@ import { pickResultCopy, RESULT_TITLES, RESULT_SUBLINES } from '../../utils/resu
 import { LAST_CALL_BANNER, lastCallLog, BOARD_LINES, fillLine, pickLine } from '@/lib/houseLines';
 import { noteBooth } from '@/lib/boothAi';
 import { FIRST_FIGHT, firstFightStep } from '@/lib/firstFight';
-import { PRACTICE } from '@/lib/practice';
+import { PRACTICE, practiceResult } from '@/lib/practice';
 import { fatigueForEmptyDraw, fatigueLine } from '@/lib/fatigue';
 import { applyMulligan, mulliganKeptLine, mulliganOpponentDeck, mulliganOpponentLine, mulliganSwapLine } from '@/lib/mulligan';
 import { anchorCoachTarget } from '@/lib/coachAnchor';
@@ -568,8 +568,12 @@ const GameOverDialog = ({ label, onEscape, children }) => {
  * board's "← Menu" takes, for a caller outside the board (a browser Back
  * handler). While a game is live it asks first; once the game is over, or
  * before it has dealt, it leaves at once.
+ *
+ * `signUpPending` (a practice hand only): the guest has signed up and the
+ * confirmation email is on its way, so the result asks them to confirm and
+ * sign in, never to sign up again.
  */
-const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, daily = null, brawl = null, practice = false }, ref) {
+const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, daily = null, brawl = null, practice = false, signUpPending = false }, ref) {
   // Get store data
   // Not the deck or the difficulty: a game is dealt from a snapshot of
   // those (see the deal below), so nothing the store does mid-game can reach
@@ -583,6 +587,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     playerName,
     gems,
     cardPacks,
+    premiumPacks,
+    legendaryPacks,
     unlockedCosmetics,
     dailyKey,
     dailyResult,
@@ -3166,9 +3172,14 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   word. */}
               <NightSlip mvp={mvp} recap={recap} onWatch={replayId ? () => openReplay({ id: replayId }) : null} />
               <BarTab rewards={battleRewards} footer={resultCopy?.footer} />
-              {/* A practice hand has no shop. The line says where the tab lives. */}
+              {/* A practice hand has no shop. The line says what signing up
+                  keeps: the packs counted from the live save, so it never
+                  names one that is not there. A guest whose sign-up waits on
+                  its email is told to confirm and sign in instead. */}
               {practice && (
-                <p className="relative mb-5 text-sm leading-snug text-plush-200">{PRACTICE.result}</p>
+                <p data-practice-result="" className="relative mb-5 text-sm leading-snug text-plush-200">
+                  {practiceResult((cardPacks || 0) + (premiumPacks || 0) + (legendaryPacks || 0), { pending: signUpPending })}
+                </p>
               )}
               {nightlyLine && (
                 <p data-nightly-return="" role="status" className="relative mb-4 text-sm font-semibold leading-snug text-brass-200">
@@ -3226,10 +3237,12 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     has no Play Again: Menu takes the focus instead. A nightly
                     sitting is the same: the tile says no rematch, and Play
                     Again was a second fight the night had already closed.
-                    A practice hand's first focus is the sign-up that keeps the tab. */}
+                    A practice hand's first focus is the sign-up that keeps the
+                    tab, or, with a sign-up waiting on its email, the way back
+                    to the panel that says to confirm it and sign in. */}
                 {practice && onBackToMenu && (
                   <button type="button" data-autofocus="" onClick={onBackToMenu} className={`${ACTION} btn-brass w-full`}>
-                    {PRACTICE.keep}
+                    {signUpPending ? PRACTICE.keepPending : PRACTICE.keep}
                   </button>
                 )}
                 {!brawl && !daily && (

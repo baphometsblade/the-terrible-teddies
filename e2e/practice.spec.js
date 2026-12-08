@@ -1,11 +1,13 @@
 // The way in, after the age door: the cast in words, the live season from
-// the server, and one hand with Chuck before an account exists. The hand
-// writes the local save. Leaving it asks for the sign-up that keeps the tab.
+// the server, and hands with Chuck before an account exists. On a new device
+// the hand is the brass button. The hand writes the local save. Leaving it
+// asks for the sign-up that keeps the tab, which then leads the screen, with
+// another hand beside it.
 import AxeBuilder from '@axe-core/playwright';
 import { mkdirSync } from 'node:fs';
 import { test, expect, stubSupabase, SLOW } from './helpers/session.js';
 import { NAUGHTY_LIST_SEASON } from '../src/data/naughtyList.js';
-import { PRACTICE } from '../src/lib/practice.js';
+import { PRACTICE, practiceResult } from '../src/lib/practice.js';
 import { PUBLIC_TITLE } from '../src/lib/publicCopy.js';
 import { SCREEN_TITLES } from '../src/lib/pageTitle.js';
 import { floorClock } from '../src/lib/seasonFloorCopy.js';
@@ -75,6 +77,12 @@ test('a fresh device can sit one hand, then is asked to keep the tab', async ({ 
     const offer = page.getByRole('button', { name: PRACTICE.offer });
     await expect(offer).toBeVisible();
     await expect(page.getByText(PRACTICE.offerNote)).toBeVisible();
+    // A new device: the hand is the one brass button, and Sign In is glass
+    // (still first, still the form's submit).
+    await expect(offer).toHaveClass(/\bbtn-brass\b/);
+    await expect(signIn).toHaveClass(/\bbtn-glass\b/);
+    await expect(signIn).toHaveAttribute('type', 'submit');
+    await expect(page.getByRole('button', { name: 'Sign Up' })).toHaveClass(/\bbtn-glass\b/);
     await settle(page);
 
     const signInBox = await signIn.boundingBox();
@@ -83,6 +91,12 @@ test('a fresh device can sit one hand, then is asked to keep the tab', async ({ 
     const offerBox = await offer.boundingBox();
     expect(offerBox.height).toBeGreaterThanOrEqual(44);
     expect(offerBox.width).toBeGreaterThanOrEqual(44);
+    // At 320x568 the buttons stack, and the hand sits under Sign Up, past
+    // the fold; Sign In is the one held above it there.
+    if (viewport.name !== 'narrow') {
+      expect(offerBox.y, `the hand starts above the screen at ${viewport.width}`).toBeGreaterThanOrEqual(0);
+      expect(offerBox.y + offerBox.height, `the hand is below the fold at ${viewport.width}`).toBeLessThanOrEqual(viewport.height);
+    }
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, `sideways scroll at ${viewport.width}`).toBeLessThanOrEqual(1);
     await axe(page);
@@ -142,7 +156,8 @@ test('a fresh device can sit one hand, then is asked to keep the tab', async ({ 
   const result = page.getByRole('dialog', { name: 'Defeat' });
   await expect(result).toBeVisible(SLOW);
   await expect(result.getByRole('button', { name: PRACTICE.keep })).toBeVisible();
-  await expect(result.getByText(PRACTICE.result)).toBeVisible();
+  // A new save holds one pack, and the line names it.
+  await expect(result.getByText(practiceResult(1))).toBeVisible();
   await expect(result.getByRole('button', { name: 'Visit Shop' })).toHaveCount(0);
   await settle(page);
 
@@ -162,8 +177,33 @@ test('a fresh device can sit one hand, then is asked to keep the tab', async ({ 
   await result.getByRole('button', { name: PRACTICE.keep }).click();
   await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible(SLOW);
   await expect(page.getByText(PRACTICE.kept)).toBeVisible();
+  // A hand was played here: the sign-up that keeps it leads, the focus is in
+  // the field it needs first, and another hand is still on offer.
+  const again = page.getByRole('button', { name: PRACTICE.again });
+  await expect(again).toBeVisible();
+  await expect(again).toHaveClass(/\bbtn-glass\b/);
+  await expect(page.getByRole('button', { name: 'Sign Up' })).toHaveClass(/\bbtn-brass\b/);
+  await expect(page.getByRole('button', { name: 'Sign In' })).toHaveClass(/\bbtn-glass\b/);
+  // Enter follows the brass: Sign Up is the form's submit here.
+  await expect(page.getByRole('button', { name: 'Sign Up' })).toHaveAttribute('type', 'submit');
+  await expect(page.getByRole('button', { name: 'Sign In' })).toHaveAttribute('type', 'button');
+  await expect(page.getByLabel('Email')).toBeFocused();
+  // The empty field says where the hand went, for a screen reader landing in it.
+  await expect(page.getByLabel('Email')).toHaveAccessibleDescription(PRACTICE.kept);
   await expect(page.getByRole('button', { name: PRACTICE.offer })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Sign Up' })).toBeFocused();
+  await axe(page);
+
+  // Another hand is another hand: dealt, conceded, and back to the form.
+  await again.click();
+  await expect(page.getByRole('heading', { name: 'Practice battle against Chuck' })).toBeVisible(SLOW);
+  await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
+  await page.getByRole('button', { name: 'Concede' }).click();
+  await page.getByRole('button', { name: 'Concede — counts as a loss' }).click();
+  const second = page.getByRole('dialog', { name: 'Defeat' });
+  await expect(second).toBeVisible(SLOW);
+  await second.getByRole('button', { name: PRACTICE.keep }).click();
+  await expect(page.getByRole('button', { name: PRACTICE.again })).toBeVisible(SLOW);
+  await expect(page.getByLabel('Email')).toBeFocused();
 
   expect(pageErrors, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`).toEqual([]);
 });
@@ -176,7 +216,169 @@ test('a device that already belongs to an account is not offered a practice hand
     }));
   });
   await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible(SLOW);
+  const signIn = page.getByRole('button', { name: 'Sign In' });
+  await expect(signIn).toBeVisible(SLOW);
   await expect(page.getByRole('button', { name: PRACTICE.offer })).toHaveCount(0);
   await expect(page.getByText(PRACTICE.kept)).toHaveCount(0);
+  // A returning player sees the screen as it was: Sign In is the brass
+  // button and the form's submit.
+  await expect(signIn).toHaveClass(/\bbtn-brass\b/);
+  await expect(signIn).toHaveAttribute('type', 'submit');
+  await expect(page.getByRole('button', { name: 'Sign Up' })).toHaveClass(/\bbtn-glass\b/);
+});
+
+// The cookie bar is fixed to the bottom edge, and a new device meets it on
+// this very screen (every other spec starts with the choice made). The page
+// scrolls the hand and Sign Up clear of it, at every size index.css's rule
+// was measured at.
+test.describe('with the cookie bar up', () => {
+  test.use({ consentGranted: false });
+
+  for (const viewport of VIEWPORTS) {
+    test(`the hand and Sign Up scroll clear of the bar at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      await page.goto('/');
+      await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible(SLOW);
+      const bar = page.locator('#consent-note');
+      await expect(bar).toBeVisible(SLOW);
+      await expect(page.locator('html')).toHaveAttribute('data-consent', 'open');
+      await settle(page);
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await settle(page);
+      const hits = await page.evaluate((names) => names.map((name) => {
+        const button = [...document.querySelectorAll('main button')].find((b) => b.textContent.trim() === name);
+        if (!button) return `${name}: missing`;
+        const r = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return hit && (hit === button || button.contains(hit)) ? `${name}: clear` : `${name}: covered by ${hit?.outerHTML.slice(0, 80) ?? 'nothing'}`;
+      }), [PRACTICE.offer, 'Sign Up']);
+      expect(hits).toEqual([`${PRACTICE.offer}: clear`, 'Sign Up: clear']);
+      await axe(page);
+    });
+  }
+});
+
+// What Supabase answers a sign-up when it must confirm the address first:
+// the new user, and no session (as in password-reset.spec.js). Returns the
+// list of the sign-up requests it answered.
+const confirmFirst = async (page, email) => {
+  const signups = [];
+  await page.route('**/auth/v1/signup**', (route) => {
+    signups.push(route.request().postDataJSON());
+    return route.fulfill({
+      json: {
+        id: '22222222-2222-4222-8222-222222222222', aud: 'authenticated', role: '', email,
+        confirmation_sent_at: new Date().toISOString(), app_metadata: { provider: 'email' }, user_metadata: {},
+        identities: [], created_at: new Date().toISOString(),
+      },
+    });
+  });
+  return signups;
+};
+
+// Signing up while the server wants the address confirmed: the wait for the
+// email is a hand's length, and the panel offers one. The player has an
+// account by then, so nothing on the way back asks them to sign up again:
+// the panel that says to confirm and sign in is there when the hand ends.
+test('the check-email panel offers a hand while the confirmation is on its way, and is there after it', async ({ page, pageErrors }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await confirmFirst(page, 'new@example.com');
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible(SLOW);
+  await page.getByLabel('Email').fill('new@example.com');
+  await page.getByLabel('Password', { exact: true }).fill('honeypot-9');
+  await page.getByRole('button', { name: 'Sign Up' }).click();
+  const sent = page.getByRole('heading', { name: 'Check your email' });
+  await expect(sent).toBeVisible(SLOW);
+
+  const wait = page.getByRole('button', { name: PRACTICE.wait });
+  await expect(wait).toBeVisible();
+  await expect(wait).toHaveClass(/\bbtn-glass\b/);
+  await expect(wait).toHaveAccessibleDescription(PRACTICE.pending);
+  await expect(page.getByRole('button', { name: 'Back to sign in' })).toHaveClass(/\bbtn-brass\b/);
+  const box = await wait.boundingBox();
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  await settle(page);
+  await axe(page);
+
+  await wait.click();
+  await expect(page.getByRole('heading', { name: 'Practice battle against Chuck' })).toBeVisible(SLOW);
+  await expect(page.locator('[data-practice]')).toHaveText(PRACTICE.chip);
+  await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
+  await page.getByRole('button', { name: 'Concede' }).click();
+  await page.getByRole('button', { name: 'Concede — counts as a loss' }).click();
+
+  // The result asks for the confirmation and the sign-in, not a sign-up.
+  const result = page.getByRole('dialog', { name: 'Defeat' });
+  await expect(result).toBeVisible(SLOW);
+  await expect(result.getByText(practiceResult(1, { pending: true }))).toBeVisible();
+  const keep = result.getByRole('button', { name: PRACTICE.keepPending });
+  await expect(keep).toBeFocused();
+  await expect(keep).toHaveClass(/\bbtn-brass\b/);
+  await expect(result.getByRole('button', { name: PRACTICE.keep })).toHaveCount(0);
+  await expect(result).not.toContainText(/sign up/i);
+  await settle(page);
+  await axe(page);
+
+  // Back on the screen the hand was played from: the panel, its address and
+  // its "Open it, then sign in", with the heading focused.
+  await keep.click();
+  await expect(sent).toBeVisible(SLOW);
+  await expect(sent).toBeFocused();
+  await expect(page.getByText('new@example.com', { exact: true })).toBeVisible();
+  await expect(page.getByText(PRACTICE.pending)).toBeVisible();
+  await expect(page.getByText(PRACTICE.kept)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: PRACTICE.wait })).toBeVisible();
+  await settle(page);
+  await axe(page);
+
+  // And past it, the form leads with Sign In (the form's submit), on the
+  // address the sign-up used, and does not ask for a second sign-up.
+  await page.getByRole('button', { name: 'Back to sign in' }).click();
+  const signIn = page.getByRole('button', { name: 'Sign In' });
+  await expect(signIn).toBeVisible();
+  await expect(signIn).toHaveClass(/\bbtn-brass\b/);
+  await expect(signIn).toHaveAttribute('type', 'submit');
+  await expect(signIn).toHaveAccessibleDescription(PRACTICE.pending);
+  await expect(page.getByRole('button', { name: 'Sign Up' })).toHaveClass(/\bbtn-glass\b/);
+  await expect(page.getByLabel('Email')).toHaveValue('new@example.com');
+  await expect(page.getByText(PRACTICE.kept)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: PRACTICE.wait })).toHaveClass(/\bbtn-glass\b/);
+  await settle(page);
+  await axe(page);
+
+  expect(pageErrors, `Unexpected page errors: ${pageErrors.map((e) => e.message).join('; ')}`).toEqual([]);
+});
+
+// On a device a hand was played on, Sign Up is the brass button, and the
+// focus comes back in Email to fill it. Enter (or Go on a phone keyboard)
+// from there signs up, as the screen says; it used to sign in, and a guest
+// with no account was told their password was wrong.
+test('on a device a hand was played on, Enter signs up', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('terrible-teddies-storage', JSON.stringify({ state: { totalBattles: 1 }, version: 3 }));
+  });
+  const signups = await confirmFirst(page, 'guest@example.com');
+  const signIns = [];
+  await page.route('**/auth/v1/token**', (route) => {
+    signIns.push(route.request().url());
+    return route.fulfill({ status: 400, json: { error: 'invalid_grant', error_description: 'Invalid login credentials' } });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await expect(page.getByText(PRACTICE.kept)).toBeVisible(SLOW);
+  const signUp = page.getByRole('button', { name: 'Sign Up' });
+  await expect(signUp).toHaveClass(/\bbtn-brass\b/);
+  await expect(signUp).toHaveAttribute('type', 'submit');
+
+  await page.getByLabel('Email').fill('guest@example.com');
+  const password = page.getByLabel('Password', { exact: true });
+  await password.fill('honeypot-9');
+  await password.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible(SLOW);
+  expect(signups.map((s) => s.email)).toEqual(['guest@example.com']);
+  expect(signIns).toEqual([]);
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });

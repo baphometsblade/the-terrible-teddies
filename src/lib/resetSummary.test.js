@@ -2,6 +2,7 @@ import { beforeEach, describe, it, expect } from 'vitest';
 import { describeReset } from './resetSummary';
 import { useGameStore, FRESH_START } from '@/stores/gameStore';
 import { getCurrentSeason, getSeason } from '@/utils/season';
+import { tutorialDue } from '@/lib/firstNight';
 
 const get = () => useGameStore.getState();
 const NOW = new Date('2026-11-02T12:00:00Z'); // Season 3
@@ -81,6 +82,17 @@ describe('the reset confirmation', () => {
     expect(describeReset(get(), NOW).deletes).toContainEqual({ label: 'Tutorial completed', after: 'shown again' });
     useGameStore.getState().resetProgress();
     expect(get().tutorialCompleted).toBe(false);
+  });
+
+  // A player who never finished the tutorial but has fought is not offered
+  // it by the menu (tutorialDue); the reset takes the fights back to 0, so
+  // App opens it after the reset, and the confirmation says so.
+  it('says the tutorial is shown after the reset to a player who fought without finishing it', () => {
+    useGameStore.setState({ tutorialCompleted: false, totalBattles: 2 });
+    expect(tutorialDue(get())).toBe(false);
+    expect(describeReset(get(), NOW).deletes).toContainEqual({ label: 'Tutorial', after: 'shown after the reset' });
+    useGameStore.getState().resetProgress();
+    expect(tutorialDue(get())).toBe(true);
   });
 
   it('lists only what the reset changes', () => {

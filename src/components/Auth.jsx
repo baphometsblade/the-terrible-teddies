@@ -8,7 +8,7 @@ import { useAuthIntent } from '@/integrations/supabase/auth';
 import { PASSWORD_MIN_LENGTH } from '@/lib/authLanding';
 import { ALL_CARDS, useGameStore } from '../stores/gameStore';
 import { CONTENT_NOTICE } from '@/lib/contentNotice';
-import { PRACTICE, practiceGate } from '@/lib/practice';
+import { PRACTICE, practiceGate, practiceLead } from '@/lib/practice';
 import { focusWhenReady } from '@/lib/screenFocus';
 import CardFan from './CardFan';
 import SeasonLine from './SeasonLine';
@@ -53,8 +53,16 @@ const failure = (error) => ({
   field: ADDRESS_CODES.has(error?.code) ? 'email' : 'password',
 });
 
-const Auth = ({ onPractice, practiceReturns = 0 }) => {
-  const [email, setEmail] = useState('');
+const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpPending }) => {
+  // The address a sign-up is waiting on a confirmation for. App holds it
+  // (pendingSignUp), because a practice hand unmounts this screen; held here
+  // only when no one passes it in.
+  const [ownPending, setOwnPending] = useState(null);
+  const pendingAddress = onSignUpPending ? pendingSignUp : ownPending;
+  const setPendingAddress = onSignUpPending || setOwnPending;
+  const pending = Boolean(pendingAddress);
+  // Back from a hand, the form starts on the address the sign-up used.
+  const [email, setEmail] = useState(() => pendingAddress || '');
   const [password, setPassword] = useState('');
   const [loadingAction, setLoadingAction] = useState(null); // 'signin' | 'signup' | null
   // What sign-in or sign-up came back with ({ text, field }), said under the
@@ -62,11 +70,14 @@ const Auth = ({ onPractice, practiceReturns = 0 }) => {
   // seconds: a player who looked away from a failed sign-in saw an unchanged
   // form.
   const [formError, setFormError] = useState(null);
-  // The address a sign-up is waiting on a confirmation for. The form gives
-  // way to "Check your email" (the reset form's panel), which stays until
-  // the player goes back; it was a toast too, and once it had gone the
-  // screen gave no sign the account was made or what to do next.
-  const [signedUpAs, setSignedUpAs] = useState(null);
+  // Once a sign-up is waiting on a confirmation, the form gives way to
+  // "Check your email" (the reset form's panel), which stays until the
+  // player goes back; it was a toast too, and once it had gone the screen
+  // gave no sign the account was made or what to do next. It is up again on
+  // the way back from a hand played while waiting: that hand unmounted this
+  // screen, and the panel's "Open it, then sign in" is still the next step.
+  const [showSent, setShowSent] = useState(() => pending);
+  const signedUpAs = showSent ? pendingAddress : null;
   // 'signin' (sign in or sign up) or 'forgot' (ask for a reset link). An
   // expired reset link's "Send a new link" opens it on 'forgot'.
   const [authIntent, clearAuthIntent] = useAuthIntent();
@@ -76,7 +87,6 @@ const Auth = ({ onPractice, practiceReturns = 0 }) => {
   // control that opened it.
   const forgotRef = useRef(null);
   const signUpRef = useRef(null);
-  const practiceRef = useRef(null);
   const emailRef = useRef(null);
   const passwordRef = useRef(null);
   const returning = useRef(null); // the ref to focus on the way back
@@ -89,24 +99,44 @@ const Auth = ({ onPractice, practiceReturns = 0 }) => {
   }, [mode, signedUpAs]);
   // The door (or the practice board) took the focus with it. The heading is
   // where a screen reader starts, as it is on every other screen. A return
-  // from a practice hand focuses the button that is still there instead.
+  // from a practice hand focuses the form instead.
   useEffect(() => {
     if (practiceReturns) return undefined;
     return focusWhenReady('[data-screen-root="auth"] h1');
   }, [practiceReturns]);
-  // Back from a practice hand, the next step is the one that is still there:
-  // another hand, or the sign-up that keeps the one just played.
+  // Back from a practice hand, the focus goes to the Email field: the sign-up
+  // that keeps the hand needs it filled first. Focused on Sign Up, the next
+  // press only asked the browser to point at the empty fields. (With a
+  // sign-up waiting on its email, the "Check your email" panel is up instead
+  // and focuses its own heading; there is no field to focus.)
   useEffect(() => {
     if (!practiceReturns) return;
-    (practiceRef.current || signUpRef.current)?.focus();
+    emailRef.current?.focus();
   }, [practiceReturns]);
   const gate = useGameStore((s) => practiceGate(s));
+  // Which button is brass: the hand on a new device, the sign-up once a hand
+  // was played here, Sign In on a device that belongs to an account or while
+  // a sign-up waits on its confirmation (whose next step is signing in).
+  const lead = practiceLead(gate, Boolean(onPractice), pending);
+  // The form's submit, so what Enter does: whichever of Sign In and Sign Up
+  // is brass, and Sign In when the hand is. A guest who fills in the fields
+  // after a hand and presses Enter (or Go on a phone) signs up, as the brass
+  // button and the note say, instead of being told their password is wrong
+  // for an account that does not exist yet.
+  const submits = lead === 'signup' ? 'signup' : 'signin';
+  const canPractice = gate !== 'hidden' && Boolean(onPractice);
+  // The line under the buttons, by what this device is waiting on: a
+  // sign-up's confirmation, a first hand, or the sign-up that keeps one.
+  const note = gate === 'hidden' ? null : pending ? 'pending' : gate;
+  // Back from a hand into an empty Email field, a screen reader hears where
+  // the hand went with it, as Sign Up's description says.
+  const keptReturn = practiceReturns > 0 && note === 'kept';
   // The practice fight's chunk is the board. Start it once this screen is
   // up and the browser is idle, so the tap is not the thing that begins the
   // download, and so the download does not compete with the form becoming
   // usable.
   useEffect(() => {
-    if (gate !== 'offer' || !onPractice) return undefined;
+    if (!canPractice) return undefined;
     let dead = false;
     const run = () => {
       if (!dead) import('./GameBoard/GameBoard').catch(() => {});
@@ -123,7 +153,7 @@ const Auth = ({ onPractice, practiceReturns = 0 }) => {
       dead = true;
       cancel();
     };
-  }, [gate, onPractice]);
+  }, [canPractice]);
 
   // Typing again clears what the last attempt said.
   const changeField = (setter) => (e) => {
@@ -151,13 +181,19 @@ const Auth = ({ onPractice, practiceReturns = 0 }) => {
   const wide = useMediaQuery('(min-width: 1024px)');
   const cast = KEY_ART.map((card) => card.name).join(' · ');
 
+  // Only one of Sign In and Sign Up is the form's submit button (`submits`).
+  // For the other the browser's own checks (required, at least 6 characters)
+  // never ran, and an empty form just ignored the click. Ask for them: the
+  // browser points at the field. On the form's own submit they have run, and
+  // the event's target is the form, which has no form of its own.
+  const checked = (e) => {
+    const form = e.currentTarget.form;
+    return !form || form.reportValidity();
+  };
+
   const handleSignUp = async (e) => {
     e.preventDefault();
-    // Sign Up is not the form's submit button, so the browser's own checks
-    // (required, at least 6 characters) never ran for it, and an empty form
-    // just ignored the click. Ask for them: the browser points at the field.
-    const form = e.currentTarget.form;
-    if (form && !form.reportValidity()) return;
+    if (!checked(e)) return;
     if (!email || !password) return;
     setLoadingAction('signup');
     setFormError(null);
@@ -170,7 +206,8 @@ const Auth = ({ onPractice, practiceReturns = 0 }) => {
         // The server wants the address confirmed first. (With confirmation
         // off it signs the player straight in, and the auth listener takes
         // them on to the game; there is nothing to say here.)
-        setSignedUpAs(email.trim());
+        setPendingAddress(email.trim());
+        setShowSent(true);
       }
     } catch {
       outcome = failure(null);
@@ -182,6 +219,7 @@ const Auth = ({ onPractice, practiceReturns = 0 }) => {
 
   const handleSignIn = async (e) => {
     e.preventDefault();
+    if (!checked(e)) return;
     if (!email || !password) return;
     setLoadingAction('signin');
     setFormError(null);
@@ -258,13 +296,29 @@ const Auth = ({ onPractice, practiceReturns = 0 }) => {
               </Suspense>
             </DialogErrorBoundary>
           ) : signedUpAs ? (
-            <CheckEmailPanel onBack={() => { returning.current = signUpRef; setSignedUpAs(null); }}>
+            <CheckEmailPanel
+              // Back to the form; the sign-up is still waiting (App keeps the
+              // address), so the form leads with Sign In.
+              onBack={() => { returning.current = signUpRef; setShowSent(false); }}
+              // A hand while the confirmation is on its way. The board
+              // writes the same unowned save the confirmed account adopts
+              // when it signs in. The panel is up again when the hand ends,
+              // and nothing on the way asks this player to sign up again.
+              footer={canPractice ? (
+                <>
+                  <button type="button" onClick={onPractice} aria-describedby="practice-pending" className={`btn-glass mt-3 ${AUTH_ACTION}`}>
+                    {PRACTICE.wait}
+                  </button>
+                  <p id="practice-pending" className="mt-3 text-center text-xs leading-relaxed text-plush-200">{PRACTICE.pending}</p>
+                </>
+              ) : null}
+            >
               If <strong className="font-semibold text-white [overflow-wrap:anywhere]">{signedUpAs}</strong> is new here,
               we&apos;ve sent it a link to confirm your account. Open it, then sign in. If nothing arrives in a few
               minutes, check your spam folder; if that address already has an account, sign in with its password.
             </CheckEmailPanel>
           ) : (
-          <form onSubmit={handleSignIn} className="relative">
+          <form onSubmit={submits === 'signup' ? handleSignUp : handleSignIn} className="relative">
             <AuthField
               id="auth-email"
               label="Email"
@@ -273,7 +327,7 @@ const Auth = ({ onPractice, practiceReturns = 0 }) => {
               autoComplete="email"
               placeholder="you@example.com"
               inputRef={emailRef}
-              aria-describedby={describedBy('email')}
+              aria-describedby={describedBy('email', keptReturn ? 'practice-kept' : undefined)}
               value={email}
               onChange={changeField(setEmail)}
               required
@@ -323,50 +377,69 @@ const Auth = ({ onPractice, practiceReturns = 0 }) => {
             </div>
 
             {/* Side by side from 360px; stacked below that, where two
-                buttons would leave "Signing in…" no room. Sign In is the one
-                brass button: most visitors to this screen are returning. */}
+                buttons would leave "Signing in…" no room. One brass button,
+                on whichever leads (practiceLead). Sign In used to be it
+                everywhere, as most visitors were taken to be returning; now
+                only where the save belongs to an account, or where a sign-up
+                is waiting on its email. On a device whose save nobody owns
+                and nobody has played, the visitor is new, and the hand
+                leads; once a hand has been played here, the Sign Up that
+                keeps it. No button moves. The form's submit (Enter) is the
+                brass one of the two, Sign In when the hand is brass
+                (`submits`): Enter running Sign In under a brass Sign Up
+                told a guest with no account that their password was wrong.
+                A glass button's icon is brass; on brass it takes the
+                button's ink. */}
             <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-3">
               <button
-                type="submit"
+                type={submits === 'signin' ? 'submit' : 'button'}
+                onClick={submits === 'signin' ? undefined : handleSignIn}
                 disabled={!!loadingAction}
-                className={`btn-brass ${AUTH_ACTION} ${busyLook(loadingAction, 'signin')}`}
+                aria-describedby={note === 'pending' ? 'practice-pending' : undefined}
+                className={`${lead === 'signin' ? 'btn-brass' : 'btn-glass'} ${AUTH_ACTION} ${busyLook(loadingAction, 'signin')}`}
               >
                 {loadingAction === 'signin'
-                  ? <LoaderCircle aria-hidden="true" className="h-[18px] w-[18px] motion-safe:animate-spin" strokeWidth={2.4} />
-                  : <LogIn aria-hidden="true" className="h-[18px] w-[18px]" strokeWidth={2.4} />}
+                  ? <LoaderCircle aria-hidden="true" className={`h-[18px] w-[18px] motion-safe:animate-spin ${lead === 'signin' ? '' : 'text-brass-300'}`} strokeWidth={2.4} />
+                  : <LogIn aria-hidden="true" className={`h-[18px] w-[18px] ${lead === 'signin' ? '' : 'text-brass-300'}`} strokeWidth={2.4} />}
                 {loadingAction === 'signin' ? 'Signing in…' : 'Sign In'}
               </button>
               <button
                 ref={signUpRef}
-                type="button"
-                onClick={handleSignUp}
+                type={submits === 'signup' ? 'submit' : 'button'}
+                onClick={submits === 'signup' ? undefined : handleSignUp}
                 disabled={!!loadingAction}
-                aria-describedby={gate === 'kept' ? 'practice-kept' : undefined}
-                className={`btn-glass ${AUTH_ACTION} ${busyLook(loadingAction, 'signup')}`}
+                aria-describedby={note === 'kept' ? 'practice-kept' : undefined}
+                className={`${lead === 'signup' ? 'btn-brass' : 'btn-glass'} ${AUTH_ACTION} ${busyLook(loadingAction, 'signup')}`}
               >
                 {loadingAction === 'signup'
-                  ? <LoaderCircle aria-hidden="true" className="h-[18px] w-[18px] text-brass-300 motion-safe:animate-spin" strokeWidth={2.4} />
-                  : <UserPlus aria-hidden="true" className="h-[18px] w-[18px] text-brass-300" strokeWidth={2.4} />}
+                  ? <LoaderCircle aria-hidden="true" className={`h-[18px] w-[18px] motion-safe:animate-spin ${lead === 'signup' ? '' : 'text-brass-300'}`} strokeWidth={2.4} />
+                  : <UserPlus aria-hidden="true" className={`h-[18px] w-[18px] ${lead === 'signup' ? '' : 'text-brass-300'}`} strokeWidth={2.4} />}
                 {loadingAction === 'signup' ? 'Creating…' : 'Sign Up'}
               </button>
             </div>
-            {gate === 'offer' && onPractice && (
+            {/* A first hand on a new device, another once one was played
+                here: Play Again deals as many as a guest wants, so a return
+                from one is not the end of them. While a sign-up waits on its
+                email, the hand is the one the panel offered. */}
+            {canPractice && (
               <button
-                ref={practiceRef}
                 type="button"
                 onClick={onPractice}
                 disabled={!!loadingAction}
-                aria-describedby="practice-note"
-                className={`btn-glass mt-3 ${AUTH_ACTION}`}
+                aria-describedby={note === 'offer' ? 'practice-note' : undefined}
+                className={`${lead === 'practice' ? 'btn-brass' : 'btn-glass'} mt-3 ${AUTH_ACTION} ${busyLook(loadingAction, 'practice')}`}
               >
-                {PRACTICE.offer}
+                {pending ? PRACTICE.wait : gate === 'offer' ? PRACTICE.offer : PRACTICE.again}
               </button>
             )}
-            {gate === 'offer' && (
+            {note === 'offer' && (
               <p id="practice-note" className="mt-3 text-center text-xs leading-relaxed text-plush-300">{PRACTICE.offerNote}</p>
             )}
-            {gate === 'kept' && (
+            {note === 'kept' && (
               <p id="practice-kept" className="mt-3 text-center text-xs leading-relaxed text-plush-200">{PRACTICE.kept}</p>
+            )}
+            {note === 'pending' && (
+              <p id="practice-pending" className="mt-3 text-center text-xs leading-relaxed text-plush-200">{PRACTICE.pending}</p>
             )}
             {cast && (
               <p className="mt-3 max-w-sm text-center text-xs leading-snug text-plush-300 lg:sr-only [@media(max-height:640px)]:sr-only">{cast}</p>
