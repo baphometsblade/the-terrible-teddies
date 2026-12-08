@@ -37,7 +37,7 @@ import { FOCUS_OUTLINE } from './lib/focus';
 import { SCREEN_PAD } from './lib/safeArea';
 import { holdBack } from './lib/historyGuard';
 import { onReplayOpen } from './lib/replay/client';
-import { dailyFightFor, resolveCrew } from './lib/dailyFight';
+import { NIGHTLY_PARAM, dailyFightFor, resolveCrew } from './lib/dailyFight';
 import { seasonCrew } from './lib/seasons';
 import { useSeasonSnapshot } from './hooks/useSeasonSnapshot';
 import { focusWhenReady } from './lib/screenFocus';
@@ -644,17 +644,21 @@ function AppScreens() {
   }, [toast]);
 
   // Handle the manifest's app shortcuts (long-press the installed icon ->
-  // Battle / Shop / Daily Rewards), which land here as ?action=<name>.
+  // Battle / Shop / Daily Rewards), which land here as ?action=<name>, and a
+  // shared Nightly's link (?nightly), which opens tonight's briefing. The
+  // night shared may have been an earlier one; the link offers tonight's.
   useEffect(() => {
     if (!session) return;
     const params = new URLSearchParams(window.location.search);
     const action = params.get('action');
     const duel = params.get('duel');
     const social = params.get('social');
-    if (!action && !duel && social !== 'room') return;
+    const nightly = params.has(NIGHTLY_PARAM);
+    if (!action && !duel && social !== 'room' && !nightly) return;
     if (action === 'battle') { setDailySpec(null); navigateTo('game'); }
     else if (action === 'shop') openShop();
     else if (action === 'rewards') setShowDailyRewards(true);
+    else if (nightly) setShowDaily(true);
     if (duel) {
       setDuelCode(duel);
       setShowSocial(true);

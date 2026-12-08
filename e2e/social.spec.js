@@ -1,4 +1,6 @@
 import { test, expect, stubSupabase, seedSignedIn, SLOW } from './helpers/session.js';
+import { challengeUrl } from '../src/lib/social/ladder.js';
+import { shareTextOf, victorySpec } from '../src/lib/social/victoryCard.js';
 
 const standing = {
   ok: true,
@@ -62,6 +64,47 @@ test.describe('house ladder', () => {
       document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
     ));
     expect(overflow).toBe(false);
+  });
+
+  // The card goes out with the dare to fight the deck on the bar: through the
+  // share sheet with the drawn card, or, with no sheet, as the line and the
+  // link on the clipboard.
+  const openCard = async (page) => {
+    await page.getByRole('button', { name: 'Rankings', exact: true }).click();
+    await page.getByRole('button', { name: 'The ladder', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'The ladder' });
+    await expect(dialog.getByRole('button', { name: 'Show it off' })).toBeVisible(SLOW);
+    await page.waitForTimeout(300); // the card's file is made when it is drawn
+    return dialog;
+  };
+
+  test('shows off the card with the dare to fight its deck', async ({ page }) => {
+    await page.evaluate(() => {
+      window.__shared = [];
+      navigator.share = (data) => {
+        window.__shared.push({ text: data.text, url: data.url, files: (data.files || []).length });
+        return Promise.resolve();
+      };
+      navigator.canShare = (data) => Boolean(data && data.files);
+    });
+    const dialog = await openCard(page);
+    await dialog.getByRole('button', { name: 'Show it off' }).click();
+    await expect(dialog.getByText('Sent. Let them squirm.')).toBeVisible();
+    const [sent] = await page.evaluate(() => window.__shared);
+    expect(sent.url).toBe(challengeUrl(standing.code));
+    expect(sent.files).toBe(1);
+  });
+
+  test('without a share sheet, copies the line and the dare', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'share', { value: undefined, configurable: true });
+    });
+    const dialog = await openCard(page);
+    await dialog.getByRole('button', { name: 'Show it off' }).click();
+    await expect(dialog.getByText('Dare copied. Send it to someone with terrible judgment.')).toBeVisible();
+    const spec = victorySpec({ name: standing.username, tier: standing.tier, rating: standing.rating, code: standing.code });
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${shareTextOf(spec)} ${challengeUrl(standing.code)}`);
   });
 });
 

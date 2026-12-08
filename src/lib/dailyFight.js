@@ -103,6 +103,11 @@ export const resolveCrew = (crew, cards) =>
 export const shouldFatigue = ({ deckEmpty, turn, fatigueFromTurn }) =>
   deckEmpty || (Number.isFinite(fatigueFromTurn) && turn >= fatigueFromTurn);
 
+// The Nightly share link's flag (?nightly). App's address effect opens
+// tonight's briefing for a signed-in player who follows one. Here, on the
+// boot path already, so App's import adds nothing to it.
+export const NIGHTLY_PARAM = 'nightly';
+
 // What the nightly streak pays. This table is the only place to retune it.
 // The packs are ordinary card packs, granted like the bar crawl's and the
 // catch-up's: what is inside one is PACK_ODDS's business, and nothing here

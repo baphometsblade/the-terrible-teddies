@@ -3,35 +3,10 @@ import { Share2 } from 'lucide-react';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { canvasBlob, drawPullCard, pullSpec, sharePull, PULL_W, PULL_H } from '@/lib/social/pullShare';
+import { canPaint, SHARE_NOTES as NOTE } from '@/lib/social/victoryCard';
 import { trackProduct } from '@/lib/productEvents';
 
 const ACTION = `inline-flex items-center justify-center gap-2 h-11 rounded-xl px-4 font-display text-base font-bold whitespace-nowrap ${FOCUS_OUTLINE}`;
-
-// jsdom's getContext logs "Not implemented" and returns null. Ask once.
-let paint = null;
-const canPaint = () => {
-  if (paint !== null) return paint;
-  // jsdom logs "Not implemented" from getContext and returns null.
-  if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')) {
-    paint = false;
-    return false;
-  }
-  try {
-    const canvas = document.createElement('canvas');
-    const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
-    paint = Boolean(ctx && typeof ctx.fillRect === 'function');
-  } catch {
-    paint = false;
-  }
-  return paint;
-};
-
-const NOTE = {
-  shared: 'Sent. They meet the door first.',
-  'shared-text': 'Sent. They meet the door first.',
-  copied: 'Link copied. They meet the door first.',
-  download: 'Could not share that. The link is the front door.',
-};
 
 // One control on the finished pull. The image is drawn here, in the pack
 // chunk, and carries no card. A short phone already spends its height on

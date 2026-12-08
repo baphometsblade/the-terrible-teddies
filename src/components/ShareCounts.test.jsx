@@ -5,8 +5,9 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { trackProduct } from '@/lib/productEvents';
 import { shareReplay } from '@/lib/replay/client';
-import { copyText } from '@/lib/social/victoryCard';
+import { copyText, SHARE_NOTES } from '@/lib/social/victoryCard';
 import PullShare from './PullShare';
+import NightlyShare from './NightlyShare';
 import ReplayPlayer from './ReplayPlayer';
 
 vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
@@ -62,6 +63,36 @@ describe('a pull share', () => {
     await render(<PullShare cards={[{ rarity: 'rare' }]} />);
     await press('Share');
     expect(trackProduct).toHaveBeenCalledWith('share', { surface: 'pull', outcome: 'dismissed' });
+  });
+});
+
+describe('a Nightly share', () => {
+  const sat = {
+    nightKey: '2026-12-08', dailyKey: '2026-12-08', dailyResult: 'win', dailyStreak: 3, dailyBest: 3, turn: 6, health: 9,
+  };
+
+  it('counts the sheet going out, and says so under the button', async () => {
+    navigator.share = vi.fn(() => Promise.resolve());
+    await render(<NightlyShare {...sat} />);
+    await press('Share');
+    expect(trackProduct).toHaveBeenCalledTimes(1);
+    expect(trackProduct).toHaveBeenCalledWith('share', { surface: 'nightly', outcome: 'shared-text' });
+    expect(host.querySelector('[data-share-note]').textContent).toBe(SHARE_NOTES['shared-text']);
+  });
+
+  it('counts a dismissed sheet, and hands the note to a caller that prints its own', async () => {
+    navigator.share = vi.fn(() => Promise.reject(Object.assign(new Error('no'), { name: 'AbortError' })));
+    const onNote = vi.fn();
+    await render(<NightlyShare {...sat} onNote={onNote} />);
+    expect(host.querySelector('[data-share-note]')).toBeNull();
+    await press('Share');
+    expect(trackProduct).toHaveBeenCalledWith('share', { surface: 'nightly', outcome: 'dismissed' });
+    expect(onNote).toHaveBeenCalledWith('');
+  });
+
+  it('is not there for a night with no result', async () => {
+    await render(<NightlyShare {...sat} dailyResult={null} />);
+    expect(host.querySelector('button')).toBeNull();
   });
 });
 

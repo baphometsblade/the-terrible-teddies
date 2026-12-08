@@ -1,9 +1,12 @@
 // A share card for a ladder result. Canvas, no card art: the pictures behind
 // the age gate do not leave with the link. Web Share when the browser can
-// take a file (iOS 15 Safari can), otherwise the image stays on screen and
-// a download is offered. toBlob is the callback form, which iOS 15 has.
+// take a file (iOS 15 Safari can); without a sheet, a card that carries a
+// link copies its line and the link (shareOrCopy), and one that does not
+// stays on screen with a download offered. toBlob is the callback form,
+// which iOS 15 has.
 
-import { safeName, tierAt } from './ladder.js';
+import { shareLink } from '../arrival.js';
+import { challengeUrl, safeName, tierAt } from './ladder.js';
 
 export const CARD_W = 720;
 export const CARD_H = 960;
@@ -12,9 +15,12 @@ const PUBLIC_FOOTER = 'A night out. The messy part stayed in.';
 
 /**
  * The words drawn on the card. Every one of them is safe to share.
- * `won` null is a standing, not a result.
+ * `won` null is a standing, not a result. `code` is the player's deck on the
+ * bar: with one, the card carries the dare (/duel/<code>, whose preview is
+ * SFW and leads to the door); without, the front door, tagged as a ladder
+ * share (lib/arrival.js).
  */
-export function victorySpec({ name, won = null, tier, rating, rivalName } = {}) {
+export function victorySpec({ name, won = null, tier, rating, rivalName, code } = {}) {
   const who = safeName(name, 'A player');
   const rung = tier || tierAt(rating).name;
   const figure = Number.isFinite(Number(rating)) ? String(Math.trunc(Number(rating))) : '1000';
@@ -37,6 +43,7 @@ export function victorySpec({ name, won = null, tier, rating, rivalName } = {}) 
     footer: PUBLIC_FOOTER,
     aria: `${who}, ${rung}, rating ${figure}. ${title}.`,
     fileName: 'terrible-teddies-brawl.png',
+    url: challengeUrl(code) || shareLink('ladder'),
   };
 }
 
@@ -132,11 +139,11 @@ export function canvasBlob(canvas) {
  * caller should keep the image on screen and offer a save.
  */
 export async function shareCard(blob, spec, nav = typeof navigator === 'undefined' ? undefined : navigator) {
-  const text = spec.shareText
-    || `${spec.name} · ${spec.tier} · ${spec.rating}. Terrible Teddies. Your move.`;
+  const text = shareTextOf(spec);
   const title = spec.shareTitle || 'Terrible Teddies';
-  // A url is the public front door. Ladder cards leave it off; a pull sets it
-  // so the sheet carries a link a mate can open, and that link is the age gate.
+  // A url is a public page: the front door (a pull, a Nightly, a standing)
+  // or a ladder dare, whose preview leads there. The sheet carries a link a
+  // mate can open, and every way in still meets the age gate.
   const payload = spec.url ? { text, title, url: spec.url } : { text, title };
   if (!nav || typeof nav.share !== 'function') return 'download';
   try {
@@ -154,6 +161,49 @@ export async function shareCard(blob, spec, nav = typeof navigator === 'undefine
     return 'download';
   }
 }
+
+/** The line a share sends beside its link. A ladder card writes its own. */
+export const shareTextOf = (spec) => spec.shareText
+  || `${spec.name} · ${spec.tier} · ${spec.rating}. Terrible Teddies. Your move.`;
+
+/**
+ * Web Share when the browser has it. Without one, a card that carries a link
+ * copies its line and the link ('copied'), so the link still goes. A
+ * cancelled sheet is 'dismissed' and copies nothing; 'download' means
+ * nothing went, and the caller keeps the image on screen.
+ */
+export async function shareOrCopy(blob, spec, nav) {
+  const how = await shareCard(blob, spec, nav);
+  if (how !== 'download' || !spec.url) return how;
+  return (await copyText(`${shareTextOf(spec)} ${spec.url}`)) ? 'copied' : 'download';
+}
+
+// What a share control says after the tap, for every way it went.
+export const SHARE_NOTES = Object.freeze({
+  shared: 'Sent. They meet the door first.',
+  'shared-text': 'Sent. They meet the door first.',
+  copied: 'Link copied. They meet the door first.',
+  download: 'Could not share that. The link is the front door.',
+});
+
+// Whether this browser can draw a card at all. jsdom logs "Not implemented"
+// from getContext and returns null, so it is asked once and jsdom not at all.
+let paint = null;
+export const canPaint = () => {
+  if (paint !== null) return paint;
+  if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')) {
+    paint = false;
+    return false;
+  }
+  try {
+    const canvas = document.createElement('canvas');
+    const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
+    paint = Boolean(ctx && typeof ctx.fillRect === 'function');
+  } catch {
+    paint = false;
+  }
+  return paint;
+};
 
 /** Download fallback. iOS often ignores the download attribute; the on-screen image is the real save. */
 export function saveBlob(blob, fileName) {

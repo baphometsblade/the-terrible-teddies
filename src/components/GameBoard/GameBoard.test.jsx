@@ -1,7 +1,9 @@
 import { StrictMode, act, createRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { MODIFIERS, nightlyReturn, nightlyMilestone } from '@/lib/dailyFight';
+import { MODIFIERS, NIGHTLY_PARAM, nightlyReturn, nightlyMilestone } from '@/lib/dailyFight';
+import { shareLink } from '@/lib/arrival';
+import { SHARE_NOTES } from '@/lib/social/victoryCard';
 import { ALL_CARDS } from '@/stores/gameStore';
 
 // The board's sound and server sync are side effects this test has no use
@@ -214,6 +216,85 @@ describe('GameBoard', () => {
       .toBe(nightlyReturn({ dailyKey: '2026-11-06', dailyResult: 'loss', dailyStreak: 0 }, '2026-11-06').line);
     expect(useGameStore.getState().dailyResult).toBe('loss');
     expect(useGameStore.getState().dailyKey).toBe('2026-11-06');
+  });
+
+  // A booked sitting can be shown off. What leaves is the date, the result
+  // in numbers and the streak, with the front door's link: never the night's
+  // name, its rules or the crew across the felt. Menu keeps the focus.
+  it('offers a booked nightly sitting to share, without the night\'s rules or crew', async () => {
+    const modifier = MODIFIERS.find((mod) => mod.id === 'open-bar');
+    await renderBoard({
+      onBackToMenu: () => {},
+      daily: {
+        key: '2026-11-06',
+        modifier,
+        crewName: 'The Door Staff',
+        deck: ALL_CARDS.filter((card) => card.type === 'action').slice(0, 4),
+      },
+    });
+    expect(container.querySelector('[data-share-nightly]')).toBeNull();
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+    const share = container.querySelector('[data-share-nightly]');
+    expect(share).toBeTruthy();
+    expect(share.textContent.trim()).toBe('Share');
+    expect(share.getAttribute('aria-label')).toMatch(/^Share this Nightly\. Tapped out on turn \d+\./);
+    expect(button('Menu')?.hasAttribute('data-autofocus')).toBe(true);
+    navigator.share = vi.fn(() => Promise.resolve());
+    try {
+      vi.mocked(trackProduct).mockClear();
+      await act(async () => share.click());
+      expect(navigator.share).toHaveBeenCalledTimes(1);
+      const sent = navigator.share.mock.calls[0][0];
+      expect(sent.url).toBe(`${shareLink('nightly')}&${NIGHTLY_PARAM}`);
+      expect(sent.text).toMatch(/Tapped out on turn \d+\./);
+      for (const secret of [modifier.name, modifier.rules, modifier.flavour, 'The Door Staff']) {
+        expect(sent.text).not.toContain(secret);
+      }
+      expect(container.querySelector('[data-share-note]')?.textContent).toBe(SHARE_NOTES['shared-text']);
+      expect(trackProduct).toHaveBeenCalledWith('share', { surface: 'nightly', outcome: 'shared-text' });
+    } finally {
+      delete navigator.share;
+    }
+  });
+
+  it('offers no Nightly share on an ordinary battle\'s result, whatever the save holds', async () => {
+    useGameStore.setState({ dailyKey: '2026-11-06', dailyResult: 'loss', dailyStreak: 0, dailyBest: 3 });
+    await renderBoard({ onBackToMenu: () => {} });
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+    expect(button('Play Again')).toBeTruthy();
+    expect(container.querySelector('[data-share-nightly]')).toBeNull();
+  });
+
+  // Booked as a win by the store, lost on the board: the card would carry
+  // this game's numbers under another result, so there is nothing to share.
+  it('offers nothing to share when the night was booked with another result', async () => {
+    const real = useGameStore.getState().recordDailyResult;
+    useGameStore.setState({
+      recordDailyResult: (won, bookedKey) => {
+        const patch = { dailyKey: bookedKey, dailyResult: 'win', dailyStreak: 2, dailyBest: 2 };
+        useGameStore.setState(patch);
+        return { ...patch, paid: null };
+      },
+    });
+    try {
+      await renderBoard({
+        onBackToMenu: () => {},
+        daily: {
+          key: '2026-11-06',
+          modifier: MODIFIERS.find((mod) => mod.id === 'open-bar'),
+          crewName: 'The Door Staff',
+          deck: ALL_CARDS.filter((card) => card.type === 'action').slice(0, 4),
+        },
+      });
+      await act(async () => container.querySelector('button[title="Concede"]').click());
+      await act(async () => button('Concede — counts as a loss').click());
+      expect(button('Menu')).toBeTruthy();
+      expect(container.querySelector('[data-share-nightly]')).toBeNull();
+    } finally {
+      useGameStore.setState({ recordDailyResult: real });
+    }
   });
 
   // The packs a win paid are named from what the store returned, never from

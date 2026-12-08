@@ -3,6 +3,7 @@ import { SCRIM_PAD } from '@/lib/safeArea';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { DialogClose } from '@/components/ui/game-chrome';
 import { liveNightlyStreak, nightlyNextLine } from '@/lib/dailyFight';
+import NightlyShare from './NightlyShare';
 
 const ACTION = `inline-flex h-11 items-center justify-center rounded-xl px-4 font-display font-bold ${FOCUS_OUTLINE}`;
 
@@ -11,7 +12,9 @@ const ACTION = `inline-flex h-11 items-center justify-center rounded-xl px-4 fon
  * what the save already has for this device. One sitting: once a result is
  * stored for this key, the button does not start another. The Streak is the
  * live one (a streak that has died reads 0, not its old number), and the line
- * under it names the next paying night, open or sat.
+ * under it names the next paying night, open or sat. A sat night can be
+ * shared from here too (NightlyShare): the result, the streak and a link,
+ * never the rules or the crew printed above it.
  */
 const DailyFight = ({ fight, record, onClose, onStart }) => {
   const ref = useDialog(onClose);
@@ -54,11 +57,23 @@ const DailyFight = ({ fight, record, onClose, onStart }) => {
           {nightlyNextLine(record, fight.key)}
         </p>
         {sat ? (
-          <p className="mt-4 text-sm text-plush-100" role="status">
-            {record.dailyResult === 'win'
-              ? 'You already won tonight. The seat is cold until tomorrow.'
-              : 'You already sat tonight. Come back tomorrow.'}
-          </p>
+          <>
+            <p className="mt-4 text-sm text-plush-100" role="status">
+              {record.dailyResult === 'win'
+                ? 'You already won tonight. The seat is cold until tomorrow.'
+                : 'You already sat tonight. Come back tomorrow.'}
+            </p>
+            <div className="mt-4">
+              <NightlyShare
+                nightKey={fight.key}
+                dailyKey={record.dailyKey}
+                dailyResult={record.dailyResult}
+                dailyStreak={record.dailyStreak}
+                dailyBest={record.dailyBest}
+                className={`${ACTION} btn-glass w-full gap-2`}
+              />
+            </div>
+          </>
         ) : (
           <button type="button" className={`${ACTION} btn-brass mt-4 w-full`} onClick={onStart}>
             Take the seat

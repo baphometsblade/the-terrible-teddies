@@ -1,6 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
-import { victorySpec, drawVictoryCard, shareCard, copyText, CARD_W, CARD_H } from './victoryCard';
-import { TIER_ASIDES } from './ladder';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  victorySpec, drawVictoryCard, shareCard, copyText, shareOrCopy, shareTextOf, canPaint, SHARE_NOTES, CARD_W, CARD_H,
+} from './victoryCard';
+import { TIER_ASIDES, challengeUrl } from './ladder';
+import { arrivalFrom, shareLink } from '../arrival.js';
 
 const EXPLICIT = /\b(fuck|shit|cock|dick|pussy|slut|whore|nude|naked|porn|nipple|orgasm|horny)\b/i;
 
@@ -78,5 +81,65 @@ describe('sharing falls back', () => {
     expect(await copyText('again')).toBe(true);
     expect(document.execCommand).toHaveBeenCalledWith('copy');
     expect(document.querySelector('textarea')).toBeNull();
+  });
+});
+
+describe('the card carries a link', () => {
+  it('to the dare with a deck on the bar, and to the front door, tagged as a ladder share, without', () => {
+    const code = 'abcdef1234';
+    const dared = victorySpec({ name: 'Ada', tier: 'Barfly', rating: 1100, code });
+    expect(dared.url).toBe(challengeUrl(code));
+    expect(dared.url).toContain('/duel/');
+    const plain = victorySpec({ name: 'Ada', tier: 'Barfly', rating: 1100 });
+    expect(plain.url).toBe(shareLink('ladder'));
+    expect(arrivalFrom(new URL(plain.url).search)).toBe('ladder');
+    // A code that is not one is no dare.
+    expect(victorySpec({ name: 'Ada', code: '../../x' }).url).toBe(shareLink('ladder'));
+  });
+
+  it('writes its own line when the spec has none', () => {
+    const spec = victorySpec({ name: 'Ada', tier: 'Barfly', rating: 1100 });
+    expect(shareTextOf(spec)).toBe('Ada · Barfly · 1100. Terrible Teddies. Your move.');
+    expect(shareTextOf({ ...spec, shareText: 'Own words.' })).toBe('Own words.');
+  });
+});
+
+describe('share, or copy the link', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const spec = victorySpec({ name: 'Ada', tier: 'Barfly', rating: 1100, code: 'abcdef1234' });
+  const blob = new Blob(['x'], { type: 'image/png' });
+
+  it('leaves a sheet to the sheet, and a dismissed one copies nothing', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    expect(await shareOrCopy(blob, spec, { share: vi.fn(() => Promise.resolve()), canShare: () => true })).toBe('shared');
+    const cancelled = { share: vi.fn(() => Promise.reject(Object.assign(new Error('no'), { name: 'AbortError' }))) };
+    expect(await shareOrCopy(blob, spec, cancelled)).toBe('dismissed');
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it('copies the line and the link without a sheet, and says download when even that fails', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    expect(await shareOrCopy(blob, spec, {})).toBe('copied');
+    expect(writeText).toHaveBeenCalledWith(`${shareTextOf(spec)} ${spec.url}`);
+
+    vi.stubGlobal('navigator', { clipboard: { writeText: () => Promise.reject(new Error('denied')) } });
+    document.execCommand = vi.fn(() => false);
+    expect(await shareOrCopy(blob, spec, {})).toBe('download');
+    // A spec with no link has nothing to copy.
+    expect(await shareOrCopy(blob, { ...spec, url: '' }, {})).toBe('download');
+  });
+
+  it('has a plain note for every way a share can go, in the House voice', () => {
+    for (const how of ['shared', 'shared-text', 'copied', 'download']) {
+      expect(SHARE_NOTES[how], how).toBeTruthy();
+      expect(SHARE_NOTES[how]).not.toContain('!');
+    }
+    expect(SHARE_NOTES.dismissed).toBeUndefined();
+  });
+
+  it('does not try to paint under jsdom, which has no canvas', () => {
+    expect(canPaint()).toBe(false);
   });
 });

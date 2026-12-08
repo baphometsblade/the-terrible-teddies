@@ -37,6 +37,42 @@ describe('Nightly', () => {
     expect(onStart).toHaveBeenCalledTimes(1);
   });
 
+  // A sat night can be shown off from the briefing too: the result and the
+  // streak, never the rules or the crew printed above the button.
+  it('offers a sat night to share, and an open one nothing', async () => {
+    await act(async () => {
+      root.render(<DailyFight fight={fight} record={{}} onClose={() => {}} onStart={() => {}} />);
+    });
+    expect(container.querySelector('[data-share-nightly]')).toBeNull();
+    await act(async () => {
+      root.render(
+        <DailyFight
+          fight={fight}
+          record={{ dailyKey: fight.key, dailyResult: 'win', dailyStreak: 2, dailyBest: 4 }}
+          onClose={() => {}}
+          onStart={() => {}}
+        />,
+      );
+    });
+    const share = container.querySelector('[data-share-nightly]');
+    expect(share?.textContent.trim()).toBe('Share');
+    const said = share.getAttribute('aria-label');
+    expect(said).toBe('Share this Nightly. Still standing. Streak 2. Best 4. 18 plus.');
+    for (const secret of [fight.modifier.name, fight.modifier.rules, fight.crew.name]) expect(said).not.toContain(secret);
+    // Last night's result is not tonight's to share.
+    await act(async () => {
+      root.render(
+        <DailyFight
+          fight={fight}
+          record={{ dailyKey: previousLocalDate(fight.key), dailyResult: 'win', dailyStreak: 2, dailyBest: 4 }}
+          onClose={() => {}}
+          onStart={() => {}}
+        />,
+      );
+    });
+    expect(container.querySelector('[data-share-nightly]')).toBeNull();
+  });
+
   it('will not offer a second sitting once tonight is booked', async () => {
     const onStart = vi.fn();
     await act(async () => {

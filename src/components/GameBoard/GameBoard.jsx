@@ -49,6 +49,7 @@ import { COMBO_PLAY, COMBO_SWING } from '@/lib/comboTalk';
 import { crewTaunt } from '@/lib/crewVoice';
 import { pickMvp, pushRecap, tallyMvp } from '@/lib/matchNight';
 import NightSlip from '../NightSlip';
+import NightlyShare from '../NightlyShare';
 import { beginHouseTape, compileTape, noteHouse, takeHouseTape } from '@/lib/replay/houseTape';
 import { openReplay, saveReplay } from '@/lib/replay/client';
 import FlavorLine from '../FlavorLine';
@@ -597,6 +598,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     dailyKey,
     dailyResult,
     dailyStreak,
+    dailyBest,
   } = useGameStore();
 
   // Battle Pass cosmetics: premium card frames on the player's own cards (never
@@ -609,6 +611,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // from the streak: a streak that reached a paying night before the payout
   // existed was not paid, and must not read as if it was.
   const [nightlyPaid, setNightlyPaid] = useState(null);
+  // What the Nightly's Share said after the tap, printed under the buttons.
+  const [nightlyNote, setNightlyNote] = useState('');
   const nightlyLine = daily && dailyKey === daily.key
     ? nightlyReturn({ dailyKey, dailyResult, dailyStreak }, daily.key, { paid: nightlyPaid }).line
     : null;
@@ -2539,6 +2543,12 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   };
 
   const won = winner === 'player';
+  // A Nightly sitting can be shared once the store has booked this game's
+  // result for tonight (settleDaily). Not before, and not when another tab
+  // booked the night first with a different result: the card would then
+  // carry this game's numbers under that tab's result.
+  const nightlyShareable = Boolean(daily) && gameOver
+    && dailyKey === daily.key && dailyResult === (won ? 'win' : 'loss');
   const playerTurn = currentTurn === 'player';
   const coachStep = firstFightStep({
     armed: coachArmed && !gameOver && !mulliganOpen,
@@ -3316,7 +3326,32 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     Menu
                   </button>
                 )}
+                {/* A sat Nightly can be shown off: the date, the result in
+                    numbers and the streak, with a link to the front door
+                    (NightlyShare). Menu keeps the focus. */}
+                {nightlyShareable && (
+                  <NightlyShare
+                    nightKey={daily.key}
+                    dailyKey={dailyKey}
+                    dailyResult={dailyResult}
+                    dailyStreak={dailyStreak}
+                    dailyBest={dailyBest}
+                    turn={turnCount}
+                    health={won ? playerHealth : 0}
+                    onNote={setNightlyNote}
+                    className={`${ACTION} btn-glass min-w-[6rem]`}
+                  />
+                )}
               </div>
+              {nightlyShareable && (
+                <p
+                  role="status"
+                  data-share-note=""
+                  className={nightlyNote ? 'relative mt-3 text-center text-xs leading-snug text-plush-300' : 'sr-only'}
+                >
+                  {nightlyNote}
+                </p>
+              )}
             </motion.div>
           </GameOverDialog>
         )}
