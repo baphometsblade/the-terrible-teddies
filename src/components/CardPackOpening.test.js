@@ -6,6 +6,14 @@ import { REPEAT_BUY_MS } from './StoreTile';
 import { BATTLE_PASS_REWARDS } from '@/lib/battlePass';
 import { useGameStore, SHOP_ITEMS, DAILY_REWARDS, ALL_CARDS } from '@/stores/gameStore';
 import { getCurrentSeason } from '@/utils/season';
+import { EARNED_OPENS_PER_DAY } from '@/lib/packEconomy';
+import { INSTANT_OPEN_GEMS } from '@/lib/convenience';
+import { getTimeUntilReset } from '@/lib/resetTimer';
+import {
+  OPENS_CAP_TITLE, opensCapRule, opensCapBack, opensCapSkip, opensCapAfter, nightlySource,
+} from '@/lib/packLines';
+import { nextNightlyPack } from '@/lib/packSources';
+import { NIGHTLY_MILESTONES, localDateKey } from '@/lib/dailyFight';
 
 // The empty table used to say "No packs available. Buy some below!" over a
 // shop whose every tile was greyed out, and named no way to earn a pack. It
@@ -115,6 +123,15 @@ describe('the empty Card Packs table', () => {
     expect(text()).toContain(openPackLabel('regular', firstPassPack.free.amount));
   });
 
+  it("names the Nightly streak's next payout, from its table", () => {
+    render();
+    const row = host.querySelector('[data-pack-source="nightly"]');
+    const words = nightlySource(nextNightlyPack({}, localDateKey()));
+    expect(row.textContent).toContain(words.title);
+    expect(row.textContent).toContain(words.detail);
+    expect(words.title).toContain(`streak of ${NIGHTLY_MILESTONES[0].night}`);
+  });
+
   it('offers the pack when it is affordable, and buying it fills the table', () => {
     useGameStore.setState({ coins: cheapest.price });
     render();
@@ -130,7 +147,7 @@ describe('the empty Card Packs table', () => {
 // The table named where packs come from but could not take the player there.
 // Each route is offered only where it leads to a pack.
 describe("the empty table's routes", () => {
-  const routes = () => ({ onGetGems: vi.fn(), onBattlePass: vi.fn(), onDailyRewards: vi.fn() });
+  const routes = () => ({ onGetGems: vi.fn(), onBattlePass: vi.fn(), onDailyRewards: vi.fn(), onNightly: vi.fn() });
   const cheapestGem = SHOP_ITEMS.filter((i) => ['pack', 'premium', 'legendary'].includes(i.type) && i.currency === 'gems')
     .reduce((a, b) => (a.price <= b.price ? a : b));
 
@@ -188,6 +205,122 @@ describe("the empty table's routes", () => {
     expect(text()).toContain("Today's daily reward.");
     act(() => buttonNamed('Open Daily Rewards').click());
     expect(r.onDailyRewards).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the empty table's Nightly route", () => {
+  it("opens the Nightly only while tonight's seat is open", () => {
+    const onNightly = vi.fn();
+    render({ onNightly });
+    act(() => buttonNamed('Open the Nightly').click());
+    expect(onNightly).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+
+    const booked = { dailyKey: localDateKey(), dailyResult: 'win', dailyStreak: 1 };
+    useGameStore.setState(booked);
+    render({ onNightly });
+    expect(buttonNamed('Open the Nightly')).toBeUndefined();
+    const words = nightlySource(nextNightlyPack(booked, localDateKey()));
+    expect(words.detail).toContain('tomorrow');
+    expect(host.querySelector('[data-pack-source="nightly"]').textContent).toContain(words.detail);
+  });
+});
+
+// Ten free opens a local day (packEconomy). Past them the Open button used to
+// stay, and a press tore the pack and put it back with nothing said but to a
+// screen reader. The table says the rule now, and when it lifts.
+describe("the day's open limit", () => {
+  const NIGHT = new Date(2026, 11, 8, 21, 0);
+  const resetIn = getTimeUntilReset(false, NIGHT);
+  const panel = () => host.querySelector('[data-opens-cap]');
+  const openButton = () => [...host.querySelectorAll('button')].find((b) => /^Open /.test(b.textContent) && b.textContent !== 'Open all');
+  const status = () => host.querySelector('p[role="status"]');
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NIGHT);
+    useGameStore.setState({ lastLoginDate: NIGHT.toDateString() });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('stands in for the Open button once the day is used, with the rule, the wait and the shortcut', () => {
+    useGameStore.setState({ cardPacks: 2, earnedOpensToday: EARNED_OPENS_PER_DAY, earnedOpensDay: NIGHT.toDateString() });
+    render();
+    expect(openButton()).toBeUndefined();
+    expect(panel().textContent).toBe(
+      `${OPENS_CAP_TITLE}${opensCapRule()}${opensCapBack(resetIn)}${opensCapSkip(INSTANT_OPEN_GEMS)}`,
+    );
+    expect(panel().querySelectorAll('button, a')).toHaveLength(0);
+    // Claims against reality: the store refuses that open, and keeps the packs.
+    expect(useGameStore.getState().openCardPack()).toMatchObject({ blocked: 'cap' });
+    expect(useGameStore.getState().cardPacks).toBe(2);
+  });
+
+  it('keeps the Open button one short of the limit, for an Instant open, and on a new day', () => {
+    useGameStore.setState({ cardPacks: 2, earnedOpensToday: EARNED_OPENS_PER_DAY - 1, earnedOpensDay: NIGHT.toDateString() });
+    render();
+    expect(openButton()).toBeTruthy();
+    expect(panel()).toBeNull();
+    act(() => root.unmount());
+
+    useGameStore.setState({ earnedOpensToday: EARNED_OPENS_PER_DAY, instantOpen: true });
+    render();
+    expect(panel()).toBeNull();
+    act(() => root.unmount());
+
+    const yesterday = new Date(NIGHT);
+    yesterday.setDate(yesterday.getDate() - 1);
+    useGameStore.setState({ instantOpen: false, earnedOpensDay: yesterday.toDateString() });
+    render();
+    expect(panel()).toBeNull();
+    expect(openButton()).toBeTruthy();
+  });
+
+  it("ends the day's last open on the limit line, not on Open Another", async () => {
+    useGameStore.setState({ cardPacks: 2, earnedOpensToday: EARNED_OPENS_PER_DAY - 1, earnedOpensDay: NIGHT.toDateString() });
+    render();
+    act(() => openButton().click());
+    await act(async () => { await new Promise((resolve) => realSetTimeout(resolve, 5)); });
+    expect(useGameStore.getState().earnedOpensToday).toBe(EARNED_OPENS_PER_DAY);
+    expect(useGameStore.getState().cardPacks).toBe(1);
+    expect(openButton()).toBeUndefined();
+    expect(buttonNamed('Done')).toBeTruthy();
+    expect(host.querySelector('[data-opens-cap-line]').textContent).toBe(opensCapAfter(resetIn));
+    expect(status().textContent).toContain(opensCapAfter(resetIn));
+  });
+
+  it('brings the Open button back at midnight, on its own', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const late = new Date(2026, 11, 8, 23, 59, 50);
+    vi.setSystemTime(late);
+    useGameStore.setState({ cardPacks: 1, earnedOpensToday: EARNED_OPENS_PER_DAY, earnedOpensDay: late.toDateString() });
+    render();
+    expect(panel()).toBeTruthy();
+    act(() => { vi.advanceTimersByTime(30000); });
+    expect(panel()).toBeNull();
+    expect(openButton()).toBeTruthy();
+  });
+
+  it('shows the panel and says the same when the store refuses an open the table allowed', async () => {
+    useGameStore.setState({
+      cardPacks: 1,
+      earnedOpensToday: EARNED_OPENS_PER_DAY - 1,
+      earnedOpensDay: NIGHT.toDateString(),
+      // Another tab used the last open while this one showed the button.
+      openCardPackFromServer: async () => {
+        useGameStore.setState({ earnedOpensToday: EARNED_OPENS_PER_DAY });
+        return { blocked: 'cap', cards: [], dupeCoins: 0 };
+      },
+    });
+    render();
+    act(() => openButton().click());
+    await act(async () => { await new Promise((resolve) => realSetTimeout(resolve, 5)); });
+    expect(panel()).toBeTruthy();
+    expect(status().textContent).toBe(`${opensCapRule()} ${opensCapBack(resetIn)} ${opensCapSkip(INSTANT_OPEN_GEMS)}`);
+    expect(document.activeElement).toBe(panel());
+    expect(useGameStore.getState().cardPacks).toBe(1);
   });
 });
 

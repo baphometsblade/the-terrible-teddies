@@ -1,5 +1,6 @@
 import { SHOP_ITEMS, DAILY_REWARDS } from '@/stores/gameStore';
 import { resolveLogin } from '@/lib/loginStreak';
+import { liveNightlyStreak, nextNightlyMilestone } from '@/lib/dailyFight';
 
 // Where a player's next card pack comes from, with real numbers, for the empty
 // Card Packs table. Each reads the table that actually grants the pack, so the
@@ -73,3 +74,14 @@ export const nextDailyPack = (state = {}, today = new Date(), rewards = DAILY_RE
   }
   return null;
 };
+
+/**
+ * The Nightly's next paying night (dailyFight.js: NIGHTLY_MILESTONES, then
+ * every NIGHTLY_EVERY.every-th night), the wins still to go, and whether
+ * tonight's seat is still open. Built on the live streak, as the briefing
+ * reads it. Never null: the streak always has a next paying night.
+ */
+export const nextNightlyPack = (record = {}, tonightKey) => ({
+  ...nextNightlyMilestone(liveNightlyStreak(record, tonightKey)),
+  open: !(record?.dailyKey === tonightKey && record?.dailyResult),
+});

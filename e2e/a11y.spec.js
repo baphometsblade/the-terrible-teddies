@@ -8,6 +8,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, bootToMainMenu, passTheLanding, SLOW, sickChips, slowOpener } from './helpers/session.js';
 import { getCurrentSeason } from '../src/utils/season.js';
+import { EARNED_OPENS_PER_DAY } from '../src/lib/packEconomy.js';
 
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 
@@ -546,7 +547,25 @@ test('the empty Card Packs table has no WCAG 2.1 A/AA violations', async ({ page
   const dialog = page.getByRole('dialog', { name: 'Card packs' });
   await expect(dialog.getByRole('heading', { name: 'No packs to open' })).toBeVisible(SLOW);
   await expect(dialog.getByRole('button', { name: 'Buy a Card Pack' })).toBeVisible();
+  // The Nightly row and its route are on the page to be audited too.
+  await expect(dialog.getByRole('button', { name: 'Open the Nightly' })).toBeVisible();
   await expectNoViolations(page, 'empty card packs table');
+});
+
+test("the Card Packs table at the day's open limit has no WCAG 2.1 A/AA violations", async ({ page }) => {
+  await page.addInitScript((used) => {
+    const raw = localStorage.getItem('terrible-teddies-storage');
+    const stored = raw ? JSON.parse(raw) : { state: {}, version: 3 };
+    Object.assign(stored.state, {
+      cardPacks: 1, premiumPacks: 0, legendaryPacks: 0, earnedOpensToday: used, earnedOpensDay: new Date().toDateString(),
+    });
+    localStorage.setItem('terrible-teddies-storage', JSON.stringify(stored));
+  }, EARNED_OPENS_PER_DAY);
+  await page.reload();
+  await page.getByRole('button', { name: 'Card Packs', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Card packs' });
+  await expect(dialog.locator('[data-opens-cap]')).toBeVisible(SLOW);
+  await expectNoViolations(page, 'card packs at the open limit');
 });
 
 // The menu's bar-clock sign hangs in the hero from md up (and the Battle

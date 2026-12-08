@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { nextCoinPack, nextGemPack, nextPassPack, nextDailyPack } from './packSources';
+import { nextCoinPack, nextGemPack, nextPassPack, nextDailyPack, nextNightlyPack } from './packSources';
+import {
+  NIGHTLY_EVERY, NIGHTLY_MILESTONES, localDateKey, nextDailyRecord, nightlyMilestone, previousLocalDate,
+} from '@/lib/dailyFight';
 import { SHOP_ITEMS, DAILY_REWARDS } from '@/stores/gameStore';
 import { BATTLE_PASS_REWARDS } from '@/lib/battlePass';
 
@@ -108,5 +111,41 @@ describe('nextDailyPack', () => {
     const p = nextDailyPack({ consecutiveLogins: last, lastLoginDate: today.toDateString() }, today);
     expect(p.day).toBe(packDays[0]);
     expect(p.inDays).toBe(DAILY_REWARDS.length - last + packDays[0]);
+  });
+});
+
+describe('nextNightlyPack', () => {
+  const T = localDateKey(new Date(2026, 11, 8, 21, 0));
+  const Y = previousLocalDate(T);
+  const [first, second] = NIGHTLY_MILESTONES;
+
+  it('starts a fresh save at the first paying night, with the seat open', () => {
+    expect(nextNightlyPack({}, T)).toEqual({ night: first.night, packs: first.packs, left: first.night, open: true });
+  });
+
+  it("counts on from a live streak, and from 0 for a dead one", () => {
+    expect(nextNightlyPack({ dailyKey: Y, dailyResult: 'win', dailyStreak: first.night - 1 }, T))
+      .toMatchObject({ night: first.night, left: 1, open: true });
+    expect(nextNightlyPack({ dailyKey: previousLocalDate(Y), dailyResult: 'win', dailyStreak: first.night - 1 }, T))
+      .toMatchObject({ night: first.night, left: first.night, open: true });
+    expect(nextNightlyPack({ dailyKey: Y, dailyResult: 'win', dailyStreak: 8 }, T))
+      .toMatchObject({ night: 2 * NIGHTLY_EVERY.every, packs: NIGHTLY_EVERY.packs, open: true });
+  });
+
+  it("closes the seat once tonight is on the books, win or loss", () => {
+    expect(nextNightlyPack({ dailyKey: T, dailyResult: 'win', dailyStreak: first.night }, T))
+      .toEqual({ night: second.night, packs: second.packs, left: second.night - first.night, open: false });
+    expect(nextNightlyPack({ dailyKey: T, dailyResult: 'loss', dailyStreak: 0 }, T))
+      .toEqual({ night: first.night, packs: first.packs, left: first.night, open: false });
+  });
+
+  it("agrees with the store's payout: one to go means a win tonight pays exactly that", () => {
+    for (let s = 0; s <= 30; s += 1) {
+      const record = { dailyKey: Y, dailyResult: 'win', dailyStreak: s };
+      const next = nextNightlyPack(record, T);
+      const paid = nightlyMilestone(nextDailyRecord(record, true, T).dailyStreak);
+      if (next.left === 1) expect(paid, `streak ${s}`).toEqual({ night: next.night, packs: next.packs });
+      else expect(paid, `streak ${s}`).toBeNull();
+    }
   });
 });

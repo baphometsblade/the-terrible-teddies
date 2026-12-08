@@ -8,6 +8,12 @@
 // pack happens to pull: the assertions hold for any roll.
 import { test, expect, bootToMainMenu, SLOW } from './helpers/session.js';
 import { shareLink } from '../src/lib/arrival.js';
+import { EARNED_OPENS_PER_DAY } from '../src/lib/packEconomy.js';
+import { INSTANT_OPEN_GEMS } from '../src/lib/convenience.js';
+import { getTimeUntilReset } from '../src/lib/resetTimer.js';
+import {
+  OPENS_CAP_TITLE, opensCapRule, opensCapBack, opensCapSkip, opensCapAfter,
+} from '../src/lib/packLines.js';
 
 const RANK = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
 
@@ -576,4 +582,62 @@ test('shares a finished pull as a tally and the front door', async ({ page }) =>
   expect(payload.text).not.toContain(shown);
   expect(payload.title).toBe('Terrible Teddies');
   await expect(dialog.getByRole('status').filter({ hasText: 'They meet the door first' })).toBeVisible();
+});
+
+// Ten free opens a local day. Past them the Open button stayed and a press
+// tore the pack and put it back, with nothing said but to a screen reader.
+// The clock is fixed so the countdown is known; the day stamps are written
+// from the same moment, so Daily Rewards cannot open over the table.
+test.describe("the day's open limit", () => {
+  const NIGHT = new Date(2026, 11, 8, 21, 0);
+  const DAY = NIGHT.toDateString();
+  const resetIn = getTimeUntilReset(false, NIGHT);
+
+  test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime(NIGHT);
+  });
+
+  test('at the limit the table says so, and when opens come back, on a narrow phone', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await seed(page, {
+      cardPacks: 2, premiumPacks: 0, legendaryPacks: 0,
+      earnedOpensToday: EARNED_OPENS_PER_DAY, earnedOpensDay: DAY, lastLoginDate: DAY,
+    });
+    const dialog = await openCardPacks(page);
+    await expect(dialog.getByRole('button', { name: /^Open Pack/ })).toHaveCount(0);
+    const panel = dialog.locator('[data-opens-cap]');
+    await expect(panel.getByRole('heading', { name: OPENS_CAP_TITLE })).toBeVisible(SLOW);
+    await expect(panel).toContainText(opensCapRule());
+    await expect(panel).toContainText(opensCapBack(resetIn));
+    await expect(panel).toContainText(opensCapSkip(INSTANT_OPEN_GEMS));
+    await expect(panel.getByRole('button')).toHaveCount(0);
+    const box = await panel.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(320);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  });
+
+  test("the day's last open ends on the limit, not on Open Another", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await seed(page, {
+      cardPacks: 2, premiumPacks: 0, legendaryPacks: 0, animationsEnabled: false,
+      earnedOpensToday: EARNED_OPENS_PER_DAY - 1, earnedOpensDay: DAY, lastLoginDate: DAY,
+    });
+    const dialog = await openCardPacks(page);
+    await dialog.getByRole('button', { name: /^Open Pack/ }).click();
+    const done = dialog.getByRole('button', { name: 'Done' });
+    await expect(done).toBeFocused({ timeout: 1_500 });
+    await expect(dialog.getByRole('button', { name: /^Open Pack/ })).toHaveCount(0);
+    const line = dialog.locator('[data-opens-cap-line]');
+    await expect(line).toHaveText(opensCapAfter(resetIn));
+    // Done and the line both in view.
+    await expect.poll(async () => {
+      const [d, l] = await Promise.all([done.boundingBox(), line.boundingBox()]);
+      return d.y + d.height <= 640 && l.y + l.height <= 640;
+    }).toBe(true);
+    await done.click();
+    const again = await openCardPacks(page);
+    await expect(again.locator('[data-opens-cap]')).toBeVisible(SLOW);
+  });
 });

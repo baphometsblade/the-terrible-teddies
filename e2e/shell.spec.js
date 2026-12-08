@@ -5,6 +5,8 @@ import AxeBuilder from '@axe-core/playwright';
 import { test, expect, bootToMainMenu, SESSION, SLOW } from './helpers/session.js';
 import { HOUSE_RANKS } from '../src/lib/houseRank.js';
 import { ONE_MORE_FIGHT } from '../src/lib/oneMoreLines.js';
+import { NIGHTLY_MILESTONES, localDateKey, nextNightlyMilestone, previousLocalDate } from '../src/lib/dailyFight.js';
+import { nightlySource } from '../src/lib/packLines.js';
 
 test.describe('the main menu', () => {
   test.beforeEach(async ({ page }) => {
@@ -901,6 +903,48 @@ test('the empty Card Packs table opens Daily Rewards on a pack day', async ({ pa
   await expect(daily.getByRole('button', { name: 'Claim', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(daily).toHaveCount(0, SLOW);
+  await expect(tile).toBeFocused();
+});
+
+// The Nightly's streak pays packs too, so the empty table names its next
+// paying night and, while tonight's seat is open, goes to the briefing.
+test("the empty Card Packs table names the Nightly's next payout and opens the briefing", async ({ page }) => {
+  const NIGHT = new Date(2026, 11, 8, 21, 0);
+  const TONIGHT = localDateKey(NIGHT);
+  const SHORT = NIGHTLY_MILESTONES[0].night - 1;
+  await page.clock.setFixedTime(NIGHT);
+  await bootToMainMenu(page);
+  await page.addInitScript(({ day, yesterday, short }) => {
+    const raw = localStorage.getItem('terrible-teddies-storage');
+    const save = raw ? JSON.parse(raw) : { state: {}, version: 3 };
+    Object.assign(save.state, {
+      cardPacks: 0, premiumPacks: 0, legendaryPacks: 0, lastLoginDate: day,
+      dailyKey: yesterday, dailyResult: 'win', dailyStreak: short, dailyBest: short,
+    });
+    localStorage.setItem('terrible-teddies-storage', JSON.stringify(save));
+  }, { day: NIGHT.toDateString(), yesterday: previousLocalDate(TONIGHT), short: SHORT });
+  await page.reload();
+  const tile = page.getByRole('button', { name: 'Card Packs', exact: true });
+  await expect(tile).toBeVisible(SLOW);
+  await tile.click();
+  const packs = page.getByRole('dialog', { name: 'Card packs' });
+  const row = packs.locator('[data-pack-source="nightly"]');
+  const words = nightlySource({ ...nextNightlyMilestone(SHORT), open: true });
+  await expect(row).toContainText(words.title, SLOW);
+  await expect(row).toContainText(words.detail);
+  expect(words.detail).toBe('Win tonight’s fight for it.');
+  const route = row.getByRole('button', { name: 'Open the Nightly' });
+  // The pack stage is a game surface, which the targets spec skips: measured here.
+  const box = await route.boundingBox();
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  await route.click();
+  const nightly = page.getByRole('dialog', { name: 'Nightly' });
+  await expect(nightly).toBeVisible(SLOW);
+  await expect(packs).toHaveCount(0);
+  await expect(nightly.locator('[data-nightly-next]')).toContainText('1 to go');
+  await page.keyboard.press('Escape');
+  await expect(nightly).toHaveCount(0, SLOW);
   await expect(tile).toBeFocused();
 });
 

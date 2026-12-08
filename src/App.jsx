@@ -1039,6 +1039,7 @@ function AppScreens() {
                     onGetGems={() => toGems(setShowCardPacks)}
                     onBattlePass={() => routeTo(setShowCardPacks, () => setShowBattlePass(true))}
                     onDailyRewards={() => routeTo(setShowCardPacks, () => setShowDailyRewards(true))}
+                    onNightly={() => routeTo(setShowCardPacks, () => setShowDaily(true))}
                   />
                 )}
                 {showPlayerStats && <PlayerStats key="player-stats" onClose={() => setShowPlayerStats(false)} />}

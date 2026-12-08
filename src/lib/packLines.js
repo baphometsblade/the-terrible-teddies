@@ -1,3 +1,7 @@
+import { EARNED_OPENS_PER_DAY } from './packEconomy.js';
+
+// The Card Packs table's words.
+//
 // The pack reveal's summary chips: one line each, picked once per reveal.
 //
 // Card-agnostic on purpose (lead-decisions s1): these sit under a pull of
@@ -45,3 +49,31 @@ export function pickRevealLines(last = { fresh: -1, dupes: -1 }, rand = Math.ran
 
 export const freshLine = (index, n) => PACK_REVEAL_NEW[index].replace('{n}', String(n));
 export const dupesLine = (index, coins) => PACK_REVEAL_DUPES[index].replace('{coins}', String(coins));
+
+// The table once the day's opens are used (packEconomy's EARNED_OPENS_PER_DAY,
+// counted per local day). A rule and a time, said plainly. {resetIn} is
+// resetTimer.js's getTimeUntilReset(false, now): local midnight, the same day
+// the cap counts. The skip line names the gem unlock that lifts the cap
+// (convenience.js's instant_open), with its price passed in from that table:
+// a fact about the Shop, not a hurry. Relative import above, because e2e
+// imports this file and '@/' does not resolve there.
+export const OPENS_CAP_TITLE = 'Cut off till midnight';
+export const opensCapRule = () => `You’ve used today’s ${EARNED_OPENS_PER_DAY} pack opens.`;
+export const opensCapBack = (resetIn) => `More at midnight, in ${resetIn}. Your packs keep.`;
+export const opensCapSkip = (gems) => `Instant open lifts the limit: ${gems} gems, once, in the Shop.`;
+export const opensCapAfter = (resetIn) => `That was today’s last open. More at midnight, in ${resetIn}.`;
+export const OPENS_CAP_TITLE_MAX = 28;
+export const OPENS_CAP_LINE_MAX = 64;
+
+// The empty table's Nightly row, from packSources.nextNightlyPack: the next
+// paying night of the streak (dailyFight.js's NIGHTLY_MILESTONES, then every
+// NIGHTLY_EVERY.every-th night), the wins still to go, and whether tonight's
+// seat is still open.
+export const nightlySource = ({ night, packs, left, open }) => ({
+  title: `Nightly streak of ${night} · ${packs} pack${packs === 1 ? '' : 's'}`,
+  detail: left === 1
+    ? (open ? 'Win tonight’s fight for it.' : 'Win tomorrow’s fight for it.')
+    : `Win ${left} nights running, ${open ? 'starting tonight' : 'from tomorrow'}.`,
+});
+export const NIGHTLY_SOURCE_TITLE_MAX = 36;
+export const NIGHTLY_SOURCE_LINE_MAX = 48;

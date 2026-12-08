@@ -1,6 +1,6 @@
-import { useState, useRef, useEffect, useLayoutEffect } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useId } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Package, PackageOpen, Crown, Coins, Gem, Sparkles, PartyPopper, Trophy, CalendarDays } from 'lucide-react';
+import { Package, PackageOpen, Crown, Coins, Gem, Sparkles, PartyPopper, Trophy, CalendarDays, Moon } from 'lucide-react';
 import TeddyCard, { CardBack } from './TeddyCard';
 import FlavorLine from './FlavorLine';
 import { useGameStore } from '../stores/gameStore';
@@ -15,12 +15,19 @@ import { ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { thumbUrl } from '@/lib/preloadArt';
 import { StoreTile, storeItems, bestValuePackId, useStoreBuy } from './StoreTile';
 import { PackOddsGuide } from './PackOdds';
-import { pickRevealLines, freshLine, dupesLine } from '@/lib/packLines';
+import {
+  pickRevealLines, freshLine, dupesLine,
+  OPENS_CAP_TITLE, opensCapRule, opensCapBack, opensCapSkip, opensCapAfter, nightlySource,
+} from '@/lib/packLines';
 import { packCeremonyLine } from '@/lib/packCeremony';
 import PullShare from './PullShare';
 import { RARITY, RARITY_ORDER } from '@/lib/rarity';
 import { revealOrder, waveRanges, tableLayout } from '@/lib/packReveal';
-import { nextCoinPack, nextGemPack, nextPassPack, nextDailyPack } from '@/lib/packSources';
+import { nextCoinPack, nextGemPack, nextPassPack, nextDailyPack, nextNightlyPack } from '@/lib/packSources';
+import { openAllowed } from '@/lib/packEconomy';
+import { INSTANT_OPEN_GEMS } from '@/lib/convenience';
+import { getTimeUntilReset } from '@/lib/resetTimer';
+import { localDateKey } from '@/lib/dailyFight';
 import { BATTLE_PASS_REWARDS } from '@/lib/battlePass';
 
 // Plain <button>s rather than the shadcn Button: its bg-primary is a utility
@@ -63,10 +70,14 @@ const BEST_VALUE = bestValuePackId();
 const reducedMotion = () => !useGameStore.getState().animationsEnabled
   || (typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
-// onGetGems / onBattlePass / onDailyRewards (from App) are the empty table's
-// routes to where packs come from; each closes this dialog and opens that one.
-const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards }) => {
-  const { cardPacks, premiumPacks, legendaryPacks, openCardPackFromServer, openAllPacks, coins, gems, gemDebt, getNextPackType, instantOpen } = useGameStore();
+// onGetGems / onBattlePass / onDailyRewards / onNightly (from App) are the
+// empty table's routes to where packs come from; each closes this dialog and
+// opens that one.
+const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards, onNightly }) => {
+  const {
+    cardPacks, premiumPacks, legendaryPacks, openCardPackFromServer, openAllPacks, coins, gems, gemDebt, getNextPackType, instantOpen,
+    earnedOpensToday, earnedOpensDay,
+  } = useGameStore();
   // A gem-priced buy waits for its confirm (confirmNode, rendered last).
   const { requestBuy, confirmNode } = useStoreBuy();
   const [isOpening, setIsOpening] = useState(false);
@@ -100,6 +111,19 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards }) =
   // What a screen reader hears: the tear, each card as it turns, the summary.
   // Always mounted, so a change to its text is announced.
   const [announcement, setAnnouncement] = useState('');
+  // The day's free opens are counted per local day (packEconomy's
+  // openAllowed), so the table keeps a clock of its own: a 30 s tick, paused
+  // mid-reveal and refreshed as one ends, moves the limit panel's countdown
+  // and brings the Open button back at midnight without a reopen.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    if (isOpening) return undefined;
+    setNow(new Date());
+    const tick = setInterval(() => setNow(new Date()), 30000);
+    return () => clearInterval(tick);
+  }, [isOpening]);
+  const capRef = useRef(null);
+  const capTitleId = useId();
 
   const totalPacks = cardPacks + premiumPacks + legendaryPacks;
   const nextPackType = getNextPackType();
@@ -355,8 +379,13 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards }) =
         setShowPack(true);
         setPackAnimation(false);
         setOpenedType(null);
+        // The store refused past the day's limit: another tab used the last
+        // open, or the table's clock had not caught up. The table shows the
+        // limit panel (focus goes to it as the open ends) and says the same.
+        const at = new Date();
+        if (result?.blocked) setNow(at);
         setAnnouncement(result?.blocked
-          ? 'Today’s free opens are used up. Instant open skips that wait. The cards stay the same.'
+          ? `${opensCapRule()} ${opensCapBack(getTimeUntilReset(false, at))} ${opensCapSkip(INSTANT_OPEN_GEMS)}`
           : '');
         return;
       }
@@ -422,7 +451,7 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards }) =
     if (!wasOpening.current) return;
     wasOpening.current = false;
     const keyboard = document.activeElement?.matches?.(':focus-visible') ?? false;
-    const next = pulledCards ? (openAnotherRef.current || doneRef.current) : openRef.current;
+    const next = pulledCards ? (openAnotherRef.current || doneRef.current) : (openRef.current || capRef.current);
     // The same rule: a player who has Tabbed to Close keeps it.
     if (focusLost()) next?.focus({ preventScroll: !keyboard });
     // Whoever is watching, the way on (Open Another / Done) comes into view —
@@ -433,11 +462,21 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards }) =
       const unheard = pulledCards
         .filter((_, i) => !announcedRef.current.has(i))
         .map((c) => `${c.name}, ${c.rarity}${c.isNew ? ', new' : ''}`);
+      // That open was the day's last, with packs still held: the same line
+      // the table shows under Done. Read from the store here rather than from
+      // the render, so the summary is said once.
+      const s = useGameStore.getState();
+      const at = new Date();
+      const held = (s.cardPacks || 0) + (s.premiumPacks || 0) + (s.legendaryPacks || 0);
+      const lastOpen = held > 0 && !openAllowed({
+        earnedOpensToday: s.earnedOpensToday, earnedOpensDay: s.earnedOpensDay, today: at.toDateString(), instant: s.instantOpen === true,
+      });
       setAnnouncement([
         `Pack opened: ${pulledCards.length} cards.`,
         unheard.length ? `${unheard.join('; ')}.` : '',
         fresh > 0 ? `${fresh} new card${fresh > 1 ? 's' : ''} added to collection!` : '',
         dupeCoins > 0 ? `+${dupeCoins} coins for duplicate cards.` : '',
+        lastOpen ? opensCapAfter(getTimeUntilReset(false, at)) : '',
       ].filter(Boolean).join(' '));
     }
   }, [isOpening, pulledCards, dupeCoins]);
@@ -508,7 +547,11 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards }) =
   const litType = ((isOpening || pulledCards) ? (shownTier || openedType) : nextPackType) || nextPackType || 'regular';
   const tierCount = { legendary: legendaryPacks, premium: premiumPacks }[nextPackType] ?? cardPacks;
   const openLabel = openPackLabel(nextPackType, tierCount);
-  const canOpen = totalPacks > 0 && !isOpening;
+  // The day's free opens are used (Instant open skips the count): the pack
+  // stays dark and the limit panel stands where the Open button was.
+  const capped = !openAllowed({ earnedOpensToday, earnedOpensDay, today: now.toDateString(), instant: instantOpen === true });
+  const resetIn = getTimeUntilReset(false, now);
+  const canOpen = totalPacks > 0 && !isOpening && !capped;
   // Only the tear needs the case to clip (its flash grows to ~2.3x the pack).
   // Clipping the reveal cut the rare+ glows off in a hard line along the case
   // wall on phones and sat the legendary crown on the top edge.
@@ -615,7 +658,7 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards }) =
                       />
                     )}
                     <div className={`transition-transform duration-300 ${canOpen ? 'hover:-translate-y-1.5' : ''}`}>
-                      <HeroPack look={look} dimmed={totalPacks === 0} />
+                      <HeroPack look={look} dimmed={totalPacks === 0 || capped} />
                     </div>
                     {/* The flash as it tears. Centred by the plain wrapper; the
                         motion layer animates only scale and opacity. */}
@@ -761,7 +804,7 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards }) =
 
             {/* Actions */}
             <div ref={actionsRef} className={`flex flex-wrap justify-center gap-3 min-h-11 scroll-mb-3 ${pulledCards ? 'mt-4 max-sm:[@media(max-height:620px)]:mt-2' : 'mt-7'}`}>
-              {!pulledCards && !isOpening && totalPacks > 0 && (
+              {!pulledCards && !isOpening && totalPacks > 0 && !capped && (
                 // Below sm it sheds the icon and some padding: at 320 the
                 // Legendary label alone is wider than the case at text-lg.
                 <button
@@ -773,6 +816,25 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards }) =
                   <PackageOpen aria-hidden="true" className="hidden min-[360px]:block w-5 h-5" strokeWidth={2.2} />
                   {openLabel}
                 </button>
+              )}
+              {!pulledCards && !isOpening && totalPacks > 0 && capped && (
+                // In the Open button's place once the day's opens are used:
+                // the rule, when it lifts, and the shortcut the Shop sells
+                // that lifts it. No control in here, and nothing moves, so
+                // the colours axe reads are the resting ones.
+                <div
+                  ref={capRef}
+                  tabIndex={-1}
+                  role="group"
+                  aria-labelledby={capTitleId}
+                  data-opens-cap=""
+                  className="panel-glass w-full max-w-md rounded-xl p-4 text-left outline-none"
+                >
+                  <h2 id={capTitleId} className="font-display text-lg font-extrabold leading-tight text-white">{OPENS_CAP_TITLE}</h2>
+                  <p className="mt-0.5 text-sm text-plush-300">{opensCapRule()}</p>
+                  <p className="mt-1 text-sm text-plush-300">{opensCapBack(resetIn)}</p>
+                  <p className="mt-1 text-sm text-plush-300">{opensCapSkip(INSTANT_OPEN_GEMS)}</p>
+                </div>
               )}
               {!pulledCards && !isOpening && instantOpen && totalPacks > 1 && (
                 <button
@@ -801,10 +863,12 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards }) =
                 <PackSources
                   onBuy={(item) => requestBuy(item, (result) => {
                     // The panel (and this button) goes once a pack is held;
-                    // focus goes on to the Open button that replaces it.
-                    if (result.success) requestAnimationFrame(() => openRef.current?.focus({ preventScroll: true }));
+                    // focus goes on to the Open button that replaces it, or
+                    // to the limit panel that says why it cannot open yet.
+                    if (result.success) requestAnimationFrame(() => (openRef.current || capRef.current)?.focus({ preventScroll: true }));
                   })}
-                  routes={{ onGetGems, onBattlePass, onDailyRewards }}
+                  routes={{ onGetGems, onBattlePass, onDailyRewards, onNightly }}
+                  now={now}
                 />
               )}
 
@@ -830,7 +894,7 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards }) =
                   {/* Named for the pack it opens next, which need not be
                       the tier just opened: "Open Another" did not say the
                       next one was a Premium. */}
-                  {totalPacks > 0 && (
+                  {totalPacks > 0 && !capped && (
                     <button
                       ref={openAnotherRef}
                       type="button"
@@ -845,6 +909,13 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards }) =
                   <button ref={doneRef} type="button" onClick={resetAndClose} className={`${ACTION} btn-glass sm:min-w-[7rem] px-6 text-base`}>
                     Done
                   </button>
+                  {/* That was the day's last open: one line on its own row
+                      under the buttons, where Open Another would have been. */}
+                  {totalPacks > 0 && capped && (
+                    <p data-opens-cap-line="" className="w-full text-center text-sm leading-snug text-plush-200">
+                      {opensCapAfter(resetIn)}
+                    </p>
+                  )}
                 </>
               )}
             </div>
@@ -896,10 +967,15 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards }) =
 // one is right here; when one is waiting somewhere else, a button goes there
 // (`routes`, from App): a reached pass tier to the Battle Pass, today's
 // unclaimed login reward to Daily Rewards, a gem pack the balance is short of
-// to the Shop's gems tab. Each is offered only where it leads to a pack.
-const PackSources = ({ onBuy, routes = {} }) => {
+// to the Shop's gems tab. Each is offered only where it leads to a pack. The
+// Nightly's streak pays packs too (dailyFight.js's table); its route is
+// offered while tonight's seat is open, since a win there is the only way
+// the streak moves. `now` is the table's clock, so the day rows turn over on
+// its tick.
+const PackSources = ({ onBuy, routes = {}, now = new Date() }) => {
   const {
     coins, gems, seasonXP, claimedBattlePassRewards, hasBattlePassPremium, consecutiveLogins, lastLoginDate, syncSeason,
+    dailyKey, dailyResult, dailyStreak,
   } = useGameStore();
   // Roll the Battle Pass over first, as the pass does when it opens: a save
   // from an ended season still holds that season's XP and claims, and read
@@ -913,7 +989,9 @@ const PackSources = ({ onBuy, routes = {} }) => {
     { seasonXP, claimed: claimedBattlePassRewards, hasPremium: hasBattlePassPremium },
     BATTLE_PASS_REWARDS,
   );
-  const daily = nextDailyPack({ consecutiveLogins, lastLoginDate });
+  const daily = nextDailyPack({ consecutiveLogins, lastLoginDate }, now);
+  const nightly = nextNightlyPack({ dailyKey, dailyResult, dailyStreak }, localDateKey(now));
+  const nightlyWords = nightlySource(nightly);
   const packs = (n) => `${n} pack${n === 1 ? '' : 's'}`;
   const DISC = 'grid h-9 w-9 shrink-0 place-items-center rounded-full bg-night-950/60 border border-white/10';
   // Routes are glass: the one brass button here is the coin buy.
@@ -1024,6 +1102,21 @@ const PackSources = ({ onBuy, routes = {} }) => {
             </div>
           </li>
         )}
+        <li className="flex gap-3" data-pack-source="nightly">
+          <span aria-hidden="true" className={DISC}>
+            <Moon className="h-4 w-4 text-violet-300" strokeWidth={2.4} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold text-white">{nightlyWords.title}</p>
+            <p className="mt-0.5 text-xs text-plush-300">{nightlyWords.detail}</p>
+            {nightly.open && routes.onNightly && (
+              <button type="button" onClick={routes.onNightly} className={ROUTE}>
+                <Moon aria-hidden="true" className="h-4 w-4 text-violet-300" strokeWidth={2.4} />
+                Open the Nightly
+              </button>
+            )}
+          </div>
+        </li>
       </ul>
     </div>
   );
