@@ -2,18 +2,21 @@ import { useDialog } from '@/hooks/useDialog';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { DialogClose } from '@/components/ui/game-chrome';
+import { liveNightlyStreak, nightlyNextLine } from '@/lib/dailyFight';
 
 const ACTION = `inline-flex h-11 items-center justify-center rounded-xl px-4 font-display font-bold ${FOCUS_OUTLINE}`;
 
 /**
  * The briefing for tonight's fight. `fight` is dailyFightFor(). `record` is
  * what the save already has for this device. One sitting: once a result is
- * stored for this key, the button does not start another.
+ * stored for this key, the button does not start another. The Streak is the
+ * live one (a streak that has died reads 0, not its old number), and the line
+ * under it names the next paying night, open or sat.
  */
 const DailyFight = ({ fight, record, onClose, onStart }) => {
   const ref = useDialog(onClose);
   const sat = record?.dailyKey === fight.key && record?.dailyResult;
-  const streak = record?.dailyStreak || 0;
+  const streak = liveNightlyStreak(record, fight.key);
   const best = record?.dailyBest || 0;
   return (
     <div
@@ -47,6 +50,9 @@ const DailyFight = ({ fight, record, onClose, onStart }) => {
             <dd className="font-display text-xl font-extrabold text-white">{best}</dd>
           </div>
         </dl>
+        <p data-nightly-next="" className="mt-3 text-sm leading-snug text-plush-200">
+          {nightlyNextLine(record, fight.key)}
+        </p>
         {sat ? (
           <p className="mt-4 text-sm text-plush-100" role="status">
             {record.dailyResult === 'win'

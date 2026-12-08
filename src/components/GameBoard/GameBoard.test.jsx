@@ -1,7 +1,7 @@
 import { StrictMode, act, createRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { MODIFIERS } from '@/lib/dailyFight';
+import { MODIFIERS, nightlyReturn, nightlyMilestone } from '@/lib/dailyFight';
 import { ALL_CARDS } from '@/stores/gameStore';
 
 // The board's sound and server sync are side effects this test has no use
@@ -47,7 +47,7 @@ import { useGameStore, LAST_CALL_HP } from '../../stores/gameStore';
 import { celebrate } from '@/lib/celebrate';
 import { QUIPS } from '../../utils/teddyTalk';
 import { BOOTH } from '@/lib/booth';
-import { lastCallLog, RECEIPT_FOOTERS, BOARD_LINES } from '@/lib/houseLines';
+import { lastCallLog, RECEIPT_FOOTERS, BOARD_LINES, leaveBody } from '@/lib/houseLines';
 import { RESULT_TITLES, RESULT_SUBLINES } from '../../utils/resultLines';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -202,9 +202,110 @@ describe('GameBoard', () => {
     await act(async () => button('Concede — counts as a loss').click());
     expect(button('Play Again')).toBeUndefined();
     expect(button('Menu')?.hasAttribute('data-autofocus')).toBe(true);
-    expect(container.querySelector('[data-nightly-return]')?.textContent).toBe('You sat tonight. Come back tomorrow.');
+    expect(container.querySelector('[data-nightly-return]')?.textContent)
+      .toBe(nightlyReturn({ dailyKey: '2026-11-06', dailyResult: 'loss', dailyStreak: 0 }, '2026-11-06').line);
     expect(useGameStore.getState().dailyResult).toBe('loss');
     expect(useGameStore.getState().dailyKey).toBe('2026-11-06');
+  });
+
+  // The packs a win paid are named from what the store returned, never from
+  // the streak. The win itself cannot be forced here, so the store's booking
+  // is stood in for. Two of the cases tell the sources apart: a paying night
+  // the store did not pay, and a payout on a night the streak alone would not
+  // name. Either would read differently if the line were worked out from the
+  // streak.
+  it.each([
+    ['a third straight win that paid a pack', 3, { night: 3, packs: 1 }],
+    ['a paying night the store did not pay', 3, null],
+    ['a payout the streak alone would not name', 4, { night: 4, packs: 2 }],
+  ])('names the packs the store says a nightly win paid: %s', async (_, dailyStreak, paid) => {
+    const key = '2026-11-06';
+    const real = useGameStore.getState().recordDailyResult;
+    useGameStore.setState({
+      recordDailyResult: (won, bookedKey) => {
+        const patch = { dailyKey: bookedKey, dailyResult: 'win', dailyStreak, dailyBest: dailyStreak };
+        useGameStore.setState(patch);
+        return { ...patch, paid };
+      },
+    });
+    try {
+      await renderBoard({
+        onBackToMenu: () => {},
+        daily: {
+          key,
+          modifier: MODIFIERS.find((mod) => mod.id === 'open-bar'),
+          crewName: 'The Door Staff',
+          deck: ALL_CARDS.filter((card) => card.type === 'action').slice(0, 4),
+        },
+      });
+      await act(async () => container.querySelector('button[title="Concede"]').click());
+      await act(async () => button('Concede — counts as a loss').click());
+      const record = { dailyKey: key, dailyResult: 'win', dailyStreak };
+      const line = container.querySelector('[data-nightly-return]')?.textContent;
+      expect(line).toBe(nightlyReturn(record, key, { paid }).line);
+      expect(line).not.toBe(nightlyReturn(record, key, { paid: paid ? null : nightlyMilestone(dailyStreak) }).line);
+      if (paid?.packs === 1) expect(line).toBe('Streak 3. The house sends a card pack.');
+      const rows = [...container.querySelectorAll('[data-bar-tab] dt')].map((dt) => dt.textContent);
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.filter((label) => /pack/i.test(label))).toEqual([]);
+    } finally {
+      useGameStore.setState({ recordDailyResult: real });
+    }
+  });
+
+  // Giving up a Nightly ends its streak, the one the menu put on the line
+  // and the one that pays packs, so the question names it, beside the win
+  // streak when there is one.
+  it('names the live nightly streak when a Nightly is given up', async () => {
+    const key = '2026-11-06';
+    const body = () => document.getElementById('leave-battle-body')?.textContent ?? null;
+    const said = (options) => leaveBody(options).map((part) => part.text).join('');
+    useGameStore.setState({
+      dailyKey: '2026-11-05', dailyResult: 'win', dailyStreak: 6, dailyBest: 6, currentWinStreak: 0,
+    });
+    await renderBoard({
+      onBackToMenu: () => {},
+      daily: {
+        key,
+        modifier: MODIFIERS.find((mod) => mod.id === 'open-bar'),
+        crewName: 'The Door Staff',
+        deck: ALL_CARDS.filter((card) => card.type === 'action').slice(0, 4),
+      },
+    });
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    expect(body()).toBe(said({ nightlyStreak: 6 }));
+    expect(body()).toContain('6-night Nightly streak');
+    await act(async () => button('Keep playing').click());
+    await settle();
+
+    await act(async () => { useGameStore.setState({ currentWinStreak: 4 }); });
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    expect(body()).toBe(said({ winStreak: 4, nightlyStreak: 6 }));
+    await act(async () => button('Concede — counts as a loss').click());
+    expect(useGameStore.getState()).toMatchObject({ dailyKey: key, dailyResult: 'loss', dailyStreak: 0 });
+  });
+
+  it('leaves the nightly streak out of a fight that cannot end it', async () => {
+    const body = () => document.getElementById('leave-battle-body')?.textContent ?? null;
+    const daily = {
+      key: '2026-11-06',
+      modifier: MODIFIERS.find((mod) => mod.id === 'open-bar'),
+      crewName: 'The Door Staff',
+      deck: ALL_CARDS.filter((card) => card.type === 'action').slice(0, 4),
+    };
+    // An ordinary battle, with a nightly streak live in the save.
+    useGameStore.setState({ dailyKey: '2026-11-05', dailyResult: 'win', dailyStreak: 6, currentWinStreak: 0 });
+    await renderBoard({ onBackToMenu: () => {} });
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    expect(body()).toBe('It counts as a loss.');
+    await act(async () => root.unmount());
+    root = createRoot(container);
+
+    // A Nightly whose night another tab has already booked: this loss books nothing.
+    useGameStore.setState({ dailyKey: '2026-11-06', dailyResult: 'win', dailyStreak: 7, currentWinStreak: 0 });
+    await renderBoard({ onBackToMenu: () => {}, daily });
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    expect(body()).toBe('It counts as a loss.');
   });
 
   it('charges fatigue when the opening draw finds an empty deck', async () => {

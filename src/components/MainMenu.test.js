@@ -9,6 +9,7 @@ import { BAR_CLOCK, CLOSED_NOTES } from '@/lib/barClock';
 import { HERO_LINES, FOOTER_LINES, SHIPPED_FOOTER, TILE_LINES, streakLine, resetMenuVisits } from '@/lib/menuLines';
 import { houseRank } from '@/lib/houseRank';
 import { evergreenCards } from '@/data/seasonsCatalog';
+import { localDateKey, nightlyReturn, previousLocalDate } from '@/lib/dailyFight';
 import MainMenu from './MainMenu';
 import BattlePass from './BattlePass';
 
@@ -352,6 +353,35 @@ describe('the collection tile', () => {
       claimedSets: ['common'],
     });
     expect(collectionTile(render(MainMenu)).hasAttribute('aria-describedby')).toBe(false);
+  });
+});
+
+// The Nightly tile says what the result panel says: the streak a win tonight
+// carries on while one is live, and "Tomorrow" once tonight is lost (it used
+// to say "Sat", which read as a weekday).
+describe('the nightly tile', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('badges tonight in the words the result uses', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 10, 7, 21, 0));
+    const tonight = localDateKey();
+    const yesterday = previousLocalDate(tonight);
+    const cases = [
+      ['booked win', { dailyKey: tonight, dailyResult: 'win', dailyStreak: 4 }, '4 streak'],
+      ['booked loss', { dailyKey: tonight, dailyResult: 'loss', dailyStreak: 0 }, 'Tomorrow'],
+      ['open, live streak', { dailyKey: yesterday, dailyResult: 'win', dailyStreak: 2 }, '2 on the line'],
+      ['open, dead streak', { dailyKey: previousLocalDate(yesterday), dailyResult: 'win', dailyStreak: 2 }, 'Open'],
+    ];
+    for (const [name, record, said] of cases) {
+      useGameStore.setState(record);
+      const host = render(MainMenu);
+      expect(nightlyReturn(record, tonight).badge, name).toBe(said);
+      expect(host.querySelector('#menu-badge-nightly')?.textContent, name).toBe(said);
+      // Brass trim only while tonight is still to be sat.
+      const booked = record.dailyKey === tonight;
+      expect(host.querySelector('[data-dest="nightly"]').className.includes('trim-brass'), name).toBe(!booked);
+    }
   });
 });
 

@@ -103,35 +103,107 @@ export const resolveCrew = (crew, cards) =>
 export const shouldFatigue = ({ deckEmpty, turn, fatigueFromTurn }) =>
   deckEmpty || (Number.isFinite(fatigueFromTurn) && turn >= fatigueFromTurn);
 
+// What the nightly streak pays. This table is the only place to retune it.
+// The packs are ordinary card packs, granted like the bar crawl's and the
+// catch-up's: what is inside one is PACK_ODDS's business, and nothing here
+// touches the odds.
+export const NIGHTLY_MILESTONES = Object.freeze([
+  Object.freeze({ night: 3, packs: 1 }),
+  Object.freeze({ night: 7, packs: 2 }),
+]);
+// Past the table's last night, every multiple of `every` pays: 14, 21, 28...
+export const NIGHTLY_EVERY = Object.freeze({ every: 7, packs: 2 });
+
+// Budgets for the nightly copy, in characters: the menu tile's badge, the
+// result panel's line and the briefing's next-payout line.
+export const NIGHTLY_BADGE_MAX = 14;
+export const NIGHTLY_LINE_MAX = 80;
+export const NIGHTLY_NEXT_MAX = 48;
+
+const whole = (n) => Math.max(0, Math.floor(Number(n) || 0));
+const lastTableNight = () => NIGHTLY_MILESTONES[NIGHTLY_MILESTONES.length - 1].night;
+
+/** What reaching `streak` nights running pays, as { night, packs }, or null when that night pays nothing. */
+export const nightlyMilestone = (streak) => {
+  const n = whole(streak);
+  const row = NIGHTLY_MILESTONES.find((m) => m.night === n);
+  if (row) return { night: row.night, packs: row.packs };
+  if (n > lastTableNight() && n % NIGHTLY_EVERY.every === 0) return { night: n, packs: NIGHTLY_EVERY.packs };
+  return null;
+};
+
+/** The first paying night after `streak`, as { night, packs, left }. `left` is always 1 or more. */
+export const nextNightlyMilestone = (streak) => {
+  const n = whole(streak);
+  const row = NIGHTLY_MILESTONES.find((m) => m.night > n);
+  if (row) return { night: row.night, packs: row.packs, left: row.night - n };
+  const { every, packs } = NIGHTLY_EVERY;
+  const night = (Math.floor(n / every) + 1) * every;
+  return { night, packs, left: night - n };
+};
+
+/**
+ * The streak a win tonight would build on. Booked tonight: the streak on a
+ * win, 0 on a loss. A win last night is still alive. Anything older is dead:
+ * nextDailyRecord restarts it at 1, so it reads 0 here.
+ */
+export const liveNightlyStreak = (record = {}, tonightKey) => {
+  if (typeof tonightKey !== 'string' || !tonightKey) return 0;
+  const streak = whole(record?.dailyStreak);
+  if (record?.dailyKey === tonightKey) return record.dailyResult === 'win' ? streak : 0;
+  if (record?.dailyKey === previousLocalDate(tonightKey) && record?.dailyResult === 'win') return streak;
+  return 0;
+};
+
+export const packWords = (n) => (n === 1 ? 'a card pack' : `${n} card packs`);
+
+/** The briefing's line: the next payout and how many wins are left to it. */
+export const nightlyNextLine = (record, tonightKey) => {
+  const { night, packs, left } = nextNightlyMilestone(liveNightlyStreak(record, tonightKey));
+  return `Win ${night} nights running: ${packWords(packs)}. ${left} to go.`;
+};
+
+// The open night's badge: the streak a win tonight would carry on. "N on the
+// line" fits the badge up to 99 nights; a longer run says "N at stake", and
+// one too long even for that (a hand-edited save) just "On the line".
+const onTheLine = (live) => [`${live} on the line`, `${live} at stake`, 'On the line']
+  .find((badge) => badge.length <= NIGHTLY_BADGE_MAX);
+
+/**
+ * What the menu badge and the result panel say about tonight. A win keeps
+ * the streak in view, and names the packs when this win paid them (`paid` is
+ * what recordDailyResult returned, never re-derived from the streak: a
+ * player already past a milestone was not paid for it). A loss says when to
+ * come back (Tomorrow, not "Sat", which read as a weekday) and what a fresh
+ * run pays. An open night badges the streak a win tonight would carry on,
+ * or just Open. No exclamation marks.
+ */
+export const nightlyReturn = (record = {}, tonightKey, { paid = null } = {}) => {
+  const booked = tonightKey && record?.dailyKey === tonightKey ? record?.dailyResult : null;
+  if (booked === 'win') {
+    const n = whole(record.dailyStreak);
+    let line;
+    if (paid) line = `Streak ${n}. The house sends ${packWords(paid.packs)}.`;
+    else if (n > 1) line = `Streak ${n}. The seat is cold until tomorrow.`;
+    else line = 'Tonight is on the books. The seat is cold until tomorrow.';
+    return { badge: `${n} streak`, line };
+  }
+  if (booked === 'loss') {
+    const m = nextNightlyMilestone(0);
+    return {
+      badge: 'Tomorrow',
+      line: `You sat tonight. Come back tomorrow. Win ${m.night} nights running for ${packWords(m.packs)}.`,
+    };
+  }
+  const live = liveNightlyStreak(record, tonightKey);
+  return { badge: live > 0 ? onTheLine(live) : 'Open', line: null };
+};
+
 /**
  * The save patch for one sitting, or null when tonight is already on the books.
  * A win continues the streak only when yesterday was also a win. A missed day
  * starts it over. A loss zeroes it.
  */
-/**
- * What the menu badge and the result panel say once tonight is booked.
- * A win keeps the streak in view. A loss says when to come back: "Sat"
- * read as a weekday. An unplayed night is just open. No exclamation marks.
- */
-export const nightlyReturn = ({ dailyResult, dailyStreak } = {}) => {
-  if (dailyResult === 'win') {
-    const n = Number(dailyStreak) || 0;
-    return {
-      badge: `${n} streak`,
-      line: n > 1
-        ? `Streak ${n}. The seat is cold until tomorrow.`
-        : 'Tonight is on the books. The seat is cold until tomorrow.',
-    };
-  }
-  if (dailyResult === 'loss') {
-    return {
-      badge: 'Tomorrow',
-      line: 'You sat tonight. Come back tomorrow.',
-    };
-  }
-  return { badge: 'Open', line: null };
-};
-
 export const nextDailyRecord = (state, won, key) => {
   if (!key || (state?.dailyKey === key && state?.dailyResult)) return null;
   const continued = won && state?.dailyResult === 'win' && state?.dailyKey === previousLocalDate(key);

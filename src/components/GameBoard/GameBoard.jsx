@@ -22,7 +22,7 @@ import { PRACTICE } from '@/lib/practice';
 import { fatigueForEmptyDraw, fatigueLine } from '@/lib/fatigue';
 import { applyMulligan, mulliganKeptLine, mulliganOpponentDeck, mulliganOpponentLine, mulliganSwapLine } from '@/lib/mulligan';
 import { anchorCoachTarget } from '@/lib/coachAnchor';
-import { nightlyReturn, shouldFatigue } from '@/lib/dailyFight';
+import { liveNightlyStreak, nightlyReturn, shouldFatigue } from '@/lib/dailyFight';
 import { syncBattleResult, syncPlayerLevel } from '../../utils/supabaseClient';
 import { closeRewardTicket, issueRewardTicket, syncPackWin } from '@/lib/packSync';
 import { armRewardTicket, createRewardSlot, settleRewardTicket } from '@/lib/rewardTicket';
@@ -594,10 +594,20 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const cosmeticBorder = bestOwnedBorder(unlockedCosmetics);
   const emotes = ownedEmotes(unlockedCosmetics);
   // The tile already says one sitting. The result says the same thing, from
-  // the record settleDaily just wrote, and does not offer another fight.
+  // the record settleDaily just wrote, and does not offer another fight. The
+  // packs a win paid come from what the store returned (nightlyPaid), never
+  // from the streak: a streak that reached a paying night before the payout
+  // existed was not paid, and must not read as if it was.
+  const [nightlyPaid, setNightlyPaid] = useState(null);
   const nightlyLine = daily && dailyKey === daily.key
-    ? nightlyReturn({ dailyResult, dailyStreak }).line
+    ? nightlyReturn({ dailyKey, dailyResult, dailyStreak }, daily.key, { paid: nightlyPaid }).line
     : null;
+  // The nightly streak a loss here would end, for the leave question: the
+  // live one the menu put on the line. None once tonight is already on the
+  // books (another tab sat it), since this loss then books nothing.
+  const nightlyAtStake = daily && !(dailyKey === daily.key && dailyResult)
+    ? liveNightlyStreak({ dailyKey, dailyResult, dailyStreak }, daily.key)
+    : 0;
 
   // Accumulate per-game stats for challenge/achievement tracking
   // damageTaken is what the 'Flawless' achievement actually means. Final HP
@@ -632,7 +642,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     const spec = dailyRef.current;
     if (!spec || dailySettledRef.current) return;
     dailySettledRef.current = true;
-    useGameStore.getState().recordDailyResult(won, spec.key);
+    // On the pagehide and unmount path the setState is a harmless no-op.
+    const booked = useGameStore.getState().recordDailyResult(won, spec.key);
+    setNightlyPaid(booked?.paid ?? null);
   };
   // Cuts and tabs Chuck's drinks leave for the next round. Refs, because the
   // opponent's turn is a timeout and must see what this turn just wrote.
@@ -3078,6 +3090,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
             key="leave"
             mode={leaveMode}
             streak={currentWinStreak}
+            nightlyStreak={nightlyAtStake}
             onKeepPlaying={() => setLeaveMode(null)}
             onConcede={confirmLeave}
           />

@@ -65,6 +65,7 @@ const MENU_DIALOGS = [
   ['How to play', 'How to play', 'Close tutorial'],
   [/^Daily rewards/, 'Daily Rewards', 'Close daily rewards'],
   ['View player stats', 'Player stats', 'Close stats'],
+  ['Nightly', 'Nightly', 'Close nightly'],
 ];
 
 const open = async (page, trigger, name) => {

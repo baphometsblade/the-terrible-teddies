@@ -6,7 +6,7 @@ import { shuffleDeck } from '@/utils/deckUtils';
 import { getCurrentSeason, getSeason, seasonFromKey } from '@/utils/season';
 import { BATTLE_PASS_REWARDS, readyRewards, passOf, describeGrants } from '@/lib/battlePass';
 import analytics from '@/utils/analytics';
-import { nextDailyRecord } from '@/lib/dailyFight';
+import { nextDailyRecord, nightlyMilestone } from '@/lib/dailyFight';
 import { AFTER_HOURS_CARDS } from '@/data/afterHoursCards';
 import { QUICKIE_CARDS } from '@/data/quickieCards';
 import { NIGHT_TWO_CARDS } from '@/data/nightTwoCards';
@@ -2230,11 +2230,18 @@ export const useGameStore = create(
       // arms the coach for the fight that starts now, even on a difficulty
       // that would not teach it. coachNextFight is not saved (partialize).
       replayFirstFight: () => set({ firstFightSeen: false, coachNextFight: true }),
+      // One sitting booked, and the streak's packs with it when this win
+      // reaches a paying night (dailyFight.js's NIGHTLY_MILESTONES). One set,
+      // so the streak and the packs land together. No ledger: nextDailyRecord
+      // books each night once and moves the streak by one, so a run crosses
+      // each paying night once. Only a battle's result calls this, never a
+      // mount, so it is not a rollover. `paid` is what the result panel names.
       recordDailyResult: (won, key) => {
         const patch = nextDailyRecord(get(), won, key);
         if (!patch) return null;
-        set(patch);
-        return patch;
+        const paid = won ? nightlyMilestone(patch.dailyStreak) : null;
+        set(paid ? { ...patch, cardPacks: (get().cardPacks || 0) + paid.packs } : patch);
+        return { ...patch, paid };
       },
 
       // Wiping progress must NOT wipe the server-gem high-water mark. That mark

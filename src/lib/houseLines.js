@@ -197,3 +197,29 @@ export const LEAVE_ASIDE = {
   leave: `Your seat stays warm. ${OPPONENT_NAME} will sit in it.`,
   concede: `${OPPONENT_NAME} will tell everyone he won. He'll be right.`,
 };
+
+// The leave dialog's body, under its question: what giving up costs. Plain,
+// as a confirmation must be (the aside carries the joke). It names every
+// streak this loss ends: the win streak, and in a Nightly the nightly streak,
+// the one that pays card packs (src/lib/dailyFight.js), so the streak the
+// menu said was on the line is the one the question names. Parts rather than
+// one string, so the dialog can set each streak in brass (`streak: true`).
+export const leaveBody = ({ leaving = false, winStreak = 0, nightlyStreak = 0 } = {}) => {
+  const streaks = [
+    winStreak > 0 && `${winStreak}-win streak`,
+    nightlyStreak > 0 && `${nightlyStreak}-night Nightly streak`,
+  ].filter(Boolean);
+  const parts = [];
+  if (streaks.length === 0) {
+    parts.push({ text: 'It counts as a loss.' });
+  } else {
+    parts.push({ text: 'It counts as a loss, and your ' });
+    streaks.forEach((text, i) => {
+      if (i > 0) parts.push({ text: ' and your ' });
+      parts.push({ text, streak: true });
+    });
+    parts.push({ text: streaks.length > 1 ? ' end here.' : ' ends here.' });
+  }
+  if (leaving) parts.push({ text: ' You’ll go back to the menu.' });
+  return parts;
+};

@@ -3,6 +3,7 @@ import { useGameStore, ALL_CARDS, ACHIEVEMENTS, LAST_CALL_HP, SHOP_ITEMS, PACK_O
 import { PARTY_DOOR_COINS, PARTY_PURSE_CAP } from '@/lib/partyDoor';
 import { getCurrentSeason, getSeason } from '@/utils/season';
 import { BATTLE_PASS_REWARDS } from '@/lib/battlePass';
+import { NIGHTLY_MILESTONES, nightlyMilestone, nextNightlyMilestone } from '@/lib/dailyFight';
 
 const get = () => useGameStore.getState();
 const STORAGE_KEY = 'terrible-teddies-storage';
@@ -1530,5 +1531,86 @@ describe('weekNewCards is reset-aware (no permanent "Collect N New Cards")', () 
     vi.setSystemTime(new Date('2026-06-03T12:00:00Z')); // same week
     get().addCards([3, 4]);
     expect(get().weekNewCards).toBe(4);
+  });
+});
+
+describe('the nightly streak pays', () => {
+  // A win reaching a paying night (dailyFight.js's NIGHTLY_MILESTONES) adds
+  // ordinary card packs in the same set as the streak. No ledger: each night
+  // is booked once, so each paying night is crossed once per run. The nights
+  // and the packs are read from the table, which dailyFight.test.js pins, so
+  // a retune is made there alone.
+  const wonLastNight = (dailyStreak, cardPacks = 1) => useGameStore.setState({
+    dailyKey: '2026-11-06', dailyResult: 'win', dailyStreak, dailyBest: dailyStreak, cardPacks,
+  });
+  // The table's paying nights and the first one past them.
+  const payingNights = () => {
+    const nights = [];
+    let night = 0;
+    for (let i = 0; i <= NIGHTLY_MILESTONES.length; i += 1) {
+      night = nextNightlyMilestone(night).night;
+      nights.push(night);
+    }
+    return nights;
+  };
+  const first = NIGHTLY_MILESTONES[0];
+
+  it('pays the first paying night its packs, once', () => {
+    wonLastNight(first.night - 1, 1);
+    const booked = get().recordDailyResult(true, '2026-11-07');
+    expect(booked.paid).toEqual(nightlyMilestone(first.night));
+    expect(booked.paid.packs).toBe(first.packs);
+    expect(booked).toMatchObject({ dailyKey: '2026-11-07', dailyResult: 'win', dailyStreak: first.night });
+    expect(get().dailyStreak).toBe(first.night);
+    expect(get().cardPacks).toBe(1 + first.packs);
+    // The same night again is already on the books: no second payout.
+    expect(get().recordDailyResult(true, '2026-11-07')).toBeNull();
+    expect(get().cardPacks).toBe(1 + first.packs);
+  });
+
+  it('pays every paying night, in the table and past it', () => {
+    const nights = payingNights();
+    expect(nights.length).toBeGreaterThan(NIGHTLY_MILESTONES.length);
+    for (const night of nights) {
+      wonLastNight(night - 1, 0);
+      const { paid } = get().recordDailyResult(true, '2026-11-07');
+      expect(paid, `night ${night}`).toEqual(nightlyMilestone(night));
+      expect(paid.packs, `night ${night}`).toBeGreaterThan(0);
+      expect(get().cardPacks, `night ${night}`).toBe(paid.packs);
+    }
+  });
+
+  it('pays nothing on a night that is not a paying one', () => {
+    let night = first.night + 1;
+    while (nightlyMilestone(night)) night += 1;
+    wonLastNight(night - 1, 1);
+    const booked = get().recordDailyResult(true, '2026-11-07');
+    expect(booked.dailyStreak).toBe(night);
+    expect(booked.paid).toBeNull();
+    expect(get().cardPacks).toBe(1);
+  });
+
+  it('pays nothing for a loss', () => {
+    wonLastNight(first.night - 1, 1);
+    const booked = get().recordDailyResult(false, '2026-11-07');
+    expect(booked).toMatchObject({ dailyResult: 'loss', dailyStreak: 0, paid: null });
+    expect(get().cardPacks).toBe(1);
+  });
+
+  it('restarts a streak with a skipped night at 1, and pays nothing', () => {
+    wonLastNight(first.night - 1, 1);
+    const booked = get().recordDailyResult(true, '2026-11-09');
+    expect(booked).toMatchObject({ dailyStreak: 1, paid: null });
+    expect(get().cardPacks).toBe(1);
+  });
+
+  it('only ever pays regular packs', () => {
+    useGameStore.setState({ premiumPacks: 1, legendaryPacks: 1 });
+    for (const night of payingNights()) {
+      wonLastNight(night - 1, 0);
+      get().recordDailyResult(true, '2026-11-07');
+      expect(get().premiumPacks).toBe(1);
+      expect(get().legendaryPacks).toBe(1);
+    }
   });
 });
