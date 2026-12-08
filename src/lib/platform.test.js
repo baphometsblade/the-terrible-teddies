@@ -112,6 +112,17 @@ describe('product events', () => {
     expect(sanitizeProps({ tier: 'premium', won: false, difficulty: 'hard', tab: 'Gems', metric: 'LCP' }).tab).toBeUndefined();
   });
 
+  it('counts a gem pick as its bundle id or none, and nothing else, with no funnel step', () => {
+    analytics.trackEvent.mockClear();
+    trackProduct('gem_interest', { bundle: 'gems_large', price: 9.99, email: 'a@b.c' });
+    expect(analytics.trackEvent).toHaveBeenCalledTimes(1);
+    expect(analytics.trackEvent).toHaveBeenCalledWith('gem_interest', { bundle: 'gems_large' });
+    expect(sanitizeProps({ bundle: 'none' })).toEqual({ bundle: 'none' });
+    for (const bundle of ['GEMS_LARGE', 'gems_large; drop', 'a@b.c', 'gems_', 42]) {
+      expect(sanitizeProps({ bundle })).toEqual({});
+    }
+  });
+
   it('reads a match end and a single pack from a store change, and a match start from the screen', () => {
     const prev = { totalBattles: 1, totalWins: 1, cardPacks: 2, premiumPacks: 0, legendaryPacks: 0, difficulty: 'normal' };
     expect(eventsFromStoreChange(prev, { ...prev, totalBattles: 2, totalWins: 1 })).toEqual([

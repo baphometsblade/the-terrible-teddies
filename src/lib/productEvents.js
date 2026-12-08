@@ -13,7 +13,9 @@ import { startWebVitals } from './webVitals.js';
 
 export const FUNNEL = Object.freeze(['shop_view', 'pack_open', 'match_start', 'match_end']);
 
-const EVENT_NAMES = new Set([...FUNNEL, 'funnel', 'web_vital']);
+// gem_interest: the closed gem shop's "which would you buy" pick (a bundle
+// id or 'none'), the demand reading for before the till opens.
+const EVENT_NAMES = new Set([...FUNNEL, 'funnel', 'web_vital', 'gem_interest']);
 const TIERS = new Set(['regular', 'premium', 'legendary']);
 const DIFFICULTIES = new Set(['easy', 'normal', 'hard']);
 const METRICS = new Set(['LCP', 'INP', 'CLS', 'FCP', 'TTFB']);
@@ -40,6 +42,7 @@ export function sanitizeProps(props) {
     out.value = props.value;
   }
   if (typeof props.over_budget === 'boolean') out.over_budget = props.over_budget;
+  if (typeof props.bundle === 'string' && /^(gems_[a-z]{1,12}|none)$/.test(props.bundle)) out.bundle = props.bundle;
   return out;
 }
 

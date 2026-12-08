@@ -22,7 +22,8 @@ import { PackOddsDialog } from './PackOdds';
 import { BarTab, Shortcuts } from './BarTab';
 import { pityProgressLine } from '@/lib/pityCopy';
 import { gemSources } from '@/lib/gemSources';
-import { noteTillClosed, markTillTold } from '@/lib/tillWatch';
+import { noteTillClosed, markTillTold, readTill, noteWanted, wantedLine, WANT_NONE } from '@/lib/tillWatch';
+import { productAnalyticsEnabled, trackProduct } from '@/lib/productEvents';
 
 const GEM_BUNDLES = [
   { id: 'gems_small', gems: 50, price: 0.99, bonus: 0, popular: false },
@@ -99,8 +100,69 @@ const GemShopClosed = ({ sources, routes }) => (
         );
       })}
     </ul>
+    <GemPoll />
   </div>
 );
+
+// The closed till's one question: which bag would you buy first. Asked
+// before anyone pays to open the till, so the owner can read demand at each
+// price first. The pick stays on this device (tillWatch), and with product
+// analytics on and allowed it is counted as gem_interest: once, and again
+// only when it changes. The prices are the table the checkout will charge
+// from, and the copy says they may move. A pick is a toggle that takes no
+// payment, and says so; the Shop test pins that none of these reads as a buy.
+const pollOptions = () => [
+  ...GEM_BUNDLES.map((bundle) => ({
+    id: bundle.id,
+    label: `${bundle.gems.toLocaleString()} gems`,
+    price: `$${bundle.price.toFixed(2)}`,
+  })),
+  { id: WANT_NONE, label: 'None of these', price: null },
+];
+
+const GemPoll = () => {
+  const headingId = useId();
+  const [wanted, setWanted] = useState(() => readTill().wanted);
+  const options = pollOptions();
+  const chosen = options.find((option) => option.id === wanted);
+  const pick = (choice) => {
+    if (noteWanted(choice)) trackProduct('gem_interest', { bundle: choice });
+    setWanted(choice);
+  };
+  return (
+    <section data-gem-poll="" aria-labelledby={headingId} className="mt-6">
+      <h4 id={headingId} className="label-caps text-brass-300">When the till opens</h4>
+      <p className="mx-auto mt-2 max-w-md text-sm text-plush-200">
+        Which would you buy first? Picking one takes no payment. Prices may change before it opens.
+      </p>
+      <div role="group" aria-labelledby={headingId} className="mx-auto mt-3 grid max-w-3xl grid-cols-2 gap-2 sm:grid-cols-3">
+        {options.map((option) => {
+          const on = wanted === option.id;
+          return (
+            <button
+              key={option.id}
+              type="button"
+              data-gem-pick={option.id}
+              aria-pressed={on}
+              aria-label={option.price ? `${option.label}, ${option.price}` : option.label}
+              onClick={() => pick(option.id)}
+              className={`${ACTION} btn-glass min-h-11 flex-col gap-0 px-3 py-2 text-sm ${on ? 'ring-2 ring-inset ring-brass-300/80' : ''}`}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                {on && <Check aria-hidden="true" className="h-3.5 w-3.5 text-brass-300" strokeWidth={3} />}
+                {option.label}
+              </span>
+              {option.price && <span className="text-xs font-semibold text-plush-300">{option.price}</span>}
+            </button>
+          );
+        })}
+      </div>
+      <p role="status" data-gem-poll-noted="" className="mx-auto mt-2 max-w-md text-xs text-plush-300">
+        {chosen ? wantedLine(chosen, productAnalyticsEnabled()) : ''}
+      </p>
+    </section>
+  );
+};
 
 // Each gem tier wears the next metal up the rarity ladder, pewter to brass, so
 // the five tiles read as a ladder rather than five copies of one tile.

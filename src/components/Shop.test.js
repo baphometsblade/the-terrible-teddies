@@ -241,6 +241,38 @@ describe('the closed gem shop routes a short player to free gems', () => {
     expect([...host.querySelectorAll('[data-gem-sources] button')]).toHaveLength(0);
   });
 
+  // The demand question: one pick per bundle the checkout would sell, at the
+  // price it would charge, plus "None of these". It is a toggle, never a buy.
+  it('asks which bag a player would buy, keeps the pick, and takes no payment', () => {
+    vi.stubEnv('VITE_PAYMENT_PROVIDER', '');
+    render({ initialTab: 'gems' });
+    const poll = host.querySelector('[data-gem-poll]');
+    expect(poll.textContent).toContain('Picking one takes no payment.');
+    const picks = [...poll.querySelectorAll('button[data-gem-pick]')];
+    expect(picks.map((b) => b.dataset.gemPick)).toEqual(['gems_small', 'gems_medium', 'gems_large', 'gems_huge', 'gems_mega', 'none']);
+    expect(picks.map((b) => b.getAttribute('aria-label'))).toEqual([
+      '50 gems, $0.99', '150 gems, $2.99', '500 gems, $9.99', '1,200 gems, $19.99', '3,000 gems, $49.99', 'None of these',
+    ]);
+    for (const b of picks) expect(b.getAttribute('aria-label')).not.toMatch(/^Buy|^\$/);
+    expect(poll.querySelector('[data-gem-poll-noted]').textContent).toBe('');
+
+    const large = picks[2];
+    act(() => large.click());
+    expect(large.getAttribute('aria-pressed')).toBe('true');
+    expect(readTill().wanted).toBe('gems_large');
+    expect(poll.querySelector('[data-gem-poll-noted]').textContent).toBe('Noted: 500 gems at $9.99. This device hears when the till opens.');
+    expect(useGameStore.getState().gems).toBe(useGameStore.getInitialState().gems);
+
+    act(() => picks[5].click());
+    expect(large.getAttribute('aria-pressed')).toBe('false');
+    expect(readTill().wanted).toBe('none');
+
+    // A returning player sees the pick they made.
+    act(() => root.unmount());
+    render({ initialTab: 'gems' });
+    expect(host.querySelector('button[data-gem-pick="none"]').getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('notes the closed shop for opening night, and the open Shop ends the news', () => {
     vi.stubEnv('VITE_PAYMENT_PROVIDER', '');
     render({ initialTab: 'gems' });
