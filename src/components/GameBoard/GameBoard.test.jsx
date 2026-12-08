@@ -1186,10 +1186,13 @@ describe('GameBoard one more', () => {
 
   // The one-more line is judged by whether players take the next fight with
   // it up: Play Again is counted with that, and nothing about the line's text.
-  it('counts Play Again with whether a one-more line was up', async () => {
+  it('counts the result panel once and Play Again, each with whether a one-more line was up', async () => {
     trackProduct.mockClear();
     await renderBoard({ onBackToMenu: () => {}, onOpenShop: () => {} });
     await concede();
+    expect(trackProduct.mock.calls.filter(([name]) => name === 'result_shown')).toEqual([
+      ['result_shown', { nudged: true, practice: false }],
+    ]);
     await act(async () => button('Play Again').click());
     expect(trackProduct).toHaveBeenCalledWith('play_again', { nudged: true, practice: false });
   });

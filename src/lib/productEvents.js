@@ -19,11 +19,12 @@ export const FUNNEL = Object.freeze(['shop_view', 'pack_open', 'match_start', 'm
 // The 2026-12-08 upgrades, each counted so it can be judged:
 //   practice_start {first}        a guest sits down for a hand before an account
 //   signup {after_practice}       an account made (the address may still need confirming)
+//   result_shown {nudged, practice} a result panel that offers Play Again
 //   play_again {nudged, practice} Play Again, and whether a one-more line was up
 //   streak_payout {value}         the nightly streak paid this many card packs
 const EVENT_NAMES = new Set([
   ...FUNNEL, 'funnel', 'web_vital', 'gem_interest',
-  'practice_start', 'signup', 'play_again', 'streak_payout',
+  'practice_start', 'signup', 'result_shown', 'play_again', 'streak_payout',
 ]);
 const FLAGS = ['first', 'after_practice', 'nudged', 'practice'];
 const TIERS = new Set(['regular', 'premium', 'legendary']);

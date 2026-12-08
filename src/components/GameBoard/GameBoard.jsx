@@ -777,12 +777,18 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // ticket have no Play Again to name one for. Picked once, right after the
   // store has booked the fight, and kept like the result copy.
   const [oneMore, setOneMore] = useState(null);
+  // Each result panel that offers Play Again is counted once (result_shown),
+  // with whether the line is up, so Play Again's rate can be read with and
+  // without it (play_again carries the same flags).
   const settleOneMore = useCallback((won) => {
     if (practiceRef.current || dailyRef.current || brawlRef.current) {
       setOneMore(null);
+      if (practiceRef.current) trackProduct('result_shown', { nudged: false, practice: true });
       return;
     }
-    setOneMore(oneMoreFor(useGameStore.getState(), { won, now: new Date() }));
+    const line = oneMoreFor(useGameStore.getState(), { won, now: new Date() });
+    setOneMore(line);
+    trackProduct('result_shown', { nudged: Boolean(line), practice: false });
   }, []);
   // The result panel's nudge to the Shop: 'packs' for a player with no
   // unopened pack of any kind ("Out of packs" would be false beside a

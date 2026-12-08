@@ -116,11 +116,13 @@ describe('product events', () => {
     analytics.trackEvent.mockClear();
     trackProduct('practice_start', { first: true, email: 'a@b.c' });
     trackProduct('signup', { after_practice: false, email: 'a@b.c', password: 'x' });
+    trackProduct('result_shown', { nudged: true, practice: false });
     trackProduct('play_again', { nudged: true, practice: false, line: 'free text' });
     trackProduct('streak_payout', { value: 2 });
     expect(analytics.trackEvent.mock.calls).toEqual([
       ['practice_start', { first: true }],
       ['signup', { after_practice: false }],
+      ['result_shown', { nudged: true, practice: false }],
       ['play_again', { nudged: true, practice: false }],
       ['streak_payout', { value: 2 }],
     ]);
