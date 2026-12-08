@@ -4,6 +4,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, bootToMainMenu, SESSION, SLOW } from './helpers/session.js';
 import { HOUSE_RANKS } from '../src/lib/houseRank.js';
+import { ONE_MORE_FIGHT } from '../src/lib/oneMoreLines.js';
 
 test.describe('the main menu', () => {
   test.beforeEach(async ({ page }) => {
@@ -318,6 +319,28 @@ test.describe('the system Back', () => {
     await leave.getByRole('button', { name: 'Concede — counts as a loss' }).click();
     await expect(battle(page)).toBeVisible(SLOW);
     expect((await stored(page)).totalLosses).toBe(1);
+  });
+
+  // Challenges' Take a fight closes the dialog and opens the battle in one go,
+  // so the dialog's hold on Back is released before the battle takes its own:
+  // Back then asks about the battle, and never brings Challenges back.
+  test('after Take a fight in Challenges asks about the battle, not the dialog', async ({ page }) => {
+    await page.getByRole('button', { name: 'Challenges', exact: true }).click();
+    const challenges = page.getByRole('dialog', { name: 'Challenges' });
+    await expect(challenges).toBeVisible(SLOW);
+    await challenges.getByRole('button', { name: ONE_MORE_FIGHT }).click();
+    const endTurn = page.getByRole('button', { name: 'End Turn' });
+    await expect(endTurn).toBeVisible(SLOW);
+    await expect(challenges).toHaveCount(0);
+
+    await guardedBack(page);
+    const leave = page.getByRole('dialog', { name: 'Leave this battle?' });
+    await expect(leave).toBeVisible(SLOW);
+    await expect(challenges).toHaveCount(0);
+    await leave.getByRole('button', { name: 'Keep playing' }).click();
+    await expect(leave).toHaveCount(0, SLOW);
+    await expect(endTurn).toBeVisible();
+    expect((await stored(page)).totalLosses ?? 0).toBe(0);
   });
 
   test('from the result screen goes back to the menu', async ({ page }) => {

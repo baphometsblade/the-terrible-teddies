@@ -14,6 +14,7 @@ import { test as base, expect } from '@playwright/test';
 import { DOOR_KEY, doorRecord } from '../../src/lib/door.js';
 import { CONSENT_KEY, consentRecord } from '../../src/lib/consent.js';
 import { arrivalChip } from '../../src/lib/abilities.js';
+import { DAILY_POOL, WEEKLY_POOL, ALL_CLEAR_BONUS, weekKeyOf } from '../../src/stores/challenges.js';
 
 export const REF = 'testproject'; // first host label of VITE_SUPABASE_URL
 
@@ -122,6 +123,21 @@ export const test = base.extend({
     },
     { auto: true },
   ],
+});
+
+// A save patch with every challenge and both all-clear bonuses claimed for
+// the day and week of `now`, and the periods stamped so nothing rolls over.
+// The result panel then has no challenge to name after a fight (only a
+// running streak can give it a line), for specs that measure the rest of it.
+export const quietChallenges = (now = new Date()) => ({
+  claimedChallenges: [
+    ...DAILY_POOL.map((c) => c.id),
+    ...WEEKLY_POOL.map((c) => c.id),
+    ALL_CLEAR_BONUS.daily.key,
+    ALL_CLEAR_BONUS.weekly.key,
+  ],
+  dailyStatsDate: now.toDateString(),
+  weeklyStatsDate: weekKeyOf(now),
 });
 
 // Stubs every request to the fake Supabase project (answering as a signed-in

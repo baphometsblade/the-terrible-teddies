@@ -885,7 +885,10 @@ function AppScreens() {
                   daily={dailySpec}
                   brawl={brawl}
                   onBackToMenu={brawl ? leaveBrawl : () => { setDailySpec(null); navigateTo('menu'); }}
-                  onOpenShop={() => { setDailySpec(null); setBrawl(null); navigateTo('menu'); openShop(); }}
+                  // The result panel's nudge names the Shop tab it means:
+                  // Card Packs, or Buy Gems (where a closed till lists the
+                  // gems that are still free).
+                  onOpenShop={(tab) => { setDailySpec(null); setBrawl(null); navigateTo('menu'); openShop(tab); }}
                 />
               </Suspense>
             </DialogErrorBoundary>
@@ -1071,7 +1074,21 @@ function AppScreens() {
                     receipt={socialReceipt}
                   />
                 )}
-                {showChallenges && <Challenges key="challenges" onClose={() => setShowChallenges(false)} />}
+                {/* Take a fight closes the dialog and opens the battle in
+                    one go, as the tutorial's last step does, so the dialog's
+                    hold on Back is gone before the battle takes its own. */}
+                {showChallenges && (
+                  <Challenges
+                    key="challenges"
+                    onClose={() => setShowChallenges(false)}
+                    onFight={() => {
+                      setShowChallenges(false);
+                      setDailySpec(null);
+                      setBrawl(null);
+                      navigateTo('game');
+                    }}
+                  />
+                )}
                 {showDaily && (
                   <DailyFight
                     key="nightly"

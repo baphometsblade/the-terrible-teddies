@@ -2,8 +2,9 @@
 // the one-per-account Starter offer, and the purchase-return screen while a
 // payment is still unconfirmed, refunded, or confirms late.
 import AxeBuilder from '@axe-core/playwright';
-import { test, expect, bootToMainMenu, SLOW } from './helpers/session.js';
+import { test, expect, bootToMainMenu, SLOW, quietChallenges } from './helpers/session.js';
 import { getCurrentSeason } from '../src/utils/season.js';
+import { RESULT_NUDGE } from '../src/lib/oneMoreLines.js';
 
 const season = getCurrentSeason();
 const STORAGE_KEY = 'terrible-teddies-storage';
@@ -101,6 +102,30 @@ test('a closed gem shop has no Buy button a refusal could replace', async ({ pag
   await expect(shop.getByText('Gem shop opening soon').first()).toBeVisible(SLOW);
   await expect(shop.getByRole('button', { name: 'Buy Now' })).toHaveCount(0);
   await expect(page.getByText('Checkout Failed')).toHaveCount(0);
+});
+
+// The result panel's low-gems nudge stays while the gem till is closed, but
+// it no longer says the Shop is open all night: it says the gem shop opens soon,
+// and Visit Shop lands on Buy Gems, which lists where gems are still free.
+// Every challenge is claimed, so no one-more line shares the panel.
+test('after a fight, a player low on gems is sent to the free gems, not to a closed till', async ({ page }) => {
+  await seed(page, { gems: 10, cardPacks: 3, ...quietChallenges() });
+  await page.getByRole('button', { name: 'Battle', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
+  await page.getByRole('button', { name: 'Concede', exact: true }).click();
+  await page.getByRole('button', { name: 'Concede — counts as a loss' }).click();
+  const panel = page.getByRole('dialog', { name: 'Defeat' });
+  await expect(panel).toBeVisible(SLOW);
+  await expect(panel.locator('[data-one-more]')).toHaveCount(0);
+  await expect(panel.locator('[data-shop-nudge="gems"]')).toHaveText(RESULT_NUDGE.gemsClosed);
+  await expect(panel.getByText(/open all night/)).toHaveCount(0);
+
+  await panel.getByRole('button', { name: 'Visit Shop' }).click();
+  const shop = page.getByRole('dialog', { name: 'Shop' });
+  await expect(shop).toBeVisible(SLOW);
+  await expect(shop.getByText('Gem shop opening soon')).toBeVisible(SLOW);
+  await expect(shop.locator('[data-gem-source]')).toHaveCount(3);
+  await expect(shop.getByRole('button', { name: /^Buy \d+ gems for \$/ })).toHaveCount(0);
 });
 
 // --- Spending gems ----------------------------------------------------------

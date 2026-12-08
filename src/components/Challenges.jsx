@@ -5,7 +5,9 @@ import {
 } from 'lucide-react';
 import { Progress } from "@/components/ui/progress";
 import { useGameStore } from '../stores/gameStore';
-import { challengeProgress } from '../stores/challenges';
+import {
+  challengeProgress, ALL_CLEAR_BONUS, REWARD_WORDS, rewardWords,
+} from '../stores/challenges';
 import { visibleChallenges } from '@/lib/questReroll';
 import { PAID_REROLLS_PER_DAY, REROLL_GEMS } from '@/lib/convenience';
 import { celebrate } from '@/lib/celebrate';
@@ -14,6 +16,7 @@ import { FOCUS_OUTLINE } from '@/lib/focus';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { Medallion, DialogClose } from '@/components/ui/game-chrome';
 import { getTimeUntilReset } from '@/lib/resetTimer';
+import { ONE_MORE_FIGHT } from '@/lib/oneMoreLines';
 
 // Plain <button>s throughout, not the shadcn Button: its bg-primary is a
 // utility and would beat the btn-brass / btn-glass materials. Every button
@@ -29,23 +32,22 @@ import { getTimeUntilReset } from '@/lib/resetTimer';
 // player, or anyone who has not learned the code, would have had to go on.
 //
 // `one` and `many` are the reward's name in words, for the claim's
-// announcement and every screen-reader label. The claim toast used to print
-// the type key itself: "Claimed: 1 legendaryPack", "2 pack", "100 xp".
+// announcement and every screen-reader label, from challenges.js's
+// REWARD_WORDS: the battle's result line names rewards from the same table,
+// so the two cannot drift. The claim toast used to print the type key itself:
+// "Claimed: 1 legendaryPack", "2 pack", "100 xp".
 export const REWARD_LOOK = {
-  coins: { Icon: Coins, tone: 'text-brass-300', one: 'coin', many: 'coins' },
-  gems: { Icon: Gem, tone: 'text-fuchsia-300', one: 'gem', many: 'gems' },
-  xp: { Icon: Star, tone: 'text-brass-300', one: 'XP', many: 'XP' },
-  pack: { Icon: Package, tone: 'text-sky-300', one: 'Card Pack', many: 'Card Packs' },
-  legendaryPack: { Icon: Package, Mark: Crown, tone: 'text-brass-300', one: 'Legendary Pack', many: 'Legendary Packs' },
+  coins: { Icon: Coins, tone: 'text-brass-300', ...REWARD_WORDS.coins },
+  gems: { Icon: Gem, tone: 'text-fuchsia-300', ...REWARD_WORDS.gems },
+  xp: { Icon: Star, tone: 'text-brass-300', ...REWARD_WORDS.xp },
+  pack: { Icon: Package, tone: 'text-sky-300', ...REWARD_WORDS.pack },
+  legendaryPack: { Icon: Package, Mark: Crown, tone: 'text-brass-300', ...REWARD_WORDS.legendaryPack },
 };
 const OTHER_REWARD = { Icon: Gift, tone: 'text-emerald-300', one: 'reward', many: 'rewards' };
 const lookFor = (type) => REWARD_LOOK[type] ?? OTHER_REWARD;
 
 /** "150 coins", "1 Card Pack", "100 XP": a reward in words. */
-export const rewardLabel = (type, amount) => {
-  const look = lookFor(type);
-  return `${amount.toLocaleString()} ${amount === 1 ? look.one : look.many}`;
-};
+export const rewardLabel = (type, amount) => rewardWords(type, amount);
 
 // The reward's mark: its icon, and the crown over a legendary pack.
 const RewardMark = ({ look, size = 'h-4 w-4', markSize = 'h-3.5 w-3.5' }) => (
@@ -279,7 +281,9 @@ const TabButton = ({ active, onClick, icon: Icon, label, done, total }) => (
   </button>
 );
 
-const Challenges = ({ onClose }) => {
+// `onFight`, when given, is a way straight to a fight from the foot of the
+// list (App closes the dialog and opens the battle).
+const Challenges = ({ onClose, onFight }) => {
   const {
     addCoins, addGems, addXP, addCardPack, claimChallenge, claimedChallenges, syncPeriods,
     rerollQuest, questRerolls, buyQuestReroll, gems, paidRerollDay, paidRerollsToday,
@@ -377,9 +381,11 @@ const Challenges = ({ onClose }) => {
 
   // Bonus for clearing every challenge in a tab. Uses the same claim ledger as
   // individual challenges (ids 'd'/'w'-prefixed so they reset on rollover too).
+  // The figures are challenges.js's ALL_CLEAR_BONUS, which the menu's badge
+  // and the battle's result line read too.
   const BONUS = {
-    daily:  { key: 'd_all_bonus', gems: 25,  coins: 200,  allDone: dailyComplete === DAILY_CHALLENGES.length },
-    weekly: { key: 'w_all_bonus', gems: 100, coins: 1000, allDone: weeklyComplete === WEEKLY_CHALLENGES.length },
+    daily: { ...ALL_CLEAR_BONUS.daily, allDone: dailyComplete === DAILY_CHALLENGES.length },
+    weekly: { ...ALL_CLEAR_BONUS.weekly, allDone: weeklyComplete === WEEKLY_CHALLENGES.length },
   };
 
   const claimBonus = (tab) => {
@@ -559,6 +565,17 @@ const Challenges = ({ onClose }) => {
               </motion.div>
             )}
           </AnimatePresence>
+          {/* At the end of the list, inside its scroll, so the header, the
+              tabs and the bonus shelf keep their height. */}
+          {onFight && (
+            <button
+              type="button"
+              onClick={onFight}
+              className={`btn-glass mt-3 h-11 w-full rounded-xl font-display font-bold ${FOCUS_OUTLINE}`}
+            >
+              {ONE_MORE_FIGHT}
+            </button>
+          )}
         </div>
 
         {/* Bonus Progress: the panel's foot, a darker shelf under the list. */}

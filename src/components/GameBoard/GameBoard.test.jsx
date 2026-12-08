@@ -50,6 +50,10 @@ import { BOOTH } from '@/lib/booth';
 import { lastCallLog, RECEIPT_FOOTERS, BOARD_LINES, leaveBody } from '@/lib/houseLines';
 import { RESULT_TITLES, RESULT_SUBLINES } from '../../utils/resultLines';
 import { practiceResult } from '@/lib/practice';
+import {
+  DAILY_POOL, WEEKLY_POOL, ALL_CLEAR_BONUS, getDailyChallenges, weekKeyOf, rewardWords,
+} from '@/stores/challenges';
+import { ONE_MORE, RESULT_NUDGE } from '@/lib/oneMoreLines';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -1119,5 +1123,143 @@ describe("Chuck's round on the chip", () => {
     expect(container.querySelector('[data-turn-slip]')?.textContent).toBe("Chuck's round: passed the bottle.");
     const log = [...container.querySelectorAll('[role="log"] > div')].map((e) => e.textContent);
     expect(log).toContain("Chuck's round: passed the bottle.");
+  });
+});
+
+// After an ordinary fight the panel names the nearest reward one more fight
+// earns (src/lib/oneMore.js), picked once as the store books the fight. The
+// clock is pinned to a day whose rotation shows "Win Or Walk Of Shame" (d4),
+// with one fight sat and everything else claimed, so the concede leaves it one
+// fight away.
+describe('GameBoard one more', () => {
+  const d4 = DAILY_POOL.find((c) => c.id === 'd4');
+  const day = [...Array(400).keys()].map((i) => new Date(2027, 0, 1 + i, 12))
+    .find((d) => getDailyChallenges(d).includes(d4));
+  const everyOther = [...DAILY_POOL, ...WEEKLY_POOL].map((c) => c.id)
+    .filter((id) => id !== d4.id)
+    .concat([ALL_CLEAR_BONUS.daily.key, ALL_CLEAR_BONUS.weekly.key]);
+  const nearLine = ONE_MORE.near({
+    left: 1, unit: 'fight', name: d4.name, reward: rewardWords(d4.reward.type, d4.reward.amount),
+  });
+  const concede = async () => {
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+    return container.querySelector('[role="dialog"][aria-label="Defeat"]');
+  };
+
+  beforeEach(() => {
+    expect(day, 'no day in range shows d4').toBeTruthy();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(day);
+    // The test env has no payment provider; say so rather than inherit one.
+    vi.stubEnv('VITE_PAYMENT_PROVIDER', '');
+    useGameStore.setState(useGameStore.getInitialState(), true);
+    useGameStore.setState({
+      todayBattles: d4.target - 2,
+      dailyStatsDate: day.toDateString(),
+      weeklyStatsDate: weekKeyOf(day),
+      claimedChallenges: everyOther,
+      gems: 10,
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  it('names the nearest reward once, in words only, and Play Again keeps the focus', async () => {
+    await renderBoard({ onBackToMenu: () => {}, onOpenShop: () => {} });
+    const panel = await concede();
+    const line = panel.querySelector('[data-one-more]');
+    expect(line?.textContent).toBe(nearLine);
+    expect(line.getAttribute('data-one-more')).toBe('near');
+    expect(line.querySelector('button, a, [tabindex]')).toBeNull();
+    expect(button('Play Again').hasAttribute('data-autofocus')).toBe(true);
+
+    // Picked once: the store moving under the panel does not change it.
+    await act(async () => { useGameStore.setState({ todayBattles: 9 }); });
+    expect(panel.querySelector('[data-one-more]').textContent).toBe(nearLine);
+  });
+
+  // The closed gem till's Buy Gems tab lists where free gems still are, so the
+  // nudge stays, says the till is not open, and goes to that tab.
+  it('keeps the low-gems nudge while the gem till is closed, without promising an open till', async () => {
+    const onOpenShop = vi.fn();
+    await renderBoard({ onBackToMenu: () => {}, onOpenShop });
+    const panel = await concede();
+    expect(panel.querySelector('[data-one-more]')?.textContent).toBe(nearLine);
+    const nudge = panel.querySelector('[data-shop-nudge]');
+    expect(nudge?.getAttribute('data-shop-nudge')).toBe('gems');
+    expect(nudge.textContent).toBe(RESULT_NUDGE.gemsClosed);
+    expect(panel.textContent).not.toContain(RESULT_NUDGE.gemsOpen);
+    await act(async () => button('Visit Shop').click());
+    expect(onOpenShop).toHaveBeenCalledTimes(1);
+    expect(onOpenShop).toHaveBeenCalledWith('gems');
+  });
+
+  it('says the Shop is open all night once a till is open', async () => {
+    vi.stubEnv('VITE_PAYMENT_PROVIDER', 'ccbill');
+    await renderBoard({ onBackToMenu: () => {}, onOpenShop: () => {} });
+    const panel = await concede();
+    expect(panel.querySelector('[data-shop-nudge]')?.textContent).toBe(RESULT_NUDGE.gemsOpen);
+  });
+
+  it('lets the out-of-packs nudge give way to the line, and brings it back without one', async () => {
+    useGameStore.setState({ cardPacks: 0, gems: 100 });
+    const onOpenShop = vi.fn();
+    await renderBoard({ onBackToMenu: () => {}, onOpenShop });
+    let panel = await concede();
+    expect(panel.querySelector('[data-one-more]')?.textContent).toBe(nearLine);
+    expect(panel.querySelector('[data-shop-nudge]')).toBeNull();
+
+    // Nothing left to name next time: Play Again clears the line, and the
+    // nudge is back.
+    useGameStore.setState({ claimedChallenges: [...everyOther, d4.id] });
+    await act(async () => button('Play Again').click());
+    expect(container.querySelector('[data-one-more]')).toBeNull();
+    await keepHand();
+    panel = await concede();
+    expect(panel.querySelector('[data-one-more]')).toBeNull();
+    expect(panel.querySelector('[data-shop-nudge]')?.textContent).toBe(RESULT_NUDGE.packs);
+    await act(async () => button('Visit Shop').click());
+    expect(onOpenShop).toHaveBeenCalledWith('packs');
+  });
+
+  it.each([['premiumPacks'], ['legendaryPacks']])('never says out of packs to a player holding %s', async (kind) => {
+    // Nothing for the line to name, no coin packs, gems to spare: only the
+    // unopened Premium or Legendary pack stands between this and the nudge.
+    const everyChallenge = [...DAILY_POOL, ...WEEKLY_POOL].map((c) => c.id);
+    useGameStore.setState({
+      cardPacks: 0, premiumPacks: 0, legendaryPacks: 0, [kind]: 1, gems: 100, claimedChallenges: everyChallenge,
+    });
+    await renderBoard({ onBackToMenu: () => {}, onOpenShop: () => {} });
+    const panel = await concede();
+    expect(panel.querySelector('[data-one-more]')).toBeNull();
+    expect(panel.querySelector('[data-shop-nudge]')).toBeNull();
+    expect(panel.textContent).not.toContain(RESULT_NUDGE.packs);
+  });
+
+  it('names nothing after a practice hand or a Nightly', async () => {
+    await renderBoard({ practice: true, onBackToMenu: () => {} });
+    let panel = await concede();
+    expect(panel).not.toBeNull();
+    expect(panel.querySelector('[data-one-more]')).toBeNull();
+
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    useGameStore.setState({ todayBattles: d4.target - 2, claimedChallenges: everyOther });
+    await renderBoard({
+      onBackToMenu: () => {},
+      daily: {
+        key: '2027-01-01',
+        modifier: MODIFIERS.find((mod) => mod.id === 'open-bar'),
+        crewName: 'The Door Staff',
+        deck: ALL_CARDS.filter((card) => card.type === 'action').slice(0, 4),
+      },
+    });
+    panel = await concede();
+    expect(panel).not.toBeNull();
+    expect(useGameStore.getState().todayBattles).toBe(d4.target - 1);
+    expect(panel.querySelector('[data-one-more]')).toBeNull();
   });
 });

@@ -9,11 +9,15 @@
 // non-wrapping `flex` row of six buttons totalling 494px. Its parent wrapped,
 // but the row is a single flex item, so it pushed the whole document 52px
 // sideways and every screen below it scrolled horizontally.
-import { test, expect, bootToMainMenu, stubSupabase, passTheLanding, SLOW, sickChips } from './helpers/session.js';
+import { test, expect, bootToMainMenu, stubSupabase, passTheLanding, SLOW, sickChips, quietChallenges } from './helpers/session.js';
 // Pure, as door.js is: the rows the menu's clock is drawn from, so a line
 // dropped into any of them is measured here, not just the shipped ones.
 import { BAR_CLOCK } from '../src/lib/barClock.js';
 import { getCurrentSeason } from '../src/utils/season.js';
+import { ALL_CLEAR_BONUS, rewardWords } from '../src/stores/challenges.js';
+import {
+  ONE_MORE, ONE_MORE_MAX, ONE_MORE_LINES, RESULT_NUDGE, NUDGE_MAX, NUDGE_LINES,
+} from '../src/lib/oneMoreLines.js';
 
 const PHONE = { width: 390, height: 844 };
 
@@ -507,18 +511,52 @@ test.describe('the door', () => {
 // screen once the panel has settled (useDialog focused it while the panel was
 // still arriving at 85% of its size, so the scroll it did was for a shorter
 // panel). The four itemized rows are dropped from sight below 700px tall.
+//
+// The one-more line goes under them all. Its longest is the weekly all-clear
+// bonus, measured here beside everything else the panel can carry: every
+// weekly challenge finished and claimed, the bonus not, and gems low enough
+// for the nudge, which never gives way to the line.
+const weeklyBonus = ALL_CLEAR_BONUS.weekly;
+const longestLine = ONE_MORE.bonus({
+  period: 'weekly', gems: rewardWords('gems', weeklyBonus.gems), coins: rewardWords('coins', weeklyBonus.coins),
+});
+// A line `n` characters long, of the words in `sample`: what the longest line
+// a budget allows looks like, so the budget is measured, not just today's
+// longest line.
+const ofLength = (sample, n) => {
+  const words = sample.split(' ');
+  let out = '';
+  for (let i = 0; out.length < n; i += 1) out += `${out ? ' ' : ''}${words[i % words.length]}`;
+  return out.slice(0, n);
+};
+const bonusWaiting = () => {
+  const quiet = quietChallenges();
+  return {
+    ...quiet,
+    claimedChallenges: quiet.claimedChallenges.filter((id) => id !== weeklyBonus.key),
+    weekWins: 99, weekBestStreak: 99, weekNewCards: 99, weekCoinsEarned: 99999, weekPvpWins: 99,
+  };
+};
 for (const viewport of [
   { width: 320, height: 568 },
+  { width: 360, height: 640 },
   { width: 375, height: 553 },
   { width: 667, height: 375 },
   { width: 390, height: 844 },
 ]) {
-  for (const { name, state } of [
+  for (const { name, state, line } of [
     { name: 'a plain result', state: {} },
     {
-      // The most it carries: a level-up, a Battle Pass tier and the shop nudge.
+      // A level-up, a Battle Pass tier and the shop nudge, with no
+      // challenge to name.
       name: 'a level-up, a Battle Pass tier and the shop nudge',
-      state: { level: 1, xp: 95, seasonXP: 90, seasonKey: getCurrentSeason().key, gems: 0, cardPacks: 0 },
+      state: { level: 1, xp: 95, seasonXP: 90, seasonKey: getCurrentSeason().key, gems: 0, cardPacks: 0, ...quietChallenges() },
+    },
+    {
+      // The most it carries: all of that and the longest one-more line.
+      name: 'the longest one-more line, a level-up, a Battle Pass tier and the gem nudge',
+      state: { level: 1, xp: 95, seasonXP: 90, seasonKey: getCurrentSeason().key, gems: 0, cardPacks: 0, ...bonusWaiting() },
+      line: longestLine,
     },
   ]) {
     test.describe(`the result panel at ${viewport.width}x${viewport.height}`, () => {
@@ -539,6 +577,10 @@ for (const viewport of [
         const panel = page.getByRole('dialog', { name: 'Defeat' });
         await expect(panel).toBeVisible(SLOW);
         await expect(panel.getByRole('button', { name: 'Play Again' })).toBeFocused();
+        if (line) {
+          await expect(panel.locator('[data-one-more]')).toHaveText(line);
+          await expect(panel.locator('[data-shop-nudge="gems"]')).toBeVisible();
+        }
         await page.waitForTimeout(1200); // the panel arrives, then Play Again is scrolled back into view
 
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -569,6 +611,28 @@ for (const viewport of [
         const cards = await panel.getByRole('term').filter({ hasText: /^Cards played$/ }).locator('..').boundingBox();
         if (viewport.height > 700) expect(cards.height, 'the rows are missing on a tall screen').toBeGreaterThan(10);
         else expect(cards.width * cards.height, 'the rows are on a short screen').toBeLessThanOrEqual(4);
+
+        // The budgets in oneMoreLines.js are lines of these two slots at
+        // 320px. Each text is drawn in a copy of its slot's element, beside
+        // it, and its lines counted: the line shown, a line as long as the
+        // budget allows, and every nudge in the table.
+        if (line && viewport.width === 320) {
+          const linesIn = (selector, texts) => panel.locator(selector).evaluate((el, all) => all.map((text) => {
+            const probe = el.cloneNode(false);
+            probe.textContent = text;
+            el.after(probe);
+            const lines = Math.round(probe.getBoundingClientRect().height / parseFloat(getComputedStyle(probe).lineHeight));
+            probe.remove();
+            return { text, lines };
+          }), texts);
+          for (const drawn of await linesIn('[data-one-more]', [line, ofLength(line, ONE_MORE_MAX)])) {
+            expect(drawn.lines, `"${drawn.text}" takes more than ${ONE_MORE_LINES} lines`).toBeLessThanOrEqual(ONE_MORE_LINES);
+          }
+          const nudges = [...Object.values(RESULT_NUDGE), ofLength(RESULT_NUDGE.gemsClosed, NUDGE_MAX)];
+          for (const drawn of await linesIn('[data-shop-nudge]', nudges)) {
+            expect(drawn.lines, `"${drawn.text}" takes more than ${NUDGE_LINES} lines`).toBeLessThanOrEqual(NUDGE_LINES);
+          }
+        }
       });
     });
   }
