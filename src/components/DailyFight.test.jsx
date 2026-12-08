@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import DailyFight from './DailyFight';
-import { dailyFightFor } from '@/lib/dailyFight';
+import { dailyFightFor, nightlyNextLine, previousLocalDate, NIGHTLY_MILESTONES, packWords } from '@/lib/dailyFight';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -22,6 +22,8 @@ afterEach(() => {
 });
 
 const button = (name) => [...container.querySelectorAll('button')].find((b) => b.textContent.trim() === name);
+const cell = (term) => [...container.querySelectorAll('dt')].find((dt) => dt.textContent === term)?.nextElementSibling?.textContent;
+const nextLine = () => container.querySelector('[data-nightly-next]')?.textContent;
 
 describe('Nightly', () => {
   it('states the rules in plain words and starts the fight', async () => {
@@ -50,5 +52,35 @@ describe('Nightly', () => {
     expect(button('Take the seat')).toBeFalsy();
     expect(container.textContent).toContain('You already won tonight');
     expect(container.textContent).toContain('2');
+  });
+
+  // The Streak is the one a win tonight carries on, and the line under it
+  // names the next paying night and the wins left to it. Seeded one win short
+  // of the first paying night, read from the table rather than restated.
+  const first = NIGHTLY_MILESTONES[0];
+
+  it('shows a live streak and the wins left to the next payout', async () => {
+    const streak = first.night - 1;
+    const record = { dailyKey: previousLocalDate(fight.key), dailyResult: 'win', dailyStreak: streak, dailyBest: streak };
+    await act(async () => {
+      root.render(<DailyFight fight={fight} record={record} onClose={() => {}} onStart={() => {}} />);
+    });
+    expect(cell('Streak')).toBe(String(streak));
+    expect(nextLine()).toBe(nightlyNextLine(record, fight.key));
+    expect(nextLine()).toContain('1 to go');
+    expect(button('Take the seat')).toBeTruthy();
+  });
+
+  it('reads a dead streak as 0, with its best kept, and names the first payout', async () => {
+    const record = {
+      dailyKey: previousLocalDate(previousLocalDate(fight.key)), dailyResult: 'win', dailyStreak: 5, dailyBest: 5,
+    };
+    await act(async () => {
+      root.render(<DailyFight fight={fight} record={record} onClose={() => {}} onStart={() => {}} />);
+    });
+    expect(cell('Streak')).toBe('0');
+    expect(cell('Best')).toBe('5');
+    expect(nextLine()).toBe(nightlyNextLine({}, fight.key));
+    expect(nextLine()).toContain(`Win ${first.night} nights running: ${packWords(first.packs)}.`);
   });
 });

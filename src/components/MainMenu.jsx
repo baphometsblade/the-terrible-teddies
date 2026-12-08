@@ -24,7 +24,7 @@ import { pickLine } from '@/lib/mgmtNotes';
 import { chuckTip } from '@/lib/chuckTips';
 import { pulse } from '@/lib/haptics';
 import { TILE_LINES, streakLine, heroLineForVisit, footerLineForVisit, recordMenuVisit, SHIPPED_FOOTER } from '@/lib/menuLines';
-import { dailyFightFor } from '@/lib/dailyFight';
+import { localDateKey, nightlyReturn } from '@/lib/dailyFight';
 import { albumAttention, bookOf } from '@/lib/collectionBook';
 import { evergreenCards } from '@/data/seasonsCatalog';
 import CardFan from './CardFan';
@@ -223,6 +223,13 @@ const MainMenu = ({
   // is a chase, not a claim, so it badges without the brass trim.
   const album = albumAttention(bookOf(evergreenCards(ALL_CARDS), ownedCards), claimedSets);
 
+  // Tonight's sitting, in the words the result panel uses: the streak a win
+  // tonight would carry on, "Tomorrow" once it is lost (it used to say
+  // "Sat" here while the result said "Tomorrow").
+  const tonight = localDateKey();
+  const nightly = nightlyReturn({ dailyKey, dailyResult, dailyStreak }, tonight);
+  const nightlyBooked = dailyKey === tonight && Boolean(dailyResult);
+
   // Everything except Battle, which is the hero. `accent` marks the
   // destinations that are currently asking for attention, each with a badge
   // that says why.
@@ -250,10 +257,7 @@ const MainMenu = ({
     { id: 'wardrobe', title: 'Wardrobe', description: TILE_LINES.wardrobe, icon: Palette, action: onWardrobe },
     { id: 'pub', title: 'Pub Brawl', description: TILE_LINES.pub, icon: Beer, action: onPub },
     { id: 'nightly', title: 'Nightly', description: TILE_LINES.nightly, icon: Moon, action: onNightly,
-      badge: dailyKey === dailyFightFor().key && dailyResult
-        ? (dailyResult === 'win' ? `${dailyStreak} streak` : 'Sat')
-        : 'Open',
-      accent: !(dailyKey === dailyFightFor().key && dailyResult) },
+      badge: nightly.badge, accent: !nightlyBooked },
   ];
 
   return (

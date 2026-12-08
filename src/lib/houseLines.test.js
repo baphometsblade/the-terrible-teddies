@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  RECEIPT_FOOTERS, pickLine, LAST_CALL_BANNER, lastCallLog, TAB_COPY, BOARD_LINES, fillLine, LEAVE_ASIDE,
+  RECEIPT_FOOTERS, pickLine, LAST_CALL_BANNER, lastCallLog, TAB_COPY, BOARD_LINES, fillLine, LEAVE_ASIDE, leaveBody,
 } from './houseLines';
 import { OPPONENT_NAME } from '@/utils/teddyTalk';
 
@@ -16,6 +16,10 @@ const FOOTER_MAX = 44;
 const BANNER_MAX = 14;
 const LABEL_MAX = 16;
 const LOG_MAX = 80;
+//  - the leave dialog's body: it wraps, and what it has to fit is the dialog
+//    on a 320x568 phone with both answers still on screen, which
+//    e2e/nightly.spec.js measures with both streaks named.
+const LEAVE_BODY_MAX = 120;
 
 describe('RECEIPT_FOOTERS', () => {
   it('is a list of distinct, non-empty one-liners that each fit a receipt', () => {
@@ -222,5 +226,38 @@ describe('LEAVE_ASIDE', () => {
       expect(LEAVE_ASIDE[key].length, key).toBeLessThanOrEqual(48);
     }
     expect(LEAVE_ASIDE.leave).not.toBe(LEAVE_ASIDE.concede);
+  });
+});
+
+describe('leaveBody', () => {
+  const said = (options) => leaveBody(options).map((part) => part.text).join('');
+
+  it('says a loss plainly, and names every streak the loss ends', () => {
+    expect(said({})).toBe('It counts as a loss.');
+    expect(said({ leaving: true })).toBe('It counts as a loss. You’ll go back to the menu.');
+    expect(said({ winStreak: 4 })).toBe('It counts as a loss, and your 4-win streak ends here.');
+    // In a Nightly the streak the menu put on the line is named too.
+    expect(said({ nightlyStreak: 6 })).toBe('It counts as a loss, and your 6-night Nightly streak ends here.');
+    expect(said({ winStreak: 4, nightlyStreak: 6, leaving: true }))
+      .toBe('It counts as a loss, and your 4-win streak and your 6-night Nightly streak end here. You’ll go back to the menu.');
+  });
+
+  it('marks the streaks, and only them, for the brass', () => {
+    expect(leaveBody({ winStreak: 4, nightlyStreak: 6 }).filter((part) => part.streak).map((part) => part.text))
+      .toEqual(['4-win streak', '6-night Nightly streak']);
+    expect(leaveBody({}).some((part) => part.streak)).toBe(false);
+  });
+
+  it('fits the dialog in a plain voice, whatever the streaks', () => {
+    for (const leaving of [false, true]) {
+      for (const winStreak of [0, 1, 12, 999]) {
+        for (const nightlyStreak of [0, 1, 12, 999]) {
+          const line = said({ leaving, winStreak, nightlyStreak });
+          const label = `${leaving ? 'leave' : 'concede'}, ${winStreak} wins, ${nightlyStreak} nights`;
+          expect(line.length, label).toBeLessThanOrEqual(LEAVE_BODY_MAX);
+          expect(line, label).not.toMatch(/!/);
+        }
+      }
+    }
   });
 });

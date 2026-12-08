@@ -199,6 +199,14 @@ test('challenges dialog has no WCAG 2.1 A/AA violations', async ({ page }) => {
   await expectNoViolations(page, 'challenges dialog');
 });
 
+test('nightly dialog has no WCAG 2.1 A/AA violations', async ({ page }) => {
+  await page.getByRole('button', { name: 'Nightly', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Nightly' });
+  await expect(dialog).toBeVisible(SLOW);
+  await expect(dialog.locator('[data-nightly-next]')).toBeVisible();
+  await expectNoViolations(page, 'nightly dialog');
+});
+
 test('settings dialog has no WCAG 2.1 A/AA violations', async ({ page }) => {
   await page.getByRole('button', { name: 'Settings' }).click();
   await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible(SLOW);

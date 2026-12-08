@@ -4,7 +4,7 @@ import { useDialog } from '@/hooks/useDialog';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { Medallion } from '@/components/ui/game-chrome';
-import { LEAVE_ASIDE } from '@/lib/houseLines';
+import { LEAVE_ASIDE, leaveBody } from '@/lib/houseLines';
 
 const BUTTON = 'h-11 w-full rounded-xl px-4 font-display font-bold';
 
@@ -19,10 +19,16 @@ const BUTTON = 'h-11 w-full rounded-xl px-4 font-display font-bold';
  * Keep playing is first, so it takes the focus, and Escape means it too: the
  * safe answer is the one a stray key gives.
  *
+ * The body names every streak the loss ends (houseLines.js's leaveBody): in
+ * a Nightly that includes the nightly streak, which pays card packs, so the
+ * run the menu said was on the line is never left out of the question.
+ *
  * @param {'leave'|'concede'} mode which control asked: the menu, or Concede
  * @param {number} streak the win streak a loss would end (0 for none)
+ * @param {number} nightlyStreak the nightly streak a loss would end (0 for
+ *   none, and outside a Nightly)
  */
-export default function LeaveBattleDialog({ mode, streak, onKeepPlaying, onConcede }) {
+export default function LeaveBattleDialog({ mode, streak, nightlyStreak = 0, onKeepPlaying, onConcede }) {
   const ref = useDialog(onKeepPlaying);
   const leaving = mode === 'leave';
   return (
@@ -48,10 +54,9 @@ export default function LeaveBattleDialog({ mode, streak, onKeepPlaying, onConce
           {leaving ? 'Leave this battle?' : 'Concede this battle?'}
         </h2>
         <p id="leave-battle-body" className="mt-2 text-plush-200">
-          {streak > 0
-            ? <>It counts as a loss, and your <span className="font-bold text-brass-200">{streak}-win streak</span> ends here.</>
-            : 'It counts as a loss.'}
-          {leaving && ' You’ll go back to the menu.'}
+          {leaveBody({ leaving, winStreak: streak, nightlyStreak }).map((part, i) => (part.streak
+            ? <span key={i} className="font-bold text-brass-200">{part.text}</span>
+            : part.text))}
         </p>
         <p aria-hidden="true" data-leave-aside="" className="mt-2 text-sm italic text-plush-300">
           {leaving ? LEAVE_ASIDE.leave : LEAVE_ASIDE.concede}
