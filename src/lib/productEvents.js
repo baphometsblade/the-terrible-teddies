@@ -43,12 +43,20 @@ export function sanitizeProps(props) {
   return out;
 }
 
+// Counting must never cost a player anything: this runs inside the Shop's
+// effect, the store's subscriber (so inside the action that wrote, a battle's
+// result among them) and the screen observer, and a throw in any of those
+// takes the game down with it. A failed count is dropped.
 export function trackProduct(name, props) {
-  if (!productAnalyticsEnabled() || !EVENT_NAMES.has(name)) return;
-  analytics.trackEvent(name, sanitizeProps(props));
-  const index = FUNNEL.indexOf(name);
-  if (index >= 0) {
-    analytics.trackEvent('funnel', sanitizeProps({ step: name, step_index: index + 1 }));
+  try {
+    if (!productAnalyticsEnabled() || !EVENT_NAMES.has(name)) return;
+    analytics.trackEvent(name, sanitizeProps(props));
+    const index = FUNNEL.indexOf(name);
+    if (index >= 0) {
+      analytics.trackEvent('funnel', sanitizeProps({ step: name, step_index: index + 1 }));
+    }
+  } catch {
+    // Dropped, never rethrown.
   }
 }
 

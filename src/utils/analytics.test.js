@@ -82,3 +82,35 @@ describe('analytics.identify / reset (per-user attribution)', () => {
     expect(posthog.reset).toHaveBeenCalled();
   });
 });
+
+// productEvents and the screens call methods on the default export. A mock in
+// platform.test.js once stood in a trackEvent the real object did not have, so
+// every product event threw a TypeError as soon as a key was set and the Shop
+// crashed for each player who had allowed analytics. Every analytics.<method>()
+// call in src must name a function the real export carries.
+describe('the default export', () => {
+  it('carries every method src calls on it', async () => {
+    const { readdirSync, readFileSync, statSync } = await import('node:fs');
+    const { join, resolve } = await import('node:path');
+    const root = resolve(__dirname, '..');
+    const walk = (dir) => readdirSync(dir).flatMap((name) => {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) return name.startsWith('__') ? [] : walk(path);
+      return /\.(jsx?|tsx?)$/.test(name) && !/\.test\./.test(name) ? [path] : [];
+    });
+    const called = new Set();
+    for (const file of walk(root)) {
+      const text = readFileSync(file, 'utf8');
+      if (!/import analytics\b/.test(text)) continue;
+      for (const m of text.matchAll(/\banalytics\.([A-Za-z]+)\s*\(/g)) called.add(m[1]);
+    }
+    expect(called.size).toBeGreaterThan(0);
+    expect(called).toContain('trackEvent');
+    for (const method of called) expect(typeof analytics[method], method).toBe('function');
+  });
+
+  it('sends a raw event through trackEvent', () => {
+    analytics.trackEvent('shop_view', { tab: 'gems' });
+    expect(posthog.capture).toHaveBeenCalledWith('shop_view', { tab: 'gems' });
+  });
+});

@@ -131,6 +131,14 @@ const logEvent = (eventName, params = {}) => {
 };
 
 export const analytics = {
+  // The raw event, for callers that name their own (productEvents' funnel).
+  // It must live on the default export too: productEvents calls
+  // analytics.trackEvent, and without it every product event threw a
+  // TypeError the moment a key was set (the Shop's view crashed its dialog).
+  // analytics.test.js checks every analytics.<method>() call in src against
+  // this object.
+  trackEvent,
+
   init: (gaId) => {
     if (!isBrowser || !gaId || !isProduction) return;
   },

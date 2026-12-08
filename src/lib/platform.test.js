@@ -125,6 +125,14 @@ describe('product events', () => {
     ]);
     expect(eventsFromScreen('battle', 'battle', 'hard')).toEqual([]);
   });
+
+  // It runs inside the Shop's effect and the store's subscriber: a throw
+  // there crashes the dialog or the action that wrote, so a failed count is
+  // dropped instead.
+  it('never throws, whatever the analytics pipe does', () => {
+    analytics.trackEvent.mockImplementationOnce(() => { throw new TypeError('not a function'); });
+    expect(() => trackProduct('shop_view', { tab: 'gems' })).not.toThrow();
+  });
 });
 
 describe('feature flags', () => {
