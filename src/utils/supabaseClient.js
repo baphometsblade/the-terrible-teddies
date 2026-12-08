@@ -111,13 +111,20 @@ export const claimRetentionMark = async (mark) => {
   return { ok: true, fresh: data === true };
 };
 
-// Tonight's door. A missing migration, a signed-out session, or a closed
-// season answers null: the door stays hidden and nothing is credited.
+// Tonight's door. A signed-out session or a closed season answers null: the
+// door stays hidden and nothing is credited. So does a missing migration,
+// since asking again a few seconds later cannot make the function exist.
+// Anything else (a dropped connection, a server error, an expired token) is
+// thrown, not answered as "no door": the caller keeps the door it already
+// shows and asks again. Read as null, one blip hid tonight's button until
+// Brisbane midnight or a reload.
 const readPartyDoor = async (fn) => {
   const { data, error } = await supabase.rpc(fn);
   if (error) {
-    if (!titleRpcMissing(error)) console.error('Party door:', error.message);
-    return null;
+    if (titleRpcMissing(error)) return null;
+    const failure = new Error(`Party door: ${error.message || 'no answer'}`);
+    failure.code = String(error.code || '');
+    throw failure;
   }
   return parsePartyDoor(data);
 };

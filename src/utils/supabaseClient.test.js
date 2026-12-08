@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   supabase, getPlayerSave, putPlayerSave, NO_SESSION,
   ensurePlayerProfile, setPlayerUsername, syncBattleResult, syncPlayerLevel,
+  fetchPartyDoor, claimPartyDoorRpc,
 } from './supabaseClient';
 
 // With no usable session (an expired token whose refresh is failing, which
@@ -71,5 +72,41 @@ describe('profile and battle sync', () => {
     });
     expect(rpc).toHaveBeenNthCalledWith(4, 'sync_player_level', { p_level: 3, p_xp: 40 });
     for (const [, args] of rpc.mock.calls) expect(args).not.toHaveProperty('p_user_id');
+  });
+});
+
+describe("tonight's party door", () => {
+  const OPEN = {
+    ok: true, open: true, season_id: 'naughty-list', door_date: '2026-12-05',
+    night: 5, nights: 37, coins: 40, purse: 0, opened: [],
+  };
+
+  it('answers the door, or null for a closed season or a signed-out session', async () => {
+    const rpc = vi.spyOn(supabase, 'rpc').mockResolvedValueOnce({ data: OPEN, error: null });
+    expect(await fetchPartyDoor()).toMatchObject({ doorDate: '2026-12-05', claimed: false });
+    expect(rpc).toHaveBeenCalledWith('party_door_view');
+    rpc.mockResolvedValueOnce({ data: { ok: true, open: false }, error: null });
+    expect(await fetchPartyDoor()).toBeNull();
+    rpc.mockResolvedValueOnce({ data: { ok: false, reason: 'signed_out' }, error: null });
+    expect(await fetchPartyDoor()).toBeNull();
+  });
+
+  it('answers null for a missing migration, which asking again cannot fix', async () => {
+    const rpc = vi.spyOn(supabase, 'rpc');
+    for (const code of ['PGRST202', 'PGRST205', '42883', '42P01']) {
+      rpc.mockResolvedValueOnce({ data: null, error: { code, message: 'missing' } });
+      expect(await fetchPartyDoor()).toBeNull();
+    }
+  });
+
+  it('throws a dropped connection or a server error rather than reading it as no door', async () => {
+    const rpc = vi.spyOn(supabase, 'rpc');
+    rpc.mockResolvedValueOnce({ data: null, error: { code: '', message: 'TypeError: Failed to fetch' } });
+    await expect(fetchPartyDoor()).rejects.toThrow('Failed to fetch');
+    rpc.mockResolvedValueOnce({ data: null, error: { code: 'PGRST301', message: 'JWT expired' } });
+    await expect(fetchPartyDoor()).rejects.toMatchObject({ code: 'PGRST301' });
+    rpc.mockResolvedValueOnce({ data: null, error: { code: 'PT429', message: 'slow down' } });
+    await expect(claimPartyDoorRpc()).rejects.toMatchObject({ code: 'PT429' });
+    expect(rpc).toHaveBeenLastCalledWith('claim_party_door');
   });
 });

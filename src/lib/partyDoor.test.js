@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   PARTY_BUTTON, PARTY_DONE, PARTY_DOOR_COINS, PARTY_KICKER, PARTY_PURSE_CAP, PARTY_QUIET, PARTY_SEE,
-  brisbaneDate, cellLabel, doorWindow, msUntilBrisbaneDate, parsePartyDoor, partyDoorStale,
+  brisbaneDate, cellLabel, doorWindow, lastBrisbaneMidnight, msUntilBrisbaneDate, parsePartyDoor, partyDoorStale,
   partyNight, partyOffer, partyPaid, partyShut, shiftIsoDate,
 } from './partyDoor';
 
@@ -85,6 +85,10 @@ describe('the party door', () => {
     expect(partyDoorStale('2026-12-04', before)).toBe(false);
     expect(partyDoorStale('2026-12-04', after)).toBe(true);
     expect(partyDoorStale('', after)).toBe(false);
+    // The boundary a read must start after to answer for tonight.
+    expect(lastBrisbaneMidnight(before.getTime())).toBe(Date.parse('2026-12-03T14:00:00.000Z'));
+    expect(lastBrisbaneMidnight(after.getTime())).toBe(after.getTime());
+    expect(lastBrisbaneMidnight(after.getTime() + 1)).toBe(after.getTime());
   });
 
   it('matches the migration: fixed coins, no client date, definer, and no anon execute', () => {

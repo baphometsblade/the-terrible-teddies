@@ -123,3 +123,21 @@ test('a signed-in player opens tonight once, on every phone', async ({ page }) =
     await expect(shop).toBeHidden();
   }
 });
+
+test("a dropped read does not hide tonight's door: the menu asks again", async ({ page }) => {
+  test.setTimeout(90_000);
+  let asked = 0;
+  await page.route('**/rest/v1/rpc/party_door_view**', (route) => {
+    asked += 1;
+    // The first two reads never reach the house, as on a phone between
+    // towers. Each used to read as "no door tonight", and nothing asked
+    // again until Brisbane midnight or a reload.
+    if (asked <= 2) return route.abort('failed');
+    return route.fulfill({ json: OPEN });
+  });
+  await page.reload();
+  const banner = page.getByRole('region', { name: 'The Naughty List' });
+  await expect(banner).toBeVisible(SLOW);
+  await expect(banner.locator('[data-party-door]')).toHaveText(partyShut(5, 37), { timeout: 30_000 });
+  expect(asked).toBeGreaterThanOrEqual(3);
+});

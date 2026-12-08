@@ -106,6 +106,14 @@ export function msUntilBrisbaneDate(now = Date.now()) {
   return into === 0 ? DAY_MS : DAY_MS - into;
 }
 
+/**
+ * The most recent Brisbane midnight at or before `now`, in epoch ms. A read
+ * that started before it answered for the previous night.
+ */
+export function lastBrisbaneMidnight(now = Date.now()) {
+  return now + msUntilBrisbaneDate(now) - DAY_MS;
+}
+
 /** True when the door on screen is a previous Brisbane date. */
 export function partyDoorStale(doorDate, now = new Date()) {
   if (typeof doorDate !== 'string' || doorDate.length === 0) return false;
