@@ -5,6 +5,7 @@ import analytics from '@/utils/analytics';
 import { noteFailure, noteSuccess } from './supabaseHealth.js';
 import { isRetryableError, withRetry } from './retry.js';
 import { startWebVitals } from './webVitals.js';
+import { nightlyMilestone } from './dailyFight.js';
 
 // Product analytics. No name, no email, no account id — the allowlist below
 // is the entire payload. Nothing is sent unless VITE_PRODUCT_ANALYTICS is on
@@ -15,7 +16,16 @@ export const FUNNEL = Object.freeze(['shop_view', 'pack_open', 'match_start', 'm
 
 // gem_interest: the closed gem shop's "which would you buy" pick (a bundle
 // id or 'none'), the demand reading for before the till opens.
-const EVENT_NAMES = new Set([...FUNNEL, 'funnel', 'web_vital', 'gem_interest']);
+// The 2026-12-08 upgrades, each counted so it can be judged:
+//   practice_start {first}        a guest sits down for a hand before an account
+//   signup {after_practice}       an account made (the address may still need confirming)
+//   play_again {nudged, practice} Play Again, and whether a one-more line was up
+//   streak_payout {value}         the nightly streak paid this many card packs
+const EVENT_NAMES = new Set([
+  ...FUNNEL, 'funnel', 'web_vital', 'gem_interest',
+  'practice_start', 'signup', 'play_again', 'streak_payout',
+]);
+const FLAGS = ['first', 'after_practice', 'nudged', 'practice'];
 const TIERS = new Set(['regular', 'premium', 'legendary']);
 const DIFFICULTIES = new Set(['easy', 'normal', 'hard']);
 const METRICS = new Set(['LCP', 'INP', 'CLS', 'FCP', 'TTFB']);
@@ -42,6 +52,7 @@ export function sanitizeProps(props) {
     out.value = props.value;
   }
   if (typeof props.over_budget === 'boolean') out.over_budget = props.over_budget;
+  for (const flag of FLAGS) if (typeof props[flag] === 'boolean') out[flag] = props[flag];
   if (typeof props.bundle === 'string' && /^(gems_[a-z]{1,12}|none)$/.test(props.bundle)) out.bundle = props.bundle;
   return out;
 }
@@ -85,6 +96,16 @@ export function eventsFromStoreChange(prev, next) {
   const held = tiers.filter(([key]) => Number(next[key]) === Number(prev[key]));
   if (battles === 0 && dropped.length === 1 && held.length === 2) {
     events.push({ name: 'pack_open', props: { tier: dropped[0][1] } });
+  }
+  // The nightly streak's payout lands in one write with the streak's step
+  // (recordDailyResult): the streak up by one, no battle booked in the same
+  // write, and exactly the packs that night pays. A save taken from the
+  // account moves many fields at once and does not read as one.
+  const paidPacks = Number(next.cardPacks) - Number(prev.cardPacks);
+  const streak = Number(next.dailyStreak);
+  if (battles === 0 && streak === Number(prev.dailyStreak) + 1 && paidPacks > 0
+    && nightlyMilestone(streak)?.packs === paidPacks) {
+    events.push({ name: 'streak_payout', props: { value: paidPacks } });
   }
   return events;
 }

@@ -46,6 +46,7 @@ import { levelUpToast } from './lib/levelUpToast';
 import { preloadCardThumbs } from './lib/preloadArt';
 import { loadingTip } from './lib/loadingTips';
 import { tutorialDue } from './lib/firstNight';
+import { practiceGate } from './lib/practice';
 import BarMusic from './components/BarMusic';
 import {
   captureFriendInvite, clearFriendInvite, presenceForScreen, readFriendInvite,
@@ -195,6 +196,11 @@ function AppScreens() {
     if (screen === 'game') preloadCardThumbs(useGameStore.getState().currentDeck);
   }, []);
   const startPractice = useCallback(() => {
+    // Counted (with consent) so practice-first can be judged: whether this
+    // device had played a hand before. Lazy, like the rest of productEvents,
+    // so the sign-in screen's chunk does not carry it.
+    const first = practiceGate(useGameStore.getState()) === 'offer';
+    import('./lib/productEvents').then((mod) => mod.trackProduct('practice_start', { first })).catch(() => {});
     preloadCardThumbs(useGameStore.getState().currentDeck);
     setPracticing(true);
   }, []);

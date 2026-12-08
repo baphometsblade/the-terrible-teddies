@@ -202,7 +202,14 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
       const { data, error } = await supabase.auth.signUp({ email, password });
       if (error) {
         outcome = failure(error);
-      } else if (!data?.session) {
+      } else {
+        // An account made, counted (with consent) with whether a hand was
+        // played here first: practice-first's conversion. Lazy import, as
+        // App's is, to keep productEvents off the boot path.
+        const afterPractice = gate === 'kept';
+        import('@/lib/productEvents').then((mod) => mod.trackProduct('signup', { after_practice: afterPractice })).catch(() => {});
+      }
+      if (!error && !data?.session) {
         // The server wants the address confirmed first. (With confirmation
         // off it signs the player straight in, and the auth listener takes
         // them on to the game; there is nothing to say here.)

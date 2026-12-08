@@ -14,6 +14,9 @@ vi.mock('../../utils/supabaseClient', () => ({
 // jsdom has no canvas to throw confetti on; the tests only need to know it
 // was asked for.
 vi.mock('@/lib/celebrate', () => ({ celebrate: vi.fn() }));
+// The product count is asserted on; the real one needs consent and a key.
+vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
+import { trackProduct } from '@/lib/productEvents';
 // A finished fight posts its tape. There is no backend here, and the client
 // reads a session off supabase, which the store mock above does not export.
 vi.mock('@/lib/replay/client', () => ({
@@ -1179,6 +1182,16 @@ describe('GameBoard one more', () => {
     // Picked once: the store moving under the panel does not change it.
     await act(async () => { useGameStore.setState({ todayBattles: 9 }); });
     expect(panel.querySelector('[data-one-more]').textContent).toBe(nearLine);
+  });
+
+  // The one-more line is judged by whether players take the next fight with
+  // it up: Play Again is counted with that, and nothing about the line's text.
+  it('counts Play Again with whether a one-more line was up', async () => {
+    trackProduct.mockClear();
+    await renderBoard({ onBackToMenu: () => {}, onOpenShop: () => {} });
+    await concede();
+    await act(async () => button('Play Again').click());
+    expect(trackProduct).toHaveBeenCalledWith('play_again', { nudged: true, practice: false });
   });
 
   // The closed gem till's Buy Gems tab lists where free gems still are, so the

@@ -16,6 +16,7 @@ import { resolveArrival } from '@/lib/arrivals';
 import { pickQuip, startPoolFor, OPPONENT_NAME } from '../../utils/teddyTalk';
 import { pickResultCopy, RESULT_TITLES, RESULT_SUBLINES } from '../../utils/resultLines';
 import { oneMoreFor } from '@/lib/oneMore';
+import { trackProduct } from '@/lib/productEvents';
 import { RESULT_NUDGE } from '@/lib/oneMoreLines';
 import { paymentProvider } from '@/lib/paymentProvider';
 import { LAST_CALL_BANNER, lastCallLog, BOARD_LINES, fillLine, pickLine } from '@/lib/houseLines';
@@ -3294,6 +3295,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     data-autofocus={practice ? undefined : ''}
                     onClick={(e) => {
                       if (viaKeys(e)) refocusRef.current = { kind: 'turn', from: e.currentTarget };
+                      // Whether a one-more line (oneMore.js) was up when the
+                      // player chose another fight: the measure of that line.
+                      trackProduct('play_again', { nudged: Boolean(oneMore), practice: Boolean(practice) });
                       restartGame();
                     }}
                     className={`${ACTION} ${practice ? 'btn-glass w-full' : 'btn-brass min-w-[8rem]'}`}

@@ -112,6 +112,37 @@ describe('product events', () => {
     expect(sanitizeProps({ tier: 'premium', won: false, difficulty: 'hard', tab: 'Gems', metric: 'LCP' }).tab).toBeUndefined();
   });
 
+  it('counts the upgrades with their flags and nothing else', () => {
+    analytics.trackEvent.mockClear();
+    trackProduct('practice_start', { first: true, email: 'a@b.c' });
+    trackProduct('signup', { after_practice: false, email: 'a@b.c', password: 'x' });
+    trackProduct('play_again', { nudged: true, practice: false, line: 'free text' });
+    trackProduct('streak_payout', { value: 2 });
+    expect(analytics.trackEvent.mock.calls).toEqual([
+      ['practice_start', { first: true }],
+      ['signup', { after_practice: false }],
+      ['play_again', { nudged: true, practice: false }],
+      ['streak_payout', { value: 2 }],
+    ]);
+    expect(sanitizeProps({ first: 'yes', nudged: 1, practice: null })).toEqual({});
+  });
+
+  it('reads a nightly streak payout from its one write, and not from a save taken whole', () => {
+    const prev = { totalBattles: 4, totalWins: 3, cardPacks: 0, premiumPacks: 0, legendaryPacks: 0, dailyStreak: 2 };
+    expect(eventsFromStoreChange(prev, { ...prev, dailyStreak: 3, cardPacks: 1 })).toEqual([
+      { name: 'streak_payout', props: { value: 1 } },
+    ]);
+    expect(eventsFromStoreChange({ ...prev, dailyStreak: 6 }, { ...prev, dailyStreak: 7, cardPacks: 2 })).toEqual([
+      { name: 'streak_payout', props: { value: 2 } },
+    ]);
+    // A night that pays nothing, a jump of several nights, a pack count that
+    // is not the night's, and a battle in the same write: none is a payout.
+    expect(eventsFromStoreChange(prev, { ...prev, dailyStreak: 3 }).map((e) => e.name)).not.toContain('streak_payout');
+    expect(eventsFromStoreChange(prev, { ...prev, dailyStreak: 7, cardPacks: 2 }).map((e) => e.name)).not.toContain('streak_payout');
+    expect(eventsFromStoreChange(prev, { ...prev, dailyStreak: 3, cardPacks: 5 }).map((e) => e.name)).not.toContain('streak_payout');
+    expect(eventsFromStoreChange(prev, { ...prev, totalBattles: 5, dailyStreak: 3, cardPacks: 1 }).map((e) => e.name)).not.toContain('streak_payout');
+  });
+
   it('counts a gem pick as its bundle id or none, and nothing else, with no funnel step', () => {
     analytics.trackEvent.mockClear();
     trackProduct('gem_interest', { bundle: 'gems_large', price: 9.99, email: 'a@b.c' });
