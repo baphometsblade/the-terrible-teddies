@@ -9,6 +9,7 @@ import { PASSWORD_MIN_LENGTH } from '@/lib/authLanding';
 import { ALL_CARDS, useGameStore } from '../stores/gameStore';
 import { CONTENT_NOTICE } from '@/lib/contentNotice';
 import { PRACTICE, practiceGate, practiceLead } from '@/lib/practice';
+import { arrivalVia } from '@/lib/arrival';
 import { focusWhenReady } from '@/lib/screenFocus';
 import CardFan from './CardFan';
 import SeasonLine from './SeasonLine';
@@ -207,7 +208,7 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
         // played here first: practice-first's conversion. Lazy import, as
         // App's is, to keep productEvents off the boot path.
         const afterPractice = gate === 'kept';
-        import('@/lib/productEvents').then((mod) => mod.trackProduct('signup', { after_practice: afterPractice })).catch(() => {});
+        import('@/lib/productEvents').then((mod) => mod.trackProduct('signup', { after_practice: afterPractice, via: arrivalVia() })).catch(() => {});
       }
       if (!error && !data?.session) {
         // The server wants the address confirmed first. (With confirmation

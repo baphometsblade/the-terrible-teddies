@@ -7,7 +7,10 @@ import { isAdminPath, showPublicLanding } from './publicPaths';
 import { RECOVERY_RESUME_KEY } from './authLanding';
 import { DOOR_KEY, doorRecord } from './door';
 import { backoffMs, isRetryableError, withRetry } from './retry';
-import { eventsFromScreen, eventsFromStoreChange, productAnalyticsEnabled, sanitizeProps, trackProduct } from './productEvents';
+import {
+  SHARE_OUTCOMES, SHARE_SURFACES, eventsFromScreen, eventsFromStoreChange, productAnalyticsEnabled, sanitizeProps, trackProduct,
+} from './productEvents';
+import { ARRIVALS } from './arrival';
 import { flagEnabled, loadFeatureFlags, parseFlagRows, resetFlagsForTests } from './featureFlags';
 import { accountActionMessage, clearLocalAccount, isExportPayload } from './accountData';
 import { readSentryDsn } from './sentry';
@@ -143,6 +146,29 @@ describe('product events', () => {
     expect(eventsFromStoreChange(prev, { ...prev, dailyStreak: 7, cardPacks: 2 }).map((e) => e.name)).not.toContain('streak_payout');
     expect(eventsFromStoreChange(prev, { ...prev, dailyStreak: 3, cardPacks: 5 }).map((e) => e.name)).not.toContain('streak_payout');
     expect(eventsFromStoreChange(prev, { ...prev, totalBattles: 5, dailyStreak: 3, cardPacks: 1 }).map((e) => e.name)).not.toContain('streak_payout');
+  });
+
+  it('counts a share as its surface and outcome, and an arrival as one of the named links', () => {
+    analytics.trackEvent.mockClear();
+    trackProduct('share', { surface: 'pull', outcome: 'shared', text: 'A pack opened', url: 'https://x' });
+    trackProduct('share', { surface: 'replay', outcome: 'copied', code: 'abc12345' });
+    trackProduct('practice_start', { first: true, via: 'pull' });
+    trackProduct('signup', { after_practice: true, via: 'replay' });
+    trackProduct('practice_start', { first: false, via: null });
+    expect(analytics.trackEvent.mock.calls).toEqual([
+      ['share', { surface: 'pull', outcome: 'shared' }],
+      ['share', { surface: 'replay', outcome: 'copied' }],
+      ['practice_start', { first: true, via: 'pull' }],
+      ['signup', { after_practice: true, via: 'replay' }],
+      ['practice_start', { first: false }],
+    ]);
+    for (const outcome of SHARE_OUTCOMES) expect(sanitizeProps({ outcome })).toEqual({ outcome });
+    for (const surface of SHARE_SURFACES) expect(sanitizeProps({ surface })).toEqual({ surface });
+    for (const via of ARRIVALS) expect(sanitizeProps({ via })).toEqual({ via });
+    // Anything else is dropped: a free-text place, a URL, a code, a case change.
+    for (const bad of ['Pull', 'pull ', 'https://terribleteddies.vercel.app/?replay=abc', 'abc12345', 42, true]) {
+      expect(sanitizeProps({ surface: bad, outcome: bad, via: bad })).toEqual({});
+    }
   });
 
   it('counts a gem pick as its bundle id or none, and nothing else, with no funnel step', () => {

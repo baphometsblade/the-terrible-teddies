@@ -4,6 +4,7 @@ import '@fontsource/baloo-2/latin-600.css'
 import '@fontsource/baloo-2/latin-800.css'
 import './index.css'
 import { applyBootPrefs, readBootPrefs } from './lib/bootPrefs'
+import { noteArrival } from './lib/arrival'
 import { armInstallPrompt, registerShell } from './lib/pwa'
 import ErrorBoundary from './components/ErrorBoundary'
 import OfflineNotice from './components/OfflineNotice'
@@ -27,6 +28,9 @@ const App = lazy(() => import('./App.jsx'))
 const LegalPage = lazy(() => import('./components/LegalPage'))
 const AdminDashboard = lazy(() => import('./components/AdminDashboard'))
 
+// Whether this visit came through a link a player shared, read before App's
+// effects strip the address. Memory only; see lib/arrival.js.
+noteArrival(window.location.search)
 // The door's motion, type size and palette, from the persist record, before
 // the game chunk arrives. The store takes the same attributes over once it loads.
 applyBootPrefs(readBootPrefs())

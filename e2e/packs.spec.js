@@ -7,7 +7,7 @@
 // storefront whose unaffordable tiles went dead. None of it depends on what a
 // pack happens to pull: the assertions hold for any roll.
 import { test, expect, bootToMainMenu, SLOW } from './helpers/session.js';
-import { PUBLIC_SITE_ORIGIN } from '../src/lib/publicCopy.js';
+import { shareLink } from '../src/lib/arrival.js';
 
 const RANK = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
 
@@ -570,7 +570,7 @@ test('shares a finished pull as a tally and the front door', async ({ page }) =>
   await expect(share).toBeVisible(SLOW);
   const shown = (await dialog.locator('[data-flavor-name]').innerText()).trim();
   await share.click();
-  await expect.poll(() => page.evaluate(() => window.__shared && window.__shared.url)).toBe(`${PUBLIC_SITE_ORIGIN}/`);
+  await expect.poll(() => page.evaluate(() => window.__shared && window.__shared.url)).toBe(shareLink('pull'));
   const payload = await page.evaluate(() => window.__shared);
   expect(payload.text).toMatch(/18\+/);
   expect(payload.text).not.toContain(shown);

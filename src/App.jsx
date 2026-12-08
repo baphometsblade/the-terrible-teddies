@@ -47,6 +47,7 @@ import { preloadCardThumbs } from './lib/preloadArt';
 import { loadingTip } from './lib/loadingTips';
 import { tutorialDue } from './lib/firstNight';
 import { practiceGate } from './lib/practice';
+import { arrivalVia } from './lib/arrival';
 import BarMusic from './components/BarMusic';
 import {
   captureFriendInvite, clearFriendInvite, presenceForScreen, readFriendInvite,
@@ -200,7 +201,7 @@ function AppScreens() {
     // device had played a hand before. Lazy, like the rest of productEvents,
     // so the sign-in screen's chunk does not carry it.
     const first = practiceGate(useGameStore.getState()) === 'offer';
-    import('./lib/productEvents').then((mod) => mod.trackProduct('practice_start', { first })).catch(() => {});
+    import('./lib/productEvents').then((mod) => mod.trackProduct('practice_start', { first, via: arrivalVia() })).catch(() => {});
     preloadCardThumbs(useGameStore.getState().currentDeck);
     setPracticing(true);
   }, []);

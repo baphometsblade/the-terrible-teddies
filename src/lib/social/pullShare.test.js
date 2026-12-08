@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ALL_CARDS } from '@/stores/gameStore';
 import { PUBLIC_SITE_ORIGIN } from '../publicCopy.js';
+import { shareLink } from '../arrival.js';
 import { TIER_ASIDES } from './ladder.js';
 import { drawPullCard, pullSpec, pullWords, sharePull } from './pullShare.js';
 
@@ -11,7 +12,10 @@ describe('a shared pull stays on the public side of the door', () => {
     const cards = ALL_CARDS.slice(0, 12);
     const spec = pullSpec(cards);
     const words = pullWords(spec);
-    expect(spec.url).toBe(`${PUBLIC_SITE_ORIGIN}/`);
+    expect(spec.url).toBe(shareLink('pull'));
+    // The front door itself, with only the share's tag on it: no card, no code.
+    expect(new URL(spec.url).origin + new URL(spec.url).pathname).toBe(`${PUBLIC_SITE_ORIGIN}/`);
+    expect([...new URL(spec.url).searchParams.keys()]).toEqual(['utm_source', 'utm_medium']);
     expect(words).toMatch(/18\+/);
     expect(words).not.toMatch(EXPLICIT);
     const counts = { common: 0, uncommon: 0, rare: 0, epic: 0, legendary: 0 };
@@ -42,7 +46,7 @@ describe('a shared pull stays on the public side of the door', () => {
     ]).line).toBe('1 common · 2 rare · 1 legendary');
     const empty = pullSpec([]);
     expect(empty.line).toBe('The table is set');
-    expect(empty.url).toBe(`${PUBLIC_SITE_ORIGIN}/`);
+    expect(empty.url).toBe(shareLink('pull'));
     expect(pullSpec([{ rarity: 'nope', name: 'Secret Name' }]).line).toBe('The table is set');
     expect(pullWords(pullSpec([{ name: 'Secret Name', description: 'a private joke' }]))).not.toContain('Secret');
   });
@@ -72,7 +76,7 @@ describe('a shared pull stays on the public side of the door', () => {
     const share = vi.fn(() => Promise.resolve());
     expect(await sharePull(spec, blob, { share, canShare: () => false })).toBe('shared-text');
     expect(share).toHaveBeenCalledWith(expect.objectContaining({
-      url: `${PUBLIC_SITE_ORIGIN}/`,
+      url: shareLink('pull'),
       title: 'Terrible Teddies',
     }));
     expect(share.mock.calls[0][0].text).toMatch(/18\+/);
@@ -81,7 +85,7 @@ describe('a shared pull stays on the public side of the door', () => {
     const writeText = vi.fn(() => Promise.resolve());
     vi.stubGlobal('navigator', { clipboard: { writeText } });
     expect(await sharePull(spec, blob, {})).toBe('copied');
-    expect(writeText).toHaveBeenCalledWith(expect.stringContaining(`${PUBLIC_SITE_ORIGIN}/`));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining(shareLink('pull')));
 
     const cancelled = {
       share: () => Promise.reject(Object.assign(new Error('nope'), { name: 'AbortError' })),

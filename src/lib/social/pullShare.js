@@ -3,7 +3,7 @@
 // and a link to the public front door — the same page a crawler already
 // previews, which still asks the year of birth before the game mounts.
 
-import { PUBLIC_SITE_ORIGIN } from '../publicCopy.js';
+import { shareLink } from '../arrival.js';
 import { RARITY_ORDER } from '../rarity.js';
 import { canvasBlob, copyText, shareCard } from './victoryCard.js';
 
@@ -49,7 +49,9 @@ export function pullSpec(cards = []) {
     fileName: 'terrible-teddies-pull.png',
     shareText,
     shareTitle: 'Terrible Teddies',
-    url: `${PUBLIC_SITE_ORIGIN}/`,
+    // The front door, tagged as a pull's share so an arrival through it can
+    // be told from the untagged door (lib/arrival.js).
+    url: shareLink('pull'),
     aria: `Share this pull. ${line}. 18 plus.`,
     counts,
   };

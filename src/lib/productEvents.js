@@ -6,6 +6,7 @@ import { noteFailure, noteSuccess } from './supabaseHealth.js';
 import { isRetryableError, withRetry } from './retry.js';
 import { startWebVitals } from './webVitals.js';
 import { nightlyMilestone } from './dailyFight.js';
+import { ARRIVALS } from './arrival.js';
 
 // Product analytics. No name, no email, no account id — the allowlist below
 // is the entire payload. Nothing is sent unless VITE_PRODUCT_ANALYTICS is on
@@ -22,11 +23,25 @@ export const FUNNEL = Object.freeze(['shop_view', 'pack_open', 'match_start', 'm
 //   result_shown {nudged, practice} a result panel that offers Play Again
 //   play_again {nudged, practice} Play Again, and whether a one-more line was up
 //   streak_payout {value}         the nightly streak paid this many card packs
+// And whether sharing brings anyone in:
+//   share {surface, outcome}      a share control was used, and what became of it
+//   via (on practice_start and signup) the shared link this visit arrived
+//                                 through (lib/arrival.js); absent for the front door
 const EVENT_NAMES = new Set([
   ...FUNNEL, 'funnel', 'web_vital', 'gem_interest',
   'practice_start', 'signup', 'result_shown', 'play_again', 'streak_payout',
+  'share',
 ]);
 const FLAGS = ['first', 'after_practice', 'nudged', 'practice'];
+// Where a share was made. 'nightly' and 'ladder' are named before their
+// controls ship, so those can count from their first day.
+export const SHARE_SURFACES = Object.freeze(['pull', 'replay', 'nightly', 'ladder']);
+// What became of it: shareCard()'s answers ('shared', 'shared-text',
+// 'dismissed', 'download'), a copied link, the replay feed's 'friends', a
+// link left on screen to copy by hand ('shown'), or the server refusing.
+export const SHARE_OUTCOMES = Object.freeze([
+  'shared', 'shared-text', 'copied', 'download', 'dismissed', 'friends', 'shown', 'failed',
+]);
 const TIERS = new Set(['regular', 'premium', 'legendary']);
 const DIFFICULTIES = new Set(['easy', 'normal', 'hard']);
 const METRICS = new Set(['LCP', 'INP', 'CLS', 'FCP', 'TTFB']);
@@ -55,6 +70,9 @@ export function sanitizeProps(props) {
   if (typeof props.over_budget === 'boolean') out.over_budget = props.over_budget;
   for (const flag of FLAGS) if (typeof props[flag] === 'boolean') out[flag] = props[flag];
   if (typeof props.bundle === 'string' && /^(gems_[a-z]{1,12}|none)$/.test(props.bundle)) out.bundle = props.bundle;
+  if (SHARE_SURFACES.includes(props.surface)) out.surface = props.surface;
+  if (SHARE_OUTCOMES.includes(props.outcome)) out.outcome = props.outcome;
+  if (ARRIVALS.includes(props.via)) out.via = props.via;
   return out;
 }
 

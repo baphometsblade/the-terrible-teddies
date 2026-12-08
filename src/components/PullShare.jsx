@@ -3,6 +3,7 @@ import { Share2 } from 'lucide-react';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { canvasBlob, drawPullCard, pullSpec, sharePull, PULL_W, PULL_H } from '@/lib/social/pullShare';
+import { trackProduct } from '@/lib/productEvents';
 
 const ACTION = `inline-flex items-center justify-center gap-2 h-11 rounded-xl px-4 font-display text-base font-bold whitespace-nowrap ${FOCUS_OUTLINE}`;
 
@@ -66,6 +67,9 @@ const PullShare = ({ cards }) => {
     try {
       const how = await sharePull(spec, prepared.current);
       setNote(NOTE[how] || '');
+      // Counted (with consent): whether players share a pull, and whether
+      // the sheet went out or was dismissed. The words and cards never are.
+      trackProduct('share', { surface: 'pull', outcome: how });
     } finally {
       busy.current = false;
     }

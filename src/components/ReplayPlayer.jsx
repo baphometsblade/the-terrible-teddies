@@ -7,6 +7,7 @@ import { playLog } from '@/lib/replay/codec';
 import { loadReplay, shareReplay, starReplay } from '@/lib/replay/client';
 import { PUBLIC_ORIGIN } from '@/lib/social/ladder';
 import { copyText } from '@/lib/social/victoryCard';
+import { trackProduct } from '@/lib/productEvents';
 
 const btn = `inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl px-3 font-display font-bold ${FOCUS_OUTLINE}`;
 
@@ -174,14 +175,21 @@ const ReplayPlayer = ({ target, onClose }) => {
             {meta.starred ? 'Starred' : 'Star it'}
           </button>
           <button type="button" className={`${btn} btn-glass`} onClick={() => shareReplay(meta.id, 'friends').then((result) => {
+            // Counted (with consent), as every share control is: which one,
+            // and what became of it. Never the replay or who is in it.
+            trackProduct('share', { surface: 'replay', outcome: result?.ok ? 'friends' : 'failed' });
             if (result?.ok) setNotice('Your friends can watch this from their feed.');
           })}>
             Friends can watch
           </button>
           <button type="button" className={`${btn} btn-glass`} onClick={() => shareReplay(meta.id, 'public').then(async (result) => {
-            if (!result?.code) return;
+            if (!result?.code) {
+              trackProduct('share', { surface: 'replay', outcome: 'failed' });
+              return;
+            }
             const url = `${PUBLIC_ORIGIN}/?replay=${result.code}`;
             const copied = await copyText(url);
+            trackProduct('share', { surface: 'replay', outcome: copied ? 'copied' : 'shown' });
             setNotice(copied ? `Link copied. ${url}` : url);
           })}>
             Share the night
