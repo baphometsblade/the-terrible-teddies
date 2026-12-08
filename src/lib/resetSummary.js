@@ -1,5 +1,6 @@
 import { keptThroughReset, FRESH_START } from '@/stores/gameStore';
 import { getCurrentSeason } from '@/utils/season';
+import { tutorialDue } from '@/lib/firstNight';
 
 const count = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -39,9 +40,13 @@ export function describeReset(state, now = new Date(), { onAccount = false } = {
     deletes.push({ label: count(state.cardPacks, 'card pack'), after: `back to ${FRESH_START.cardPacks}` });
   }
   if (state.seasonXP > 0) deletes.push({ label: `${state.seasonXP.toLocaleString()} Battle Pass XP` });
-  // The fresh save has not seen the tutorial, so App opens it again straight
-  // after the reset. Said here, so it does not arrive unannounced.
+  // The fresh save owes the tutorial (tutorialDue: not finished, no fight
+  // sat), so App opens it straight after the reset. Said here, so it does
+  // not arrive unannounced: for a player who finished it, and for one who
+  // never did but has fought (a guest's practice hands, or Battle tapped
+  // first), whom the menu no longer offers it to by itself.
   if (state.tutorialCompleted) deletes.push({ label: 'Tutorial completed', after: 'shown again' });
+  else if (!tutorialDue(state)) deletes.push({ label: 'Tutorial', after: 'shown after the reset' });
   deletes.push({ label: 'Stats, achievements, login streak and challenge progress' });
   // The fresh save brings its defaults for these too (resetProgress spreads
   // the whole initial state), so the list says so rather than leave a player

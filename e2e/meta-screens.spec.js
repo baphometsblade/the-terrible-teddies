@@ -367,10 +367,17 @@ test.describe('daily rewards', () => {
     await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
     await page.waitForTimeout(2000);
     await expect(page.getByRole('dialog', { name: 'How to play' })).toHaveCount(0);
-    // Offered once the player is back on the menu instead.
+    // Back on the menu, a fight has been sat: the tutorial is no longer due
+    // (tutorialDue), and the First Night checklist, fight ticked, stands in
+    // for it. The help button still opens it.
     await page.getByRole('button', { name: '← Menu' }).click();
     await page.getByRole('dialog', { name: 'Leave this battle?' })
       .getByRole('button', { name: 'Concede — counts as a loss' }).click();
+    await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible(SLOW);
+    await page.waitForTimeout(1500);
+    await expect(page.getByRole('dialog', { name: 'How to play' })).toHaveCount(0);
+    await expect(page.locator('[data-first-step="fight"]')).toHaveAttribute('data-done', 'yes');
+    await page.getByRole('button', { name: 'How to play' }).click();
     await expect(page.getByRole('dialog', { name: 'How to play' })).toBeVisible(SLOW);
   });
 });

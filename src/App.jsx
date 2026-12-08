@@ -45,6 +45,7 @@ import { achievementToasts } from './lib/achievementAnnouncements';
 import { levelUpToast } from './lib/levelUpToast';
 import { preloadCardThumbs } from './lib/preloadArt';
 import { loadingTip } from './lib/loadingTips';
+import { tutorialDue } from './lib/firstNight';
 import BarMusic from './components/BarMusic';
 import {
   captureFriendInvite, clearFriendInvite, presenceForScreen, readFriendInvite,
@@ -181,6 +182,12 @@ function AppScreens() {
   // adopts it. A session appearing underneath ends the hand.
   const [practicing, setPracticing] = useState(false);
   const [practiceReturns, setPracticeReturns] = useState(0);
+  // The address a sign-up is waiting on a confirmation for. Held here, not
+  // in Auth, because a hand played while the email is on its way unmounts
+  // Auth: the "Check your email" panel (Open it, then sign in) is there again
+  // when the hand ends, and neither the hand's result nor the form asks a
+  // player who has signed up to sign up. A session ends the wait.
+  const [pendingSignUp, setPendingSignUp] = useState(null);
   const navigateTo = useCallback((screen) => {
     setNav((n) => (n.screen === screen ? n : { screen, from: n.screen }));
     // The board chunk and the card pictures start together, on the tap,
@@ -243,7 +250,9 @@ function AppScreens() {
   }, [practicing, leavePractice, signedIn, currentScreen, navigateTo]);
 
   useEffect(() => {
-    if (session) setPracticing(false);
+    if (!session) return;
+    setPracticing(false);
+    setPendingSignUp(null);
   }, [session]);
 
   useEffect(() => {
@@ -389,7 +398,7 @@ function AppScreens() {
   };
   const toGems = (closeFrom) => routeTo(closeFrom, () => openShop('gems'));
 
-  const { tutorialCompleted, setTutorialCompleted, lastLoginDate, pendingAchievements, reconcileServerGems, reconcilePartyDoor, dailyKey, dailyResult, dailyStreak, dailyBest } = useGameStore();
+  const { tutorialCompleted, totalBattles, setTutorialCompleted, lastLoginDate, pendingAchievements, reconcileServerGems, reconcilePartyDoor, dailyKey, dailyResult, dailyStreak, dailyBest } = useGameStore();
   const { toast } = useToast();
 
   // Show achievement unlock toasts — every queued achievement, one after another.
@@ -795,24 +804,30 @@ function AppScreens() {
     toast({ queue: true, ...TILL_OPEN_TOAST });
   }, [onBareMenu, paymentsOpen, toast]);
 
-  // The tutorial, for a player who has not finished it, a beat after the menu
-  // is bare (after Daily Rewards, as a rule). Opened this way it closes again
-  // if the save turns out to have finished it: the account's save arriving
-  // late, or another tab's.
+  // The tutorial, for a player who has neither finished it nor sat a fight
+  // (tutorialDue), a beat after the menu is bare (after Daily Rewards, as a
+  // rule). A player who has sat one (a practice hand before signing up, or
+  // Battle tapped first) gets the First Night checklist instead, while it
+  // lasts: it retires a regular (three fights, or level 3; firstNight.js), so
+  // a guest who sat three practice hands gets neither by itself. The menu's
+  // help button still opens the tutorial for anyone. Opened this way it
+  // closes again if the save turns out not to owe it: the account's save
+  // arriving late, or another tab's.
+  const tutorialOwed = tutorialDue({ tutorialCompleted, totalBattles });
   const tutorialAutoOpened = useRef(false);
   useEffect(() => {
-    if (onBareMenu && !tutorialCompleted) {
+    if (onBareMenu && tutorialOwed) {
       const timer = setTimeout(() => {
         tutorialAutoOpened.current = true;
         setShowTutorial(true);
       }, 1000);
       return () => clearTimeout(timer);
     }
-  }, [onBareMenu, tutorialCompleted]);
+  }, [onBareMenu, tutorialOwed]);
   useEffect(() => {
     if (!showTutorial) tutorialAutoOpened.current = false;
-    else if (tutorialCompleted && tutorialAutoOpened.current) setShowTutorial(false);
-  }, [showTutorial, tutorialCompleted]);
+    else if (!tutorialOwed && tutorialAutoOpened.current) setShowTutorial(false);
+  }, [showTutorial, tutorialOwed]);
 
   if (!isSupabaseConfigured) {
     return (
@@ -1087,13 +1102,19 @@ function AppScreens() {
                 <GameBoard
                   ref={gameBoardRef}
                   practice
+                  signUpPending={Boolean(pendingSignUp)}
                   onBackToMenu={leavePractice}
                 />
               </Suspense>
             </DialogErrorBoundary>
           </div>
         ) : (
-          <Auth onPractice={startPractice} practiceReturns={practiceReturns} />
+          <Auth
+            onPractice={startPractice}
+            practiceReturns={practiceReturns}
+            pendingSignUp={pendingSignUp}
+            onSignUpPending={setPendingSignUp}
+          />
         )}
 
         {/* Purchase verification renders whether or not a session was

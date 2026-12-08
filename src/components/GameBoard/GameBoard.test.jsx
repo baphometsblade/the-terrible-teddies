@@ -49,6 +49,7 @@ import { QUIPS } from '../../utils/teddyTalk';
 import { BOOTH } from '@/lib/booth';
 import { lastCallLog, RECEIPT_FOOTERS, BOARD_LINES, leaveBody } from '@/lib/houseLines';
 import { RESULT_TITLES, RESULT_SUBLINES } from '../../utils/resultLines';
+import { practiceResult } from '@/lib/practice';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -416,6 +417,9 @@ describe('GameBoard result panel', () => {
 
   it('asks a practice hand to sign up, and does not send them to the shop', async () => {
     useGameStore.setState(useGameStore.getInitialState(), true);
+    // Packs of every kind, none of them the starting count: the line adds up
+    // the live save's own, so a line that read one kind, or none, fails.
+    useGameStore.setState({ cardPacks: 0, premiumPacks: 2, legendaryPacks: 1 });
     const onBackToMenu = vi.fn();
     await renderBoard({ practice: true, onBackToMenu });
     expect(container.querySelector('[data-practice]')?.textContent).toBe('Practice');
@@ -423,11 +427,36 @@ describe('GameBoard result panel', () => {
     const panel = await concede();
     expect(button('Sign up to keep the tab')).not.toBeUndefined();
     expect(panel.querySelector('[data-autofocus]')?.textContent).toBe('Sign up to keep the tab');
-    expect(panel.textContent).toContain('This tab stays on this device until you sign up.');
+    expect(panel.querySelector('[data-practice-result]')?.textContent).toBe(practiceResult(3));
     expect(panel.textContent).not.toContain('Visit Shop');
     expect(button('Play Again')).not.toBeUndefined();
     expect(button('← Sign in')).not.toBeUndefined();
     await act(async () => button('Sign up to keep the tab').click());
+    expect(onBackToMenu).toHaveBeenCalledTimes(1);
+  });
+
+  it('names no pack on a practice hand when the save holds none', async () => {
+    useGameStore.setState(useGameStore.getInitialState(), true);
+    useGameStore.setState({ cardPacks: 0, premiumPacks: 0, legendaryPacks: 0 });
+    await renderBoard({ practice: true, onBackToMenu: vi.fn() });
+    const panel = await concede();
+    const line = panel.querySelector('[data-practice-result]')?.textContent;
+    expect(line).toBe(practiceResult(0));
+    expect(line).not.toMatch(/\d|pack/);
+  });
+
+  // The guest signed up and the confirmation email is on its way: they have
+  // an account, so the result asks them to confirm and sign in.
+  it('asks a guest whose sign-up waits on its email to sign in, not to sign up', async () => {
+    useGameStore.setState(useGameStore.getInitialState(), true);
+    useGameStore.setState({ cardPacks: 2, premiumPacks: 0, legendaryPacks: 0 });
+    const onBackToMenu = vi.fn();
+    await renderBoard({ practice: true, signUpPending: true, onBackToMenu });
+    const panel = await concede();
+    expect(panel.querySelector('[data-practice-result]')?.textContent).toBe(practiceResult(2, { pending: true }));
+    expect(panel.querySelector('[data-autofocus]')?.textContent).toBe('Sign in to keep the tab');
+    expect(panel.textContent).not.toMatch(/sign up/i);
+    await act(async () => button('Sign in to keep the tab').click());
     expect(onBackToMenu).toHaveBeenCalledTimes(1);
   });
 

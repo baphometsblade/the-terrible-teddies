@@ -13,15 +13,58 @@
 // loading the store (and the Supabase client) into Node.
 export const PRACTICE_FRESH_COINS = 500;
 
+// No count here: Play Again deals as many hands as the guest wants, so the
+// note does not promise one fight.
 export const PRACTICE = Object.freeze({
   offer: 'Play a hand first',
-  offerNote: 'Chuck deals one fight. No account yet. What you earn stays on this device until you sign up.',
-  kept: 'That hand is on this device. Sign up and it stays with the account.',
+  again: 'Another hand',
+  wait: 'Play a hand while you wait',
+  offerNote: 'No account yet. What you earn stays on this device until you sign up.',
+  kept: 'What you played is on this device. Sign up and it stays with the account.',
+  // A sign-up waiting on its confirmation email (App holds the address). The
+  // player has an account already: what keeps the hand is confirming it and
+  // signing in, so nothing they see tells them to sign up again.
+  pending: 'Confirm the address and sign in, and what you play here goes with the account.',
   leave: '← Sign in',
   chip: 'Practice',
   keep: 'Sign up to keep the tab',
-  result: 'This tab stays on this device until you sign up.',
+  keepPending: 'Sign in to keep the tab',
 });
+
+// The result panel's line under a practice hand, measured by practice.test.js
+// for every pack count the save could plausibly hold, both forms.
+export const PRACTICE_RESULT_MAX = 96;
+
+/**
+ * What signing up keeps, from the live save: the unopened packs it holds
+ * (all of them: a guest has no menu to open one from). Named from the save,
+ * so it never promises a pack that is not there. What the tab carries is in
+ * the brackets; Daily Rewards and the Nightly are what an account opens, so
+ * they get a sentence of their own.
+ * `pending`: a sign-up is waiting on its confirmation email, so the step
+ * that keeps the tab is confirming and signing in, not signing up.
+ */
+export function practiceResult(packs, { pending = false } = {}) {
+  const n = Math.max(0, Math.floor(Number(packs) || 0));
+  const carried = n === 0 ? '' : ` (${n} unopened ${n === 1 ? 'pack' : 'packs'})`;
+  if (pending) return `Confirm the address and sign in, and the tab comes with you${carried}.`;
+  return `Sign up and the tab comes with you${carried}. Daily Rewards and the Nightly open too.`;
+}
+
+/**
+ * Which button leads the sign-in screen (the one brass button).
+ * 'practice' — a new device that can sit down: the hand is the way in.
+ * 'signup' — a hand was played here: the sign-up that keeps it.
+ * 'signin' — everything else: a device that belongs to an account, and a
+ *   sign-up waiting on its confirmation (`pending`), whose next step is
+ *   signing in once the address is confirmed.
+ */
+export function practiceLead(gate, canPractice, pending = false) {
+  if (pending) return 'signin';
+  if (gate === 'offer') return canPractice ? 'practice' : 'signin';
+  if (gate === 'kept') return 'signup';
+  return 'signin';
+}
 
 /**
  * 'offer' — a new device, nothing played, sit down.

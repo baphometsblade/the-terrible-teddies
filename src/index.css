@@ -1517,6 +1517,17 @@ html[data-consent="open"] [data-screen-root="menu"] .bar-backdrop {
   padding-bottom: calc(9rem + env(safe-area-inset-bottom));
 }
 
+/* The sign-in screen is where a new device meets the cookie bar, and its
+   practice hand and Sign Up sit low in the form, under the bar's top edge at
+   1280x800. The room under the form lets the page scroll both clear of it.
+   12rem is taller than the bar at every width measured: 177px at 320x568
+   (its note on five lines), 158px at 390, 102px at 1280.
+   e2e/practice.spec.js checks the two buttons come clear. Removed with the
+   bar. */
+html[data-consent="open"] [data-screen-root="auth"] {
+  padding-bottom: calc(12rem + env(safe-area-inset-bottom));
+}
+
 /* Text size. Only the root font size moves, and only when the player asks:
    Tailwind's spacing is rem, so this also loosens the layout a little. The
    default is the browser's 16px, which is what every measurement was taken at. */

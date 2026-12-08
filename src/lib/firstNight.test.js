@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SHOP_ITEMS } from '@/stores/gameStore';
-import { firstNightSteps } from './firstNight';
+import { firstNightSteps, tutorialDue } from './firstNight';
 
 const fresh = {
   tutorialCompleted: true,
@@ -14,12 +14,30 @@ const fresh = {
 const ids = (state) => firstNightSteps(state)?.map((step) => step.id);
 
 describe('the first night', () => {
-  it('stays down until the tutorial is finished, and leaves once the three are done', () => {
+  it('stays down while the tutorial is due, and leaves once the three are done', () => {
     expect(firstNightSteps({ ...fresh, tutorialCompleted: false })).toBeNull();
     expect(ids(fresh)).toEqual(['fight', 'stool', 'pack']);
     expect(firstNightSteps({
       ...fresh, totalBattles: 1, lastLoginDate: 'x', packOpens: 1,
     })).toBeNull();
+  });
+
+  // A guest who played a practice hand and then signed up has sat a fight
+  // and never seen the tutorial: the checklist, not the nine steps.
+  it('shows for a player who has sat a fight without finishing the tutorial', () => {
+    const steps = firstNightSteps({ ...fresh, tutorialCompleted: false, totalBattles: 1 });
+    expect(steps?.map((step) => step.id)).toEqual(['fight', 'stool', 'pack']);
+    expect(steps.find((s) => s.id === 'fight').done).toBe(true);
+    expect(firstNightSteps({ ...fresh, tutorialCompleted: false, totalBattles: 0 })).toBeNull();
+  });
+
+  it('owes the tutorial only to a player who has neither finished it nor sat a fight', () => {
+    expect(tutorialDue({ tutorialCompleted: false, totalBattles: 0 })).toBe(true);
+    expect(tutorialDue({ tutorialCompleted: false })).toBe(true);
+    expect(tutorialDue({ tutorialCompleted: false, totalBattles: 1 })).toBe(false);
+    expect(tutorialDue({ tutorialCompleted: true, totalBattles: 0 })).toBe(false);
+    expect(tutorialDue({ tutorialCompleted: true, totalBattles: 5 })).toBe(false);
+    expect(tutorialDue()).toBe(true);
   });
 
   it('stops crib-sheeting a regular', () => {

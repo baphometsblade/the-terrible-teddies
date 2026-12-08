@@ -907,3 +907,27 @@ test('the closed gem shop routes to Challenges, Daily Rewards and the Battle Pas
     await expect(next).toHaveCount(0, SLOW);
   }
 });
+
+// A guest who played a practice hand and then signed up has sat a fight but
+// never finished the tutorial. The menu gives them the First Night checklist,
+// with the fight ticked, not the nine steps; the help button still opens them.
+test('a player who has sat a fight gets the checklist, not the tutorial', async ({ page }) => {
+  await bootToMainMenu(page);
+  await page.addInitScript(() => {
+    const raw = localStorage.getItem('terrible-teddies-storage');
+    const save = raw ? JSON.parse(raw) : { state: {}, version: 3 };
+    Object.assign(save.state, { tutorialCompleted: false, totalBattles: 1 });
+    localStorage.setItem('terrible-teddies-storage', JSON.stringify(save));
+  });
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible(SLOW);
+  // The tutorial opens a second after the menu is bare, when it is due.
+  await page.waitForTimeout(1500);
+  const tutorial = page.getByRole('dialog', { name: 'How to play' });
+  await expect(tutorial).toHaveCount(0);
+  const list = page.locator('[data-first-night]');
+  await expect(list).toBeVisible();
+  await expect(list.locator('[data-first-step="fight"]')).toHaveAttribute('data-done', 'yes');
+  await page.getByRole('button', { name: 'How to play' }).click();
+  await expect(tutorial).toBeVisible(SLOW);
+});
