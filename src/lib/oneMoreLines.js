@@ -36,10 +36,13 @@ export const ONE_MORE_FIGHT = 'Take a fight';
 // (222px of 14px text on a 20px line, measured in Chromium). Every line
 // below, and one NUDGE_MAX characters long, must take no more than
 // NUDGE_LINES of it: e2e/responsive.spec.js draws each there and counts. The
-// shipped gem line (93 characters) takes three, the closed-till one four.
+// shipped gem line (93 characters) takes three. Fonts wrap differently by
+// platform: a 120-character budget fitted in four lines on Windows and took
+// five in Linux Chromium (roughly what an Android phone draws), so the budget
+// is 108 and the closed-till line is 99.
 export const NUDGE_LINES = 4;
 /** The longest a Shop nudge may run, in characters. */
-export const NUDGE_MAX = 120;
+export const NUDGE_MAX = 108;
 
 // The nudge to the Shop for a player out of coin packs or low on gems. The gem
 // line depends on the till: while no payment provider is set the gem shop
@@ -50,5 +53,5 @@ export const NUDGE_MAX = 120;
 export const RESULT_NUDGE = Object.freeze({
   packs: 'Out of packs. The Shop keeps a few under the counter. Ask nicely.',
   gemsOpen: 'Low on gems. The Shop is open all night. Chuck says broke is a personality. Chuck would know.',
-  gemsClosed: 'Low on gems. The gem shop opens soon. The Shop lists free ones. Chuck says broke is a personality. Chuck would know.',
+  gemsClosed: 'Low on gems. The Shop lists free ones for now. Chuck says broke is a personality. Chuck would know.',
 });
