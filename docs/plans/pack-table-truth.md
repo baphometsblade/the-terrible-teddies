@@ -1,3 +1,7 @@
+> **BUILT AND LIVE (2026-12-08):** this plan was built in the cloud and shipped to main as
+> dd5ea5f ("Say why a pack will not open past the day's limit, and list the Nightly as a free pack"),
+> deployed to terribleteddies.vercel.app. Do not build it again. This branch is kept only as a record.
+
 # Pack table truth: say when the day's opens are used up, and list the Nightly streak as a pack source
 
 ## Player-facing summary
