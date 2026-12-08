@@ -3,6 +3,8 @@ import { useSupabaseAuth } from './hooks/useSupabaseAuth';
 import Auth from './components/Auth';
 import MainMenu from './components/MainMenu';
 import { StarterOffer } from './components/StarterOffer';
+import { paymentProvider } from './lib/paymentProvider';
+import { tillNews, tillAnnouncementDue, markTillAnnounced, TILL_OPEN_TOAST } from './lib/tillWatch';
 import { Toaster } from "@/components/ui/toaster";
 import { useToast } from "@/components/ui/use-toast";
 import ErrorBoundary from './components/ErrorBoundary';
@@ -781,6 +783,18 @@ function AppScreens() {
     }
   }, [userId, session, lastLoginDate, onBareMenu]);
 
+  // The gem shop's opening night (tillWatch): a device that met the shop
+  // closed hears once, on the bare menu, that card payments are open, and the
+  // Shop tile says "Now open" until the Shop is opened. Read in render: App
+  // re-renders as the Shop closes, which is when the badge must go.
+  const paymentsOpen = paymentProvider() !== 'none';
+  const shopNews = saveReady && tillNews(paymentsOpen);
+  useEffect(() => {
+    if (!onBareMenu || !tillAnnouncementDue(paymentsOpen)) return;
+    markTillAnnounced();
+    toast({ queue: true, ...TILL_OPEN_TOAST });
+  }, [onBareMenu, paymentsOpen, toast]);
+
   // The tutorial, for a player who has not finished it, a beat after the menu
   // is bare (after Daily Rewards, as a rule). Opened this way it closes again
   // if the save turns out to have finished it: the account's save arriving
@@ -928,6 +942,7 @@ function AppScreens() {
             onSettings={() => setShowSettings(true)}
             onDailyRewards={() => setShowDailyRewards(true)}
             onShop={() => openShop()}
+            shopNews={shopNews}
             onSeason={() => openShop('season')}
             onBattlePass={() => setShowBattlePass(true)}
             onLeaderboard={() => setShowLeaderboard(true)}
@@ -1005,7 +1020,18 @@ function AppScreens() {
                 {showSettings && <Settings key="settings" onClose={() => setShowSettings(false)} />}
                 {showWardrobe && <Wardrobe key="wardrobe" onClose={() => setShowWardrobe(false)} />}
                 {showDailyRewards && <DailyRewards key="daily-rewards" onClose={() => setShowDailyRewards(false)} />}
-                {showShop && <Shop key="shop" initialTab={shopTab} onClose={() => setShowShop(false)} />}
+                {/* The closed gem shop's routes to free gems: each closes the
+                    Shop and opens where those gems are paid. */}
+                {showShop && (
+                  <Shop
+                    key="shop"
+                    initialTab={shopTab}
+                    onClose={() => setShowShop(false)}
+                    onChallenges={() => routeTo(setShowShop, () => setShowChallenges(true))}
+                    onDailyRewards={() => routeTo(setShowShop, () => setShowDailyRewards(true))}
+                    onBattlePass={() => routeTo(setShowShop, () => setShowBattlePass(true))}
+                  />
+                )}
                 {showBattlePass && (
                   <BattlePass
                     key="battle-pass"

@@ -880,3 +880,30 @@ test('the empty Card Packs table opens Daily Rewards on a pack day', async ({ pa
   await expect(daily).toHaveCount(0, SLOW);
   await expect(tile).toBeFocused();
 });
+
+// The closed gem shop is where every "Get gems" lands, so it routes a short
+// player to the gems that are still free: each route closes the Shop and opens
+// the dialog that pays them, and closing that lands back on the Shop tile.
+test('the closed gem shop routes to Challenges, Daily Rewards and the Battle Pass', async ({ page }) => {
+  await bootToMainMenu(page);
+  const tile = page.getByRole('button', { name: 'Shop', exact: true });
+  const shop = page.getByRole('dialog', { name: 'Shop' });
+  const routes = [
+    ['Open Challenges', 'Challenges'],
+    ['Open Daily Rewards', 'Daily Rewards'],
+    ['Open the Battle Pass', 'Battle Pass'],
+  ];
+  for (const [button, dialogName] of routes) {
+    await tile.click();
+    await expect(shop).toBeVisible(SLOW);
+    await shop.getByRole('button', { name: 'Buy Gems' }).click();
+    await expect(shop.getByText('Gem shop opening soon')).toBeVisible(SLOW);
+    await expect(shop.locator('[data-gem-source]')).toHaveCount(3);
+    await shop.getByRole('button', { name: button }).click();
+    const next = page.getByRole('dialog', { name: dialogName });
+    await expect(next).toBeVisible(SLOW);
+    await expect(shop).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(next).toHaveCount(0, SLOW);
+  }
+});

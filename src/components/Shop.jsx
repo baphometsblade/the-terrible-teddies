@@ -1,9 +1,9 @@
 import { useState, useEffect, useId, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Store, Package, Gem, Star, Coins, Timer, Sparkles, ShieldCheck, Percent, Check } from 'lucide-react';
+import { Store, Package, Gem, Star, Coins, Timer, Sparkles, ShieldCheck, Percent, Check, Target, CalendarCheck, Trophy } from 'lucide-react';
 import { useToast } from "@/components/ui/use-toast";
 import { playerFacingError } from '@/lib/network';
-import { useGameStore, SHOP_ITEMS } from '../stores/gameStore';
+import { useGameStore, SHOP_ITEMS, DAILY_REWARDS } from '../stores/gameStore';
 import { useSeasonComingUp, useSeasonOnTheFloor } from '@/hooks/useSeasonSnapshot';
 import SeasonFloor from './SeasonFloor';
 import analytics from '../utils/analytics';
@@ -21,6 +21,8 @@ import { StoreTile, storeItems, bestValuePackId, useStoreBuy } from './StoreTile
 import { PackOddsDialog } from './PackOdds';
 import { BarTab, Shortcuts } from './BarTab';
 import { pityProgressLine } from '@/lib/pityCopy';
+import { gemSources } from '@/lib/gemSources';
+import { noteTillClosed, markTillTold } from '@/lib/tillWatch';
 
 const GEM_BUNDLES = [
   { id: 'gems_small', gems: 50, price: 0.99, bonus: 0, popular: false },
@@ -55,13 +57,48 @@ const extraGemsPct = (bundle) => Math.round((gemsPerDollar(bundle) / BASE_GEMS_P
 const CHECKOUT_STATUS = 'Opening secure checkout…';
 
 // Card payments stay shut until VITE_PAYMENT_PROVIDER is ccbill or stripe.
-// The closed state is a status, never a button that cannot take payment.
-const GemShopClosed = () => (
-  <div role="status" data-gem-shop="closed" className="panel-glass rounded-2xl px-5 py-8 text-center">
-    <p className="font-display text-xl font-extrabold text-white">Gem shop opening soon</p>
-    <p className="mx-auto mt-2 max-w-md text-sm text-plush-300">
-      Card payments are not open yet. Packs and coin bags still take the gems and coins you already have.
-    </p>
+// The closed state is a status, never a button that cannot take payment —
+// and not a dead end either: every route here that sends a short player for
+// gems (the Battle Pass confirm, the empty Card Packs table) lands on this
+// tab, so it names the places gems still come from, with the gems each still
+// holds (gemSources, read off the reward tables), and a way to each.
+const SOURCE_ICON = { challenges: Target, daily: CalendarCheck, pass: Trophy };
+
+const GemShopClosed = ({ sources, routes }) => (
+  <div data-gem-shop="closed" className="panel-glass rounded-2xl px-5 py-6 text-center">
+    <div role="status">
+      <p className="font-display text-xl font-extrabold text-white">Gem shop opening soon</p>
+      <p className="mx-auto mt-2 max-w-md text-sm text-plush-300">
+        Card payments are not open yet. Packs and coin bags still take the gems and coins you already have.
+      </p>
+    </div>
+    <h4 className="mt-5 label-caps text-brass-300">Gems on the house, tonight</h4>
+    <ul data-gem-sources="" className="mx-auto mt-3 grid max-w-3xl gap-3 text-left md:grid-cols-3">
+      {sources.map((source) => {
+        const Icon = SOURCE_ICON[source.id] ?? Gem;
+        const go = routes?.[source.route];
+        return (
+          <li key={source.id} data-gem-source={source.id} className="flex flex-col rounded-xl bg-night-950/45 px-4 py-3 ring-1 ring-inset ring-white/5">
+            <p className="flex items-center gap-2 font-display font-bold text-white">
+              <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-brass-300" strokeWidth={2.4} />
+              {source.title}
+            </p>
+            <p className="mt-1 text-sm text-plush-200">{source.line}</p>
+            {go && (
+              <span className="mt-auto pt-3">
+                <button
+                  type="button"
+                  onClick={go}
+                  className={`${ACTION} btn-glass h-11 w-full px-4 text-sm`}
+                >
+                  {source.action}
+                </button>
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   </div>
 );
 
@@ -150,8 +187,11 @@ const TAB_MOTION = {
 
 // `initialTab` is the tab it opens on: App sends a route to gems (the Battle
 // Pass confirm, the empty Card Packs table) straight to "Buy Gems".
-const Shop = ({ onClose, initialTab = 'packs' }) => {
-  const { coins, gems, gemDebt, cardPacks, premiumPacks, legendaryPacks, coinDoublerExpiresAt, dismissStarterOffer, packPity } = useGameStore();
+// `onChallenges`, `onDailyRewards` and `onBattlePass` close the Shop and open
+// that dialog: the closed gem shop's routes to free gems. Absent, the closed
+// shop names the source without a button.
+const Shop = ({ onClose, initialTab = 'packs', onChallenges, onDailyRewards, onBattlePass }) => {
+  const { coins, gems, gemDebt, cardPacks, premiumPacks, legendaryPacks, coinDoublerExpiresAt, dismissStarterOffer, packPity, claimedChallenges, claimedBattlePassRewards } = useGameStore();
   // Purchases re-render via the store subscription, but time ELAPSING is not a
   // store write — a dialog left open across the expiry would keep advertising
   // an "Active" booster that recordBattleResult (which recomputes from
@@ -257,6 +297,18 @@ const Shop = ({ onClose, initialTab = 'packs' }) => {
   useEffect(() => {
     analytics.trackShopView(activeTab);
   }, [activeTab]);
+
+  // The till's opening night (tillWatch): a device that met the gem shop
+  // closed is told once when it opens, and the Shop opened with payments live
+  // is where that news ends.
+  const tillClosedOnScreen = !paymentsOpen && (activeTab === 'gems' || activeTab === 'special');
+  useEffect(() => {
+    if (tillClosedOnScreen) noteTillClosed();
+  }, [tillClosedOnScreen]);
+  useEffect(() => {
+    if (paymentsOpen) markTillTold();
+  }, [paymentsOpen]);
+  const sources = paymentsOpen ? [] : gemSources({ claimedChallenges, claimedBattlePassRewards }, { dailyRewards: DAILY_REWARDS, date: new Date(now) });
 
   // Gem-priced items are bought from a confirm (confirmNode), so the result
   // comes back later, through the callback.
@@ -484,7 +536,7 @@ const Shop = ({ onClose, initialTab = 'packs' }) => {
                   ))}
                 </div>
                 ) : (
-                  <GemShopClosed />
+                  <GemShopClosed sources={sources} routes={{ onChallenges, onDailyRewards, onBattlePass }} />
                 )}
                 <div className="mt-auto pt-6">
                 <div className="pt-4 border-t border-white/5 flex flex-col items-center gap-1 text-center text-plush-400 text-xs">

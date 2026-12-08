@@ -31,6 +31,7 @@ import CardFan from './CardFan';
 import NeonSign from './NeonSign';
 import FirstNight from './FirstNight';
 import HomeScreenOffer from './HomeScreenOffer';
+import { TILL_BADGE } from '@/lib/tillWatch';
 
 // Scatter/timing for the drifting background teddies. Hoisted to module scope
 // and made deterministic: these were Math.random() calls inside the render
@@ -109,6 +110,7 @@ const MainMenu = ({
   onSettings,
   onDailyRewards,
   onShop,
+  shopNews = false,
   onBattlePass,
   onLeaderboard,
   onChallenges,
@@ -239,7 +241,8 @@ const MainMenu = ({
   const destinations = [
     { id: 'challenges', title: 'Challenges', description: TILE_LINES.challenges, icon: Target, action: onChallenges, badge: claimableChallenges > 0 ? `${claimableChallenges} ready` : null, accent: claimableChallenges > 0 },
     { id: 'battlepass', title: 'Battle Pass', description: TILE_LINES.battlepass, icon: Trophy, action: onBattlePass, badge: passReady > 0 ? `${passReady} ready` : null, accent: passReady > 0 },
-    { id: 'shop', title: 'Shop', description: TILE_LINES.shop, icon: Store, action: onShop },
+    // "Now open" from the gem shop's opening night until the Shop is opened (tillWatch, via App).
+    { id: 'shop', title: 'Shop', description: TILE_LINES.shop, icon: Store, action: onShop, badge: shopNews ? TILL_BADGE : null, accent: shopNews },
     { id: 'packs', title: 'Card Packs', description: TILE_LINES.packs, icon: Package, action: onCardPacks, badge: packsToOpen > 0 ? `${packsToOpen} to open` : null, accent: packsToOpen > 0 },
     { id: 'deck', title: 'Deck Builder', description: TILE_LINES.deck, icon: Layers, action: onDeckBuilder },
     { id: 'collection', title: 'Collection', description: TILE_LINES.collection, icon: LibraryBig, action: onCollection, badge: album?.badge ?? null, accent: Boolean(album?.accent) },

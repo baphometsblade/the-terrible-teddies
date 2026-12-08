@@ -3,7 +3,9 @@ import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MotionGlobalConfig } from 'framer-motion';
 import Shop from './Shop';
-import { useGameStore } from '@/stores/gameStore';
+import { useGameStore, DAILY_REWARDS } from '@/stores/gameStore';
+import { gemSources } from '@/lib/gemSources';
+import { TILL_KEY, readTill, tillNews } from '@/lib/tillWatch';
 import { NAUGHTY_LIST_SEASON } from '@/data/naughtyList';
 import { applySeasonSnapshot, resetSeasonSnapshot, seasonsForPacks, setSeasonPreview } from '@/lib/seasons';
 import { peekLine } from '@/lib/seasonDoorCopy';
@@ -188,5 +190,66 @@ describe('the gem shop while payments are closed', () => {
     expect(host.textContent).toContain('Gem shop opening soon');
     expect(host.querySelector('[data-gem-shop="closed"]')).not.toBeNull();
     expect([...host.querySelectorAll('[role="button"], button')].some((el) => /Buy \d+ gems|Buy Now|^\$\d/.test(el.getAttribute('aria-label') || el.textContent))).toBe(false);
+  });
+});
+
+// Every "Get gems" route lands on this tab, so while card payments are closed
+// it names where gems still come from, with the number each still holds and a
+// way there, rather than ending at "opening soon".
+describe('the closed gem shop routes a short player to free gems', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    useGameStore.setState(useGameStore.getInitialState(), true);
+    localStorage.removeItem(TILL_KEY);
+  });
+
+  it('lists each source with the line gemSources reads off the tables', () => {
+    vi.stubEnv('VITE_PAYMENT_PROVIDER', '');
+    render({ initialTab: 'gems', onChallenges() {}, onDailyRewards() {}, onBattlePass() {} });
+    const state = useGameStore.getState();
+    const expected = gemSources(state, { dailyRewards: DAILY_REWARDS });
+    const rows = [...host.querySelectorAll('[data-gem-source]')];
+    expect(rows.map((r) => r.dataset.gemSource)).toEqual(expected.map((s) => s.id));
+    rows.forEach((row, i) => {
+      expect(row.textContent).toContain(expected[i].title);
+      expect(row.textContent).toContain(expected[i].line);
+      expect(row.textContent).not.toMatch(/!/);
+    });
+  });
+
+  it('opens each source through its own route', () => {
+    vi.stubEnv('VITE_PAYMENT_PROVIDER', '');
+    const called = [];
+    render({
+      initialTab: 'gems',
+      onChallenges: () => called.push('challenges'),
+      onDailyRewards: () => called.push('daily'),
+      onBattlePass: () => called.push('pass'),
+    });
+    for (const name of ['Open Challenges', 'Open Daily Rewards', 'Open the Battle Pass']) {
+      const button = [...host.querySelectorAll('button')].find((b) => b.textContent === name);
+      expect(button, name).toBeTruthy();
+      act(() => button.click());
+    }
+    expect(called).toEqual(['challenges', 'daily', 'pass']);
+  });
+
+  it('names the sources without buttons when no route is given', () => {
+    vi.stubEnv('VITE_PAYMENT_PROVIDER', '');
+    render({ initialTab: 'gems' });
+    expect(host.querySelectorAll('[data-gem-source]')).toHaveLength(3);
+    expect([...host.querySelectorAll('[data-gem-sources] button')]).toHaveLength(0);
+  });
+
+  it('notes the closed shop for opening night, and the open Shop ends the news', () => {
+    vi.stubEnv('VITE_PAYMENT_PROVIDER', '');
+    render({ initialTab: 'gems' });
+    expect(readTill().closedSeen).toBe(true);
+    expect(tillNews(true)).toBe(true);
+    act(() => root.unmount());
+    vi.stubEnv('VITE_PAYMENT_PROVIDER', 'ccbill');
+    render({});
+    expect(host.querySelector('[data-gem-sources]')).toBeNull();
+    expect(tillNews(true)).toBe(false);
   });
 });
