@@ -1,3 +1,8 @@
+> **BUILT AND LIVE (2026-12-08):** this plan was built in the cloud and shipped to main as
+> 1bc5e34 ("Let a player share a sat Nightly, and give the ladder card a link"), with the
+> OVERRIDE's share counting and shareLink tags, deployed to terribleteddies.vercel.app.
+> Do not build it again. This branch is kept only as a record.
+
 # Share the Nightly: a spoiler-free result card and a link back in, plus ladder brags that carry the dare
 
 ## Player-facing summary
