@@ -12,10 +12,9 @@ import {
   EARNED_OPENS_PER_DAY, bonusForOpen, cardsByRarity, dayKeyOf, mulberry32,
   rollPack, settlePull, streakCoins, valueOfPull,
 } from './packEconomy';
+import { battleCoins } from './battleCoins';
 
 const HOUR = 60 * 60 * 1000;
-
-const battleCoins = (won, streak) => (won ? 25 + streak * 5 : 5);
 
 /**
  * One local day of play. Mutates `p`. `rewards` is the 7-day login table.

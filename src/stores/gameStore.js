@@ -17,6 +17,7 @@ import { MORNING_AFTER_CARDS } from '@/data/expansionMorningAfter';
 import { NAUGHTY_LIST_CARDS } from '@/data/naughtyList';
 import { resolveLogin, weekCoinBonus } from '@/lib/loginStreak';
 import { comebackFor } from '@/lib/comeback';
+import { battleCoins } from '@/lib/battleCoins';
 import { DAILY_POOL, WEEKLY_POOL, normalizeRerolls, replacementFor, rerollPatch, visibleChallenges, weekKeyOf } from '@/lib/questReroll';
 import { bookOf, normalizeClaimedSets } from '@/lib/collectionBook';
 import { titleById } from '@/lib/titles';
@@ -1283,7 +1284,7 @@ export const useGameStore = create(
         // The Coin Doubler booster multiplies the payout while its window is
         // open; the doubled figure is the real grant, so it is what the weekly
         // total counts too.
-        const baseCoins = won ? 25 + (newStreak * 5) : 5;
+        const baseCoins = battleCoins(won, newStreak);
         const doublerActive = typeof state.coinDoublerExpiresAt === 'number'
           && state.coinDoublerExpiresAt > Date.now();
         const now = new Date();

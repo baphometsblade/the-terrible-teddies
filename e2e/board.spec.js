@@ -3,8 +3,9 @@
 // panel says about XP. Each test names the defect it pins.
 import AxeBuilder from '@axe-core/playwright';
 import { ABILITY_RULES, abilityLabel } from '../src/lib/abilities.js';
-import { test, expect, bootToMainMenu, SLOW, slowOpener } from './helpers/session.js';
-import { getDailyChallenges } from '../src/stores/challenges.js';
+import { test, expect, bootToMainMenu, SLOW, slowOpener, quietChallenges } from './helpers/session.js';
+import { DAILY_POOL, WEEKLY_POOL, ALL_CLEAR_BONUS, getDailyChallenges, rewardWords, weekKeyOf } from '../src/stores/challenges.js';
+import { ONE_MORE } from '../src/lib/oneMoreLines.js';
 import { getCurrentSeason } from '../src/utils/season.js';
 import { QUIPS } from '../src/utils/teddyTalk.js';
 import { RESULT_TITLES, RESULT_SUBLINES } from '../src/utils/resultLines.js';
@@ -389,9 +390,10 @@ test.describe('with a mouse and a keyboard', () => {
   // dialog focused its first control: for every player low on gems or
   // packs, Enter left the battle for the Shop.
   // Both with motion and without, since the panel leaves on its own timing.
+  // Every challenge claimed, so no one-more line takes the packs nudge's place.
   for (const animationsEnabled of [true, false]) {
   test(`the result panel opens on Play Again, and Enter plays again (animations ${animationsEnabled ? 'on' : 'off'})`, async ({ page }) => {
-    await seed(page, { gems: 10, cardPacks: 0, animationsEnabled });
+    await seed(page, { gems: 10, cardPacks: 0, animationsEnabled, ...quietChallenges() });
     await page.reload();
     await toBattle(page);
     await page.getByRole('button', { name: 'Concede' }).click();
@@ -409,6 +411,40 @@ test.describe('with a mouse and a keyboard', () => {
     await expect(page.getByRole('button', { name: 'End Turn' })).toBeFocused();
   });
   }
+
+  // After an ordinary fight the panel names the nearest reward one more fight
+  // earns. The clock is set to a day whose rotation shows "Three In One
+  // Night" (d2), two wins in, with everything else claimed: a loss leaves it
+  // one win away. The line is words only; Play Again keeps the focus.
+  test('the result panel names the nearest reward, and Enter still plays again', async ({ page }) => {
+    const d2 = DAILY_POOL.find((c) => c.id === 'd2');
+    const day = [...Array(60).keys()]
+      .map((i) => new Date(Date.UTC(2027, 0, 1 + i, 12)))
+      .find((d) => getDailyChallenges(d).includes(d2));
+    expect(day, 'no day in range offers d2').toBeTruthy();
+    await page.clock.setFixedTime(day);
+    await seed(page, {
+      todayWins: d2.target - 1,
+      todayBattles: d2.target - 1,
+      dailyStatsDate: day.toDateString(),
+      weeklyStatsDate: weekKeyOf(day),
+      claimedChallenges: [...DAILY_POOL, ...WEEKLY_POOL].map((c) => c.id).filter((id) => id !== d2.id)
+        .concat([ALL_CLEAR_BONUS.daily.key, ALL_CLEAR_BONUS.weekly.key]),
+    });
+    await page.reload();
+    await toBattle(page);
+    await page.getByRole('button', { name: 'Concede' }).click();
+    await page.getByRole('button', { name: 'Concede — counts as a loss' }).click();
+    const panel = page.getByRole('dialog', { name: 'Defeat' });
+    await expect(panel).toBeVisible(SLOW);
+    const line = ONE_MORE.near({ left: 1, unit: 'win', name: d2.name, reward: rewardWords(d2.reward.type, d2.reward.amount) });
+    await expect(panel.locator('[data-one-more="near"]')).toHaveText(line);
+    await expect(panel.getByRole('button', { name: 'Play Again' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(panel).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
+    await expect(page.locator('[data-one-more]')).toHaveCount(0);
+  });
 
   // TeddyCard drew a pointer on every card face, under the board's own
   // cursors, so Chuck's cards and a warming-up creature looked clickable.

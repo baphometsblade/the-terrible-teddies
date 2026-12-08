@@ -7,7 +7,8 @@ vi.mock('@/lib/celebrate', () => ({ celebrate: vi.fn() }));
 
 import Challenges, { REWARD_LOOK, RewardChip, rewardLabel } from './Challenges';
 import { useGameStore } from '@/stores/gameStore';
-import { DAILY_POOL, WEEKLY_POOL, getDailyChallenges } from '@/stores/challenges';
+import { DAILY_POOL, WEEKLY_POOL, ALL_CLEAR_BONUS, getDailyChallenges, rewardWords } from '@/stores/challenges';
+import { ONE_MORE_FIGHT } from '@/lib/oneMoreLines';
 import { useToast } from '@/components/ui/use-toast';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -29,6 +30,14 @@ describe('reward labels', () => {
     act(() => root.render(<RewardChip type="coins" amount={1000} />));
     expect(host.textContent).toBe('1,000 coins');
     act(() => root.unmount());
+  });
+
+  // The battle's result line names rewards from challenges.js's table; the
+  // dialog says them the same way, so the two cannot drift.
+  it('says every reward in the words the result panel uses', () => {
+    for (const type of Object.keys(REWARD_LOOK)) {
+      for (const amount of [1, 2, 1000]) expect(rewardLabel(type, amount)).toBe(rewardWords(type, amount));
+    }
   });
 
   it('says the reward the way a player would', () => {
@@ -121,5 +130,49 @@ describe('claiming a challenge', () => {
     // The words stay for anyone who reads the region again.
     expect(status.textContent).toContain(first.name);
     act(() => probeRoot.unmount());
+  });
+});
+
+describe('the foot of the list', () => {
+  let host;
+  let root;
+  beforeEach(() => {
+    localStorage.clear();
+    useGameStore.setState(useGameStore.getInitialState(), true);
+    useGameStore.setState({ dailyStatsDate: new Date().toDateString(), claimedChallenges: [] });
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+  const fight = () => [...host.querySelectorAll('button')].find((b) => b.textContent === ONE_MORE_FIGHT);
+
+  // The bonus shelf reads the table the menu's badge and the result line count.
+  it('shows the bonus from the all-clear table', () => {
+    act(() => root.render(<Challenges onClose={() => {}} />));
+    const shelf = host.querySelector('[data-bonus-line]').parentElement;
+    const { gems, coins } = ALL_CLEAR_BONUS.daily;
+    expect(shelf.textContent).toContain(`${gems.toLocaleString()} gems`);
+    expect(shelf.textContent).toContain(`${coins.toLocaleString()} coins`);
+  });
+
+  it('offers a fight at the end of the list, once, and only with somewhere to take it', () => {
+    act(() => root.render(<Challenges onClose={() => {}} />));
+    expect(fight()).toBeUndefined();
+
+    const onFight = vi.fn();
+    act(() => root.render(<Challenges onClose={() => {}} onFight={onFight} />));
+    const button = fight();
+    expect(button).toBeTruthy();
+    // In the scrolling list, after the last card, not in the fixed chrome.
+    const list = host.querySelector('[role="region"]');
+    expect(list.contains(button)).toBe(true);
+    expect(list.lastElementChild).toBe(button);
+    expect(button.className).toContain('h-11');
+    act(() => button.click());
+    expect(onFight).toHaveBeenCalledTimes(1);
   });
 });

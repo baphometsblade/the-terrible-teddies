@@ -15,6 +15,9 @@ import { applyInterest, commitBarSpecial, energyAfterCut, payTab, pourExtra, tab
 import { resolveArrival } from '@/lib/arrivals';
 import { pickQuip, startPoolFor, OPPONENT_NAME } from '../../utils/teddyTalk';
 import { pickResultCopy, RESULT_TITLES, RESULT_SUBLINES } from '../../utils/resultLines';
+import { oneMoreFor } from '@/lib/oneMore';
+import { RESULT_NUDGE } from '@/lib/oneMoreLines';
+import { paymentProvider } from '@/lib/paymentProvider';
 import { LAST_CALL_BANNER, lastCallLog, BOARD_LINES, fillLine, pickLine } from '@/lib/houseLines';
 import { noteBooth } from '@/lib/boothAi';
 import { FIRST_FIGHT, firstFightStep } from '@/lib/firstFight';
@@ -768,6 +771,29 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     lastResultCopyRef.current = copy;
     setResultCopy(copy);
   }, []);
+  // The nearest reward one more fight earns (oneMore.js), for an ordinary
+  // fight against the House: a practice hand, a Nightly sitting and a ladder
+  // ticket have no Play Again to name one for. Picked once, right after the
+  // store has booked the fight, and kept like the result copy.
+  const [oneMore, setOneMore] = useState(null);
+  const settleOneMore = useCallback((won) => {
+    if (practiceRef.current || dailyRef.current || brawlRef.current) {
+      setOneMore(null);
+      return;
+    }
+    setOneMore(oneMoreFor(useGameStore.getState(), { won, now: new Date() }));
+  }, []);
+  // The result panel's nudge to the Shop: 'packs' for a player with no
+  // unopened pack of any kind ("Out of packs" would be false beside a
+  // Premium or Legendary pack; only when no one-more line is up), 'gems' for one low on gems
+  // (always; the line it shows depends on whether the gem till is open), or
+  // none. A practice hand has no shop.
+  const paymentsOpen = paymentProvider() !== 'none';
+  const nudge = practice || !(onOpenShop || onBackToMenu)
+    ? null
+    : ((cardPacks || 0) + (premiumPacks || 0) + (legendaryPacks || 0) === 0 && !oneMore
+      ? 'packs'
+      : (gems < 50 ? 'gems' : null));
 
   // Where the keyboard focus goes after a keyboard move takes its control
   // away. A played hand card goes inert on its way out, a target stops being
@@ -1411,6 +1437,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           battleStatsRef.current.damageTaken
         );
         settleRewardTicket(rewardRef.current, true, syncPackWin, closeRewardTicket).catch(() => {});
+        settleOneMore(true);
         const { coinsGain } = result;
         setBattleRewards(rewardsFrom(result, battleStatsRef.current));
         showLevelUp(result.progress);
@@ -1462,6 +1489,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           battleStatsRef.current.cardsPlayed
         );
         settleRewardTicket(rewardRef.current, false, syncPackWin, closeRewardTicket).catch(() => {});
+        settleOneMore(false);
         const { coinsGain } = result;
         setBattleRewards(rewardsFrom(result, battleStatsRef.current));
         showLevelUp(result.progress);
@@ -1473,7 +1501,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         syncLevelToServer();
       }
     }
-  }, [playerHealth, opponentHealth, gameOver, playSound, recordBattleResult, clearAllTimeouts, showLevelUp, settleResultCopy]);
+  }, [playerHealth, opponentHealth, gameOver, playSound, recordBattleResult, clearAllTimeouts, showLevelUp, settleResultCopy, settleOneMore]);
 
   // Chuck starts sweating when he's nearly unstuffed — once per game.
   useEffect(() => {
@@ -2478,6 +2506,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     setShowAbilityPopup(null);
     setBattleRewards(rewardsFrom(null));
     setResultCopy(null);
+    setOneMore(null);
 
     // Reset both mouths
     setOppQuip(null);
@@ -3186,20 +3215,34 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   {nightlyLine}
                 </p>
               )}
-              {/* Upsell nudge — only shown when player is low on resources */}
-              {!practice && (cardPacks === 0 || gems < 50) && (onOpenShop || onBackToMenu) && (
+              {/* The nearest reward one more fight earns, picked once at the
+                  end (settleOneMore). Words only: Play Again keeps the focus.
+                  A whole-pixel line (leading-5, not snug's 19.25px): a
+                  fractional one left Play Again a quarter-pixel under the
+                  fold on a short screen, since the scroll that brings it
+                  into view lands on whole pixels. */}
+              {oneMore && (
+                <p data-one-more={oneMore.id} className="relative mb-4 text-sm font-semibold leading-5 text-brass-200">
+                  {oneMore.line}
+                </p>
+              )}
+              {/* Upsell nudge — only shown when player is low on resources.
+                  Out of coin packs gives way to the line above; low on gems
+                  never does, and while the gem till is closed it says so and
+                  opens Buy Gems, which lists the gems that are still free. */}
+              {nudge && (
                 <motion.div
                   initial={reducedMotion ? false : { opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: 0.8 }}
                   className="relative mb-5 rounded-xl bg-black/25 ring-1 ring-white/5 p-3"
                 >
-                  <p className="text-sm mb-2 text-plush-200">
-                    {cardPacks === 0 ? 'Out of packs. The Shop keeps a few under the counter. Ask nicely.' : 'Low on gems. The Shop is open all night. Chuck says broke is a personality. Chuck would know.'}
+                  <p data-shop-nudge={nudge} className="text-sm mb-2 text-plush-200">
+                    {nudge === 'packs' ? RESULT_NUDGE.packs : (paymentsOpen ? RESULT_NUDGE.gemsOpen : RESULT_NUDGE.gemsClosed)}
                   </p>
                   <button
                     type="button"
-                    onClick={onOpenShop ?? onBackToMenu}
+                    onClick={() => (onOpenShop ? onOpenShop(nudge === 'gems' ? 'gems' : 'packs') : onBackToMenu())}
                     className={`btn-glass rounded-lg px-4 h-11 text-sm font-bold ${FOCUS_OUTLINE}`}
                   >
                     Visit Shop

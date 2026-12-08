@@ -4,6 +4,7 @@ import { PARTY_DOOR_COINS, PARTY_PURSE_CAP } from '@/lib/partyDoor';
 import { getCurrentSeason, getSeason } from '@/utils/season';
 import { BATTLE_PASS_REWARDS } from '@/lib/battlePass';
 import { NIGHTLY_MILESTONES, nightlyMilestone, nextNightlyMilestone } from '@/lib/dailyFight';
+import { battleCoins } from '@/lib/battleCoins';
 
 const get = () => useGameStore.getState();
 const STORAGE_KEY = 'terrible-teddies-storage';
@@ -722,6 +723,16 @@ describe('recordBattleResult', () => {
     expect(get().currentWinStreak).toBe(1);
     expect(res.coinsGain).toBe(30);              // 25 + newStreak(1)*5
     expect(get().coins - before).toBe(30);       // nothing else touched the balance
+  });
+
+  // Claims against reality: the result panel's streak line quotes
+  // battleCoins for the next fight, so the store must pay exactly that when
+  // nothing scales it (no Coin Doubler running, no night armed).
+  it.each([0, 1, 4])('pays battleCoins for a win on a streak of %i, and for a loss', (streak) => {
+    useGameStore.setState({ currentWinStreak: streak, coinDoublerExpiresAt: null, eventArmed: null });
+    expect(get().recordBattleResult(true, 10, 0, 20, 3, 10).coinsGain).toBe(battleCoins(true, streak + 1));
+    useGameStore.setState({ currentWinStreak: streak, coinDoublerExpiresAt: null, eventArmed: null });
+    expect(get().recordBattleResult(false, 0, 0, 0, 1).coinsGain).toBe(battleCoins(false, 0));
   });
 
   it('on a loss resets the win streak and still grants consolation coins', () => {

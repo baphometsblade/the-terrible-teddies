@@ -5,7 +5,7 @@ import {
   Gift, CircleHelp, Settings, Coins, Gem, Flame, ChevronRight, Moon, Palette,
 } from 'lucide-react';
 import { Progress } from "@/components/ui/progress";
-import { countClaimable } from '../stores/challenges';
+import { challengesReady } from '../stores/challenges';
 import { visibleChallenges } from '@/lib/questReroll';
 import SeasonBanner from './SeasonBanner';
 import { titleById } from '@/lib/titles';
@@ -179,9 +179,9 @@ const MainMenu = ({
     weekWins, weekBestStreak, weekNewCards, weekCoinsEarned, weekPvpWins,
   };
   const board = visibleChallenges({ questRerolls, ...challengeStats });
-  const claimableChallenges =
-    countClaimable(board.daily, challengeStats, claimedChallenges ?? []) +
-    countClaimable(board.weekly, challengeStats, claimedChallenges ?? []);
+  // The all-clear bonuses count too: a finished tab whose bonus is waiting
+  // has a Claim behind this tile, and the badge used to say nothing about it.
+  const claimableChallenges = challengesReady(board, challengeStats, claimedChallenges ?? []);
   const wornTitle = titleById(equippedTitle);
 
   // How many Battle Pass tiles are waiting to be claimed: the helper the pass

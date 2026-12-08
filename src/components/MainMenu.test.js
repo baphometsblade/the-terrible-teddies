@@ -10,6 +10,7 @@ import { HERO_LINES, FOOTER_LINES, SHIPPED_FOOTER, TILE_LINES, streakLine, reset
 import { houseRank } from '@/lib/houseRank';
 import { evergreenCards } from '@/data/seasonsCatalog';
 import { localDateKey, nightlyReturn, previousLocalDate } from '@/lib/dailyFight';
+import { getDailyChallenges, weekKeyOf } from '@/stores/challenges';
 import MainMenu from './MainMenu';
 import BattlePass from './BattlePass';
 
@@ -353,6 +354,29 @@ describe('the collection tile', () => {
       claimedSets: ['common'],
     });
     expect(collectionTile(render(MainMenu)).hasAttribute('aria-describedby')).toBe(false);
+  });
+});
+
+// The all-clear bonus is a Claim behind the Challenges tile like any other,
+// and the badge used to leave it out: four dailies claimed one by one left a
+// bonus waiting under a quiet tile.
+describe('the challenges tile', () => {
+  const challengesTile = (host) => host.querySelector('[data-dest="challenges"]');
+
+  it('counts a waiting all-clear bonus, and goes quiet once it is claimed', () => {
+    const today = new Date();
+    const dailyIds = getDailyChallenges(today).map((c) => c.id);
+    useGameStore.setState({
+      todayWins: 99, todayBattles: 99, todayDamageDealt: 999, todayCardsPlayed: 999,
+      dailyStatsDate: today.toDateString(), weeklyStatsDate: weekKeyOf(today),
+      claimedChallenges: dailyIds,
+    });
+    const waiting = challengesTile(render(MainMenu));
+    expect(waiting.className).toContain('trim-brass');
+    expect(document.getElementById(waiting.getAttribute('aria-describedby')).textContent).toBe('1 ready');
+
+    useGameStore.setState({ claimedChallenges: [...dailyIds, 'd_all_bonus'] });
+    expect(challengesTile(render(MainMenu)).hasAttribute('aria-describedby')).toBe(false);
   });
 });
 

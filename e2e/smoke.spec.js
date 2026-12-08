@@ -1126,7 +1126,9 @@ test('challenge scoring is wired to the store: the menu badge and the panel agre
   });
   await page.reload();
 
-  const expected = String(getDailyChallenges().length);
+  // Every daily, and the all-clear bonus that finishing them all has made
+  // ready: the bonus is a Claim behind the tile too.
+  const expected = `${getDailyChallenges().length + 1} ready`;
 
   // The menu tile counts finished, unclaimed challenges — it used to badge
   // whether the daily LOGIN gift was unclaimed, an unrelated feature.

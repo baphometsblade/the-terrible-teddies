@@ -7,6 +7,11 @@ import {
   getWeeklyChallenges,
   challengeProgress,
   countClaimable,
+  ALL_CLEAR_BONUS,
+  allClearReady,
+  challengesReady,
+  REWARD_WORDS,
+  rewardWords,
 } from './challenges';
 import { useGameStore } from './gameStore';
 
@@ -311,5 +316,57 @@ describe('challengeProgress / countClaimable', () => {
       expect(STAT_TO_STORE_FIELD[c.stat], `challenge ${c.id} has unknown stat "${c.stat}"`)
         .toBeDefined();
     }
+  });
+});
+
+// The all-clear bonuses are one table: the Challenges dialog pays from it, and
+// the menu's badge and the battle's result line count from it.
+describe('the all-clear bonus', () => {
+  const board = { daily: getDailyChallenges(MON), weekly: getWeeklyChallenges(MON) };
+  const DAY_DONE = { todayWins: 99, todayBattles: 99, todayDamageDealt: 999, todayCardsPlayed: 999 };
+  const dailyIds = board.daily.map((c) => c.id);
+
+  it('pays what the dialog has always paid, on the ledger keys the rollover clears', () => {
+    expect(ALL_CLEAR_BONUS).toEqual({
+      daily: { key: 'd_all_bonus', gems: 25, coins: 200 },
+      weekly: { key: 'w_all_bonus', gems: 100, coins: 1000 },
+    });
+    expect(Object.isFrozen(ALL_CLEAR_BONUS.daily)).toBe(true);
+  });
+
+  it('is ready once every challenge on the tab is finished, until it is claimed', () => {
+    expect(allClearReady(board.daily, {}, [], ALL_CLEAR_BONUS.daily)).toBe(false);
+    expect(allClearReady(board.daily, DAY_DONE, [], ALL_CLEAR_BONUS.daily)).toBe(true);
+    expect(allClearReady(board.daily, DAY_DONE, dailyIds, ALL_CLEAR_BONUS.daily)).toBe(true);
+    expect(allClearReady(board.daily, DAY_DONE, ['d_all_bonus'], ALL_CLEAR_BONUS.daily)).toBe(false);
+  });
+
+  it('counts the bonus in what is ready, once every daily is done and until it is claimed', () => {
+    expect(challengesReady(board, DAY_DONE, [])).toBe(board.daily.length + 1);
+    // Each daily claimed: the bonus is still waiting.
+    expect(challengesReady(board, DAY_DONE, dailyIds)).toBe(1);
+    expect(challengesReady(board, DAY_DONE, [...dailyIds, 'd_all_bonus'])).toBe(0);
+    // One stat not started: the rest are ready, the bonus is not.
+    const [open] = board.daily;
+    const finished = board.daily.filter((c) => c.stat !== open.stat);
+    expect(finished.length).toBeLessThan(board.daily.length);
+    expect(challengesReady(board, { ...DAY_DONE, [STAT_TO_STORE_FIELD[open.stat]]: 0 }, [])).toBe(finished.length);
+  });
+});
+
+describe('rewardWords', () => {
+  it('says a reward the way a player would', () => {
+    expect(rewardWords('legendaryPack', 1)).toBe('1 Legendary Pack');
+    expect(rewardWords('pack', 2)).toBe('2 Card Packs');
+    expect(rewardWords('xp', 100)).toBe('100 XP');
+    expect(rewardWords('coins', 1000)).toBe('1,000 coins');
+    expect(rewardWords('gems', 1)).toBe('1 gem');
+    expect(rewardWords('mystery', 2)).toBe('2 rewards');
+    expect(rewardWords('constructor', 1)).toBe('1 reward');
+  });
+
+  it('has words for every reward the pools pay', () => {
+    const types = [...new Set([...DAILY_POOL, ...WEEKLY_POOL].map((c) => c.reward.type))];
+    expect(types.filter((t) => !REWARD_WORDS[t])).toEqual([]);
   });
 });

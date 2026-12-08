@@ -182,3 +182,50 @@ export const countClaimable = (challenges, stats = {}, claimedIds = []) =>
   challenges.filter(
     (c) => !claimedIds.includes(c.id) && challengeProgress(c, stats) >= c.target
   ).length;
+
+// The bonus for finishing every challenge on a tab, claimed on the same ledger
+// as the challenges themselves ('d'/'w'-prefixed keys, so they reset with
+// their period). The Challenges dialog pays from this, and the menu's badge
+// and the battle's result line count it, so the three read one table.
+export const ALL_CLEAR_BONUS = Object.freeze({
+  daily: Object.freeze({ key: 'd_all_bonus', gems: 25, coins: 200 }),
+  weekly: Object.freeze({ key: 'w_all_bonus', gems: 100, coins: 1000 }),
+});
+
+/** Every challenge in `list` is finished, and `bonus` is not claimed yet. */
+export const allClearReady = (list, stats = {}, claimed = [], bonus) =>
+  list.length > 0
+  && list.every((c) => challengeProgress(c, stats) >= c.target)
+  && !(claimed ?? []).includes(bonus.key);
+
+/**
+ * Everything on a board that can be claimed right now: the finished,
+ * unclaimed challenges of both tabs, and each all-clear bonus that is ready.
+ * `board` is visibleChallenges' { daily, weekly }.
+ */
+export const challengesReady = (board, stats = {}, claimed = []) => {
+  const ledger = claimed ?? [];
+  return countClaimable(board.daily, stats, ledger)
+    + countClaimable(board.weekly, stats, ledger)
+    + (allClearReady(board.daily, stats, ledger, ALL_CLEAR_BONUS.daily) ? 1 : 0)
+    + (allClearReady(board.weekly, stats, ledger, ALL_CLEAR_BONUS.weekly) ? 1 : 0);
+};
+
+// A reward's name in words, one and many. The claim's announcement, every
+// screen-reader label in Challenges and the result panel's line all say a
+// reward this way. The claim toast once printed the type key itself:
+// "Claimed: 1 legendaryPack", "2 pack", "100 xp".
+export const REWARD_WORDS = Object.freeze({
+  coins: Object.freeze({ one: 'coin', many: 'coins' }),
+  gems: Object.freeze({ one: 'gem', many: 'gems' }),
+  xp: Object.freeze({ one: 'XP', many: 'XP' }),
+  pack: Object.freeze({ one: 'Card Pack', many: 'Card Packs' }),
+  legendaryPack: Object.freeze({ one: 'Legendary Pack', many: 'Legendary Packs' }),
+});
+const OTHER_WORDS = Object.freeze({ one: 'reward', many: 'rewards' });
+
+/** "150 coins", "1 Card Pack", "100 XP": a reward in words. */
+export const rewardWords = (type, amount) => {
+  const words = Object.prototype.hasOwnProperty.call(REWARD_WORDS, type) ? REWARD_WORDS[type] : OTHER_WORDS;
+  return `${amount.toLocaleString()} ${amount === 1 ? words.one : words.many}`;
+};
