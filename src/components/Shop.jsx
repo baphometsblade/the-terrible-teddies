@@ -176,13 +176,14 @@ const GemPoll = () => {
 // button's name makes its text presentational: BEST VALUE, the bonus and the
 // total were never spoken, so the ladder sounded linear. They are its
 // description instead.
-const GemBundle = ({ bundle, tier, processing, onBuy }) => {
+const GemBundle = ({ bundle, tier, processing, onBuy, picked = false }) => {
   const id = useId();
   const described = [
     bundle.popular && `${id}-best`,
     bundle.bonus > 0 && `${id}-bonus`,
     bundle.bonus > 0 && `${id}-total`,
     GEM_CAPTIONS[bundle.id] && `${id}-caption`,
+    picked && `${id}-pick`,
   ].filter(Boolean).join(' ');
   return (
     <div
@@ -225,6 +226,12 @@ const GemBundle = ({ bundle, tier, processing, onBuy }) => {
       )}
       {bundle.bonus > 0 && <span id={`${id}-total`} className="relative text-plush-300 text-[11px] mt-0.5">{(bundle.gems + bundle.bonus).toLocaleString()} total</span>}
       {GEM_CAPTIONS[bundle.id] && <span id={`${id}-caption`} className="relative mt-2 text-balance text-plush-300 text-xs leading-snug">{GEM_CAPTIONS[bundle.id]}</span>}
+      {picked && (
+        <span id={`${id}-pick`} data-gem-picked="" className="relative mt-2 inline-flex items-center gap-1 label-caps text-[10px] text-brass-200">
+          <Check aria-hidden="true" className="h-3 w-3" strokeWidth={3} />
+          Your pick
+        </span>
+      )}
       <span className="relative mt-auto pt-4">
         <span className="btn-brass inline-flex items-center h-9 px-5 rounded-full font-display font-extrabold text-base tabular-nums">
           ${bundle.price.toFixed(2)}
@@ -272,6 +279,9 @@ const Shop = ({ onClose, initialTab = 'packs', onChallenges, onDailyRewards, onB
   const { session } = useSupabaseAuth();
   const provider = paymentProvider();
   const paymentsOpen = provider !== 'none';
+  // The bag this device picked while the till was closed (GemPoll), marked on
+  // its tile once the till opens. Read once: the open shop never changes it.
+  const [pickedBundle] = useState(() => readTill().wanted);
   const { toast } = useToast();
   // The Starter Gem Pack is one per account (the checkout function refuses a
   // second with a 409). Read the account's own purchases so a player who has
@@ -594,7 +604,7 @@ const Shop = ({ onClose, initialTab = 'packs', onChallenges, onDailyRewards, onB
                 {paymentsOpen ? (
                 <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
                   {GEM_BUNDLES.map((bundle, tier) => (
-                    <GemBundle key={bundle.id} bundle={bundle} tier={tier} processing={processing} onBuy={() => handleGemPurchase(bundle)} />
+                    <GemBundle key={bundle.id} bundle={bundle} tier={tier} processing={processing} picked={pickedBundle === bundle.id} onBuy={() => handleGemPurchase(bundle)} />
                   ))}
                 </div>
                 ) : (

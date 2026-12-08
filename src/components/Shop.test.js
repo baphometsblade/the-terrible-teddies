@@ -115,6 +115,27 @@ describe('Shop gem bundles', () => {
     // The largest bundle does pass a thousand, so the separator is seen.
     expect(lines.some((line) => line.includes(','))).toBe(true);
   });
+
+  // The bag picked while the till was closed is marked once it opens, as part
+  // of the tile's description, never its name (the buy stays "Buy N gems").
+  it('mark the bag this device picked while the till was closed, and only that one', () => {
+    localStorage.setItem(TILL_KEY, JSON.stringify({ v: 1, closedSeen: true, wanted: 'gems_large' }));
+    try {
+      vi.stubEnv('VITE_PAYMENT_PROVIDER', 'ccbill');
+      render({ initialTab: 'gems' });
+      const marks = [...host.querySelectorAll('[data-gem-picked]')];
+      expect(marks).toHaveLength(1);
+      expect(marks[0].textContent).toBe('Your pick');
+      const tile = host.querySelector('[aria-label="Buy 500 gems for $9.99"]');
+      expect(tile.getAttribute('aria-describedby').split(' ')).toContain(marks[0].id);
+      act(() => root.unmount());
+      localStorage.setItem(TILL_KEY, JSON.stringify({ v: 1, closedSeen: true, wanted: 'none' }));
+      render({ initialTab: 'gems' });
+      expect(host.querySelectorAll('[data-gem-picked]')).toHaveLength(0);
+    } finally {
+      localStorage.removeItem(TILL_KEY);
+    }
+  });
 });
 
 describe('the Naughty List peek', () => {
