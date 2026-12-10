@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { challengeGemsLeft, passGemsLeft, streakGems, gemSources } from './gemSources';
-import { getDailyChallenges, getWeeklyChallenges } from '@/stores/challenges';
+import { WEEKLY_POOL, getDailyChallenges, getWeeklyChallenges, weekKeyOf } from '@/stores/challenges';
 import { BATTLE_PASS_REWARDS } from './battlePass';
 import { DAILY_REWARDS } from '@/stores/gameStore';
 
@@ -26,6 +26,42 @@ describe('challengeGemsLeft', () => {
 
   it('is zero once the whole rotation is claimed', () => {
     expect(challengeGemsLeft({ claimedChallenges: rotation.map((c) => c.id) }, day)).toBe(0);
+  });
+});
+
+// The count is of the board the player sees: a reroll takes a quest's gems
+// off it, or puts a gem quest on it. It used to read the rotation as dealt,
+// and said 145 while the board held 125, or "All claimed" beside an open
+// gem quest a reroll had brought in.
+describe('challengeGemsLeft after a reroll', () => {
+  const weekly = getWeeklyChallenges(day);
+  const offBoard = WEEKLY_POOL.filter((c) => !weekly.some((w) => w.id === c.id));
+  const pays = (c) => c.reward?.type === 'gems';
+  const swapped = (from, to, extra = {}) => ({
+    ...extra,
+    questRerolls: {
+      dailyKey: null, weeklyKey: weekKeyOf(day), dailyUsed: 0, weeklyUsed: 1,
+      dailySwap: null, weeklySwap: { from: from.id, to: to.id },
+    },
+  });
+
+  it('drops the gems of a quest rerolled off the board', () => {
+    const out = weekly.find(pays);
+    const into = offBoard.find((c) => !pays(c));
+    expect(out && into, 'a paying quest on the board and a non-paying one off it').toBeTruthy();
+    expect(challengeGemsLeft(swapped(out, into), day)).toBe(challengeGemsLeft({}, day) - out.reward.amount);
+  });
+
+  it('counts a gem quest a reroll brought in, with everything else claimed', () => {
+    const out = weekly.find((c) => !pays(c));
+    const into = offBoard.find(pays);
+    expect(out && into, 'a non-paying quest on the board and a paying one off it').toBeTruthy();
+    const claimedChallenges = rotation.filter((c) => c.id !== out.id).map((c) => c.id);
+    const state = swapped(out, into, { claimedChallenges });
+    expect(challengeGemsLeft(state, day)).toBe(into.reward.amount);
+    const line = gemSources(state, { dailyRewards: DAILY_REWARDS, date: day })[0].line;
+    expect(line).toContain(`${into.reward.amount} gems`);
+    expect(line).not.toContain('All claimed');
   });
 });
 

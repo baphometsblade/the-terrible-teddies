@@ -2,21 +2,24 @@
 // instead of a dead end. Every number is read off the tables that pay it
 // (the challenge rotation, the login streak, the Battle Pass's free track),
 // so retuning a reward retunes the line with it. No store import: the Shop
-// passes the state and the login table in, as battlePass.js expects.
+// passes the state (claims and quest rerolls) and the login table in, as
+// battlePass.js expects.
 
-import { getDailyChallenges, getWeeklyChallenges } from '@/stores/challenges';
+import { visibleChallenges } from './questReroll.js';
 import { BATTLE_PASS_REWARDS, passOf } from './battlePass.js';
 
 const gemsOf = (reward) => (reward?.type === 'gems' && Number.isFinite(reward.amount) ? reward.amount : 0);
 
 /**
  * Gems on this rotation's daily and weekly challenges that are not claimed
- * yet, finished or not. The all-done bonuses are left out: this is a floor,
- * never a promise.
+ * yet, finished or not. The boards are the ones the player sees, rerolls
+ * applied (`state.questRerolls`), as Challenges draws them. The all-done
+ * bonuses are left out: this is a floor, never a promise.
  */
 export function challengeGemsLeft(state = {}, date = new Date()) {
   const claimed = Array.isArray(state.claimedChallenges) ? state.claimedChallenges : [];
-  return [...getDailyChallenges(date), ...getWeeklyChallenges(date)]
+  const board = visibleChallenges(state, date);
+  return [...board.daily, ...board.weekly]
     .filter((c) => !claimed.includes(c.id))
     .reduce((sum, c) => sum + gemsOf(c.reward), 0);
 }

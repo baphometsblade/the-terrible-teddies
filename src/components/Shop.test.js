@@ -13,6 +13,7 @@ import { closesLine, floorPacks, floorProgress, weightLine } from '@/lib/seasonF
 import { pityProgressLine } from '@/lib/pityCopy';
 import { PATREON_COPY, patreonHref } from '@/lib/patreon';
 import { convenienceById } from '@/lib/convenience';
+import { WEEKLY_POOL, getDailyChallenges, getWeeklyChallenges, weekKeyOf } from '@/stores/challenges';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { useToast, resetToasts } from '@/components/ui/use-toast';
 import { REPEAT_BUY_MS } from './StoreTile';
@@ -241,6 +242,34 @@ describe('the closed gem shop routes a short player to free gems', () => {
       expect(row.textContent).toContain(expected[i].line);
       expect(row.textContent).not.toMatch(/!/);
     });
+  });
+
+  // The quests a reroll put on the board are the ones the line counts.
+  it('counts the challenge board the player sees, rerolls and all', () => {
+    vi.stubEnv('VITE_PAYMENT_PROVIDER', '');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const night = new Date(2026, 11, 8, 20, 0, 0);
+      vi.setSystemTime(night);
+      const weekly = getWeeklyChallenges(night);
+      const out = weekly.find((c) => c.reward.type !== 'gems');
+      const into = WEEKLY_POOL.find((c) => c.reward.type === 'gems' && !weekly.includes(c));
+      const rotation = [...getDailyChallenges(night), ...weekly];
+      useGameStore.setState({
+        claimedChallenges: rotation.filter((c) => c.id !== out.id).map((c) => c.id),
+        questRerolls: {
+          dailyKey: null, weeklyKey: weekKeyOf(night), dailyUsed: 0, weeklyUsed: 1,
+          dailySwap: null, weeklySwap: { from: out.id, to: into.id },
+        },
+      });
+      render({ initialTab: 'gems' });
+      const row = host.querySelector('[data-gem-source="challenges"]');
+      const expected = gemSources(useGameStore.getState(), { dailyRewards: DAILY_REWARDS, date: night })[0];
+      expect(expected.gems).toBe(into.reward.amount);
+      expect(row.textContent).toContain(expected.line);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('opens each source through its own route', () => {

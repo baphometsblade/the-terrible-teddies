@@ -279,7 +279,7 @@ const TAB_MOTION = {
 // that dialog: the closed gem shop's routes to free gems. Absent, the closed
 // shop names the source without a button.
 const Shop = ({ onClose, initialTab = 'packs', onChallenges, onDailyRewards, onBattlePass }) => {
-  const { coins, gems, gemDebt, cardPacks, premiumPacks, legendaryPacks, coinDoublerExpiresAt, dismissStarterOffer, packPity, claimedChallenges, claimedBattlePassRewards } = useGameStore();
+  const { coins, gems, gemDebt, cardPacks, premiumPacks, legendaryPacks, coinDoublerExpiresAt, dismissStarterOffer, packPity, claimedChallenges, claimedBattlePassRewards, questRerolls } = useGameStore();
   // Purchases re-render via the store subscription, but time ELAPSING is not a
   // store write — a dialog left open across the expiry would keep advertising
   // an "Active" booster that recordBattleResult (which recomputes from
@@ -399,7 +399,7 @@ const Shop = ({ onClose, initialTab = 'packs', onChallenges, onDailyRewards, onB
   useEffect(() => {
     if (paymentsOpen) markTillTold();
   }, [paymentsOpen]);
-  const sources = paymentsOpen ? [] : gemSources({ claimedChallenges, claimedBattlePassRewards }, { dailyRewards: DAILY_REWARDS, date: new Date(now) });
+  const sources = paymentsOpen ? [] : gemSources({ claimedChallenges, claimedBattlePassRewards, questRerolls }, { dailyRewards: DAILY_REWARDS, date: new Date(now) });
 
   // Gem-priced items are bought from a confirm (confirmNode), so the result
   // comes back later, through the callback.
