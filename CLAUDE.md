@@ -595,7 +595,19 @@ Rules on the client side of the money:
   400 ms (the second click of the double-click that opened it landed on Buy).
   `ignoreKeyRepeat` and `useArmedAfterOpen` (with `DOUBLE_PRESS_MS`) live in
   `src/lib/keyRepeat.js`; the quiet window is `useStoreBuy`'s
-  `REPEAT_BUY_MS` in `src/components/StoreTile.jsx`.
+  `REPEAT_BUY_MS` in `src/components/StoreTile.jsx`. The confirm and its
+  guards are one hook, `useGemConfirm` (same file), which `useStoreBuy` is
+  built on and which every other gem spend uses too: the Shop's Shortcuts
+  (`BarTab.jsx`), a paid quest reroll (`Challenges.jsx`) and the Back Room's
+  skip. A new gem spend goes through it; none spends on a single press.
+  When the server charges other than the quote, `adoptConvenienceReceipt`
+  takes the difference by the debt rules (a refund through `creditGems`).
+- **Quest rerolls stack.** The free swap and each paid one are kept in order
+  per period (`questRerolls`: `dailySwap` plus `dailyPaid`, the same weekly;
+  `src/lib/questReroll.js`) and applied in order wherever a board is shown,
+  and a quest swapped out never comes back that period. Anything that reads
+  a board reads `visibleChallenges(state, date)`, never the dealt one (the
+  gem sources, the one-more line and the Battle Pass's XP list all did once).
 - **`PACK_ODDS` / `PACK_SLOTS`** are the table the pack roll uses (`rollRarity`)
   and the only source of posted odds: `src/components/PackOdds.jsx` renders the
   disclosure from them before purchase, and `shopCopy.test.js` fails on a
@@ -801,7 +813,19 @@ peril:
   It is ~225 kB and does nothing without `VITE_POSTHOG_KEY`, so a static import
   shipped a quarter-megabyte of inert SDK to every visitor. Because the import
   now races startup, sends go through a bounded 50-entry buffer that flushes on
-  load — events fired before it arrives are queued, not dropped.
+  load — events fired before it arrives are queued, not dropped. A queued
+  event is not a sent one: `trackEvent`'s optional `onSent` runs only once
+  the SDK has it, and anything that tells a player a count was made (the
+  closed till's poll) waits for that. Every event passes `before_send`
+  (`src/lib/posthogScrub.js`, loaded with the SDK in the lazy
+  `posthogClient` chunk), which cuts every address and referrer to its
+  origin, first path segment and `utm_*` (another site: its origin), so
+  invite, dare, replay and slip codes and a confirmation link's tokens never
+  leave the device. `/flags` is off (`advanced_disable_flags`): it sent the
+  first address without passing `before_send`. Who PostHog is told the
+  player is follows the account (`useAnalyticsIdentity`, decided in
+  `src/lib/analyticsIdentity.js` against what the SDK already holds), never
+  while auth is loading.
 - **`@supabase/realtime-js` and `@supabase/storage-js` are aliased to local
   stubs** in `vite.config.js` (`src/stubs/`). supabase-js imports both at module
   top level and constructs them eagerly, so ~85 kB of websocket and file-storage
@@ -944,7 +968,10 @@ children or child-coded characters (the game has none: the Custody-Battle Cub,
 a small cub in Chuck's crew, was removed at the owner's request, and with it the
 restraint it had put on Chuck's card-attached lines and his crew names, which
 are as filthy as the rest again), no non-consent punchline, no slurs or
-punching at protected groups, no real people, scandals or brands, and **plain,
+punching at protected groups, no real people, scandals or brands (a floor for
+jokes: the one plain, factual link to the developer's own Patreon,
+`src/lib/patreon.js`, is not a joke, and it names no price, tier or perk and
+says it unlocks nothing in the game), and **plain,
 accurate rules, prices, odds, confirmations, refunds, errors and the under-18
 screen** (the funny lives around them, never in them). Two voices, never mixed: the House (the deadpan
 bartender: menus, receipts, achievements, no exclamation marks) and Chuck
