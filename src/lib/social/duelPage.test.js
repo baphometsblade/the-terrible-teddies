@@ -32,6 +32,14 @@ describe('challenge preview page', () => {
     expect(escapeHtml(`"'&<>`)).toBe('&quot;&#39;&amp;&lt;&gt;');
   });
 
+  // The page's own address carries the code (/duel/<code>), and a link into
+  // the game would hand it on as the referrer the game's analytics reads.
+  it('sends no referrer into the game', () => {
+    const anchors = renderDuelPage({ code: 'abcdef1234', name: 'Ada' }).match(/<a\b[^>]*>/g);
+    expect(anchors).toHaveLength(1);
+    for (const anchor of anchors) expect(anchor).toContain('rel="noreferrer"');
+  });
+
   it('is rewritten ahead of every rewrite to the SPA', () => {
     const vercel = JSON.parse(readFileSync(resolve(process.cwd(), 'vercel.json'), 'utf8'));
     const duel = vercel.rewrites.findIndex((rule) => rule.source === '/duel/:code');

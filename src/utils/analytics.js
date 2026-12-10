@@ -39,6 +39,16 @@ export const dropQueuedAnalytics = () => {
   pending.splice(0, pending.length);
 };
 
+// The page's own origin, which the scrubber keeps a path segment of. Without
+// one it keeps only the origin of every address.
+const pageOrigin = () => {
+  try {
+    return window.location.origin;
+  } catch {
+    return undefined;
+  }
+};
+
 const send = (method, args) => {
   try {
     // A refusal is final for this device. A reset still runs if the SDK was
@@ -74,9 +84,11 @@ export const initializePostHog = async () => {
     if (initAttempts >= MAX_INIT_ATTEMPTS) return;
     initAttempts += 1;
 
-    loading = import('posthog-js');
+    // The SDK and the scrubber below, in one lazy chunk.
+    loading = import('@/lib/posthogClient');
     const mod = await loading;
     const client = mod.default ?? mod;
+    const scrub = mod.scrubPostHogEvent;
 
     client.init(key, {
       // The canonical US ingestion host. posthog-js silently rewrites the old
@@ -95,6 +107,21 @@ export const initializePostHog = async () => {
       disable_session_recording: true,
       cross_subdomain_cookie: false,
       secure_cookie: true,
+      // posthog puts the page's whole address and the referrer on every
+      // event and, on an identify, the first address the device arrived on:
+      // invite, duel, pub, replay and slip codes, a /duel/<code> referrer,
+      // and on an email-confirmation landing the account's tokens. Every
+      // event is scrubbed on its way out (src/lib/posthogScrub.js), which
+      // never throws, so a bad value cannot cost the event or the caller.
+      before_send: (event) => scrub(event, pageOrigin()),
+      // And no hash is read at all, so those tokens are not kept in the first
+      // address posthog stores on the device (localStorage and a cookie).
+      disable_capture_url_hashes: true,
+      // No /flags or remote-config requests. The game's flags are its own
+      // (src/lib/featureFlags.js), /flags sends the first address as a person
+      // property without passing before_send, and remote config can switch
+      // on captures (heatmaps, web vitals) that carry addresses of their own.
+      advanced_disable_flags: true,
     });
 
     ph = client;

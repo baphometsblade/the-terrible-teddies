@@ -38,4 +38,13 @@ describe('fight slip page', () => {
     const junk = renderSlipPage({ id: '11111111-1111-4111-8111-111111111111', replay: '../secret' });
     expect(junk).not.toContain('Watch it back');
   });
+
+  // The page's own address carries the slip id (/slip/<id>), and a link into
+  // the game would hand it on as the referrer the game's analytics reads.
+  it('sends no referrer into the game', () => {
+    const html = renderSlipPage({ id: '11111111-1111-4111-8111-111111111111', replay: 'abc123def456' });
+    const anchors = html.match(/<a\b[^>]*>/g);
+    expect(anchors).toHaveLength(2);
+    for (const anchor of anchors) expect(anchor).toContain('rel="noreferrer"');
+  });
 });

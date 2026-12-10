@@ -62,8 +62,8 @@ export function renderSlipPage({ id = '', name = null, rival = null, won = null,
   <h1>${escapeHtml(headline)}</h1>
   <p>${escapeHtml(description)}</p>
   <p>18+. The filth stays inside, where it belongs.</p>
-  <a href="${escapeHtml(play)}">Your move</a>
-  ${watch ? `<a href="${escapeHtml(watch)}">Watch it back</a>` : ''}
+  <a href="${escapeHtml(play)}" rel="noreferrer">Your move</a>
+  ${watch ? `<a href="${escapeHtml(watch)}" rel="noreferrer">Watch it back</a>` : ''}
 </main>
 </body>
 </html>

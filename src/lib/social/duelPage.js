@@ -64,7 +64,7 @@ ${canonical ? `<meta property="og:url" content="${escapeHtml(canonical)}">` : ''
   <h1>${title}</h1>
   <p>${escapeHtml(description)}</p>
   <p>18+. The filth stays inside, where it belongs.</p>
-  <a href="${escapeHtml(play)}">Your move</a>
+  <a href="${escapeHtml(play)}" rel="noreferrer">Your move</a>
 </main>
 </body>
 </html>

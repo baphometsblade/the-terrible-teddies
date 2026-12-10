@@ -74,6 +74,15 @@ describe('the boot path', () => {
     expect(files).not.toContain(path.join('lib', 'sentryScrub.js'));
   });
 
+  it('does not pull the PostHog SDK or its scrubber into the age-gate entry', () => {
+    // analytics.js is the gate (no key or no consent, no import). The SDK
+    // and the scrubber its before_send runs ride the dynamic import.
+    const files = [...door].map(rel);
+    expect(files).toContain(path.join('utils', 'analytics.js'));
+    expect(files).not.toContain(path.join('lib', 'posthogClient.js'));
+    expect(files).not.toContain(path.join('lib', 'posthogScrub.js'));
+  });
+
   it('does not reach game-chrome.jsx from the door or the game chunk', () => {
     const chrome = path.join('components', 'ui', 'game-chrome.jsx');
     expect([...door].map(rel)).not.toContain(chrome);
