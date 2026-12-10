@@ -202,6 +202,22 @@ describe('product events', () => {
     }
   });
 
+  // The closed till's poll counts a pick only once PostHog has it, so the
+  // pick's onSent rides with it to analytics.trackEvent. A funnel step sent
+  // beside an event never carries it, and an event not sent takes none.
+  it('hands an onSent to analytics with the named event alone', () => {
+    analytics.trackEvent.mockClear();
+    const onSent = vi.fn();
+    expect(trackProduct('shop_view', { tab: 'gems' }, onSent)).toBe(true);
+    expect(trackProduct('gem_interest', { bundle: 'none' }, onSent)).toBe(true);
+    expect(trackProduct('gem_pick', { bundle: 'none' }, onSent)).toBe(false);
+    expect(analytics.trackEvent.mock.calls).toEqual([
+      ['shop_view', { tab: 'gems' }, onSent],
+      ['funnel', { step: 'shop_view', step_index: 1 }],
+      ['gem_interest', { bundle: 'none' }, onSent],
+    ]);
+  });
+
   it('reads a match end and a single pack from a store change, and a match start from the screen', () => {
     const prev = { totalBattles: 1, totalWins: 1, cardPacks: 2, premiumPacks: 0, legendaryPacks: 0, difficulty: 'normal' };
     expect(eventsFromStoreChange(prev, { ...prev, totalBattles: 2, totalWins: 1 })).toEqual([

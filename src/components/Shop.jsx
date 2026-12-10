@@ -1,4 +1,4 @@
-import { useState, useEffect, useId, useRef } from 'react';
+import { useState, useEffect, useCallback, useId, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Store, Package, Gem, Star, Coins, Timer, Sparkles, ShieldCheck, Percent, Check, Target, CalendarCheck, Trophy } from 'lucide-react';
 import { useToast } from "@/components/ui/use-toast";
@@ -129,9 +129,10 @@ const PatreonPanel = () => {
 // analytics on and allowed it is counted as gem_interest: once, and again
 // only when it changes. A pick made before analytics was allowed is sent the
 // next time the Shop opens with it allowed (or the pick is tapped again), and
-// the line says "counted" only of a pick that was sent. The prices are the
-// table the checkout will charge from, and the copy says they may move. A
-// pick is a toggle that takes no payment, and says so; the Shop test pins
+// the line says "counted" only of a pick PostHog has, which can be a while
+// after the pick: analytics holds events until its SDK loads. The prices are
+// the table the checkout will charge from, and the copy says they may move.
+// A pick is a toggle that takes no payment, and says so; the Shop test pins
 // that none of these reads as a buy.
 const pollOptions = () => [
   ...GEM_BUNDLES.map((bundle) => ({
@@ -142,30 +143,42 @@ const pollOptions = () => [
   { id: WANT_NONE, label: 'None of these', price: null },
 ];
 
-const sendPick = (choice) => trackProduct('gem_interest', { bundle: choice });
+const sendPick = (choice, onSent) => trackProduct('gem_interest', { bundle: choice }, onSent);
 
 // A kept pick that was never sent goes now, if it can: once. Returns whether
-// the kept pick is counted. Run by the Shop as it opens (on any tab) and by
-// the poll as it mounts, whichever comes first.
-const sendKeptPick = () => {
+// the kept pick is counted; `onCounted` hears if it lands later. Run by the
+// Shop as it opens (on any tab) and by the poll as it mounts, whichever
+// comes first.
+const sendKeptPick = (onCounted) => {
   const kept = readTill();
   if (!kept.wanted) return false;
-  return kept.counted || countWanted(kept.wanted, sendPick);
+  return kept.counted || countWanted(kept.wanted, sendPick, onCounted);
 };
 
 const GemPoll = () => {
   const headingId = useId();
   const [wanted, setWanted] = useState(() => readTill().wanted);
   const [counted, setCounted] = useState(() => readTill().counted);
-  useEffect(() => {
-    if (sendKeptPick()) setCounted(true);
+  // A pick can reach PostHog well after it was made (the SDK loads late).
+  // The line hears of it then, but only while the poll is up and only for
+  // the pick it still shows.
+  const shown = useRef({ up: false, wanted });
+  const heard = useCallback((choice) => {
+    if (shown.current.up && shown.current.wanted === choice) setCounted(true);
   }, []);
+  useEffect(() => {
+    const poll = shown.current;
+    poll.up = true;
+    if (sendKeptPick(heard)) setCounted(true);
+    return () => { poll.up = false; };
+  }, [heard]);
   const options = pollOptions();
   const chosen = options.find((option) => option.id === wanted);
   const pick = (choice) => {
     noteWanted(choice);
+    shown.current.wanted = choice;
     setWanted(choice);
-    setCounted(countWanted(choice, sendPick));
+    setCounted(countWanted(choice, sendPick, heard));
   };
   return (
     <section data-gem-poll="" aria-labelledby={headingId} className="mt-6">

@@ -5,7 +5,7 @@ import { MotionGlobalConfig } from 'framer-motion';
 import Shop from './Shop';
 import { useGameStore, DAILY_REWARDS } from '@/stores/gameStore';
 import { gemSources } from '@/lib/gemSources';
-import { TILL_KEY, readTill, tillNews } from '@/lib/tillWatch';
+import { TILL_KEY, readTill, tillNews, resetPickSendsForTests } from '@/lib/tillWatch';
 import { NAUGHTY_LIST_SEASON } from '@/data/naughtyList';
 import { applySeasonSnapshot, resetSeasonSnapshot, seasonsForPacks, setSeasonPreview } from '@/lib/seasons';
 import { peekLine } from '@/lib/seasonDoorCopy';
@@ -486,10 +486,11 @@ describe('the gem shortcuts under Card Packs', () => {
   });
 });
 
-// The poll's line says a pick is counted only once it has gone to analytics.
-// A pick made before analytics was allowed used to be dropped, and once
-// analytics was allowed the line claimed it counted while nothing had been
-// sent, and tapping it again sent nothing.
+// The poll's line says a pick is counted only once PostHog has it. A pick
+// made before analytics was allowed used to be dropped, and once analytics
+// was allowed the line claimed it counted while nothing had been sent, and
+// tapping it again sent nothing. Then it said so of a pick only queued for an
+// SDK that had not loaded, and might never.
 describe('the closed till\'s poll and the count', () => {
   const COUNTED = 'Your pick is counted';
   const allow = () => localStorage.setItem(CONSENT_KEY, consentRecord('granted', 0));
@@ -500,11 +501,22 @@ describe('the closed till\'s poll and the count', () => {
     host.remove();
     render({ initialTab: 'gems' });
   };
+  // analytics.trackEvent as a loaded SDK answers it: the event is taken, and
+  // its onSent runs at once.
+  const delivering = () => vi.spyOn(analytics, 'trackEvent').mockImplementation((_name, _props, onSent) => { onSent?.(); });
+  // ...and as one still loading: held, its onSent run only when `land` says
+  // the SDK has arrived.
+  const queueing = () => {
+    const held = [];
+    const spy = vi.spyOn(analytics, 'trackEvent').mockImplementation((_name, _props, onSent) => { if (onSent) held.push(onSent); });
+    return { spy, land: () => { for (const onSent of held.splice(0)) onSent(); } };
+  };
   beforeEach(() => {
     vi.stubEnv('VITE_PAYMENT_PROVIDER', '');
     vi.stubEnv('VITE_PRODUCT_ANALYTICS', '1');
     localStorage.removeItem(TILL_KEY);
     localStorage.removeItem(CONSENT_KEY);
+    resetPickSendsForTests();
   });
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -513,7 +525,7 @@ describe('the closed till\'s poll and the count', () => {
   });
 
   it('sends a pick made before analytics was allowed once it is, and only then says counted', () => {
-    const spy = vi.spyOn(analytics, 'trackEvent');
+    const spy = delivering();
     render({ initialTab: 'gems' });
     const large = () => host.querySelector('button[data-gem-pick="gems_large"]');
     act(() => large().click());
@@ -538,7 +550,7 @@ describe('the closed till\'s poll and the count', () => {
 
   it('sends a pick made with analytics allowed at once, and says so, and never twice', () => {
     allow();
-    const spy = vi.spyOn(analytics, 'trackEvent');
+    const spy = delivering();
     render({ initialTab: 'gems' });
     act(() => host.querySelector('button[data-gem-pick="gems_small"]').click());
     expect(picksSent(spy)).toEqual(['gems_small']);
@@ -553,7 +565,7 @@ describe('the closed till\'s poll and the count', () => {
   });
 
   it('sends the kept pick whichever tab the Shop opens on', () => {
-    const spy = vi.spyOn(analytics, 'trackEvent');
+    const spy = delivering();
     render({ initialTab: 'gems' });
     act(() => host.querySelector('button[data-gem-pick="gems_medium"]').click());
     act(() => root.unmount());
@@ -570,12 +582,69 @@ describe('the closed till\'s poll and the count', () => {
   });
 
   it('tapping a pick that was never sent, once analytics is allowed, sends it', () => {
-    const spy = vi.spyOn(analytics, 'trackEvent');
+    const spy = delivering();
     render({ initialTab: 'gems' });
     act(() => host.querySelector('button[data-gem-pick="gems_huge"]').click());
     allow();
     act(() => host.querySelector('button[data-gem-pick="gems_huge"]').click());
     expect(picksSent(spy)).toEqual(['gems_huge']);
     expect(noted()).toContain(COUNTED);
+  });
+
+  it('says a pick is counted only once PostHog has it, and says so then', () => {
+    allow();
+    const { spy, land } = queueing();
+    render({ initialTab: 'gems' });
+    act(() => host.querySelector('button[data-gem-pick="gems_large"]').click());
+    expect(picksSent(spy)).toEqual(['gems_large']);
+    expect(noted()).not.toContain(COUNTED);
+    expect(readTill()).toMatchObject({ wanted: 'gems_large', counted: false });
+
+    act(() => land());
+    expect(noted()).toContain(COUNTED);
+    expect(readTill()).toMatchObject({ wanted: 'gems_large', counted: true });
+  });
+
+  // The poll's mount and the Shop's both send a kept pick not yet counted.
+  it('sends a pick still on its way once, however often the Shop opens, and the poll then up hears when it lands', () => {
+    allow();
+    const { spy, land } = queueing();
+    render({ initialTab: 'gems' });
+    act(() => host.querySelector('button[data-gem-pick="gems_medium"]').click());
+    reopen();
+    reopen();
+    expect(picksSent(spy)).toEqual(['gems_medium']);
+    expect(noted()).not.toContain(COUNTED);
+
+    act(() => land());
+    expect(noted()).toContain(COUNTED);
+  });
+
+  it('lets a pick land after the Shop has closed, keeping the count without touching the closed poll', () => {
+    allow();
+    const { spy, land } = queueing();
+    render({ initialTab: 'gems' });
+    act(() => host.querySelector('button[data-gem-pick="none"]').click());
+    act(() => root.unmount());
+    host.remove();
+    const errors = vi.spyOn(console, 'error');
+    land();
+    expect(errors).not.toHaveBeenCalled();
+    expect(readTill()).toMatchObject({ wanted: 'none', counted: true });
+
+    render({ initialTab: 'gems' });
+    expect(picksSent(spy)).toEqual(['none']);
+    expect(noted()).toContain(COUNTED);
+  });
+
+  it('never says counted of a pick PostHog never got', () => {
+    allow();
+    const { spy } = queueing();
+    render({ initialTab: 'gems' });
+    act(() => host.querySelector('button[data-gem-pick="gems_mega"]').click());
+    reopen();
+    expect(picksSent(spy)).toEqual(['gems_mega']);
+    expect(noted()).not.toContain(COUNTED);
+    expect(readTill().counted).toBe(false);
   });
 });

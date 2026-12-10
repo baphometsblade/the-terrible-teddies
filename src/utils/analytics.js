@@ -65,7 +65,20 @@ const syncIdentity = (client, uid) => {
   }
 };
 
-const send = (method, args) => {
+// A caller's onSent, told that the SDK has its event. Whatever it does wrong
+// stays its own: it never reaches the SDK, the queue's drain or the caller.
+const tellSent = (onSent) => {
+  try {
+    onSent();
+  } catch (error) {
+    console.error('An analytics onSent callback failed:', error);
+  }
+};
+
+// `onSent`, if given, runs once the SDK itself has the call: at once if it
+// is loaded, or when the queue drains into it. Never for a call refused or
+// dropped, so it is the one sign that an event has left this module.
+const send = (method, args, onSent) => {
   try {
     // A refusal is final for this device. A reset still runs if the SDK was
     // already loaded, so a later "Refuse" in Settings actually opts out.
@@ -74,12 +87,16 @@ const send = (method, args) => {
       return;
     }
     if (ph) {
-      if (method === SYNC_IDENTITY) syncIdentity(ph, ...args);
-      else ph[method]?.(...args);
+      if (method === SYNC_IDENTITY) {
+        syncIdentity(ph, ...args);
+      } else if (typeof ph[method] === 'function') {
+        ph[method](...args);
+        if (onSent) tellSent(onSent);
+      }
       return;
     }
     if (pending.length < MAX_PENDING) {
-      pending.push([method, args]);
+      pending.push([method, args, onSent]);
     }
     // Not loaded and nothing in flight: a previous attempt failed. Try again
     // so the queued events get a chance to ship.
@@ -143,7 +160,7 @@ export const initializePostHog = async () => {
 
     ph = client;
     // Drain anything recorded while the module was in flight.
-    for (const [method, args] of pending.splice(0)) send(method, args);
+    for (const [method, args, onSent] of pending.splice(0)) send(method, args, onSent);
   } catch (error) {
     console.error('Failed to initialize PostHog:', error);
     // Clear the in-flight guard so the next send() can re-arm the load; the
@@ -152,8 +169,11 @@ export const initializePostHog = async () => {
   }
 };
 
-export const trackEvent = (eventName, properties = {}) => {
-  send('capture', [eventName, properties]);
+// `onSent` runs once PostHog has the event, which may be later (the SDK
+// loads after the door and the player's consent) or never (no key, a chunk
+// that will not load, a refusal, a full queue, a tab closed first).
+export const trackEvent = (eventName, properties = {}, onSent) => {
+  send('capture', [eventName, properties], onSent);
 };
 
 const logEvent = (eventName, params = {}) => {

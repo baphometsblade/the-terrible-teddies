@@ -23,9 +23,9 @@ const isWant = (value) => value === WANT_NONE || (typeof value === 'string' && /
 
 /**
  * The record: { closedSeen, toasted, told, wanted, counted }; flags false and
- * wanted null when absent or unreadable. `counted` is whether `wanted` was
- * sent to analytics. A pick kept before that was remembered reads as not
- * counted: nothing says it was sent, so it is sent once when it can be.
+ * wanted null when absent or unreadable. `counted` is whether PostHog has
+ * `wanted`. A pick kept before that was remembered reads as not counted:
+ * nothing says it was sent, so it is sent once when it can be.
  */
 export function readTill(storage) {
   try {
@@ -73,21 +73,54 @@ export function noteWanted(choice, storage) {
   return true;
 }
 
+// Picks handed to analytics that PostHog does not have yet (its SDK loads
+// late, and may not load at all), each with who is waiting to hear that it
+// landed. In memory, for the page load: a pick on its way is not sent again.
+const onTheirWay = new Map();
+
+/** Test hook: a new page load's memory. */
+export function resetPickSendsForTests() {
+  onTheirWay.clear();
+}
+
 /**
- * Count the pick `choice`: once, and only when it is actually sent.
- * `send(choice)` returns whether it went to analytics (product analytics on,
- * and the player allowed it). A pick already counted is not sent again; one
- * that could not be sent stays uncounted, to go the first time it can. The
- * kept pick is marked counted only once it went. Returns whether the pick is
- * counted now: the line may say so only then.
+ * Count the pick `choice`: once, and only once PostHog has it.
+ * `send(choice, onSent)` hands it to analytics and returns whether it went
+ * (product analytics on, and the player allowed it); analytics calls onSent
+ * when PostHog itself has it, at once or later, and never if it is refused
+ * or dropped. Only that marks the kept pick counted, and only if the record
+ * still holds that pick. A pick already counted, or on its way, is not sent
+ * again; one that could not be sent goes the first time it can.
+ * `onCounted(choice)`, if given, is told when the pick lands, now or later.
+ * Returns whether the pick is counted now: the line may say so only then.
  */
-export function countWanted(choice, send, storage) {
+export function countWanted(choice, send, onCounted, storage) {
   if (!isWant(choice)) return false;
   const rec = readTill(storage);
   if (rec.wanted === choice && rec.counted) return true;
-  if (!send(choice)) return false;
-  if (rec.wanted === choice) writeTill({ ...rec, counted: true }, storage);
-  return true;
+  const waiting = onTheirWay.get(choice);
+  if (waiting) {
+    if (onCounted) waiting.add(onCounted);
+    return false;
+  }
+  const listeners = new Set(onCounted ? [onCounted] : []);
+  let landed = false;
+  onTheirWay.set(choice, listeners);
+  const went = send(choice, () => {
+    landed = true;
+    onTheirWay.delete(choice);
+    const now = readTill(storage);
+    if (now.wanted === choice && !now.counted) writeTill({ ...now, counted: true }, storage);
+    for (const listener of listeners) {
+      try {
+        listener(choice);
+      } catch {
+        // One listener's failure is its own: the count and the rest stand.
+      }
+    }
+  });
+  if (!went && !landed) onTheirWay.delete(choice);
+  return landed;
 }
 
 /** Whether this device has news: payments open, the shop once seen closed, the Shop not yet opened since. */
@@ -122,9 +155,9 @@ export const TILL_OPEN_TOAST = Object.freeze({
 export const TILL_BADGE = 'Now open';
 
 // The closed shop's answer to a pick, House voice. `option` is the Shop's
-// { label, price } (price null for "None of these"); `counted` is whether the
-// pick was sent (countWanted), so the line never claims a count that was not
-// made.
+// { label, price } (price null for "None of these"); `counted` is whether
+// PostHog has the pick (countWanted), so the line never claims a count that
+// was not made.
 export function wantedLine(option, counted) {
   const what = option.price ? `${option.label} at ${option.price}` : 'none of these';
   const tail = counted ? ' Your pick is counted, with the analytics you allowed.' : '';
