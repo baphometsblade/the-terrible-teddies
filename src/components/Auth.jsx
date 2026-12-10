@@ -55,6 +55,30 @@ const failure = (error) => ({
   field: ADDRESS_CODES.has(error?.code) ? 'email' : 'password',
 });
 
+// Whether a sign-up's answer is an account this sign-up made: what the
+// signup event counts. With confirmations off the answer is a session, and
+// is counted as it always was. While the server wants addresses confirmed
+// there is no session, and three answers: a new address gets the account
+// just made; an address whose account was never confirmed gets that account
+// again, with a fresh link; an address with a confirmed account gets a
+// stand-in with no identities. The first two differ only in the account's
+// age, read off the server's own stamps, never this device's clock. A new
+// account's link is stamped (confirmation_sent_at) milliseconds after the
+// account (created_at). A repeat's account is at least a minute old, since
+// the server sends an address another link no sooner than that (Supabase's
+// default interval; a sign-up inside it is refused). Ten seconds is far
+// past the one and well short of the other. An answer missing either stamp,
+// or with one that does not read as a time, cannot tell the two apart, and
+// is not counted rather than count one player twice.
+const JUST_MADE_MS = 10_000;
+const stamp = (value) => (typeof value === 'string' ? Date.parse(value) : NaN);
+const madeAccount = (data) => {
+  if (data?.session) return true;
+  const user = data?.user;
+  if (!Array.isArray(user?.identities) || user.identities.length === 0) return false;
+  return Math.abs(stamp(user.confirmation_sent_at) - stamp(user.created_at)) < JUST_MADE_MS;
+};
+
 const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpPending }) => {
   // The address a sign-up is waiting on a confirmation for. App holds it
   // (pendingSignUp), because a practice hand unmounts this screen; held here
@@ -207,12 +231,12 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
       const { data, error } = await supabase.auth.signUp({ email, password });
       if (error) {
         outcome = failure(error);
-      } else if (data?.session || data?.user?.identities?.length > 0) {
-        // An account made, counted (with consent) with whether a hand was
-        // played here first: practice-first's conversion. Lazy import, as
-        // App's is, to keep productEvents off the boot path. Only with a
-        // session or an identity: for an address that already has an
-        // account the answer has neither, and nothing was made.
+      } else if (madeAccount(data)) {
+        // An account this sign-up made, counted (with consent) with whether
+        // a hand was played here first: practice-first's conversion. Lazy
+        // import, as App's is, to keep productEvents off the boot path. Not
+        // for an address that already had an account, confirmed or not:
+        // this sign-up made nothing.
         const afterPractice = gate === 'kept';
         import('@/lib/productEvents').then((mod) => mod.trackProduct('signup', { after_practice: afterPractice, via: arrivalVia() })).catch(() => {});
       }
@@ -328,9 +352,9 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
                 </>
               ) : null}
             >
-              {/* The same words whatever the server answered: it answers an
-                  address with an account as it answers a new one, so that
-                  no one can learn here which addresses are registered. */}
+              {/* The same words whatever the server answered, so that no
+                  one can learn here which addresses are registered: the
+                  answers differ (madeAccount), the panel does not. */}
               {SIGN_UP_SENT.lead} <strong className="font-semibold text-white [overflow-wrap:anywhere]">{signedUpAs}</strong>{' '}
               {SIGN_UP_SENT.sent} {SIGN_UP_SENT.taken}
             </CheckEmailPanel>
