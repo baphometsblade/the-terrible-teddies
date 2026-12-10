@@ -219,8 +219,11 @@ test.describe('signing in and signing up', () => {
     await page.waitForTimeout(5500);
     await expect(heading).toBeVisible();
 
+    // Back on the form for the same address, in the password: signing in is
+    // the next step whether the link is on its way or the address already
+    // had an account (the panel cannot know which, and says both).
     await page.getByRole('button', { name: 'Back to sign in' }).click();
-    await expect(page.getByRole('button', { name: 'Sign Up' })).toBeFocused();
+    await expect(page.getByLabel('Password', { exact: true })).toBeFocused();
     await expect(page.getByLabel('Email')).toHaveValue('new@example.com');
   });
 

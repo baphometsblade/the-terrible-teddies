@@ -9,6 +9,7 @@ import { PASSWORD_MIN_LENGTH } from '@/lib/authLanding';
 import { ALL_CARDS, useGameStore } from '../stores/gameStore';
 import { CONTENT_NOTICE } from '@/lib/contentNotice';
 import { PRACTICE, practiceGate, practiceLead } from '@/lib/practice';
+import { SIGN_UP_SENT } from '@/lib/signUpCopy';
 import { arrivalVia } from '@/lib/arrival';
 import { focusWhenReady } from '@/lib/screenFocus';
 import CardFan from './CardFan';
@@ -84,10 +85,12 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
   const [authIntent, clearAuthIntent] = useAuthIntent();
   const [mode, setMode] = useState(() => (authIntent === 'forgot' ? 'forgot' : 'signin'));
   useEffect(() => { if (authIntent) clearAuthIntent(); }, [authIntent, clearAuthIntent]);
-  // Back from the reset form or the sign-up panel, focus returns to the
-  // control that opened it.
+  // Back from the reset form, focus returns to the control that opened it.
+  // Back from the sign-up panel it goes to the password, its text selected:
+  // the next step is signing in to that address (Enter, as Sign In leads
+  // then), whether the link is on its way or the address already had an
+  // account. On Sign Up, Enter only asked for the same sign-up again.
   const forgotRef = useRef(null);
-  const signUpRef = useRef(null);
   const emailRef = useRef(null);
   const passwordRef = useRef(null);
   const returning = useRef(null); // the ref to focus on the way back
@@ -96,6 +99,7 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
       const to = returning.current;
       returning.current = null;
       to.current?.focus();
+      to.current?.select?.();
     }
   }, [mode, signedUpAs]);
   // The door (or the practice board) took the focus with it. The heading is
@@ -203,10 +207,12 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
       const { data, error } = await supabase.auth.signUp({ email, password });
       if (error) {
         outcome = failure(error);
-      } else {
+      } else if (data?.session || data?.user?.identities?.length > 0) {
         // An account made, counted (with consent) with whether a hand was
         // played here first: practice-first's conversion. Lazy import, as
-        // App's is, to keep productEvents off the boot path.
+        // App's is, to keep productEvents off the boot path. Only with a
+        // session or an identity: for an address that already has an
+        // account the answer has neither, and nothing was made.
         const afterPractice = gate === 'kept';
         import('@/lib/productEvents').then((mod) => mod.trackProduct('signup', { after_practice: afterPractice, via: arrivalVia() })).catch(() => {});
       }
@@ -305,9 +311,10 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
             </DialogErrorBoundary>
           ) : signedUpAs ? (
             <CheckEmailPanel
-              // Back to the form; the sign-up is still waiting (App keeps the
-              // address), so the form leads with Sign In.
-              onBack={() => { returning.current = signUpRef; setShowSent(false); }}
+              // Back to the form, on the same address; the sign-up is still
+              // waiting (App keeps the address), so the form leads with Sign
+              // In, and the focus is in the password.
+              onBack={() => { returning.current = passwordRef; setShowSent(false); }}
               // A hand while the confirmation is on its way. The board
               // writes the same unowned save the confirmed account adopts
               // when it signs in. The panel is up again when the hand ends,
@@ -321,9 +328,11 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
                 </>
               ) : null}
             >
-              If <strong className="font-semibold text-white [overflow-wrap:anywhere]">{signedUpAs}</strong> is new here,
-              we&apos;ve sent it a link to confirm your account. Open it, then sign in. If nothing arrives in a few
-              minutes, check your spam folder; if that address already has an account, sign in with its password.
+              {/* The same words whatever the server answered: it answers an
+                  address with an account as it answers a new one, so that
+                  no one can learn here which addresses are registered. */}
+              {SIGN_UP_SENT.lead} <strong className="font-semibold text-white [overflow-wrap:anywhere]">{signedUpAs}</strong>{' '}
+              {SIGN_UP_SENT.sent} {SIGN_UP_SENT.taken}
             </CheckEmailPanel>
           ) : (
           <form onSubmit={submits === 'signup' ? handleSignUp : handleSignIn} className="relative">
@@ -412,7 +421,6 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
                 {loadingAction === 'signin' ? 'Signing in…' : 'Sign In'}
               </button>
               <button
-                ref={signUpRef}
                 type={submits === 'signup' ? 'submit' : 'button'}
                 onClick={submits === 'signup' ? undefined : handleSignUp}
                 disabled={!!loadingAction}
