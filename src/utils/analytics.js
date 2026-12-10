@@ -54,6 +54,14 @@ const pageOrigin = () => {
 // against the identity the SDK holds for this device then.
 const SYNC_IDENTITY = 'syncIdentity';
 
+// Who App last said the player is (syncIdentity): the account's id, null for
+// none, undefined until it has said. Kept whatever the consent or the SDK's
+// state, and said to the SDK as it starts. App says it only when auth settles
+// or the account changes, so a word refused, or held in a queue a refusal
+// dropped, was lost: a player who signed in and then allowed analytics
+// stayed anonymous for the rest of the page load.
+let identity;
+
 const syncIdentity = (client, uid) => {
   const held = {
     distinctId: client.get_distinct_id?.(),
@@ -113,8 +121,16 @@ export const initializePostHog = async () => {
     const key = import.meta.env?.VITE_POSTHOG_KEY;
     // Key check FIRST: this is what keeps the 225 kB off a keyless deploy.
     // Consent is next: the SDK stays unloaded until the device allows it.
-    if (!key || !isBrowser || loading || ph) return;
+    if (!key || !isBrowser) return;
     if (readConsent() !== 'granted') return;
+    // Started already, and allowed again (Settings) after a refusal, whose
+    // reset let go of the account: say again who the player is. Nothing
+    // happens if the SDK still holds them.
+    if (ph) {
+      if (identity !== undefined) send(SYNC_IDENTITY, [identity]);
+      return;
+    }
+    if (loading) return;
     if (initAttempts >= MAX_INIT_ATTEMPTS) return;
     initAttempts += 1;
 
@@ -159,8 +175,14 @@ export const initializePostHog = async () => {
     });
 
     ph = client;
-    // Drain anything recorded while the module was in flight.
-    for (const [method, args, onSent] of pending.splice(0)) send(method, args, onSent);
+    // Who the player is, as App last said, before anything held goes, so
+    // what was held goes as theirs. Said once: the queue's own syncIdentity
+    // calls are older, and replaying them would reset and re-identify in
+    // between. The rest drains in order, an explicit reset among it.
+    if (identity !== undefined) send(SYNC_IDENTITY, [identity]);
+    for (const [method, args, onSent] of pending.splice(0)) {
+      if (method !== SYNC_IDENTITY) send(method, args, onSent);
+    }
   } catch (error) {
     console.error('Failed to initialize PostHog:', error);
     // Clear the in-flight guard so the next send() can re-arm the load; the
@@ -231,11 +253,14 @@ export const analytics = {
   // App's call once auth has settled (never while it loads): the signed-in
   // account's id, or null. Resets only when the SDK still holds an account
   // the session no longer does, and identifies only an account it does not
-  // already hold (src/lib/analyticsIdentity.js). Queued like any call until
-  // the SDK has loaded, and decided then.
+  // already hold (src/lib/analyticsIdentity.js). Kept whatever the consent,
+  // and said to the SDK as it starts (initializePostHog), so a player who
+  // signs in before allowing analytics is still identified once they do.
   syncIdentity: (uid) => {
     try {
-      if (isBrowser) send(SYNC_IDENTITY, [uid || null]);
+      if (!isBrowser) return;
+      identity = uid || null;
+      send(SYNC_IDENTITY, [identity]);
     } catch (error) {
       console.error('Failed to sync analytics identity:', error);
     }

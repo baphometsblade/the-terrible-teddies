@@ -62,7 +62,9 @@ afterEach(() => {
 
 // One page load: the app's analytics module and the SDK as a fresh page has
 // them, started, with what leaves it recorded. `before` is handed the
-// analytics module while the SDK is still loading.
+// analytics module while the SDK is still loading. `start` and `dropQueued`
+// are the module's initializePostHog and dropQueuedAnalytics, as the consent
+// choices in the banner and Settings call them.
 const boot = async (before) => {
   vi.resetModules();
   // A new SDK instance over whatever the last one left in localStorage and
@@ -83,7 +85,10 @@ const boot = async (before) => {
     events,
     requests: handed.mock.calls.map(([options]) => ({ url: options.url, data: options.data })),
   });
-  return { analytics: mod.default, posthog, events, handed, leaving };
+  return {
+    analytics: mod.default, posthog, events, handed, leaving,
+    start: mod.initializePostHog, dropQueued: mod.dropQueuedAnalytics,
+  };
 };
 
 // The flags request goes out after a 5 ms debounce.
@@ -168,5 +173,73 @@ describe('who PostHog is told the player is', () => {
     expect(last.properties.distinct_id).toBe(OTHER);
     expect(last.properties.$anon_distinct_id).not.toBe(UID);
     expect(posthog.get_distinct_id()).toBe(OTHER);
+  });
+
+  // App says who the player is only when auth settles or the account
+  // changes. Said while analytics were refused, it was dropped, and a player
+  // who then allowed them stayed anonymous for the rest of the page load.
+  const sentAs = (events, name) => events.find((e) => e.event === name)?.properties.distinct_id;
+
+  it('identifies a player who signed in while analytics were refused, once they are allowed', async () => {
+    localStorage.setItem(CONSENT_KEY, consentRecord('denied', 0));
+    const { analytics, events, start } = await boot((a) => a.syncIdentity(UID));
+    localStorage.setItem(CONSENT_KEY, consentRecord('granted', 0));
+    await start();
+    analytics.trackEvent('practice_start', { first: true });
+    expect(sentAs(events, 'practice_start')).toBe(UID);
+    expect(identifies(events)).toHaveLength(1);
+  });
+
+  it('identifies them though a refusal dropped the queue that held the sign-in', async () => {
+    localStorage.removeItem(CONSENT_KEY);
+    const { analytics, events, start, dropQueued } = await boot((a) => a.syncIdentity(UID));
+    // The banner's Refuse, then Settings' Allow.
+    localStorage.setItem(CONSENT_KEY, consentRecord('denied', 0));
+    dropQueued();
+    analytics.reset();
+    localStorage.setItem(CONSENT_KEY, consentRecord('granted', 0));
+    await start();
+    analytics.trackEvent('practice_start', { first: true });
+    expect(sentAs(events, 'practice_start')).toBe(UID);
+    expect(identifies(events)).toHaveLength(1);
+  });
+
+  // Allowed again after a refusal, whose reset let go of the account.
+  it('identifies them again when analytics are allowed again', async () => {
+    const { analytics, events, start } = await boot((a) => a.syncIdentity(UID));
+    localStorage.setItem(CONSENT_KEY, consentRecord('denied', 0));
+    analytics.reset();
+    localStorage.setItem(CONSENT_KEY, consentRecord('granted', 0));
+    await start();
+    analytics.trackEvent('practice_start', { first: true });
+    expect(sentAs(events, 'practice_start')).toBe(UID);
+  });
+
+  // Whatever was said while the SDK loaded, the latest word is who the player
+  // is, and the events held meanwhile go as theirs. Replaying the older words
+  // reset and re-identified in between.
+  it('says who the player is once as it starts, from the latest word, before what was held goes', async () => {
+    const { events } = await boot((a) => {
+      a.syncIdentity(OTHER);
+      a.trackEvent('practice_start', { first: true });
+      a.syncIdentity(null);
+      a.syncIdentity(UID);
+    });
+    expect(identifies(events)).toHaveLength(1);
+    expect(identifies(events)[0].properties.distinct_id).toBe(UID);
+    expect(sentAs(events, 'practice_start')).toBe(UID);
+  });
+
+  it('still runs a reset held in the queue, in its place', async () => {
+    const { posthog, events } = await boot((a) => {
+      a.syncIdentity(UID);
+      a.trackEvent('practice_start', { first: true });
+      a.reset();
+      a.trackEvent('signup', { after_practice: true });
+    });
+    expect(identifies(events)).toHaveLength(1);
+    expect(sentAs(events, 'practice_start')).toBe(UID);
+    expect(sentAs(events, 'signup')).not.toBe(UID);
+    expect(userState(posthog)).toBe('anonymous');
   });
 });
