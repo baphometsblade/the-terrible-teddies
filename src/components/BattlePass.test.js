@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { MotionGlobalConfig } from 'framer-motion';
 import { useGameStore, coinsForDuplicate, BATTLE_XP } from '@/stores/gameStore';
 import { getDailyChallenges, getWeeklyChallenges } from '@/stores/challenges';
+import { visibleChallenges } from '@/lib/questReroll';
 import { BATTLE_PASS_REWARDS, premiumTotals, countReadyRewards } from '@/lib/battlePass';
 import { getCurrentSeason, formatSeasonEnd } from '@/utils/season';
 import { DOUBLE_PRESS_MS } from '@/lib/keyRepeat';
@@ -144,6 +145,26 @@ describe('the footer', () => {
     useGameStore.setState({ claimedChallenges: [xpChallenge.id] });
     render();
     expect(host.querySelector('[data-xp-sources]').textContent).not.toContain(xpChallenge.name);
+  });
+
+  // A reroll swaps a quest on the boards the player sees (Challenges draws
+  // them with the rerolls applied). The footer read the boards as dealt, so
+  // after a reroll it named a quest that was gone.
+  it('names the boards as rerolled, not as dealt', () => {
+    const day = dayWhere((xp) => xp.length > 0);
+    on(day);
+    const [gone] = xpOn(day);
+    const period = getDailyChallenges(day).some((c) => c.id === gone.id) ? 'daily' : 'weekly';
+    expect(get().rerollQuest(period, gone.id)).toMatchObject({ from: gone.id });
+    const board = visibleChallenges(get(), day);
+    const shown = [...board.daily, ...board.weekly];
+    expect(shown.map((c) => c.id)).not.toContain(gone.id);
+    render();
+    const footer = host.querySelector('[data-xp-sources]').textContent;
+    expect(footer).not.toContain(gone.name);
+    for (const c of shown.filter((q) => q.reward.type === 'xp')) {
+      expect(footer).toContain(`“${c.name}” pays +${c.reward.amount} XP`);
+    }
   });
 });
 

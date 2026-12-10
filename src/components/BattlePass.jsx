@@ -6,7 +6,7 @@ import {
 import { Progress } from "@/components/ui/progress";
 import { useToast } from "@/components/ui/use-toast";
 import { useGameStore, ALL_CARDS, BATTLE_XP, coinsForDuplicate } from '../stores/gameStore';
-import { getDailyChallenges, getWeeklyChallenges } from '../stores/challenges';
+import { visibleChallenges } from '@/lib/questReroll';
 import { getCurrentSeason, formatSeasonEnd, SEASON_ENDING_DAYS } from '../utils/season';
 import { celebrate } from '@/lib/celebrate';
 import { useDialog } from '@/hooks/useDialog';
@@ -280,11 +280,14 @@ const RewardCard = ({ reward, isPremium, tier, isUnlocked, isClaimed, canClaim, 
 // that pay it: BATTLE_XP (recordBattleResult) and the challenges on today's
 // and this week's boards whose reward is XP and that are not yet claimed. The
 // footer used to say "Win battles and complete daily challenges to earn XP!",
-// and on most days none of the challenges on the board paid any.
-const xpSources = (claimedChallenges = []) => {
+// and on most days none of the challenges on the board paid any. The boards
+// are the ones the player sees, rerolls applied (`questRerolls`), as
+// Challenges draws them: a quest rerolled away is not named.
+const xpSources = ({ claimedChallenges = [], questRerolls } = {}, date = new Date()) => {
+  const board = visibleChallenges({ questRerolls }, date);
   const challenges = [
-    ...getDailyChallenges().map((c) => ({ ...c, when: 'Today' })),
-    ...getWeeklyChallenges().map((c) => ({ ...c, when: 'This week' })),
+    ...board.daily.map((c) => ({ ...c, when: 'Today' })),
+    ...board.weekly.map((c) => ({ ...c, when: 'This week' })),
   ].filter((c) => c.reward?.type === 'xp' && !claimedChallenges.includes(c.id));
   return {
     battles: `Win or lose, every battle earns XP: +${BATTLE_XP.win} for a win, +${BATTLE_XP.loss} for a loss.`,
@@ -479,7 +482,7 @@ const PurchaseConfirmDialog = ({
 // `onGetGems` (from App) closes the pass and opens the Shop on its gems tab.
 const BattlePass = ({ onClose, onGetGems }) => {
   const {
-    coins, gems, gemDebt, seasonXP, ownedCards, unlockedCosmetics, claimedChallenges,
+    coins, gems, gemDebt, seasonXP, ownedCards, unlockedCosmetics, claimedChallenges, questRerolls,
     hasBattlePassPremium, purchaseBattlePassPremium,
     claimedBattlePassRewards, claimBattlePassTier, syncSeason,
   } = useGameStore();
@@ -647,7 +650,7 @@ const BattlePass = ({ onClose, onGetGems }) => {
     if (reward.type === 'exclusive' && unlockedCosmetics.includes(reward.name)) return { coins: 0 };
     return null;
   };
-  const xp = xpSources(claimedChallenges);
+  const xp = xpSources({ claimedChallenges, questRerolls });
 
   return (
     <div
