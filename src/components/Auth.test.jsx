@@ -107,7 +107,7 @@ describe('a sign-up the server wants confirmed', () => {
 
   // The two answers are alike on purpose: a screen that told them apart
   // would tell anyone who typed an address that it is registered here.
-  it('says the same either way: a new address has a link, one with an account gets no email and signs in', async () => {
+  it('says the same either way: a new or unconfirmed address has a link, a confirmed account gets no email and signs in', async () => {
     await signUp();
     const words = panelText();
     expect(words).toBe(`${SIGN_UP_SENT.lead} ${ADDRESS} ${SIGN_UP_SENT.sent} ${SIGN_UP_SENT.taken}`);

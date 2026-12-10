@@ -2,17 +2,20 @@
 // confirmed (Auth.jsx), in the House's voice: plain, since it is about an
 // account.
 //
-// Supabase answers an address that already has an account just as it
-// answers a new one (no session, and a stand-in user), and sends it no
-// email. That is deliberate: a screen that told the two apart would tell
-// anyone who typed an address whether it is registered here, and this is an
-// 18+ game. So the panel never guesses. It says both, every time: what a new
-// address gets, and that one with an account gets nothing and signs in.
+// Supabase does one of three things with a sign-up, and answers none of them
+// with a session: a new address is sent a link to confirm the account; an
+// address whose account was never confirmed is sent a fresh link (signing in
+// to it fails until it is confirmed); an address with a confirmed account is
+// sent nothing. A screen that told these apart would tell anyone who typed an
+// address whether it is registered here, and this is an 18+ game. So the
+// panel never guesses. It says what each gets, every time: a link for a new
+// address or one not confirmed yet, and nothing for a confirmed account,
+// which signs in.
 export const SIGN_UP_SENT = Object.freeze({
   // The panel sets the address, in bold, between these two.
   lead: 'If',
-  sent: "is new here, we've sent it a link to confirm your account. Open it, then sign in. If nothing arrives in a few minutes, check your spam folder.",
-  taken: 'If the address already has an account, no email is coming. Sign in with its password instead.',
+  sent: "is new here or not confirmed yet, we've sent it a link to confirm your account. Open it, then sign in. If nothing arrives in a few minutes, check your spam folder.",
+  taken: 'An address with a confirmed account gets no email. Sign in with its password.',
 });
 
 // The panel's paragraph, without the address, sits above Back to sign in
