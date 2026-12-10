@@ -1,4 +1,5 @@
 import { readConsent } from '@/lib/consent';
+import { identitySteps } from '@/lib/analyticsIdentity';
 
 const isProduction = import.meta.env?.PROD;
 const isBrowser = typeof window !== 'undefined';
@@ -49,6 +50,21 @@ const pageOrigin = () => {
   }
 };
 
+// Not an SDK method: syncIdentity's call, decided when it reaches the SDK,
+// against the identity the SDK holds for this device then.
+const SYNC_IDENTITY = 'syncIdentity';
+
+const syncIdentity = (client, uid) => {
+  const held = {
+    distinctId: client.get_distinct_id?.(),
+    identified: client.get_property?.('$user_state') === 'identified',
+  };
+  for (const step of identitySteps(uid, held)) {
+    if (step === 'reset') client.reset();
+    else client.identify(uid);
+  }
+};
+
 const send = (method, args) => {
   try {
     // A refusal is final for this device. A reset still runs if the SDK was
@@ -58,7 +74,8 @@ const send = (method, args) => {
       return;
     }
     if (ph) {
-      ph[method]?.(...args);
+      if (method === SYNC_IDENTITY) syncIdentity(ph, ...args);
+      else ph[method]?.(...args);
       return;
     }
     if (pending.length < MAX_PENDING) {
@@ -188,6 +205,19 @@ export const analytics = {
       if (isBrowser) send('reset', []);
     } catch (error) {
       console.error('Failed to reset analytics identity:', error);
+    }
+  },
+
+  // App's call once auth has settled (never while it loads): the signed-in
+  // account's id, or null. Resets only when the SDK still holds an account
+  // the session no longer does, and identifies only an account it does not
+  // already hold (src/lib/analyticsIdentity.js). Queued like any call until
+  // the SDK has loaded, and decided then.
+  syncIdentity: (uid) => {
+    try {
+      if (isBrowser) send(SYNC_IDENTITY, [uid || null]);
+    } catch (error) {
+      console.error('Failed to sync analytics identity:', error);
     }
   },
 

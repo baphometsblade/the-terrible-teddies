@@ -18,8 +18,8 @@ import { refreshPartyDoor } from './hooks/usePartyDoor';
 import { applyPageTitle } from './lib/pageTitle';
 import { useGameStore, ALL_CARDS } from './stores/gameStore';
 import { fetchServerGemBalance, ensurePlayerProfile, isSupabaseConfigured } from './utils/supabaseClient';
-import analytics from './utils/analytics';
 import { useRehydrateOnFocus } from './hooks/useRehydrateOnFocus';
+import { useAnalyticsIdentity } from './hooks/useAnalyticsIdentity';
 import { bindSaveToUser } from './lib/saveBinding';
 
 // The cloud save's controller (the decision, the sending, Settings' status)
@@ -499,15 +499,9 @@ function AppScreens() {
     })));
   }, [pendingSeasonDeliveries, toast]);
 
-  // Tie analytics events to the signed-in user (or clear the identity on
-  // logout) so purchases and funnels are measured per-user, not per-device.
-  useEffect(() => {
-    if (session?.user?.id) {
-      analytics.identify(session.user.id);
-    } else {
-      analytics.reset();
-    }
-  }, [session]);
+  // Tie analytics events to the signed-in user, once auth has settled (see
+  // the hook), so purchases and funnels are measured per-user.
+  useAnalyticsIdentity(session, loading);
 
   // Sign-in: claim the save, sync it with the account's, then credit gems.
   // Re-runs on every session change (supabase-js replaces the session on each

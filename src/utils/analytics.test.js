@@ -1,9 +1,19 @@
 import { vi } from 'vitest';
 
+// The identity the SDK holds for this device, as its two getters report it.
+const held = vi.hoisted(() => ({ distinctId: undefined, state: undefined }));
+
 // posthog-js has real network side effects; stub capture so tests can assert
 // on what analytics actually sends without touching the network.
 vi.mock('posthog-js', () => ({
-  default: { init: vi.fn(), capture: vi.fn(), identify: vi.fn(), reset: vi.fn() },
+  default: {
+    init: vi.fn(),
+    capture: vi.fn(),
+    identify: vi.fn(),
+    reset: vi.fn(),
+    get_distinct_id: () => held.distinctId,
+    get_property: (name) => (name === '$user_state' ? held.state : undefined),
+  },
 }));
 
 import posthog from 'posthog-js';
@@ -80,6 +90,60 @@ describe('analytics.identify / reset (per-user attribution)', () => {
   it('reset clears the identity on logout', () => {
     analytics.reset();
     expect(posthog.reset).toHaveBeenCalled();
+  });
+});
+
+// App calls this once auth has settled, with the account's id or null. What
+// it does depends on who the SDK already holds for this device.
+describe('analytics.syncIdentity', () => {
+  const UID = '11111111-1111-4111-8111-111111111111';
+  const OTHER = '22222222-2222-4222-8222-222222222222';
+  const hold = (distinctId, state) => Object.assign(held, { distinctId, state });
+  afterEach(() => hold(undefined, undefined));
+
+  it('leaves a guest with the anonymous id it has', () => {
+    hold('anon-id', 'anonymous');
+    analytics.syncIdentity(null);
+    expect(posthog.reset).not.toHaveBeenCalled();
+    expect(posthog.identify).not.toHaveBeenCalled();
+  });
+
+  it('lets go of an account no session holds any more', () => {
+    hold(UID, 'identified');
+    analytics.syncIdentity(null);
+    expect(posthog.reset).toHaveBeenCalledTimes(1);
+    expect(posthog.identify).not.toHaveBeenCalled();
+  });
+
+  it('does not identify a player the SDK already holds', () => {
+    hold(UID, 'identified');
+    analytics.syncIdentity(UID);
+    expect(posthog.reset).not.toHaveBeenCalled();
+    expect(posthog.identify).not.toHaveBeenCalled();
+  });
+
+  it('identifies a guest who signs in, by the id alone', () => {
+    hold('anon-id', 'anonymous');
+    analytics.syncIdentity(UID);
+    expect(posthog.reset).not.toHaveBeenCalled();
+    expect(posthog.identify).toHaveBeenCalledWith(UID);
+  });
+
+  it('starts afresh before identifying another account', () => {
+    hold(OTHER, 'identified');
+    analytics.syncIdentity(UID);
+    expect(posthog.reset).toHaveBeenCalledTimes(1);
+    expect(posthog.identify).toHaveBeenCalledWith(UID);
+    expect(posthog.reset.mock.invocationCallOrder[0]).toBeLessThan(posthog.identify.mock.invocationCallOrder[0]);
+  });
+
+  it('does nothing once analytics have been refused', () => {
+    localStorage.setItem(CONSENT_KEY, consentRecord('denied', 0));
+    hold(UID, 'identified');
+    analytics.syncIdentity(null);
+    analytics.syncIdentity(OTHER);
+    expect(posthog.reset).not.toHaveBeenCalled();
+    expect(posthog.identify).not.toHaveBeenCalled();
   });
 });
 

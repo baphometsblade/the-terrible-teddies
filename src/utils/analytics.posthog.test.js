@@ -21,13 +21,6 @@ const REFERRER = `${ORIGIN}/duel/a1b2c3d4e5`;
 const SECRETS = ['inv12345', 'DUELCODE', 'PUBCODE1', 'REPLAY99', SLIP, 'G1CLICK', 'a1b2c3d4e5', 'access_token', 'eyJhbGciOi', 'rt_secret'];
 const TOKENS = ['access_token', 'eyJhbGciOi', 'rt_secret'];
 
-// Each boot is a page load: a new SDK instance over whatever the last one left
-// in localStorage and the cookie. (The package itself is loaded once per file,
-// so its default instance would otherwise carry over from boot to boot.)
-vi.mock('posthog-js', async (importOriginal) => {
-  const actual = await importOriginal();
-  return { ...actual, default: new actual.PostHog() };
-});
 
 const clearCookies = () => {
   for (const cookie of document.cookie.split(';')) {
@@ -63,18 +56,29 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.doUnmock('posthog-js');
   window.history.replaceState({}, '', '/');
 });
 
 // One page load: the app's analytics module and the SDK as a fresh page has
-// them, started, with what leaves it recorded.
-const boot = async () => {
+// them, started, with what leaves it recorded. `before` is handed the
+// analytics module while the SDK is still loading.
+const boot = async (before) => {
+  vi.resetModules();
+  // A new SDK instance over whatever the last one left in localStorage and
+  // the cookie, as a reload has. (The package itself is loaded once per
+  // file, so its default instance would otherwise carry over.)
+  vi.doMock('posthog-js', async (importOriginal) => {
+    const actual = await importOriginal();
+    return { ...actual, default: new actual.PostHog() };
+  });
   const mod = await import('./analytics');
-  await mod.initializePostHog();
   const { default: posthog } = await import('posthog-js');
   const events = [];
   posthog.on('eventCaptured', (event) => events.push(event));
   const handed = vi.spyOn(posthog, '_send_request');
+  before?.(mod.default);
+  await mod.initializePostHog();
   const leaving = () => JSON.stringify({
     events,
     requests: handed.mock.calls.map(([options]) => ({ url: options.url, data: options.data })),
@@ -117,5 +121,52 @@ describe('what PostHog is sent about the address', () => {
     const stored = JSON.stringify({ ...localStorage }) + document.cookie;
     expect(stored).toContain('ph_phc_privacy_test_posthog');
     expect(TOKENS.filter((token) => stored.includes(token))).toEqual([]);
+  });
+});
+
+// App tells analytics who the player is once auth has settled (and only
+// then): the account's id, or null. PostHog's stored identity is shared by
+// every tab, so it also knows about a sign-out in another one.
+describe('who PostHog is told the player is', () => {
+  const OTHER = '99999999-8888-7777-6666-555555555555';
+  const identifies = (events) => events.filter((e) => e.event === '$identify');
+  const userState = (posthog) => posthog.get_property('$user_state');
+
+  it('keeps a guest one person from page load to page load', async () => {
+    const first = await boot((analytics) => analytics.syncIdentity(null));
+    const guest = first.posthog.get_distinct_id();
+    const second = await boot((analytics) => analytics.syncIdentity(null));
+    expect(second.posthog).not.toBe(first.posthog);
+    expect(second.posthog.get_distinct_id()).toBe(guest);
+    expect(identifies([...first.events, ...second.events])).toEqual([]);
+  });
+
+  it('identifies a signed-in player once, not on every page load', async () => {
+    const first = await boot((analytics) => analytics.syncIdentity(UID));
+    expect(identifies(first.events)).toHaveLength(1);
+    const second = await boot((analytics) => analytics.syncIdentity(UID));
+    expect(identifies(second.events)).toEqual([]);
+    expect(second.posthog.get_distinct_id()).toBe(UID);
+  });
+
+  it('lets go of the account on a page load with no session (signed out in another tab)', async () => {
+    await boot((analytics) => analytics.syncIdentity(UID));
+    const after = await boot((analytics) => analytics.syncIdentity(null));
+    expect(after.posthog.get_distinct_id()).not.toBe(UID);
+    expect(userState(after.posthog)).toBe('anonymous');
+  });
+
+  it('lets go on a sign-out in this tab, and starts afresh for another account', async () => {
+    const { analytics, posthog, events } = await boot((a) => a.syncIdentity(UID));
+    analytics.syncIdentity(null);
+    expect(posthog.get_distinct_id()).not.toBe(UID);
+    expect(userState(posthog)).toBe('anonymous');
+
+    analytics.syncIdentity(UID);
+    analytics.syncIdentity(OTHER);
+    const last = identifies(events).at(-1);
+    expect(last.properties.distinct_id).toBe(OTHER);
+    expect(last.properties.$anon_distinct_id).not.toBe(UID);
+    expect(posthog.get_distinct_id()).toBe(OTHER);
   });
 });
