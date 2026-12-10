@@ -1,4 +1,4 @@
-import { StrictMode, act, createRef } from 'react';
+import { StrictMode, act, createRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { MODIFIERS, NIGHTLY_PARAM, nightlyReturn, nightlyMilestone } from '@/lib/dailyFight';
@@ -7,11 +7,13 @@ import { SHARE_NOTES } from '@/lib/social/victoryCard';
 import { ALL_CARDS } from '@/stores/gameStore';
 
 // The board's sound and server sync are side effects this test has no use
-// for (jsdom has no audio, and there is no backend).
+// for (jsdom has no audio, and there is no backend). What it would have sent
+// the server is kept, for the practice hand, which must send nothing.
 vi.mock('@/utils/sounds', () => ({ playSound: () => {} }));
+const serverSyncs = vi.hoisted(() => []);
 vi.mock('../../utils/supabaseClient', () => ({
-  syncBattleResult: () => Promise.resolve(),
-  syncPlayerLevel: () => Promise.resolve(),
+  syncBattleResult: (...args) => { serverSyncs.push(['syncBattleResult', ...args]); return Promise.resolve(); },
+  syncPlayerLevel: (...args) => { serverSyncs.push(['syncPlayerLevel', ...args]); return Promise.resolve(); },
 }));
 // jsdom has no canvas to throw confetti on; the tests only need to know it
 // was asked for.
@@ -54,7 +56,7 @@ import { QUIPS } from '../../utils/teddyTalk';
 import { BOOTH } from '@/lib/booth';
 import { lastCallLog, RECEIPT_FOOTERS, BOARD_LINES, leaveBody } from '@/lib/houseLines';
 import { RESULT_TITLES, RESULT_SUBLINES } from '../../utils/resultLines';
-import { practiceResult } from '@/lib/practice';
+import { PRACTICE, practiceResult } from '@/lib/practice';
 import {
   DAILY_POOL, WEEKLY_POOL, ALL_CLEAR_BONUS, getDailyChallenges, weekKeyOf, rewardWords,
 } from '@/stores/challenges';
@@ -93,6 +95,7 @@ const keepHand = async () => {
 
 beforeEach(() => {
   localStorage.clear();
+  serverSyncs.length = 0;
   const fresh = useGameStore.getInitialState();
   useGameStore.setState({
     difficulty: 'easy',
@@ -1389,5 +1392,74 @@ describe('GameBoard one more', () => {
     expect(panel).not.toBeNull();
     expect(useGameStore.getState().todayBattles).toBe(d4.target - 1);
     expect(panel.querySelector('[data-one-more]')).toBeNull();
+  });
+});
+
+// A practice hand is a guest's, dealt before an account exists. App draws
+// its board only while there is no session, so a session that arrives under
+// the hand (the guest confirms their address in another tab, and auth tells
+// every tab) takes the board away. The guest did not walk away: nothing is
+// booked. A guest who does walk away books what a walk-away books, on this
+// device. And nothing a practice hand does reaches an account's row on the
+// server, whatever session there is by then.
+describe('GameBoard practice hand', () => {
+  // App's part, as far as the board can tell: the hand while there is no
+  // session and the guest has not left it.
+  function Guest({ session }) {
+    const [practicing, setPracticing] = useState(true);
+    if (session) return <p>Signed in</p>;
+    if (!practicing) return <p>Sign in</p>;
+    return <GameBoard practice onBackToMenu={() => setPracticing(false)} />;
+  }
+  const deal = async () => {
+    await act(async () => { root.render(<Guest session={null} />); });
+    await keepHand();
+  };
+  const record = () => {
+    const { totalBattles, totalLosses, currentWinStreak, coins, xp } = useGameStore.getState();
+    return { totalBattles, totalLosses, currentWinStreak, coins, xp };
+  };
+
+  beforeEach(() => {
+    useGameStore.setState(useGameStore.getInitialState(), true);
+    useGameStore.setState({ difficulty: 'easy', firstFightSeen: true, currentWinStreak: 2 });
+  });
+
+  it('ends with nothing booked when a session arrives mid-hand', async () => {
+    await deal();
+    const before = record();
+    await act(async () => { root.render(<Guest session={{ user: { id: 'new-account' } }} />); });
+    expect(container.textContent).toBe('Signed in');
+    expect(record()).toEqual(before);
+    expect(serverSyncs).toEqual([]);
+  });
+
+  it.each([
+    ['leaves through the board\'s way out', async () => {
+      await act(async () => button(PRACTICE.leave).click());
+      expect(leaveTitle()).toBe('Leave this battle?');
+      await act(async () => button('Concede — counts as a loss').click());
+      expect(container.textContent).toBe('Sign in');
+    }],
+    ['closes the page', async () => {
+      await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+    }],
+  ])('books a walk-away on this device when the guest %s, and sends the server nothing', async (_how, walkAway) => {
+    await deal();
+    const before = record();
+    await walkAway();
+    expect(record()).toMatchObject({
+      totalBattles: before.totalBattles + 1, totalLosses: before.totalLosses + 1, currentWinStreak: 0,
+    });
+    expect(serverSyncs).toEqual([]);
+  });
+
+  it('sends the server nothing for a hand played to the end', async () => {
+    await deal();
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+    expect(container.querySelector('[role="dialog"][aria-label="Defeat"]')).not.toBeNull();
+    expect(useGameStore.getState().totalLosses).toBe(1);
+    expect(serverSyncs).toEqual([]);
   });
 });

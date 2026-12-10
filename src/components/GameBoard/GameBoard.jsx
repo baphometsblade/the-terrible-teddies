@@ -878,6 +878,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // this inert under React 18 StrictMode's mount→unmount→remount in dev, where
   // the opening hand hasn't been dealt yet at the throwaway cleanup.
   const abandonHandledRef = useRef(false);
+  // Set when the player confirms leaving the live game (confirmLeave). A
+  // practice hand books its walk-away on unmount only then: App also takes
+  // the board away when a session arrives under the hand (the guest confirms
+  // their address in another tab), and that guest did not walk away.
+  const walkedAwayRef = useRef(false);
   // The xp/coins the abandonment loss actually granted, so a bfcache-restored
   // defeat screen can show real figures instead of zeros.
   const abandonRewardsRef = useRef(null);
@@ -923,6 +928,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       // drifted the server total 5 low on every abandoned battle. Both
       // non-abandon call sites already pass their real coinsGain.
       const abandonCoins = abandonRewardsRef.current?.coinsGain ?? 5;
+      // A practice hand is a guest's and stays on this device. It never
+      // reaches an account's row, not even one whose session has turned up
+      // under the hand: syncBattleResult finds whatever session there is.
+      if (practiceRef.current) return;
       syncBattleResult(false, stats.damageDealt, stats.healingDone, abandonCoins, useGameStore.getState().ownerUserId)
         .catch(err => console.error('Abandon sync failed:', err));
       syncLevelToServer();
@@ -960,10 +969,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     window.addEventListener('pagehide', recordAbandonment);
     window.addEventListener('pageshow', onPageShow);
     // Unmount — e.g. the "← Menu" SPA button, which does NOT fire pagehide.
-    // abandonHandledRef makes the two paths mutually idempotent.
+    // abandonHandledRef makes the two paths mutually idempotent. A practice
+    // hand taken away without the player leaving it ends with nothing booked
+    // (walkedAwayRef).
     return () => {
       window.removeEventListener('pagehide', recordAbandonment);
       window.removeEventListener('pageshow', onPageShow);
+      if (practiceRef.current && !walkedAwayRef.current) return;
       recordAbandonment();
     };
     // clearAllTimeouts, showLevelUp and settleResultCopy are stable
@@ -1468,13 +1480,16 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         setBattleRewards(rewardsFrom(result, battleStatsRef.current));
         showLevelUp(result.progress);
 
-        // Sync to server (fire and forget - don't block UI)
-        syncBattleResult(true, battleStatsRef.current.damageDealt, battleStatsRef.current.healingDone, coinsGain, useGameStore.getState().ownerUserId)
-          .catch(err => console.error('Battle sync failed:', err));
-        // recordBattleResult ran addXP synchronously, so the store level/xp are
-        // now current. Push them so the leaderboard's rival rows stop reading as
-        // Level 1 (players.experience is otherwise never written).
-        syncLevelToServer();
+        // Sync to server (fire and forget - don't block UI). Not a practice
+        // hand: it stays on this device (see recordAbandonment).
+        if (!practiceRef.current) {
+          syncBattleResult(true, battleStatsRef.current.damageDealt, battleStatsRef.current.healingDone, coinsGain, useGameStore.getState().ownerUserId)
+            .catch(err => console.error('Battle sync failed:', err));
+          // recordBattleResult ran addXP synchronously, so the store level/xp are
+          // now current. Push them so the leaderboard's rival rows stop reading as
+          // Level 1 (players.experience is otherwise never written).
+          syncLevelToServer();
+        }
       }
 
       // Victory confetti
@@ -1520,11 +1535,14 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         setBattleRewards(rewardsFrom(result, battleStatsRef.current));
         showLevelUp(result.progress);
 
-        // Sync to server (fire and forget - don't block UI)
-        syncBattleResult(false, battleStatsRef.current.damageDealt, battleStatsRef.current.healingDone, coinsGain, useGameStore.getState().ownerUserId)
-          .catch(err => console.error('Battle sync failed:', err));
-        // Keep the server level/xp current even on a loss (a loss still grants XP).
-        syncLevelToServer();
+        // Sync to server (fire and forget - don't block UI). Not a practice
+        // hand: it stays on this device (see recordAbandonment).
+        if (!practiceRef.current) {
+          syncBattleResult(false, battleStatsRef.current.damageDealt, battleStatsRef.current.healingDone, coinsGain, useGameStore.getState().ownerUserId)
+            .catch(err => console.error('Battle sync failed:', err));
+          // Keep the server level/xp current even on a loss (a loss still grants XP).
+          syncLevelToServer();
+        }
       }
     }
   }, [playerHealth, opponentHealth, gameOver, playSound, recordBattleResult, clearAllTimeouts, showLevelUp, settleResultCopy, settleOneMore]);
@@ -2469,6 +2487,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     const mode = leaveMode;
     setLeaveMode(null);
     if (mode === 'leave') {
+      walkedAwayRef.current = true;
       onBackToMenuRef.current?.();
       return;
     }
