@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CRAWL_STOP_WAIT_MS, PAID_REROLLS_PER_DAY, REROLL_GEMS, REROLL_REFUSED, convenienceById, paidRerollLine,
-  skipGemPrice,
+  CONVENIENCE, CRAWL_SKIP, CRAWL_SKIP_REFUSED, CRAWL_STOP_WAIT_MS, PAID_REROLLS_PER_DAY, REROLL_GEMS, REROLL_REFUSED,
+  convenienceById, paidRerollLine, skipGemPrice,
 } from './convenience';
 
 describe('crawl skip price', () => {
@@ -36,5 +36,34 @@ describe('the paid reroll’s words', () => {
   it('confirm with a blurb that names the same daily cap', () => {
     const words = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six'];
     expect(convenienceById('quest_reroll').blurb).toContain(`${words[PAID_REROLLS_PER_DAY]} a day.`);
+  });
+});
+
+// The Back Room's walk skip asks in the store's gem confirm, as the
+// shortcuts do, and a skip the store refuses says why and that it cost
+// nothing. Words on a money path: plain, in the House's voice.
+describe('the walk skip’s words', () => {
+  const plain = (line, label) => {
+    expect(line, label).not.toMatch(/!/);
+    expect(line, label).not.toMatch(/\b[A-Z]{2,}\b/);
+  };
+
+  it('ask in a plain voice, no longer than a shortcut the same confirm shows', () => {
+    expect(`${CRAWL_SKIP.verb} ${CRAWL_SKIP.name}?`).toBe('Skip the walk?');
+    const longest = Math.max(...CONVENIENCE.map((item) => item.blurb.length));
+    expect(CRAWL_SKIP.blurb.length).toBeLessThanOrEqual(longest);
+    plain(CRAWL_SKIP.blurb, 'blurb');
+  });
+
+  it('say plainly why a refused one was refused, and that it cost nothing', () => {
+    expect(Object.keys(CRAWL_SKIP_REFUSED).sort()).toEqual(['cap', 'clear', 'short']);
+    // The Shortcuts' and the paid reroll's words for the same answer.
+    expect(CRAWL_SKIP_REFUSED.short).toBe('Not enough gems');
+    expect(CRAWL_SKIP_REFUSED.cap).toMatch(/No gems spent\.$/);
+    expect(CRAWL_SKIP_REFUSED.clear).toMatch(/No gems spent\.$/);
+    for (const [reason, line] of Object.entries(CRAWL_SKIP_REFUSED)) {
+      expect(line.length, reason).toBeLessThanOrEqual(48);
+      plain(line, reason);
+    }
   });
 });

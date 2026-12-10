@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { DoorOpen } from 'lucide-react';
+import { DoorOpen, Footprints } from 'lucide-react';
 import { useGameStore } from '../stores/gameStore';
 import { displayEvent } from '@/lib/houseEvents';
 import { weekKeyOf } from '@/lib/questReroll';
-import { crawlBoard } from '@/lib/convenience';
+import { CRAWL_SKIP, CRAWL_SKIP_REFUSED, CRAWL_SKIPS_PER_DAY, crawlBoard } from '@/lib/convenience';
 import { crawlFacing } from '@/lib/barCrawl';
 import { useVisibleSeasons } from '@/hooks/useSeasonSnapshot';
 import { questReady, questState, questsFor } from '@/lib/seasonQuests';
@@ -17,7 +17,10 @@ import { claimRetentionMark } from '@/utils/supabaseClient';
 import { useDialog } from '@/hooks/useDialog';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { SCRIM_PAD } from '@/lib/safeArea';
-import { DialogClose } from '@/components/ui/game-chrome';
+import { ignoreKeyRepeat } from '@/lib/keyRepeat';
+import { useToast } from '@/components/ui/use-toast';
+import { DialogClose, Medallion } from '@/components/ui/game-chrome';
+import { useGemConfirm } from './StoreTile';
 
 const noteMark = (mark) => {
   if (isRetentionMark(mark)) claimRetentionMark(mark);
@@ -30,10 +33,11 @@ const Block = ({ title, children }) => (
   </section>
 );
 
-const Action = ({ children, onClick, brass = false, pressed = false }) => (
+const Action = ({ children, onClick, onKeyDown, brass = false, pressed = false }) => (
   <button
     type="button"
     onClick={onClick}
+    onKeyDown={onKeyDown}
     aria-pressed={pressed ? 'true' : undefined}
     className={`${brass ? 'btn-brass' : 'btn-glass'} mt-3 h-11 rounded-xl px-4 font-display text-sm font-bold ${FOCUS_OUTLINE}`}
   >
@@ -63,6 +67,46 @@ const BackRoom = ({ onClose }) => {
   const armed = live && store.eventArmed === live.id;
 
   const say = (line) => setSaid(line);
+
+  // Skipping the walk spends gems, and gems are bought with real money and a
+  // spend cannot be undone: the press only asks, in the store's own gem
+  // confirm, and only the confirm's button spends. The price is the board's
+  // at the press, since it falls by the hour. A press the store would refuse
+  // (the walk over, the day's skips used, too few gems) is answered at once,
+  // with nothing to confirm, and so is a refusal after the confirm.
+  const { toast } = useToast();
+  const { request: requestSpend, confirmNode } = useGemConfirm();
+  const refuseSkip = (reason) => toast({
+    title: 'Purchase Failed',
+    description: CRAWL_SKIP_REFUSED[reason],
+    variant: 'destructive',
+  });
+  const skipWalk = () => {
+    const state = useGameStore.getState();
+    const at = new Date();
+    const price = crawlBoard(state, at).skipGems;
+    const used = state.skipDay === at.toDateString() ? state.skipsToday : 0;
+    const refused = price <= 0 ? 'clear'
+      : used >= CRAWL_SKIPS_PER_DAY ? 'cap'
+        : state.gems < price ? 'short' : null;
+    requestSpend({
+      ask: !refused,
+      item: {
+        verb: CRAWL_SKIP.verb,
+        name: CRAWL_SKIP.name,
+        description: CRAWL_SKIP.blurb,
+        price,
+        art: <Medallion icon={Footprints} size="lg" />,
+      },
+      perform: refused
+        ? () => refuseSkip(refused)
+        : () => {
+          const skipped = store.skipCrawlTimer();
+          if (skipped.ok) say(`Walk skipped. ${skipped.gems} gems. The stops did not get easier.`);
+          else refuseSkip(skipped.reason);
+        },
+    });
+  };
 
   return (
     <div
@@ -143,11 +187,7 @@ const BackRoom = ({ onClose }) => {
                     ))}
                   </ul>
                   {crawl.waiting && (
-                    <Action onClick={() => {
-                      const skipped = store.skipCrawlTimer();
-                      say(skipped.ok ? `Walk skipped. ${skipped.gems} gems. The stops did not get easier.` : 'The walk stays.');
-                    }}
-                    >
+                    <Action onClick={skipWalk} onKeyDown={ignoreKeyRepeat}>
                       {`Skip the walk · ${crawl.skipGems} gems`}
                     </Action>
                   )}
@@ -273,6 +313,7 @@ const BackRoom = ({ onClose }) => {
         </div>
         <DialogClose label="Close the back room" onClick={onClose} className="absolute right-3 top-3 sm:right-4 sm:top-4" />
       </div>
+      {confirmNode}
     </div>
   );
 };

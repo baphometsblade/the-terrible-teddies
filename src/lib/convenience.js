@@ -52,6 +52,22 @@ export const REROLL_REFUSED = 'Not rerolled. No gems spent.';
 export const CRAWL_STOP_WAIT_MS = 4 * 60 * 60 * 1000;
 export const CRAWL_SKIPS_PER_DAY = 3;
 
+/**
+ * The Back Room's walk skip, as the store's gem confirm asks about it:
+ * "Skip the walk?", with the price the board quotes at the press.
+ */
+export const CRAWL_SKIP = Object.freeze({
+  verb: 'Skip',
+  name: 'the walk',
+  blurb: 'The next stop opens now, not when the walk is over. The stops do not get easier.',
+});
+/** A walk skip the store refused, by the reason it gives. A refusal spends nothing. */
+export const CRAWL_SKIP_REFUSED = Object.freeze({
+  short: 'Not enough gems',
+  cap: 'No skips left today. No gems spent.',
+  clear: 'The walk is over. No gems spent.',
+});
+
 // Cosmetic only. Frames and cloths, no stats.
 export const COSMETIC_FRAME_ID = 'brass-frame';
 export const COSMETIC_TABLE_ID = 'last-table';
