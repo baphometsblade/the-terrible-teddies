@@ -165,6 +165,41 @@ describe('the gem shop\'s opening night', () => {
     expect(send.sent).toEqual(['gems_huge', 'gems_mega']);
   });
 
+  // The record keeps a counted pick from going again on a later page load;
+  // within one, memory does, whatever the storage does. A storage that will
+  // not keep the count had the poll's mount and the Shop's send the kept
+  // pick twice on every open.
+  it('sends a pick once a page load, whatever the storage keeps', () => {
+    const s = memory();
+    s.setItem(TILL_KEY, JSON.stringify({ v: 1, closedSeen: true, wanted: 'gems_large' }));
+    const readOnly = { getItem: (k) => s.getItem(k), setItem() { throw new Error('QuotaExceededError'); } };
+    const sent = [];
+    const accept = (choice, onSent) => { sent.push(choice); return deliver(choice, onSent); };
+    expect(countWanted('gems_large', accept, undefined, readOnly)).toBe(true);
+    expect(countWanted('gems_large', accept, undefined, readOnly)).toBe(true);
+    expect(countWanted('gems_large', accept, undefined, readOnly)).toBe(true);
+    expect(sent).toEqual(['gems_large']);
+    expect(readTill(readOnly).counted).toBe(false);
+    // The next page load sends it again, once: nothing kept says it went.
+    resetPickSendsForTests();
+    expect(countWanted('gems_large', accept, undefined, readOnly)).toBe(true);
+    expect(countWanted('gems_large', accept, undefined, readOnly)).toBe(true);
+    expect(sent).toEqual(['gems_large', 'gems_large']);
+
+    // Per pick: one picked again after another, in the same page load, has
+    // gone already, and is counted without going twice.
+    const w = memory();
+    noteWanted('gems_small', w);
+    countWanted('gems_small', accept, undefined, w);
+    noteWanted(WANT_NONE, w);
+    countWanted('none', accept, undefined, w);
+    noteWanted('gems_small', w);
+    expect(readTill(w).counted).toBe(false);
+    expect(countWanted('gems_small', accept, undefined, w)).toBe(true);
+    expect(readTill(w)).toMatchObject({ wanted: 'gems_small', counted: true });
+    expect(sent.slice(2)).toEqual(['gems_small', 'none']);
+  });
+
   it('keeps a failing listener from the count and from the others', () => {
     const s = memory();
     const send = queue();

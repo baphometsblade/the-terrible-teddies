@@ -647,4 +647,25 @@ describe('the closed till\'s poll and the count', () => {
     expect(noted()).not.toContain(COUNTED);
     expect(readTill().counted).toBe(false);
   });
+
+  // The poll's mount and the Shop's both send a kept pick the record does
+  // not call counted. With a storage that reads but will not keep the count,
+  // that was the pick sent twice on every open, swelling the poll.
+  it('sends a kept pick once a page load when the storage will not keep the count', () => {
+    allow();
+    localStorage.setItem(TILL_KEY, JSON.stringify({ v: 1, closedSeen: true, wanted: 'gems_large' }));
+    const write = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function keepNoTill(key, value) {
+      if (key !== TILL_KEY) write.call(this, key, value);
+    });
+    const spy = delivering();
+    render({ initialTab: 'gems' });
+    expect(picksSent(spy)).toEqual(['gems_large']);
+    expect(noted()).toContain(COUNTED);
+    reopen();
+    reopen();
+    expect(picksSent(spy)).toEqual(['gems_large']);
+    expect(noted()).toContain(COUNTED);
+    expect(readTill()).toMatchObject({ wanted: 'gems_large', counted: false });
+  });
 });

@@ -73,14 +73,16 @@ export function noteWanted(choice, storage) {
   return true;
 }
 
-// Picks handed to analytics that PostHog does not have yet (its SDK loads
-// late, and may not load at all), each with who is waiting to hear that it
-// landed. In memory, for the page load: a pick on its way is not sent again.
-const onTheirWay = new Map();
+// Picks handed to analytics this page load: each still on its way, with who
+// is waiting to hear that it landed (PostHog's SDK loads late, and may not
+// load at all), or landed. In memory, so a pick goes once a page load
+// whatever the storage keeps: a storage that would not keep the count had
+// the poll's mount and the Shop's send the kept pick twice on every open.
+const sends = new Map();
 
 /** Test hook: a new page load's memory. */
 export function resetPickSendsForTests() {
-  onTheirWay.clear();
+  sends.clear();
 }
 
 /**
@@ -89,38 +91,42 @@ export function resetPickSendsForTests() {
  * (product analytics on, and the player allowed it); analytics calls onSent
  * when PostHog itself has it, at once or later, and never if it is refused
  * or dropped. Only that marks the kept pick counted, and only if the record
- * still holds that pick. A pick already counted, or on its way, is not sent
- * again; one that could not be sent goes the first time it can.
- * `onCounted(choice)`, if given, is told when the pick lands, now or later.
- * Returns whether the pick is counted now: the line may say so only then.
+ * still holds that pick. A pick already counted, on its way or landed this
+ * page load is not sent again; one that could not be sent goes the first
+ * time it can. `onCounted(choice)`, if given, is told when the pick lands,
+ * now or later. Returns whether the pick is counted now: the line may say so
+ * only then.
  */
 export function countWanted(choice, send, onCounted, storage) {
   if (!isWant(choice)) return false;
   const rec = readTill(storage);
   if (rec.wanted === choice && rec.counted) return true;
-  const waiting = onTheirWay.get(choice);
-  if (waiting) {
-    if (onCounted) waiting.add(onCounted);
+  const known = sends.get(choice);
+  if (known?.landed) {
+    if (rec.wanted === choice) writeTill({ ...rec, counted: true }, storage);
+    return true;
+  }
+  if (known) {
+    if (onCounted) known.listeners.add(onCounted);
     return false;
   }
-  const listeners = new Set(onCounted ? [onCounted] : []);
-  let landed = false;
-  onTheirWay.set(choice, listeners);
+  const entry = { landed: false, listeners: new Set(onCounted ? [onCounted] : []) };
+  sends.set(choice, entry);
   const went = send(choice, () => {
-    landed = true;
-    onTheirWay.delete(choice);
+    entry.landed = true;
     const now = readTill(storage);
     if (now.wanted === choice && !now.counted) writeTill({ ...now, counted: true }, storage);
-    for (const listener of listeners) {
+    for (const listener of entry.listeners) {
       try {
         listener(choice);
       } catch {
         // One listener's failure is its own: the count and the rest stand.
       }
     }
+    entry.listeners.clear();
   });
-  if (!went && !landed) onTheirWay.delete(choice);
-  return landed;
+  if (!went && !entry.landed) sends.delete(choice);
+  return entry.landed;
 }
 
 /** Whether this device has news: payments open, the shop once seen closed, the Shop not yet opened since. */
