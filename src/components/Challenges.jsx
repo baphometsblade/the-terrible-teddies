@@ -8,8 +8,13 @@ import { useGameStore } from '../stores/gameStore';
 import {
   challengeProgress, ALL_CLEAR_BONUS, REWARD_WORDS, rewardWords,
 } from '../stores/challenges';
-import { visibleChallenges } from '@/lib/questReroll';
-import { PAID_REROLLS_PER_DAY, REROLL_GEMS } from '@/lib/convenience';
+import { paidRerollPatch, rerollPatch, visibleChallenges } from '@/lib/questReroll';
+import {
+  PAID_REROLLS_PER_DAY, REROLL_GEMS, REROLL_REFUSED, convenienceById, paidRerollLine,
+} from '@/lib/convenience';
+import { ignoreKeyRepeat } from '@/lib/keyRepeat';
+import { useToast } from '@/components/ui/use-toast';
+import { useGemConfirm } from './StoreTile';
 import { celebrate } from '@/lib/celebrate';
 import { useDialog } from '@/hooks/useDialog';
 import { FOCUS_OUTLINE } from '@/lib/focus';
@@ -139,10 +144,14 @@ export const RewardChip = ({ type, amount, className = '' }) => {
 //
 // `float` is what the card has just paid out, if anything (see ClaimFloat).
 //
+// `onReroll` is the quest's reroll: the free one while it lasts, then the
+// paid one on the same button, priced (`rerollPrice`), which only asks (the
+// gem confirm spends). A held key's auto-repeat is ignored on it either way.
+//
 // Claim is 44px tall, the size every control is held to, but takes the bar
 // row's 32px (-my-1.5): a card does not grow when it becomes claimable, nor
 // shrink when "Claimed" replaces the button.
-const ChallengeCard = ({ challenge, progress, isClaimed, onClaim, onReroll, float }) => {
+const ChallengeCard = ({ challenge, progress, isClaimed, onClaim, onReroll, rerollPrice, float }) => {
   const isComplete = progress >= challenge.target;
   const progressPercent = Math.min((progress / challenge.target) * 100, 100);
   const isReady = isComplete && !isClaimed;
@@ -244,10 +253,18 @@ const ChallengeCard = ({ challenge, progress, isClaimed, onClaim, onReroll, floa
         <button
           type="button"
           onClick={onReroll}
-          aria-label={`Reroll ${challenge.name}`}
-          className={`btn-glass mt-3 h-11 w-full rounded-lg font-display text-sm font-bold ${FOCUS_OUTLINE}`}
+          onKeyDown={ignoreKeyRepeat}
+          aria-label={rerollPrice ? `Reroll ${challenge.name} for ${rerollPrice} gems` : `Reroll ${challenge.name}`}
+          className={`btn-glass mt-3 inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-lg font-display text-sm font-bold ${FOCUS_OUTLINE}`}
         >
           Reroll
+          {rerollPrice ? (
+            <span aria-hidden="true" className="inline-flex items-center gap-1 tabular-nums">
+              <span>·</span>
+              <Gem className="h-4 w-4 text-fuchsia-300" strokeWidth={2.4} />
+              {rerollPrice}
+            </span>
+          ) : null}
         </button>
       )}
     </motion.div>
@@ -286,7 +303,7 @@ const TabButton = ({ active, onClick, icon: Icon, label, done, total }) => (
 const Challenges = ({ onClose, onFight }) => {
   const {
     addCoins, addGems, addXP, addCardPack, claimChallenge, claimedChallenges, syncPeriods,
-    rerollQuest, questRerolls, buyQuestReroll, gems, paidRerollDay, paidRerollsToday,
+    rerollQuest, questRerolls, buyQuestReroll, paidRerollDay, paidRerollsToday,
     // Daily stats (auto-reset each day)
     todayWins, todayBattles, todayDamageDealt, todayCardsPlayed,
     // Weekly stats (auto-reset each Monday)
@@ -300,6 +317,9 @@ const Challenges = ({ onClose, onFight }) => {
   const [dailyResetTime, setDailyResetTime] = useState(getTimeUntilReset(false));
   const [weeklyResetTime, setWeeklyResetTime] = useState(getTimeUntilReset(true));
   const dialogRef = useDialog(onClose);
+  const { toast } = useToast();
+  // A paid reroll spends from the same gem confirm the store tiles use.
+  const { request: requestSpend, confirmNode } = useGemConfirm();
   // The bonus's Claim is swapped for a "Claimed" badge the same way a card's
   // is, and its focus is kept the same way (see ChallengeCard).
   // The ref is only attached while the badge is drawn, so a claim that did
@@ -317,12 +337,13 @@ const Challenges = ({ onClose, onFight }) => {
   // next day/week. Recomputed every render (cheap: a shuffle over ~12 items)
   // so a dialog left open across midnight/Monday picks up the new set
   // without a remount.
-  const board = visibleChallenges({
+  const boardState = {
     questRerolls,
     claimedChallenges,
     todayWins, todayBattles, todayDamageDealt, todayCardsPlayed,
     weekWins, weekBestStreak, weekNewCards, weekCoinsEarned, weekPvpWins,
-  });
+  };
+  const board = visibleChallenges(boardState);
   const DAILY_CHALLENGES = board.daily;
   const WEEKLY_CHALLENGES = board.weekly;
 
@@ -374,6 +395,51 @@ const Challenges = ({ onClose, onFight }) => {
     celebrate({ particleCount: 80, spread: 70, origin: { y: 0.7 } });
     showFloat(challenge.id, [challenge.reward]);
     setAnnouncement(`${challenge.name} claimed: ${rewardLabel(challenge.reward.type, challenge.reward.amount)}.`);
+  };
+
+  // Past the free reroll, a quest's Reroll is priced, until the day's paid
+  // rerolls are gone (one count across both tabs, as the store keeps it).
+  const paidUsed = paidRerollDay === new Date().toDateString() ? paidRerollsToday : 0;
+  const paidLeft = Math.max(0, PAID_REROLLS_PER_DAY - paidUsed);
+
+  // Gems are real money and a spend cannot be undone, so a paid reroll asks
+  // first and only the confirm's own button spends. A balance that does not
+  // cover it gets the store's answer at once: there is nothing to confirm.
+  const buyReroll = (period, challenge) => {
+    const short = () => toast({ title: 'Purchase Failed', description: 'Not enough gems', variant: 'destructive' });
+    const enough = useGameStore.getState().gems >= REROLL_GEMS;
+    requestSpend({
+      ask: enough,
+      item: {
+        name: challenge.name,
+        description: convenienceById('quest_reroll').blurb,
+        price: REROLL_GEMS,
+        verb: 'Reroll',
+        art: <Medallion size="lg"><span className="text-3xl leading-none">{challenge.icon}</span></Medallion>,
+      },
+      perform: enough
+        ? () => {
+          if (buyQuestReroll(period, challenge.id)) return;
+          if (useGameStore.getState().gems < REROLL_GEMS) short();
+          else toast({ title: 'Purchase Failed', description: REROLL_REFUSED, variant: 'destructive' });
+        }
+        : short,
+    });
+  };
+
+  // A quest's reroll, if it has one: the free one while it lasts, then the
+  // paid one. Asked of the same checks the store makes (an unfinished,
+  // unclaimed quest, and a fresh one left in the pool to swap in), so the
+  // panel never offers a reroll the store would refuse.
+  const rerollOf = (period, challenge) => {
+    const now = new Date();
+    if (rerollPatch(boardState, period, challenge.id, now)) {
+      return { onReroll: () => rerollQuest(period, challenge.id), rerollPrice: null };
+    }
+    if (paidLeft > 0 && paidRerollPatch(boardState, period, challenge.id, now, paidUsed)) {
+      return { onReroll: () => buyReroll(period, challenge), rerollPrice: REROLL_GEMS };
+    }
+    return { onReroll: null, rerollPrice: null };
   };
 
   const dailyComplete = DAILY_CHALLENGES.filter(c => getChallengeProgress(c) >= c.target).length;
@@ -489,24 +555,8 @@ const Challenges = ({ onClose, onFight }) => {
               {left > 0
                 ? (activeTab === 'daily' ? 'One reroll. Dump a quest you don’t fancy.' : 'One reroll this week. Be picky.')
                 : (activeTab === 'daily' ? 'Tonight’s reroll already went home.' : 'This week’s reroll already went home.')}
+              {left < 1 && shown.some((c) => rerollOf(activeTab, c).rerollPrice) && ` ${paidRerollLine(paidLeft)}`}
             </p>
-          );
-        })()}
-        {(() => {
-          const shown = activeTab === 'daily' ? DAILY_CHALLENGES : WEEKLY_CHALLENGES;
-          const left = activeTab === 'daily' ? board.dailyLeft : board.weeklyLeft;
-          const used = paidRerollDay === new Date().toDateString() ? paidRerollsToday : 0;
-          const open = shown.find((c) => getChallengeProgress(c) < c.target && !(claimedChallenges ?? []).includes(c.id));
-          if (left > 0 || !open || used >= PAID_REROLLS_PER_DAY) return null;
-          return (
-            <button
-              type="button"
-              aria-label="Buy reroll"
-              onClick={() => buyQuestReroll(activeTab === 'daily' ? 'daily' : 'weekly', open.id)}
-              className="relative mx-4 mt-2 min-h-11 rounded-xl px-3 text-left text-xs font-semibold text-brass-200 sm:mx-6"
-            >
-              {`Buy reroll · ${REROLL_GEMS} gems. You have ${gems}. ${PAID_REROLLS_PER_DAY - used} left today.`}
-            </button>
           );
         })()}
 
@@ -528,13 +578,7 @@ const Challenges = ({ onClose, onFight }) => {
                       progress={getChallengeProgress(challenge)}
                       isClaimed={(claimedChallenges ?? []).includes(challenge.id)}
                       onClaim={() => claimReward(challenge)}
-                      onReroll={
-                        board.dailyLeft > 0
-                        && getChallengeProgress(challenge) < challenge.target
-                        && !(claimedChallenges ?? []).includes(challenge.id)
-                          ? () => rerollQuest('daily', challenge.id)
-                          : null
-                      }
+                      {...rerollOf('daily', challenge)}
                       float={float?.at === challenge.id ? float : null}
                     />
                   </div>
@@ -551,13 +595,7 @@ const Challenges = ({ onClose, onFight }) => {
                       progress={getChallengeProgress(challenge)}
                       isClaimed={(claimedChallenges ?? []).includes(challenge.id)}
                       onClaim={() => claimReward(challenge)}
-                      onReroll={
-                        board.weeklyLeft > 0
-                        && getChallengeProgress(challenge) < challenge.target
-                        && !(claimedChallenges ?? []).includes(challenge.id)
-                          ? () => rerollQuest('weekly', challenge.id)
-                          : null
-                      }
+                      {...rerollOf('weekly', challenge)}
                       float={float?.at === challenge.id ? float : null}
                     />
                   </div>
@@ -652,6 +690,7 @@ const Challenges = ({ onClose, onFight }) => {
             decoration. This was the claim toast's job, and the toast is gone. */}
         <div role="status" className="sr-only">{announcement}</div>
       </motion.div>
+      {confirmNode}
     </div>
   );
 };

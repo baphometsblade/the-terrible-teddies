@@ -43,6 +43,11 @@ export const SHIELD_BUYS_PER_DAY = 1;
 export const REROLL_GEMS = 8;
 export const PAID_REROLLS_PER_DAY = 3;
 
+/** The Challenges line's word on paid rerolls, once the free one is spent. */
+export const paidRerollLine = (left) => `Another reroll is ${REROLL_GEMS} gems. ${left} left today.`;
+/** A confirmed paid reroll the store refused (the day ran out, or the quest moved on). */
+export const REROLL_REFUSED = 'Not rerolled. No gems spent.';
+
 // The walk between bar-crawl stops. The price falls as the clock runs out.
 export const CRAWL_STOP_WAIT_MS = 4 * 60 * 60 * 1000;
 export const CRAWL_SKIPS_PER_DAY = 3;

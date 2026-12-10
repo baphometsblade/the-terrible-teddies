@@ -24,10 +24,19 @@ test('a quest reroll swaps one challenge and is then spent', async ({ page }) =>
   const before = await dialog.locator('h3').allTextContents();
   await dialog.getByRole('button', { name: /^Reroll / }).first().click();
   await expect(dialog.getByText('Tonight’s reroll already went home.')).toBeVisible();
-  await expect(dialog.getByRole('button', { name: /^Reroll / })).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: 'Buy reroll' })).toBeVisible();
   const after = await dialog.locator('h3').allTextContents();
   expect(after).not.toEqual(before);
+  // The free reroll is spent. Each open quest's Reroll is priced now, and a
+  // press only asks: the store's gem confirm spends, and Cancel spends nothing.
+  await expect(dialog.getByRole('button', { name: /^Reroll (?!.* for \d+ gems$)/ })).toHaveCount(0);
+  const paid = dialog.getByRole('button', { name: /^Reroll .+ for \d+ gems$/ });
+  await expect(paid).toHaveCount(after.length);
+  await paid.last().click();
+  const confirm = page.getByRole('dialog', { name: `Reroll ${after[after.length - 1]}?` });
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(confirm).toBeHidden();
+  await expect(dialog.locator('h3')).toHaveText(after);
 });
 
 test('the collection book lists a set, its missing cards, and returns to the album', async ({ page }) => {

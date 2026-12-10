@@ -47,6 +47,62 @@ export const bestValuePackId = (items = SHOP_ITEMS) => {
 export const REPEAT_BUY_MS = DOUBLE_PRESS_MS;
 
 /**
+ * The gem confirm and its double-press guards, for any gem spend: the store
+ * tiles reach it through useStoreBuy, and a paid quest reroll and a Bar tab
+ * shortcut use it as it is, so every gem spend in the game asks the same way.
+ *
+ * `request({ item, ask, perform })`: with `ask`, nothing is spent yet;
+ * `confirmNode` (render it) asks about `item` (its name, description and
+ * price, and optionally `verb` and `art`), and only its own button runs
+ * `perform()`, once. Without `ask`, `perform()` runs at once (a coin buy, or
+ * a balance that does not cover the price, which has nothing to confirm).
+ * A press while a confirm is open, or within REPEAT_BUY_MS of a spend or of
+ * a confirm closing, is ignored.
+ */
+export function useGemConfirm() {
+  // The confirm's spend, in a ref as well as in state: two clicks landing in
+  // one frame both run with the same render's closure, and only the ref has
+  // already been cleared by the first.
+  const [pending, setPending] = useState(null);
+  const pendingRef = useRef(null);
+  const quietUntil = useRef(0);
+
+  const run = useCallback((perform) => {
+    quietUntil.current = Date.now() + REPEAT_BUY_MS;
+    perform();
+  }, []);
+
+  const request = useCallback((spend) => {
+    if (pendingRef.current || Date.now() < quietUntil.current) return;
+    if (spend.ask) {
+      pendingRef.current = spend;
+      setPending(spend);
+      return;
+    }
+    run(spend.perform);
+  }, [run]);
+
+  const close = useCallback(() => {
+    pendingRef.current = null;
+    quietUntil.current = Date.now() + REPEAT_BUY_MS;
+    setPending(null);
+  }, []);
+  // Cleared before spending, so a second Buy (a double-click, a second
+  // Enter) finds nothing left to spend.
+  const confirm = useCallback(() => {
+    const p = pendingRef.current;
+    if (!p) return;
+    close();
+    run(p.perform);
+  }, [close, run]);
+
+  const confirmNode = pending
+    ? <GemSpendConfirm item={pending.item} onConfirm={confirm} onCancel={close} />
+    : null;
+  return { request, confirmNode };
+}
+
+/**
  * Buying from either storefront: the same toasts, the same celebration, the
  * same analytics, and the same guard on paid currency.
  *
@@ -61,15 +117,9 @@ export const REPEAT_BUY_MS = DOUBLE_PRESS_MS;
 export function useStoreBuy() {
   const buyShopItem = useGameStore((s) => s.buyShopItem);
   const { toast } = useToast();
-  // The confirm's item, in a ref as well as in state: two clicks landing in
-  // one frame both run with the same render's closure, and only the ref has
-  // already been cleared by the first.
-  const [pending, setPending] = useState(null);
-  const pendingRef = useRef(null);
-  const quietUntil = useRef(0);
+  const { request, confirmNode } = useGemConfirm();
 
   const buy = useCallback((item, then) => {
-    quietUntil.current = Date.now() + REPEAT_BUY_MS;
     const result = buyShopItem(item.id);
     if (result.success) {
       analytics.trackInGamePurchase({
@@ -88,32 +138,13 @@ export function useStoreBuy() {
   }, [buyShopItem, toast]);
 
   const requestBuy = useCallback((item, then) => {
-    if (pendingRef.current || Date.now() < quietUntil.current) return;
-    if (item.currency === 'gems' && useGameStore.getState().gems >= item.price) {
-      pendingRef.current = { item, then };
-      setPending(pendingRef.current);
-      return;
-    }
-    buy(item, then);
-  }, [buy]);
+    request({
+      item,
+      ask: item.currency === 'gems' && useGameStore.getState().gems >= item.price,
+      perform: () => buy(item, then),
+    });
+  }, [request, buy]);
 
-  const close = useCallback(() => {
-    pendingRef.current = null;
-    quietUntil.current = Date.now() + REPEAT_BUY_MS;
-    setPending(null);
-  }, []);
-  // Cleared before buying, so a second Buy (a double-click, a second Enter)
-  // finds nothing left to buy.
-  const confirm = useCallback(() => {
-    const p = pendingRef.current;
-    if (!p) return;
-    close();
-    buy(p.item, p.then);
-  }, [buy, close]);
-
-  const confirmNode = pending
-    ? <GemSpendConfirm item={pending.item} onConfirm={confirm} onCancel={close} />
-    : null;
   return { requestBuy, confirmNode };
 }
 
@@ -131,7 +162,8 @@ const ConfirmArt = ({ item }) => {
 
 /**
  * "Buy this for gems?": the item, its price, and the balance before and
- * after. A modal over the storefront with its own useDialog (Escape, Back and
+ * after. A spend that is not a buy names its own `verb` ("Reroll") and may
+ * bring its own `art`. A modal over the storefront with its own useDialog (Escape, Back and
  * the focus trap are its own), modelled on the Battle Pass's confirm.
  *
  * It opens on Cancel, not Buy, because the press that opened it is often an
@@ -155,7 +187,7 @@ export const GemSpendConfirm = ({ item, onConfirm, onCancel }) => {
   const doublerEnds = useGameStore((s) => s.coinDoublerExpiresAt);
   // buyShopItem adds a running booster's hours on rather than restarting it.
   const extending = item.type === 'booster' && typeof doublerEnds === 'number' && doublerEnds > Date.now();
-  const verb = extending ? 'Extend' : 'Buy';
+  const verb = item.verb ?? (extending ? 'Extend' : 'Buy');
   const after = Math.max(0, gems - item.price);
   return (
     <div className={`fixed inset-0 z-[60] dialog-scrim flex items-start justify-center overflow-y-auto ${SCRIM_PAD}`}>
@@ -175,7 +207,7 @@ export const GemSpendConfirm = ({ item, onConfirm, onCancel }) => {
           className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-[radial-gradient(ellipse_60%_80%_at_50%_0%,rgba(232,121,249,0.16),transparent_70%)]"
         />
         <span aria-hidden="true" data-confirm-art="" className="relative grid h-24 place-items-center">
-          <ConfirmArt item={item} />
+          {item.art ?? <ConfirmArt item={item} />}
         </span>
         <h2 id={titleId} className="relative mt-3 font-display text-2xl font-extrabold leading-tight text-white">
           {`${verb} ${item.name}?`}

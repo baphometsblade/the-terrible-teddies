@@ -19,7 +19,7 @@ import { resolveLogin } from '@/lib/loginStreak';
 import { effectiveDailyGrant } from '@/lib/nextStool';
 import { comebackFor } from '@/lib/comeback';
 import { battleCoins } from '@/lib/battleCoins';
-import { DAILY_POOL, WEEKLY_POOL, normalizeRerolls, replacementFor, rerollPatch, visibleChallenges, weekKeyOf } from '@/lib/questReroll';
+import { normalizeRerolls, paidRerollPatch, rerollPatch, weekKeyOf } from '@/lib/questReroll';
 import { bookOf, normalizeClaimedSets } from '@/lib/collectionBook';
 import { titleById } from '@/lib/titles';
 import {
@@ -386,7 +386,9 @@ const initialState = {
   // them, so a third one can pay a title of its own.
   comebackWins: 0,
   // Daily and weekly quest rerolls (src/lib/questReroll.js). A swap counts
-  // only while its day or week key still matches.
+  // only while its day or week key still matches. The free reroll's swap is
+  // `dailySwap` / `weeklySwap`; paid ones follow it in `dailyPaid` /
+  // `weeklyPaid`, which are written only once there is one.
   questRerolls: {
     dailyKey: null,
     weeklyKey: null,
@@ -1784,29 +1786,22 @@ export const useGameStore = create(
         return { ok: true };
       },
 
-      // A reroll past the free one. Same swap the free reroll would make.
-      // Three a day, priced in gems, and it does not change the quest's reward.
+      // A reroll past the free one, kept after it and after any paid one
+      // already made, so none of them undoes another and a quest swapped out
+      // this period never comes back. Same rules as the free reroll: only an
+      // unfinished, unclaimed quest. Three a day, priced in gems, and it does
+      // not change the quest's reward. Returns the swap, or null.
       buyQuestReroll: (period, fromId) => {
         const state = get();
-        const today = new Date().toDateString();
+        const date = new Date();
+        const today = date.toDateString();
         const used = state.paidRerollDay === today ? state.paidRerollsToday : 0;
         if (used >= PAID_REROLLS_PER_DAY) return null;
         if (state.gems < REROLL_GEMS) return null;
-        const date = new Date();
-        const weekly = period === 'weekly';
-        if (period !== 'daily' && !weekly) return null;
-        const view = visibleChallenges(state, date);
-        const shown = weekly ? view.weekly : view.daily;
-        const target = shown.find((challenge) => challenge.id === fromId);
-        if (!target) return null;
-        const pool = weekly ? WEEKLY_POOL : DAILY_POOL;
-        const key = weekly ? weekKeyOf(date) : today;
-        const swap = replacementFor(pool, shown, fromId, `paid|${key}|${used}`);
-        if (!swap) return null;
-        const prev = normalizeRerolls(state.questRerolls);
-        const next = weekly
-          ? { ...prev, weeklyKey: key, weeklyUsed: 1, weeklySwap: swap }
-          : { ...prev, dailyKey: key, dailyUsed: 1, dailySwap: swap };
+        const next = paidRerollPatch(state, period, fromId, date, used);
+        if (!next) return null;
+        const paid = next[`${period}Paid`];
+        const swap = paid[paid.length - 1];
         set({
           gems: state.gems - REROLL_GEMS,
           questRerolls: next,
