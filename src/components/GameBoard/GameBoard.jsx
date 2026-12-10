@@ -895,6 +895,21 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       if (!rewardRef.current.settled) {
         settleRewardTicket(rewardRef.current, false, syncPackWin, closeRewardTicket).catch(() => {});
       }
+      // A hidden tab's copy of the save can be older than the save: another
+      // tab may have played on meanwhile, sat tonight's Nightly and been paid
+      // for it. A tab closed from the tab strip fires pagehide without coming
+      // back to the front, so nothing re-read it (useRehydrateOnFocus), and
+      // the writes below save the whole copy. Re-read it first, then book
+      // what is still unbooked: a night another tab has booked stays booked
+      // (settleDaily books nothing, as nightlyAtStake says). With localStorage
+      // the re-read is done before rehydrate returns, as pagehide needs. A
+      // save that has changed hands meanwhile (a sign-in in another tab binds
+      // the device's save to that account) is not this battle's to book.
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        const dealtFor = useGameStore.getState().ownerUserId;
+        useGameStore.persist?.rehydrate?.();
+        if (useGameStore.getState().ownerUserId !== dealtFor) return;
+      }
       settleDaily(false);
       const stats = battleStatsRef.current;
       // The local record persists synchronously through the store — that is what
