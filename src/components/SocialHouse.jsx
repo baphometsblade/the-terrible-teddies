@@ -36,7 +36,10 @@ const btn = `inline-flex h-11 items-center justify-center gap-2 rounded-xl px-4 
 const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '', receipt = null }) => {
   const dialogRef = useDialog(onClose);
   const bodyRef = useRef(null);
-  const canvasRef = useRef(null);
+  // The card's canvas, held in state: it exists only on the card's tab, so
+  // a trip to another tab, or a ladder opened on Brawls or in the room, puts
+  // up a new, blank one, and the card is drawn whenever one appears.
+  const [canvas, setCanvas] = useState(null);
   const specRef = useRef(null);
   // The card as a file, made when it is drawn, so Share can open the sheet
   // while the browser still counts the tap as the player's gesture.
@@ -83,8 +86,13 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
     return () => { gone = true; };
   }, [initialCode]);
 
+  // What the card says, the file Share sends and the picture on screen are
+  // made together, for the canvas that is there and the standing as it is
+  // now. With no canvas nothing is kept, so nothing older can be sent: a
+  // deck left on the bar from Brawls is drawn, with its dare, on the way back.
   useEffect(() => {
-    const canvas = canvasRef.current;
+    specRef.current = null;
+    blobRef.current = null;
     if (!canvas || !mine || mine.ok === false) return undefined;
     // With a deck on the bar the card carries the dare to fight it;
     // without one, the front door (victorySpec).
@@ -97,7 +105,6 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
       code: mine.code,
     });
     specRef.current = spec;
-    blobRef.current = null;
     canvas.width = CARD_W;
     canvas.height = CARD_H;
     canvas.setAttribute('aria-label', spec.aria);
@@ -109,7 +116,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
       if (!dead) blobRef.current = blob;
     });
     return () => { dead = true; };
-  }, [mine, receipt]);
+  }, [canvas, mine, receipt]);
 
   const deal = (ticket) => {
     const cards = cardsFromIds(ticket.deck, collectiblePool(ALL_CARDS));
@@ -191,7 +198,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
   // never the words.
   const onShare = () => run(async () => {
     const spec = specRef.current;
-    const blob = blobRef.current || await canvasBlob(canvasRef.current);
+    const blob = blobRef.current || await canvasBlob(canvas);
     if (!spec || !blob) { setNotice('The card could not be drawn.'); return; }
     const how = await shareOrCopy(blob, spec);
     trackProduct('share', { surface: 'ladder', outcome: how });
@@ -206,7 +213,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
 
   const onSave = () => run(async () => {
     const spec = specRef.current;
-    const blob = await canvasBlob(canvasRef.current);
+    const blob = await canvasBlob(canvas);
     if (!spec || !blob) { setNotice('The card could not be drawn.'); return; }
     saveBlob(blob, spec.fileName);
     setNotice('Press and hold the card if it did not save.');
@@ -342,7 +349,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
                 {standing.day_room === 0 ? ' The bar has cut you off until tomorrow. Losses still count.' : ` ${standing.day_room} more to gain before the bar cuts you off.`}
               </p>
               <canvas
-                ref={canvasRef}
+                ref={setCanvas}
                 role="img"
                 aria-label="Ladder card"
                 className="mt-4 h-auto w-full max-w-xs rounded-xl"
