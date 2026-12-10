@@ -11,6 +11,7 @@ import { applySeasonSnapshot, resetSeasonSnapshot, seasonsForPacks, setSeasonPre
 import { peekLine } from '@/lib/seasonDoorCopy';
 import { closesLine, floorPacks, floorProgress, weightLine } from '@/lib/seasonFloorCopy';
 import { pityProgressLine } from '@/lib/pityCopy';
+import { PATREON_COPY, patreonHref } from '@/lib/patreon';
 
 // A route to gems (the Battle Pass confirm when the balance is short, the
 // empty Card Packs table) opens the Shop on its gems tab, not on Card Packs.
@@ -304,5 +305,57 @@ describe('the closed gem shop routes a short player to free gems', () => {
     render({});
     expect(host.querySelector('[data-gem-sources]')).toBeNull();
     expect(tillNews(true)).toBe(false);
+  });
+});
+
+// While the till is closed, the developer's Patreon is the one way to pay
+// anyone, offered after the poll. Once a provider is set the closed till is
+// not drawn, and the link goes with it: it is never offered beside the game's
+// own gems. (The link itself, and Settings' copy of it, are pinned in
+// PatreonLink.test.jsx.)
+describe('the developer\'s Patreon in the Shop', () => {
+  const patreonLinks = () => [...host.querySelectorAll('a[href^="https://www.patreon.com/"]')];
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    localStorage.removeItem(TILL_KEY);
+  });
+
+  it('follows the poll in the closed till, with its heading, its facts and one link out tagged shop', () => {
+    vi.stubEnv('VITE_PAYMENT_PROVIDER', '');
+    render({ initialTab: 'gems' });
+    const closed = host.querySelector('[data-gem-shop="closed"]');
+    const panel = closed.querySelector('[data-patreon="shop"]');
+    expect(panel).not.toBeNull();
+    const poll = closed.querySelector('[data-gem-poll]');
+    expect(poll.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const heading = panel.querySelector('h4');
+    expect(heading.textContent).toBe(PATREON_COPY.shopHeading);
+    expect(panel.getAttribute('aria-labelledby')).toBe(heading.id);
+    expect(panel.querySelector('[data-patreon-facts]').textContent).toBe(PATREON_COPY.facts);
+    const links = patreonLinks();
+    expect(links).toHaveLength(1);
+    expect(panel.contains(links[0])).toBe(true);
+    expect(links[0].getAttribute('href')).toBe(patreonHref('shop'));
+    expect(links[0].getAttribute('target')).toBe('_blank');
+    expect(links[0].getAttribute('rel')).toBe('noopener');
+  });
+
+  it('is not drawn once a payment provider is set, on any tab', () => {
+    for (const provider of ['stripe', 'ccbill']) {
+      vi.stubEnv('VITE_PAYMENT_PROVIDER', provider);
+      for (const tab of ['gems', 'special', 'packs']) {
+        render({ initialTab: tab });
+        expect(pressed()).toHaveLength(1);
+        expect(host.querySelector('[data-gem-shop="closed"]'), `${provider}, ${tab}`).toBeNull();
+        expect(host.querySelector('[data-patreon]'), `${provider}, ${tab}`).toBeNull();
+        expect(patreonLinks(), `${provider}, ${tab}`).toEqual([]);
+        act(() => root.unmount());
+        host.remove();
+      }
+    }
+    // The open till's gem tab is the bundles, so the check above was of a
+    // tab that drew something.
+    render({ initialTab: 'gems' });
+    expect(host.querySelectorAll('[aria-label^="Buy "]').length).toBeGreaterThan(0);
   });
 });

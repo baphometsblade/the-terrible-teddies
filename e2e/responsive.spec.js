@@ -18,6 +18,10 @@ import { ALL_CLEAR_BONUS, rewardWords } from '../src/stores/challenges.js';
 import {
   ONE_MORE, ONE_MORE_MAX, ONE_MORE_LINES, RESULT_NUDGE, NUDGE_MAX, NUDGE_LINES,
 } from '../src/lib/oneMoreLines.js';
+import {
+  PATREON_COPY, patreonHref, PATREON_HEADING_MAX, PATREON_HEADING_LINES, PATREON_FACTS_MAX, PATREON_FACTS_LINES,
+  PATREON_LINK_MAX,
+} from '../src/lib/patreon.js';
 
 const PHONE = { width: 390, height: 844 };
 
@@ -300,7 +304,7 @@ for (const viewport of [
 // matter how wide the content is (the exact reason the original six dialog
 // tests could not fail). Measure INSIDE the dialog instead: no visible
 // descendant may extend past the viewport's right edge.
-async function expectDialogContentFits(page, dialogName) {
+async function expectDialogContentFits(page, dialogName, width = PHONE.width) {
   const offenders = await page.evaluate((name) => {
     const dialog = [...document.querySelectorAll('[role="dialog"]')].find(
       (d) => (d.getAttribute('aria-label') || '').toLowerCase() === name.toLowerCase()
@@ -331,7 +335,7 @@ async function expectDialogContentFits(page, dialogName) {
   }, dialogName);
   expect(
     offenders,
-    `content inside the "${dialogName}" dialog extends past the ${PHONE.width}px viewport ` +
+    `content inside the "${dialogName}" dialog extends past the ${width}px viewport ` +
       `(clipped, so a document-level check would miss it):\n  ${offenders.join('\n  ')}`
   ).toEqual([]);
 }
@@ -637,3 +641,92 @@ for (const viewport of [
     });
   }
 }
+
+// The developer's Patreon on the two screens that carry it (the closed Buy
+// Gems tab and Settings), at the narrowest phone the game is held to: an
+// iPhone SE with Safari's toolbars out. Nothing runs sideways, the link is a
+// 44px target on screen, and the budgets in src/lib/patreon.js are lines of
+// these slots: each line of the table, and a line as long as its budget
+// allows, is drawn in a copy of its slot beside it and its lines counted (the
+// link's words in a copy of the link, arrow and all).
+test.describe('the Patreon link at 320x568', () => {
+  const VIEWPORT = { width: 320, height: 568 };
+  test.use({ viewport: VIEWPORT });
+  const NAME = `${PATREON_COPY.link}, ${PATREON_COPY.newTab}`;
+
+  async function expectItFits(page, dialogName, surface, heading) {
+    const dialog = page.getByRole('dialog', { name: dialogName });
+    const panel = dialog.locator(`[data-patreon="${surface}"]`);
+    const link = panel.getByRole('link', { name: NAME, exact: true });
+    await expect(link).toHaveAttribute('href', patreonHref(surface));
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', 'noopener');
+    await link.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400); // the panel has risen in and the scroll has landed
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, `${dialogName} scrolls sideways`).toBeLessThanOrEqual(1);
+    await expectDialogContentFits(page, dialogName, VIEWPORT.width);
+    const box = await link.boundingBox();
+    expect(box.x, 'the link starts off the left edge').toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width, 'the link runs off the right edge').toBeLessThanOrEqual(VIEWPORT.width);
+    expect(box.y, 'the link is above the top of the screen').toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height, 'the link is below the fold').toBeLessThanOrEqual(VIEWPORT.height);
+    expect(Math.min(box.width, box.height), 'the link is short of 44px').toBeGreaterThanOrEqual(44);
+
+    const drawn = await panel.evaluate((root, texts) => {
+      const lines = (el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight));
+      const inSlot = (slot, text) => {
+        const probe = slot.cloneNode(false);
+        probe.removeAttribute('id');
+        probe.textContent = text;
+        slot.after(probe);
+        const n = lines(probe);
+        probe.remove();
+        return n;
+      };
+      // The words are the link's first child; its line count is how many
+      // rows their boxes sit on.
+      const inLink = (link, text) => {
+        const probe = link.cloneNode(true);
+        probe.firstChild.textContent = text;
+        link.after(probe);
+        const range = document.createRange();
+        range.selectNodeContents(probe.firstChild);
+        const n = new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+        probe.remove();
+        return n;
+      };
+      const slot = { heading: root.querySelector('h3, h4'), facts: root.querySelector('[data-patreon-facts]') };
+      return [
+        ...texts.heading.map((text) => ({ kind: 'heading', text, lines: inSlot(slot.heading, text) })),
+        ...texts.facts.map((text) => ({ kind: 'facts', text, lines: inSlot(slot.facts, text) })),
+        ...texts.link.map((text) => ({ kind: 'link', text, lines: inLink(root.querySelector('a'), text) })),
+      ];
+    }, {
+      heading: [heading, ofLength(heading, PATREON_HEADING_MAX)],
+      facts: [PATREON_COPY.facts, ofLength(PATREON_COPY.facts, PATREON_FACTS_MAX)],
+      link: [PATREON_COPY.link, ofLength(PATREON_COPY.link, PATREON_LINK_MAX)],
+    });
+    const budget = { heading: PATREON_HEADING_LINES, facts: PATREON_FACTS_LINES, link: 1 };
+    expect(drawn).toHaveLength(6);
+    for (const { kind, text, lines } of drawn) {
+      expect(lines, `${surface} ${kind}: "${text}" takes ${lines} lines, not ${budget[kind]}`).toBeLessThanOrEqual(budget[kind]);
+    }
+  }
+
+  test('fits the closed Buy Gems tab', async ({ page }) => {
+    await page.getByRole('button', { name: 'Shop', exact: true }).click();
+    const shop = page.getByRole('dialog', { name: 'Shop' });
+    await expect(shop).toBeVisible(SLOW);
+    await shop.getByRole('button', { name: 'Buy Gems' }).click();
+    await expect(shop.getByText('Gem shop opening soon')).toBeVisible(SLOW);
+    await expectItFits(page, 'Shop', 'shop', PATREON_COPY.shopHeading);
+  });
+
+  test('fits Settings', async ({ page }) => {
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible(SLOW);
+    await expectItFits(page, 'Settings', 'settings', PATREON_COPY.settingsHeading);
+  });
+});

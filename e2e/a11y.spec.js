@@ -194,6 +194,18 @@ test('shop dialog has no WCAG 2.1 A/AA violations', async ({ page }) => {
   await expectNoViolations(page, 'shop dialog');
 });
 
+// The Shop opens on Card Packs, so the audit above never reaches Buy Gems.
+// With the till closed that tab is the free-gem routes, the poll, and the
+// developer's Patreon link.
+test('the closed Buy Gems tab, Patreon link and all, has no WCAG 2.1 A/AA violations', async ({ page }) => {
+  await page.getByRole('button', { name: 'Shop', exact: true }).click();
+  const shop = page.getByRole('dialog', { name: 'Shop' });
+  await expect(shop).toBeVisible(SLOW);
+  await shop.getByRole('button', { name: 'Buy Gems' }).click();
+  await expect(shop.locator('[data-patreon="shop"]')).toBeVisible(SLOW);
+  await expectNoViolations(page, 'closed Buy Gems tab');
+});
+
 test('challenges dialog has no WCAG 2.1 A/AA violations', async ({ page }) => {
   await page.getByRole('button', { name: 'Challenges', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Challenges' })).toBeVisible(SLOW);

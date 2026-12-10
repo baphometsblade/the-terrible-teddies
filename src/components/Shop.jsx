@@ -24,6 +24,8 @@ import { pityProgressLine } from '@/lib/pityCopy';
 import { gemSources } from '@/lib/gemSources';
 import { noteTillClosed, markTillTold, readTill, noteWanted, wantedLine, WANT_NONE } from '@/lib/tillWatch';
 import { productAnalyticsEnabled, trackProduct } from '@/lib/productEvents';
+import { PATREON_COPY } from '@/lib/patreon';
+import PatreonLink from './PatreonLink';
 
 const GEM_BUNDLES = [
   { id: 'gems_small', gems: 50, price: 0.99, bonus: 0, popular: false },
@@ -101,8 +103,25 @@ const GemShopClosed = ({ sources, routes }) => (
       })}
     </ul>
     <GemPoll />
+    <PatreonPanel />
   </div>
 );
+
+// The one way to pay anyone while the till is closed: the developer's
+// Patreon (lib/patreon.js). Drawn only here, inside the closed till, so it
+// goes the moment a payment provider is set and is never offered beside the
+// game's own gems. The hairline says the poll is over and this is another
+// matter; the link's arrow says it leaves the game.
+const PatreonPanel = () => {
+  const headingId = useId();
+  return (
+    <section data-patreon="shop" aria-labelledby={headingId} className="mx-auto mt-6 max-w-md border-t border-white/[0.06] pt-5">
+      <h4 id={headingId} className="label-caps text-brass-300">{PATREON_COPY.shopHeading}</h4>
+      <p data-patreon-facts="" className="mt-2 text-sm text-plush-200">{PATREON_COPY.facts}</p>
+      <PatreonLink surface="shop" className="mt-3 w-full sm:w-auto" />
+    </section>
+  );
+};
 
 // The closed till's one question: which bag would you buy first. Asked
 // before anyone pays to open the till, so the owner can read demand at each

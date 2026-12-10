@@ -1,10 +1,12 @@
 // The paths where real money meets the save: what Reset All Progress keeps,
-// the one-per-account Starter offer, and the purchase-return screen while a
-// payment is still unconfirmed, refunded, or confirms late.
+// the one-per-account Starter offer, the developer's Patreon while the gem
+// till is closed, and the purchase-return screen while a payment is still
+// unconfirmed, refunded, or confirms late.
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, bootToMainMenu, SLOW, quietChallenges } from './helpers/session.js';
 import { getCurrentSeason } from '../src/utils/season.js';
 import { RESULT_NUDGE } from '../src/lib/oneMoreLines.js';
+import { PATREON_COPY, patreonHref } from '../src/lib/patreon.js';
 
 const season = getCurrentSeason();
 const STORAGE_KEY = 'terrible-teddies-storage';
@@ -126,6 +128,75 @@ test('after a fight, a player low on gems is sent to the free gems, not to a clo
   await expect(shop.getByText('Gem shop opening soon')).toBeVisible(SLOW);
   await expect(shop.locator('[data-gem-source]')).toHaveCount(3);
   await expect(shop.getByRole('button', { name: /^Buy \d+ gems for \$/ })).toHaveCount(0);
+});
+
+// --- The developer's Patreon ------------------------------------------------
+
+// While the till is closed, the one way to pay anyone is the developer's
+// Patreon (src/lib/patreon.js): a link after the poll on Buy Gems, and the
+// same link in Settings, each tagged with the screen it is on. Patreon is
+// never reached: the context answers for it, and notes what was asked.
+const PATREON_NAME = `${PATREON_COPY.link}, ${PATREON_COPY.newTab}`;
+
+async function stubPatreon(context) {
+  const asked = [];
+  await context.route(/^https:\/\/www\.patreon\.com\//, async (route) => {
+    asked.push({ url: route.request().url(), referer: (await route.request().allHeaders()).referer ?? null });
+    return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>Patreon</title>' });
+  });
+  return asked;
+}
+
+test("the closed gem tab opens the developer's Patreon in a new tab, and the Shop stays where it was", async ({ page, context }) => {
+  const asked = await stubPatreon(context);
+  await page.getByRole('button', { name: 'Shop', exact: true }).click();
+  const shop = page.getByRole('dialog', { name: 'Shop' });
+  await expect(shop).toBeVisible(SLOW);
+  await shop.getByRole('button', { name: 'Buy Gems' }).click();
+  await expect(shop.getByText('Gem shop opening soon')).toBeVisible(SLOW);
+
+  const panel = shop.locator('[data-patreon="shop"]');
+  await expect(panel.getByRole('heading', { name: PATREON_COPY.shopHeading })).toBeVisible();
+  await expect(panel).toContainText(PATREON_COPY.facts);
+  const link = shop.getByRole('link', { name: PATREON_NAME, exact: true });
+  await expect(link).toHaveCount(1);
+  await expect(link).toHaveAttribute('href', patreonHref('shop'));
+  await expect(link).toHaveAttribute('target', '_blank');
+  await expect(link).toHaveAttribute('rel', 'noopener');
+
+  const opened = context.waitForEvent('page');
+  await link.click();
+  const tab = await opened;
+  // A noopener tab starts blank, then goes to the link.
+  await tab.waitForURL((url) => url.href === patreonHref('shop'));
+  // noopener: the new tab has no hold on the game...
+  expect(await tab.evaluate(() => window.opener === null)).toBe(true);
+  // ...and Patreon hears where the visit came from, as an origin and no more.
+  expect(asked[0]).toEqual({ url: patreonHref('shop'), referer: `${new URL(page.url()).origin}/` });
+  await tab.close();
+
+  // The game did not move: the Shop is open on Buy Gems, the link still there.
+  await expect(shop).toBeVisible();
+  await expect(shop.getByRole('button', { name: 'Buy Gems' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(link).toBeVisible();
+  await expect(page.getByText('Checkout Failed')).toHaveCount(0);
+});
+
+test('Settings carries the same link, tagged settings, before the account and clear of the Danger Zone', async ({ page }) => {
+  await page.getByRole('button', { name: 'Settings' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Settings' });
+  await expect(dialog).toBeVisible(SLOW);
+  const link = dialog.getByRole('link', { name: PATREON_NAME, exact: true });
+  await expect(link).toHaveCount(1);
+  await expect(link).toHaveAttribute('href', patreonHref('settings'));
+  await expect(link).toHaveAttribute('target', '_blank');
+  await expect(link).toHaveAttribute('rel', 'noopener');
+  await expect(dialog.locator('[data-patreon="settings"]')).toContainText(PATREON_COPY.facts);
+  const headings = await dialog.getByRole('heading', { level: 3 }).allTextContents();
+  expect(headings.indexOf(PATREON_COPY.settingsHeading), headings.join(' | ')).toBe(headings.indexOf('Account') - 1);
+  const danger = dialog.locator('section').filter({ has: page.getByRole('heading', { name: 'Danger Zone' }) });
+  await expect(danger).toHaveCount(1);
+  await expect(danger.getByRole('link')).toHaveCount(0);
 });
 
 // --- Spending gems ----------------------------------------------------------

@@ -19,6 +19,8 @@ import {
   useCloudSave, describeSaveStatus, formatSavedAt, switchToBackupSave, saveNow,
 } from '@/lib/cloudSave';
 import AccountData from '@/components/AccountData';
+import PatreonLink from '@/components/PatreonLink';
+import { PATREON_COPY } from '@/lib/patreon';
 import { isInstalled, listenForInstall } from '@/lib/pwa';
 import {
   browserCanPush, disablePushSubscription, enablePushSubscription, loadNotificationPrefs,
@@ -609,6 +611,17 @@ const Settings = ({ onClose }) => {
           <section>
             <SectionHeading>House rules</SectionHeading>
             <HouseRulesPicker rule={houseRule} onChange={setHouseRule} />
+          </section>
+
+          {/* The developer's Patreon (lib/patreon.js), always here, whatever
+              the till: after the game's own settings, before the account's,
+              and never in the Danger Zone. */}
+          <section data-patreon="settings">
+            <SectionHeading>{PATREON_COPY.settingsHeading}</SectionHeading>
+            <div className="panel-glass rounded-xl px-3.5 py-3.5 sm:px-4">
+              <p data-patreon-facts="" className="text-sm leading-snug text-plush-200">{PATREON_COPY.facts}</p>
+              <PatreonLink surface="settings" className="mt-3 w-full" />
+            </div>
           </section>
 
           <section>

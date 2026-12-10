@@ -11,6 +11,7 @@ import {
   SHARE_OUTCOMES, SHARE_SURFACES, eventsFromScreen, eventsFromStoreChange, productAnalyticsEnabled, sanitizeProps, trackProduct,
 } from './productEvents';
 import { ARRIVALS } from './arrival';
+import { PATREON_SURFACES, PATREON_URL, patreonHref } from './patreon';
 import { flagEnabled, loadFeatureFlags, parseFlagRows, resetFlagsForTests } from './featureFlags';
 import { accountActionMessage, clearLocalAccount, isExportPayload } from './accountData';
 import { readSentryDsn } from './sentry';
@@ -169,6 +170,25 @@ describe('product events', () => {
     for (const bad of ['Pull', 'pull ', 'https://terribleteddies.vercel.app/?replay=abc', 'abc12345', 42, true]) {
       expect(sanitizeProps({ surface: bad, outcome: bad, via: bad })).toEqual({});
     }
+  });
+
+  it('counts a Patreon open as the screen it came from, and nothing else, with no funnel step', () => {
+    analytics.trackEvent.mockClear();
+    trackProduct('patreon_open', { surface: 'shop', href: patreonHref('shop'), email: 'a@b.c' });
+    trackProduct('patreon_open', { surface: 'settings', url: PATREON_URL, tier: 'gold' });
+    trackProduct('patreon_open', { surface: 'menu' });
+    expect(analytics.trackEvent.mock.calls).toEqual([
+      ['patreon_open', { surface: 'shop' }],
+      ['patreon_open', { surface: 'settings' }],
+      ['patreon_open', {}],
+    ]);
+    for (const surface of PATREON_SURFACES) expect(sanitizeProps({ surface })).toEqual({ surface });
+    // A surface nobody named is dropped, as the share surfaces' are.
+    for (const bad of ['Shop', 'settings ', 'patreon', 'menu', PATREON_URL, patreonHref('shop'), 42, null]) {
+      expect(sanitizeProps({ surface: bad }), String(bad)).toEqual({});
+    }
+    // The share surfaces are untouched by the two new ones.
+    for (const surface of SHARE_SURFACES) expect(sanitizeProps({ surface })).toEqual({ surface });
   });
 
   it('counts a gem pick as its bundle id or none, and nothing else, with no funnel step', () => {

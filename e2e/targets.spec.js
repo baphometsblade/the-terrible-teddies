@@ -125,6 +125,17 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 640 }
       }
     });
 
+    // The Shop is measured above on the tab it opens on. With the till
+    // closed, Buy Gems is its own set of controls: the routes to free gems,
+    // the poll and the developer's Patreon link.
+    test('every control on the closed Buy Gems tab is a 44px target', async ({ page }) => {
+      const dialog = await open(page, 'Shop', 'Shop');
+      await dialog.getByRole('button', { name: 'Buy Gems' }).click();
+      await expect(dialog.locator('[data-patreon="shop"] a[href]')).toBeVisible(SLOW);
+      await page.waitForTimeout(600);
+      expect(await shortTargets(dialog), 'short targets on Buy Gems').toEqual([]);
+    });
+
     test('every control on the card screens and their dialogs is a 44px target', async ({ page }) => {
       test.setTimeout(90_000);
       await page.getByRole('button', { name: 'Collection', exact: true }).click();
