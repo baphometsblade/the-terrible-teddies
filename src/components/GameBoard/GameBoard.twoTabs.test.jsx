@@ -157,6 +157,74 @@ describe('a hidden tab that gives up its battle', () => {
     expect(after).toEqual(theirs);
   });
 
+  // pagehide also fires as a page goes into the back/forward cache, and a
+  // restore brings the board back as it was, mid-battle. A walk-away that
+  // was booked comes back as that defeat, so the battle cannot book again.
+  it('comes back from the back/forward cache as the defeat its walk-away booked', async () => {
+    const onBackToMenu = vi.fn();
+    useGameStore.setState({ ownerUserId: 'account-x', currentWinStreak: 3, totalBattles: 9, totalLosses: 0 });
+    await act(async () => {
+      root.render(<GameBoard onBackToMenu={onBackToMenu} />);
+    });
+    mounted = true;
+    const keep = [...container.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Keep hand');
+    if (keep) await act(async () => { keep.click(); });
+    hide();
+
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    });
+    const booked = stored();
+    expect(booked).toMatchObject({ totalBattles: 10, totalLosses: 1, currentWinStreak: 0 });
+
+    delete document.visibilityState;
+    await act(async () => {
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    });
+    expect(container.querySelector('[role="dialog"][aria-label="Defeat"]')).not.toBeNull();
+    expect(onBackToMenu).not.toHaveBeenCalled();
+    await act(async () => root.unmount());
+    mounted = false;
+    expect(stored()).toEqual(booked);
+  });
+
+  // The same restore after a walk-away that booked nothing, because the save
+  // had passed to another account. No save recorded a defeat, so none is
+  // shown; and the battle is not played on, since all it could book now
+  // would land in the other account's save. The board is left instead.
+  it('shows no defeat, and leaves the board, when it comes back from a walk-away that booked nothing', async () => {
+    const onBackToMenu = vi.fn();
+    useGameStore.setState({ ownerUserId: 'account-x', currentWinStreak: 3, totalBattles: 9 });
+    await act(async () => {
+      root.render(<GameBoard onBackToMenu={onBackToMenu} />);
+    });
+    mounted = true;
+    const keep = [...container.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Keep hand');
+    if (keep) await act(async () => { keep.click(); });
+    hide();
+
+    let tabB;
+    await act(async () => { tabB = await openTabB(); });
+    tabB.getState().bindToUser('account-y');
+    tabB.getState().recordBattleResult(true, 12, 0, 20, 3, 0);
+    const theirs = stored();
+
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    });
+    expect(stored()).toEqual(theirs);
+
+    delete document.visibilityState;
+    await act(async () => {
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    });
+    expect(container.querySelector('[role="dialog"][aria-label="Defeat"]')).toBeNull();
+    expect(onBackToMenu).toHaveBeenCalledTimes(1);
+    await act(async () => root.unmount());
+    mounted = false;
+    expect(stored()).toEqual(theirs);
+  });
+
   // The walk-away is booked from pagehide, and the page will not wait for a
   // promise. The re-read it needs must have landed by the time rehydrate
   // returns, as it does with localStorage (persist reads it synchronously).

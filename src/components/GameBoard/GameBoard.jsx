@@ -886,6 +886,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // The xp/coins the abandonment loss actually granted, so a bfcache-restored
   // defeat screen can show real figures instead of zeros.
   const abandonRewardsRef = useRef(null);
+  // Set when a walk-away booked nothing because the save had changed hands
+  // (recordAbandonment), so a bfcache restore shows no defeat for it.
+  const strandedRef = useRef(false);
   useEffect(() => {
     // Empty deps + reading the action through getState() means this effect never
     // re-runs, so it only tears down on a genuine unmount — never mid-battle
@@ -913,7 +916,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         const dealtFor = useGameStore.getState().ownerUserId;
         useGameStore.persist?.rehydrate?.();
-        if (useGameStore.getState().ownerUserId !== dealtFor) return;
+        if (useGameStore.getState().ownerUserId !== dealtFor) {
+          strandedRef.current = true;
+          return;
+        }
       }
       settleDaily(false);
       const stats = battleStatsRef.current;
@@ -948,6 +954,14 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     const onPageShow = (e) => {
       if (!e.persisted || !abandonHandledRef.current) return;
       if (liveRef.current.gameOver) return;
+      // A walk-away that booked nothing, because the save had changed hands,
+      // has no defeat to show. Nor is the battle played on: all it could book
+      // now would land in the other account's save. The board is left.
+      if (strandedRef.current) {
+        clearAllTimeouts();
+        onBackToMenuRef.current?.();
+        return;
+      }
       clearAllTimeouts();
       setOppQuip(null);
       setPlayerQuip(null);
@@ -2571,6 +2585,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // battle's abandonment would silently never record.
     abandonHandledRef.current = false;
     abandonRewardsRef.current = null;
+    strandedRef.current = false;
 
     // Increment gameId to trigger deck re-initialization useEffect
     setGameId(prev => prev + 1);
