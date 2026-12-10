@@ -172,6 +172,43 @@ describe('reconcileServerGems (closes the gem-respend exploit)', () => {
     expect(get().lastSyncedServerGems).toBe(20);
   });
 
+  // The walk skip's price falls by the hour, and the server prices it from
+  // its own gate, so its receipt can come back a gem over or under the quote.
+  describe('a shortcut charged other than it was quoted', () => {
+    const walk = (gems) => useGameStore.setState({
+      gems, gemDebt: 0, lastSyncedServerGems: 500, pendingGemCharges: [],
+      crawlTimer: true, crawlGateUntil: Date.now() + 2.5 * 60 * 60 * 1000,
+    });
+
+    // Taken as a reversal is taken: what the balance cannot cover is owed.
+    it('owes what the balance cannot cover of a charge over the quote, and never goes negative', () => {
+      walk(3);
+      expect(get().skipCrawlTimer()).toMatchObject({ ok: true, gems: 3 });
+      expect(get().gems).toBe(0);
+      get().adoptConvenienceReceipt({ ok: true, charged: 4, balance: 496, replay: false }, 3);
+      expect([get().gems, get().gemDebt]).toEqual([0, 1]);
+      expect(get().pendingGemCharges).toEqual([]);
+      expect(get().lastSyncedServerGems).toBe(496);
+    });
+
+    // Gems come in through creditGems, always, so what is owed is paid
+    // first. Owed because something moved the save while the receipt was on
+    // its way: a chargeback reconciled, another tab's save picked up.
+    it('pays what is owed first with what was quoted but not charged', () => {
+      walk(10);
+      expect(get().skipCrawlTimer()).toMatchObject({ ok: true, gems: 3 });
+      useGameStore.setState({ gems: 0, gemDebt: 40 });
+      get().adoptConvenienceReceipt({ ok: true, charged: 2, balance: 498, replay: false }, 3);
+      expect([get().gems, get().gemDebt]).toEqual([0, 39]);
+      expect(get().pendingGemCharges).toEqual([]);
+
+      // With nothing owed, it all reaches the balance.
+      useGameStore.setState({ gems: 7, gemDebt: 0, pendingGemCharges: [3] });
+      get().adoptConvenienceReceipt({ ok: true, charged: 2, balance: 498, replay: false }, 3);
+      expect([get().gems, get().gemDebt]).toEqual([8, 0]);
+    });
+  });
+
   it('takes what is owed from earned gems too, before any reach the balance', () => {
     useGameStore.setState({ gems: 0, lastSyncedServerGems: 0 });
     get().reconcileServerGems(500);

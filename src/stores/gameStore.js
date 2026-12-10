@@ -2085,13 +2085,27 @@ export const useGameStore = create(
         return { cards: pulledCards, dupeCoins, pity: receipt.pity };
       },
 
+      // The server's receipt for a shortcut already charged here at the
+      // quote. A charge that differs (the walk skip is priced by the hour,
+      // from the server's own gate) moves the balance by the difference, by
+      // the money rules: what was not charged comes back through creditGems,
+      // paying anything owed first, and what was charged over the quote is
+      // taken as a reversal is, the part the balance cannot cover owed
+      // (gemDebt), never a negative balance.
       adoptConvenienceReceipt: (data, quoted) => {
         if (!data || typeof data.balance !== 'number') return;
         const pending = [...(get().pendingGemCharges || [])];
         const at = pending.indexOf(quoted);
         if (at >= 0) pending.splice(at, 1);
-        if (!data.replay && typeof data.charged === 'number' && data.charged !== quoted) {
-          set((s) => ({ gems: s.gems + (quoted - data.charged), pendingGemCharges: pending }));
+        const back = !data.replay && typeof data.charged === 'number' ? quoted - data.charged : 0;
+        if (back > 0) {
+          set((s) => ({ ...creditGems(s, back), pendingGemCharges: pending }));
+        } else if (back < 0) {
+          set((s) => {
+            const after = s.gems + back;
+            const owed = s.gemDebt > 0 ? s.gemDebt : 0;
+            return { gems: Math.max(0, after), gemDebt: owed + Math.max(0, -after), pendingGemCharges: pending };
+          });
         } else {
           set({ pendingGemCharges: pending });
         }
