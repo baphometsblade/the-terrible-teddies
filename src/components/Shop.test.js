@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MotionGlobalConfig } from 'framer-motion';
@@ -12,6 +12,10 @@ import { peekLine } from '@/lib/seasonDoorCopy';
 import { closesLine, floorPacks, floorProgress, weightLine } from '@/lib/seasonFloorCopy';
 import { pityProgressLine } from '@/lib/pityCopy';
 import { PATREON_COPY, patreonHref } from '@/lib/patreon';
+import { convenienceById } from '@/lib/convenience';
+import { FOCUS_OUTLINE } from '@/lib/focus';
+import { useToast, resetToasts } from '@/components/ui/use-toast';
+import { REPEAT_BUY_MS } from './StoreTile';
 
 // A route to gems (the Battle Pass confirm when the balance is short, the
 // empty Card Packs table) opens the Shop on its gems tab, not on Card Packs.
@@ -357,5 +361,96 @@ describe('the developer\'s Patreon in the Shop', () => {
     // tab that drew something.
     render({ initialTab: 'gems' });
     expect(host.querySelectorAll('[aria-label^="Buy "]').length).toBeGreaterThan(0);
+  });
+});
+
+// A gem shortcut spends gems, which are bought with real money, so a press
+// only asks: the store's own gem confirm (the one the tiles use) spends, with
+// its guards on a double-click and a held key. They used to buy on one click.
+describe('the gem shortcuts under Card Packs', () => {
+  const instant = convenienceById('instant_open');
+  const shortcut = (name) => [...host.querySelectorAll('button')].find((b) => b.textContent.startsWith(name));
+  const ask = () => [...host.querySelectorAll('[role="dialog"]')].find((d) => d.getAttribute('aria-label') !== 'Shop') ?? null;
+  const buyButton = () => ask().querySelector(`button[aria-label="Buy for ${instant.gems} gems"]`);
+  beforeEach(() => {
+    vi.useFakeTimers();
+    useGameStore.setState(useGameStore.getInitialState(), true);
+    useGameStore.setState({ gems: 200 });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    useGameStore.setState(useGameStore.getInitialState(), true);
+    act(() => resetToasts());
+  });
+
+  it('asks on the press, and only the confirm spends', () => {
+    render({});
+    act(() => shortcut(instant.name).click());
+    expect(useGameStore.getState().gems).toBe(200);
+    expect(useGameStore.getState().instantOpen).toBe(false);
+    expect(ask().textContent).toContain(`Buy ${instant.name}?`);
+    expect(ask().textContent).toContain(instant.blurb);
+    expect(ask().textContent).toContain(`You have 200 gems · ${200 - instant.gems} after`);
+    // The second click of the double-click that opened it lands on Buy.
+    act(() => buyButton().click());
+    expect(useGameStore.getState().gems).toBe(200);
+
+    act(() => { vi.advanceTimersByTime(REPEAT_BUY_MS + 1); });
+    act(() => buyButton().click());
+    expect(useGameStore.getState().gems).toBe(200 - instant.gems);
+    expect(useGameStore.getState().instantOpen).toBe(true);
+    expect(ask()).toBeNull();
+  });
+
+  it('spends nothing on Cancel', () => {
+    render({});
+    act(() => shortcut(instant.name).click());
+    act(() => { vi.advanceTimersByTime(REPEAT_BUY_MS + 1); });
+    act(() => [...ask().querySelectorAll('button')].find((b) => b.textContent === 'Cancel').click());
+    expect(ask()).toBeNull();
+    expect(useGameStore.getState().gems).toBe(200);
+    expect(useGameStore.getState().instantOpen).toBe(false);
+  });
+
+  it('ignores a held key’s auto-repeat, and wears the glass and the focus outline', () => {
+    render({});
+    const button = shortcut(instant.name);
+    const held = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+    act(() => { button.dispatchEvent(held); });
+    expect(held.defaultPrevented).toBe(true);
+    for (const cls of ['btn-glass', 'min-h-11', ...FOCUS_OUTLINE.split(' ')]) expect(button.classList).toContain(cls);
+  });
+
+  it('says so, and spends nothing, when the store refuses a confirmed one', () => {
+    const toasts = [];
+    const Probe = () => { toasts.push(useToast().toasts); return null; };
+    const probeHost = document.createElement('div');
+    const probeRoot = createRoot(probeHost);
+    act(() => probeRoot.render(createElement(Probe)));
+    render({});
+    act(() => shortcut(instant.name).click());
+    // Another tab bought it while this confirm was up.
+    act(() => useGameStore.setState({ instantOpen: true }));
+    act(() => { vi.advanceTimersByTime(REPEAT_BUY_MS + 1); });
+    act(() => buyButton().click());
+    expect(useGameStore.getState().gems).toBe(200);
+    expect(toasts.at(-1).map((t) => t.description)).toContain('Already yours. No gems spent.');
+    act(() => probeRoot.unmount());
+  });
+
+  it('answers "Not enough gems" at once when the balance is short, with no confirm', () => {
+    useGameStore.setState({ gems: instant.gems - 1 });
+    const toasts = [];
+    const Probe = () => { toasts.push(useToast().toasts); return null; };
+    const probeHost = document.createElement('div');
+    const probeRoot = createRoot(probeHost);
+    act(() => probeRoot.render(createElement(Probe)));
+    render({});
+    act(() => shortcut(instant.name).click());
+    expect(ask()).toBeNull();
+    expect(useGameStore.getState().gems).toBe(instant.gems - 1);
+    expect(useGameStore.getState().instantOpen).toBe(false);
+    expect(toasts.at(-1).map((t) => t.description)).toContain('Not enough gems');
+    act(() => probeRoot.unmount());
   });
 });

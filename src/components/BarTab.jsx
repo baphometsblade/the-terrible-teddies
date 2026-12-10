@@ -1,11 +1,16 @@
-import { useId } from 'react';
+import { useCallback, useId } from 'react';
+import { BookOpen, Layers, Zap } from 'lucide-react';
 import { useGameStore, ALL_CARDS } from '@/stores/gameStore';
 import { CONVENIENCE, deckSlotsFor, storageSlotsFor } from '@/lib/convenience';
 import { EARNED_OPENS_PER_DAY } from '@/lib/packEconomy';
 import { packHouseLine, pityProgressLine } from '@/lib/pityCopy';
 import { useDialog } from '@/hooks/useDialog';
 import { SCRIM_PAD } from '@/lib/safeArea';
-import { DialogClose } from '@/components/ui/game-chrome';
+import { FOCUS_OUTLINE } from '@/lib/focus';
+import { ignoreKeyRepeat } from '@/lib/keyRepeat';
+import { useToast } from '@/components/ui/use-toast';
+import { DialogClose, Medallion } from '@/components/ui/game-chrome';
+import { useGemConfirm } from './StoreTile';
 
 const today = () => new Date().toDateString();
 
@@ -63,9 +68,55 @@ export const BarTab = ({ onClose }) => {
   );
 };
 
-export const Shortcuts = () => {
+// The confirm's picture for each shortcut (decoration: its title names it).
+const SHORTCUT_ICON = { instant_open: Zap, deck_slots: Layers, storage: BookOpen };
+
+// The store's answer when it refuses a shortcut. Plain: a refusal spends nothing.
+const SHORTCUT_REFUSED = {
+  short: 'Not enough gems',
+  owned: 'Already yours. No gems spent.',
+};
+
+/**
+ * Buying a gem shortcut. Gems are bought with real money and a spend cannot
+ * be undone, so a press only asks: `confirmNode` (render it at the dialog's
+ * root) is the store's own gem confirm, and only its button spends. A
+ * balance that does not cover the price gets "Not enough gems" at once.
+ */
+export function useShortcutBuy() {
+  const buyConvenience = useGameStore((s) => s.buyConvenience);
+  const { toast } = useToast();
+  const { request, confirmNode } = useGemConfirm();
+  const refuse = useCallback((reason) => toast({
+    title: 'Purchase Failed',
+    description: SHORTCUT_REFUSED[reason] ?? 'No gems spent.',
+    variant: 'destructive',
+  }), [toast]);
+  const requestShortcut = useCallback((item) => {
+    const enough = useGameStore.getState().gems >= item.gems;
+    const Icon = SHORTCUT_ICON[item.id];
+    request({
+      ask: enough,
+      item: {
+        name: item.name,
+        description: item.blurb,
+        price: item.gems,
+        art: Icon ? <Medallion icon={Icon} size="lg" /> : undefined,
+      },
+      perform: enough
+        ? () => {
+          const result = buyConvenience(item.id);
+          if (!result.ok) refuse(result.reason);
+        }
+        : () => refuse('short'),
+    });
+  }, [buyConvenience, refuse, request]);
+  return { requestShortcut, confirmNode };
+}
+
+/** The gem shortcuts. `onBuy(item)` is useShortcutBuy's requestShortcut. */
+export const Shortcuts = ({ onBuy }) => {
   const gems = useGameStore((s) => s.gems);
-  const buy = useGameStore((s) => s.buyConvenience);
   const instantOpen = useGameStore((s) => s.instantOpen);
   const decksUnlocked = useGameStore((s) => s.decksUnlocked);
   const storageUnlocked = useGameStore((s) => s.storageUnlocked);
@@ -82,8 +133,9 @@ export const Shortcuts = () => {
               key={item.id}
               type="button"
               disabled={have}
-              onClick={() => buy(item.id)}
-              className="min-h-11 rounded-xl panel-glass px-3 py-2 text-left disabled:opacity-60"
+              onClick={() => onBuy(item)}
+              onKeyDown={ignoreKeyRepeat}
+              className={`btn-glass min-h-11 rounded-xl px-3 py-2 text-left disabled:opacity-60 ${FOCUS_OUTLINE}`}
             >
               <span className="block text-sm font-semibold text-white">{item.name}</span>
               <span className="block text-xs text-plush-300">{have ? 'Yours.' : `${item.gems} gems. You have ${gems}.`}</span>

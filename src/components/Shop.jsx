@@ -19,7 +19,7 @@ import { Medallion, SectionHeading, WalletChips, DialogClose } from '@/component
 import { ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { StoreTile, storeItems, bestValuePackId, useStoreBuy } from './StoreTile';
 import { PackOddsDialog } from './PackOdds';
-import { BarTab, Shortcuts } from './BarTab';
+import { BarTab, Shortcuts, useShortcutBuy } from './BarTab';
 import { pityProgressLine } from '@/lib/pityCopy';
 import { gemSources } from '@/lib/gemSources';
 import { noteTillClosed, markTillTold, readTill, noteWanted, wantedLine, WANT_NONE } from '@/lib/tillWatch';
@@ -404,6 +404,8 @@ const Shop = ({ onClose, initialTab = 'packs', onChallenges, onDailyRewards, onB
   // Gem-priced items are bought from a confirm (confirmNode), so the result
   // comes back later, through the callback.
   const { requestBuy, confirmNode } = useStoreBuy();
+  // The gem shortcuts ask through the same confirm (rendered at the root too).
+  const { requestShortcut, confirmNode: shortcutConfirmNode } = useShortcutBuy();
   const handleBuyItem = (item) => {
     // Re-read the clock: `now` only ticks once a minute, so it predates the
     // purchase, and a 24h Coin Doubler bought a moment ago read "25h left".
@@ -585,7 +587,7 @@ const Shop = ({ onClose, initialTab = 'packs', onChallenges, onDailyRewards, onB
                       <StoreTile key={item.id} item={item} onBuy={handleBuyItem} />
                     ))}
                   </div>
-                  <Shortcuts />
+                  <Shortcuts onBuy={requestShortcut} />
                   <button type="button" onClick={() => setShowTab(true)} className="mt-3 min-h-11 text-sm font-semibold text-brass-200">
                     Bar tab
                   </button>
@@ -802,6 +804,7 @@ const Shop = ({ onClose, initialTab = 'packs', onChallenges, onDailyRewards, onB
       {showOdds && <PackOddsDialog onClose={() => setShowOdds(false)} />}
       {showTab && <BarTab onClose={() => setShowTab(false)} />}
       {confirmNode}
+      {shortcutConfirmNode}
 
       {processing && (
         // The spin is CSS (compositor-only) and stops when motion is off.
