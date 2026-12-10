@@ -397,6 +397,37 @@ describe('GameBoard', () => {
     expect(body()).toBe('It counts as a loss.');
   });
 
+  // A ladder brawl is settled on the ladder (settleBrawl), never through
+  // recordBattleResult, so a loss there leaves the win streak where it was.
+  // The question says what giving up costs, and that is not the streak.
+  it('leaves the win streak out of a ladder brawl, whose loss cannot end it', async () => {
+    const body = () => document.getElementById('leave-battle-body')?.textContent ?? null;
+    const said = (options) => leaveBody(options).map((part) => part.text).join('');
+    const onSettled = vi.fn();
+    useGameStore.setState({ currentWinStreak: 4 });
+    const ref = await renderBoard({
+      onBackToMenu: () => {},
+      brawl: {
+        matchId: 'match-1',
+        rivalName: 'Ada',
+        label: 'Saved deck',
+        cards: ALL_CARDS.filter((card) => card.type !== 'action').slice(0, 8),
+        onSettled,
+      },
+    });
+    await act(async () => ref.current.requestLeave());
+    expect(body()).toBe(said({ leaving: true }));
+    await act(async () => button('Keep playing').click());
+    await settle();
+
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    expect(body()).toBe('It counts as a loss.');
+    expect(body()).not.toContain('streak');
+    await act(async () => button('Concede — counts as a loss').click());
+    expect(onSettled).toHaveBeenCalledWith(false, null);
+    expect(useGameStore.getState().currentWinStreak).toBe(4);
+  });
+
   it('charges fatigue when the opening draw finds an empty deck', async () => {
     useGameStore.setState({
       currentDeck: [1, 2, 3, 4, 5],
