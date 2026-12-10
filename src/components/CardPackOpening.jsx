@@ -17,7 +17,7 @@ import { StoreTile, storeItems, bestValuePackId, useStoreBuy } from './StoreTile
 import { PackOddsGuide } from './PackOdds';
 import {
   pickRevealLines, freshLine, dupesLine,
-  OPENS_CAP_TITLE, opensCapRule, opensCapBack, opensCapSkip, opensCapAfter, nightlySource,
+  OPENS_CAP_TITLE, opensCapRule, opensCapBack, opensCapSkip, opensCapAfter, nightlySource, DAILY_COMEBACK_LINE,
 } from '@/lib/packLines';
 import { packCeremonyLine } from '@/lib/packCeremony';
 import PullShare from './PullShare';
@@ -974,7 +974,7 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards, onN
 // its tick.
 const PackSources = ({ onBuy, routes = {}, now = new Date() }) => {
   const {
-    coins, gems, seasonXP, claimedBattlePassRewards, hasBattlePassPremium, consecutiveLogins, lastLoginDate, syncSeason,
+    coins, gems, seasonXP, claimedBattlePassRewards, hasBattlePassPremium, consecutiveLogins, lastLoginDate, streakShields, syncSeason,
     dailyKey, dailyResult, dailyStreak,
   } = useGameStore();
   // Roll the Battle Pass over first, as the pass does when it opens: a save
@@ -989,7 +989,8 @@ const PackSources = ({ onBuy, routes = {}, now = new Date() }) => {
     { seasonXP, claimed: claimedBattlePassRewards, hasPremium: hasBattlePassPremium },
     BATTLE_PASS_REWARDS,
   );
-  const daily = nextDailyPack({ consecutiveLogins, lastLoginDate }, now);
+  // The banked shield too: it is what holds the streak over one missed night.
+  const daily = nextDailyPack({ consecutiveLogins, lastLoginDate, streakShields }, now);
   const nightly = nextNightlyPack({ dailyKey, dailyResult, dailyStreak }, localDateKey(now));
   const nightlyWords = nightlySource(nightly);
   const packs = (n) => `${n} pack${n === 1 ? '' : 's'}`;
@@ -1088,7 +1089,7 @@ const PackSources = ({ onBuy, routes = {}, now = new Date() }) => {
               <p className="text-sm font-semibold text-white">{`Login streak day ${daily.day} · ${packs(daily.packs)}`}</p>
               <p className="mt-0.5 text-xs text-plush-300">
                 {daily.inDays === 0
-                  ? "Today's daily reward."
+                  ? (daily.comeback ? DAILY_COMEBACK_LINE : "Today's daily reward.")
                   : daily.inDays === 1
                     ? 'Tomorrow, if you log in.'
                     : `In ${daily.inDays} days, if you log in each day.`}

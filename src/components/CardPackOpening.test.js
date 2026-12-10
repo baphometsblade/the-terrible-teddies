@@ -4,13 +4,14 @@ import { createRoot } from 'react-dom/client';
 import CardPackOpening, { openPackLabel } from './CardPackOpening';
 import { REPEAT_BUY_MS } from './StoreTile';
 import { BATTLE_PASS_REWARDS } from '@/lib/battlePass';
-import { useGameStore, SHOP_ITEMS, DAILY_REWARDS, ALL_CARDS } from '@/stores/gameStore';
+import { useGameStore, SHOP_ITEMS, DAILY_REWARDS, ALL_CARDS, dailyClaimDay } from '@/stores/gameStore';
+import { comebackFor } from '@/lib/comeback';
 import { getCurrentSeason } from '@/utils/season';
 import { EARNED_OPENS_PER_DAY } from '@/lib/packEconomy';
 import { INSTANT_OPEN_GEMS } from '@/lib/convenience';
 import { getTimeUntilReset } from '@/lib/resetTimer';
 import {
-  OPENS_CAP_TITLE, opensCapRule, opensCapBack, opensCapSkip, opensCapAfter, nightlySource,
+  OPENS_CAP_TITLE, opensCapRule, opensCapBack, opensCapSkip, opensCapAfter, nightlySource, DAILY_COMEBACK_LINE,
 } from '@/lib/packLines';
 import { nextNightlyPack } from '@/lib/packSources';
 import { NIGHTLY_MILESTONES, localDateKey } from '@/lib/dailyFight';
@@ -205,6 +206,36 @@ describe("the empty table's routes", () => {
     expect(text()).toContain("Today's daily reward.");
     act(() => buttonNamed('Open Daily Rewards').click());
     expect(r.onDailyRewards).toHaveBeenCalledTimes(1);
+  });
+});
+
+// The login row quotes the claim waiting tonight, as Daily Rewards will pay
+// it: a banked shield holds the streak over one missed night, and a long
+// absence ends with the comeback tab's packs.
+describe("the empty table's login row", () => {
+  const nightsAgo = (n) => {
+    const d = new Date();
+    d.setDate(d.getDate() - n);
+    return d.toDateString();
+  };
+
+  it('holds the streak a banked shield covers, as the claim will', () => {
+    useGameStore.setState({ consecutiveLogins: 11, lastLoginDate: nightsAgo(2), streakShields: 1 });
+    const { day } = dailyClaimDay(useGameStore.getState(), new Date());
+    const packs = DAILY_REWARDS[day - 1].packs;
+    expect(packs, 'the shielded night lands on a pack day').toBeGreaterThan(0);
+    render();
+    expect(text()).toContain(`Login streak day ${day} · ${packs} pack`);
+    expect(text()).toContain("Today's daily reward.");
+  });
+
+  it('counts the comeback tab’s packs after a long absence, and says why', () => {
+    useGameStore.setState({ consecutiveLogins: 11, lastLoginDate: nightsAgo(8), streakShields: 0 });
+    const packs = DAILY_REWARDS[0].packs + comebackFor(8).packs;
+    expect(packs).toBeGreaterThan(0);
+    render();
+    expect(text()).toContain(`Login streak day 1 · ${packs} pack`);
+    expect(text()).toContain(DAILY_COMEBACK_LINE);
   });
 });
 

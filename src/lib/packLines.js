@@ -77,3 +77,8 @@ export const nightlySource = ({ night, packs, left, open }) => ({
 });
 export const NIGHTLY_SOURCE_TITLE_MAX = 36;
 export const NIGHTLY_SOURCE_LINE_MAX = 48;
+
+// The empty table's login row, on a night whose claim includes the comeback
+// tab's packs (packSources.nextDailyPack's `comeback`; comeback.js): today's
+// reward, and the reason it holds a pack. Same slot as the Nightly row's.
+export const DAILY_COMEBACK_LINE = 'Today’s daily reward, for coming back.';

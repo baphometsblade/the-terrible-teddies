@@ -1,9 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { nextCoinPack, nextGemPack, nextPassPack, nextDailyPack, nextNightlyPack } from './packSources';
 import {
   NIGHTLY_EVERY, NIGHTLY_MILESTONES, localDateKey, nextDailyRecord, nightlyMilestone, previousLocalDate,
 } from '@/lib/dailyFight';
-import { SHOP_ITEMS, DAILY_REWARDS } from '@/stores/gameStore';
+import { SHOP_ITEMS, DAILY_REWARDS, useGameStore } from '@/stores/gameStore';
+import { comebackFor } from '@/lib/comeback';
 import { BATTLE_PASS_REWARDS } from '@/lib/battlePass';
 
 describe('nextCoinPack', () => {
@@ -100,8 +101,23 @@ describe('nextDailyPack', () => {
     expect(broken.inDays).toBeGreaterThan(0);
   });
 
+  // A long absence ends with the comeback tab on top of the day's row
+  // (comeback.js), packs included. The claim pays them, so the quote says so.
+  it('counts the comeback tab’s packs on the night a long absence ends', () => {
+    const now = new Date(2026, 5, 10, 9);
+    const gone = new Date(2026, 5, 2);
+    const back = comebackFor(8);
+    expect(back?.packs, 'eight nights away pays a pack').toBeGreaterThan(0);
+    expect(nextDailyPack({ consecutiveLogins: 11, lastLoginDate: gone.toDateString(), streakShields: 0 }, now))
+      .toMatchObject({ day: 1, packs: DAILY_REWARDS[0].packs + back.packs, inDays: 0, comeback: true });
+  });
+
+  // Three nights away: the streak is broken and the comeback tab pays coins
+  // only. (This used to lapse three weeks, which checkDailyLogin pays the
+  // tab's packs for, so it pinned the quote that missed them.)
   it('restarts at day 1 when the streak has lapsed, as checkDailyLogin does', () => {
-    const p = nextDailyPack({ consecutiveLogins: 6, lastLoginDate: new Date(2026, 9, 1).toDateString() }, today);
+    expect(comebackFor(3)?.packs ?? 0).toBe(0);
+    const p = nextDailyPack({ consecutiveLogins: 6, lastLoginDate: new Date(2026, 9, 20).toDateString() }, today);
     expect(p).toMatchObject({ day: packDays[0], inDays: packDays[0] - 1 });
   });
 
@@ -111,6 +127,40 @@ describe('nextDailyPack', () => {
     const p = nextDailyPack({ consecutiveLogins: last, lastLoginDate: today.toDateString() }, today);
     expect(p.day).toBe(packDays[0]);
     expect(p.inDays).toBe(DAILY_REWARDS.length - last + packDays[0]);
+  });
+});
+
+// The quote and the claim, side by side: for every streak, absence and
+// shield, a pack quoted for today is exactly what checkDailyLogin pays in
+// packs, and a night quoted for later pays none today.
+describe('nextDailyPack against the claim it quotes', () => {
+  const NOW = new Date(2026, 11, 10, 20, 0, 0);
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    localStorage.clear();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    useGameStore.setState(useGameStore.getInitialState(), true);
+  });
+
+  it('agrees on today’s packs with checkDailyLogin', () => {
+    const gaps = [null, ...Array.from({ length: 17 }, (_, i) => i + 1)];
+    for (const streakShields of [0, 1]) {
+      for (let consecutiveLogins = 0; consecutiveLogins <= 15; consecutiveLogins += 1) {
+        for (const gap of gaps) {
+          const last = gap === null ? null : new Date(2026, 11, 10 - gap).toDateString();
+          const state = { consecutiveLogins, lastLoginDate: last, streakShields };
+          const tag = `streak ${consecutiveLogins}, gap ${gap}, shields ${streakShields}`;
+          const quote = nextDailyPack(state, new Date());
+          useGameStore.setState({ ...useGameStore.getInitialState(), ...state }, true);
+          const claim = useGameStore.getState().checkDailyLogin();
+          expect(claim, tag).not.toBeNull();
+          expect(claim.packs, tag).toBe(quote?.inDays === 0 ? quote.packs : 0);
+        }
+      }
+    }
   });
 });
 

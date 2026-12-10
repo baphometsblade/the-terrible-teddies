@@ -1,5 +1,7 @@
 import { SHOP_ITEMS, DAILY_REWARDS } from '@/stores/gameStore';
 import { resolveLogin } from '@/lib/loginStreak';
+import { comebackFor } from '@/lib/comeback';
+import { effectiveDailyGrant } from '@/lib/nextStool';
 import { liveNightlyStreak, nextNightlyMilestone } from '@/lib/dailyFight';
 
 // Where a player's next card pack comes from, with real numbers, for the empty
@@ -56,20 +58,34 @@ export const nextPassPack = ({ seasonXP = 0, claimed = { free: [], premium: [] }
  * The next login-streak day that gives packs, and how many days away it is
  * if the streak is kept. Mirrors checkDailyLogin: a claim the day after the
  * last one extends the streak, one missed night extends it when a shield is
- * banked, and any wider gap restarts it at day 1.
+ * banked (`state.streakShields`), and any wider gap restarts it at day 1.
+ *
+ * The claim waiting today is quoted as checkDailyLogin pays it, from the same
+ * functions: the day's row plus the comeback tab's packs that a long absence
+ * ends with. `comeback` is true when those packs are part of today's.
  */
 export const nextDailyPack = (state = {}, today = new Date(), rewards = DAILY_REWARDS) => {
   const { consecutiveLogins = 0, lastLoginDate = null } = state;
   const claimedToday = lastLoginDate === today.toDateString();
-  // Tomorrow's streak when today's claim is already in; otherwise the streak
-  // the claim waiting today will record, shield included.
-  const nextStreak = claimedToday
-    ? (Number(consecutiveLogins) || 0) + 1
-    : resolveLogin(state, today, rewards.length).streak;
+  if (!claimedToday) {
+    const resolution = resolveLogin(state, today, rewards.length);
+    const back = resolution.usedShield ? null : comebackFor(resolution.gap);
+    const { packs } = effectiveDailyGrant({
+      reward: rewards[resolution.day - 1],
+      streak: resolution.streak,
+      comebackPacks: back?.packs || 0,
+    });
+    if (packs > 0) return { day: resolution.day, packs, inDays: 0, comeback: (back?.packs || 0) > 0 };
+  }
+  // From tomorrow on: the streak after today's claim, whether it is already
+  // in or still waiting (shield included).
+  const tomorrowStreak = (claimedToday
+    ? (Number(consecutiveLogins) || 0)
+    : resolveLogin(state, today, rewards.length).streak) + 1;
   for (let k = 0; k < rewards.length; k++) {
-    const day = (nextStreak - 1 + k) % rewards.length;
+    const day = (tomorrowStreak - 1 + k) % rewards.length;
     if (rewards[day].packs > 0) {
-      return { day: day + 1, packs: rewards[day].packs, inDays: k + (claimedToday ? 1 : 0) };
+      return { day: day + 1, packs: rewards[day].packs, inDays: k + 1, comeback: false };
     }
   }
   return null;

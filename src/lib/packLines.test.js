@@ -5,6 +5,7 @@ import {
   OPENS_CAP_TITLE, OPENS_CAP_TITLE_MAX, OPENS_CAP_LINE_MAX,
   opensCapRule, opensCapBack, opensCapSkip, opensCapAfter,
   nightlySource, NIGHTLY_SOURCE_TITLE_MAX, NIGHTLY_SOURCE_LINE_MAX,
+  DAILY_COMEBACK_LINE,
 } from './packLines';
 import { EARNED_OPENS_PER_DAY, openAllowed } from './packEconomy';
 import { CONVENIENCE, INSTANT_OPEN_GEMS } from './convenience';
@@ -127,5 +128,15 @@ describe("the empty table's Nightly row, in words", () => {
       title: `Nightly streak of ${first.night} · ${first.packs} pack${first.packs === 1 ? '' : 's'}`,
       detail: `Win ${first.night} nights running, starting tonight.`,
     });
+  });
+});
+
+// The login row's word for a claim whose packs include the comeback tab's
+// (packSources.nextDailyPack's `comeback`). The same slot as the Nightly row's.
+describe('the empty table’s comeback line', () => {
+  it('says today, and why, in the House’s voice and the row’s budget', () => {
+    expect(DAILY_COMEBACK_LINE).toMatch(/^Today/);
+    expect(DAILY_COMEBACK_LINE.length).toBeLessThanOrEqual(NIGHTLY_SOURCE_LINE_MAX);
+    house(DAILY_COMEBACK_LINE, 'comeback');
   });
 });
