@@ -88,16 +88,19 @@ export function sanitizeProps(props) {
 // effect, the store's subscriber (so inside the action that wrote, a battle's
 // result among them) and the screen observer, and a throw in any of those
 // takes the game down with it. A failed count is dropped.
+/** Sends one product event. Returns whether it went to the analytics pipe. */
 export function trackProduct(name, props) {
   try {
-    if (!productAnalyticsEnabled() || !EVENT_NAMES.has(name)) return;
+    if (!productAnalyticsEnabled() || !EVENT_NAMES.has(name)) return false;
     analytics.trackEvent(name, sanitizeProps(props));
     const index = FUNNEL.indexOf(name);
     if (index >= 0) {
       analytics.trackEvent('funnel', sanitizeProps({ step: name, step_index: index + 1 }));
     }
+    return true;
   } catch {
     // Dropped, never rethrown.
+    return false;
   }
 }
 

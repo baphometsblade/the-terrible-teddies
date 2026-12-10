@@ -22,8 +22,8 @@ import { PackOddsDialog } from './PackOdds';
 import { BarTab, Shortcuts, useShortcutBuy } from './BarTab';
 import { pityProgressLine } from '@/lib/pityCopy';
 import { gemSources } from '@/lib/gemSources';
-import { noteTillClosed, markTillTold, readTill, noteWanted, wantedLine, WANT_NONE } from '@/lib/tillWatch';
-import { productAnalyticsEnabled, trackProduct } from '@/lib/productEvents';
+import { noteTillClosed, markTillTold, readTill, noteWanted, countWanted, wantedLine, WANT_NONE } from '@/lib/tillWatch';
+import { trackProduct } from '@/lib/productEvents';
 import { PATREON_COPY } from '@/lib/patreon';
 import PatreonLink from './PatreonLink';
 
@@ -127,9 +127,12 @@ const PatreonPanel = () => {
 // before anyone pays to open the till, so the owner can read demand at each
 // price first. The pick stays on this device (tillWatch), and with product
 // analytics on and allowed it is counted as gem_interest: once, and again
-// only when it changes. The prices are the table the checkout will charge
-// from, and the copy says they may move. A pick is a toggle that takes no
-// payment, and says so; the Shop test pins that none of these reads as a buy.
+// only when it changes. A pick made before analytics was allowed is sent the
+// next time the Shop opens with it allowed (or the pick is tapped again), and
+// the line says "counted" only of a pick that was sent. The prices are the
+// table the checkout will charge from, and the copy says they may move. A
+// pick is a toggle that takes no payment, and says so; the Shop test pins
+// that none of these reads as a buy.
 const pollOptions = () => [
   ...GEM_BUNDLES.map((bundle) => ({
     id: bundle.id,
@@ -139,14 +142,30 @@ const pollOptions = () => [
   { id: WANT_NONE, label: 'None of these', price: null },
 ];
 
+const sendPick = (choice) => trackProduct('gem_interest', { bundle: choice });
+
+// A kept pick that was never sent goes now, if it can: once. Returns whether
+// the kept pick is counted. Run by the Shop as it opens (on any tab) and by
+// the poll as it mounts, whichever comes first.
+const sendKeptPick = () => {
+  const kept = readTill();
+  if (!kept.wanted) return false;
+  return kept.counted || countWanted(kept.wanted, sendPick);
+};
+
 const GemPoll = () => {
   const headingId = useId();
   const [wanted, setWanted] = useState(() => readTill().wanted);
+  const [counted, setCounted] = useState(() => readTill().counted);
+  useEffect(() => {
+    if (sendKeptPick()) setCounted(true);
+  }, []);
   const options = pollOptions();
   const chosen = options.find((option) => option.id === wanted);
   const pick = (choice) => {
-    if (noteWanted(choice)) trackProduct('gem_interest', { bundle: choice });
+    noteWanted(choice);
     setWanted(choice);
+    setCounted(countWanted(choice, sendPick));
   };
   return (
     <section data-gem-poll="" aria-labelledby={headingId} className="mt-6">
@@ -177,7 +196,7 @@ const GemPoll = () => {
         })}
       </div>
       <p role="status" data-gem-poll-noted="" className="mx-auto mt-2 max-w-md text-xs text-plush-300">
-        {chosen ? wantedLine(chosen, productAnalyticsEnabled()) : ''}
+        {chosen ? wantedLine(chosen, counted) : ''}
       </p>
     </section>
   );
@@ -396,6 +415,11 @@ const Shop = ({ onClose, initialTab = 'packs', onChallenges, onDailyRewards, onB
   useEffect(() => {
     if (tillClosedOnScreen) noteTillClosed();
   }, [tillClosedOnScreen]);
+  // While the till is closed, a poll pick kept from before analytics was
+  // allowed is sent as the Shop opens, on whichever tab.
+  useEffect(() => {
+    if (!paymentsOpen) sendKeptPick();
+  }, [paymentsOpen]);
   useEffect(() => {
     if (paymentsOpen) markTillTold();
   }, [paymentsOpen]);

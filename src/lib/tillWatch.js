@@ -21,19 +21,26 @@ const box = (storage) => storage ?? browserLocalStorage();
 export const WANT_NONE = 'none';
 const isWant = (value) => value === WANT_NONE || (typeof value === 'string' && /^gems_[a-z]{1,12}$/.test(value));
 
-/** The record: { closedSeen, toasted, told, wanted }; flags false and wanted null when absent or unreadable. */
+/**
+ * The record: { closedSeen, toasted, told, wanted, counted }; flags false and
+ * wanted null when absent or unreadable. `counted` is whether `wanted` was
+ * sent to analytics. A pick kept before that was remembered reads as not
+ * counted: nothing says it was sent, so it is sent once when it can be.
+ */
 export function readTill(storage) {
   try {
     const raw = box(storage).getItem(TILL_KEY);
     const rec = raw ? JSON.parse(raw) : null;
+    const wanted = isWant(rec?.wanted) ? rec.wanted : null;
     return {
       closedSeen: rec?.closedSeen === true,
       toasted: rec?.toasted === true,
       told: rec?.told === true,
-      wanted: isWant(rec?.wanted) ? rec.wanted : null,
+      wanted,
+      counted: wanted !== null && rec?.counted === true,
     };
   } catch {
-    return { closedSeen: false, toasted: false, told: false, wanted: null };
+    return { closedSeen: false, toasted: false, told: false, wanted: null, counted: false };
   }
 }
 
@@ -53,16 +60,33 @@ export function noteTillClosed(storage) {
 }
 
 /**
- * The player's pick in the closed shop. Returns whether it changed (so the
- * caller counts a pick once, and again only when it moves). A pick the
- * storage refuses still counts as changed: the count does not depend on
- * this device remembering it.
+ * The player's pick in the closed shop. Returns whether it changed. A new
+ * pick is not counted yet (countWanted sends it). A pick the storage refuses
+ * still counts as changed: the count does not depend on this device
+ * remembering it.
  */
 export function noteWanted(choice, storage) {
   if (!isWant(choice)) return false;
   const rec = readTill(storage);
   if (rec.wanted === choice) return false;
-  writeTill({ ...rec, wanted: choice }, storage);
+  writeTill({ ...rec, wanted: choice, counted: false }, storage);
+  return true;
+}
+
+/**
+ * Count the pick `choice`: once, and only when it is actually sent.
+ * `send(choice)` returns whether it went to analytics (product analytics on,
+ * and the player allowed it). A pick already counted is not sent again; one
+ * that could not be sent stays uncounted, to go the first time it can. The
+ * kept pick is marked counted only once it went. Returns whether the pick is
+ * counted now: the line may say so only then.
+ */
+export function countWanted(choice, send, storage) {
+  if (!isWant(choice)) return false;
+  const rec = readTill(storage);
+  if (rec.wanted === choice && rec.counted) return true;
+  if (!send(choice)) return false;
+  if (rec.wanted === choice) writeTill({ ...rec, counted: true }, storage);
   return true;
 }
 
@@ -98,9 +122,9 @@ export const TILL_OPEN_TOAST = Object.freeze({
 export const TILL_BADGE = 'Now open';
 
 // The closed shop's answer to a pick, House voice. `option` is the Shop's
-// { label, price } (price null for "None of these"); `counted` is whether
-// product analytics is on and allowed, so the line never claims a count that
-// is not being made.
+// { label, price } (price null for "None of these"); `counted` is whether the
+// pick was sent (countWanted), so the line never claims a count that was not
+// made.
 export function wantedLine(option, counted) {
   const what = option.price ? `${option.label} at ${option.price}` : 'none of these';
   const tail = counted ? ' Your pick is counted, with the analytics you allowed.' : '';

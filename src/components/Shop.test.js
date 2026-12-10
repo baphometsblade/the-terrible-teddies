@@ -17,6 +17,8 @@ import { WEEKLY_POOL, getDailyChallenges, getWeeklyChallenges, weekKeyOf } from 
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { useToast, resetToasts } from '@/components/ui/use-toast';
 import { REPEAT_BUY_MS } from './StoreTile';
+import { CONSENT_KEY, consentRecord } from '@/lib/consent';
+import analytics from '@/utils/analytics';
 
 // A route to gems (the Battle Pass confirm when the balance is short, the
 // empty Card Packs table) opens the Shop on its gems tab, not on Card Packs.
@@ -481,5 +483,99 @@ describe('the gem shortcuts under Card Packs', () => {
     expect(useGameStore.getState().instantOpen).toBe(false);
     expect(toasts.at(-1).map((t) => t.description)).toContain('Not enough gems');
     act(() => probeRoot.unmount());
+  });
+});
+
+// The poll's line says a pick is counted only once it has gone to analytics.
+// A pick made before analytics was allowed used to be dropped, and once
+// analytics was allowed the line claimed it counted while nothing had been
+// sent, and tapping it again sent nothing.
+describe('the closed till\'s poll and the count', () => {
+  const COUNTED = 'Your pick is counted';
+  const allow = () => localStorage.setItem(CONSENT_KEY, consentRecord('granted', 0));
+  const picksSent = (spy) => spy.mock.calls.filter(([name]) => name === 'gem_interest').map(([, props]) => props.bundle);
+  const noted = () => host.querySelector('[data-gem-poll-noted]').textContent;
+  const reopen = () => {
+    act(() => root.unmount());
+    host.remove();
+    render({ initialTab: 'gems' });
+  };
+  beforeEach(() => {
+    vi.stubEnv('VITE_PAYMENT_PROVIDER', '');
+    vi.stubEnv('VITE_PRODUCT_ANALYTICS', '1');
+    localStorage.removeItem(TILL_KEY);
+    localStorage.removeItem(CONSENT_KEY);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    localStorage.removeItem(TILL_KEY);
+    localStorage.removeItem(CONSENT_KEY);
+  });
+
+  it('sends a pick made before analytics was allowed once it is, and only then says counted', () => {
+    const spy = vi.spyOn(analytics, 'trackEvent');
+    render({ initialTab: 'gems' });
+    const large = () => host.querySelector('button[data-gem-pick="gems_large"]');
+    act(() => large().click());
+    expect(picksSent(spy)).toEqual([]);
+    expect(noted()).not.toContain(COUNTED);
+
+    // Allowed while the Shop is still up: nothing has been sent, so nothing is claimed.
+    allow();
+    act(() => root.render(createElement(Shop, { onClose() {}, initialTab: 'gems' })));
+    expect(noted()).not.toContain(COUNTED);
+    expect(picksSent(spy)).toEqual([]);
+
+    // The next time the Shop opens, the kept pick goes, once.
+    reopen();
+    expect(picksSent(spy)).toEqual(['gems_large']);
+    expect(noted()).toContain(COUNTED);
+    reopen();
+    act(() => large().click());
+    expect(picksSent(spy)).toEqual(['gems_large']);
+    expect(noted()).toContain(COUNTED);
+  });
+
+  it('sends a pick made with analytics allowed at once, and says so, and never twice', () => {
+    allow();
+    const spy = vi.spyOn(analytics, 'trackEvent');
+    render({ initialTab: 'gems' });
+    act(() => host.querySelector('button[data-gem-pick="gems_small"]').click());
+    expect(picksSent(spy)).toEqual(['gems_small']);
+    expect(noted()).toContain(COUNTED);
+    act(() => host.querySelector('button[data-gem-pick="gems_small"]').click());
+    reopen();
+    expect(picksSent(spy)).toEqual(['gems_small']);
+    expect(noted()).toContain(COUNTED);
+    // A changed pick is counted again.
+    act(() => host.querySelector('button[data-gem-pick="none"]').click());
+    expect(picksSent(spy)).toEqual(['gems_small', 'none']);
+  });
+
+  it('sends the kept pick whichever tab the Shop opens on', () => {
+    const spy = vi.spyOn(analytics, 'trackEvent');
+    render({ initialTab: 'gems' });
+    act(() => host.querySelector('button[data-gem-pick="gems_medium"]').click());
+    act(() => root.unmount());
+    host.remove();
+    allow();
+    render({});
+    expect(pressed()).toEqual(['Card Packs']);
+    expect(picksSent(spy)).toEqual(['gems_medium']);
+    act(() => root.unmount());
+    host.remove();
+    render({ initialTab: 'gems' });
+    expect(picksSent(spy)).toEqual(['gems_medium']);
+    expect(noted()).toContain(COUNTED);
+  });
+
+  it('tapping a pick that was never sent, once analytics is allowed, sends it', () => {
+    const spy = vi.spyOn(analytics, 'trackEvent');
+    render({ initialTab: 'gems' });
+    act(() => host.querySelector('button[data-gem-pick="gems_huge"]').click());
+    allow();
+    act(() => host.querySelector('button[data-gem-pick="gems_huge"]').click());
+    expect(picksSent(spy)).toEqual(['gems_huge']);
+    expect(noted()).toContain(COUNTED);
   });
 });

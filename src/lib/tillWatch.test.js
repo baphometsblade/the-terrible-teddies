@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   TILL_KEY, readTill, noteTillClosed, tillNews, tillAnnouncementDue,
   markTillAnnounced, markTillTold, TILL_OPEN_TOAST, TILL_BADGE,
-  noteWanted, wantedLine, WANT_NONE,
+  noteWanted, countWanted, wantedLine, WANT_NONE,
 } from './tillWatch';
 
 const memory = () => {
@@ -37,13 +37,13 @@ describe('the gem shop\'s opening night', () => {
     markTillTold(s);
     expect(tillNews(true, s)).toBe(false);
     noteTillClosed(s);
-    expect(readTill(s)).toEqual({ closedSeen: true, toasted: true, told: true, wanted: null });
+    expect(readTill(s)).toEqual({ closedSeen: true, toasted: true, told: true, wanted: null, counted: false });
   });
 
   it('reads anything unreadable as never seen closed, and survives a throwing storage', () => {
     const s = memory();
     s.setItem(TILL_KEY, '{nope');
-    expect(readTill(s)).toEqual({ closedSeen: false, toasted: false, told: false, wanted: null });
+    expect(readTill(s)).toEqual({ closedSeen: false, toasted: false, told: false, wanted: null, counted: false });
     const broken = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
     expect(() => noteTillClosed(broken)).not.toThrow();
     expect(tillNews(true, broken)).toBe(false);
@@ -62,11 +62,47 @@ describe('the gem shop\'s opening night', () => {
     expect(readTill(s).wanted).toBe('none');
     // The pick rides beside the opening-night flags without disturbing them.
     noteTillClosed(s);
-    expect(readTill(s)).toEqual({ closedSeen: true, toasted: false, told: false, wanted: 'none' });
+    expect(readTill(s)).toEqual({ closedSeen: true, toasted: false, told: false, wanted: 'none', counted: false });
     s.setItem(TILL_KEY, JSON.stringify({ v: 1, wanted: 'drop table' }));
     expect(readTill(s).wanted).toBeNull();
     const broken = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
     expect(() => noteWanted('gems_small', broken)).not.toThrow();
+  });
+
+  // Whether the pick was sent is kept with it, so the line can say "counted"
+  // only of a pick that was, and a pick made before analytics was allowed is
+  // sent the first time it can be. It used to be dropped, and then claimed.
+  it('marks a pick counted only once it is sent, and sends it once', () => {
+    const s = memory();
+    const sent = [];
+    const refuse = (choice) => { sent.push(['refused', choice]); return false; };
+    const accept = (choice) => { sent.push(['sent', choice]); return true; };
+    noteWanted('gems_large', s);
+    expect(readTill(s).counted).toBe(false);
+    expect(countWanted('gems_large', refuse, s)).toBe(false);
+    expect(readTill(s).counted).toBe(false);
+    expect(countWanted('gems_large', accept, s)).toBe(true);
+    expect(readTill(s)).toMatchObject({ wanted: 'gems_large', counted: true });
+    expect(countWanted('gems_large', accept, s)).toBe(true);
+    expect(sent).toEqual([['refused', 'gems_large'], ['sent', 'gems_large']]);
+    // A new pick is a new count.
+    noteWanted(WANT_NONE, s);
+    expect(readTill(s)).toMatchObject({ wanted: 'none', counted: false });
+    expect(countWanted('none', accept, s)).toBe(true);
+    expect(sent.at(-1)).toEqual(['sent', 'none']);
+    expect(countWanted('drop table', accept, s)).toBe(false);
+  });
+
+  it('reads a pick kept before counts were remembered as not counted yet', () => {
+    const s = memory();
+    s.setItem(TILL_KEY, JSON.stringify({ v: 1, closedSeen: true, wanted: 'gems_small' }));
+    expect(readTill(s)).toMatchObject({ wanted: 'gems_small', counted: false });
+  });
+
+  it('still sends a pick the storage will not keep, and says whether it went', () => {
+    const broken = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
+    expect(countWanted('gems_small', () => true, broken)).toBe(true);
+    expect(countWanted('gems_small', () => false, broken)).toBe(false);
   });
 
   it('answers a pick plainly, and claims a count only when one is made', () => {
