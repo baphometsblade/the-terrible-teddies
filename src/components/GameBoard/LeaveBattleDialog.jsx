@@ -10,25 +10,31 @@ const BUTTON = 'h-11 w-full rounded-xl px-4 font-display font-bold';
 
 /**
  * The one question before a live battle is given up. Both ways out of it,
- * "← Menu" and Concede, book a loss and end the win streak, so both ask here
- * first, in the board's own materials. Concede used to ask through
- * window.confirm (an unstyled browser box carrying the page's address, and
- * suppressed outright in some in-app webviews) and "← Menu" did not ask at
- * all, so a tap meant as "back" silently cost a streak.
+ * the board's own ("← Menu", or "← Sign in" in a practice hand) and Concede,
+ * book a loss, so both ask here first, in the board's own materials. Concede
+ * used to ask through window.confirm (an unstyled browser box carrying the
+ * page's address, and suppressed outright in some in-app webviews) and
+ * "← Menu" did not ask at all, so a tap meant as "back" silently cost a
+ * streak.
  *
  * Keep playing is first, so it takes the focus, and Escape means it too: the
  * safe answer is the one a stray key gives.
  *
- * The body names every streak the loss ends (houseLines.js's leaveBody): in
- * a Nightly that includes the nightly streak, which pays card packs, so the
- * run the menu said was on the line is never left out of the question.
+ * The body (houseLines.js's leaveBody) names every streak the loss ends, and
+ * only those: the win streak, except in a ladder brawl, whose loss is settled
+ * on the ladder and leaves it alone; and in a Nightly the nightly streak,
+ * which pays card packs, so the run the menu said was on the line is never
+ * left out of the question. Leaving, it says where the player goes.
  *
- * @param {'leave'|'concede'} mode which control asked: the menu, or Concede
- * @param {number} streak the win streak a loss would end (0 for none)
+ * @param {'leave'|'concede'} mode which control asked: the way out, or Concede
+ * @param {boolean} practice a practice hand, whose way out goes back to the
+ *   sign-in screen rather than the menu
+ * @param {number} streak the win streak a loss would end (0 for none, and in
+ *   a ladder brawl)
  * @param {number} nightlyStreak the nightly streak a loss would end (0 for
  *   none, and outside a Nightly)
  */
-export default function LeaveBattleDialog({ mode, streak, nightlyStreak = 0, onKeepPlaying, onConcede }) {
+export default function LeaveBattleDialog({ mode, practice = false, streak, nightlyStreak = 0, onKeepPlaying, onConcede }) {
   const ref = useDialog(onKeepPlaying);
   const leaving = mode === 'leave';
   return (
@@ -54,7 +60,7 @@ export default function LeaveBattleDialog({ mode, streak, nightlyStreak = 0, onK
           {leaving ? 'Leave this battle?' : 'Concede this battle?'}
         </h2>
         <p id="leave-battle-body" className="mt-2 text-plush-200">
-          {leaveBody({ leaving, winStreak: streak, nightlyStreak }).map((part, i) => (part.streak
+          {leaveBody({ leaving, practice, winStreak: streak, nightlyStreak }).map((part, i) => (part.streak
             ? <span key={i} className="font-bold text-brass-200">{part.text}</span>
             : part.text))}
         </p>

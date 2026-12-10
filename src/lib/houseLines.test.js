@@ -242,6 +242,15 @@ describe('leaveBody', () => {
       .toBe('It counts as a loss, and your 4-win streak and your 6-night Nightly streak end here. You’ll go back to the menu.');
   });
 
+  // A practice hand is a guest's, drawn while there is no session, and its
+  // way out goes back to the sign-in screen. Concede stays for the result.
+  it('sends a practice hand back to the sign-in screen, not the menu', () => {
+    expect(said({ leaving: true, practice: true })).toBe('It counts as a loss. You’ll go back to the sign-in screen.');
+    expect(said({ leaving: true, practice: true, winStreak: 2 }))
+      .toBe('It counts as a loss, and your 2-win streak ends here. You’ll go back to the sign-in screen.');
+    expect(said({ practice: true })).toBe('It counts as a loss.');
+  });
+
   it('marks the streaks, and only them, for the brass', () => {
     expect(leaveBody({ winStreak: 4, nightlyStreak: 6 }).filter((part) => part.streak).map((part) => part.text))
       .toEqual(['4-win streak', '6-night Nightly streak']);
@@ -257,6 +266,12 @@ describe('leaveBody', () => {
           expect(line.length, label).toBeLessThanOrEqual(LEAVE_BODY_MAX);
           expect(line, label).not.toMatch(/!/);
         }
+        // A practice hand is never a Nightly (App deals one only to a
+        // signed-in player), so it has no nightly streak to name.
+        const line = said({ leaving, practice: true, winStreak });
+        const label = `practice, ${leaving ? 'leave' : 'concede'}, ${winStreak} wins`;
+        expect(line.length, label).toBeLessThanOrEqual(LEAVE_BODY_MAX);
+        expect(line, label).not.toMatch(/!/);
       }
     }
   });

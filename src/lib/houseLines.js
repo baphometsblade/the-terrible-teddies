@@ -202,9 +202,11 @@ export const LEAVE_ASIDE = {
 // as a confirmation must be (the aside carries the joke). It names every
 // streak this loss ends: the win streak, and in a Nightly the nightly streak,
 // the one that pays card packs (src/lib/dailyFight.js), so the streak the
-// menu said was on the line is the one the question names. Parts rather than
-// one string, so the dialog can set each streak in brass (`streak: true`).
-export const leaveBody = ({ leaving = false, winStreak = 0, nightlyStreak = 0 } = {}) => {
+// menu said was on the line is the one the question names. Leaving, it says
+// where the player goes: the menu, or for a practice hand (a guest's, drawn
+// while there is no session) the sign-in screen. Parts rather than one
+// string, so the dialog can set each streak in brass (`streak: true`).
+export const leaveBody = ({ leaving = false, practice = false, winStreak = 0, nightlyStreak = 0 } = {}) => {
   const streaks = [
     winStreak > 0 && `${winStreak}-win streak`,
     nightlyStreak > 0 && `${nightlyStreak}-night Nightly streak`,
@@ -220,6 +222,6 @@ export const leaveBody = ({ leaving = false, winStreak = 0, nightlyStreak = 0 } 
     });
     parts.push({ text: streaks.length > 1 ? ' end here.' : ' ends here.' });
   }
-  if (leaving) parts.push({ text: ' You’ll go back to the menu.' });
+  if (leaving) parts.push({ text: practice ? ' You’ll go back to the sign-in screen.' : ' You’ll go back to the menu.' });
   return parts;
 };

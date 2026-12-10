@@ -3190,6 +3190,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           <LeaveBattleDialog
             key="leave"
             mode={leaveMode}
+            // Its way out is "← Sign in", back to the sign-in screen.
+            practice={practice}
             // A ladder brawl is settled on the ladder (settleBrawl) and never
             // touches the win streak, so its loss ends none.
             streak={brawl ? 0 : currentWinStreak}

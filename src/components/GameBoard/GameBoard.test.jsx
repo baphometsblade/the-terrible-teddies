@@ -1434,6 +1434,18 @@ describe('GameBoard practice hand', () => {
     expect(serverSyncs).toEqual([]);
   });
 
+  // The hand's way out goes back to the sign-in screen, and the question
+  // before it says so: it said "You’ll go back to the menu.", and a guest
+  // has no menu.
+  it('says leaving goes back to the sign-in screen', async () => {
+    await deal();
+    await act(async () => button(PRACTICE.leave).click());
+    const body = document.getElementById('leave-battle-body')?.textContent;
+    expect(body).toBe(leaveBody({ leaving: true, practice: true, winStreak: 2 }).map((part) => part.text).join(''));
+    expect(body).toContain('sign-in screen');
+    expect(body).not.toContain('menu');
+  });
+
   it.each([
     ['leaves through the board\'s way out', async () => {
       await act(async () => button(PRACTICE.leave).click());
