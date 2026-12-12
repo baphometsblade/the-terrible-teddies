@@ -1841,15 +1841,15 @@ describe("GameBoard Eggnog's Nice coin", { timeout: 60_000 }, () => {
     // morning after he swung.
     expect(opponentSlots().map((slot) => slot.textContent).join(' ')).toContain('Eggnog Eddie');
     expect(said).toContain('Eggnog Eddie poured for Hungover Hank. It agreed with him. +1 attack.');
-    // The coin took back the sitting the pour added, and none it had not.
+    // The coin took back only the sitting the pour added. Hank's own stays.
     expect(sittingOut(playerSlots()[0])).toBe(true);
     expect(container.querySelector('[aria-label="Select Hungover Hank to attack"]')).toBeNull();
   });
 
   it("keeps Chuck's bear sitting out when the player's Eddie pours for it and the coin comes up Nice", async () => {
     useGameStore.setState({ currentDeck: Array(10).fill('xm-nog') });
-    // Hank is his opener, so he sits out his first turn, swings on his second
-    // and is sitting out again for the player's third.
+    // Hank is his opener: he cannot swing on his first turn, swings on his
+    // second and is sitting out through the player's third.
     fixedCrew.cards = [card(22), wall(1), wall(2)];
     await deal();
     await endTurn();
