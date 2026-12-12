@@ -48,7 +48,8 @@ may be billing-locked and says to run the script locally when it is. A merge to
 SQL before the merge, not after it.
 
 By hand, with a personal access token from the Supabase dashboard (the script
-reads it from the environment and does not print it):
+reads it from the environment and does not print it, and needs `curl` and `jq`
+on the machine):
 
 ```sh
 SUPABASE_ACCESS_TOKEN=<token> npm run deploy:supabase -- --dry-run
@@ -60,6 +61,17 @@ The dry run reads the migration names the project has recorded, prints
 deploy, and writes nothing. `--no-functions` and `--no-migrations` run one
 half. With no flag it applies the SQL first and deploys the functions second,
 which is the order this series needs.
+
+**The functions half deploys every function**, not only the one you came for:
+the script runs `functions deploy` with no name, so every directory under
+`supabase/functions` goes out, the Stripe checkout and the CCBill functions
+among them. `create-checkout-session` answers 503 "Gem shop opening soon" to
+every Buy unless the project secret `PAYMENT_PROVIDER` is `stripe`, so if
+Stripe is selling today, set that secret before any run that deploys functions
+(`docs/payments-ccbill.md`, "Stripe is shut on the server too"; the same
+document covers the two CCBill functions). To put out one function alone, run
+the SQL half with `--no-functions` and deploy that function by hand:
+`npx supabase functions deploy replay --project-ref <project-ref>`.
 
 The script sends each migration newer than its baseline (`20261107160000`) as
 one query, in filename order, and skips a file whose name (the part after the
@@ -74,10 +86,29 @@ this series.
 ### The social series
 
 Ten files make up the series: `20261212100000`, then `20261212140000` to
-`20261212150300`. Apply them together, in filename order, and then deploy the
-`replay` function. The table says what a player meets if a file is missing
-while the new client is live (the usual order, because Vercel goes first) and
-what an old tab does once a file is applied.
+`20261212150300`. They are not sent on their own. The script sends every
+pending migration newer than the baseline, in filename order, so a run that
+reaches the series has first sent whatever else is pending before it. Among the
+files dated `20261212` that is, between and after the series, `110000` to
+`110200` (the unique payment reference, restoring exactly what a reversal took,
+the battle result brakes), `120000` to `120400` (Pub Brawl) and `160000` (the
+push allowlist). A project that has not run the script for longer has older
+files pending too: `--dry-run` lists exactly what a run would send.
+
+One of them, `20261212110000`, can refuse on live data. It builds a unique index
+over `purchases.payment_intent` and stops if the table already repeats a
+reference; `docs/payments-ccbill.md` section 8 has the read-only query to run
+before the merge. The run stops at the first file the project refuses, and the
+`functions` job needs the `migrate` job, so a refusal there leaves
+`20261212140000` onwards unapplied and no function deployed, `replay` and
+`send-push` included, while the new client is already live. That is the
+"missing, new client live" column below, with nothing in the game to say why.
+The repair is to fix the cause and run the workflow or the script again: it
+carries on from the refused file.
+
+The table says what a player meets if a series file is missing while the new
+client is live (the usual order, because Vercel goes first) and what an old tab
+does once a file is applied.
 
 | File | Missing, new client live | Applied, old tab still open |
 | --- | --- | --- |
@@ -102,9 +133,9 @@ asks `replay_throttle` (`20261212140100`) before it stores a night and calls
 | The old `replay` function with the new SQL | Saves are not paced and a night's names are not cleaned. Stop sharing fails: the old function does not know the `unshare` operation and answers `server`. |
 
 Everything else in the table is a nuisance that ends when the SQL lands. So
-the safe order is all ten files, then the function, with the client at any
-point; the workflow does exactly that. After a partial run, the dry run lists
-the files still to send.
+the safe order is all ten files in filename order, then the function, with the
+client at any point; a run that nothing before the series refuses does exactly
+that. After a partial run, the dry run lists the files still to send.
 
 ### Two files were edited after they were first committed
 
@@ -258,14 +289,33 @@ Pals see each other as around, in a fight or at the bar. A player can appear
 offline. Strangers do not get the socket.
 
 The client (`src/lib/social/presence.js`) opens one private channel per
-person, `presence:<id>`, for the player and for each pal. It is loaded after
-sign-in and is the one module the build lets resolve the real
-`@supabase/realtime-js` (the `realtime-split` plugin in `vite.config.js`); the
-entry chunk keeps the Realtime stub.
+person, `presence:<id>` (it joins with `config.private: true`), for the player
+and for each pal. It is loaded after sign-in.
 
-1. In Realtime settings, turn **Allow public access** off so private channels
-   use the RLS policies. This is a dashboard setting; nothing in the repo can
-   check it.
+Three modules open a Realtime socket, and the build lets only them resolve the
+real `@supabase/realtime-js`: this one, `src/lib/push/runtime.js` (the push
+toasts, `docs/PUSH_SETUP.md`, "Realtime toasts") and `src/lib/pvp/client.js`
+(Pub Brawl). The `realtime-split` plugin in `vite.config.js` names them; every
+other importer, the entry chunk included, gets a stub whose `channel()` throws.
+A fourth module that opens a channel has to be added to that list or it fails
+at runtime with no build error, and nothing tests the list.
+
+1. **Allow public access** (Realtime settings) is a project-wide dashboard
+   setting, and nothing in the repo can read it. Presence does not need it
+   changed: it asks for a private channel, which is what makes Realtime check
+   the policies below. The other two socket users join public channels, with no
+   `private`, that carry Postgres Changes: `inbox:<id>` (push toasts, on
+   `push_inbox`) and `pvp-<id>` (Pub Brawl, on `pvp_views`). The repository
+   cannot show whether the platform still accepts a public channel with the
+   setting off, and neither failure would be loud: the push runtime's
+   `subscribe()` has no status handler, so the toast would just never come, and
+   Pub Brawl would fall back to its poll (every 750 ms in a match and every 3 s
+   in the queue, against 5 s while the socket is up), which keeps it working and
+   costs edge calls. So leave the setting as the project has it. If it is
+   already off (an earlier copy of this page said to turn it off), or you turn
+   it off, check the push toast straight away: with Pings on and a game open, a
+   ping from another account (a dare, or a pal coming online) raises a toast.
+   If it does not, turn the setting back on.
 2. Apply the SQL after Realtime is enabled. `20261110140000_social_links.sql`
    adds `social_presence_select` and `social_presence_insert` on
    `realtime.messages` only when that table and `realtime.topic()` already
@@ -387,15 +437,15 @@ open to anyone with a code.
 A night is saved by the `replay` function when a battle ends, and by the
 server when a Pub Brawl match ends. The function checks the log's shape and
 size, asks for the player's pace, walks the log through the game engine and
-refuses one that does not play. It answers `bad`, `size` (over 8192 bytes),
-`incompatible` (another engine version), `slow`, `server` or an error the
-engine names, and the game ignores a refused save, so there is no "Watch it
-back" on the result slip. It also cleans the two seat names in the log:
-accents fold to their letters, anything that is not an ASCII letter, digit,
-space, underscore, full stop, question mark, hyphen or exclamation mark is
-dropped, the name is cut to 24 characters, and fewer than two left becomes
-"You" or "Them". The log is walked again under the cleaned names and stored
-with the new hash.
+refuses one that does not play. It answers `auth` (401: no signed-in player),
+`bad`, `size` (over 8192 bytes), `incompatible` (another engine version),
+`slow`, `server` or an error the engine names, and the game ignores a refused
+save, so there is no "Watch it back" on the result slip. It also cleans the
+two seat names in the log: accents fold to their letters, anything that is not
+an ASCII letter, digit, space, underscore, full stop, question mark, hyphen or
+exclamation mark is dropped, the name is cut to 24 characters, and fewer than
+two left becomes "You" or "Them". The log is walked again under the cleaned
+names and stored with the new hash.
 
 Who can open a night (`replay_allowed`):
 
@@ -544,12 +594,15 @@ refusing one, so there a reserved name falls back to a generated one
 This is not a uniqueness rule: every new account is "Fresh Meat" until it
 picks a name, so uniqueness would refuse the first sign-in. Names already
 stored are not touched. Look-alike letters from other alphabets are refused by
-the game-name character set anyway. In the game, the rename shows at once on
-the player's own device and the server's answer comes after, so a refused name
-(reserved, wrong length or characters, or paced) leaves the player seeing the
-new name while everyone else sees the old one, with "Couldn't save that name
-for the leaderboard — other players still see your old one." and no reason.
-The server's reason goes to the browser console and nowhere else.
+the game-name character set anyway. `set_player_username` has no pace: nothing
+in it, and nothing on `players`, counts renames. In the game, the rename shows
+at once on the player's own device and the server's answer comes after, so a
+name the server refuses (reserved, or the wrong length or characters), or a
+call that does not get through (signed out, offline, a server error), leaves
+the player seeing the new name while everyone else sees the old one, with
+"Couldn't save that name for the leaderboard — other players still see your old
+one." and no reason. The server's reason goes to the browser console ("Error
+setting username:") and nowhere else.
 
 ### The data download
 
@@ -618,27 +671,33 @@ call and a refused call does not move it, so a player who hits a limit waits
 for that window to end, not for a sliding hour. Every refusal reads "The bar
 needs a minute." (`slow`) whatever the window, except the data download.
 
-| Action | Limit | Where |
-| --- | --- | --- |
-| Search (`find_players`) | 30 in 10 minutes | `social_search` |
-| Friend requests | 20 an hour | `social_friend` |
-| Create an invite | 8 a day | `social_invite_make` |
-| Redeem an invite | 10 a day. Each code serves at most 40 players, each once. | `social_invite_take` |
-| Follow by code | 20 an hour, and at most 40 follows (`capped`) | `social_follow` |
-| Block | 10 a day | `social_block` |
-| Report | 5 a day | `social_report` |
-| Dare (`challenge_friend`) | 12 an hour | `social_challenge` |
-| Ladder tickets (`ladder_issue`, `draw_ghost`, `open_challenge`) | 8 in 10 minutes | `social_ticket` |
-| Appear offline | 20 an hour | `social_presence` |
-| Remember Discord servers | 6 an hour | `social_guilds` |
-| Publish a deck | 6 an hour | `social_publish` |
-| Star, share, Stop sharing | 30 in 10 minutes | `replay_keep` |
-| Save a night | 60 an hour, by the function | `replay_save` |
-| Data download | 3 an hour, `PT429` | `data_export` |
+| Action | Limit | Function | Key |
+| --- | --- | --- | --- |
+| Search (`find_players`) | 30 in 10 minutes | `social_rate_limit` | `social_search` |
+| Friend requests | 20 an hour | `social_rate_limit` | `social_friend` |
+| Create an invite | 8 a day | `social_rate_limit` | `social_invite_make` |
+| Redeem an invite | 10 a day. Each code serves at most 40 players, each once. | `social_rate_limit` | `social_invite_take` |
+| Follow by code | 20 an hour, and at most 40 follows (`capped`) | `social_rate_limit` | `social_follow` |
+| Block | 10 a day | `social_rate_limit` | `social_block` |
+| Report | 5 a day | `social_rate_limit` | `social_report` |
+| Dare (`challenge_friend`) | 12 an hour | `social_rate_limit` | `social_challenge` |
+| Ladder tickets (`ladder_issue`, `draw_ghost`, `open_challenge`) | 8 in 10 minutes | `social_rate_limit` | `social_ticket` |
+| Appear offline | 20 an hour | `social_rate_limit` | `social_presence` |
+| Remember Discord servers | 6 an hour | `social_rate_limit` | `social_guilds` |
+| Publish a deck | 6 an hour | `social_rate_limit` | `social_publish` |
+| Star, share, Stop sharing | 30 in 10 minutes | `replay_throttle` | `replay_keep` |
+| Save a night | 60 an hour, asked by the function | `replay_throttle` | `replay_save` |
+| Data download | 3 an hour, `PT429` | `check_rate_limit` | `data_export` |
 
-`social_rate_limit` in `20261205191000_atomic_rate_limits.sql` also holds the
-gang, cup, taunt, referral, rival, lineup and result limits, and the push
-ones (`docs/PUSH_SETUP.md`). It raises on a key it does not know.
+Three functions hold these, each with a key table of its own, and a key means
+something only to the function that lists it. `social_rate_limit` and
+`check_rate_limit` are both in `20261205191000_atomic_rate_limits.sql` and both
+raise on a key they do not know. `social_rate_limit` also holds the gang, cup,
+taunt, referral, rival, lineup and result limits, and the push ones
+(`docs/PUSH_SETUP.md`); `check_rate_limit` holds the checkout, battle result,
+pack, shortcut and account-data limits, the data download among them.
+`replay_throttle` (`20261212140100_replay_caps.sql`, callable by the service
+role only) holds the two replay keys and answers false for any other.
 
 ## 8. If a button is missing or a message looks wrong
 
@@ -660,7 +719,7 @@ ones (`docs/PUSH_SETUP.md`). It raises on a key it does not know.
 | Stop sharing answers "The bar could not stop that share." | `20261212140400` is not applied, or the `replay` function is older than it. |
 | No "Watch it back" on the result slip | The night was not stored: the `replay` function is not deployed, was deployed before the SQL, or refused the save, and the game ignores that. |
 | A star or share answers "The bar will not keep any more nights for you." | The player already keeps 50 nights. Unstar a night that never had a code, or Stop sharing one that is not starred. |
-| "Couldn't save that name for the leaderboard" | The server refused the name: reserved, wrong length or characters, or paced. The game does not say which. |
+| "Couldn't save that name for the leaderboard" | The server refused the name (reserved, or the wrong length or characters) or the call did not get through (signed out, offline, a server error). The game does not say which; the browser console logs "Error setting username:" with the reason. Renames are not paced, so a wait does not help. |
 | Download my data says "This copy does not hold" some parts | `20261212150300` is not applied. |
 | Download my data answers "Give it a minute, then try again." | Three downloads an hour. |
 | A player asks to undo a block | There is no screen for it. |
