@@ -2777,6 +2777,608 @@ BEGIN
 END $$;
 SQL
 
+echo "==> Asserting a block closes the follow path: no re-follow, no tape through an old follow"
+# One transaction, rolled back, with the migration's own file applied in the
+# middle of it. The one-off that deletes the follows a block should have
+# taken has to be shown working on rows (the chain replays from empty, where
+# it finds nothing), and applying the file again must be harmless. It is
+# rolled back because the file redefines functions that later migrations
+# define again (replay_share), and the chain's own versions must stay. The
+# first half also holds the answers that do not depend on the clean-up: with
+# the old follows still in the table, replay_allowed and replay_feed must
+# refuse them.
+"${PSQL[@]}" <<'SQL'
+BEGIN;
+DO $$
+DECLARE
+  v_a        UUID := 'b10c0000-0000-4000-8000-0000000000a1';
+  v_b        UUID := 'b10c0000-0000-4000-8000-0000000000b2';
+  v_c        UUID := 'b10c0000-0000-4000-8000-0000000000c3';
+  v_log      JSONB := '{"v":1,"kind":"house","names":["Ada","Bea"]}'::jsonb;
+  v_json     JSONB;
+  v_code_a   TEXT;
+  v_code_b   TEXT;
+  v_a_friend UUID;
+  v_a_public UUID;
+  v_b_friend UUID;
+  v_link     TEXT;
+  v_n        INTEGER;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_a), (v_b), (v_c) ON CONFLICT DO NOTHING;
+  INSERT INTO public.players (user_id, username)
+  VALUES (v_a, 'Ada'), (v_b, 'Bea'), (v_c, 'Cyd')
+  ON CONFLICT (user_id) DO UPDATE SET username = EXCLUDED.username;
+
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  PERFORM public.publish_ghost(ARRAY[1,2,3,4,5,6,7,8,9,10]::integer[], 'Saved deck');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_b::text, 'role', 'authenticated')::text, true);
+  PERFORM public.publish_ghost(ARRAY[1,2,3,4,5,6,7,8,9,10]::integer[], 'Saved deck');
+  SELECT code INTO v_code_a FROM public.ghost_decks WHERE user_id = v_a;
+  SELECT code INTO v_code_b FROM public.ghost_decks WHERE user_id = v_b;
+
+  EXECUTE 'SET LOCAL ROLE service_role';
+  v_a_friend := (public.replay_put(v_a, NULL, NULL, v_log)->>'id')::uuid;
+  v_a_public := (public.replay_put(v_a, NULL, NULL, v_log)->>'id')::uuid;
+  v_b_friend := (public.replay_put(v_b, NULL, NULL, v_log)->>'id')::uuid;
+  EXECUTE 'RESET ROLE';
+
+  -- Ordinary life first: B and C follow A, A follows B, and the owners
+  -- share what their followers may watch.
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_b::text, 'role', 'authenticated')::text, true);
+  IF public.follow_player(v_code_a)->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'B could not follow A'; END IF;
+  v_json := public.replay_share(v_b_friend, 'friends');
+  IF v_json->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'B could not share (%)', v_json; END IF;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_c::text, 'role', 'authenticated')::text, true);
+  IF public.follow_player(v_code_a)->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'C could not follow A'; END IF;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  IF public.follow_player(v_code_b)->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'A could not follow B'; END IF;
+  v_json := public.replay_share(v_a_friend, 'friends');
+  IF v_json->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'A could not share (%)', v_json; END IF;
+  v_json := public.replay_share(v_a_public, 'public');
+  v_link := v_json->>'code';
+  IF v_link IS NULL THEN RAISE EXCEPTION 'A got no public link (%)', v_json; END IF;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_b::text, 'role', 'authenticated')::text, true);
+  IF public.replay_open(v_a_friend, '')->>'ok' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'a follower could not watch a friends tape before the block';
+  END IF;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  IF public.replay_open(v_b_friend, '')->>'ok' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'a follower could not watch the other way before the block';
+  END IF;
+
+  -- A blocks B. block_player drops the follows between them.
+  v_json := public.block_player(v_b);
+  IF v_json->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'A could not block B (%)', v_json; END IF;
+  EXECUTE 'RESET ROLE';
+  SELECT count(*) INTO v_n FROM public.follows
+  WHERE (follower = v_a AND followee = v_b) OR (follower = v_b AND followee = v_a);
+  IF v_n <> 0 THEN RAISE EXCEPTION 'a block left % follows between the two', v_n; END IF;
+
+  -- What an older build, or a follow that raced the block, left behind: a
+  -- follow each way across the block. The follows are not what is tested
+  -- here; the doors are.
+  INSERT INTO public.follows (follower, followee) VALUES (v_b, v_a), (v_a, v_b)
+  ON CONFLICT DO NOTHING;
+
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_b::text, 'role', 'authenticated')::text, true);
+  IF public.replay_open(v_a_friend, '')->>'error' IS DISTINCT FROM 'private' THEN
+    RAISE EXCEPTION 'a blocked follower watched a friends tape';
+  END IF;
+  IF public.replay_open(v_a_public, '')->>'error' IS DISTINCT FROM 'private' THEN
+    RAISE EXCEPTION 'a blocked follower watched a public tape by its id';
+  END IF;
+  -- A link is an address anyone may hold; the block is about the follow.
+  IF public.replay_open(NULL, v_link)->>'ok' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'the block closed a public link';
+  END IF;
+  v_json := public.replay_feed();
+  IF jsonb_array_length(v_json->'rows') <> 0 THEN
+    RAISE EXCEPTION 'a blocked follower''s feed listed the blocker''s tapes (%)', v_json;
+  END IF;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  IF public.replay_open(v_b_friend, '')->>'error' IS DISTINCT FROM 'private' THEN
+    RAISE EXCEPTION 'the blocker watched the blocked player''s friends tape';
+  END IF;
+  v_json := public.replay_feed();
+  IF jsonb_array_length(v_json->'rows') <> 0 THEN
+    RAISE EXCEPTION 'the blocker''s feed listed the blocked player''s tapes (%)', v_json;
+  END IF;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_c::text, 'role', 'authenticated')::text, true);
+  IF public.replay_open(v_a_friend, '')->>'ok' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'a block closed the tape to a follower who was not blocked';
+  END IF;
+  v_json := public.replay_feed();
+  IF jsonb_array_length(v_json->'rows') <> 2 THEN
+    RAISE EXCEPTION 'an unblocked follower''s feed lost tapes (%)', v_json;
+  END IF;
+  EXECUTE 'RESET ROLE';
+
+  SELECT count(*) INTO v_n FROM public.follows
+  WHERE (follower = v_a AND followee = v_b) OR (follower = v_b AND followee = v_a);
+  IF v_n <> 2 THEN RAISE EXCEPTION 'the old follows were not in place to be cleaned (%)', v_n; END IF;
+
+  RAISE NOTICE 'block and replay door assertions passed';
+END $$;
+
+-- The one-off, run again over the rows the first half left.
+\i supabase/migrations/20261212140000_block_closes_follow.sql
+
+DO $$
+DECLARE
+  v_a        UUID := 'b10c0000-0000-4000-8000-0000000000a1';
+  v_b        UUID := 'b10c0000-0000-4000-8000-0000000000b2';
+  v_c        UUID := 'b10c0000-0000-4000-8000-0000000000c3';
+  v_json     JSONB;
+  v_code_a   TEXT;
+  v_code_b   TEXT;
+  v_a_friend UUID;
+  v_share    TEXT;
+  v_privacy  TEXT;
+  v_n        INTEGER;
+BEGIN
+  SELECT code INTO v_code_a FROM public.ghost_decks WHERE user_id = v_a;
+  SELECT code INTO v_code_b FROM public.ghost_decks WHERE user_id = v_b;
+
+  SELECT count(*) INTO v_n FROM public.follows
+  WHERE (follower = v_a AND followee = v_b) OR (follower = v_b AND followee = v_a);
+  IF v_n <> 0 THEN RAISE EXCEPTION 'the one-off left % follows across a block', v_n; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.follows WHERE follower = v_c AND followee = v_a) THEN
+    RAISE EXCEPTION 'the one-off took a follow that crossed no block';
+  END IF;
+
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  -- The blocked player cannot follow the blocker again with the code the
+  -- board prints, and the blocker cannot follow them either. Both get the
+  -- answer an unknown code gets, so the block is not announced.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_b::text, 'role', 'authenticated')::text, true);
+  v_json := public.follow_player(v_code_a);
+  IF v_json IS DISTINCT FROM '{"ok": false, "reason": "missing"}'::jsonb THEN
+    RAISE EXCEPTION 'a blocked player followed the blocker (%)', v_json;
+  END IF;
+  v_json := public.follow_player('no-such-code');
+  IF v_json IS DISTINCT FROM '{"ok": false, "reason": "missing"}'::jsonb THEN
+    RAISE EXCEPTION 'an unknown code answered differently from a block (%)', v_json;
+  END IF;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  v_json := public.follow_player(v_code_b);
+  IF v_json IS DISTINCT FROM '{"ok": false, "reason": "missing"}'::jsonb THEN
+    RAISE EXCEPTION 'the blocker followed the blocked player (%)', v_json;
+  END IF;
+  v_json := public.follow_player(v_code_a);
+  IF v_json->>'reason' IS DISTINCT FROM 'self' THEN RAISE EXCEPTION 'a self follow changed (%)', v_json; END IF;
+  -- Someone who blocked nobody follows either of them as before.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_c::text, 'role', 'authenticated')::text, true);
+  IF public.follow_player(v_code_b)->>'ok' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'a block stopped a third player following';
+  END IF;
+  EXECUTE 'RESET ROLE';
+  SELECT count(*) INTO v_n FROM public.follows
+  WHERE (follower = v_a AND followee = v_b) OR (follower = v_b AND followee = v_a);
+  IF v_n <> 0 THEN RAISE EXCEPTION 'a refused follow still wrote a row'; END IF;
+
+  -- replay_share used to read a privacy it did not know as 'public' and mint
+  -- a link for it. It refuses, and the tape is as it was.
+  SELECT id INTO v_a_friend FROM public.match_replays WHERE owner_id = v_a AND privacy = 'friends';
+  SELECT share_code, privacy INTO v_share, v_privacy FROM public.match_replays WHERE id = v_a_friend;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  v_json := public.replay_share(v_a_friend, NULL);
+  IF v_json IS DISTINCT FROM '{"ok": false, "error": "bad"}'::jsonb THEN
+    RAISE EXCEPTION 'a NULL privacy was not refused (%)', v_json;
+  END IF;
+  v_json := public.replay_share(v_a_friend, 'private');
+  IF v_json IS DISTINCT FROM '{"ok": false, "error": "bad"}'::jsonb THEN
+    RAISE EXCEPTION 'an unknown privacy was not refused (%)', v_json;
+  END IF;
+  v_json := public.replay_share(v_a_friend, '');
+  IF v_json IS DISTINCT FROM '{"ok": false, "error": "bad"}'::jsonb THEN
+    RAISE EXCEPTION 'an empty privacy was not refused (%)', v_json;
+  END IF;
+  EXECUTE 'RESET ROLE';
+  IF (SELECT share_code IS DISTINCT FROM v_share OR privacy IS DISTINCT FROM v_privacy
+      FROM public.match_replays WHERE id = v_a_friend) THEN
+    RAISE EXCEPTION 'a refused share changed the tape';
+  END IF;
+
+  RAISE NOTICE 'block closes follow path assertions passed';
+END $$;
+ROLLBACK;
+SQL
+
+echo "==> Asserting replay limits: nights kept, the pace of saving and keeping, a prune that ranks one player"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_k     UUID := 'b10c0000-0000-4000-8000-0000000000e1';
+  v_other UUID := 'b10c0000-0000-4000-8000-0000000000e2';
+  v_log   JSONB := '{"v":1,"kind":"house","names":["Ada","Bea"]}'::jsonb;
+  v_json  JSONB;
+  v_ord1  UUID;
+  v_ord2  UUID;
+  v_kept1 UUID;
+  v_kept2 UUID;
+  v_theirs UUID;
+  v_n     INTEGER;
+  v_bad   TEXT;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_k), (v_other) ON CONFLICT DO NOTHING;
+
+  -- Who may call what. The pace is the edge function's (service_role); the
+  -- count is for the two functions that use it and nobody else.
+  IF has_function_privilege('anon', 'public.replay_throttle(uuid,text)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.replay_throttle(uuid,text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'a client role can spend a player''s replay pace';
+  END IF;
+  IF NOT has_function_privilege('service_role', 'public.replay_throttle(uuid,text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'the edge function cannot ask the replay pace';
+  END IF;
+  IF has_function_privilege('anon', 'public.replay_keep_full(uuid,uuid)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.replay_keep_full(uuid,uuid)', 'EXECUTE')
+     OR has_function_privilege('service_role', 'public.replay_keep_full(uuid,uuid)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'a role can call the replay count directly';
+  END IF;
+
+  -- Fifty nights kept, three that are not. The kept ones are older, as a
+  -- player's favourites are.
+  INSERT INTO public.match_replays (owner_id, kind, log, starred, created_at)
+  SELECT v_k, 'house', v_log, TRUE, pg_catalog.now() - make_interval(days => 1, mins => g)
+  FROM generate_series(1, 50) g;
+  EXECUTE 'SET LOCAL ROLE service_role';
+  v_ord1 := (public.replay_put(v_k, NULL, NULL, v_log)->>'id')::uuid;
+  v_ord2 := (public.replay_put(v_k, NULL, NULL, v_log)->>'id')::uuid;
+  v_theirs := (public.replay_put(v_other, NULL, NULL, v_log)->>'id')::uuid;
+  EXECUTE 'RESET ROLE';
+  SELECT id INTO v_kept1 FROM public.match_replays WHERE owner_id = v_k AND starred ORDER BY created_at LIMIT 1;
+  SELECT id INTO v_kept2 FROM public.match_replays WHERE owner_id = v_k AND starred ORDER BY created_at DESC LIMIT 1;
+
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_k::text, 'role', 'authenticated')::text, true);
+  v_json := public.replay_star(v_ord1, TRUE);
+  IF v_json IS DISTINCT FROM '{"ok": false, "error": "full"}'::jsonb THEN
+    RAISE EXCEPTION 'a fifty-first star was not refused (%)', v_json;
+  END IF;
+  v_json := public.replay_share(v_ord1, 'friends');
+  IF v_json IS DISTINCT FROM '{"ok": false, "error": "full"}'::jsonb THEN
+    RAISE EXCEPTION 'a fifty-first share was not refused (%)', v_json;
+  END IF;
+  v_json := public.replay_share(v_ord1, 'public');
+  IF v_json->>'error' IS DISTINCT FROM 'full' THEN
+    RAISE EXCEPTION 'a fifty-first public share was not refused (%)', v_json;
+  END IF;
+  -- A privacy it does not know is refused before anything is counted.
+  FOREACH v_bad IN ARRAY ARRAY['private', '', 'PUBLIC'] LOOP
+    IF public.replay_share(v_kept1, v_bad) IS DISTINCT FROM '{"ok": false, "error": "bad"}'::jsonb THEN
+      RAISE EXCEPTION 'the privacy "%" was not refused', v_bad;
+    END IF;
+  END LOOP;
+  IF public.replay_share(v_kept1, NULL) IS DISTINCT FROM '{"ok": false, "error": "bad"}'::jsonb THEN
+    RAISE EXCEPTION 'a NULL privacy was not refused';
+  END IF;
+  EXECUTE 'RESET ROLE';
+  IF EXISTS (SELECT 1 FROM public.match_replays WHERE id = v_ord1 AND (starred OR share_code IS NOT NULL OR privacy <> 'participants')) THEN
+    RAISE EXCEPTION 'a refused keep still changed the night';
+  END IF;
+
+  -- A night already kept takes no new place: it can be shared, shared again
+  -- and starred again with the shelf full.
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_json := public.replay_share(v_kept1, 'public');
+  IF v_json->>'ok' IS DISTINCT FROM 'true' OR v_json->>'code' IS NULL THEN
+    RAISE EXCEPTION 'a kept night could not be shared at the limit (%)', v_json;
+  END IF;
+  v_json := public.replay_share(v_kept1, 'friends');
+  IF v_json->>'ok' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'a kept night could not be shared again at the limit (%)', v_json;
+  END IF;
+  v_json := public.replay_star(v_kept1, TRUE);
+  IF v_json->>'ok' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'a starred night could not be starred again at the limit (%)', v_json;
+  END IF;
+  -- Taking a night off frees a place, and only one.
+  v_json := public.replay_star(v_kept2, FALSE);
+  IF v_json->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'unstarring failed (%)', v_json; END IF;
+  v_json := public.replay_star(v_ord1, TRUE);
+  IF v_json->>'ok' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'a freed place was not given (%)', v_json;
+  END IF;
+  v_json := public.replay_star(v_ord2, TRUE);
+  IF v_json->>'error' IS DISTINCT FROM 'full' THEN
+    RAISE EXCEPTION 'one freed place held two nights (%)', v_json;
+  END IF;
+  -- A night that is not theirs is missing, not full, however full they are.
+  v_json := public.replay_star(v_theirs, TRUE);
+  IF v_json->>'error' IS DISTINCT FROM 'missing' THEN
+    RAISE EXCEPTION 'another player''s night was not missing (%)', v_json;
+  END IF;
+  v_json := public.replay_share(v_theirs, 'public');
+  IF v_json->>'error' IS DISTINCT FROM 'missing' THEN
+    RAISE EXCEPTION 'another player''s night could be shared (%)', v_json;
+  END IF;
+  EXECUTE 'RESET ROLE';
+  SELECT count(*) INTO v_n FROM public.match_replays WHERE owner_id = v_k AND (starred OR share_code IS NOT NULL);
+  IF v_n <> 50 THEN RAISE EXCEPTION 'a player keeps % nights', v_n; END IF;
+  IF EXISTS (SELECT 1 FROM public.match_replays WHERE id = v_theirs AND (starred OR share_code IS NOT NULL)) THEN
+    RAISE EXCEPTION 'a player kept someone else''s night';
+  END IF;
+
+  -- Nobody signed in has no nights.
+  PERFORM set_config('request.jwt.claims', '', true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  IF public.replay_star(v_ord2, TRUE)->>'error' IS DISTINCT FROM 'auth' THEN
+    RAISE EXCEPTION 'a star with no account was not refused';
+  END IF;
+  IF public.replay_share(v_ord2, 'public')->>'error' IS DISTINCT FROM 'auth' THEN
+    RAISE EXCEPTION 'a share with no account was not refused';
+  END IF;
+  EXECUTE 'RESET ROLE';
+
+  RAISE NOTICE 'replay limit assertions passed';
+END $$;
+SQL
+
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_p    UUID := 'b10c0000-0000-4000-8000-0000000000f1';
+  v_q    UUID := 'b10c0000-0000-4000-8000-0000000000f2';
+  v_log  JSONB := '{"v":1,"kind":"house","names":["Ada","Bea"]}'::jsonb;
+  v_json JSONB;
+  v_row  UUID;
+  v_i    INTEGER;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_p), (v_q) ON CONFLICT DO NOTHING;
+  INSERT INTO public.match_replays (owner_id, kind, log) VALUES (v_p, 'house', v_log)
+  RETURNING id INTO v_row;
+
+  -- Starring and sharing share one pace: thirty in ten minutes, then 'slow',
+  -- whichever of the two is asked. An unstar counts, since it is a write.
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_p::text, 'role', 'authenticated')::text, true);
+  FOR v_i IN 1..30 LOOP
+    v_json := public.replay_star(v_row, FALSE);
+    IF v_json->>'ok' IS DISTINCT FROM 'true' THEN
+      RAISE EXCEPTION 'star % of 30 was refused (%)', v_i, v_json;
+    END IF;
+  END LOOP;
+  IF public.replay_star(v_row, FALSE)->>'error' IS DISTINCT FROM 'slow' THEN
+    RAISE EXCEPTION 'the thirty-first star was not slow';
+  END IF;
+  IF public.replay_share(v_row, 'friends')->>'error' IS DISTINCT FROM 'slow' THEN
+    RAISE EXCEPTION 'a share did not meet the star''s pace';
+  END IF;
+  -- The pace is its own: the played-match log's bucket is still open.
+  IF NOT public.check_rate_limit('match_log') THEN
+    RAISE EXCEPTION 'keeping nights spent the played-match log''s pace';
+  END IF;
+  EXECUTE 'RESET ROLE';
+  IF EXISTS (SELECT 1 FROM public.match_replays WHERE id = v_row AND share_code IS NOT NULL) THEN
+    RAISE EXCEPTION 'a slow share still minted a link';
+  END IF;
+
+  -- Saving: sixty an hour, asked by the edge function before it walks a log.
+  EXECUTE 'SET LOCAL ROLE service_role';
+  FOR v_i IN 1..60 LOOP
+    IF NOT public.replay_throttle(v_q, 'replay_save') THEN
+      RAISE EXCEPTION 'save % of 60 was refused', v_i;
+    END IF;
+  END LOOP;
+  IF public.replay_throttle(v_q, 'replay_save') THEN
+    RAISE EXCEPTION 'the sixty-first save of the hour was allowed';
+  END IF;
+  IF public.replay_throttle(v_q, 'replay_keep') IS NOT TRUE THEN
+    RAISE EXCEPTION 'saving spent the keeping pace';
+  END IF;
+  IF public.replay_throttle(v_q, 'no_such_pace') THEN
+    RAISE EXCEPTION 'an unknown pace was allowed';
+  END IF;
+  IF public.replay_throttle(NULL, 'replay_save') THEN
+    RAISE EXCEPTION 'a save with no player was allowed';
+  END IF;
+  EXECUTE 'RESET ROLE';
+
+  RAISE NOTICE 'replay pace assertions passed';
+END $$;
+SQL
+
+# The count has its own lock. Held open by one caller, a second must wait for
+# it and then see the place taken: without the lock it reads 49 beside the
+# first and both walk through.
+KEEP_USER='b10c0000-0000-4000-8000-0000000000e3'
+"${PSQL[@]}" -c "INSERT INTO auth.users(id) VALUES ('$KEEP_USER') ON CONFLICT DO NOTHING;"
+"${PSQL[@]}" -c "INSERT INTO public.match_replays (owner_id, kind, log, starred) SELECT '$KEEP_USER', 'house', '{\"v\":1,\"kind\":\"house\",\"names\":[\"Ada\",\"Bea\"]}'::jsonb, TRUE FROM generate_series(1, 49);"
+KEEP_A=$("${PSQL[@]}" -t -A -c "INSERT INTO public.match_replays (owner_id, kind, log) VALUES ('$KEEP_USER', 'house', '{\"v\":1,\"kind\":\"house\",\"names\":[\"Ada\",\"Bea\"]}'::jsonb) RETURNING id;")
+KEEP_B=$("${PSQL[@]}" -t -A -c "INSERT INTO public.match_replays (owner_id, kind, log) VALUES ('$KEEP_USER', 'house', '{\"v\":1,\"kind\":\"house\",\"names\":[\"Ada\",\"Bea\"]}'::jsonb) RETURNING id;")
+"${PSQL[@]}" -c "BEGIN; SELECT public.replay_keep_full('$KEEP_USER', '$KEEP_A'); UPDATE public.match_replays SET starred = TRUE WHERE id = '$KEEP_A'; SELECT pg_sleep(3); COMMIT;" >/dev/null &
+KEEP_PID=$!
+sleep 1
+KEEP_OUT=$(psql "$DB" -q -t -A -c "SELECT public.replay_keep_full('$KEEP_USER', '$KEEP_B');" 2>&1 || true)
+wait "$KEEP_PID"
+if [ "$KEEP_OUT" != "t" ]; then
+  echo "    FAIL overlapping keeps: the second read $KEEP_OUT (expected t: the first one's place counted)"
+  exit 1
+fi
+echo "    ok   the second keep waited for the first and found the shelf full"
+
+echo "==> Asserting replay_prune ranks the saver's tapes, not the table's, and replay_summary draws clean names"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_log    JSONB := '{"v":1,"kind":"house","names":["Ada","Bea"]}'::jsonb;
+  v_users  UUID[];
+  v_saver  UUID;
+  v_oid    OID := 'public.match_replays'::regclass;
+  v_before BIGINT;
+  v_read   BIGINT;
+  v_n      INTEGER;
+BEGIN
+  -- The work a save does must not grow with the table. A thousand players
+  -- with twenty tapes of their own and twenty across the table is 20,000
+  -- rows; one player with sixty more is pruned by reading a few hundred of
+  -- them, where the whole-table ranking read every one.
+  SELECT array_agg(pg_catalog.gen_random_uuid()) INTO v_users FROM generate_series(1, 1000);
+  INSERT INTO auth.users (id) SELECT u FROM unnest(v_users) u;
+  INSERT INTO public.match_replays (owner_id, opponent_id, kind, log, created_at)
+  SELECT v_users[1 + (g % 1000)], v_users[1 + ((g * 7 + 13) % 1000)], 'pvp', v_log,
+         pg_catalog.now() - make_interval(secs => g)
+  FROM generate_series(1, 20000) g;
+  v_saver := v_users[1];
+  INSERT INTO public.match_replays (owner_id, kind, log, created_at)
+  SELECT v_saver, 'house', v_log, pg_catalog.now() + make_interval(secs => g)
+  FROM generate_series(1, 60) g;
+  EXECUTE 'ANALYZE public.match_replays';
+
+  v_before := pg_catalog.pg_stat_get_xact_tuples_returned(v_oid) + pg_catalog.pg_stat_get_xact_tuples_fetched(v_oid);
+  EXECUTE 'SET LOCAL ROLE service_role';
+  v_n := public.replay_prune(v_saver);
+  EXECUTE 'RESET ROLE';
+  v_read := pg_catalog.pg_stat_get_xact_tuples_returned(v_oid) + pg_catalog.pg_stat_get_xact_tuples_fetched(v_oid) - v_before;
+  IF v_n < 10 THEN RAISE EXCEPTION 'the prune had nothing to do (%), so it proved nothing', v_n; END IF;
+  IF v_read > 4000 THEN
+    RAISE EXCEPTION 'pruning one player read % rows of a 20,000 row table', v_read;
+  END IF;
+
+  DELETE FROM auth.users WHERE id = ANY (v_users);
+  RAISE NOTICE 'replay prune cost assertions passed (% rows read)', v_read;
+END $$;
+SQL
+
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_log       JSONB := '{"v":1,"kind":"house","names":["Ada","Bea"]}'::jsonb;
+  v_users     UUID[] := ARRAY[
+    'b10c0000-0000-4000-8000-0000000000d1', 'b10c0000-0000-4000-8000-0000000000d2',
+    'b10c0000-0000-4000-8000-0000000000d3', 'b10c0000-0000-4000-8000-0000000000d4'
+  ]::uuid[];
+  v_u         UUID;
+  v_ordinary  UUID[];
+  v_doomed    UUID[];
+  v_left      UUID[];
+  v_kept_n    INTEGER;
+  v_protected INTEGER;
+BEGIN
+  INSERT INTO auth.users (id) SELECT u FROM unnest(v_users) u ON CONFLICT DO NOTHING;
+
+  -- The same rule as the sweep, one player at a time: 240 tapes among four
+  -- players, each at its own minute. The first player plays alone (no
+  -- opponent on any tape), so the second sits across from tapes that are
+  -- outside the first's fifty and inside their own; a fifth of everyone
+  -- else's have no opponent; some are starred and some shared (never
+  -- ordinary, never counted).
+  INSERT INTO public.match_replays (owner_id, opponent_id, kind, log, starred, share_code, created_at)
+  SELECT v_users[1 + (g % 4)],
+         CASE WHEN g % 4 = 0 OR g % 5 = 0 THEN NULL ELSE v_users[1 + ((g * 3 + 1) % 4)] END,
+         'pvp', v_log, (g % 23 = 0),
+         CASE WHEN g % 31 = 0 AND g % 23 <> 0 THEN 'b10c' || lpad(g::text, 8, '0') END,
+         pg_catalog.now() - make_interval(mins => g)
+  FROM generate_series(1, 240) g;
+  SELECT count(*) INTO v_kept_n FROM public.match_replays
+  WHERE owner_id = ANY (v_users) AND (starred OR share_code IS NOT NULL);
+  SELECT array_agg(id) INTO v_ordinary FROM public.match_replays
+  WHERE owner_id = ANY (v_users) AND NOT starred AND share_code IS NULL;
+
+  -- What the whole-table ranking removes: a tape goes when it is outside the
+  -- last fifty ordinary ones of everyone in it. And how many tapes sit
+  -- outside one side's fifty but inside the other's, the case the opponent
+  -- check exists for: without any, this data would prove nothing.
+  WITH ordinary AS (
+    SELECT id, owner_id, opponent_id, created_at FROM public.match_replays WHERE id = ANY (v_ordinary)
+  ),
+  sides AS (
+    SELECT id, owner_id AS player, created_at FROM ordinary
+    UNION ALL
+    SELECT id, opponent_id, created_at FROM ordinary WHERE opponent_id IS NOT NULL
+  ),
+  ranked AS (
+    SELECT id, player, row_number() OVER (PARTITION BY player ORDER BY created_at DESC) AS n FROM sides
+  )
+  SELECT
+    (SELECT array_agg(o.id) FROM ordinary o
+       WHERE NOT EXISTS (SELECT 1 FROM ranked k WHERE k.id = o.id AND k.n <= 50)),
+    (SELECT count(DISTINCT k.id) FROM ranked k
+       WHERE k.n > 50 AND EXISTS (SELECT 1 FROM ranked j WHERE j.id = k.id AND j.n <= 50))
+  INTO v_doomed, v_protected;
+  IF COALESCE(array_length(v_doomed, 1), 0) < 10 OR v_protected < 3 THEN
+    RAISE EXCEPTION 'the prune data is not exercising the rule (doomed %, protected %)',
+      COALESCE(array_length(v_doomed, 1), 0), v_protected;
+  END IF;
+
+  EXECUTE 'SET LOCAL ROLE service_role';
+  FOREACH v_u IN ARRAY v_users LOOP
+    PERFORM public.replay_prune(v_u);
+  END LOOP;
+  EXECUTE 'RESET ROLE';
+  SELECT array_agg(id ORDER BY id) INTO v_left FROM public.match_replays
+  WHERE owner_id = ANY (v_users) AND NOT starred AND share_code IS NULL;
+  IF v_left IS DISTINCT FROM (SELECT array_agg(i ORDER BY i) FROM unnest(v_ordinary) i WHERE i <> ALL (v_doomed)) THEN
+    RAISE EXCEPTION 'a per-player prune did not leave what the sweep leaves';
+  END IF;
+  IF (SELECT count(*) FROM public.match_replays
+      WHERE owner_id = ANY (v_users) AND (starred OR share_code IS NOT NULL)) <> v_kept_n THEN
+    RAISE EXCEPTION 'the prune touched a starred or shared tape';
+  END IF;
+
+  -- The sweep, over what is left, has nothing more to take from them, and
+  -- still takes what a save would not have reached.
+  INSERT INTO public.match_replays (owner_id, kind, log, created_at)
+  SELECT v_users[1], 'house', v_log, pg_catalog.now() - make_interval(days => 2, mins => g)
+  FROM generate_series(1, 5) g;
+  EXECUTE 'SET LOCAL ROLE service_role';
+  PERFORM public.replay_prune(NULL);
+  EXECUTE 'RESET ROLE';
+  IF (SELECT array_agg(id ORDER BY id) FROM public.match_replays
+      WHERE owner_id = ANY (v_users) AND NOT starred AND share_code IS NULL) IS DISTINCT FROM v_left THEN
+    RAISE EXCEPTION 'the sweep did not leave the same fifty a per-player prune does';
+  END IF;
+
+  RAISE NOTICE 'replay prune rule assertions passed (% tapes outside one side''s fifty kept by the other)', v_protected;
+END $$;
+SQL
+
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_a    UUID := 'b10c0000-0000-4000-8000-0000000000c1';
+  v_rows JSONB;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_a) ON CONFLICT DO NOTHING;
+
+  -- Whatever the log holds under `names`, the list a page draws is at most
+  -- two short strings. A well-formed pair is not touched.
+  INSERT INTO public.match_replays (owner_id, kind, log, created_at) VALUES
+    (v_a, 'house', '{"v":1,"kind":"house","names":["Ada","Bea"]}', pg_catalog.now() - interval '1 minute'),
+    (v_a, 'house', '{"v":1,"kind":"house","names":"oops"}',        pg_catalog.now() - interval '2 minutes'),
+    (v_a, 'house', '{"v":1,"kind":"house","names":5}',             pg_catalog.now() - interval '3 minutes'),
+    (v_a, 'house', '{"v":1,"kind":"house","names":{"a":"b"}}',     pg_catalog.now() - interval '4 minutes'),
+    (v_a, 'house', '{"v":1,"kind":"house"}',                       pg_catalog.now() - interval '5 minutes'),
+    (v_a, 'house', '{"v":1,"kind":"house","names":[1,"Bea",{"x":2},"Cy","Di"]}', pg_catalog.now() - interval '6 minutes'),
+    (v_a, 'house', ('{"v":1,"kind":"house","names":["' || repeat('x', 200) || '","Bea"]}')::jsonb, pg_catalog.now() - interval '7 minutes');
+
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  v_rows := public.replay_mine()->'rows';
+  EXECUTE 'RESET ROLE';
+  IF jsonb_array_length(v_rows) <> 7 THEN RAISE EXCEPTION 'replay_mine listed % rows', jsonb_array_length(v_rows); END IF;
+  IF v_rows->0->'names' IS DISTINCT FROM '["Ada", "Bea"]'::jsonb THEN
+    RAISE EXCEPTION 'a well-formed pair changed (%)', v_rows->0->'names';
+  END IF;
+  IF v_rows->1->'names' IS DISTINCT FROM '[]'::jsonb THEN RAISE EXCEPTION 'a string for names was passed on (%)', v_rows->1->'names'; END IF;
+  IF v_rows->2->'names' IS DISTINCT FROM '[]'::jsonb THEN RAISE EXCEPTION 'a number for names was passed on (%)', v_rows->2->'names'; END IF;
+  IF v_rows->3->'names' IS DISTINCT FROM '[]'::jsonb THEN RAISE EXCEPTION 'an object for names was passed on (%)', v_rows->3->'names'; END IF;
+  IF v_rows->4->'names' IS DISTINCT FROM '[]'::jsonb THEN RAISE EXCEPTION 'missing names were not an empty list (%)', v_rows->4->'names'; END IF;
+  IF v_rows->5->'names' IS DISTINCT FROM '["Bea", "Cy"]'::jsonb THEN
+    RAISE EXCEPTION 'mixed names were not cut to two strings (%)', v_rows->5->'names';
+  END IF;
+  IF jsonb_array_length(v_rows->6->'names') <> 2 OR length(v_rows->6->'names'->>0) <> 24 THEN
+    RAISE EXCEPTION 'a long name was not cut to 24 (%)', v_rows->6->'names';
+  END IF;
+
+  RAISE NOTICE 'replay summary names assertions passed';
+END $$;
+SQL
+
 echo "==> Asserting Pub Brawl and replay tables: RLS on, no client reads, own pvp_views row only, anon RPCs"
 "${PSQL[@]}" <<'SQL'
 DO $$
