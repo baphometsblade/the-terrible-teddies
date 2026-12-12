@@ -149,11 +149,12 @@ one, and an overlap check (a toast over a dialog's controls) is polled
 first visible frame can still be moving. An overlap that persists still fails.
 
 CI (`.github/workflows/node.js.yml`, on every push to and pull request against
-`main`) calls `scripts/ci-local.sh --step <name>` once per job, so a laptop
-and GitHub run the same commands: `build` (Node 20 and 22: install, lint,
-typecheck, build, unit), `e2e`, `e2e-prod`, `migrations` and `lighthouse`.
-`e2e-prod` reruns the smoke spec against a real `vite preview` of `dist/` (a
-prod-only break — chunking, minification, a stale CSP hash — is invisible to
+`main`) calls `scripts/ci-local.sh --step <name>` once per step it runs, so a
+laptop and GitHub run the same commands: the `build` job (Node 20 and 22) runs
+install, lint, typecheck, build and unit that way; `e2e`, `e2e-prod` and
+`lighthouse` run install and then their own step; `migrations` is that step
+alone. `e2e-prod` reruns the smoke spec against a real `vite preview` of `dist/`
+(a prod-only break — chunking, minification, a stale CSP hash — is invisible to
 the dev-server run).
 
 `migrations` replays every SQL file against a postgres:16
@@ -371,11 +372,13 @@ ownership check takes the cards a save names as believable up to a number set by
 the account's age, never as proof of ownership (see Pub Brawl). Rule 5's "nothing
 paid for" test (`holdsPaidItems` in `cloudSave.js`) has to count everything
 `keptThroughReset` keeps that a player paid for, the Shortcut flags
-(`instantOpen`, `decksUnlocked`, `storageUnlocked`, `bonusDeckSlot`) included:
+(`instantOpen`, `decksUnlocked`, `storageUnlocked`, `bonusDeckSlot`) among it:
 the gems that bought one are spent, so on a save never synced the flag is the
-only sign, and a save holding only that reads as fresh to rule 5 and is replaced
-by the account's. When `keptThroughReset` learns a key, decide there whether it
-holds something paid for or only records it.
+only sign, and a save whose only sign is something the test does not count reads
+as fresh to rule 5 and is replaced by the account's. When `keptThroughReset`
+learns a key, decide there whether it holds something paid for or only records
+it (`firstConvenience` is a record), and give `cloudSave.test.js` a save holding
+that key alone.
 
 App holds Daily Rewards and the first-run tutorial until the save is settled
 for this sign-in (`saveReady`: the first decision has settled —
@@ -571,13 +574,16 @@ tap as `?social=room` (App reads and strips both once signed in).
 after a deploy, so a lazy import in a tab that predates it fails.
 `src/lib/chunkRecovery.js` answers Vite's `vite:preloadError` (production only;
 `watchForStaleChunks()` in `main.jsx` registers it before any lazy import) with
-one reload, `reloadForStaleChunk`, which does nothing while `html[data-screen]`
-is `battle`, `deck` or `pub` (a reload there drops what the player is holding,
-and mid-battle books a loss) or while `navigator.onLine` is false, and runs at
-most once a minute (`CHUNK_RELOAD_GAP_MS`, sessionStorage `tt-chunk-reload`) so
-a chunk that is truly missing cannot loop. Where it holds back,
-`DialogErrorBoundary` shows the failure with "Reload game"; `ErrorBoundary`'s
-Try Again cannot recover a failed lazy import.
+one reload, `reloadForStaleChunk`, which does nothing while a screen holds what
+a reload would lose (`html[data-screen]` is `battle` or `deck`, or a Pub Brawl
+table is up: `PubBrawl` marks its own wrapper `data-screen="pub"`, never
+`<html>`, because `ConsentNotice` and index.css read the attribute there; a
+reload books a live battle's loss, drops an unsaved deck and forfeits a Pub
+Brawl match, whose state lives in the page) or while `navigator.onLine` is
+false, and runs at most once a minute (`CHUNK_RELOAD_GAP_MS`, sessionStorage
+`tt-chunk-reload`) so a chunk that is truly missing cannot loop. Where it holds
+back, `DialogErrorBoundary` shows the failure with "Reload game";
+`ErrorBoundary`'s Try Again cannot recover a failed lazy import.
 
 **A ping's tap.** `public/sw.js` answers `notificationclick` by posting
 `{ type: 'open-url', url }` to the first open window and focusing it, and opens a
@@ -915,8 +921,11 @@ Rules on the client side of the money:
   this order: unknown, short, owned, pool, before any gem moves; the Shop's
   tile draws from the same answer (`BINDER_POOL_LINE`, and
   `BINDER_POOL_LINE_TILL_CLOSED` while `paymentProvider()` is `'none'`), so the
-  two cannot disagree. Deliberate for now: earned gems cannot buy Binder
-  space, and letting them is a product decision that also needs a server
+  two cannot disagree, and a press that gets through anyway is refused with
+  the toast `SHORTCUT_REFUSED.pool` (`BarTab.jsx`; one title line and two of
+  description is all a toast over a dialog has room for, which is why the tile
+  carries the whole explanation). Deliberate for now: earned gems cannot buy
+  Binder space, and letting them is a product decision that also needs a server
   change.
 - **The in-flight record, and what the Back Room's skip cannot do.**
   `inFlightCharges` is module state beside the store, in no `SAVE_FIELDS`,
@@ -1018,14 +1027,17 @@ for a deck of specials. On the Tab costs him no bill, because nothing is dealt
 to a side with no hand (`chuckCrew.test.js` still greps for `commitBarSpecial`).
 
 **The board and Pub Brawl share modules, and a stored replay is the reason to
-be careful.** The PvP edge functions import `src/lib/combat/engine.js` and,
-through it, `arrivals.js`, `barService.js`, `battleUtils.js`, `GameBoard/turn.js`
-and the replay codec, and walk a stored match again against the hashes it
-recorded for as long as the replay is kept. A change to what those compute for
-an existing input needs an `ENGINE_VERSION` decision (the SQL `replay_put`
-checks the literal version too) or an option whose default keeps the old result;
-an additive export (`describeCantAttack`, `playPlainSpecial`, `openerFirst`,
-`playerEnergyForTurn`) is safe.
+be careful.** The PvP edge functions bundle `src/lib/combat/engine.js` with what
+it imports (`arrivals.js`, `barService.js`, `battleUtils.js`,
+`GameBoard/turn.js`), the replay codec and the generated `combat/catalog.js`
+(`pvp/decks.js` reads it; `catalog.test.js` fails once a card's combat fields
+move and the file does not). Each function carries its own copy from the moment
+it was deployed (see Deploy and drift guards), and walks a stored match again
+against the hashes it recorded for as long as the replay is kept. A change to
+what those compute for an existing input needs an `ENGINE_VERSION` decision (the
+SQL `replay_put` checks the literal version too) or an option whose default
+keeps the old result; an additive export (`describeCantAttack`,
+`playPlainSpecial`, `openerFirst`, `playerEnergyForTurn`) is safe.
 
 **The live example is Eggnog.** `resolveArrival({ keepEarnedHangover })` makes
 its Nice coin hand back only the sitting its own pour added, not a hangover the
@@ -1186,11 +1198,12 @@ believed only as far as an honest account could have come by cards the server
 never saw, which means the daily login (it draws unowned cards). K is bounded
 by the account's age (`claimAllowance`, from `dailyCardCeiling`, a search over
 every claiming pattern through the real `resolveLogin`, so retuning the streak
-or the reward table retunes it): 1 for a new account, 3 at a day, 6 at three, 12
-at ten, 27 at thirty, counted per deck, because a false refusal of an honest
-player costs more than the cheating it stops. The age is auth's `created_at`
-(`auth.admin.getUserById`, so `SUPABASE_SERVICE_ROLE_KEY`), asked only when a
-deck needs more than a new account's one card.
+or the reward table retunes it, once the pvp functions are redeployed: they
+bundle those files, see Deploy and drift guards): 1 for a new account, 3 at a
+day, 6 at three, 12 at ten, 27 at thirty, counted per deck, because a false
+refusal of an honest player costs more than the cheating it stops. The age is
+auth's `created_at` (`auth.admin.getUserById`, so `SUPABASE_SERVICE_ROLE_KEY`),
+asked only when a deck needs more than a new account's one card.
 
 A read that fails (`pvp_save_of`, `pack_owned`, the age, or the season for a deck
 that needs it) throws: the function answers 500 `{ ok: false, error: 'server' }`
@@ -1200,9 +1213,7 @@ is out of season.", "The house cannot confirm you own every card in that deck.
 Swap some out."). Only `pvp-queue` and `pvp-invite` call `fieldable`. The pvp
 RPCs are service-role only, so it is the one gate: SQL `pvp_deck_ok`,
 `pvp_enqueue` and `pvp_invite_create` check shape only, and any new caller must
-run `judgeDeck` first. `DAILY_REWARDS` is also in `src/lib/dailyRewardTable.js`
-(the server cannot import the store); `pvpOwnership.test.js` fails if the
-store's table and that one differ.
+run `judgeDeck` first.
 
 **Deliberate, not oversights.** Battle Pass cards are free to claim; an account
 past about ten days is believed whole; a device clock moved to an unclaimed date
@@ -1223,9 +1234,17 @@ grant") predates that and stays, being an applied migration.
 whoever is mid-move and dropping the bump would change every stored replay hash,
 so the engine is left alone and the emote is rationed), `server` (a failing
 `rpc()` answers `{ ok: false, error: 'server', message: SERVER_LINE }`, with
-`SERVER_LINE` from `src/lib/pvp/lines.js` and the database's own words in Sentry
-tagged `pvp-rpc:<name>`; an uncaught throw is a 500 with no message), and the
-open reasons `taken` and `busy` from `pvp_open_direct`.
+`SERVER_LINE` from `src/lib/pvp/lines.js`; an uncaught throw is a 500
+`{ ok: false, error: 'server' }` with no message), and the open reasons `taken`
+and `busy` from `pvp_open_direct`.
+
+What Sentry is told, and so what to search for: `pvp-rpc:<name>` is the
+database's own words from a failed `rpc()` (`pvp_close_orphans` reports under it
+too, except where it is simply not migrated in yet, which is not a fault),
+`pvp-<function>` (`pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout`) is an
+uncaught throw, `pvp-timeout` is also one match the sweep could not end (the
+sweep goes on to the next), and `pvp-invite-fill` is a lost invite fill, the
+fallback described below.
 
 A stored move is small: `intentForStore` (`src/lib/pvp/authority.js`) builds it
 field by field (`type`, `instanceId`, `attackerId`, `targetId`, `tauntId`,
@@ -1375,13 +1394,16 @@ answers 503 "unconfigured"; the browser's half is `VITE_VAPID_PUBLIC_KEY`
   logs. **Nothing replays an unsent row** (an owner decision); to replay one by
   hand POST `{"outbox_id": "<uuid>"}` with the service role key.
 - **A sign-out has to release the device's subscription.** A row is keyed
-  `(user_id, endpoint)` and only the signed-in player may delete it, so the
-  release (`disablePushSubscription`) must run while the session is still live,
-  or a shared device keeps receiving a departed account's pings until that
-  account turns them off. The ways out of a session are Settings' Sign Out, the
-  provider's `logout` in `auth.jsx` and the deletion in `AccountData.jsx`;
-  `grep -rn disablePushSubscription src` shows which of them call it, and a
-  sign-out that leaves the subscription behind is a defect.
+  `(user_id, endpoint)` and only the signed-in player may delete it
+  (`delete_push_subscription` binds `auth.uid()`), so the release must run
+  while the session is still live, or a shared device keeps receiving a
+  departed account's pings until that account turns them off. The ways out that
+  keep the account are Settings' Sign Out and the provider's `logout` in
+  `auth.jsx`; deleting the account takes its rows with it (`delete_my_account`
+  deletes the auth user, and `user_id` cascades). Read both handlers for the
+  release, called directly or through a helper in `src/lib/push/client.js` (the
+  row goes through the `delete_push_subscription` RPC), and treat a sign-out
+  that leaves the subscription behind as a defect.
 
 ### Code Splitting & Bundle Weight
 
@@ -1728,16 +1750,25 @@ has to be ordered. **The web client** goes live when Vercel builds `main`
 (`vercel.json`); that is automatic only if the Vercel project is connected to
 the repository in its Git settings (`docs/LOCAL_CI.md`), otherwise it waits for
 `npx vercel --prod`. Browsers keep an old bundle for days, and a tab open
-across a deploy asks for chunks that are gone (see The shell). **SQL
-migrations and edge functions** reach the project when
-`.github/workflows/deploy-supabase.yml` runs (a push to `main` touching
-`supabase/migrations/**`, `supabase/functions/**`, `supabase/config.toml` or
-the script, or `workflow_dispatch`) or when the owner runs
-`npm run deploy:supabase`. GitHub Actions on this account may be billing-locked
-(`docs/LOCAL_CI.md`), so look at the repository's Actions tab before assuming a
-merge reached the project; `npm run deploy:supabase -- --dry-run` lists what
-the project is missing and posts nothing. **Secrets and
+across a deploy asks for chunks that are gone (see The shell), so an old client
+meets new SQL and functions for as long as that lasts. **Secrets and
 `supabase/ops/`** are applied by a person, always.
+
+**SQL migrations and edge functions** reach the project when
+`.github/workflows/deploy-supabase.yml` runs or when the owner runs
+`npm run deploy:supabase`. The workflow runs on a push to `main` that touches
+`supabase/migrations/**`, `supabase/functions/**`, `supabase/config.toml`,
+`scripts/deploy-supabase.sh` or the workflow file itself, and on
+`workflow_dispatch`; a push that touches only `src/` runs nothing there,
+although the edge functions bundle `src/` files (the shared-engine row below).
+With Actions working, such a merge is the deploy (`migrate`, then `functions`,
+which `needs: migrate`), so what must come first (the duplicate query and
+`PAYMENT_PROVIDER` in the money row) is done before the merge, and Vercel builds
+the web client from the same merge whether or not that run succeeds. GitHub
+Actions on this account may be billing-locked (`docs/LOCAL_CI.md`), so look at
+the repository's Actions tab before assuming a merge reached the project;
+`npm run deploy:supabase -- --dry-run` lists what the project is missing and
+posts nothing.
 
 `scripts/deploy-supabase.sh` (the workflow's two jobs call it too: `migrate`
 with `--no-functions`, then `functions` with `--no-migrations`): it applies
