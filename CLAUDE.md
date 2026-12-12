@@ -108,12 +108,11 @@ inventory in `cloudSave.test.js` (Cloud save); `shortcutReceipts.test.js` and
 `BarTab.test.jsx` (Store & progression); `sentry.test.js` and
 `sentry.sdk.allowed.test.js` / `sentry.sdk.refused.test.js` (the door and crash
 reporting). Five of those (`refusalCopy`, `accountData`, `inviteNotice`,
-`push/client`, `Settings.pings`) read the migrations themselves through
-`src/lib/migrationSql.js`, a test-only helper with its own test (the newest
-definition wins, comments are cut; nothing in the game imports it), so a
-figure, a window or a switch in the copy is held to the SQL it describes. A
-test is the only gate for a claim a document makes: when a document and a table
-disagree, the fix goes in the same change as the test that would have caught it.
+`push/client`, `Settings.pings`) read the migrations through
+`src/lib/migrationSql.js`, a test-only helper with its own test, so a figure, a
+window or a switch in the copy is held to the SQL it describes. A test is the
+only gate for a claim a document makes: when a document and a table disagree,
+the fix goes in the same change as the test that would have caught it.
 
 End-to-end tests (`npm run test:e2e`, Playwright, `e2e/`; 33 specs, list them
 with `ls e2e/*.spec.js`) boot the real app hermetically (fake session seeded in
@@ -239,11 +238,10 @@ All game state lives in `src/stores/gameStore.js`:
 
 The store is the single source of truth. Components read via hooks and dispatch
 actions; no prop drilling for game state. `DAILY_REWARDS` is declared once, in
-`src/lib/dailyRewardTable.js` (pure data with no imports: the server's ownership
-check cannot import the store, and Deno resolves no `@/` alias), and the store
-imports and re-exports that same array, not a copy.
-`_shared/pvpOwnership.test.js` pins the identity (`toBe`) and `gameStore.test.js`
-that no claim changes a row (see Pub Brawl).
+`src/lib/dailyRewardTable.js` (pure data with no imports, because the server's
+ownership check cannot import the store); the store imports and re-exports that
+same array, not a copy. `_shared/pvpOwnership.test.js` pins the identity and
+`gameStore.test.js` that no claim changes a row (see Pub Brawl).
 
 `SAVE_FIELDS` is `Object.keys(initialState)`, and everything that copies a
 save is built from it: the cloud save, the parked save, the backup. A field
@@ -388,15 +386,13 @@ keeps that a player paid for: gems above `STARTING_GEMS`, Premium and Legendary
 packs, a running Coin Doubler, any cosmetic, and **every boolean the reset keeps
 bar the `LEDGER_FLAGS` (`firstConvenience`, a record)**, so the Shortcut flags
 (`instantOpen`, `decksUnlocked`, `storageUnlocked`, `bonusDeckSlot`) and this
-season's Premium Pass count without being listed. The gems that bought a
-Shortcut are spent, so on a save never synced the flag is the only sign, and a
-save whose only sign is something the test misses reads as fresh to rule 5 and
-is replaced by the account's. The key inventory in `cloudSave.test.js` names
-every key `keptThroughReset` returns, with a save setting only that key, and
-fails on a key it was not told about or one answered differently from how it
-was filed (held, or a record), so a new key is decided on and never counted or
-missed by default; a paid item that is not a boolean needs its own threshold in
-`holdsPaidItems`.
+season's Premium Pass count unlisted. The gems that bought a Shortcut are spent,
+so on a save never synced the flag is the only sign, and a save whose only sign
+the test misses reads as fresh to rule 5 and is replaced by the account's. The
+key inventory in `cloudSave.test.js` sets each key `keptThroughReset` returns
+alone and fails on a key it was not told about or one answered differently from
+how it was filed (held, or a record), so a new key is decided on, not counted or
+missed by default; a paid item that is not a boolean needs its own threshold.
 
 App holds Daily Rewards and the first-run tutorial until the save is settled
 for this sign-in (`saveReady`: the first decision has settled —
@@ -472,13 +468,10 @@ session lasts). Supabase's Site URL, redirect allow-list and SMTP must be set
 for any of it to work (DEPLOYMENT.md, "Auth: Site URL, redirect URLs and
 email").
 
-**Signing out.** Both ways out that keep the account, Settings' Sign Out and the
-provider's `logout`, let go of this device's push subscription before the
-session ends (`releasePushForSignOut`, bounded; see Push), then call
-`supabase.auth.signOut()`. The provider imports the push client on demand, so
-the entry chunk does not carry it, and waits at most `LOGOUT_RELEASE_MS` (4 s)
-for it before signing out regardless. `Settings.signout.test.jsx` and
-`auth.logout.test.jsx` pin both paths.
+**Signing out.** Settings' Sign Out and the provider's `logout` release this
+device's push subscription before `signOut()` (see Push); the provider imports
+the push client on demand and waits at most `LOGOUT_RELEASE_MS` (4 s) for it.
+`Settings.signout.test.jsx` and `auth.logout.test.jsx` pin both paths.
 
 ### The door: the first-launch age check
 
@@ -706,28 +699,27 @@ browser never sends a price; `ccbill-webhook/index.ts` with its decisions in
   any account and any bundle. **The till** (the FlexForm promoted to live, or a
   web build with `VITE_PAYMENT_PROVIDER=ccbill`) **stays shut until** either (A)
   CCBill's own DataLink lookup confirms the billed amount (**not built**), or
-  (B) `CCBILL_WEBHOOK_IPS` is set and the address header has been proved against
-  the real platform end to end, over IPv4 (a forged request refused, a CCBill
-  test post accepted: the seven steps of "Prove the address header" in the doc).
-  **The salt is not the till.** It is the server's CCBill switch (without it
-  `ccbill-checkout` answers 503 and the webhook 500), and the proof cannot run
-  without it, so it goes on once, immediately before step 6, in one command with
-  `CCBILL_WEBHOOK_IPS` and `DENO_ENV=production`, while the form is not live and
-  the build is not on `ccbill`. The comment at the head of `index.ts` still says
-  "do not set `CCBILL_SALT`" until A or B; read it as the doc does, since B
-  cannot be met otherwise.
+  (B) `CCBILL_WEBHOOK_IPS` is set and the address header has been proved
+  against the real platform end to end, over IPv4 (a forged request refused, a
+  CCBill test post accepted: "Prove the address header" in the doc). **The salt
+  is not the till**: it is the server's CCBill switch (without it
+  `ccbill-checkout` answers 503 and the webhook 500) and the proof cannot run
+  without it, so it goes on once, in one command with `CCBILL_WEBHOOK_IPS` and
+  `DENO_ENV=production`, immediately before the proof's first post to the real
+  function, while the form is not live and the build is not on `ccbill`. The
+  comment at the head of `index.ts` still says "do not set `CCBILL_SALT`" until
+  A or B; read it as the doc does, since B cannot be met otherwise.
 - `webhookConfigProblem({ salt, allowlist, env })` makes the function answer
   500 "Webhook not configured" (the problem goes to the log) without
-  `CCBILL_SALT`; when `DENO_ENV` is `production`, without `CCBILL_WEBHOOK_IPS`;
-  and **in every environment**, when a list is set and any entry is not an IPv4
-  address or an IPv4 block written `address/1-32` (`ipEntryValid`: no `/0`, no
-  trailing slash, no IPv6, no hostname), instead of skipping the entry. A list
-  once set fails closed, and a caller whose address reads as IPv6 matches
-  nothing (403). The caller's address is read from one header, named by
-  `CCBILL_WEBHOOK_IP_HEADER` (default `cf-connecting-ip`), taking the
-  right-most hop (`clientIpFromHeaders`): never `x-real-ip` and never the left
-  end of `x-forwarded-for`, which the caller writes. Which header the host
-  overwrites is a fact to measure, not assume.
+  `CCBILL_SALT`; without `CCBILL_WEBHOOK_IPS` when `DENO_ENV` is `production`;
+  and **in every environment** when a list is set and any entry is not an IPv4
+  address or an IPv4 block `address/1-32` (`ipEntryValid`: no `/0`, no trailing
+  slash, no IPv6, no hostname), rather than skip it. A list once set fails
+  closed, and a caller whose address reads as IPv6 matches nothing (403). The
+  caller's address is read from one header, named by `CCBILL_WEBHOOK_IP_HEADER`
+  (default `cf-connecting-ip`), taking the right-most hop (`clientIpFromHeaders`):
+  never `x-real-ip` and never the left end of `x-forwarded-for`, which the caller
+  writes. Which header the host overwrites is a fact to measure, not assume.
 - A sale is fulfilled on `NewSaleSuccess` after the amount and currency match
   the server's table; `Refund` (full amount only), `Chargeback` and `Void`
   reverse through `reverse_gem_purchase`. CCBill has no restore path: unlike
@@ -786,17 +778,16 @@ flags above say otherwise:
   the buyer's balance (gems already spent on server-recorded Shortcuts are not
   there to take) and writes what it actually took to `purchases.gems_reversed`;
   `restore_gem_purchase` gives back exactly that
-  (`20261212110100_restore_what_was_reversed.sql`). A NULL figure, a purchase
-  reversed before the column existed, restores the whole bundle as it always
-  did. The balance row is locked before it is read, so a Shortcut bought at
-  the same moment cannot slip between the read and the debit (an overlap
-  section of `scripts/check-migrations.sh` pins the locks). A dispute won for a
-  sale whose account is gone (`purchases.user_id` is ON DELETE SET NULL, and
-  `delete_my_account` keeps the sale) skips the balance write, still marks the
-  sale completed and answers `restored`; it used to raise 23502, so the webhook
-  answered 500 and Stripe retried for days. That is an edit of
-  `20261212110100` after its first commit, which the deploy script does not
-  carry to a project that already applied it (see Deploy and drift guards).
+  (`20261212110100_restore_what_was_reversed.sql`; a NULL figure, a purchase
+  reversed before the column existed, restores the whole bundle). The balance
+  row is locked before it is read, so a Shortcut bought at the same moment
+  cannot slip between the read and the debit (an overlap section of
+  `scripts/check-migrations.sh` pins the locks). A dispute won for a sale whose
+  account is gone (`purchases.user_id` is ON DELETE SET NULL, and
+  `delete_my_account` keeps the sale) skips the balance write and answers
+  `restored`; it used to raise 23502, so the webhook answered 500 and Stripe
+  retried for days (an in-place edit of `20261212110100`: see Deploy and drift
+  guards).
 - `supabase/functions/stripe-webhook/eventRouting.js` — the decision layer
   (which event means fulfil / reverse / restore / ignore), extracted as pure JS
   with no Deno or network imports so Vitest can reach it. `vitest.config.js`
@@ -862,12 +853,11 @@ the Approval and Denial addresses out of `docs/payments-ccbill.md`), or
   `settlePendingPurchase()` (`src/hooks/settlePendingPurchase.js`) settles on
   each return to the tab, so a buyer who left the screen early still gets the
   gems without a reload, or hears why not. With `VITE_SUPPORT_EMAIL` set, the
-  screen offers a mailto carrying the checkout reference. The screen holds the
-  account the save belongs to (`ownerUserId`) for the whole check, reads the
-  balance for it and credits it with `reconcileServerGems(balance, forUserId)`,
-  as `settlePendingPurchase` does, so a sign-out and sign-in on a shared device
-  inside the read cannot credit one account's balance to the other; a store with
-  no owner has none to hold (`PurchaseSuccess.test.jsx`).
+  screen offers a mailto carrying the checkout reference. It holds the account
+  the save belongs to (`ownerUserId`) for the whole check and credits with
+  `reconcileServerGems(balance, forUserId)`, as `settlePendingPurchase` does, so
+  a sign-out and sign-in on a shared device inside the read cannot credit one
+  account's balance to the other (`PurchaseSuccess.test.jsx`).
 - A `paid` return has nothing to look up, so it gets a **watch**:
   `createPaymentWatch` re-reads the account's gem balance on the same schedule
   until the gems turn up or the checks run out, and says so in the House voice
@@ -1361,6 +1351,13 @@ names, stored under the **new** hash and checked by `logProblem` again.
 `bad`, `size`, `incompatible`, `deck`, `hash`, `slow`, `full`, `missing`,
 `private`, `server`. `guards.test.js` pins the order.
 
+Two failures of a save reach the error reporter (`captureEdgeError`: a Sentry
+event with `function: replay-save` when `SENTRY_DSN` is set, and the log): a pace
+that could not be asked (the player gets `server`; the log names the migration
+that cures a missing `replay_throttle`, `THROTTLE_MISSING_LINE`) and an engine
+that throws on a log that passed `logProblem` (the player gets `bad`). A failing
+`replay_put` is only logged, and `replay` is not wrapped in `withSentry`.
+
 **Who may watch.** A friends or public tape is watchable by viewers who follow
 the owner (befriending writes a follow each way). A blocked pair is excluded from
 the follows branch and the feed, and `follow_player` refuses a blocked pair with
@@ -1392,6 +1389,15 @@ the saver's tapes", "replay_unshare").
   `list_friend_requests` no longer return `discord_name`. `handleVisibility` in
   `src/lib/social/friends.js` prints that rule to the player, so change the SQL
   and the line together.
+- **Capability flags.** The client goes live at merge and the SQL when applied,
+  so a sentence true only after a migration is printed only while a
+  `feature_flags` row says so (`flagEnabled(key, false)`: an absent row is off),
+  and the migration seeds the row in the transaction that changes the behaviour
+  (`INSERT ... ON CONFLICT (key) DO NOTHING`, so a replay does not switch back on
+  a flag the owner turned off). The one case is `handles_for_pals`
+  (`HANDLES_FLAG`): `handleVisibility` prints its three masked-handle sentences
+  only while it reads on, and otherwise says only "Pals can see the handle(s) you
+  link."; `check-migrations.sh` pins the row's seeding and its grants.
 - **Names other players read** (`20261212150100_clean_names.sql`).
   `social_clean_name` strips control, bidirectional and invisible format
   characters and angle brackets from a linked login's display name, falling back
@@ -1401,9 +1407,58 @@ the saver's tapes", "replay_unshare").
   combining or filler character (the harness runs its Unicode cases only on a
   UTF8 database and prints a NOTICE when it skips). `social_name_reserved` keeps
   the house's own names (an optional leading "The", letters only, look-alike
-  digits folded) out of `set_player_username` ("That name is spoken for") and
-  `upsert_player_profile` (`Player_<uid8>` instead). Names are not unique: every
-  account is "Fresh Meat" before it picks one.
+  digits folded) out of `set_player_username` ("That name is spoken for"),
+  `upsert_player_profile` (`Player_<uid8>` instead) and, from
+  `20261212170000_reserved_names_gangs_and_decks.sql` (it needs `150100` first and
+  touches no stored row), `create_gang` (the same refusal, SQLSTATE 22023) and
+  `publish_ghost` (a reserved label becomes "Saved deck"). **Not covered:** the
+  name a Pub Brawl seat is opened under (`safeName` in `src/lib/social/ladder.js`
+  checks characters and length only; closing it means redefining `pvp_enqueue`,
+  `pvp_invite_create` and `pvp_open_direct` from the `20261212120400` bodies and
+  checking what a stored replay's hash covers, the seat names being in it), and
+  a rename made offline, which reaches Pub Brawl unchecked. Names are not unique:
+  every account is "Fresh Meat" before it picks one.
+- **The rename has a contract.** `setPlayerUsername` (`src/utils/supabaseClient.js`)
+  never throws and answers `{ ok: true, name }` or `{ ok: false, message, refused }`;
+  `refused` is true only when a rule of `set_player_username` ruled on the name,
+  never for a transport failure or a missing function. Player Stats applies the
+  name locally first: a refusal puts the previous name back (only while the store
+  still holds the applied one) and shows the server's line; with no ruling the
+  name stays on this device and the line says only that it has not reached the
+  leaderboard (`NAME_NOT_SENT`). One rename is out at a time (Save is disabled
+  meanwhile).
+- **Lifting a block.** `list_blocked_players()` (`20261212180000`) answers the
+  caller's own blocks, newest first, 200 at most, and is the only way a client
+  reads `player_blocks`; blocks past the newest 200 stay in force, unlisted.
+  `unblock_player` lifts only the caller's own block, so a pair who blocked each
+  other stays shut, and friendship and follows do not come back. The Friends
+  panel's Blocked section shows only when the list loaded with someone in it, so
+  an old server (`loadBlockedPlayers` answers `unavailable`) leaves the panel as
+  it was; Block takes two presses (`BLOCK_ARMED_MS`). `social/client.blocked.test.js`
+  pins the rest.
+- **What a refusal says.** One reason code answers in unrelated places (`capped`
+  alone is a follow limit, a full gang, the cup, two ladder windows and an
+  invite's uses), so `reasonText(result, context)` in `src/lib/social/client.js`
+  takes where the player asked (`SOCIAL_CONTEXT_REASONS`; figures in
+  `SOCIAL_LIMITS`), and a new place that can answer `capped` needs a context. The
+  follow line says "or more" because accepting a friend request follows without
+  counting. `refusalCopy.test.js` reads the figures, windows and reachable
+  reasons out of the newest migrations. The shared `slow` line ("The bar needs a
+  minute.") is still wrong for an hour or day window outside the invite and
+  account paths (open); account actions say their own window through
+  `accountActionMessage(error, fallback, action)` (`src/lib/accountData.js`:
+  `'export'`, `'delete'` or `'staff'`; `accountData.test.js` fails a call naming
+  none).
+- **Invites and dares.** A `?friend=` link is decided by `inviteNotice`
+  (`src/lib/social/inviteNotice.js`, wired from App's effect): a refusal is a
+  queued announcement ("Invite refused"); an answer that never came (offline, a
+  server error, `unavailable`) says nothing and keeps the stored code; a link the
+  server ruled on leaves storage and the address; `redeemOnce` keeps one
+  redemption per account and code in flight. The code lives in App's state for
+  the page's life, so another account signing in on the same load redeems it too
+  (open). A dare to a pal is only a message (`LIVE_DARE_NOTICE`): nothing
+  fulfils `friend_challenges`, so nothing starts by itself, and Pub Brawl is
+  where a live fight happens.
 - **The export** (`export_my_data`, `20261212150300`) returns every user-keyed
   table's own rows: never a secret or a capability (keys, codes, payment
   references, tokens), other players by display name only, and a `left_out` note.
@@ -1449,12 +1504,34 @@ answers 503 "unconfigured"; the browser's half is `VITE_VAPID_PUBLIC_KEY`
   (`delete_push_subscription` binds `auth.uid()`), so the release must run
   while the session is still live, or a shared device keeps receiving a
   departed account's pings until that account turns them off. The ways out that
-  keep the account are Settings' Sign Out and the provider's `logout` in
-  `auth.jsx`; deleting the account takes its rows with it (`delete_my_account`
-  deletes the auth user, and `user_id` cascades). Read both handlers for the
-  release, called directly or through a helper in `src/lib/push/client.js` (the
-  row goes through the `delete_push_subscription` RPC), and treat a sign-out
+  keep the account, Settings' Sign Out and the provider's `logout` in `auth.jsx`,
+  both call `releasePushForSignOut` (`src/lib/push/client.js`) before `signOut()`:
+  bounded (3 s) and never throwing, it removes the local marker first, then
+  unsubscribes the browser and calls the RPC in parallel, and answers `{ ok,
+  released, timedOut? }`. Settings saves first (`saveNow`) and puts the pings
+  back (`enablePushSubscription`, not awaited) if the sign-out itself fails after
+  a release. A session that ends another way (a refresh token that stops working)
+  releases nothing; deleting the account takes its rows with it. Treat a sign-out
   that leaves the subscription behind as a defect.
+- **Signing in puts the subscription back.** The account's switch outlives a
+  release, so once `my_notification_prefs` answers `enabled: true` the push
+  runtime calls `rearmPushSubscription({ userId })` (not awaited). It never
+  prompts or throws, does nothing without a user id, push support, the VAPID key,
+  (on iOS) the Home Screen install, a granted permission or a registered worker,
+  and is bounded (`REARM_TIMEOUT_MS`, 10 s). It saves again only when the marker
+  `terrible-teddies-push-registered` (`{ uid, endpoint, at }`, a localStorage key
+  beside the save, outside `SAVE_FIELDS`, wiped by `clearLocalAccount`) is
+  missing, for another account or endpoint, or older than `REARM_EVERY_MS` (12
+  h); the release and `disablePushSubscription` remove it first.
+- **What Settings says.** A line for each reason turning pings on can be refused
+  with (`PUSH_NOTES` and `PUSH_NOTE_FALLBACK` in `src/lib/push/copy.js`), pinned
+  by `push/client.test.js` to what `enablePushSubscription` and the newest
+  `save_push_subscription` can answer. Settings offers only the switches whose
+  kind something sends: no "Your turn" switch, because nothing calls
+  `push_your_turn`, and the Dares line promises a dare or an accepted friend
+  request, not a dare picked up, since `accept_friend_challenge` has no caller.
+  `Settings.pings.test.jsx` fails with "this kind is sent now: add its switch
+  back" the day a sender is wired.
 
 ### Code Splitting & Bundle Weight
 
@@ -1495,8 +1572,9 @@ import put it and its tail on the boot path for everyone, and dragged
 `effects` into the modulepreload list. The sign-in screen warms it when the
 browser is idle, because the practice hand is the way in for a new device
 (`Auth.jsx`). Further lazy edges: `cloudSave` (App, with the sign-in), the
-social client, presence, links and the push runtime (App, after sign-in),
-`productEvents` (and `web-vitals` behind it), `PasswordRecovery` (auth.jsx, a
+social client, presence, links and the push runtime (App, after sign-in), the
+push client (a chunk of its own; the runtime, Settings and, at sign-out,
+`auth.jsx` import it), `productEvents` (and `web-vitals` behind it), `PasswordRecovery` (auth.jsx, a
 recovery landing only), `ForgotPassword` (Auth.jsx), `LegalPage` and
 `AdminDashboard` (main.jsx, by address), the drawn achievement toast
 (`src/lib/achievementAnnouncements.js`, with the first unlock), and Daily
@@ -1553,15 +1631,14 @@ them at your peril:
   `src/lib/social/presence.js`, `src/lib/push/runtime.js` and
   `src/lib/pvp/client.js`, which get the real client in a lazy
   `RealtimeClient-*` chunk. **A fourth module that needs Realtime has to be
-  added to that list.** The stub's own error text and header comments still
-  say "aliased" and "remove that alias", which is true of Storage only. The
-  real package is built on `@supabase/phoenix`, which the `supabase` catch-all in
-  `manualChunks` would also swallow: both are exempted there, because left in it
-  ~26 kB (8 kB gzip) of websocket client shipped on every first paint behind a
-  stub meant to keep it off. `src/stubs/realtimeChunks.test.js` fails if either
-  returns to the preloaded chunk, and `src/stubs/supabase-stubs.test.js` reads
-  the installed supabase-js and fails if an upgrade starts importing or calling
-  something the stubs do not provide.
+  added to that list.** The real package is built on `@supabase/phoenix`, which
+  the `supabase` catch-all in `manualChunks` would also swallow: both are
+  exempted there, because left in it ~26 kB (8 kB gzip) of websocket client
+  shipped on every first paint behind a stub meant to keep it off.
+  `src/stubs/realtimeChunks.test.js` fails if either returns to the preloaded
+  chunk, and `src/stubs/supabase-stubs.test.js` reads the installed supabase-js
+  and fails if an upgrade starts importing or calling something the stubs do not
+  provide.
 
 Two runtime dependencies were also removed outright, because nothing consumed
 them: **react-router-dom** (no `Route`, `Link`, `useNavigate` or `useParams`
@@ -1573,22 +1650,22 @@ Don't re-add either without a consumer.
 Where it stands (`npm run build`, 2026-12-12, Vite 7.3.7, with
 `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` set to the placeholders the e2e
 config uses; Vite's own raw / gzip figures). What the page itself loads:
-`index-*.js` 57.00 / 20.26 kB, with `react` 142.41 / 45.83 and `supabase`
-128.72 / 32.92 on the modulepreload list, and `index.html` 18.22 / 6.06; CSS is
-157.38 / 27.39. What a returning player then fetches before the menu: `App`
-150.99 / 54.09 and what it imports statically (`gameStore` 112.79 / 36.96,
+`index-*.js` 57.65 / 20.52 kB, with `react` 142.41 / 45.83 and `supabase`
+128.73 / 32.98 on the modulepreload list, and `index.html` 18.22 / 6.06; CSS is
+157.43 / 27.40. What a returning player then fetches before the menu: `App`
+151.46 / 54.30 and what it imports statically (`gameStore` 112.79 / 36.96,
 `animations` 114.76 / 37.92, `ui` 29.55 / 10.04, `seasons`, `AuthField`,
 `medallion`, `NeonSign`, `paymentProvider`, each under 8 kB).
 
-On demand: `GameBoard` (Howler inside) 170.88 / 58.82, `TheDoor` 5.67 / 2.47
-(only a device with no answer), `SocialHouse` 42.41 / 12.41, `Shop` 34.70 /
-11.17, `Settings` 32.30 / 10.62, `PubBrawl` 15.34 / 5.44, `PurchaseSuccess`
-12.77 / 4.45, `cloudSave` 12.64 / 4.89, `effects` 10.67 / 4.28, `LegalPage`
-6.04 / 2.59, `RealtimeClient` 57.29 / 16.89, `sentry` 144.84 / 50.05,
-`web-vitals` 8.92 / 3.36 and `posthogClient` 226.58 / 75.58 (the last three
-behind their gates). Building with the checked-in `.env` inlines a different
-Supabase URL and key and reads 0.41 kB bigger on the entry (57.41 / 20.46);
-compare like with like. Re-measure and read the gzip column; a new chunk in
+On demand: `GameBoard` (Howler inside) 170.88 / 58.81, `TheDoor` 5.67 / 2.47
+(only a device with no answer), `SocialHouse` 45.03 / 13.20, `Shop` 34.70 /
+11.17, `Settings` 30.93 / 10.18, `PubBrawl` 15.34 / 5.44, `PurchaseSuccess`
+12.82 / 4.46, `cloudSave` 12.69 / 4.93, `effects` 10.67 / 4.28, the push client
+4.92 / 2.04, `LegalPage` 6.04 / 2.59, `RealtimeClient` 57.29 / 16.89, `sentry`
+144.84 / 50.05, `web-vitals` 8.92 / 3.36 and `posthogClient` 226.58 / 75.58 (the
+last three behind their gates). Building with the checked-in `.env` inlines a
+different Supabase URL and key and reads 0.41 kB bigger on the entry (58.06 /
+20.72); compare like with like. Re-measure and read the gzip column; a new chunk in
 index.html's modulepreload list, or a lazy module's code turning up in
 `index-*.js`, is the thing to look for. Figures from before the game was its
 own chunk (an entry of 298.61 kB, with the store and the menu in it) are not
@@ -1785,9 +1862,9 @@ Secrets (`supabase secrets set`; a value is never written to a file, and
 | `ccbill-checkout` | `CCBILL_ACCOUNT_NUMBER`, `CCBILL_SUBACCOUNT`, `CCBILL_FLEXFORM_ID`, `CCBILL_SALT`, `ALLOWED_ORIGIN`, `DENO_ENV`, plus the three `SUPABASE_*` above |
 | `ccbill-webhook` | `CCBILL_SALT`, `CCBILL_WEBHOOK_IPS`, optional `CCBILL_WEBHOOK_IP_HEADER`, `DENO_ENV`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` |
 | `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout` | `ALLOWED_ORIGIN`, `DENO_ENV`, `PVP_CRON_SECRET` (the scheduler-called ones), optional `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE`, and `PVP_TURN_MS` / `PVP_MULLIGAN_MS` (load tests only, `docs/LOADTEST.md`); the platform's `SUPABASE_JWKS` verifies session tokens (`_shared/jwt.ts`); `SUPABASE_JWT_SECRET` or `JWT_SECRET` exist on a local stack only |
-| `replay` | `ALLOWED_ORIGIN`, `DENO_ENV`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` |
+| `replay` | `ALLOWED_ORIGIN`, `DENO_ENV`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, optional `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` (the save's reporter, see Replays and sharing) |
 | `replay-prune` | `PVP_CRON_SECRET`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` |
-| `send-push` | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_SERVICE_ROLE_JWT` (the legacy service-role JWT a database webhook sends, for projects whose injected key is not a JWT; `docs/PUSH_SETUP.md`), `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` |
+| `send-push` | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_SERVICE_ROLE_JWT` (the legacy service-role JWT a database webhook sends, for projects whose injected key is not a JWT; `docs/PUSH_SETUP.md`), `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, optional `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` |
 
 `ALLOWED_ORIGIN` is the production origin for CORS and, for checkout, the
 redirect: matched exactly. `DENO_ENV=production` is what stops the functions
@@ -1809,18 +1886,31 @@ meets new SQL and functions for as long as that lasts. **Secrets and
 `.github/workflows/deploy-supabase.yml` runs or when the owner runs
 `npm run deploy:supabase`. The workflow runs on a push to `main` that touches
 `supabase/migrations/**`, `supabase/functions/**`, `supabase/config.toml`,
-`scripts/deploy-supabase.sh` or the workflow file itself, and on
-`workflow_dispatch`; a push that touches only `src/` runs nothing there,
-although the edge functions bundle `src/` files (the last row of the table
-below).
+`scripts/deploy-supabase.sh`, the workflow file, or one of **thirty `src/`
+files**, and on `workflow_dispatch`. The thirty are the files the functions
+bundle (the last row of the table below), named one by one and never as
+`src/**`, so a change to a screen deploys nothing; `supabase/bootstrap.sql` and
+`supabase/ops/` start nothing. `deployScripts.test.js` walks the functions'
+static relative imports (tests aside) and fails, with a paste-ready line per
+file, when one is missing from the list. It cannot see a file read at run time
+(none exists) or an import map, so it fails too if an import map, a Deno config
+file or `static_files` appears.
+
 With Actions working, such a merge is the deploy (`migrate`, then `functions`,
 which `needs: migrate`), so what must come first (the duplicate query and
 `PAYMENT_PROVIDER` in the money row) is done before the merge, and Vercel builds
-the web client from the same merge whether or not that run succeeds. GitHub
+the web client from the same merge whether or not that run succeeds. A run
+applies every pending migration and redeploys all eleven functions whatever
+changed, so it is a no-op only when the project already equals `main`: **the
+first run after a stretch with no deploy (Actions locked, nobody running the
+script) ships every change `main` holds**, `create-checkout-session` among them
+(its deploy closes the Stripe till until `PAYMENT_PROVIDER=stripe`). GitHub
 Actions on this account may be billing-locked (`docs/LOCAL_CI.md`), so look at
 the repository's Actions tab before assuming a merge reached the project;
-`npm run deploy:supabase -- --dry-run` lists what the project is missing and
-posts nothing.
+locked, a change to one of the thirty files is deployed by hand with
+`npm run deploy:supabase -- --no-migrations`. `--dry-run` posts nothing: it lists
+the migrations the project lacks and the functions it would deploy (all of them;
+it cannot say which differ from what is live).
 
 `scripts/deploy-supabase.sh` (the workflow's two jobs call it too: `migrate`
 with `--no-functions`, then `functions` with `--no-migrations`) applies every
@@ -1873,9 +1963,7 @@ apply those files by hand, in filename order, then run the script. Measured on a
 scratch Postgres 16: a database built from the older bootstrap and taken by the
 script as far as `20261110120000`, then given the four by hand and every later
 file, matched a straight-through migration in its catalogue (functions with
-their grants, policies, indexes and constraints); and, while `public.pack_catalog`
-is absent, the current `bootstrap.sql` run over such a database matched a fresh
-bootstrap build.
+their grants, policies, indexes and constraints).
 
 Any false with `past_economy` true: stop and compare each file's objects with
 the live catalogue, because **a baseline-era file must never be run whole over
@@ -1889,15 +1977,21 @@ holding nothing past the baseline (no `public.pack_catalog`).
 
 **`supabase/bootstrap.sql`** is the rebuild path: the schema of an empty
 project in one transaction (it lands whole or not at all), equal to the
-migrations through `BASELINE` minus their one-time backfills, safe to run
-again, refusing a database that already holds `public.pack_catalog` (the first
-table a post-baseline migration, `20261110120000_pack_economy`, creates). Run it
-in the SQL editor, or with `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f
-supabase/bootstrap.sql` where the editor balks at its size (about 146 kB), as a
-role that owns `public` and can create a trigger on `auth.users`. Never also
-`supabase db push` the migrations at or before `BASELINE` onto a database it
-built, and when `BASELINE` moves, bring the file up to it and move the sentinel
-to a table the new baseline's successor creates.
+migrations through `BASELINE` minus their one-time backfills. **Run it only
+while no file after `BASELINE` has been applied.** Its guard refuses (a
+`RAISE EXCEPTION`, nothing touched) a database that holds `public.pack_catalog`,
+the first table a post-baseline migration, `20261110120000_pack_economy`,
+creates: replayed over later files it would put older function bodies back, and
+the script, which skips a name its history lists, would never put them right.
+Within the rule it is safe over an empty project, over one this file built
+(every statement is idempotent) and, measured, over one built from an older copy
+that lacked the four files above. Run it in the SQL editor, or with `psql
+"$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/bootstrap.sql` where the editor
+balks at its size (about 146 kB), as a role that owns `public` and can create a
+trigger on `auth.users`. Never also `supabase db push` the migrations at or
+before `BASELINE` onto a database it built, and when `BASELINE` moves, bring the
+file up to it and move the sentinel to a table the new baseline's successor
+creates.
 
 Two gates hold it: `src/utils/bootstrapDrift.test.js` compares the names the
 file and the chain create (in the unit suite, no database), and
@@ -1942,23 +2036,34 @@ document.
 What players see while a change is half out is the reason for the order, so
 these are the pairs that matter. A migration is applied once, by name: the
 script never runs one again, and running one a second time by hand is not
-harmless (the baseline files above). The 19 files of the `20261212` wave, run
-again together in filename order over a migrated, empty scratch Postgres 16,
-raised nothing and changed nothing in the catalogue, but one of them alone can
-put back what a later one changed (`20261212140000` alone puts its older
-`replay_share` back over the one `20261212140100` defines), so a re-run is a
-range in order, never a single file.
+harmless (the baseline files above). The 21 files of the `20261212` wave
+(`100000` to `180000`), run again together in filename order over a migrated,
+empty scratch Postgres 16, raised no error and changed nothing in the
+catalogue, and run alone each did the same except `20261212140000`, which puts
+its older `replay_share` back over the one `20261212140100` defines: a re-run is
+a range in order, never that file by itself.
+
+**Seven of the 21 were edited after their first commit** (`110100`, `120200`,
+`120400`, `150000`, `150100`, `150200`, `160000`; `git log -- <file>` shows both
+texts; `110100` now skips the balance write for a sale whose owner is gone, and
+`150200` also seeds the `handles_for_pals` flag). The script matches names, so a
+project whose history lists one keeps the text it ran. Read-only, to see which
+the project has:
+`select version, name from supabase_migrations.schema_migrations where name in ('restore_what_was_reversed', 'pvp_actions_intent_cap', 'pvp_open_locks', 'unpublish_ghost', 'clean_names', 'handles_for_pals', 'push_endpoint_allowlist');`
+No row: the wave goes in as it stands. A row: run that file's current text by
+hand (alone, over a current catalogue, it changes nothing) or put the body in a
+new migration.
 
 | Change | Order | If it lands the other way |
 |---|---|---|
 | Money: `20261212110000` to `110200`, then the changed checkout and webhook functions | SQL first, in filename order. Run the duplicate-reference query under Monetization before `110000`: the file refuses to build over duplicate payment references and names them, and a refused file stops every file after it, so the functions job never starts (the web client ships anyway). With Actions working the merge is the deploy, so that query and `PAYMENT_PROVIDER` are settled before it. | Functions first leaves the new protections off until the SQL lands. If Stripe is the live till, set `PAYMENT_PROVIDER=stripe` **before** `create-checkout-session` deploys, or its Stripe till answers "Gem shop opening soon" the moment it does; `stripe-webhook` is not gated. |
 | Pub Brawl: `20261212120000` to `120400`, then `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout` | SQL first; all four functions bundle `_shared/pvp.ts` and one version should run. `pvp-queue` and `pvp-invite` are the two that call `fieldable`. A seasonal deck needs `20261110150000_card_seasons.sql` applied, or every join with a Naughty List card answers a retryable 500. | Not exercised out of order. Watch Sentry after deploy for errors starting `account age:`, `pvp_save_of:`, `pack_owned:` or `season snapshot unavailable` (retryable 500s: a read failed, nobody was refused). |
 | Replay: `20261212140000` to `140400`, then `replay` | SQL first, all five: the function asks `replay_throttle` before every save and calls `replay_unshare` for Stop sharing. | Function first: it answers the server error (a missing or unreachable throttle is "a server error, not a free pass"), so saves and Stop sharing fail until the SQL lands. |
-| Social identity and export: `20261212150000` to `150300` | SQL before the client or in the same step. `150000` and `150100` were each edited after their first commit (`git log` on the file shows both versions): a project that applied an earlier version must run the current file by hand, because the script skips a name its history already lists (run again over the current text, either changes nothing); one that applied neither needs nothing special. | The client degrades honestly against old SQL, but the data-export sentence and the 32-character handle search describe the new SQL and are not true until it is applied. |
+| Social identity and export: `20261212150000` to `150300`, `170000` and `180000` | SQL before the client or in the same step. `170000` needs `150100` first (its bodies call `social_name_reserved`), which filename order gives; `180000` is additive. `150000`, `150100` and `150200` were edited in place (the paragraph above): a project whose history lists one keeps the earlier text. | The client degrades honestly against old SQL: the masked-handle sentences wait for the `handles_for_pals` row that `150200` seeds, and an old server hides the Blocked section. The data-export sentence describes the new `export_my_data` and is not true until `150300` is applied. |
 | Push: `20261212160000` and `send-push` | Either order. | Safe both ways (the endpoint allow-list is enforced in the function and the SQL). |
 | Presence policy: `20261212100000` | Apply, then verify: `select has_function_privilege('authenticated','public.social_uuid(text)','execute')` is true, the presence policies exist in `pg_policies` for schema `realtime`, and a real signed-in client joins a presence channel; the policy has only been exercised against a Realtime stub. | Not exercised. |
 | Binder refusal: `20261205191100_pack_spend_races.sql` | Before relying on the refusal path in the live game. | Until applied the client keeps its earlier behaviour, which is safe. |
-| Anything an edge function imports from `src/` (`grep -rn "from .*src/" supabase/functions --include=*.ts --include=*.js`, tests aside, lists the direct imports): the engine and what it imports, the replay codec, `pvp/*.js`, `houseEvents.js`, `houseRules.js`, `social/ladder.js`, `dailyRewardTable.js`, `loginStreak.js`, `data/seasonsCatalog.js` | Each function bakes the files in at deploy. The importers are `pvp-queue`, `pvp-action`, `pvp-invite` and `pvp-timeout` (through `_shared/pvp.ts`) and `replay` (through `replay/guards.js`); `send-push`, `replay-prune` and the checkout and webhook functions import nothing from `src/`. `deploy-supabase.yml` does not watch `src/`, so after a change redeploy every importer together, by hand, so that one version of the code runs: `workflow_dispatch` (it applies any pending migration first) or `npm run deploy:supabase -- --no-migrations` (every function). | Until then the functions run the code they were deployed with: a retuned engine rule or reward table (and with it K, Pub Brawl's ownership allowance) is not in force on the server, and a replay recorded by one version and walked by the other fails the server's re-walk (`playLog` answers `hash` when the walked hash differs, `incompatible` when `v` differs). A changed result for an existing input needs an `ENGINE_VERSION` decision or an opt-in option that defaults to the old result; an additive export is safe. |
+| Anything an edge function imports from `src/`: the thirty files in the workflow's `on.push.paths` (the engine and what it imports, the card tables it deals from, the replay codec, `pvp/*.js`, `houseEvents.js`, `houseRules.js`, `social/ladder.js`, `dailyRewardTable.js`, `loginStreak.js`, `data/seasonsCatalog.js`; `grep -rn "from .*src/" supabase/functions --include=*.ts --include=*.js`, tests aside, lists the direct imports) | Each function bakes the files in at deploy. The importers are `pvp-queue`, `pvp-action`, `pvp-invite` and `pvp-timeout` (through `_shared/pvp.ts`) and `replay` (through `replay/guards.js`); `send-push`, `replay-prune` and the checkout and webhook functions import nothing from `src/`. A merge that changes one of the thirty starts the workflow, which redeploys every function together, so that one version of the code runs; with Actions locked, do it by hand with `npm run deploy:supabase -- --no-migrations`. | From the web client going live until that run has finished (and for good if it stops, the `functions` job never starting after a migration the database refuses) the functions run the code they were deployed with: a retuned engine rule or reward table (and with it K, Pub Brawl's ownership allowance) is not in force on the server, and a replay recorded by one version and walked by the other fails the server's re-walk (`playLog` answers `hash` when the walked hash differs, `incompatible` when `v` differs). A changed result for an existing input needs an `ENGINE_VERSION` decision or an opt-in option that defaults to the old result; an additive export is safe. |
 
 ### Environment Variables
 
