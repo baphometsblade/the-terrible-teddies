@@ -190,6 +190,8 @@ describe('answerSave with the names an old client sends', () => {
     ['Mr\u00a0T', 'Mr T'],
     ['Ada\tBea', 'Ada Bea'],
     ['  Ada  ', 'Ada'],
+    // The old client's `name || 'You'` lets a name of nothing but spaces through.
+    ['   ', 'You'],
   ];
 
   it('keeps the night under names the bar can print, and says so in the stored hash', async () => {
