@@ -103,16 +103,16 @@ count, the chunk-recovery and notification wiring); `purchaseReturn.test.js`
 `social/refusalCopy.test.js`, `accountData.test.js` and
 `social/inviteNotice.test.js` (Social identity and data export);
 `send-push/deliver.test.js`, `push/client.test.js`, `Settings.pings.test.jsx`,
-`Settings.signout.test.jsx` and `auth.logout.test.jsx` (Push); the key
-inventory in `cloudSave.test.js` (Cloud save); `shortcutReceipts.test.js` and
-`BarTab.test.jsx` (Store & progression); `sentry.test.js` and
+`Settings.signout.test.jsx` and `auth.logout.test.jsx` (Push and sign-out); the
+key inventory in `cloudSave.test.js` (Cloud save); `shortcutReceipts.test.js`
+and `BarTab.test.jsx` (Store & progression); `sentry.test.js` and
 `sentry.sdk.allowed.test.js` / `sentry.sdk.refused.test.js` (the door and crash
-reporting). Five of those (`refusalCopy`, `accountData`, `inviteNotice`,
-`push/client`, `Settings.pings`) read the migrations through
-`src/lib/migrationSql.js`, a test-only helper with its own test, so a figure, a
-window or a switch in the copy is held to the SQL it describes. A test is the
-only gate for a claim a document makes: when a document and a table disagree,
-the fix goes in the same change as the test that would have caught it.
+reporting). Five of the Social and Push ones (`refusalCopy`, `accountData`,
+`inviteNotice`, `push/client`, `Settings.pings`) read the migrations through
+`src/lib/migrationSql.js`, a test-only helper with its own test, so a figure or
+a switch in the copy is held to the SQL it describes. A test is the only gate
+for a claim a document makes: when a document and a table disagree, the fix goes
+in the same change as the test that would have caught it.
 
 End-to-end tests (`npm run test:e2e`, Playwright, `e2e/`; 33 specs, list them
 with `ls e2e/*.spec.js`) boot the real app hermetically (fake session seeded in
@@ -468,10 +468,8 @@ session lasts). Supabase's Site URL, redirect allow-list and SMTP must be set
 for any of it to work (DEPLOYMENT.md, "Auth: Site URL, redirect URLs and
 email").
 
-**Signing out.** Settings' Sign Out and the provider's `logout` release this
-device's push subscription before `signOut()` (see Push); the provider imports
-the push client on demand and waits at most `LOGOUT_RELEASE_MS` (4 s) for it.
-`Settings.signout.test.jsx` and `auth.logout.test.jsx` pin both paths.
+**Signing out** releases this device's push subscription first (see Push); the
+provider waits at most `LOGOUT_RELEASE_MS` (4 s) for it.
 
 ### The door: the first-launch age check
 
@@ -694,21 +692,21 @@ browser never sends a price; `ccbill-webhook/index.ts` with its decisions in
 `webhook.js`; the setup is `docs/payments-ccbill.md`):
 - **The go-live gate** is boxed at the top of `ccbill-webhook/index.ts` and of
   the doc, and must not be argued around. The digest CCBill sends is
-  `MD5(subscriptionId + "1" + salt)`: it covers the subscription id and
-  nothing else, so a buyer holding one approval digest could post a sale for
-  any account and any bundle. **The till** (the FlexForm promoted to live, or a
-  web build with `VITE_PAYMENT_PROVIDER=ccbill`) **stays shut until** either (A)
-  CCBill's own DataLink lookup confirms the billed amount (**not built**), or
-  (B) `CCBILL_WEBHOOK_IPS` is set and the address header has been proved
-  against the real platform end to end, over IPv4 (a forged request refused, a
-  CCBill test post accepted: "Prove the address header" in the doc). **The salt
-  is not the till**: it is the server's CCBill switch (without it
-  `ccbill-checkout` answers 503 and the webhook 500) and the proof cannot run
-  without it, so it goes on once, in one command with `CCBILL_WEBHOOK_IPS` and
-  `DENO_ENV=production`, immediately before the proof's first post to the real
-  function, while the form is not live and the build is not on `ccbill`. The
-  comment at the head of `index.ts` still says "do not set `CCBILL_SALT`" until
-  A or B; read it as the doc does, since B cannot be met otherwise.
+  `MD5(subscriptionId + "1" + salt)`: it covers the subscription id and nothing
+  else, so a buyer holding one approval digest could post a sale for any account
+  and any bundle. **The till** (the FlexForm promoted to live, or a web build
+  with `VITE_PAYMENT_PROVIDER=ccbill`) **stays shut until** either (A) CCBill's
+  own DataLink lookup confirms the billed amount (**not built**), or (B)
+  `CCBILL_WEBHOOK_IPS` is set and the address header has been proved against the
+  real platform end to end, over IPv4 (a forged request refused, a CCBill test
+  post accepted: "Prove the address header" in the doc).
+- **The salt is not the till.** Without `CCBILL_SALT` `ccbill-checkout` answers
+  503 and the webhook 500, and the proof cannot run, so the salt goes on once, in
+  one command with `CCBILL_WEBHOOK_IPS` and `DENO_ENV=production`, immediately
+  before the proof's first post to the real function, while the form is not live
+  and the build is not on `ccbill`. Where the comment at the head of `index.ts`
+  still says "do not set `CCBILL_SALT`" until A or B, follow the doc: B cannot
+  be met otherwise.
 - `webhookConfigProblem({ salt, allowlist, env })` makes the function answer
   500 "Webhook not configured" (the problem goes to the log) without
   `CCBILL_SALT`; without `CCBILL_WEBHOOK_IPS` when `DENO_ENV` is `production`;
@@ -783,11 +781,10 @@ flags above say otherwise:
   row is locked before it is read, so a Shortcut bought at the same moment
   cannot slip between the read and the debit (an overlap section of
   `scripts/check-migrations.sh` pins the locks). A dispute won for a sale whose
-  account is gone (`purchases.user_id` is ON DELETE SET NULL, and
-  `delete_my_account` keeps the sale) skips the balance write and answers
-  `restored`; it used to raise 23502, so the webhook answered 500 and Stripe
-  retried for days (an in-place edit of `20261212110100`: see Deploy and drift
-  guards).
+  account is gone (`purchases.user_id` is ON DELETE SET NULL; `delete_my_account`
+  keeps the sale) skips the balance write and answers `restored`; it used to
+  raise 23502, so the webhook answered 500 and Stripe retried for days (an
+  in-place edit of `20261212110100`: see Deploy and drift guards).
 - `supabase/functions/stripe-webhook/eventRouting.js` — the decision layer
   (which event means fulfil / reverse / restore / ignore), extracted as pure JS
   with no Deno or network imports so Vitest can reach it. `vitest.config.js`
@@ -1390,14 +1387,13 @@ the saver's tapes", "replay_unshare").
   `src/lib/social/friends.js` prints that rule to the player, so change the SQL
   and the line together.
 - **Capability flags.** The client goes live at merge and the SQL when applied,
-  so a sentence true only after a migration is printed only while a
-  `feature_flags` row says so (`flagEnabled(key, false)`: an absent row is off),
-  and the migration seeds the row in the transaction that changes the behaviour
-  (`INSERT ... ON CONFLICT (key) DO NOTHING`, so a replay does not switch back on
-  a flag the owner turned off). The one case is `handles_for_pals`
+  so a sentence true only after a migration waits for a `feature_flags` row
+  (`flagEnabled(key, false)`: absent is off) that the migration seeds in the
+  transaction that changes the behaviour (`ON CONFLICT (key) DO NOTHING`, so a
+  replay keeps a flag the owner turned off). The one case is `handles_for_pals`
   (`HANDLES_FLAG`): `handleVisibility` prints its three masked-handle sentences
-  only while it reads on, and otherwise says only "Pals can see the handle(s) you
-  link."; `check-migrations.sh` pins the row's seeding and its grants.
+  only while it reads on, else only "Pals can see the handle(s) you link.";
+  `check-migrations.sh` pins the seed and its grants.
 - **Names other players read** (`20261212150100_clean_names.sql`).
   `social_clean_name` strips control, bidirectional and invisible format
   characters and angle brackets from a linked login's display name, falling back
@@ -1405,60 +1401,55 @@ the saver's tapes", "replay_unshare").
   `src/lib/social/hiddenCharacters.test.js` fails if a migration that mentions
   `social_clean_name`, or the harness, holds a raw control, format, separator,
   combining or filler character (the harness runs its Unicode cases only on a
-  UTF8 database and prints a NOTICE when it skips). `social_name_reserved` keeps
-  the house's own names (an optional leading "The", letters only, look-alike
-  digits folded) out of `set_player_username` ("That name is spoken for"),
-  `upsert_player_profile` (`Player_<uid8>` instead) and, from
-  `20261212170000_reserved_names_gangs_and_decks.sql` (it needs `150100` first and
-  touches no stored row), `create_gang` (the same refusal, SQLSTATE 22023) and
-  `publish_ghost` (a reserved label becomes "Saved deck"). **Not covered:** the
-  name a Pub Brawl seat is opened under (`safeName` in `src/lib/social/ladder.js`
-  checks characters and length only; closing it means redefining `pvp_enqueue`,
+  UTF8 database and prints a NOTICE when it skips). Names are not unique: every
+  account is "Fresh Meat" before it picks one.
+- **Reserved names.** `social_name_reserved` keeps the house's own names (an
+  optional leading "The", letters only, look-alike digits folded) out of
+  `set_player_username` ("That name is spoken for"), `upsert_player_profile`
+  (`Player_<uid8>` instead) and, from `20261212170000` (it needs `150100`
+  first), `create_gang` (the same refusal, SQLSTATE 22023) and `publish_ghost`
+  (a reserved label becomes "Saved deck"). **Not covered:** the name a Pub Brawl
+  seat is opened under (`safeName` in `src/lib/social/ladder.js` checks
+  characters and length; closing it means redefining `pvp_enqueue`,
   `pvp_invite_create` and `pvp_open_direct` from the `20261212120400` bodies and
-  checking what a stored replay's hash covers, the seat names being in it), and
-  a rename made offline, which reaches Pub Brawl unchecked. Names are not unique:
-  every account is "Fresh Meat" before it picks one.
+  checking what a stored replay's hash covers, seat names being in it) and a
+  rename made offline, which reaches Pub Brawl unchecked.
 - **The rename has a contract.** `setPlayerUsername` (`src/utils/supabaseClient.js`)
-  never throws and answers `{ ok: true, name }` or `{ ok: false, message, refused }`;
-  `refused` is true only when a rule of `set_player_username` ruled on the name,
-  never for a transport failure or a missing function. Player Stats applies the
-  name locally first: a refusal puts the previous name back (only while the store
-  still holds the applied one) and shows the server's line; with no ruling the
-  name stays on this device and the line says only that it has not reached the
-  leaderboard (`NAME_NOT_SENT`). One rename is out at a time (Save is disabled
-  meanwhile).
-- **Lifting a block.** `list_blocked_players()` (`20261212180000`) answers the
-  caller's own blocks, newest first, 200 at most, and is the only way a client
-  reads `player_blocks`; blocks past the newest 200 stay in force, unlisted.
-  `unblock_player` lifts only the caller's own block, so a pair who blocked each
-  other stays shut, and friendship and follows do not come back. The Friends
-  panel's Blocked section shows only when the list loaded with someone in it, so
-  an old server (`loadBlockedPlayers` answers `unavailable`) leaves the panel as
-  it was; Block takes two presses (`BLOCK_ARMED_MS`). `social/client.blocked.test.js`
-  pins the rest.
+  never throws and answers `{ ok: true, name }` or `{ ok: false, message,
+  refused }`; `refused` is true only when a rule of `set_player_username` ruled
+  on the name, never for a transport failure or a missing function. Player Stats
+  applies the name first and puts the previous one back only on `refused` (and
+  only while the store still holds the applied one); with no ruling the name
+  stays on this device and the line says only that it has not reached the
+  leaderboard (`NAME_NOT_SENT`).
+- **Lifting a block.** `list_blocked_players()` (`20261212180000`) is the only
+  way a client reads `player_blocks`: the caller's own blocks, newest first, 200
+  at most (older ones stay in force, unlisted). `unblock_player` lifts only the
+  caller's own block, so a pair who blocked each other stays shut, and
+  friendship and follows do not come back. The Friends panel's Blocked section
+  shows only when the list loaded with someone in it (an old server answers
+  `unavailable` and the panel is as it was); Block takes two presses
+  (`BLOCK_ARMED_MS`); `social/client.blocked.test.js` pins the rest.
 - **What a refusal says.** One reason code answers in unrelated places (`capped`
   alone is a follow limit, a full gang, the cup, two ladder windows and an
   invite's uses), so `reasonText(result, context)` in `src/lib/social/client.js`
   takes where the player asked (`SOCIAL_CONTEXT_REASONS`; figures in
-  `SOCIAL_LIMITS`), and a new place that can answer `capped` needs a context. The
-  follow line says "or more" because accepting a friend request follows without
-  counting. `refusalCopy.test.js` reads the figures, windows and reachable
-  reasons out of the newest migrations. The shared `slow` line ("The bar needs a
-  minute.") is still wrong for an hour or day window outside the invite and
-  account paths (open); account actions say their own window through
-  `accountActionMessage(error, fallback, action)` (`src/lib/accountData.js`:
-  `'export'`, `'delete'` or `'staff'`; `accountData.test.js` fails a call naming
-  none).
-- **Invites and dares.** A `?friend=` link is decided by `inviteNotice`
-  (`src/lib/social/inviteNotice.js`, wired from App's effect): a refusal is a
-  queued announcement ("Invite refused"); an answer that never came (offline, a
-  server error, `unavailable`) says nothing and keeps the stored code; a link the
-  server ruled on leaves storage and the address; `redeemOnce` keeps one
-  redemption per account and code in flight. The code lives in App's state for
-  the page's life, so another account signing in on the same load redeems it too
-  (open). A dare to a pal is only a message (`LIVE_DARE_NOTICE`): nothing
-  fulfils `friend_challenges`, so nothing starts by itself, and Pub Brawl is
-  where a live fight happens.
+  `SOCIAL_LIMITS`): a new place that can answer `capped` needs a context, and
+  `refusalCopy.test.js` reads the figures, windows and reachable reasons out of
+  the newest migrations. The follow line says "or more", since accepting a
+  friend request follows without counting. Account actions name their own window
+  through `accountActionMessage(error, fallback, action)` (`src/lib/accountData.js`;
+  `'export'`, `'delete'` or `'staff'`, and `accountData.test.js` fails a call
+  naming none). The shared `slow` line ("The bar needs a minute.") is still
+  wrong for an hour or day window outside the invite and account paths (open).
+- **Invites and dares.** `inviteNotice` (`src/lib/social/inviteNotice.js`, wired
+  from App's effect) decides a `?friend=` link: a refusal is a queued
+  announcement; an answer that never came (offline, a server error,
+  `unavailable`) says nothing and keeps the stored code; a ruling clears it;
+  `redeemOnce` keeps one redemption per account and code in flight. The code
+  lives in App's state for the page's life, so another account signing in on the
+  same load redeems it too (open). A dare to a pal is only a message
+  (`LIVE_DARE_NOTICE`): nothing fulfils `friend_challenges`.
 - **The export** (`export_my_data`, `20261212150300`) returns every user-keyed
   table's own rows: never a secret or a capability (keys, codes, payment
   references, tokens), other players by display name only, and a `left_out` note.
@@ -1503,35 +1494,31 @@ answers 503 "unconfigured"; the browser's half is `VITE_VAPID_PUBLIC_KEY`
   `(user_id, endpoint)` and only the signed-in player may delete it
   (`delete_push_subscription` binds `auth.uid()`), so the release must run
   while the session is still live, or a shared device keeps receiving a
-  departed account's pings until that account turns them off. The ways out that
-  keep the account, Settings' Sign Out and the provider's `logout` in `auth.jsx`,
-  both call `releasePushForSignOut` (`src/lib/push/client.js`) before `signOut()`:
-  bounded (3 s) and never throwing, it removes the local marker first, then
-  unsubscribes the browser and calls the RPC in parallel, and answers `{ ok,
-  released, timedOut? }`. Settings saves first (`saveNow`) and puts the pings
-  back (`enablePushSubscription`, not awaited) if the sign-out itself fails after
-  a release. A session that ends another way (a refresh token that stops working)
-  releases nothing; deleting the account takes its rows with it. Treat a sign-out
-  that leaves the subscription behind as a defect.
+  departed account's pings until that account turns them off. Settings' Sign Out
+  and the provider's `logout` (`auth.jsx`) both call `releasePushForSignOut`
+  (`src/lib/push/client.js`) before `signOut()`; it is bounded (3 s), never
+  throws and answers `{ ok, released, timedOut? }`. Settings saves first
+  (`saveNow`) and, if the sign-out then fails after a release, puts the pings
+  back (`enablePushSubscription`). A session that ends another way (a refresh
+  token that stops working) releases nothing; deleting the account takes its
+  rows with it. Treat a sign-out that leaves the subscription behind as a defect.
 - **Signing in puts the subscription back.** The account's switch outlives a
   release, so once `my_notification_prefs` answers `enabled: true` the push
-  runtime calls `rearmPushSubscription({ userId })` (not awaited). It never
-  prompts or throws, does nothing without a user id, push support, the VAPID key,
-  (on iOS) the Home Screen install, a granted permission or a registered worker,
-  and is bounded (`REARM_TIMEOUT_MS`, 10 s). It saves again only when the marker
-  `terrible-teddies-push-registered` (`{ uid, endpoint, at }`, a localStorage key
-  beside the save, outside `SAVE_FIELDS`, wiped by `clearLocalAccount`) is
-  missing, for another account or endpoint, or older than `REARM_EVERY_MS` (12
-  h); the release and `disablePushSubscription` remove it first.
-- **What Settings says.** A line for each reason turning pings on can be refused
-  with (`PUSH_NOTES` and `PUSH_NOTE_FALLBACK` in `src/lib/push/copy.js`), pinned
-  by `push/client.test.js` to what `enablePushSubscription` and the newest
-  `save_push_subscription` can answer. Settings offers only the switches whose
-  kind something sends: no "Your turn" switch, because nothing calls
-  `push_your_turn`, and the Dares line promises a dare or an accepted friend
-  request, not a dare picked up, since `accept_friend_challenge` has no caller.
-  `Settings.pings.test.jsx` fails with "this kind is sent now: add its switch
-  back" the day a sender is wired.
+  runtime calls `rearmPushSubscription({ userId })` (not awaited): bounded
+  (`REARM_TIMEOUT_MS`, 10 s), it never prompts or throws and does nothing
+  without a granted permission, and it saves again only when the marker
+  `terrible-teddies-push-registered` (localStorage beside the save, outside
+  `SAVE_FIELDS`, wiped by `clearLocalAccount`) is missing, names another account
+  or endpoint, or is older than `REARM_EVERY_MS` (12 h); the release and
+  `disablePushSubscription` remove it first.
+- **What Settings says.** Each reason turning pings on can be refused with has
+  its line (`PUSH_NOTES`, `PUSH_NOTE_FALLBACK` in `src/lib/push/copy.js`), which
+  `push/client.test.js` holds to what `enablePushSubscription` and the newest
+  `save_push_subscription` can answer. Settings offers only the kinds something
+  sends: no "Your turn" switch (nothing calls `push_your_turn`), and the Dares
+  line promises a dare or an accepted friend request, not a dare picked up
+  (`accept_friend_challenge` has no caller). `Settings.pings.test.jsx` fails the
+  day a sender is wired, until its switch is added back.
 
 ### Code Splitting & Bundle Weight
 
@@ -1573,8 +1560,8 @@ import put it and its tail on the boot path for everyone, and dragged
 browser is idle, because the practice hand is the way in for a new device
 (`Auth.jsx`). Further lazy edges: `cloudSave` (App, with the sign-in), the
 social client, presence, links and the push runtime (App, after sign-in), the
-push client (a chunk of its own; the runtime, Settings and, at sign-out,
-`auth.jsx` import it), `productEvents` (and `web-vitals` behind it), `PasswordRecovery` (auth.jsx, a
+push client (its own chunk, imported by the runtime, Settings and `auth.jsx`),
+`productEvents` (and `web-vitals` behind it), `PasswordRecovery` (auth.jsx, a
 recovery landing only), `ForgotPassword` (Auth.jsx), `LegalPage` and
 `AdminDashboard` (main.jsx, by address), the drawn achievement toast
 (`src/lib/achievementAnnouncements.js`, with the first unlock), and Daily
@@ -1665,10 +1652,10 @@ On demand: `GameBoard` (Howler inside) 170.88 / 58.81, `TheDoor` 5.67 / 2.47
 144.84 / 50.05, `web-vitals` 8.92 / 3.36 and `posthogClient` 226.58 / 75.58 (the
 last three behind their gates). Building with the checked-in `.env` inlines a
 different Supabase URL and key and reads 0.41 kB bigger on the entry (58.06 /
-20.72); compare like with like. Re-measure and read the gzip column; a new chunk in
-index.html's modulepreload list, or a lazy module's code turning up in
-`index-*.js`, is the thing to look for. Figures from before the game was its
-own chunk (an entry of 298.61 kB, with the store and the menu in it) are not
+20.72); compare like with like. Re-measure and read the gzip column; a new
+chunk in index.html's modulepreload list, or a lazy module's code turning up in
+`index-*.js`, is the thing to look for. Figures from before the game was its own
+chunk (an entry of 298.61 kB, with the store and the menu in it) are not
 comparable.
 
 **Dependency advisories.** As of October 2026 `npm audit` reported 4 moderate,
@@ -1884,17 +1871,16 @@ meets new SQL and functions for as long as that lasts. **Secrets and
 
 **SQL migrations and edge functions** reach the project when
 `.github/workflows/deploy-supabase.yml` runs or when the owner runs
-`npm run deploy:supabase`. The workflow runs on a push to `main` that touches
-`supabase/migrations/**`, `supabase/functions/**`, `supabase/config.toml`,
-`scripts/deploy-supabase.sh`, the workflow file, or one of **thirty `src/`
-files**, and on `workflow_dispatch`. The thirty are the files the functions
-bundle (the last row of the table below), named one by one and never as
-`src/**`, so a change to a screen deploys nothing; `supabase/bootstrap.sql` and
-`supabase/ops/` start nothing. `deployScripts.test.js` walks the functions'
-static relative imports (tests aside) and fails, with a paste-ready line per
-file, when one is missing from the list. It cannot see a file read at run time
-(none exists) or an import map, so it fails too if an import map, a Deno config
-file or `static_files` appears.
+`npm run deploy:supabase`. The workflow runs on `workflow_dispatch` and on a
+push to `main` that touches `supabase/migrations/**`, `supabase/functions/**`,
+`supabase/config.toml`, `scripts/deploy-supabase.sh`, the workflow file or one
+of **thirty `src/` files**: the files the functions bundle (last row of the
+table below), named one by one and never as `src/**`, so a change to a screen
+deploys nothing, and neither do `supabase/bootstrap.sql` and `supabase/ops/`.
+`deployScripts.test.js` walks the functions' static relative imports (tests
+aside) and fails, with a paste-ready line per file, when one is missing from the
+list; it cannot see a run-time file read (none exists) or an import map, so it
+fails too if an import map, a Deno config file or `static_files` appears.
 
 With Actions working, such a merge is the deploy (`migrate`, then `functions`,
 which `needs: migrate`), so what must come first (the duplicate query and
@@ -1902,15 +1888,14 @@ which `needs: migrate`), so what must come first (the duplicate query and
 the web client from the same merge whether or not that run succeeds. A run
 applies every pending migration and redeploys all eleven functions whatever
 changed, so it is a no-op only when the project already equals `main`: **the
-first run after a stretch with no deploy (Actions locked, nobody running the
-script) ships every change `main` holds**, `create-checkout-session` among them
-(its deploy closes the Stripe till until `PAYMENT_PROVIDER=stripe`). GitHub
-Actions on this account may be billing-locked (`docs/LOCAL_CI.md`), so look at
-the repository's Actions tab before assuming a merge reached the project;
-locked, a change to one of the thirty files is deployed by hand with
-`npm run deploy:supabase -- --no-migrations`. `--dry-run` posts nothing: it lists
-the migrations the project lacks and the functions it would deploy (all of them;
-it cannot say which differ from what is live).
+first run after a stretch with no deploy ships every change `main` holds**,
+`create-checkout-session` among them (its deploy closes the Stripe till until
+`PAYMENT_PROVIDER=stripe`). GitHub Actions on this account may be billing-locked
+(`docs/LOCAL_CI.md`): look at the repository's Actions tab before assuming a
+merge reached the project; locked, a change to one of the thirty files is
+deployed by hand with `npm run deploy:supabase -- --no-migrations`. `--dry-run`
+posts nothing and lists the migrations the project lacks and every function (it
+cannot say which differ from what is live).
 
 `scripts/deploy-supabase.sh` (the workflow's two jobs call it too: `migrate`
 with `--no-functions`, then `functions` with `--no-migrations`) applies every
@@ -1980,18 +1965,17 @@ project in one transaction (it lands whole or not at all), equal to the
 migrations through `BASELINE` minus their one-time backfills. **Run it only
 while no file after `BASELINE` has been applied.** Its guard refuses (a
 `RAISE EXCEPTION`, nothing touched) a database that holds `public.pack_catalog`,
-the first table a post-baseline migration, `20261110120000_pack_economy`,
-creates: replayed over later files it would put older function bodies back, and
-the script, which skips a name its history lists, would never put them right.
-Within the rule it is safe over an empty project, over one this file built
-(every statement is idempotent) and, measured, over one built from an older copy
-that lacked the four files above. Run it in the SQL editor, or with `psql
-"$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/bootstrap.sql` where the editor
-balks at its size (about 146 kB), as a role that owns `public` and can create a
-trigger on `auth.users`. Never also `supabase db push` the migrations at or
-before `BASELINE` onto a database it built, and when `BASELINE` moves, bring the
-file up to it and move the sentinel to a table the new baseline's successor
-creates.
+the first table `20261110120000_pack_economy` creates: replayed over later files
+it would put older function bodies back, and the script, which skips a name its
+history lists, would never put them right. Within the rule it is safe over an
+empty project, over one this file built (every statement is idempotent) and,
+measured, over one built from an older copy that lacked the four files above.
+Run it in the SQL editor, or with `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f
+supabase/bootstrap.sql` where the editor balks at its size (about 146 kB), as a
+role that owns `public` and can create a trigger on `auth.users`. Never also
+`supabase db push` the migrations at or before `BASELINE` onto a database it
+built; when `BASELINE` moves, bring the file up to it and move the sentinel to a
+table the new baseline's successor creates.
 
 Two gates hold it: `src/utils/bootstrapDrift.test.js` compares the names the
 file and the chain create (in the unit suite, no database), and
