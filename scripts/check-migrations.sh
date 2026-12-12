@@ -3006,6 +3006,189 @@ BEGIN
 END $$;
 SQL
 
+echo "==> Asserting the reserved names reach gang names and ghost labels, and the migration changes nothing stored"
+# create_gang and publish_ghost took a name from a player and printed it to
+# everyone else without asking whether it passed for the house: a gang called
+# 'The House' sat on the board every signed-in player reads, and a deck
+# labelled 'Admin' met its rivals. 20261212170000 puts the question the game
+# name already meets in front of both. A gang name is refused, as a game name
+# is, with the same sentence and with the SQLSTATE (22023) of create_gang's own
+# name and tag guards, not the default one a game name's refusal carries; a
+# ghost label is repaired to 'Saved deck', as a label the server cannot print
+# always was, so no publish that worked yesterday fails today. A gang or a
+# label from before the rule is not evicted.
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_a     UUID := '5b0d1000-0000-4000-8000-0000000000a1';
+  v_b     UUID := '5b0d1000-0000-4000-8000-0000000000a2';
+  v_c     UUID := '5b0d1000-0000-4000-8000-0000000000a3';
+  v_deck  INTEGER[] := ARRAY[1,2,3,4,5,6,7,8,9,10];
+  v_json  JSONB;
+  v_state TEXT;
+  v_msg   TEXT;
+  n       TEXT;
+  t       TEXT;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_a), (v_b), (v_c);
+  -- A gang and a deck from before the rule, written as the owner because the
+  -- functions refuse them now. The second block, after the migration has been
+  -- run again, checks they are as they were.
+  INSERT INTO public.gangs (name, tag, founder) VALUES ('Support', 'OLDS', v_b);
+  INSERT INTO public.gang_members (user_id, gang_id) SELECT v_b, id FROM public.gangs WHERE tag = 'OLDS';
+  INSERT INTO public.ghost_decks (user_id, code, deck, label) VALUES (v_b, 'rsvdold001', v_deck, 'Admin');
+
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+
+  -- (1) A reserved gang name is refused, spelled as it is or by its look-alikes,
+  --     with or without "the", with the sentence a game name gets and the
+  --     SQLSTATE (22023) of the name and tag guards beside it, which is what
+  --     the client shows the player as the server wrote it.
+  FOR n, t IN SELECT * FROM (VALUES
+    ('Support', 'SUPP'), ('The House', 'HOUS'), ('House', 'HOUA'), ('Chuck', 'CHUK'), ('CHUCK!', 'CHUL'),
+    ('Admin', 'ADMN'), ('Supp0rt', 'SUPQ'), ('H.o.u.s.e', 'HOUB'), ('Staff', 'STAF'), ('Moderator', 'MODS'),
+    ('Management', 'MGMT'), ('Bouncer Bruno', 'BRUN')
+  ) AS r(name, tag) LOOP
+    v_state := NULL;
+    v_msg := NULL;
+    BEGIN
+      PERFORM public.create_gang(n, t);
+    EXCEPTION WHEN OTHERS THEN
+      GET STACKED DIAGNOSTICS v_state = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+    END;
+    IF v_state IS DISTINCT FROM '22023' OR v_msg IS DISTINCT FROM 'That name is spoken for' THEN
+      RAISE EXCEPTION 'the reserved gang name % was not refused as spoken for (SQLSTATE %, message %)', n, v_state, v_msg;
+    END IF;
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM public.gangs WHERE founder = v_a) OR EXISTS (SELECT 1 FROM public.gang_members WHERE user_id = v_a) THEN
+    RAISE EXCEPTION 'a refused gang name was stored anyway';
+  END IF;
+
+  -- (2) The character check is still first: a name it refuses is refused in
+  --     its own words, reserved or not.
+  v_msg := NULL;
+  BEGIN
+    PERFORM public.create_gang('Support<>', 'SUPA');
+  EXCEPTION WHEN SQLSTATE '22023' THEN
+    GET STACKED DIAGNOSTICS v_msg = MESSAGE_TEXT;
+  END;
+  IF v_msg IS DISTINCT FROM 'Gang name must be 3 to 20 ordinary characters' THEN
+    RAISE EXCEPTION 'a gang name the character check refuses was answered with: %', v_msg;
+  END IF;
+
+  -- (3) A name that merely holds a reserved word is a gang like any other.
+  FOR n, t IN SELECT * FROM (VALUES
+    ('Support Crew', 'SUPC'), ('House of Pain', 'HOPA'), ('Chucky', 'CHKY')
+  ) AS r(name, tag) LOOP
+    v_json := public.create_gang(n, t);
+    IF v_json->>'ok' <> 'true' OR v_json->>'name' <> n OR v_json->>'tag' <> t
+       OR NOT EXISTS (SELECT 1 FROM public.gangs WHERE name = n AND tag = t AND founder = v_a) THEN
+      RAISE EXCEPTION 'an ordinary gang name % was not founded: %', n, v_json;
+    END IF;
+    v_json := public.leave_gang();
+    IF v_json->>'ok' <> 'true' THEN RAISE EXCEPTION 'the founder of % could not leave it: %', n, v_json; END IF;
+  END LOOP;
+
+  -- (4) A reserved ghost label is repaired, as stored and as answered, and the
+  --     deck still goes on the bar. An ordinary label, one that merely holds a
+  --     reserved word included, is kept as it was typed.
+  FOREACH n IN ARRAY ARRAY['The House', 'Admin', 'Supp0rt'] LOOP
+    v_json := public.publish_ghost(v_deck, n);
+    IF v_json->>'ok' <> 'true' OR v_json->>'label' <> 'Saved deck'
+       OR (SELECT label FROM public.ghost_decks WHERE user_id = v_a) IS DISTINCT FROM 'Saved deck' THEN
+      RAISE EXCEPTION 'the reserved label % went on the bar as it stood: %', n, v_json;
+    END IF;
+  END LOOP;
+  FOREACH n IN ARRAY ARRAY['Ranked Ten', 'House Rules'] LOOP
+    v_json := public.publish_ghost(v_deck, n);
+    IF v_json->>'ok' <> 'true' OR v_json->>'label' <> n
+       OR (SELECT label FROM public.ghost_decks WHERE user_id = v_a) IS DISTINCT FROM n THEN
+      RAISE EXCEPTION 'the ordinary label % did not survive: %', n, v_json;
+    END IF;
+  END LOOP;
+
+  -- (5) The repairs that were already there are still there: too short, too
+  --     long, and characters the server will not print.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_c::text, 'role', 'authenticated')::text, true);
+  FOREACH n IN ARRAY ARRAY['x', pg_catalog.repeat('L', 25), 'Bad<label>'] LOOP
+    v_json := public.publish_ghost(v_deck, n);
+    IF v_json->>'ok' <> 'true' OR v_json->>'label' <> 'Saved deck' THEN
+      RAISE EXCEPTION 'a label the server cannot print was not repaired (%): %', n, v_json;
+    END IF;
+  END LOOP;
+
+  RAISE NOTICE 'reserved gang name and ghost label assertions passed';
+END $$;
+SQL
+
+# The migration run again, as it would be on a database that has it: nothing
+# about the two functions changes, whether they are still there or have to be
+# made afresh. Made afresh, a function is born with the direct EXECUTE grant to
+# anon that the scaffold (and Supabase's default privileges) give every new
+# one, so this is also what shows the migration's own REVOKE and GRANT lines
+# put the grants back where the final definitions of both had them.
+reserved_catalog() {
+  "${PSQL[@]}" -tA <<'SQL'
+SELECT pg_catalog.string_agg(
+  p.oid::regprocedure::text
+    || ' md5=' || pg_catalog.md5(p.prosrc)
+    || ' acl=' || COALESCE((SELECT pg_catalog.string_agg(a::text, ',' ORDER BY a::text) FROM pg_catalog.unnest(p.proacl) AS a), '')
+    || ' cfg=' || COALESCE(p.proconfig::text, '')
+    || ' definer=' || p.prosecdef::text
+    || ' volatility=' || p.provolatile::text
+    || ' returns=' || pg_catalog.pg_get_function_result(p.oid),
+  E'\n' ORDER BY p.oid::regprocedure::text)
+FROM pg_catalog.pg_proc p
+WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('create_gang', 'publish_ghost');
+SQL
+}
+RESERVED_BEFORE=$(reserved_catalog)
+psql "$DB" -v ON_ERROR_STOP=1 -q --single-transaction -f supabase/migrations/20261212170000_reserved_names_everywhere.sql
+psql "$DB" -v ON_ERROR_STOP=1 -q --single-transaction -f supabase/migrations/20261212170000_reserved_names_everywhere.sql
+RESERVED_TWICE=$(reserved_catalog)
+"${PSQL[@]}" -c "DROP FUNCTION public.create_gang(TEXT, TEXT); DROP FUNCTION public.publish_ghost(INTEGER[], TEXT);"
+psql "$DB" -v ON_ERROR_STOP=1 -q --single-transaction -f supabase/migrations/20261212170000_reserved_names_everywhere.sql
+RESERVED_FRESH=$(reserved_catalog)
+if [ "$(printf '%s\n' "$RESERVED_BEFORE" | wc -l | tr -d ' ')" != "2" ] \
+   || [ "$RESERVED_TWICE" != "$RESERVED_BEFORE" ] || [ "$RESERVED_FRESH" != "$RESERVED_BEFORE" ]; then
+  echo "    FAIL the reserved-names migration is not idempotent, or does not restore the grants of the functions it makes afresh:" >&2
+  printf '%s\n' "--- before" "$RESERVED_BEFORE" "--- run twice" "$RESERVED_TWICE" "--- made afresh" "$RESERVED_FRESH" | sed 's/^/         /' >&2
+  exit 1
+fi
+
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_a UUID := '5b0d1000-0000-4000-8000-0000000000a1';
+  v_b UUID := '5b0d1000-0000-4000-8000-0000000000a2';
+  v_c UUID := '5b0d1000-0000-4000-8000-0000000000a3';
+  v_fn TEXT;
+BEGIN
+  -- Nothing stored was touched, however often the migration ran.
+  IF (SELECT name FROM public.gangs WHERE tag = 'OLDS') IS DISTINCT FROM 'Support'
+     OR (SELECT count(*) FROM public.gang_members m JOIN public.gangs g ON g.id = m.gang_id
+         WHERE g.tag = 'OLDS' AND m.user_id = v_b) <> 1 THEN
+    RAISE EXCEPTION 'a gang called Support from before the rule did not keep its name';
+  END IF;
+  IF (SELECT label FROM public.ghost_decks WHERE user_id = v_b) IS DISTINCT FROM 'Admin' THEN
+    RAISE EXCEPTION 'a deck labelled Admin from before the rule did not keep its label';
+  END IF;
+
+  -- The grants: a signed-in player and nobody else.
+  FOREACH v_fn IN ARRAY ARRAY['public.create_gang(text, text)', 'public.publish_ghost(integer[], text)'] LOOP
+    IF has_function_privilege('anon', v_fn, 'EXECUTE') OR NOT has_function_privilege('authenticated', v_fn, 'EXECUTE') THEN
+      RAISE EXCEPTION '% lost its grants: anon=%, authenticated=%', v_fn,
+        has_function_privilege('anon', v_fn, 'EXECUTE'), has_function_privilege('authenticated', v_fn, 'EXECUTE');
+    END IF;
+  END LOOP;
+
+  DELETE FROM public.rate_limits WHERE user_id IN (v_a, v_b, v_c);
+  DELETE FROM auth.users WHERE id IN (v_a, v_b, v_c);
+  RAISE NOTICE 'reserved-names migration assertions passed';
+END $$;
+SQL
+echo "    ok   reserved gang names are refused, reserved labels repaired, stored ones kept, and a rerun of the migration changes nothing"
+
 echo "==> Asserting a login's stored name is cleaned by the migration, and sync_links stores it clean"
 "${PSQL[@]}" <<'SQL'
 DO $$
