@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FOCUS_OUTLINE } from '@/lib/focus';
+import { DOUBLE_PRESS_MS, ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { ALL_CARDS } from '@/stores/gameStore';
 import { safeName } from '@/lib/social/ladder';
 import { cardsFromIds } from '@/lib/social/ghostDeck';
@@ -10,9 +11,9 @@ import {
   LIVE_DARE_NOTICE, PRESENCE_EVENT, friendInviteUrl, handleVisibility, presenceLabel, setPresenceHidden, xIntentUrl,
 } from '@/lib/social/friends';
 import {
-  blockPlayer, challengeFriend, createFriendInvite, findPlayers, loadFriendRequests,
-  loadFriends, loadSuggestions, reasonText, removeFriend, reportPlayer, requestFriend,
-  respondFriend, setAppearOffline,
+  blockPlayer, challengeFriend, createFriendInvite, findPlayers, loadBlockedPlayers,
+  loadFriendRequests, loadFriends, loadSuggestions, reasonText, removeFriend, reportPlayer,
+  requestFriend, respondFriend, setAppearOffline, unblockPlayer,
 } from '@/lib/social/client';
 import { linkPlatform, loadAuthProviders, loadMyLinks, unlinkPlatform } from '@/lib/social/links';
 import { subscribePresence } from '@/lib/social/presence';
@@ -25,6 +26,26 @@ const field = `mt-1 h-11 w-full rounded-xl border border-white/10 bg-night-950/6
 // handles). Either way it found nobody, and the generic line for 'missing'
 // ("That challenge is not on the bar") is about dare codes.
 const NO_ONE = 'Nobody by that name is in the bar.';
+
+// Blocking ends the stool and both follows, and a mis-tap used to do all of it
+// on one press, so it takes two, as taking a deck off the bar does
+// (SocialHouse): the first press arms the button and says what will happen,
+// the second does it, and an armed button gives up on its own.
+const BLOCK_ARMED_MS = 6000;
+// What the first press says. The line about lifting a block is only true on a
+// server that can list blocks (the same test as the Blocked section's), so it
+// is only said there; an old server's player is told no more than they were.
+const blockAsk = (name, canLift) => `Press again to block ${name}. The stool and the follows go with it.${
+  canLift ? ' Lifting the block later does not bring them back.' : ''}`;
+const BLOCKED_NOTICE = 'Blocked. They will not see you at the bar.';
+const BLOCKED_NOTICE_UNDO = `${BLOCKED_NOTICE} You can undo that from Blocked, further down. The stool and the follows do not come back.`;
+// Said where the Unblock buttons are, before one is pressed, and again by the
+// notice after: unblock_player deletes the block and nothing else.
+const UNBLOCK_RULE = 'Unblocking ends the block and nothing else. The stool and the follows do not come back.';
+const unblockedNotice = (name) => `Unblocked ${name}. The stool and the follows do not come back.`;
+// list_blocked_players always names a row (ladder_display_name falls back to
+// Player_<id>), so this is for a row that somehow has no name.
+const nameOf = (row) => row.username || 'that player';
 
 const startGhost = (ticket, onStart, setNotice) => {
   const cards = cardsFromIds(ticket.deck, ALL_CARDS);
@@ -84,19 +105,35 @@ const FriendsBar = ({ onStartBrawl }) => {
   const [profile, setProfile] = useState(null);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  // The players this one has blocked, or null while there is no list: a
+  // server without list_blocked_players, a load that failed, or none yet. They
+  // look alike on purpose (see refresh). A list, even an empty one, is also
+  // what says this server can lift a block from here, so null keeps every
+  // line that mentions lifting one off the screen.
+  const [blocked, setBlocked] = useState(null);
+  // The pal whose Block button has had its first press, if any.
+  const [armedFor, setArmedFor] = useState(null);
+  const armTimer = useRef(null);
+  const armedAt = useRef(0);
+  const blockedHeading = useRef(null);
+  const palsHeading = useRef(null);
+  const refocusBlocked = useRef(false);
 
   const refresh = async () => {
-    const [pals, asks, ideas, mine, flags] = await Promise.all([
+    const [pals, asks, ideas, mine, flags, locked] = await Promise.all([
       loadFriends(),
       loadFriendRequests(),
       loadSuggestions(),
       loadMyLinks(),
       loadAuthProviders(),
+      // An extra, so nothing it does may close the panel: a load that throws
+      // is a load that failed.
+      loadBlockedPlayers().catch(() => ({ error: true, rows: [] })),
     ]);
     if (pals.unavailable) {
       setClosed(true);
       setReady(true);
-      return;
+      return null;
     }
     setClosed(false);
     setFriends(pals.rows || []);
@@ -111,18 +148,46 @@ const FriendsBar = ({ onStartBrawl }) => {
       setOffline(Boolean(mine.appear_offline));
       setLinked({ discord: Boolean(mine.discord?.linked), x: Boolean(mine.x?.linked) });
     }
+    // Silent when the list cannot be had: no banner and no notice, because a
+    // panel that complains about a feature the player never asked for is
+    // worse than one that simply does not offer it, and an old server must
+    // look as it did before the list existed.
+    const listed = locked.unavailable || locked.error || !Array.isArray(locked.rows) ? null : locked.rows;
+    setBlocked(listed);
     setReady(true);
+    return listed;
   };
 
   useEffect(() => { refresh(); }, []);
   useEffect(() => subscribePresence(setPresence), []);
+  useEffect(() => () => clearTimeout(armTimer.current), []);
+
+  // An armed Block button is armed by its first press and by nothing else:
+  // any other move the player makes puts it back.
+  const disarmBlock = () => {
+    clearTimeout(armTimer.current);
+    setArmedFor(null);
+  };
 
   const run = async (work) => {
     if (busy) return;
+    disarmBlock();
     setBusy(true);
     setNotice('');
     try { await work(); } finally { setBusy(false); }
   };
+
+  // The Unblock button leaves with its row, and the focus with it (Chrome also
+  // drops it from any button that is disabled while a request runs): it goes
+  // to the Blocked heading, or to the pals above when that was the last one,
+  // once the request is over and only if it was lost.
+  useEffect(() => {
+    if (busy || !refocusBlocked.current) return;
+    refocusBlocked.current = false;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    (blockedHeading.current || palsHeading.current)?.focus();
+  }, [busy]);
 
   const onChallenge = (row, mode) => run(async () => {
     const result = await challengeFriend(row.user_id, mode);
@@ -186,10 +251,42 @@ const FriendsBar = ({ onStartBrawl }) => {
     try { window.dispatchEvent(new Event(PRESENCE_EVENT)); } catch { /* no window in a test render */ }
   });
 
+  const onBlock = () => {
+    if (!profile) return;
+    const who = profile.user_id;
+    if (armedFor !== who) {
+      armedAt.current = Date.now();
+      setArmedFor(who);
+      clearTimeout(armTimer.current);
+      armTimer.current = setTimeout(() => setArmedFor(null), BLOCK_ARMED_MS);
+      return;
+    }
+    // The second tap of the double-tap that armed it is not an answer.
+    if (Date.now() - armedAt.current < DOUBLE_PRESS_MS) return;
+    run(async () => {
+      const result = await blockPlayer(who);
+      if (result.ok === false) { setNotice(reasonText(result)); return; }
+      setProfile(null);
+      // Said after the list is read, so it only points at Blocked when
+      // Blocked has them.
+      const listed = await refresh();
+      setNotice(listed?.some((row) => row.user_id === who) ? BLOCKED_NOTICE_UNDO : BLOCKED_NOTICE);
+    });
+  };
+
+  const onUnblock = (row) => run(async () => {
+    refocusBlocked.current = true;
+    const result = await unblockPlayer(row.user_id);
+    if (result.ok === false) { setNotice(reasonText(result)); return; }
+    setNotice(unblockedNotice(nameOf(row)));
+    await refresh();
+  });
+
   if (!ready) return <p className="text-sm text-plush-200">Checking who is in.</p>;
   if (closed) return <p className="text-sm text-plush-200">Pals are not open on this server yet.</p>;
 
   const inviteUrl = friendInviteUrl(invite);
+  const armed = Boolean(profile) && armedFor === profile.user_id;
   const showDiscord = providers.discord || linked.discord;
   const showX = providers.x || linked.x;
 
@@ -386,14 +483,14 @@ const FriendsBar = ({ onStartBrawl }) => {
       )}
 
       <div>
-        <h4 className="text-sm font-bold text-plush-100">Who sits with you</h4>
+        <h4 ref={palsHeading} tabIndex={-1} className="text-sm font-bold text-plush-100 focus:outline-none">Who sits with you</h4>
         {friends.length === 0 && <p className="mt-2 text-sm text-plush-200">No pals yet. The stool next to you is getting ideas.</p>}
         <ul className="mt-2 space-y-2">
           {friends.map((row) => (
             <li key={row.user_id}>
               <button
                 type="button"
-                onClick={() => setProfile(row)}
+                onClick={() => { disarmBlock(); setProfile(row); }}
                 className={`flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left btn-glass ${FOCUS_OUTLINE}`}
               >
                 <span className="min-w-0 flex-1">
@@ -435,21 +532,38 @@ const FriendsBar = ({ onStartBrawl }) => {
             >
               Stand up
             </button>
+            {/* Armed or not, the same box: only the words change, so nothing
+                moves under a finger that is about to press again. */}
             <button
               type="button"
               disabled={busy}
               className={`${btn} btn-glass`}
-              onClick={() => run(async () => {
-                const result = await blockPlayer(profile.user_id);
-                if (result.ok === false) { setNotice(reasonText(result)); return; }
-                setProfile(null);
-                setNotice('Blocked. They will not see you at the bar.');
-                await refresh();
-              })}
+              onClick={onBlock}
+              onBlur={disarmBlock}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && armed) {
+                  // Takes the question back and leaves the dialog open: the
+                  // dialog hears Escape on document, below React's root, and
+                  // React's stopPropagation stops the native event there.
+                  event.preventDefault();
+                  event.stopPropagation();
+                  disarmBlock();
+                  return;
+                }
+                ignoreKeyRepeat(event);
+              }}
             >
-              Block
+              {armed ? 'Press again to block' : 'Block'}
             </button>
           </div>
+          {/* What the first press says, for a screen reader. Not the notice at
+              the top of the panel: a line that appears up there moves this
+              button down the page, where a browser that does not anchor the
+              scroll puts "Stand up" under the finger that was about to press
+              Block again. This one takes no room. */}
+          <span className="sr-only" aria-live="polite" aria-atomic="true">
+            {armed ? blockAsk(safeName(profile.username, 'this player'), blocked !== null) : ''}
+          </span>
           <div className="mt-2 flex flex-wrap gap-2">
             {REPORT_REASONS.map((reason) => (
               <button
@@ -466,6 +580,30 @@ const FriendsBar = ({ onStartBrawl }) => {
               </button>
             ))}
           </div>
+        </div>
+      )}
+
+      {blocked && blocked.length > 0 && (
+        <div>
+          <h4 ref={blockedHeading} tabIndex={-1} className="text-sm font-bold text-plush-100 focus:outline-none">Blocked</h4>
+          <p className="mt-1 text-xs text-plush-300">{UNBLOCK_RULE}</p>
+          <ul className="mt-2 space-y-2">
+            {blocked.map((row) => (
+              <li key={row.user_id} className="flex min-h-11 flex-wrap items-center gap-2 rounded-xl btn-glass px-3 py-2">
+                <span className="min-w-0 flex-1 truncate font-display font-bold text-white">{nameOf(row)}</span>
+                <button
+                  type="button"
+                  aria-label={`Unblock ${nameOf(row)}`}
+                  disabled={busy}
+                  onClick={() => onUnblock(row)}
+                  onKeyDown={ignoreKeyRepeat}
+                  className={`${btn} btn-brass`}
+                >
+                  Unblock
+                </button>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
     </section>
