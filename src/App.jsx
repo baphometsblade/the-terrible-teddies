@@ -737,26 +737,30 @@ function AppScreens() {
   }, [signedIn, openSocialRoom]);
 
   // An invite link auto-friends once the account exists. The code is captured
-  // before any effect strips the address. A missing migration is a no-op.
+  // before any effect strips the address. What the bar answers is said once
+  // (inviteNotice): a refusal is announced, and the stored code goes only when
+  // the server ruled on it. A call that got no answer (offline, a failing
+  // server, a missing migration) leaves it for the next start in this tab. That
+  // cannot loop: this runs once for each sign-in, and nothing it writes is one
+  // of its dependencies.
   useEffect(() => {
     if (!session?.user?.id) return undefined;
     const code = pendingFriend || readFriendInvite(window.sessionStorage);
     if (!code) return undefined;
     let dead = false;
-    import('./lib/social/client.js')
-      .then(({ redeemFriendInvite }) => redeemFriendInvite(code))
-      .then((result) => {
+    Promise.all([import('./lib/social/client.js'), import('./lib/social/inviteNotice.js')])
+      .then(async ([{ redeemFriendInvite }, { inviteNotice }]) => {
+        const result = await redeemFriendInvite(code);
         if (dead) return;
-        clearFriendInvite(window.sessionStorage);
-        if (!result?.ok) return;
-        setSocialTab('room');
-        setShowSocial(true);
-        toast({
-          queue: true,
-          title: 'You are in',
-          description: 'Their deck is one tap away.',
-        });
+        const { clear, notice } = inviteNotice(result);
+        if (clear) clearFriendInvite(window.sessionStorage);
+        if (result?.ok === true) {
+          setSocialTab('room');
+          setShowSocial(true);
+        }
+        if (notice) toast({ queue: true, ...notice });
       })
+      // Nothing was answered, so nothing was ruled: the code stays.
       .catch(() => {});
     return () => { dead = true; };
   }, [session?.user?.id, pendingFriend, toast]);
