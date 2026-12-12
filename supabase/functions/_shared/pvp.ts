@@ -5,14 +5,16 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.104.1";
 import { sameSecret, userIdFromAuth } from "./jwt.ts";
-import { createMatch, projectFor, pvpRules, stateHash } from "../../../src/lib/combat/engine.js";
+import { createMatch, pvpRules, stateHash } from "../../../src/lib/combat/engine.js";
 import { packLog } from "../../../src/lib/replay/codec.js";
 import { cardsFor, knownDeck } from "../../../src/lib/pvp/decks.js";
 import { BUNDLED_SEASON_IDS } from "../../../src/data/seasonsCatalog.js";
 import { acceptAction } from "../../../src/lib/pvp/authority.js";
 import {
-  GHOST_OFFER_MS, HEARTBEAT_STALE_MS, MULLIGAN_MS, TURN_MS,
+  GHOST_OFFER_MS, MULLIGAN_MS, TURN_MS,
 } from "../../../src/lib/pvp/timing.js";
+import { intentForStore } from "../../../src/lib/pvp/authority.js";
+import { decorate, viewRows } from "../../../src/lib/pvp/views.js";
 import { eventAt } from "../../../src/lib/houseEvents.js";
 import { HOUSE_RULES } from "../../../src/lib/houseRules.js";
 import { safeName } from "../../../src/lib/social/ladder.js";
@@ -138,7 +140,10 @@ async function fieldable(user: string, deckIds: number[]) {
 
 async function rpc(name: string, args: Record<string, unknown>) {
   const { data, error } = await trip(() => service.rpc(name, args));
-  if (error) return { ok: false, error: "server", message: error.message };
+  if (error) {
+    captureEdgeError(new Error(error.message), `pvp-rpc:${name}`);
+    return { ok: false, error: "server", message: SERVER_MESSAGE };
+  }
   return data;
 }
 
@@ -151,6 +156,11 @@ function nightNow() {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// What a player is told when a database call fails. The database's own words
+// (a constraint, a function, a cast) go to the error reporter and nowhere else.
+// The messages the server writes itself, a deck's problem, still reach the player.
+const SERVER_MESSAGE = "The bar hit a problem. Try again in a moment.";
 
 function newId() {
   return crypto.randomUUID();
@@ -166,50 +176,6 @@ function seedOf() {
 function ruleFrom(id: string) {
   const found = HOUSE_RULES.find((rule) => rule.id === id);
   return pvpRules(found || HOUSE_RULES[0]);
-}
-
-function away(lastSeen: string | null, now: number) {
-  if (!lastSeen) return true;
-  return now - new Date(lastSeen).getTime() > HEARTBEAT_STALE_MS;
-}
-
-function decorate(state, seat, ctx) {
-  const view = projectFor(state, seat);
-  const foe = seat === "a" ? "b" : "a";
-  const me = ctx.players.find((p) => p.seat === seat);
-  const them = ctx.players.find((p) => p.seat === foe);
-  const now = ctx.now;
-  return {
-    ...view,
-    matchId: ctx.matchId,
-    kind: ctx.kind,
-    night: ctx.night,
-    deadline: ctx.deadline,
-    servedAt: now,
-    selfAway: me ? away(me.last_seen, now) : false,
-    opponentAway: them ? away(them.last_seen, now) : false,
-    yourRating: me?.rating ?? null,
-    opponentRating: them?.rating ?? null,
-    deltas: ctx.deltas || null,
-    yourDelta: yourDelta(seat, ctx),
-  };
-}
-
-function yourDelta(seat, ctx) {
-  const settled = ctx.deltas;
-  if (!settled) return null;
-  const me = ctx.players.find((p) => p.seat === seat);
-  if (!me) return null;
-  if (settled.winner_id === me.user_id) return settled.winner_delta;
-  if (settled.loser_id === me.user_id) return settled.loser_delta;
-  return null;
-}
-
-function viewRows(state, ctx) {
-  return ["a", "b"].map((seat) => {
-    const player = ctx.players.find((p) => p.seat === seat);
-    return { user_id: player.user_id, payload: decorate(state, seat, ctx) };
-  });
 }
 
 function playersFrom(rows) {
@@ -526,6 +492,10 @@ export async function handleAction(user: string, body: Record<string, unknown>) 
   const actionId = body.op === "sync" ? "" : String(body.actionId || "");
   if (body.op !== "sync" && !actionId) return { ok: false, error: "illegal" };
   if (!UUID.test(matchId) || (actionId && !UUID.test(actionId))) return { ok: false, error: "missing" };
+  // The engine applies, and the database stores, this copy of the move and
+  // never the client's own object (see intentForStore).
+  const intent = body.op === "sync" ? null : intentForStore(body.intent);
+  if (body.op !== "sync" && !intent) return { ok: false, error: "illegal" };
   // One trip: the rate budget, the match, and whether this action id is
   // already on it.
   const loaded = await rpc("pvp_turn_open", { p_uid: user, p_match: matchId, p_action: actionId || null });
@@ -544,11 +514,19 @@ export async function handleAction(user: string, body: Record<string, unknown>) 
     }
     return viewOf(loaded, user);
   }
+  // An emote is legal at any time and moves the match version under whoever
+  // is mid-move, so it is rationed on its own. A request that is already on
+  // the match (a retry) does not spend it twice.
+  if (intent?.type === "emote" && !loaded.applied) {
+    const allowed = await rpc("pvp_rate", { p_uid: user, p_action: "pvp_emote" });
+    if (allowed === false) return { ok: false, error: "slow" };
+    if (allowed !== true) return allowed;
+  }
   const action = {
     id: actionId,
     turn: Number(body.turn),
     version: Number(body.version),
-    intent: body.intent,
+    intent,
     server: false,
   };
   return commitAction(loaded, user, action, Date.now());
@@ -597,12 +575,54 @@ export async function handleInvite(user: string, body: Record<string, unknown>) 
     id, kind: invite.kind, token: null, seed, setup, state, night: nightNow(),
     gangId: invite.gang_id, invite: invite.code, players, now,
   }));
+  // pvp_open_direct spends the invite in the same transaction that seats the
+  // players, under a lock per player, so an answer other than ok is final and
+  // wrote nothing: 'busy' (a seat is already in a match) or 'taken' (someone
+  // else got the invite first). It used to open the match and then fill the
+  // invite as a second call whose answer nobody read.
   if (!opened?.ok) return opened;
-  await rpc("pvp_invite_fill", { p_code: invite.code, p_match: id });
   return callerView(user, id);
 }
 
+/**
+ * One due match: let its clock run out through the same path a move takes.
+ * 'finished' when it ended, 'error' when it did not, 'skip' when it is no
+ * longer there to end (another request got to it first).
+ */
+async function sweepDue(id: string, now: number): Promise<"finished" | "error" | "skip"> {
+  const loaded = await rpc("pvp_load", { p_match: id });
+  if (!loaded?.ok || loaded.status !== "active") return "skip";
+  const seat = loaded.state.phase === "mulligan" ? "a" : loaded.state.turn;
+  const player = playersFrom(loaded.players).find((p) => p.seat === seat) || playersFrom(loaded.players)[0];
+  if (!player) return "error";
+  const result = await commitAction(loaded, player.user_id, {
+    id: newId(),
+    turn: loaded.state.turnNumber,
+    version: loaded.version,
+    intent: { type: "heartbeat" },
+    server: false,
+  }, now);
+  // Heartbeats do not time a match out by themselves when the actor is the
+  // one calling. Force the server timeout through acceptAction's sweep by
+  // sending the move after the deadline, which sweep converts.
+  if (result?.view?.phase === "over" || result?.timedOut) return "finished";
+  const forced = await commitAction(loaded, player.user_id, {
+    id: newId(),
+    turn: loaded.state.turnNumber,
+    version: loaded.version,
+    intent: { type: "end" },
+    server: false,
+  }, now);
+  return forced?.view?.reason === "timeout" || forced?.timedOut ? "finished" : "error";
+}
+
 export async function handleTimeout(now = Date.now()) {
+  // An account removed mid-match leaves a match with a seat missing, which no
+  // move can finish and which keeps the player who is left out of the queue.
+  // Close those first, so nothing below meets one. (delete_my_account does the
+  // same on the spot; this covers an account removed any other way.)
+  const closed = await rpc("pvp_close_orphans", {});
+  const orphans = typeof closed === "number" ? closed : 0;
   // The clock's minute is also the matchmaker's safety net: clients poll the
   // queue slowly now that Realtime brings the match, so stools whose windows
   // widened into each other are paired here even if neither is polling.
@@ -615,35 +635,20 @@ export async function handleTimeout(now = Date.now()) {
   let finished = 0;
   let errors = 0;
   for (const id of list) {
-    const loaded = await rpc("pvp_load", { p_match: id });
-    if (!loaded?.ok || loaded.status !== "active") continue;
-    const seat = loaded.state.phase === "mulligan" ? "a" : loaded.state.turn;
-    const player = playersFrom(loaded.players).find((p) => p.seat === seat) || playersFrom(loaded.players)[0];
-    if (!player) { errors += 1; continue; }
-    const result = await commitAction(loaded, player.user_id, {
-      id: newId(),
-      turn: loaded.state.turnNumber,
-      version: loaded.version,
-      intent: { type: "heartbeat" },
-      server: false,
-    }, now);
-    // Heartbeats do not time a match out by themselves when the actor is the
-    // one calling. Force the server timeout through acceptAction's sweep by
-    // sending the move after the deadline, which sweep converts.
-    if (result?.view?.phase === "over" || result?.timedOut) finished += 1;
-    else {
-      const forced = await commitAction(loaded, player.user_id, {
-        id: newId(),
-        turn: loaded.state.turnNumber,
-        version: loaded.version,
-        intent: { type: "end" },
-        server: false,
-      }, now);
-      if (forced?.view?.reason === "timeout" || forced?.timedOut) finished += 1;
-      else errors += 1;
+    // One match that cannot be ended must not stop the sweep: due matches
+    // come oldest first, so the first bad one would otherwise hide every
+    // match behind it from the clock for as long as it lasted.
+    try {
+      const outcome = await sweepDue(id, now);
+      if (outcome === "finished") finished += 1;
+      else if (outcome === "error") errors += 1;
+    } catch (err) {
+      errors += 1;
+      console.error("pvp timeout", id, err);
+      captureEdgeError(err, "pvp-timeout");
     }
   }
-  return { ok: true, due: list.length, finished, errors, paired };
+  return { ok: true, due: list.length, finished, errors, paired, orphans };
 }
 
 export function servePvp(req: Request, kind: "queue" | "action" | "invite" | "timeout") {
@@ -685,7 +690,13 @@ async function answer(req: Request, kind: "queue" | "action" | "invite" | "timeo
     const user = await userId(req.headers.get("Authorization"));
     auth.ms = performance.now() - checking;
     if (!user) return json({ ok: false, error: "auth" }, 401, headers);
-    const body = await req.json().catch(() => ({}));
+    // Only a JSON object is a request. null, a number, a list and text that
+    // is not JSON used to reach the handlers as if they were one, and null
+    // threw there, a 500 and an error report for every send.
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return json({ ok: false, error: "bad" }, 400, headers);
+    }
     const result = kind === "queue"
       ? await handleQueue(user, body)
       : kind === "action"
