@@ -16,6 +16,27 @@ export const requestPackRoll = async (nonce, source) => {
   return data;
 };
 
+// The two refusals buy_convenience raises (PT403, with these messages) that
+// say the server took nothing, which the store has to know to put its own
+// charge right: the account already holds the unlock, or the price was not
+// in the purchased pool (earned gems never reach it). Any other error,
+// another PT403 included (a walk with nothing to skip), is not told apart.
+const convenienceRefusal = (error) => {
+  if (error?.code !== 'PT403') return null;
+  const said = String(error.message || '');
+  if (/already owned/i.test(said)) return { ok: true, owned: true };
+  if (/not enough gems/i.test(said)) return { ok: false, short: true };
+  return null;
+};
+
+/**
+ * The server's answer to a shortcut the caller has already charged locally:
+ * its receipt (`charged`, `balance`, `replay`), `{ ok: true, owned: true }`
+ * when the account already holds the unlock, `{ ok: false, short: true }`
+ * when the purchased pool could not cover the price, and null for anything
+ * else (nobody signed in, a call that failed or an answer of another shape),
+ * which leaves the caller's charge to the next reconcile.
+ */
 export const syncConvenience = async (nonce, sku) => {
   const { data: sessionData } = await supabase.auth.getSession();
   if (!sessionData?.session) return null;
@@ -23,7 +44,8 @@ export const syncConvenience = async (nonce, sku) => {
     p_nonce: nonce,
     p_sku: sku,
   });
-  if (error || !data) return null;
+  if (error) return convenienceRefusal(error);
+  if (!data) return null;
   return data;
 };
 
