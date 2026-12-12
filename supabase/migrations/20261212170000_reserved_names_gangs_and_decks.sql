@@ -1,5 +1,5 @@
--- The reserved-name rule, in every place a player types a name that other
--- players read.
+-- The reserved-name rule, in two more places a player types a name that other
+-- players read: a gang's name and a deck's label.
 --
 -- 20261212150100_clean_names.sql taught the server which names pass for the
 -- house (social_name_reserved: House, Chuck, Management, Support, Admin, Staff,
@@ -33,6 +33,17 @@
 -- 20261107130000_social_ladder.sql) with one added condition, and the grants
 -- those files gave it. CREATE OR REPLACE only, so a populated database is not
 -- scanned or rewritten, and a second run changes nothing.
+--
+-- Not covered, on purpose and for now: the name a Pub Brawl seat is opened
+-- under. pvp-queue and pvp-invite take it from the request and pass it through
+-- safeName (src/lib/social/ladder.js: characters and length only) into
+-- pvp_enqueue, pvp_invite_create and pvp_open_direct, which store it as the
+-- seat's display name and in the match state, so a reserved name can still be
+-- put there by a hand-made request, or by the shipped client when it sends a
+-- game name that never reached set_player_username (a rename made offline stays
+-- on the device). Closing it means redefining those three functions from the
+-- bodies 20261212120400 left (the locks, the spent invite) and re-checking what
+-- a stored replay's hash covers, so it is its own change, not a line in this one.
 
 CREATE OR REPLACE FUNCTION public.create_gang(p_name TEXT, p_tag TEXT)
 RETURNS JSONB

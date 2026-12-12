@@ -363,6 +363,7 @@ BEGIN
   -- lost. It now has nothing to credit, and says the sale stands.
   DECLARE
     v_gone    UUID := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaa0002';
+    v_gone2   UUID := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaa0003';
     v_owner   UUID;
     v_status  TEXT;
     v_figure  INTEGER;
@@ -407,6 +408,39 @@ BEGIN
     SELECT restore_gem_purchase('pi_check_gone') INTO v_out;
     IF v_out <> 'not_reversed' THEN
       RAISE EXCEPTION 'a replayed restore of a deleted account''s sale answered % (expected not_reversed)', v_out;
+    END IF;
+
+    -- The other order: the account is deleted first and the dispute arrives
+    -- after. There is no balance to take from, so the reversal takes nothing
+    -- (a figure of 0, not NULL: a restore reads NULL as the whole bundle), moves
+    -- no one else's gems, and the win that follows puts nothing anywhere.
+    INSERT INTO auth.users(id) VALUES (v_gone2) ON CONFLICT DO NOTHING;
+    SELECT fulfill_gem_purchase(v_gone2, 'gems_medium', 160, 'cs_check_gone2', 799, 'pi_check_gone2') INTO v_out;
+    IF v_out <> 'credited' THEN RAISE EXCEPTION 'the sale of the second leaving buyer was not credited (%)', v_out; END IF;
+    PERFORM set_config('request.jwt.claims',
+      json_build_object('sub', v_gone2::text, 'role', 'authenticated')::text, true);
+    PERFORM public.delete_my_account();
+    PERFORM set_config('request.jwt.claims', '', true);
+
+    SELECT COALESCE(sum(gems), 0) INTO v_before FROM user_gems;
+    SELECT reverse_gem_purchase('pi_check_gone2', 'disputed') INTO v_out;
+    SELECT COALESCE(sum(gems), 0) INTO v_after FROM user_gems;
+    SELECT user_id, status, gems_reversed INTO v_owner, v_status, v_figure
+    FROM purchases WHERE stripe_session_id = 'cs_check_gone2';
+    IF v_out <> 'reversed' OR v_owner IS NOT NULL OR v_status <> 'disputed' OR v_figure IS DISTINCT FROM 0 THEN
+      RAISE EXCEPTION 'a dispute after the account was deleted did not record that it took nothing (out=%, owner=%, status=%, gems_reversed=%)',
+        v_out, v_owner, v_status, v_figure;
+    END IF;
+    IF v_after <> v_before THEN
+      RAISE EXCEPTION 'a reversal with no account to debit moved gems anyway (% -> %)', v_before, v_after;
+    END IF;
+    SELECT restore_gem_purchase('pi_check_gone2') INTO v_out;
+    SELECT COALESCE(sum(gems), 0) INTO v_after FROM user_gems;
+    SELECT status, gems_reversed INTO v_status, v_figure
+    FROM purchases WHERE stripe_session_id = 'cs_check_gone2';
+    IF v_out <> 'restored' OR v_status <> 'completed' OR v_figure IS NOT NULL OR v_after <> v_before THEN
+      RAISE EXCEPTION 'a won dispute after the account was deleted was not put back cleanly (out=%, status=%, gems_reversed=%, gems % -> %)',
+        v_out, v_status, v_figure, v_before, v_after;
     END IF;
   END;
 
@@ -3143,11 +3177,11 @@ WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('create_gang', '
 SQL
 }
 RESERVED_BEFORE=$(reserved_catalog)
-psql "$DB" -v ON_ERROR_STOP=1 -q --single-transaction -f supabase/migrations/20261212170000_reserved_names_everywhere.sql
-psql "$DB" -v ON_ERROR_STOP=1 -q --single-transaction -f supabase/migrations/20261212170000_reserved_names_everywhere.sql
+psql "$DB" -v ON_ERROR_STOP=1 -q --single-transaction -f supabase/migrations/20261212170000_reserved_names_gangs_and_decks.sql
+psql "$DB" -v ON_ERROR_STOP=1 -q --single-transaction -f supabase/migrations/20261212170000_reserved_names_gangs_and_decks.sql
 RESERVED_TWICE=$(reserved_catalog)
 "${PSQL[@]}" -c "DROP FUNCTION public.create_gang(TEXT, TEXT); DROP FUNCTION public.publish_ghost(INTEGER[], TEXT);"
-psql "$DB" -v ON_ERROR_STOP=1 -q --single-transaction -f supabase/migrations/20261212170000_reserved_names_everywhere.sql
+psql "$DB" -v ON_ERROR_STOP=1 -q --single-transaction -f supabase/migrations/20261212170000_reserved_names_gangs_and_decks.sql
 RESERVED_FRESH=$(reserved_catalog)
 if [ "$(printf '%s\n' "$RESERVED_BEFORE" | wc -l | tr -d ' ')" != "2" ] \
    || [ "$RESERVED_TWICE" != "$RESERVED_BEFORE" ] || [ "$RESERVED_FRESH" != "$RESERVED_BEFORE" ]; then
