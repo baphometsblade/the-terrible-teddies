@@ -2641,7 +2641,10 @@ DECLARE
     'https://db5p.notify.windows.com/w/?token=BQYAAAB'
   ];
   -- What the old check (^https://) let through, and ways to dress a bad host
-  -- as a good one.
+  -- as a good one. The last eleven are a good host with one dot spoiled: the
+  -- pattern spells twelve literal dots and an unescaped one matches any
+  -- character, so each name is what one dropped backslash would let in
+  -- (evil-push.apple.com, above, is the twelfth, the Apple label dot's).
   v_bad TEXT[] := ARRAY[
     'https://127.0.0.1:9/x',
     'https://169.254.169.254/latest/meta-data/?a=1',
@@ -2667,6 +2670,17 @@ DECLARE
     'https://fcm.googleapis.com:8443/x',
     'https://FCM.googleapis.com/x',
     'https://fcm.googleapis.com',
+    'https://fcm-googleapis.com/x',
+    'https://fcm.googleapis-com/x',
+    'https://evil-push.services.mozilla.com/x',
+    'https://x.push-services.mozilla.com/x',
+    'https://x.push.services-mozilla.com/x',
+    'https://x.push.services.mozilla-com/x',
+    'https://x.push-apple.com/x',
+    'https://x.push.apple-com/x',
+    'https://evil-notify.windows.com/x',
+    'https://x.notify-windows.com/x',
+    'https://x.notify.windows-com/x',
     ''
   ];
 BEGIN

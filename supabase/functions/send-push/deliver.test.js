@@ -208,8 +208,36 @@ const REFUSED = [
   'https://fcm.googleapis.com:8443/x',
   'https://FCM.googleapis.com/x',
   'https://fcm.googleapis.com',
+  // A good host with one dot spoiled. The pattern spells twelve literal dots
+  // and an unescaped one matches any character, so each of these is the name
+  // that one dropped backslash would let in. The twelfth, the Apple label
+  // dot's, is evil-push.apple.com above.
+  'https://fcm-googleapis.com/x',
+  'https://fcm.googleapis-com/x',
+  'https://evil-push.services.mozilla.com/x',
+  'https://x.push-services.mozilla.com/x',
+  'https://x.push.services-mozilla.com/x',
+  'https://x.push.services.mozilla-com/x',
+  'https://x.push-apple.com/x',
+  'https://x.push.apple-com/x',
+  'https://evil-notify.windows.com/x',
+  'https://x.notify-windows.com/x',
+  'https://x.notify.windows-com/x',
   '',
 ];
+
+// push_endpoint_allowed's pattern, and the migration text around it.
+// PostgreSQL's ARE and JavaScript read this pattern the same way, so the
+// migration's own text can be run here as it stands.
+const allowlistMigration = () => {
+  const sql = readFileSync(
+    resolve(process.cwd(), 'supabase/migrations/20261212160000_push_endpoint_allowlist.sql'),
+    'utf8',
+  );
+  const literal = /p_endpoint ~ '([^']+)'/.exec(sql);
+  expect(literal, 'push_endpoint_allowed lost its pattern').not.toBeNull();
+  return { sql, pattern: literal[1] };
+};
 
 describe('which endpoints send-push will contact', () => {
   it('accepts what each browser family registers', () => {
@@ -224,15 +252,8 @@ describe('which endpoints send-push will contact', () => {
   });
 
   it('is the same list save_push_subscription applies, and the same five', () => {
-    const sql = readFileSync(
-      resolve(process.cwd(), 'supabase/migrations/20261212160000_push_endpoint_allowlist.sql'),
-      'utf8',
-    );
-    // PostgreSQL's ARE and JavaScript read this pattern the same way, so the
-    // migration's own text can be run here as it stands.
-    const literal = /p_endpoint ~ '([^']+)'/.exec(sql);
-    expect(literal, 'push_endpoint_allowed lost its pattern').not.toBeNull();
-    const inSql = new RegExp(literal[1]);
+    const { sql, pattern } = allowlistMigration();
+    const inSql = new RegExp(pattern);
     for (const endpoint of [...ACCEPTED, ...REFUSED]) {
       expect(inSql.test(endpoint), `${endpoint}: SQL and JS disagree`).toBe(pushEndpointAllowed(endpoint));
     }
@@ -240,6 +261,26 @@ describe('which endpoints send-push will contact', () => {
     const trim = /ranked\.place > (\d+)/.exec(sql);
     expect(Number(cap?.[1])).toBe(MAX_SUBSCRIPTIONS);
     expect(Number(trim?.[1])).toBe(MAX_SUBSCRIPTIONS);
+  });
+
+  it('refuses a look-alike for every literal dot of the pattern, so none can lose its backslash unnoticed', () => {
+    // An unescaped dot matches any character, which turns a host into a family
+    // of hosts (fcm-googleapis.com for fcm.googleapis.com) and nothing else
+    // about the pattern changes. So take the pattern as it stands, spoil one
+    // `\.` at a time, and require that some name in REFUSED would then get in.
+    // JavaScript refuses every REFUSED name above and agrees with this pattern
+    // on all of them, so the same names guard both. A service added to the
+    // pattern brings dots of its own, and this fails until they have theirs.
+    const { pattern } = allowlistMigration();
+    const dots = [...pattern.matchAll(/\\\./g)].map((hit) => hit.index);
+    expect(dots.length, 'the pattern has no escaped dots left to check').toBeGreaterThan(0);
+    for (const at of dots) {
+      const spoiled = new RegExp(`${pattern.slice(0, at)}.${pattern.slice(at + 2)}`);
+      expect(
+        REFUSED.some((endpoint) => spoiled.test(endpoint)),
+        `no REFUSED name would notice the dot in ...${pattern.slice(Math.max(0, at - 14), at + 16)}...`,
+      ).toBe(true);
+    }
   });
 });
 
