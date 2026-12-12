@@ -19,9 +19,14 @@
  *                       environment of the checkout and of an unpinned third-party
  *                       action.
  *
- * Each script is copied into a scratch tree beside stubs for curl, npm and npx
- * that log what they were asked and answer from a script, so no test touches a
- * network, a registry or a browser.
+ * check-bootstrap.sh is the fourth: it needs a Postgres to do its work (that is
+ * the migrations step's job), so what is held here is its own flow, against a
+ * psql that only logs: where it reads the scaffold from, where it connects,
+ * that it drops what it created however it ends, and how ci-local.sh calls it.
+ *
+ * Each script is copied into a scratch tree beside stand-ins for curl, npm,
+ * npx, docker and psql that log what they were asked and answer from a script,
+ * so no test touches a network, a registry, a container or a browser.
  */
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
