@@ -91,7 +91,7 @@ const {
   useCloudSave, describeSaveStatus, PUSH_DEBOUNCE_MS, RETRY_BASE_MS, RECHECK_MIN_MS, CLOUD_FIELDS, CLOUD_SAVE_MAX_BYTES,
   lastSyncedSave, rollForward,
 } = await import('./cloudSave');
-const { useGameStore, BATTLE_XP, scratchGameStore, keptThroughReset } = await import('@/stores/gameStore');
+const { useGameStore, BATTLE_XP, STARTING_GEMS, scratchGameStore, keptThroughReset } = await import('@/stores/gameStore');
 const { BATTLE_PASS_REWARDS } = await import('@/lib/battlePass');
 const { getCurrentSeason, getSeason } = await import('@/utils/season');
 
@@ -307,25 +307,56 @@ describe('progress and the empty save', () => {
   // save worth keeping is decided in holdsPaidItems, which reads the flags off
   // the kept object. They drifted once: the reset started to keep the
   // Shortcuts and this did not know. So every key the reset returns is named
-  // here, as something held or as a record that holds nothing, and a key in
-  // neither list fails until someone has decided which, and given
-  // holdsPaidItems the test that goes with it.
-  it('has been told about every key keptThroughReset returns', () => {
+  // here with a save that has only that key set, and holdsPaidItems has to
+  // answer for it: yes for something held, no for a record that holds nothing.
+  // A key in neither list fails until someone has decided which; a name in the
+  // wrong list fails too, so the decision cannot be written down and then not
+  // made (a paid counter listed under HELD that holdsPaidItems still ignores,
+  // or a boolean listed under RECORDS that it still counts).
+  it('has been told about every key keptThroughReset returns, and holdsPaidItems answers for each', () => {
     const NOW = new Date('2026-11-02T12:00:00Z');
-    const kept = keptThroughReset({ ...useGameStore.getInitialState(), seasonKey: getCurrentSeason(NOW).key }, NOW);
-    const held = [
-      'gems', 'premiumPacks', 'legendaryPacks', 'coinDoublerExpiresAt', 'unlockedCosmetics',
-      'instantOpen', 'decksUnlocked', 'storageUnlocked', 'bonusDeckSlot', 'hasBattlePassPremium',
-    ];
+    const base = { ...useGameStore.getInitialState(), seasonKey: getCurrentSeason(NOW).key };
+    const kept = keptThroughReset(base, NOW);
+    const HELD = {
+      gems: { gems: STARTING_GEMS + 1 },
+      premiumPacks: { premiumPacks: 1 },
+      legendaryPacks: { legendaryPacks: 1 },
+      coinDoublerExpiresAt: { coinDoublerExpiresAt: NOW.getTime() + 3_600_000 },
+      unlockedCosmetics: { unlockedCosmetics: ['Gold Border'] },
+      instantOpen: { instantOpen: true },
+      decksUnlocked: { decksUnlocked: true },
+      storageUnlocked: { storageUnlocked: true },
+      bonusDeckSlot: { bonusDeckSlot: true },
+      hasBattlePassPremium: { hasBattlePassPremium: true },
+    };
     // Gems owed, the ledgers of what was claimed (and the dates that scope
     // them), the looks on the cards (what a look cost is in unlockedCosmetics)
-    // and the bonus slot's ledger.
-    const records = [
-      'gemDebt', 'pendingGemCharges', 'firstConvenience', 'claimedChallenges', 'dailyStatsDate',
-      'weeklyStatsDate', 'seasonKey', 'claimedBattlePassRewards',
-      'equippedCardBack', 'equippedBoard', 'equippedFinish', 'equippedAvatar', 'equippedLine',
-    ];
-    expect(Object.keys(kept).sort()).toEqual([...held, ...records].sort());
+    // and the bonus slot's ledger. An empty fragment is a key with nothing a
+    // test could set that would matter: the save is the new one and must stay
+    // empty.
+    const RECORDS = {
+      gemDebt: { gemDebt: 7, gems: 0 },
+      pendingGemCharges: { pendingGemCharges: [10] },
+      firstConvenience: { firstConvenience: true },
+      claimedChallenges: { claimedChallenges: ['d1'] },
+      claimedBattlePassRewards: { claimedBattlePassRewards: { free: [1], premium: [] } },
+      dailyStatsDate: {},
+      weeklyStatsDate: {},
+      seasonKey: {},
+      equippedCardBack: {},
+      equippedBoard: {},
+      equippedFinish: {},
+      equippedAvatar: {},
+      equippedLine: {},
+    };
+    expect(Object.keys(kept).sort()).toEqual([...Object.keys(HELD), ...Object.keys(RECORDS)].sort());
+    expect(holdsPaidItems(base, NOW), 'a new save holds nothing').toBe(false);
+    for (const [key, fragment] of Object.entries(HELD)) {
+      expect(holdsPaidItems({ ...base, ...fragment }, NOW), `${key} should count`).toBe(true);
+    }
+    for (const [key, fragment] of Object.entries(RECORDS)) {
+      expect(holdsPaidItems({ ...base, ...fragment }, NOW), `${key} should not count`).toBe(false);
+    }
   });
 });
 

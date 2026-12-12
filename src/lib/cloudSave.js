@@ -95,13 +95,16 @@ const LEDGER_FLAGS = ['firstConvenience'];
  * can still hold these, and they were paid for, so it is never thrown away as
  * if it were empty. The gems that bought a Shortcut are spent, which leaves
  * its flag as the only sign, on a save never synced, that the player paid.
+ * A reset also keeps what is owed, what has been claimed and the looks on the
+ * cards; those are records, and they do not count.
  *
  * The flags are read off the kept object rather than listed here: every
  * boolean the reset keeps counts, bar the ledger above, so a flag the reset
  * starts to keep is protected without anyone coming back to this list.
- * cloudSave.test.js names every key keptThroughReset returns and fails on one
- * it was not told about, so a new flag is decided on (held, or a ledger) and
- * not counted by default.
+ * cloudSave.test.js names every key keptThroughReset returns, with a save that
+ * sets only that key, and fails on one it was not told about and on one that
+ * this answers differently from the way it was filed (held, or a record), so
+ * a new key is decided on and not counted, or missed, by default.
  */
 export const holdsPaidItems = (save, now = new Date()) => {
   const kept = keptThroughReset(normalizeSave(save), now);
