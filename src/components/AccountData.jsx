@@ -16,6 +16,36 @@ import { withRetry } from '@/lib/retry';
 
 const ACTION = `flex h-11 w-full items-center justify-center gap-2 rounded-xl font-display font-bold ${FOCUS_OUTLINE}`;
 
+// What the download holds, in the words this page uses for it, and the
+// sections of export_my_data's answer that carry each. The sentence above the
+// button and the line after a download are both made from this table, so the
+// promise and the receipt cannot use different words. The file is the server's
+// to fill: this client ships when the work is merged and the SQL when the
+// owner applies it, and a server that has not got the complete export yet
+// answers with the profile, save, gems and payments alone. A section the answer
+// does not carry is named after the download, so the page never leaves a
+// player holding a copy that is shorter than it said.
+const EXPORT_PARTS = [
+  { words: 'profile', sections: ['player'] },
+  { words: 'save', sections: ['save'] },
+  { words: 'gems and payments', sections: ['gems', 'purchases'] },
+  { words: 'pals', sections: ['social'] },
+  { words: 'ladder and brawl history', sections: ['ladder', 'pvp', 'replays'] },
+  { words: 'packs', sections: ['packs'] },
+  { words: 'rewards', sections: ['rewards'] },
+  { words: 'notification settings', sections: ['notifications'] },
+];
+
+const sayList = (items) => (items.length < 2
+  ? items.join('')
+  : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
+
+// The parts of the promise this answer does not keep. A section the account
+// has nothing in still comes back (null or empty), so only a missing key counts.
+const shortOf = (data) => EXPORT_PARTS
+  .filter((part) => part.sections.some((key) => !Object.prototype.hasOwnProperty.call(data, key)))
+  .map((part) => part.words);
+
 const download = (text) => {
   const blob = new Blob([text], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -65,7 +95,11 @@ const AccountData = () => {
     const text = exportJson(result.data);
     setJson(text);
     try { download(text); } catch { /* the text below is the copy they can select */ }
-    setMessage('Your copy is ready. A file download has started, and the same text is below.');
+    const short = shortOf(result.data);
+    setMessage(
+      'Your copy is ready. A file download has started, and the same text is below.'
+      + (short.length ? ` This copy does not hold ${sayList(short)}, which the server cannot hand over yet.` : ''),
+    );
   };
 
   const onDelete = async () => {
@@ -88,7 +122,7 @@ const AccountData = () => {
       <h3 className="label-caps mb-2.5 text-plush-300">Your data</h3>
       <div className="panel-glass space-y-3 rounded-xl p-4">
         <p className="text-sm leading-relaxed text-plush-100">
-          Download what this account has stored: profile, save, gems and payments, pals, ladder and brawl history, packs, rewards and notification settings. Other players show by name only, and keys and codes are left out. You can also delete the account. Deleting removes the profile and the cloud save. Payment records stay, with the account taken off them. The game on this device is cleared too.
+          Download what this account has stored: {sayList(EXPORT_PARTS.map((part) => part.words))}. Other players show by name only, and keys and codes are left out. You can also delete the account. Deleting removes the profile and the cloud save. Payment records stay, with the account taken off them. The game on this device is cleared too.
         </p>
         <div>
           <p className="text-sm font-semibold text-plush-100">Analytics</p>

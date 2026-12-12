@@ -15,6 +15,7 @@ vi.mock('@/utils/analytics', () => ({
 vi.mock('@/lib/productEvents', () => ({ armWebVitals: vi.fn() }));
 
 import AccountData from './AccountData';
+import { supabase } from '@/utils/supabaseClient';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -105,5 +106,75 @@ describe('the account data sentence', () => {
 
   it('is a plain statement, with nothing shouted', async () => {
     expect(await sentence()).not.toMatch(/!/);
+  });
+});
+
+// The page ships when the work is merged and the SQL when the owner applies it,
+// so for a while the download can be shorter than the sentence promises. The
+// line after a download says which parts this copy does not hold.
+describe('the line after a download', () => {
+  const READY = 'Your copy is ready. A file download has started, and the same text is below.';
+  // What the server that predates the complete export answers with.
+  const OLD_SERVER = {
+    exported_at: '2026-12-12T09:00:00Z',
+    email: 'a@example.test',
+    player: { username: 'QA Bear' },
+    save: null,
+    gems: { gems: 12, total_purchased: 0 },
+    purchases: [],
+  };
+  const realCreateObjectURL = URL.createObjectURL;
+  const realRevokeObjectURL = URL.revokeObjectURL;
+  const realAnchorClick = HTMLAnchorElement.prototype.click;
+
+  beforeEach(() => {
+    vi.mocked(supabase.rpc).mockReset();
+    URL.createObjectURL = () => 'blob:copy';
+    URL.revokeObjectURL = () => {};
+    HTMLAnchorElement.prototype.click = () => {};
+  });
+
+  afterEach(() => {
+    URL.createObjectURL = realCreateObjectURL;
+    URL.revokeObjectURL = realRevokeObjectURL;
+    HTMLAnchorElement.prototype.click = realAnchorClick;
+  });
+
+  const download = async (data) => {
+    vi.mocked(supabase.rpc).mockResolvedValue({ data, error: null });
+    await act(async () => { root.render(<AccountData />); });
+    const button = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Download my data');
+    await act(async () => { button.click(); });
+    return host.querySelector('[role="status"]').textContent.replace(/\s+/g, ' ').trim();
+  };
+
+  // A copy with every section the newest export_my_data returns, none of them
+  // holding anything: a section the account has nothing in is still held.
+  const complete = () => Object.fromEntries(exportSections().map((key) => [key, key === 'exported_at' ? '2026-12-12T09:00:00Z' : null]));
+
+  it('names what an older server leaves out, in the words of the sentence above', async () => {
+    const line = await download(OLD_SERVER);
+    expect(line).toBe(
+      `${READY} This copy does not hold pals, ladder and brawl history, packs, rewards and notification settings, which the server cannot hand over yet.`,
+    );
+    // Every part it lists is one the sentence promised.
+    const promised = await sentence();
+    for (const words of ['pals', 'ladder and brawl history', 'packs', 'rewards', 'notification settings']) {
+      expect(promised).toContain(words);
+    }
+  });
+
+  it('says nothing more when the copy holds every section the export has, empty or not', async () => {
+    expect(await download(complete())).toBe(READY);
+  });
+
+  it('names a single missing section by its words, and a part is short if any of its sections is', async () => {
+    const data = complete();
+    delete data.replays;
+    expect(await download(data)).toBe(`${READY} This copy does not hold ladder and brawl history, which the server cannot hand over yet.`);
+  });
+
+  it('is not a shouted line', async () => {
+    expect(await download(OLD_SERVER)).not.toMatch(/!/);
   });
 });
