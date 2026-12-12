@@ -1162,6 +1162,227 @@ Daily/weekly challenges use real stats from the store:
   resets one whose stamp has moved on: an un-stamped week once left "Collect N
   New Cards" satisfied and re-claimable every rotation
 
+### Pub Brawl: what the server decides
+
+Pub Brawl is the live, rated game. The player sends intents to `pvp-queue`,
+`pvp-invite`, `pvp-action` and `pvp-timeout` (shared glue:
+`supabase/functions/_shared/pvp.ts`), which run the client's own engine
+(`src/lib/combat/engine.js`) and store the result. This section is what they
+check instead of trusting.
+
+**Which cards a rated deck may hold** (`fieldable` in `pvp.ts`, which calls
+`judgeDeck` in `_shared/pvpOwnership.js`: pure JS with explicit `.js` import
+extensions so Vitest and Deno both load it; its header is the long version).
+Every card must be a starter (`STARTER_IDS`, equal to `FRESH_START.cardIds`); in
+the pack ledger `pack_owned`, which only `settle_pack_open` writes (the server
+rolled that pack); a Battle Pass card the save claims (`PASS_CARD_IDS`, a
+literal list with a parity test); or one of at most **K** more that only the
+cloud save vouches for. A seasonal card must also be in season
+(`open_card_pack`'s snapshot; a deck with no `BUNDLED_SEASON_IDS` card is
+decided without it).
+
+`put_player_save` takes any JSON, so the save proves nothing by itself: it is
+believed only as far as an honest account could have come by cards the server
+never saw, which means the daily login (it draws unowned cards). K is bounded
+by the account's age (`claimAllowance`, from `dailyCardCeiling`, a search over
+every claiming pattern through the real `resolveLogin`, so retuning the streak
+or the reward table retunes it): 1 for a new account, 3 at a day, 6 at three, 12
+at ten, 27 at thirty, counted per deck, because a false refusal of an honest
+player costs more than the cheating it stops. The age is auth's `created_at`
+(`auth.admin.getUserById`, so `SUPABASE_SERVICE_ROLE_KEY`), asked only when a
+deck needs more than a new account's one card.
+
+A read that fails (`pvp_save_of`, `pack_owned`, the age, or the season for a deck
+that needs it) throws: the function answers 500 `{ ok: false, error: 'server' }`
+with a Sentry report, never "you own nothing". A player sees one of three
+`DECK_REFUSALS` ("That deck has a card you do not own.", "...a seasonal card that
+is out of season.", "The house cannot confirm you own every card in that deck.
+Swap some out."). Only `pvp-queue` and `pvp-invite` call `fieldable`. The pvp
+RPCs are service-role only, so it is the one gate: SQL `pvp_deck_ok`,
+`pvp_enqueue` and `pvp_invite_create` check shape only, and any new caller must
+run `judgeDeck` first. `DAILY_REWARDS` is also in `src/lib/dailyRewardTable.js`
+(the server cannot import the store); `pvpOwnership.test.js` fails if the
+store's table and that one differ.
+
+**Deliberate, not oversights.** Battle Pass cards are free to claim; an account
+past about ten days is believed whole; a device clock moved to an unclaimed date
+claims the daily again; `settle_pack_open` ledgers for any signed-in caller (30
+a minute) without checking that a pack is held, so a forger can fill the ledger
+within days; a pack rolled on the client when the roll was unreachable is in no
+ledger. The end state is for the server to grant the daily and pass cards itself
+and gate `settle_pack_open` on a held pack: **server-held pack inventory is an
+open owner decision**, as is `report_ladder_result` trusting the challenger
+(`publish_ghost` checks a deck's shape only). The cloud save is therefore read
+server-side, only to bound a claim; the header of
+`20261023000000_cloud_saves_and_rank.sql` ("nothing on the server reads it to
+grant") predates that and stays, being an applied migration.
+
+**What the functions answer.** `bad` (400: the body is not a JSON object),
+`slow` (429: the action budget, or the emote budget of 6 in 30 seconds through
+`pvp_rate('pvp_emote')`, `20261212120300`; an emote bumps the match version under
+whoever is mid-move and dropping the bump would change every stored replay hash,
+so the engine is left alone and the emote is rationed), `server` (a failing
+`rpc()` answers `{ ok: false, error: 'server', message: SERVER_LINE }`, with
+`SERVER_LINE` from `src/lib/pvp/lines.js` and the database's own words in Sentry
+tagged `pvp-rpc:<name>`; an uncaught throw is a 500 with no message), and the
+open reasons `taken` and `busy` from `pvp_open_direct`.
+
+A stored move is small: `intentForStore` (`src/lib/pvp/authority.js`) builds it
+field by field (`type`, `instanceId`, `attackerId`, `targetId`, `tauntId`,
+`toss`) and refuses a field in a shape the engine cannot read.
+`INTENT_STORE_MAX_BYTES` (2048) equals the CHECK `pvp_actions_intent_size`
+(`20261212120200`, `NOT VALID`, so old rows are not scanned; the file prints the
+count and `VALIDATE` steps), and `authority.test.js` fails if they drift. **A new
+engine intent field must be added to `intentForStore` or it is silently
+dropped.** `src/lib/pvp/decks.js`'s `KNOWN` holds a card's id and the integer it
+is filed under; `decks.test.js` checks every catalogue card is served.
+
+**No match without two seats.** `pvp_players.user_id` cascades, so deleting an
+account used to leave its match `active` with one player, locking the survivor
+out of the queue and every invite. `pvp_close_orphans()` (`20261212120000`)
+finishes every active match with fewer than two players (the survivor wins by
+forfeit; nothing is settled, so no rating moves and no slip or replay is
+written) at the start of each `pvp-timeout` sweep, inside `delete_my_account`,
+and once as a repair in its own migration. `delete_my_account` has one definition
+(`20261212120100`; its header lists what it clears, including the player's name
+on their slips, which becomes "A former regular"). Names inside a finished
+match's state and log and an opponent's saved replay stay, since a replay's hash
+covers the seat names.
+
+`pvp_lock_players` (`20261212120400`) takes a per-player transaction lock, lower
+id first, in `pvp_open_match` and `pvp_open_direct`, so two openings sharing a
+player cannot both pass `pvp_busy`; `pvp_open_direct` also spends the invite in
+that transaction (`spent: true`), and the edge function fills the invite itself
+only when the marker is missing. Anyone redefining `pvp_rate`,
+`delete_my_account`, `pvp_open_match` or `pvp_open_direct` starts from
+`20261212120300`, `20261212120100` and `20261212120400`. `pvp-timeout` and
+`replay-prune` are called by a scheduler with `x-pvp-cron-secret`
+(`PVP_CRON_SECRET`, `verify_jwt = false`; see Deploy and drift guards), and
+`supabase/functions/_shared/pvp.test.js` is the pattern for testing the Deno glue
+under Vitest (it mocks the esm.sh client, `jwt.ts` and `sentry.ts`).
+
+### Replays and sharing
+
+A night is a stored replay; **kept** means starred or shared in any way. A
+player keeps at most 50 (the 51st star or share answers `full`; a night already
+kept takes no new place), and starring, sharing and stopping a share spend one
+pace of 30 in 10 minutes (`slow`). Saving is paced at 60 an hour through
+`replay_throttle` **before** the engine walk, so a flood costs a counter, not an
+engine run (`20261212140100`). `replay_prune(p_owner)` ranks only that player's
+tapes (`140200`) and `replay_summary` answers at most two names of 24 characters
+whatever the log holds (`140300`). `replay_unshare` (`140400`, owner only) takes
+the link off for good (sharing again mints a new code), turns the privacy back to
+participants and leaves a star alone: it is the only way a shared night stops
+counting. Deploy the `replay` function after all five migrations (`140000` to
+`140400`); until `replay_unshare` exists the function answers `server` for the
+unshare op, which the player reports as a share it could not stop.
+
+The save path is `answerSave` in `supabase/functions/replay/guards.js`, and the
+order is the point: `logProblem` (`src/lib/replay/codec.js`: at most 8192 bytes
+of compact JSON, a plain object, `v` equal to `ENGINE_VERSION` else
+`incompatible`, a finite seed, two decks of 1 to 40 ids, exactly two string names
+of at most `REPLAY_NAME_MAX` (64) characters, plain intent rows), then the pace,
+then the walk in a `try`/`catch` (`bad`, which also checks the client's own
+hash), then `cleanName` on both names (cut to 24 characters, "You" and "Them"
+when too little is left). A name that changed is re-walked under the clean
+names, stored under the **new** hash and checked by `logProblem` again.
+`compileTape` (`src/lib/replay/houseTape.js`) uses the same `cleanName`, and
+`nightTitle.js` is the only place a row's names become a title. Codes: `auth`,
+`bad`, `size`, `incompatible`, `deck`, `hash`, `slow`, `full`, `missing`,
+`private`, `server`. `guards.test.js` pins the order.
+
+**Who may watch.** A friends or public tape is watchable by viewers who follow
+the owner (befriending writes a follow each way). A blocked pair is excluded from
+the follows branch and the feed, and `follow_player` refuses a blocked pair with
+the answer an unknown code gets, so a block is not announced (`20261212140000`,
+which also stopped `replay_share` turning an unknown privacy into `public`). A
+public share link is an address anyone may hold: a block does not touch it, and
+it dies when the night is unshared. Stopping a share is not counted in analytics
+(`SHARE_OUTCOMES` has no value for it). Open to a stranger holding a ghost code,
+by design: the lineup, a challenge and a gang tag. `check-migrations.sh` pins the
+SQL side ("a block closes the follow path", "replay limits", "replay_prune ranks
+the saver's tapes", "replay_unshare").
+
+### Social identity and data export
+
+- **Taking a deck off the bar.** `unpublish_ghost()` (`20261212150000`) deletes
+  the caller's `ghost_decks` row, so the dare link stops answering and no new
+  fight, challenge or cup draw can open against the deck (a ticket already open
+  keeps the deck it was dealt and still settles; the rating stays). It also
+  deletes the follows made through the dead code, except a pal's, and only when a
+  deck was removed, so a retry changes nothing. The control is "Take it off the
+  bar" in `SocialHouse`, a two-press button (armed for 6 s) with the double-tap
+  and key-repeat guards; against an old server it says "This server cannot take
+  a deck down yet. Yours is still on the bar."
+- **Who sees a linked handle** (`20261212150200`). A pal sees both the Discord and
+  X handle (`list_friends`, `find_players`); a stranger sees a Discord handle only
+  by typing all of it into `find_players` (exact, case folded, 2 to 32
+  characters, never a substring: a partial match would be an oracle for the
+  masked name); the X handle is never searchable; `suggest_friends` and
+  `list_friend_requests` no longer return `discord_name`. `handleVisibility` in
+  `src/lib/social/friends.js` prints that rule to the player, so change the SQL
+  and the line together.
+- **Names other players read** (`20261212150100_clean_names.sql`).
+  `social_clean_name` strips control, bidirectional and invisible format
+  characters and angle brackets from a linked login's display name, falling back
+  to "Linked". Its character sets are written as backslash-u escapes, and
+  `src/lib/social/hiddenCharacters.test.js` fails if a migration that mentions
+  `social_clean_name`, or the harness, holds a raw control, format, separator,
+  combining or filler character (the harness runs its Unicode cases only on a
+  UTF8 database and prints a NOTICE when it skips). `social_name_reserved` keeps
+  the house's own names (an optional leading "The", letters only, look-alike
+  digits folded) out of `set_player_username` ("That name is spoken for") and
+  `upsert_player_profile` (`Player_<uid8>` instead). Names are not unique: every
+  account is "Fresh Meat" before it picks one.
+- **The export** (`export_my_data`, `20261212150300`) returns every user-keyed
+  table's own rows: never a secret or a capability (keys, codes, payment
+  references, tokens), other players by display name only, and a `left_out` note.
+  Three tables are left out on purpose (`push_debounce`, `push_hourly`,
+  `pvp_views`). `scripts/check-migrations.sh` fails when a table with a foreign
+  key to `auth.users` is neither read by the export nor on that list (a second
+  guard covers non-FK `user_id` tables, with `pvp_actions` and `rate_limits`
+  allowed), so **anyone adding a user-keyed table extends `export_my_data` in a
+  new migration or adds it to the list with a reason.** `AccountData` builds its
+  download sentence from `EXPORT_PARTS`, and `AccountData.test.jsx` derives the
+  sections it expects from the newest migration defining `export_my_data`.
+
+### Push
+
+`supabase/functions/send-push/` is called by a database webhook with the service
+role key as the bearer; its decisions are `deliver.js` (pure, tested) and
+`index.ts` is the glue. The bearer is compared in constant time to
+`SUPABASE_SERVICE_ROLE_KEY` or `PUSH_SERVICE_ROLE_JWT`, on top of
+`verify_jwt = true`, so a player's token or a forged role claim cannot send a
+ping. Without `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` it
+answers 503 "unconfigured"; the browser's half is `VITE_VAPID_PUBLIC_KEY`
+(`docs/PUSH_SETUP.md`).
+- **Where a ping may go.** Only a push service's own hosts: `fcm.googleapis.com`,
+  `*.push.services.mozilla.com`, `*.push.apple.com`, `*.notify.windows.com`
+  (`PUSH_ENDPOINT` in `deliver.js`, matched from the string start to the first
+  slash). The same list is in SQL as `push_endpoint_allowed` (`20261212160000`),
+  and `deliver.test.js` runs both against one table plus a look-alike for every
+  literal dot (`check-migrations.sh` does too), so change all of them together.
+  `save_push_subscription` answers `slow` (more than 10 saves an hour), `missing`
+  or `unsupported` (a host off the list); a player keeps at most
+  `MAX_SUBSCRIPTIONS` (5), and a sixth new endpoint clears the oldest (there is no
+  "capped" any more). The migration deletes rows off the list or beyond a
+  player's newest five.
+- **Delivery.** `SEND_OPTIONS` is a 5 s timeout and a 1 h TTL; a 429, a 5xx or no
+  status is retried after 300 ms and 900 ms; a 404 or 410 drops the subscription.
+  The outbox row is marked sent only when a device took the push or none could be
+  tried. If every device failed it is left unsent and the function answers 503
+  `{ ok: false, reason: 'retry' }` with a `send-push: left unsent` warning in the
+  logs. **Nothing replays an unsent row** (an owner decision); to replay one by
+  hand POST `{"outbox_id": "<uuid>"}` with the service role key.
+- **A sign-out has to release the device's subscription.** A row is keyed
+  `(user_id, endpoint)` and only the signed-in player may delete it, so the
+  release (`disablePushSubscription`) must run while the session is still live,
+  or a shared device keeps receiving a departed account's pings until that
+  account turns them off. The ways out of a session are Settings' Sign Out, the
+  provider's `logout` in `auth.jsx` and the deletion in `AccountData.jsx`;
+  `grep -rn disablePushSubscription src` shows which of them call it, and a
+  sign-out that leaves the subscription behind is a defect.
+
 ### Code Splitting & Bundle Weight
 
 Vite config uses `manualChunks` for animations/ui/state/effects (no `vendor`:
