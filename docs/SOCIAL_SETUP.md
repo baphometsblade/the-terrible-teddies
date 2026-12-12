@@ -88,7 +88,7 @@ what an old tab does once a file is applied.
 | `20261212140300_replay_summary_names` | A stored night whose `names` entry is not a short list can break the feed for its owner's followers. | No change. |
 | `20261212140400_replay_unshare` | Stop sharing, shown on any shared night, answers "The bar could not stop that share." | The old tab has no Stop sharing. |
 | `20261212150000_unpublish_ghost` | Take it off the bar answers "This server cannot take a deck down yet. Yours is still on the bar." | The old tab has no such button. |
-| `20261212150100_clean_names` | Reserved names can be taken, and control and invisible characters stay in a linked login's name. | No change. |
+| `20261212150100_clean_names` | Reserved names can be taken, and direction overrides and zero-width characters stay in a linked login's name, so one can read backwards or look blank. | No change. |
 | `20261212150200_handles_for_pals` | The search box takes 32 characters but the server still stops at 24, so a longer search answers "Nobody by that name is in the bar." The old search also hands both handles of any match to anyone, and suggestions and requests carry a Discord handle. | The old box says "A name, or a Discord handle" and stops at 24 characters, and a partial handle now finds nobody. |
 | `20261212150300_export_my_data_complete` | The sentence above Download my data lists every part, but the old server's file holds only the profile, save, gems and payments. After the download the page names the parts the copy does not hold. | The old sentence made no list. No change. |
 
