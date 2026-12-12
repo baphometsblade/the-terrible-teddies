@@ -279,6 +279,35 @@ describe('the Pings switch, when turning pings on is refused', () => {
     expect(noteText()).toEqual([PUSH_NOTE_FALLBACK]);
   });
 
+  it('says the plain line, and stays usable, when the browser refuses outright instead of answering', async () => {
+    // pushManager.subscribe() rejects where the push service is off (Brave
+    // without Google's, a private window): a throw has no reason, and it was
+    // an unhandled rejection with the switch snapping back in silence.
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      enablePushSubscription.mockRejectedValue(new DOMException('Registration failed - push service error', 'AbortError'));
+      await turnOn();
+      // Let a rejection nobody caught reach the process before it is counted.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(noteText()).toEqual([PUSH_NOTE_FALLBACK]);
+      expect(pingsSwitch().getAttribute('aria-checked')).toBe('false');
+      expect(saveNotificationPrefs).not.toHaveBeenCalled();
+      expect(quiet).toHaveBeenCalledWith('Turning pings on failed:', expect.any(DOMException));
+      expect(unhandled).not.toHaveBeenCalled();
+
+      // It is not left busy: the next press asks again.
+      enablePushSubscription.mockResolvedValue({ ok: true, endpoint: 'https://fcm.googleapis.com/fcm/send/device-one' });
+      await press(pingsSwitch());
+      expect(pingsSwitch().getAttribute('aria-checked')).toBe('true');
+      expect(noteText()).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+
   it('turns on, with no note, when the subscription is kept', async () => {
     refuse({ ok: true, endpoint: 'https://fcm.googleapis.com/fcm/send/device-one' });
     await turnOn();

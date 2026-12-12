@@ -14,6 +14,11 @@ const PasswordRecovery = lazy(() => import('@/components/PasswordRecovery'));
 
 const SupabaseAuthContext = createContext();
 
+// How long logout() gives the push client to arrive and let go of the
+// device's pings before it signs out regardless: the client's own deadline
+// (3 s) and a second for the chunk.
+const LOGOUT_RELEASE_MS = 4000;
+
 // Read once, at module load, before supabase-js has done anything with the
 // address: it consumes a recovery link's tokens (and clears them from the
 // URL) on its own, and announces PASSWORD_RECOVERY only once it has, a tick
@@ -186,15 +191,25 @@ export const SupabaseProvider = ({ children }) => {
   const logout = async () => {
     // Pings must not outlive the sign-out on a shared browser, and the
     // account's row can only be deleted while the session is live, so the
-    // release comes first (as in Settings' Sign Out). Bounded and never
-    // throwing, and loaded on demand: this provider is on the boot path and
-    // the push client is not. A chunk that will not arrive is no reason to
-    // stay signed in.
+    // release comes first (as in Settings' Sign Out). Loaded on demand: this
+    // provider is on the boot path and the push client is not. The release
+    // bounds itself (3 s), but that clock starts when the client is in hand,
+    // and a chunk request that stalls instead of failing would otherwise
+    // leave the session alive for good; so the load is inside this bound
+    // too, a second more than the release's own. Whatever happens here, the
+    // sign-out below still runs: staying signed in on a shared device is
+    // the worse of the two.
+    let timer;
     try {
-      const { releasePushForSignOut } = await import('@/lib/push/client');
-      await releasePushForSignOut();
+      const release = import('@/lib/push/client').then((client) => client.releasePushForSignOut());
+      await Promise.race([
+        release,
+        new Promise((resolve) => { timer = setTimeout(resolve, LOGOUT_RELEASE_MS); }),
+      ]);
     } catch (error) {
       console.error('Letting go of pings failed:', error);
+    } finally {
+      clearTimeout(timer);
     }
     await supabase.auth.signOut();
     setSession(null);

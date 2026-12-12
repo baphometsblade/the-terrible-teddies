@@ -26,7 +26,7 @@ import {
   browserCanPush, disablePushSubscription, enablePushSubscription, loadNotificationPrefs,
   needsHomeScreen, pushConfigured, releasePushForSignOut, saveNotificationPrefs,
 } from '@/lib/push/client';
-import { PUSH_NOTES, pushNote } from '@/lib/push/copy';
+import { PUSH_NOTES, PUSH_NOTE_FALLBACK, pushNote } from '@/lib/push/copy';
 
 // The save's state, as an icon beside its words (describeSaveStatus).
 const SAVE_ICON = {
@@ -258,7 +258,19 @@ const NotificationBlock = () => {
         // Each refusal has its own line (src/lib/push/copy.js): 'install' and
         // 'denied' from the browser, 'slow', 'missing' and 'unsupported' from
         // the account, and one for an answer this page has not heard of.
-        const sub = await enablePushSubscription();
+        let sub;
+        try {
+          sub = await enablePushSubscription();
+        } catch (failure) {
+          // A browser can refuse outright instead of answering: pushManager
+          // .subscribe() rejects where the push service is off (Brave without
+          // Google's, a private window), and a throw has no reason to look up.
+          // Left alone it was an unhandled rejection, and the switch snapped
+          // back without a word.
+          console.error('Turning pings on failed:', failure);
+          setNote(PUSH_NOTE_FALLBACK);
+          return;
+        }
         if (sub.ok === false) {
           setNote(pushNote(sub.reason));
           return;

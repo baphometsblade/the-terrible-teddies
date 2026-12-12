@@ -109,6 +109,50 @@ describe('releasePushForSignOut', () => {
     expect(supabase.rpc).toHaveBeenCalledWith('delete_push_subscription', { p_endpoint: ENDPOINT });
   });
 
+  it('says the subscription is gone when the unsubscribe went through and only the row call is slow', async () => {
+    // A sign-out that then fails must be able to put the subscription back, and
+    // it only does that on `released`. A row delete slower than the deadline is
+    // the same bad network that fails the sign-out, so this is the case that
+    // matters: the browser has already let go, and the answer must say so.
+    vi.useFakeTimers();
+    const subscription = subscriptionOf();
+    pushingBrowser(registrationOf(vi.fn(async () => subscription)));
+    supabase.rpc.mockImplementation(NEVER);
+
+    const release = releasePushForSignOut({ timeoutMs: 3000 });
+    await vi.advanceTimersByTimeAsync(3000);
+
+    await expect(release).resolves.toEqual({ ok: false, released: true, timedOut: true });
+    expect(subscription.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not say the subscription is gone when the browser said it was not unsubscribed', async () => {
+    // `false` is a browser saying there was nothing to unsubscribe, which is
+    // not proof of anything the player could be given back.
+    vi.useFakeTimers();
+    pushingBrowser(registrationOf(vi.fn(async () => subscriptionOf({ unsubscribe: vi.fn(async () => false) }))));
+    supabase.rpc.mockImplementation(NEVER);
+
+    const release = releasePushForSignOut({ timeoutMs: 3000 });
+    await vi.advanceTimersByTimeAsync(3000);
+
+    await expect(release).resolves.toEqual({ ok: false, released: false, timedOut: true });
+  });
+
+  it('does not say the subscription is gone when the unsubscribe throws and the row call is slow', async () => {
+    vi.useFakeTimers();
+    pushingBrowser(registrationOf(vi.fn(async () => subscriptionOf({
+      unsubscribe: vi.fn(async () => { throw new Error('push service error'); }),
+    }))));
+    supabase.rpc.mockImplementation(NEVER);
+
+    const release = releasePushForSignOut({ timeoutMs: 3000 });
+    await vi.advanceTimersByTimeAsync(3000);
+
+    await expect(release).resolves.toEqual({ ok: false, released: false, timedOut: true });
+  });
+
   it('gives up at the deadline when `ready` is all the browser offers and it never settles', async () => {
     vi.useFakeTimers();
     pushingBrowser(undefined, { getRegistration: undefined, ready: NEVER() });

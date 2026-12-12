@@ -113,9 +113,15 @@ const dropAccountRow = async (endpoint) => {
  *   released  the browser's subscription was there and has been unsubscribed
  *
  * Never throws: a browser that will not say what it holds is `ok: false`.
+ *
+ * `progress`, when given, is written to as it goes: `progress.released` turns
+ * true the moment the unsubscribe has gone through, so a caller that gives up
+ * waiting (releasePushForSignOut's deadline) still knows what the browser did
+ * by then. The row and the subscription finish on their own clocks, and the
+ * answer that comes last must not hide the one that came first.
  * @returns {Promise<{ ok: boolean, released: boolean }>}
  */
-async function letGoOfPush() {
+async function letGoOfPush(progress) {
   try {
     if (!browserCanPush()) return { ok: true, released: false };
     const registration = await workerRegistration(navigator.serviceWorker);
@@ -123,7 +129,10 @@ async function letGoOfPush() {
     if (!subscription) return { ok: true, released: false };
     const { endpoint } = subscription;
     const [released, rowGone] = await Promise.all([
-      letSubscriptionGo(subscription),
+      letSubscriptionGo(subscription).then((gone) => {
+        if (progress) progress.released = gone;
+        return gone;
+      }),
       endpoint ? dropAccountRow(endpoint) : true,
     ]);
     return { ok: rowGone, released };
@@ -150,18 +159,27 @@ export async function disablePushSubscription() {
  *
  * `released` is for a sign-out that then fails: the player stays signed in and
  * the subscription is theirs to be given back (enablePushSubscription, which
- * does not ask again once the permission is granted). It is true only when a
- * subscription was there and was unsubscribed, never on a timeout.
+ * does not ask again once the permission is granted). It is true only on proof
+ * that a subscription was there and the browser unsubscribed it, and on a
+ * timeout it says what had been proved by then: a slow row delete must not
+ * hide an unsubscribe that went through, or a failed sign-out would leave a
+ * signed-in player with neither a subscription nor a way back to one. A
+ * timeout before the unsubscribe answered stays false, since nothing is known
+ * to be gone.
  *
  * @returns {Promise<{ ok: boolean, released: boolean, timedOut?: true }>}
  */
 export async function releasePushForSignOut({ timeoutMs = 3000 } = {}) {
   let timer;
+  const progress = { released: false };
   const gaveUp = new Promise((resolve) => {
-    timer = setTimeout(() => resolve({ ok: false, released: false, timedOut: true }), timeoutMs);
+    timer = setTimeout(
+      () => resolve({ ok: false, released: progress.released, timedOut: true }),
+      timeoutMs,
+    );
   });
   try {
-    return await Promise.race([letGoOfPush(), gaveUp]);
+    return await Promise.race([letGoOfPush(progress), gaveUp]);
   } finally {
     clearTimeout(timer);
   }

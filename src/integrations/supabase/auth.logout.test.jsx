@@ -49,6 +49,21 @@ const holdingSubscription = (subscription) => {
 
 const signOutOrder = () => supabase.auth.signOut.mock.invocationCallOrder[0];
 
+// Signs out under the fake clock, moving it in steps once `ready` holds. The
+// push client is loaded on demand, and asking for a module is real work (the
+// file system, the transform) that the fake clock does not wait for, so a clock
+// moved straight away could run a bound out before the request was even made.
+// waitFor gives the clock no more than one tick per real tick of its own, so
+// a slow machine cannot do that either. Stepping, then, lets a bound's timer
+// be set before the clock gets past it, however many ticks that takes.
+const logOutThroughTheClock = async (ready) => {
+  let done = false;
+  const loggingOut = auth.logout().then(() => { done = true; });
+  await vi.waitFor(ready, { timeout: 3000, interval: 10 });
+  for (let step = 0; step < 20 && !done; step += 1) await vi.advanceTimersByTimeAsync(500);
+  await loggingOut;
+};
+
 beforeEach(async () => {
   supabase.rpc.mockReset().mockResolvedValue({ data: { ok: true }, error: null });
   supabase.auth.getSession.mockReset().mockResolvedValue({ data: { session: SESSION } });
@@ -103,13 +118,10 @@ describe('logout, the provider\'s sign-out', () => {
     vi.useFakeTimers();
     holdingSubscription({ endpoint: ENDPOINT, unsubscribe: NEVER });
 
+    // Three seconds is the release's own deadline; the clock is not moved
+    // until the release has begun, which is when it first asks the account.
     await act(async () => {
-      let done = false;
-      const loggingOut = auth.logout().then(() => { done = true; });
-      // Three seconds is the release's own deadline. Stepping lets its timer
-      // be set before the clock gets past it, however many ticks that takes.
-      for (let step = 0; step < 12 && !done; step += 1) await vi.advanceTimersByTimeAsync(500);
-      await loggingOut;
+      await logOutThroughTheClock(() => { expect(supabase.rpc).toHaveBeenCalled(); });
     });
 
     // The row went while the unsubscribe hung, then the player signed out.
@@ -133,6 +145,47 @@ describe('logout, the provider\'s sign-out', () => {
     expect(subscription.unsubscribe).toHaveBeenCalledTimes(1);
     expect(supabase.auth.signOut).toHaveBeenCalledTimes(1);
     expect(auth.session).toBeNull();
+  });
+
+  it('is not kept signed in by a push client whose chunk stalls instead of failing', async () => {
+    // A request that never answers is not an error to catch: only a clock gets
+    // past it. The release has its own deadline, but that starts once the
+    // client is in hand, so the load must be inside a bound of its own.
+    const releasePushForSignOut = vi.fn(async () => ({ ok: true, released: false }));
+    let arrive;
+    vi.resetModules();
+    vi.doMock('@/lib/push/client', () => new Promise((resolve) => {
+      arrive = () => resolve({ releasePushForSignOut });
+    }));
+    vi.useFakeTimers();
+    try {
+      // The clock stays put until the stalled factory has been asked for.
+      await act(async () => {
+        await logOutThroughTheClock(() => { expect(arrive).toBeTypeOf('function'); });
+      });
+      expect(supabase.auth.signOut).toHaveBeenCalledTimes(1);
+      expect(auth.session).toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+      // The chunk turning up after the player has gone is a late answer, not a
+      // second sign-out, and it leaves nothing behind for the next test.
+      await act(async () => { arrive(); await vi.advanceTimersByTimeAsync(0); });
+      expect(supabase.auth.signOut).toHaveBeenCalledTimes(1);
+    } finally {
+      arrive?.();
+      vi.useRealTimers();
+      vi.doUnmock('@/lib/push/client');
+      vi.resetModules();
+    }
+  });
+
+  it('leaves no timer running once the push client has answered', async () => {
+    await import('@/lib/push/client');
+    vi.useFakeTimers();
+
+    await act(async () => { await auth.logout(); });
+
+    expect(supabase.auth.signOut).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('is not kept signed in by a push client that will not load', async () => {
