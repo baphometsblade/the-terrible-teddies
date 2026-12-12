@@ -178,6 +178,12 @@ that.
   from the local store
 - **Supabase** for auth + edge functions + database
 - **Framer Motion** for animations, **Howler.js** for sounds, **canvas-confetti** for effects
+- **Sentry** (`@sentry/react`) for crash reports and **PostHog** for analytics,
+  both lazy chunks behind the age door, and PostHog behind the cookie choice
+  too (see Code Splitting)
+- **The shell and the game are separate chunks.** `src/main.jsx` mounts the
+  legal pages, the landing, the door and the providers, and the game, `App`, is
+  a lazy chunk (see Authentication Flow and Code Splitting)
 
 Battle sound effects live in `src/utils/sounds.js`, served from
 `public/sounds/` — **never hotlinked**. They used to point at a third-party
@@ -220,7 +226,11 @@ All game state lives in `src/stores/gameStore.js`:
   second pass; the battle's result panel shows its own level-up and takes it
   off the queue (`dismissLevelUp`), so it is never said twice
 
-The store is the single source of truth. Components read via hooks and dispatch actions; no prop drilling for game state.
+The store is the single source of truth. Components read via hooks and dispatch
+actions; no prop drilling for game state. `DAILY_REWARDS` is also in
+`src/lib/dailyRewardTable.js` (pure data with no imports, because the server's
+ownership check cannot import the store); `pvpOwnership.test.js` fails if the
+store's table and that file's differ (see Pub Brawl).
 
 `SAVE_FIELDS` is `Object.keys(initialState)`, and everything that copies a
 save is built from it: the cloud save, the parked save, the backup. A field
@@ -246,9 +256,21 @@ array's identity. The cloud save does its own re-read before each decision
 (invariant (e) under Cloud save), since a decision can also start without a
 return to the tab (a retry timer, a token refresh, coming back online).
 Deliberately *not* the `storage` event: that fires the moment the other tab
-writes, which can land mid-render and swap state under a screen being read. Safe mid-battle — the battle lives in GameBoard's React
-state, not the store, and is dealt from a snapshot (see Battle System) — and
-`e2e/smoke.spec.js` pins both that and the cross-tab pickup.
+writes, which can land mid-render and swap state under a screen being read.
+Safe mid-battle — the battle lives in GameBoard's React state, not the store,
+and is dealt from a snapshot (see Battle System) — and `e2e/smoke.spec.js` pins
+both that and the cross-tab pickup.
+
+A reply that lands in a background tab has no focus event behind it, so
+`rehydrateSave()` (`src/lib/saveBinding.js`, skipped on the same own-save test)
+is the same re-read for code that writes after an await: `bindSaveToUser` calls
+it first, and `src/lib/applyServerBalances.js` calls it before it applies a
+server balance (`applyServerGems`, `applyPartyDoor`; see Monetization). **Any
+write a late reply makes to the store has this exposure** and goes through
+there or calls `rehydrateSave` first. Direct callers of the reconcile actions
+remain in `settlePendingPurchase.js`, `PurchaseSuccess.jsx` and
+`usePartyDoor.js`, and `gameStore.js` has one in a Shortcut's receipt path; they
+run after a focus or an awaited read and carry the same exposure.
 
 ### Cloud save
 
@@ -267,12 +289,15 @@ session change): `bindSaveToUser(uid)` first and synchronously (a different
 account's save is parked if its account has not got it, then the store is
 wiped for the newcomer, and a parked save of the newcomer's comes back), then
 `ensurePlayerProfile` (independent of the save), then `startCloudSync`, whose
-`onSettled` — and only that — runs `reconcileServerGems`. The reconcile
-credits the server's purchase total above the save's `lastSyncedServerGems`
-mark, and taking the account's save replaces that mark with the one matching
-its gems, so it must see the mark of the save that will be played: reconciled
-first, a fresh device (mark 0) re-credited every gem the account had ever
-bought.
+`onSettled` — and only that — runs App's `reconcile()` (the gem balance through
+`fetchAndApplyServerGems`, the party door's purse through `applyPartyDoor`; App
+never calls `reconcileServerGems` itself). The reconcile credits the server's
+purchase total above the save's `lastSyncedServerGems` mark, and taking the
+account's save replaces that mark with the one matching its gems, so it must see
+the mark of the save that will be played: reconciled first, a fresh device
+(mark 0) re-credited every gem the account had ever bought. `appWiring.test.js`
+pins the order: `reconcile()` is reached from `onSettled` and from the path
+where the cloud-save chunk failed to load, and nowhere else.
 
 `decideSync` (rules in order, `cloudSave.test.js` pins each):
 1. The account has no save: send this one (base rev 0).
@@ -322,7 +347,7 @@ Invariants that are easy to break:
   after cloudSave's) to book the abandoned battle's loss, which is then sent
   by itself.
 - **(d)** Gems are reconciled only from `onSettled`, after a decision — never
-  beside it.
+  beside it (`appWiring.test.js` counts the calls).
 - **(e)** `cloudSave` re-reads localStorage (`persist.rehydrate`) before every
   decision, and before noting a sync in a hidden tab (`commitMeta`), so it
   decides on what the tabs last wrote. Drop the re-read and a stale tab's
@@ -341,6 +366,17 @@ out so the save does not carry a copy of itself), `backup:<uid>` and
 reaches the account as an ordinary change rather than reading as a
 never-synced empty save that rule 5 would replace with the pre-reset one.
 
+The server reads the saved copy, but only to bound a claim: the Pub Brawl
+ownership check takes the cards a save names as believable up to a number set by
+the account's age, never as proof of ownership (see Pub Brawl). Rule 5's "nothing
+paid for" test (`holdsPaidItems` in `cloudSave.js`) has to count everything
+`keptThroughReset` keeps that a player paid for, the Shortcut flags
+(`instantOpen`, `decksUnlocked`, `storageUnlocked`, `bonusDeckSlot`) included:
+the gems that bought one are spent, so on a save never synced the flag is the
+only sign, and a save holding only that reads as fresh to rule 5 and is replaced
+by the account's. When `keptThroughReset` learns a key, decide there whether it
+holds something paid for or only records it.
+
 App holds Daily Rewards and the first-run tutorial until the save is settled
 for this sign-in (`saveReady`: the first decision has settled —
 `whenFirstDecision(uid)` — or `SAVE_WAIT_MS`, 5 s, has passed with the tab in
@@ -355,7 +391,40 @@ them.
 
 ### Authentication Flow
 
-`src/integrations/supabase/auth.jsx` provides `SupabaseProvider` context. The `useSupabaseAuth` hook gives `{ session, loading }`. App.jsx gates all game content behind auth—unauthenticated users see the Auth component.
+`src/integrations/supabase/auth.jsx` provides `SupabaseProvider` context. The
+`useSupabaseAuth` hook gives `{ session, loading }`. App.jsx gates the game
+behind auth: a signed-out player sees the Auth component, or a **practice
+hand** (below).
+
+**The page, outermost first.** `ErrorBoundary > OfflineNotice` (a status line for
+a device with no network, outside the door and the session), then by address:
+`/terms` and `/privacy` render the lazy `LegalPage` alone (`legalKind`: plain, no
+door, no session; `vercel.json` rewrites both to `index.html`); `/admin` renders
+the lazy `AdminDashboard` in App's place (`isAdminPath`: the staff desk, which
+reads an `admins` row and calls `admin_growth_stats`); anything else is
+`FrontOfHouse > DoorGate > SupabaseProvider` around `ConsentNotice`,
+`BackendNotice` (online, but the backend is not answering), `PlatformRuntime`
+(feature flags, web vitals once analytics are allowed, a once-a-visit
+`touch_player_activity`) and a `Suspense` (fallback `BootScreen`) holding the
+lazy `App`.
+
+`FrontOfHouse` puts `PublicLanding`, an SFW poster, in front of the
+door for a device that has not answered it, unless the `public_landing` flag is
+off (`feature_flags`, readable by clients and cached; a missing table or row
+means on) or the visit is a shortcut (`?action=`) or a recovery link
+(`showPublicLanding`, `src/lib/publicPaths.js`). `ConsentNotice` asks the cookie
+question once per device (`terrible-teddies-consent`, `src/lib/consent.js`:
+anything unreadable is "not yet", never a yes) and leaves analytics off until
+Allow.
+
+**The practice hand.** A device nobody owns yet (`practiceGate` in
+`src/lib/practice.js`: no `ownerUserId`) is offered a hand before it has an
+account. The fight is the ordinary battle and writes the ordinary local save;
+signing up adopts that save (`bindToUser` claims a save with no owner), and a
+device that already belongs to an account is never offered it, since playing
+would change that account's save while it was signed out. The Auth screen warms
+the GameBoard chunk when idle for it. `practice.test.js` fails if the starting
+coins in the copy drift from `FRESH_START`.
 
 While `loading` is true the app renders `BootScreen`, and that gate is longer
 than it looks. Every returning player's stored access token has expired — they
@@ -379,15 +448,18 @@ the lazy `PasswordRecovery` *in place of* App, not over it, so the game never
 boots underneath with Daily Rewards and the menu wanting the keyboard; the
 panel survives a reload of its tab (sessionStorage, for the hour the link's
 session lasts). Supabase's Site URL, redirect allow-list and SMTP must be set
-for any of it to work: DEPLOYMENT.md §1.
+for any of it to work (DEPLOYMENT.md, "Auth: Site URL, redirect URLs and
+email").
 
 ### The door: the first-launch age check
 
-A device with no answer yet meets Bouncer Bruno before anything else: a steel
-door, a slot framing his shades, an amber "ID REQUIRED" sign and a labelled
-"Year you were born" field. It is a **courtesy gate in the fiction, not age
-verification**, and no copy claims otherwise. `main.jsx` is
-`ErrorBoundary > MotionPreference > DoorGate > SupabaseProvider > App`.
+A device with no answer yet meets Bouncer Bruno before anything of the game (the
+SFW landing aside, see Authentication Flow): a steel door, a slot framing his
+shades, an amber "ID REQUIRED" sign and a labelled "Year you were born" field.
+It is a **courtesy gate in the fiction, not age verification**, and no copy
+claims otherwise. `main.jsx` is `ErrorBoundary > OfflineNotice > FrontOfHouse >
+DoorGate > SupabaseProvider > App`; the motion setting is inside App now, and the
+door carries its own.
 
 - **`src/lib/door.js`** is pure (no imports, no React, so the e2e helper can
   import its key). One localStorage record per device,
@@ -409,17 +481,27 @@ verification**, and no copy claims otherwise. `main.jsx` is
   strand it on the crash screen. The door is deliberately not inside a
   DialogErrorBoundary: a dismissible notice would be a way in.
 - **What it holds back**: nothing of the game mounts (no sign-in, no Daily
-  Rewards, no tutorial) and **PostHog starts only after a pass**: in the
-  `useState` initializer for a stored pass (so a first-render crash is still
-  reported) and in an effect for a first-ever one. What it does *not* hold
-  back: the game's modules are in the entry chunk and still load, so
-  supabase-js restores or refreshes a stored session at import. Making that
-  strict would mean lazy-loading App, costing every returning player a request;
-  it was decided against. `?action=` and a password-recovery link survive the
+  Rewards, no tutorial), and **PostHog and Sentry start only after a pass**
+  (`initializePostHog`, `initializeSentry`): in the `useState` initializer for
+  a stored pass, so a first-render crash is still reported, and in an effect
+  for a first-ever one. `captureSentry` drops every error until
+  `initializeSentry` has run, because `ErrorBoundary` sits outside the door and
+  a device that was turned away would otherwise report itself. What it does
+  *not* hold back: supabase-js is on the boot path and restores or refreshes a
+  stored session at import. `?action=` and a password-recovery link survive the
   door (authLanding and supabase-js read the address at module load; a
   recovery landing also writes its resume marker then, so a reload at the door
   still shows the set-password panel). The crash screen's "Clear Data" keeps
   the door record (`ErrorBoundary.handleClearData`).
+- **The game is its own chunk.** While the door is up (state `ask`, never under
+  test) DoorGate starts fetching `App`, so it is usually parsed before the
+  swing ends; a declined device fetches neither the door nor the game.
+- **SFW until let in.** DoorGate sets `html[data-content]` before its children
+  render (`contentMode`): `nsfw` only for a pass, `sfw` for the landing, the
+  swing, a decline, the legal pages and the staff desk. While it is `sfw`
+  `TeddyCard` holds card art back (`heldBack`), and DoorGate warms the door's
+  chunk only, never the art: a cropped bear portrait is still a card from the
+  adult set.
 - **No brass on any answer**: every control on the door is `.btn-glass`, so it
   does not light the answer it wants; every control is 44px, takes
   `ignoreKeyRepeat` and `useArmedAfterOpen` (the double-tap that launched the
@@ -453,10 +535,10 @@ for a dialog whose chunk is still in flight, so giving up on the spinner
 closes the dialog it stands for. One entry, never one per layer: per-layer
 entries broke on stacked layers (one layer's `history.back()` popstate closed
 the next) and raced pushes against pending backs. Leaving the page from a
-guard (the Shop's Stripe redirect) replaces the guard through the Navigation
-API, so Back from Stripe lands on the game. A dialog opened with no user
-gesture (Daily Rewards by itself) may not hold Back in Chrome, which skips
-such entries.
+guard (the Shop's redirect to a checkout) replaces the guard through the
+Navigation API, so Back from the checkout lands on the game. A dialog opened
+with no user gesture (Daily Rewards by itself) may not hold Back in Chrome,
+which skips such entries.
 
 `useDialog(onClose)` is the dialog contract: focus in on open (the first
 control, or the one marked `data-autofocus` — the result panel's upsell sat
@@ -482,8 +564,29 @@ clear of itself through `src/lib/keepClear.js` — never page-level
 `scroll-padding`, which also moved the page for the sticky chrome's own
 controls.
 
-The manifest's shortcuts arrive as `?action=battle|shop|rewards` (App reads
-and strips it once signed in).
+The manifest's shortcuts arrive as `?action=battle|shop|rewards`, and a ping's
+tap as `?social=room` (App reads and strips both once signed in).
+
+**A deploy under an open tab.** Chunk names are hashed and the old ones are gone
+after a deploy, so a lazy import in a tab that predates it fails.
+`src/lib/chunkRecovery.js` answers Vite's `vite:preloadError` (production only;
+`watchForStaleChunks()` in `main.jsx` registers it before any lazy import) with
+one reload, `reloadForStaleChunk`, which does nothing while `html[data-screen]`
+is `battle`, `deck` or `pub` (a reload there drops what the player is holding,
+and mid-battle books a loss) or while `navigator.onLine` is false, and runs at
+most once a minute (`CHUNK_RELOAD_GAP_MS`, sessionStorage `tt-chunk-reload`) so
+a chunk that is truly missing cannot loop. Where it holds back,
+`DialogErrorBoundary` shows the failure with "Reload game"; `ErrorBoundary`'s
+Try Again cannot recover a failed lazy import.
+
+**A ping's tap.** `public/sw.js` answers `notificationclick` by posting
+`{ type: 'open-url', url }` to the first open window and focusing it, and opens a
+window only when none exists. The page decides (`tapOpensRoom` in
+`src/lib/notificationTap.js`): this origin, `?social=room` only, never while the
+screen is `battle`. **Nothing navigates or reloads a window from a worker
+message**, because a reload mid-battle books a loss.
+`src/swNotificationClick.test.js` runs the real `sw.js` in a vm and
+`appWiring.test.js` pins App's side.
 
 ### Toasts
 
@@ -494,10 +597,15 @@ twice over. Two kinds share it:
   once and replaces whatever is up, and is assertive to a screen reader
   (Radix `type: 'foreground'`): a rule refusing a move must be heard now.
 - **Announcements** (`queue: true`: achievements, level-ups, season
-  deliveries, cloud-save and late-payment notices) wait their turn, stay up
-  for `readingTime(title, description)` (55 ms a character plus a second,
+  deliveries, cloud-save and late-payment notices, and a refused Binder space,
+  which the store raises when the account answers short) wait their turn, stay
+  up for `readingTime(title, description)` (55 ms a character plus a second,
   4–10 s), and are polite (`'background'`). One that feedback interrupts goes
-  back to the front of the line and is shown again whole.
+  back to the front of the line and is shown again whole. `gameStore.js`
+  imports this module, so a test that mocks `@/components/ui/use-toast` with a
+  factory must create what the factory reads with `vi.hoisted`
+  (`BattlePass.test.js`), or spread `importOriginal()` as
+  `shortcutReceipts.test.js` does.
 - `dismiss()` with no id clears the spot and holds the line for
   `CLEAR_HOLD_MS` (1.5 s). GameBoard does this at every turn boundary, as it
   asks whether to leave and at game over. It never empties the line: it once
