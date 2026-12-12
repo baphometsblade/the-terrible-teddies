@@ -1,24 +1,35 @@
-# Terrible Teddies 🧸⚔️
+# Terrible Teddies
 
-A single-player card battler where mischievous teddy bears fight for supremacy.
-Build a deck, battle an AI opponent with real teeth, climb the leaderboard,
-and progress a seasonal Battle Pass.
+A card battler where mischievous teddy bears fight for supremacy: against the
+house AI, or against other players at Pub Brawl. Build a deck, climb the
+rankings and work through a seasonal Battle Pass. It is an adult game, and the
+crude comedy is the product, so a device with no answer yet meets an age check
+before anything else. The check takes the player's word: it is a courtesy gate,
+not age verification.
 
 ## The game
 
 - **Battles**: turn-based card combat against a difficulty-scaled AI. Each
   turn you draw, then play cards and attack in any order until you end it.
-  Cards have energy costs and abilities — taunt, piercing, shield, stealth,
-  protect, fury, swarm, royal — plus trap and special cards.
-- **Collection & decks**: 60+ cards across five rarities; duplicates convert
-  to coins. A deck builder with copy limits and saved decks.
-- **Progression**: XP/levels, achievements, daily login rewards, daily and
-  weekly challenges, and a quarterly rolling **Battle Pass** season with free
-  and premium reward tracks.
-- **Economy**: coins (earned) and gems (earned + purchased). Gem purchases go
-  through real **Stripe Checkout**, credited server-side by a signature-verified
-  webhook — prices and grants are defined server-side and cannot be tampered
-  with from the client. Every pack tier posts its odds before purchase.
+  Cards have energy costs and abilities (taunt, piercing, shield, stealth,
+  protect, fury, swarm, royal), plus trap and special cards.
+- **Pub Brawl**: live matches between two players with a ten-card deck, found
+  by queue or by invitation. The server runs the rules and the clock; the
+  browser only sends what the player wants to do. Finished nights can be kept as
+  replays, starred or shared with the players who follow you.
+- **Collection and decks**: more than a hundred cards across five rarities;
+  duplicates convert to coins. A deck builder with copy limits and saved decks.
+- **Progression**: XP and levels, achievements, daily login rewards, daily and
+  weekly challenges, the Nightly fight, and a quarterly **Battle Pass** season
+  with free and premium reward tracks.
+- **Economy**: coins (earned) and gems (earned and bought). Gem purchases go
+  through the hosted checkout of one payment processor at a time and are
+  credited on the server by that processor's webhook. Prices and grants are
+  defined on the server and cannot be changed from the browser. The shop says
+  "Gem shop opening soon" until a processor is switched on. CCBill is the one
+  meant for production (`docs/payments-ccbill.md`); the Stripe path is still in
+  the code and is shut by default. Every pack tier posts its odds before
+  purchase.
 - **Accounts**: progress plays from the device and is kept on the player's
   account too, so a second device picks it up; when two devices have both
   moved on, the save with more progress is kept and the other stays on the
@@ -28,34 +39,69 @@ and progress a seasonal Battle Pass.
 
 - **React 18 + Vite** SPA, Tailwind CSS, Framer Motion, Howler
 - **Zustand** (persisted) as the single source of truth for game state
-- **Supabase**: auth (with password reset), Postgres (RLS) for cloud saves,
-  the leaderboard and purchases, edge functions (Deno)
-- **Stripe Checkout** for real payments
+- **Supabase**: auth (with password reset), Postgres (RLS) for cloud saves, the
+  leaderboard, purchases and Pub Brawl, and Edge Functions (Deno) for Pub Brawl,
+  replays, push and the payment webhooks
+- **CCBill** (production) or **Stripe Checkout** for card payments, one at a
+  time
+- Optional: Web Push pings (`docs/PUSH_SETUP.md`), PostHog analytics and Sentry
+  error reports, each off until its key is set
 
 ## Development
+
+Node `^20.19.0 || >=22.12.0` (`package.json` engines).
 
 ```sh
 npm ci
 npm run dev        # dev server on :8080
 npm run lint       # ESLint, zero-warning policy
+npm run typecheck  # strict tsc --noEmit over the few files tsconfig.json lists
 npm test           # Vitest unit suite
-npm run test:e2e   # Playwright end-to-end suite (hermetic — no backend needed)
+npm run test:e2e   # Playwright end-to-end suite (hermetic: no backend needed)
 npm run build      # production build to dist/
+npm run ci:local   # every CI check, in order (docs/LOCAL_CI.md)
+npm run deploy:supabase -- --dry-run   # what a Supabase deploy would apply
 ```
 
-Copy `.env.example` to `.env` and fill in your Supabase project values.
-See `CLAUDE.md` for architecture notes and `DEPLOYMENT.md` for the full
-production deployment runbook (Supabase migrations, edge functions, Stripe
-webhook, Vercel).
+The first e2e run needs the browser: `npx playwright install chromium`.
+
+A fresh clone builds as it is. The tracked `.env` holds the browser's public
+keys and nothing else (`src/utils/envGuard.test.js` fails on a secret in it), so
+to point the game at your own Supabase project put your values in `.env.local`,
+which git ignores, and never in `.env`. `.env.example` lists every variable.
+Server secrets (payment keys, the push private key, the cron secret) are
+Supabase function secrets and never go in a file in this repository.
+
+`CLAUDE.md` has the architecture notes. `DEPLOYMENT.md` is the production
+runbook: the Supabase schema, migrations and Edge Functions, the payment
+processors, Vercel, how to take the December 2026 hardening wave live, and the
+security actions only the owner can take. Other documents:
+
+| File | What it is for |
+| --- | --- |
+| `docs/LOCAL_CI.md` | Local CI, and the local Supabase deploy script |
+| `docs/payments-ccbill.md` | CCBill setup and the go-live gate for the till |
+| `docs/PUSH_SETUP.md` | Web Push keys and secrets |
+| `docs/SOCIAL_SETUP.md` | Linking Discord and X |
+| `docs/LOADTEST.md` | The Pub Brawl load test |
+| `public/cards/README.md` | Generating the card art |
 
 ## Error reporting
 
-Sentry (`@sentry/react`) loads only after the age door, and only in a
-production build whose `VITE_SENTRY_DSN` is set. With no DSN the SDK is never
-downloaded and `Sentry.init` never runs. The crash screen stays the on-brand
-"We dropped a tray." boundary; it reports through the SDK without putting it
-in the age-gate entry chunk. No session replay, `sendDefaultPii` is off, and
-emails, auth tokens and Supabase keys are scrubbed before an event is sent.
+Sentry loads only in a production build whose `VITE_SENTRY_DSN` is a real DSN,
+and only on a device the age door has let in (`src/lib/sentry.js`). With no DSN
+the SDK is never downloaded and `Sentry.init` never runs. The crash screen stays
+the on-brand "We dropped a tray." boundary and reports through the SDK without
+putting it in the age-gate entry chunk.
+
+What leaves the browser is split by the player's analytics choice. A crash
+report goes whatever the choice, because it is how a crash is found, and it
+carries the scrubbed error rather than the player: no session replay,
+`sendDefaultPii` is off, and emails, auth tokens and Supabase keys are removed
+before an event is sent. A count of visits and speed traces describe how the
+game is used, so they are analytics: unless the player has allowed analytics the
+SDK starts without them, and when allowed it samples one visit in twenty
+(`SENTRY_TRACES_SAMPLE_RATE`). Refusing in Settings stops the traces at once.
 
 Set these in the Vercel project (not in git):
 
@@ -71,40 +117,48 @@ Set these in the Vercel project (not in git):
 
 Source maps are `hidden` and are not served from `dist/`. The org is
 `matrix-monster` on `us.sentry.io`; the project itself is created separately.
-Details in `DEPLOYMENT.md`.
+Five Edge Functions (`pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout` and
+`send-push`) send their own error reports when the `SENTRY_DSN` function secret
+is set (`supabase/functions/_shared/sentry.ts`). Details in `DEPLOYMENT.md`.
 
 ## Testing
 
-All run in CI on every PR:
+The CI workflow (`.github/workflows/node.js.yml`) runs these on every pull
+request to `main` and every push to it. `npm run ci:local` runs the same steps
+through the same script, and is what has to pass whenever GitHub Actions is not
+running (`docs/LOCAL_CI.md`).
 
-1. **Unit** (Vitest, jsdom): the economy/money paths in the game store,
-   battle damage math, deck/season helpers, the opponent AI, the cloud save's
-   decision rules, the Stripe webhook's event routing, and tests that hold
-   the copy (tutorial, shop, odds) to the live game tables.
-2. **End-to-end** (Playwright, `npm run test:e2e`): boots the real app
-   against a stubbed backend and covers every screen and dialog — battles,
-   packs, the stores, the Battle Pass, cloud saves, purchases, password
-   reset — plus an axe-core accessibility audit, phone-width layout checks
-   and 44px touch targets. The smoke spec runs a second time against the
-   production build. `e2e/house-preview.spec.js` is the production-bundle
-   pass: `playwright.config.js` builds with `vite build` and serves `dist/`
-   on `vite preview` (port 8091). It runs twice, as the `desktop` project
-   (1280×800) and the `mobile` project (390×844). Supabase is route-stubbed.
-   The spec walks the age gate (landing, "I'm old enough", `#door-dob`
-   `1990-01-01`, "Check my age"), a practice hand (keep, play, end turn,
-   Chuck's round chip, an outcome badge on every legal target), the
-   service worker's offline page, and the on-screen offline status. It fails
-   on a console error or a CSP
-   violation against the policy in `vercel.json`. Vitest does not collect
-   `e2e/` (`vitest.config.js` excludes it).
+1. **Unit** (Vitest, jsdom): the economy and money paths in the game store,
+   battle damage math, the Pub Brawl engine and the replay codec, deck and
+   season helpers, the opponent AI, the cloud save's decision rules, the
+   payment functions' routing and guards, and tests that hold the copy
+   (tutorial, shop, odds) to the live game tables.
+2. **End-to-end** (Playwright, `npm run test:e2e`): the specs in `e2e/` boot
+   the real app against a stubbed backend and cover every screen and dialog,
+   plus an axe-core accessibility audit, phone-width layout checks and 44px
+   touch targets. `smoke.spec.js` runs a second time against the production
+   build (the `e2e-prod` step). `house-preview.spec.js` is the production-bundle
+   pass: `playwright.config.js` builds with `vite build` and serves `dist/` on
+   `vite preview` (port 8091), once as the `desktop` project (1280x800) and once
+   as the `mobile` project (390x844). It walks the age gate, a practice hand,
+   the service worker's offline page and the on-screen offline status, and fails
+   on a console error or a CSP violation against the policy in `vercel.json`.
+   Vitest does not collect `e2e/`.
 3. **Migrations**: every SQL file is applied to a real PostgreSQL 16 and the
-   resulting grants and security properties are asserted.
-4. **Lint + build** gates alongside them.
+   resulting grants and security properties are asserted
+   (`scripts/check-migrations.sh`); then `supabase/bootstrap.sql` is applied to
+   an empty database, twice, and held to what the migrations build
+   (`scripts/check-bootstrap.sh`).
+4. **Lint, typecheck and build** gates alongside them, and a Lighthouse run
+   that the full local run leaves out unless you pass `--lighthouse`.
 
 ## Security model (money path)
 
-Paid currency is minted only by the Stripe webhook after signature
-verification, with amounts re-derived server-side and idempotency per
-checkout session. Client-callable sync RPCs clamp their inputs; leaderboard
-reads go through a view that exposes only ranking columns. Details in
+Paid currency is minted only on the server, by a payment webhook, with amounts
+re-derived server-side and one credit per payment. The Stripe webhook verifies
+Stripe's signature. CCBill's does not reach that standard until the go-live
+gate in `docs/payments-ccbill.md` is met, which is why that shop stays shut
+until then. Client-callable sync RPCs clamp their inputs, leaderboard reads go
+through a view that exposes only ranking columns, and a Pub Brawl match is owned
+by the server: it checks every move and keeps the clock. Details in
 `DEPLOYMENT.md`.
