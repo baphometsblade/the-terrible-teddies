@@ -1,5 +1,10 @@
-import { describe, it, expect, vi } from 'vitest';
-import { sentryEnabled, sentryRelease, sentryEnvironment, SENTRY_TEST_PARAM } from './sentry';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { getDefaultIntegrations } from '@sentry/react';
+import {
+  sentryEnabled, sentryRelease, sentryEnvironment, SENTRY_TEST_PARAM,
+  SENTRY_TRACES_SAMPLE_RATE, SENTRY_SESSION_INTEGRATION,
+} from './sentry';
+import { CONSENT_KEY, consentRecord } from './consent';
 import { redactText, scrubSentryEvent, scrubSentrySpan, scrubCrumb } from './sentryScrub';
 
 const DSN = 'https://abc123@o1.ingest.us.sentry.io/12';
@@ -125,11 +130,38 @@ describe('sentry gating and tags', () => {
   });
 });
 
+// A stand-in for the SDK chunk that records how it was started.
+function fakeSdk() {
+  const init = vi.fn();
+  const captureException = vi.fn();
+  const sdk = {
+    init,
+    captureException,
+    browserTracingIntegration: () => ({ name: 'BrowserTracing' }),
+    scrubSentryEvent,
+    scrubSentrySpan,
+    scrubCrumb,
+    withScope: (fn) => fn({ setTag() {}, setLevel() {} }),
+  };
+  return { init, captureException, sdk, load: vi.fn(async () => sdk) };
+}
+
+const PROD_ENV = { PROD: true, VITE_SENTRY_DSN: DSN };
+// What the SDK hands the `integrations` option: its defaults, the visit
+// count among them.
+const DEFAULTS = [{ name: 'Breadcrumbs' }, { name: SENTRY_SESSION_INTEGRATION }, { name: 'GlobalHandlers' }];
+const WITHOUT_THE_COUNT = [{ name: 'Breadcrumbs' }, { name: 'GlobalHandlers' }];
+const choose = (choice) => localStorage.setItem(CONSENT_KEY, consentRecord(choice, 0));
+
 describe('initializeSentry', () => {
   async function fresh() {
     vi.resetModules();
     return import('./sentry.js');
   }
+
+  afterEach(() => {
+    localStorage.clear();
+  });
 
   it('does not load or init the SDK when the DSN is unset', async () => {
     const { initializeSentry } = await fresh();
@@ -141,20 +173,11 @@ describe('initializeSentry', () => {
   });
 
   it('inits once, with PII off and no replay, when a production DSN is set', async () => {
+    choose('granted');
     const { initializeSentry } = await fresh();
-    const init = vi.fn();
-    const load = vi.fn(async () => ({
-      init,
-      browserTracingIntegration: () => ({ name: 'BrowserTracing' }),
-      scrubSentryEvent,
-      scrubSentrySpan,
-      scrubCrumb,
-      captureException: vi.fn(),
-      withScope: (fn) => fn({ setTag() {}, setLevel() {} }),
-    }));
+    const { init, load } = fakeSdk();
     const env = {
-      PROD: true,
-      VITE_SENTRY_DSN: DSN,
+      ...PROD_ENV,
       VITE_SENTRY_RELEASE: 'terrible-teddies@abc',
       VITE_SENTRY_ENVIRONMENT: 'production',
     };
@@ -167,10 +190,9 @@ describe('initializeSentry', () => {
     expect(opts.sendDefaultPii).toBe(false);
     expect(opts.release).toBe('terrible-teddies@abc');
     expect(opts.environment).toBe('production');
-    expect(opts.tracesSampleRate).toBeLessThanOrEqual(0.05);
     expect(opts.replaysSessionSampleRate).toBe(0);
     expect(opts.replaysOnErrorSampleRate).toBe(0);
-    expect(opts.integrations).toEqual([{ name: 'BrowserTracing' }]);
+    expect(opts.tracePropagationTargets).toEqual([]);
     expect(opts.beforeSend).toBe(scrubSentryEvent);
     expect(opts.beforeSendSpan).toBe(scrubSentrySpan);
     expect(opts.beforeBreadcrumb).toBe(scrubCrumb);
@@ -191,22 +213,15 @@ describe('initializeSentry', () => {
 
   it('sends the deliberate test error once and takes the parameter out of the address', async () => {
     const { initializeSentry } = await fresh();
-    const captureException = vi.fn();
+    const { sdk, captureException } = fakeSdk();
     const setTag = vi.fn();
     const setLevel = vi.fn();
+    sdk.withScope = (fn) => fn({ setTag, setLevel });
+    const load = vi.fn(async () => sdk);
     const previous = window.location.href;
     window.history.replaceState(window.history.state, '', '/?tt-sentry-test=1&keep=1');
-    const load = vi.fn(async () => ({
-      init: vi.fn(),
-      browserTracingIntegration: () => ({ name: 'BrowserTracing' }),
-      scrubSentryEvent,
-      scrubSentrySpan,
-      scrubCrumb,
-      captureException,
-      withScope: (fn) => fn({ setTag, setLevel }),
-    }));
     try {
-      initializeSentry({ PROD: true, VITE_SENTRY_DSN: DSN }, load);
+      initializeSentry(PROD_ENV, load);
       await vi.waitFor(() => expect(captureException).toHaveBeenCalledTimes(1));
       const error = captureException.mock.calls[0][0];
       expect(error).toBeInstanceOf(Error);
@@ -214,10 +229,170 @@ describe('initializeSentry', () => {
       expect(setTag).toHaveBeenCalledWith('deliberate_test', 'true');
       expect(setLevel).toHaveBeenCalledWith('error');
       expect(window.location.search).toBe('?keep=1');
-      initializeSentry({ PROD: true, VITE_SENTRY_DSN: DSN }, load);
+      initializeSentry(PROD_ENV, load);
       expect(captureException).toHaveBeenCalledTimes(1);
     } finally {
       window.history.replaceState(window.history.state, '', previous);
     }
+  });
+});
+
+// What an admitted device is sent. An error report goes whatever the choice
+// on analytics. The visit count and the speed measurements are analytics, so
+// they ride along only for a device that has allowed them.
+describe('the analytics choice', () => {
+  async function started(setup) {
+    vi.resetModules();
+    setup?.();
+    const { initializeSentry } = await import('./sentry.js');
+    const sdk = fakeSdk();
+    initializeSentry(PROD_ENV, sdk.load);
+    await vi.waitFor(() => expect(sdk.init).toHaveBeenCalledTimes(1));
+    return sdk.init.mock.calls[0][0];
+  }
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('adds the speed measurements and keeps the visit count once analytics are allowed', async () => {
+    const opts = await started(() => choose('granted'));
+    expect(opts.integrations(DEFAULTS)).toEqual([...DEFAULTS, { name: 'BrowserTracing' }]);
+    expect(opts.tracesSampler()).toBe(SENTRY_TRACES_SAMPLE_RATE);
+    expect(SENTRY_TRACES_SAMPLE_RATE).toBeLessThanOrEqual(0.05);
+    // A sampler, not a rate: the choice is read at every trace.
+    expect(opts.tracesSampleRate).toBeUndefined();
+  });
+
+  // Not asked yet, refused, a record nothing can read, a storage that will
+  // not answer: none of them is a yes.
+  const NOT_ALLOWED = {
+    'not asked yet': () => {},
+    refused: () => choose('denied'),
+    'an unreadable record': () => localStorage.setItem(CONSENT_KEY, '{"v":1,"analytics":"yes"}'),
+    'a blocked storage': () => {
+      vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new DOMException('denied', 'SecurityError');
+      });
+    },
+  };
+  for (const [state, setup] of Object.entries(NOT_ALLOWED)) {
+    it(`starts as an error reporter only when ${state}: no visit count, no tracing`, async () => {
+      const opts = await started(setup);
+      expect(opts.integrations(DEFAULTS)).toEqual(WITHOUT_THE_COUNT);
+      expect(opts.tracesSampler).toBeUndefined();
+      expect(opts.tracesSampleRate).toBeUndefined();
+      // The errors themselves are untouched: still scrubbed, still reported.
+      expect(opts.beforeSend).toBe(scrubSentryEvent);
+      expect(opts.sendDefaultPii).toBe(false);
+    });
+  }
+
+  it('stops sampling the moment analytics are refused, and not before', async () => {
+    const opts = await started(() => choose('granted'));
+    expect(opts.tracesSampler()).toBe(SENTRY_TRACES_SAMPLE_RATE);
+    choose('denied');
+    expect(opts.tracesSampler()).toBe(0);
+    choose('granted');
+    expect(opts.tracesSampler()).toBe(SENTRY_TRACES_SAMPLE_RATE);
+    localStorage.clear();
+    expect(opts.tracesSampler()).toBe(0);
+  });
+
+  it('does not start measuring on an Allow made after it started: that waits for the next load', async () => {
+    const opts = await started(() => choose('denied'));
+    choose('granted');
+    expect(opts.tracesSampler).toBeUndefined();
+    expect(opts.integrations(DEFAULTS)).toEqual(WITHOUT_THE_COUNT);
+  });
+
+  it('reads the choice when the SDK arrives, not when the download began', async () => {
+    vi.resetModules();
+    const { initializeSentry } = await import('./sentry.js');
+    const { init, sdk } = fakeSdk();
+    let arrive;
+    const load = vi.fn(() => new Promise((resolve) => { arrive = () => resolve(sdk); }));
+    initializeSentry(PROD_ENV, load);
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    choose('granted');
+    arrive();
+    await vi.waitFor(() => expect(init).toHaveBeenCalledTimes(1));
+    expect(init.mock.calls[0][0].integrations(DEFAULTS)).toEqual([...DEFAULTS, { name: 'BrowserTracing' }]);
+  });
+});
+
+// The crash screen sits outside the age door (main.jsx), so a render error on
+// a device that was turned away, or has not answered yet, reaches
+// captureSentry like any other. Until the door has let the device in, it must
+// find the reporter closed: no download, no queue.
+describe('the age door', () => {
+  async function loadReporter() {
+    vi.resetModules();
+    vi.stubEnv('PROD', true);
+    vi.stubEnv('VITE_SENTRY_DSN', DSN);
+    const sdk = fakeSdk();
+    const downloaded = vi.fn(() => sdk.sdk);
+    vi.doMock('./sentryClient.js', downloaded);
+    const reporter = await import('./sentry.js');
+    return { ...reporter, ...sdk, downloaded };
+  }
+  const settle = () => new Promise((resolve) => { setTimeout(resolve, 20); });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.doUnmock('./sentryClient.js');
+    localStorage.clear();
+  });
+
+  it('downloads nothing and keeps nothing for an error on a device that has not been let in', async () => {
+    const { captureSentry, initializeSentry, downloaded, init, captureException } = await loadReporter();
+    captureSentry(new Error('before the door'), 'react-error-boundary');
+    await settle();
+    expect(downloaded).not.toHaveBeenCalled();
+    // Let in afterwards, it starts with a clean slate: what was raised before
+    // is not held back and sent now.
+    initializeSentry();
+    await vi.waitFor(() => expect(init).toHaveBeenCalledTimes(1));
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it('reports an error once the door has let the device in', async () => {
+    const { captureSentry, initializeSentry, init, captureException } = await loadReporter();
+    initializeSentry();
+    await vi.waitFor(() => expect(init).toHaveBeenCalledTimes(1));
+    const error = new Error('after the door');
+    captureSentry(error, 'react-error-boundary');
+    expect(captureException).toHaveBeenCalledWith(error, { tags: { context: 'react-error-boundary' } });
+  });
+
+  it('holds an error raised while the SDK is still arriving, and sends it once', async () => {
+    const { captureSentry, initializeSentry, init, captureException } = await loadReporter();
+    initializeSentry();
+    const error = new Error('while it loads');
+    captureSentry(error, 'react-error-boundary');
+    await vi.waitFor(() => expect(captureException).toHaveBeenCalledTimes(1));
+    expect(init).toHaveBeenCalledTimes(1);
+    expect(captureException).toHaveBeenCalledWith(error, { tags: { context: 'react-error-boundary' } });
+  });
+
+  it('still reports nothing from a development build or one with no DSN, door or not', async () => {
+    for (const [name, value] of [['PROD', false], ['VITE_SENTRY_DSN', '']]) {
+      const { captureSentry, initializeSentry, downloaded } = await loadReporter();
+      vi.stubEnv(name, value);
+      initializeSentry();
+      captureSentry(new Error('not in production'), 'react-error-boundary');
+      await settle();
+      expect(downloaded, `${name}=${String(value)}`).not.toHaveBeenCalled();
+    }
+  });
+});
+
+// The visit-count filter names an integration inside the SDK. If an upgrade
+// renames it the filter matches nothing, and the SDK starts counting visits
+// for devices that refused, with no error to say so.
+describe('the SDK that is installed', () => {
+  it('still has the visit count as a default integration, under the name the filter drops', () => {
+    const names = getDefaultIntegrations({}).map((integration) => integration.name);
+    expect(names).toContain(SENTRY_SESSION_INTEGRATION);
   });
 });

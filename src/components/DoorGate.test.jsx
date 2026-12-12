@@ -83,6 +83,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.doUnmock('./TheDoor');
   vi.doUnmock('@/utils/analytics');
+  vi.doUnmock('@/lib/sentry');
+  vi.doUnmock('@/lib/sentryClient.js');
   vi.doUnmock('posthog-js');
 });
 
@@ -90,6 +92,14 @@ afterEach(() => {
 const withAnalytics = async () => {
   const init = vi.fn();
   vi.doMock('@/utils/analytics', () => ({ initializePostHog: init }));
+  await loadGate();
+  return init;
+};
+
+// The crash reporter stood in for, to count when the door lets it start.
+const withSentry = async () => {
+  const init = vi.fn();
+  vi.doMock('@/lib/sentry', () => ({ initializeSentry: init, captureSentry: vi.fn() }));
   await loadGate();
   return init;
 };
@@ -146,6 +156,40 @@ describe('a device that has been let in', () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]).toBeGreaterThan(0);
   });
+
+  it('starts the crash reporting, once', async () => {
+    const init = await withSentry();
+    render();
+    await flush();
+    expect(init).toHaveBeenCalledTimes(1);
+  });
+
+  // The same order for the crash reporter: it is what hears of a boot crash.
+  it('starts the crash reporting before the first commit, so a boot crash is still reported', async () => {
+    const init = await withSentry();
+    const seen = [];
+    class Catch extends Component {
+      state = { failed: false };
+      static getDerivedStateFromError() { return { failed: true }; }
+      componentDidCatch() { seen.push(init.mock.calls.length); }
+      render() { return this.state.failed ? createElement('p', null, 'crashed') : this.props.children; }
+    }
+    const Boom = () => { throw new Error('first render'); };
+    const quietErrors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // React reports the throw to the window as well as to the boundary, and
+    // jsdom prints what nobody handles: it is expected here.
+    const swallow = (e) => e.preventDefault();
+    window.addEventListener('error', swallow);
+    try {
+      const host = render(createElement(Boom), Catch);
+      expect(host.textContent).toBe('crashed');
+    } finally {
+      window.removeEventListener('error', swallow);
+      quietErrors.mockRestore();
+    }
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toBeGreaterThan(0);
+  });
 });
 
 describe('a device with no answer', () => {
@@ -162,6 +206,14 @@ describe('a device with no answer', () => {
 
   it('starts nothing that sends: no analytics', async () => {
     const init = await withAnalytics();
+    const host = render();
+    await flush();
+    expect(theDoor(host)).not.toBeNull();
+    expect(init).not.toHaveBeenCalled();
+  });
+
+  it('starts nothing that sends: no crash reporting', async () => {
+    const init = await withSentry();
     const host = render();
     await flush();
     expect(theDoor(host)).not.toBeNull();
@@ -214,6 +266,17 @@ describe('a device with no answer', () => {
       expect(init).toHaveBeenCalledTimes(1);
     });
 
+    it('starts the crash reporting once the pass is in, and not before', async () => {
+      const init = await withSentry();
+      const host = render();
+      await flush();
+      expect(init).not.toHaveBeenCalled();
+      press(host, 'adult');
+      expect(init).toHaveBeenCalledTimes(1);
+      press(host, 'opened');
+      expect(init).toHaveBeenCalledTimes(1);
+    });
+
     it('is not asked again by a new page', async () => {
       const host = render();
       await flush();
@@ -243,6 +306,19 @@ describe('a device with no answer', () => {
       await flush();
       press(host, 'minor');
       await flush();
+      expect(init).not.toHaveBeenCalled();
+    });
+
+    it('never starts the crash reporting, on the page or on a new one', async () => {
+      const init = await withSentry();
+      const host = render();
+      await flush();
+      press(host, 'minor');
+      await flush();
+      expect(init).not.toHaveBeenCalled();
+      const again = render();
+      await flush();
+      expect(turnedAway(again)).toBe(true);
       expect(init).not.toHaveBeenCalled();
     });
 
@@ -320,6 +396,16 @@ describe('a device with no answer', () => {
       expect(turnedAway(host)).toBe(true);
       expect(game(host)).toBeNull();
       expect(JSON.parse(localStorage.getItem(DOOR_KEY))).toMatchObject({ state: 'declined', at: 5 });
+      expect(init).not.toHaveBeenCalled();
+    });
+
+    it('does not start the crash reporting for a pass the other tab has overruled', async () => {
+      const init = await withSentry();
+      const host = render();
+      await flush();
+      localStorage.setItem(DOOR_KEY, doorRecord('declined', 5));
+      press(host, 'adult');
+      expect(turnedAway(host)).toBe(true);
       expect(init).not.toHaveBeenCalled();
     });
 
@@ -469,5 +555,164 @@ describe('the analytics, for real', () => {
     localStorage.setItem(CONSENT_KEY, consentRecord('granted', 0));
     render();
     await vi.waitFor(() => expect(posthog.init).toHaveBeenCalledTimes(1), { timeout: 5000 });
+  });
+});
+
+// The crash reporter for real, behind the real crash screen: only the SDK
+// chunk is stood in for, so what is counted is what would be downloaded and
+// what would be sent. The crash screen sits outside the door (main.jsx:
+// ErrorBoundary > DoorGate), so a crash on a device the door has not let in
+// reaches captureSentry like any other; it must find the reporter closed.
+describe('the crash reporting, for real', () => {
+  const DSN = 'https://0123abcd@o1.ingest.us.sentry.io/42';
+  const DEFAULTS = [{ name: 'Breadcrumbs' }, { name: 'BrowserSession' }];
+
+  // The SDK chunk stood in for, counting what it is asked to do, and the real
+  // crash screen loaded into the same fresh module graph as the gate.
+  const withSdk = async () => {
+    vi.stubEnv('PROD', true);
+    vi.stubEnv('VITE_SENTRY_DSN', DSN);
+    const sdk = { downloaded: 0, init: vi.fn(), captureException: vi.fn() };
+    vi.doMock('@/lib/sentryClient.js', () => {
+      sdk.downloaded += 1;
+      return {
+        init: sdk.init,
+        captureException: sdk.captureException,
+        captureMessage: () => {},
+        withScope: (fn) => fn({ setTag() {}, setLevel() {} }),
+        browserTracingIntegration: () => ({ name: 'BrowserTracing' }),
+        scrubSentryEvent: (e) => e,
+        scrubSentrySpan: (s) => s,
+        scrubCrumb: (c) => c,
+      };
+    });
+    await loadGate();
+    const { default: ErrorBoundary } = await import('./ErrorBoundary');
+    return { sdk, ErrorBoundary };
+  };
+
+  // Mounted as given: render() above puts every tree inside a gate, and these
+  // tests are about what the gate sits inside.
+  const mount = (element) => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    act(() => root.render(element));
+    mounted.push({ host, root });
+    return host;
+  };
+
+  // React reports a throw to the window as well as to the boundary, and the
+  // boundary logs it: both are expected here, and neither should print.
+  let release;
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const swallow = (e) => e.preventDefault();
+    window.addEventListener('error', swallow);
+    release = () => window.removeEventListener('error', swallow);
+  });
+  afterEach(() => release());
+
+  const Boom = () => { throw new Error('render crash'); };
+  const crashScreen = (host) => host.textContent.includes('We dropped a tray.');
+  const gameDiv = createElement('div', { 'data-testid': 'game' }, 'the game');
+  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 100)); });
+
+  // A returning player who pressed Refuse: Sentry starts, as an error
+  // reporter only. The pass is the door's, and analytics are the notice's.
+  it('starts for a pass whose analytics were refused, as an error reporter only', async () => {
+    const { sdk } = await withSdk();
+    localStorage.setItem(DOOR_KEY, doorRecord('pass', 0));
+    localStorage.setItem(CONSENT_KEY, consentRecord('denied', 0));
+    const host = render();
+    await flush();
+    await vi.waitFor(() => expect(sdk.init).toHaveBeenCalledTimes(1));
+    expect(game(host)).not.toBeNull();
+    const opts = sdk.init.mock.calls[0][0];
+    expect(opts.tracesSampler).toBeUndefined();
+    expect(opts.tracesSampleRate).toBeUndefined();
+    expect(opts.integrations(DEFAULTS)).toEqual([{ name: 'Breadcrumbs' }]);
+  });
+
+  it('starts with the speed measurements for a pass whose analytics were allowed', async () => {
+    const { sdk } = await withSdk();
+    localStorage.setItem(DOOR_KEY, doorRecord('pass', 0));
+    localStorage.setItem(CONSENT_KEY, consentRecord('granted', 0));
+    render();
+    await flush();
+    await vi.waitFor(() => expect(sdk.init).toHaveBeenCalledTimes(1));
+    const opts = sdk.init.mock.calls[0][0];
+    expect(opts.tracesSampler()).toBe(0.05);
+    expect(opts.integrations(DEFAULTS)).toEqual([...DEFAULTS, { name: 'BrowserTracing' }]);
+  });
+
+  // The two controls: a device that was let in reports its crash, whichever
+  // way it was let in. Without them the three "says nothing" tests below
+  // would pass for a reporter that never reports at all.
+  it('reports a render crash for a returning player', async () => {
+    const { sdk, ErrorBoundary } = await withSdk();
+    localStorage.setItem(DOOR_KEY, doorRecord('pass', 0));
+    const host = mount(createElement(ErrorBoundary, null, createElement(DoorGate, null, createElement(Boom))));
+    await flush();
+    expect(crashScreen(host)).toBe(true);
+    await vi.waitFor(() => expect(sdk.captureException).toHaveBeenCalledTimes(1));
+    expect(sdk.captureException.mock.calls[0][0].message).toBe('render crash');
+    expect(sdk.captureException.mock.calls[0][1]).toEqual({ tags: { context: 'react-error-boundary' } });
+  });
+
+  it('reports a crash in the game after a first pass', async () => {
+    const { sdk, ErrorBoundary } = await withSdk();
+    const Game = () => {
+      const [crash, setCrash] = React.useState(false);
+      if (crash) throw new Error('crash after the door');
+      return createElement('button', { 'data-testid': 'game', onClick: () => setCrash(true) }, 'crash');
+    };
+    const host = mount(createElement(ErrorBoundary, null, createElement(DoorGate, null, createElement(Game))));
+    await flush();
+    press(host, 'adult');
+    press(host, 'opened');
+    await vi.waitFor(() => expect(sdk.init).toHaveBeenCalledTimes(1));
+    act(() => { game(host).click(); });
+    expect(crashScreen(host)).toBe(true);
+    await vi.waitFor(() => expect(sdk.captureException).toHaveBeenCalledTimes(1));
+    expect(sdk.captureException.mock.calls[0][0].message).toBe('crash after the door');
+  });
+
+  // The door's own chunk fails for a device that has not answered: the crash
+  // screen is up, and there is nothing to report to anyone.
+  it('says nothing, and downloads nothing, when the door cannot load for a device with no answer', async () => {
+    door.fail = true;
+    const { sdk, ErrorBoundary } = await withSdk();
+    const host = mount(createElement(ErrorBoundary, null, createElement(DoorGate, null, gameDiv)));
+    await settle();
+    expect(crashScreen(host)).toBe(true);
+    expect(game(host)).toBeNull();
+    expect(sdk.downloaded).toBe(0);
+    expect(sdk.init).not.toHaveBeenCalled();
+    expect(sdk.captureException).not.toHaveBeenCalled();
+  });
+
+  // OfflineNotice and FrontOfHouse sit between the crash screen and the gate
+  // in main.jsx: anything there that throws takes the same path.
+  it('says nothing, and downloads nothing, for a crash on a device the door turned away', async () => {
+    const { sdk, ErrorBoundary } = await withSdk();
+    localStorage.setItem(DOOR_KEY, doorRecord('declined', 1));
+    const host = mount(createElement(ErrorBoundary, null, createElement(Boom), createElement(DoorGate, null, gameDiv)));
+    await settle();
+    expect(crashScreen(host)).toBe(true);
+    expect(sdk.downloaded).toBe(0);
+    expect(sdk.init).not.toHaveBeenCalled();
+    expect(sdk.captureException).not.toHaveBeenCalled();
+  });
+
+  it('says nothing, and downloads nothing, for a crash beside a door that is still asking', async () => {
+    const { sdk, ErrorBoundary } = await withSdk();
+    const host = mount(createElement(ErrorBoundary, null, createElement(Boom), createElement(DoorGate, null, gameDiv)));
+    await settle();
+    expect(crashScreen(host)).toBe(true);
+    expect(sdk.downloaded).toBe(0);
+    expect(sdk.init).not.toHaveBeenCalled();
+    expect(sdk.captureException).not.toHaveBeenCalled();
   });
 });
