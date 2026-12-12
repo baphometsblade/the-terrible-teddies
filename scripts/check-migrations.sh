@@ -46,6 +46,31 @@ GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO postgres, anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES    TO postgres, anon, authenticated, service_role;
 
+-- What hosted Supabase installs for Realtime, and only what the migrations
+-- touch: the messages table the private-channel policies attach to, and
+-- realtime.topic(), which names the topic of the connection being served (a
+-- setting here, which the assertions choose). Without them the DO block in
+-- 20261110140000_social_links.sql returns at once, the presence policies are
+-- never created, and nothing here ever ran them: one called a function the
+-- signed-in role may not execute, so no player could join a presence channel.
+CREATE SCHEMA IF NOT EXISTS realtime;
+CREATE TABLE IF NOT EXISTS realtime.messages (
+  id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  topic       TEXT NOT NULL,
+  extension   TEXT NOT NULL,
+  payload     JSONB,
+  event       TEXT,
+  private     BOOLEAN DEFAULT FALSE,
+  inserted_at TIMESTAMP NOT NULL DEFAULT now()
+);
+ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY;
+CREATE OR REPLACE FUNCTION realtime.topic() RETURNS TEXT LANGUAGE sql STABLE AS $fn$
+  SELECT nullif(current_setting('realtime.topic', true), '')
+$fn$;
+GRANT USAGE ON SCHEMA realtime TO anon, authenticated, service_role;
+GRANT SELECT, INSERT ON realtime.messages TO authenticated;
+GRANT EXECUTE ON FUNCTION realtime.topic() TO anon, authenticated, service_role;
+
 -- `players` predates the migration history (it was created outside migrations),
 -- so migrations that ALTER it assume it exists. Create it here so the chain can
 -- be replayed from empty.
@@ -2428,6 +2453,73 @@ BEGIN
      ) THEN
     RAISE EXCEPTION 'realtime.messages exists without the presence policy';
   END IF;
+
+  -- The policies are only worth having if the role they are evaluated as can
+  -- run them. Realtime evaluates them as `authenticated`, and Postgres checks
+  -- EXECUTE on every function a policy names at that role's privileges.
+  -- social_presence_select called public.social_uuid, which authenticated could
+  -- not run, so every join to presence:<uid>, a player's own included, failed
+  -- with "permission denied for function social_uuid". The scaffold installs a
+  -- stand-in for realtime.messages and realtime.topic() (the topic is a
+  -- setting), so the migration's DO block really ran. Here A is signed in, C
+  -- is A's friend and B is blocked by A.
+  IF (SELECT count(*) FROM pg_policies
+      WHERE schemaname = 'realtime' AND tablename = 'messages'
+        AND policyname IN ('social_presence_select', 'social_presence_insert')) <> 2 THEN
+    RAISE EXCEPTION 'the scaffold has realtime.messages, so both presence policies must exist';
+  END IF;
+  IF NOT has_function_privilege('authenticated', 'public.social_uuid(text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'authenticated cannot EXECUTE social_uuid, which the presence policy calls';
+  END IF;
+  IF has_function_privilege('anon', 'public.social_uuid(text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'anon can EXECUTE social_uuid';
+  END IF;
+  INSERT INTO realtime.messages (topic, extension, payload, event, private)
+  VALUES ('presence:seed', 'presence', '{}'::jsonb, 'presence_state', TRUE);
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM set_config('realtime.topic', 'presence:' || v_a::text, true);
+  SELECT count(*) INTO v_n FROM realtime.messages;
+  IF v_n <> 1 THEN RAISE EXCEPTION 'a player could not join their own presence channel (% rows)', v_n; END IF;
+  PERFORM set_config('realtime.topic', 'presence:' || v_c::text, true);
+  SELECT count(*) INTO v_n FROM realtime.messages;
+  IF v_n <> 1 THEN RAISE EXCEPTION 'a friend could not join a friend''s presence channel (% rows)', v_n; END IF;
+  PERFORM set_config('realtime.topic', 'presence:' || v_b::text, true);
+  SELECT count(*) INTO v_n FROM realtime.messages;
+  IF v_n <> 0 THEN RAISE EXCEPTION 'a blocked player''s presence channel was open (% rows)', v_n; END IF;
+  PERFORM set_config('realtime.topic', 'presence:' || gen_random_uuid()::text, true);
+  SELECT count(*) INTO v_n FROM realtime.messages;
+  IF v_n <> 0 THEN RAISE EXCEPTION 'a stranger''s presence channel was open (% rows)', v_n; END IF;
+  PERFORM set_config('realtime.topic', 'presence:not-a-uuid', true);
+  SELECT count(*) INTO v_n FROM realtime.messages;
+  IF v_n <> 0 THEN RAISE EXCEPTION 'a malformed presence topic opened a channel (% rows)', v_n; END IF;
+  PERFORM set_config('realtime.topic', 'room:' || v_a::text, true);
+  SELECT count(*) INTO v_n FROM realtime.messages;
+  IF v_n <> 0 THEN RAISE EXCEPTION 'a topic outside presence: was readable (% rows)', v_n; END IF;
+  EXECUTE 'RESET ROLE';
+
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_c::text, 'role', 'authenticated')::text, true);
+  PERFORM public.set_appear_offline(true);
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM set_config('realtime.topic', 'presence:' || v_c::text, true);
+  SELECT count(*) INTO v_n FROM realtime.messages;
+  IF v_n <> 0 THEN RAISE EXCEPTION 'a friend who chose to appear offline was still joinable (% rows)', v_n; END IF;
+
+  -- Announcing presence is writable on one's own slot only.
+  PERFORM set_config('realtime.topic', 'presence:' || v_a::text, true);
+  INSERT INTO realtime.messages (topic, extension, payload, event, private)
+  VALUES ('presence:' || v_a::text, 'presence', '{}'::jsonb, 'presence_diff', TRUE);
+  PERFORM set_config('realtime.topic', 'presence:' || v_c::text, true);
+  v_denied := FALSE;
+  BEGIN
+    INSERT INTO realtime.messages (topic, extension, payload, event, private)
+    VALUES ('presence:' || v_c::text, 'presence', '{}'::jsonb, 'presence_diff', TRUE);
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_denied := TRUE;
+  END;
+  IF NOT v_denied THEN RAISE EXCEPTION 'a player announced presence on another player''s slot'; END IF;
+  EXECUTE 'RESET ROLE';
 
   RAISE NOTICE 'social links assertions passed';
 END $$;
