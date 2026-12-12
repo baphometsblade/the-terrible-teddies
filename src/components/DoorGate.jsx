@@ -57,14 +57,19 @@ const warmTheDoor = () => {
 };
 
 const DoorGate = ({ children }) => {
-  // Analytics start once the door has let the player in, and not before: a
-  // player turned away never loads the SDK or sends a thing (analytics.js
-  // queues what is raised before it starts, in memory, and sends nothing
-  // until initializePostHog runs). A returning player is a pass from the
-  // first render, so theirs starts before the first commit, as it did before
-  // the door existed: a crash while the game first renders is still reported
-  // (a start in an effect would never run for it). A first-ever pass starts
-  // in the effect below. Once: opening and then pass are both "in".
+  // Analytics and crash reporting start once the door has let the player in,
+  // and not before: a player turned away never loads either SDK or sends a
+  // thing. analytics.js queues what is raised before it starts, in memory,
+  // and sends nothing until initializePostHog runs. sentry.js does not even
+  // queue: initializeSentry is what lets a device in there, and until it has
+  // run captureSentry drops every error, the crash screen's included (it sits
+  // outside this gate, so a crash on a device that was turned away, or has not
+  // answered, would otherwise report itself). A returning player is a pass
+  // from the first render, so theirs start before the first commit, as they
+  // did before the door existed: a crash while the game first renders is
+  // still reported (a start in an effect would never run for it). A
+  // first-ever pass starts them in the effect below. Once: opening and then
+  // pass are both "in".
   const analyticsStarted = useRef(false);
   const [state, setState] = useState(() => {
     const answer = door.read();
