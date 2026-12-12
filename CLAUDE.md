@@ -1385,22 +1385,47 @@ answers 503 "unconfigured"; the browser's half is `VITE_VAPID_PUBLIC_KEY`
 
 ### Code Splitting & Bundle Weight
 
-Vite config uses `manualChunks` for animations/ui/state/effects (no `vendor`:
-it never matched, and emitted a 1-byte file). `effects` is canvas-confetti
-alone. **Howler is deliberately not in it**: its only importer is
-`src/utils/sounds.js`, which only GameBoard imports, so Rollup keeps it in the
-GameBoard chunk; grouped with confetti it downloaded with every dialog that
-celebrates, Daily Rewards' once-a-day auto-open included.
+Vite config uses `manualChunks` for `react` (react, react-dom and scheduler),
+`sentry`, `web-vitals`, `animations` (framer-motion), `ui` (Radix), `state`
+(zustand), `effects` (canvas-confetti) and `supabase` (the `@supabase` catch-all,
+with the exemption below); there is no `vendor`: it never matched, and emitted
+a 1-byte file. React is its own chunk because, left to chance, Rollup parked it
+inside the Sentry and Framer chunks and the age-gate entry then imported those
+whole libraries to call `useState`. **Howler is deliberately in no group**: its
+only importer is `src/utils/sounds.js`, which only GameBoard imports, so Rollup
+keeps it in the GameBoard chunk; grouped with confetti it downloaded with every
+dialog that celebrates, Daily Rewards' once-a-day auto-open included. Source
+maps are built hidden and moved to `sourcemaps/` beside `dist/` (gitignored,
+never served; `hideSourceMaps()` in `vite.config.js`).
 
-The screens and dialogs are lazy-loaded via `React.lazy()`: `GameBoard`,
-`DeckBuilder`, `TeddyCollection`, the nine dialogs (`Tutorial`,
+**The game is a lazy chunk.** `src/main.jsx` carries the legal pages, the
+landing, the door gate and the providers, and `App` is
+`lazy(() => import('./App.jsx'))`: the store, the menu and the card catalog.
+`index.html` preloads two chunks only, `react` and `supabase`
+(`modulePreload.resolveDependencies` also filters `sentry-` and `web-vitals-`
+out of any preload list: both are fetched on demand). A device with no answer
+at the door starts fetching App while the door is on screen
+(`DoorGate`, state `ask`, not under test); a returning player's pass renders
+the children at once, so the chunk is requested then and `BootScreen` covers
+the wait; a declined device fetches neither the door nor the game.
+`src/components/ui/coin.test.js` pins this by walking static imports: from
+`main.jsx` it must not reach App, the store, the menu or `productEvents`, nor
+the Sentry or PostHog SDKs, nor `game-chrome.jsx`; from `App.jsx` it must reach
+the menu and the coin and still not `game-chrome.jsx`.
+
+Inside App the screens and dialogs are `React.lazy()` too: `GameBoard`,
+`DeckBuilder`, `TeddyCollection`, `SocialHouse`, `PubBrawl`, `ReplayPlayer`,
+`Wardrobe`, `DailyFight`, `PurchaseSuccess` and the dialogs `Tutorial`,
 `CardPackOpening`, `PlayerStats`, `Settings`, `DailyRewards`, `Shop`,
-`BattlePass`, `Leaderboard`, `Challenges`) and `PurchaseSuccess`. GameBoard
-matters most: it is only reachable by tapping Battle, but a static import put
-it and its tail on the boot path for everyone, and dragged the `effects` chunk
-into index.html's modulepreload list. Further lazy edges: `cloudSave`
-(App, with the sign-in), `PasswordRecovery` (auth.jsx, a recovery landing
-only), `ForgotPassword` (Auth.jsx), the drawn achievement toast
+`BattlePass`, `Leaderboard` and `Challenges`. GameBoard matters most: a static
+import put it and its tail on the boot path for everyone, and dragged
+`effects` into the modulepreload list. The sign-in screen warms it when the
+browser is idle, because the practice hand is the way in for a new device
+(`Auth.jsx`). Further lazy edges: `cloudSave` (App, with the sign-in), the
+social client, presence, links and the push runtime (App, after sign-in),
+`productEvents` (and `web-vitals` behind it), `PasswordRecovery` (auth.jsx, a
+recovery landing only), `ForgotPassword` (Auth.jsx), `LegalPage` and
+`AdminDashboard` (main.jsx, by address), the drawn achievement toast
 (`src/lib/achievementAnnouncements.js`, with the first unlock), and Daily
 Rewards' card reveal (the Card Packs module, only on a day that draws cards).
 
@@ -1409,63 +1434,94 @@ and `<BrassCoin>` (`src/components/ui/coin.jsx`, on TeddyCard's cost, and
 TeddyCard is on the menu) are leaf modules on purpose. `game-chrome.jsx`
 re-exports both, but **anything on the boot path imports the leaf, never
 game-chrome**: one such import put the whole of game-chrome in the entry
-chunk. `coin.test.js` walks the static imports from `src/main.jsx` and fails
-if game-chrome is reachable.
+chunk, and it is shared chrome for every lazy dialog, so it belongs behind
+them.
 
-Two more non-obvious things keep the entry chunk small. Change either at your
-peril:
+Three more non-obvious things keep the weight off first paint. Change any of
+them at your peril:
 
-- **posthog-js is imported dynamically, after the key check** (`src/utils/analytics.js`).
-  It is ~225 kB and does nothing without `VITE_POSTHOG_KEY`, so a static import
-  shipped a quarter-megabyte of inert SDK to every visitor. Because the import
-  now races startup, sends go through a bounded 50-entry buffer that flushes on
-  load — events fired before it arrives are queued, not dropped. A queued
-  event is not a sent one: `trackEvent`'s optional `onSent` runs only once
-  the SDK has it, and anything that tells a player a count was made (the
-  closed till's poll) waits for that. Every event passes `before_send`
-  (`src/lib/posthogScrub.js`, loaded with the SDK in the lazy
-  `posthogClient` chunk), which cuts every address and referrer to its
-  origin, first path segment and `utm_*` (another site: its origin), so
+- **posthog-js is imported dynamically, after the key and consent checks**
+  (`src/utils/analytics.js`). It is ~225 kB and does nothing without
+  `VITE_POSTHOG_KEY`, so a static import shipped a quarter-megabyte of inert SDK
+  to every visitor; and it stays unloaded until the device has allowed
+  analytics (`readConsent() === 'granted'`, `src/lib/consent.js`; a refusal
+  drops what is sent and what is queued). Because the import races startup,
+  sends go through a bounded 50-entry buffer that flushes on load: events fired
+  before it arrives are queued, not dropped. A queued event is not a sent one:
+  `trackEvent`'s optional `onSent` runs only once the SDK has it, and anything
+  that tells a player a count was made (the closed till's poll) waits for that.
+  Every event passes `before_send` (`src/lib/posthogScrub.js`, loaded with the
+  SDK in the lazy `posthogClient` chunk), which cuts every address and referrer
+  to its origin, first path segment and `utm_*` (another site: its origin), so
   invite, dare, replay and slip codes and a confirmation link's tokens never
   leave the device. `/flags` is off (`advanced_disable_flags`): it sent the
-  first address without passing `before_send`. Who PostHog is told the
-  player is follows the account (`useAnalyticsIdentity`, decided in
+  first address without passing `before_send`. Who PostHog is told the player
+  is follows the account (`useAnalyticsIdentity`, decided in
   `src/lib/analyticsIdentity.js` against what the SDK already holds), never
   while auth is loading.
-- **`@supabase/realtime-js` and `@supabase/storage-js` are aliased to local
-  stubs** in `vite.config.js` (`src/stubs/`). supabase-js imports both at module
-  top level and constructs them eagerly, so ~85 kB of websocket and file-storage
-  code shipped on first paint although this app only uses auth, `.from()` and
-  `.rpc()`. **If you need Realtime or Storage, remove the alias** — the stubs
-  throw with a message saying exactly that. `src/stubs/supabase-stubs.test.js`
-  reads the installed supabase-js and fails if an upgrade starts importing or
-  calling something the stubs do not provide.
-
-Measured end to end, these took first-paint JS from 950.98 kB / 294.93 kB gzip
-to 546.03 kB / 167.23 kB gzip.
+- **The Sentry SDK is a lazy chunk behind a gate** (`src/lib/sentry.js`; the
+  SDK and its scrubber are `sentryClient.js` and `sentryScrub.js`). Nothing is
+  downloaded unless this is a production build with a real `VITE_SENTRY_DSN`
+  and the door has let the device in (`initializeSentry`, called from
+  `DoorGate` beside PostHog's start): until then `captureSentry` drops every
+  error, because the crash screen sits outside the door and a device that was
+  turned away would otherwise report itself. For an admitted device an error
+  report goes whatever the analytics choice, scrubbed; the visit count (the
+  `BrowserSession` integration) and the 0.05 trace sample are analytics and
+  follow Allow and Refuse.
+- **`@supabase/storage-js` is aliased to a stub and `@supabase/realtime-js` is
+  swapped for one by a plugin** (`src/stubs/`, both in `vite.config.js`).
+  supabase-js imports both at module top level and constructs them eagerly, so
+  ~85 kB of websocket and file-storage code shipped on first paint although
+  this app's auth, `.from()` and `.rpc()` need neither. Storage is a
+  `resolve.alias` to `supabase-storage.js`. Realtime is the `realtime-split`
+  plugin (`enforce: 'pre'`, `realtimeSplit()`): it resolves
+  `@supabase/realtime-js` to `supabase-realtime.js` for every importer except
+  `src/lib/social/presence.js`, `src/lib/push/runtime.js` and
+  `src/lib/pvp/client.js`, which get the real client in a lazy
+  `RealtimeClient-*` chunk. **A fourth module that needs Realtime has to be
+  added to that list.** The stub's own error text and header comments still
+  say "aliased" and "remove that alias", which is true of Storage only. The
+  real package is built on `@supabase/phoenix`, which the `supabase` catch-all in
+  `manualChunks` would also swallow: both are exempted there, because left in it
+  ~26 kB (8 kB gzip) of websocket client shipped on every first paint behind a
+  stub meant to keep it off. `src/stubs/realtimeChunks.test.js` fails if either
+  returns to the preloaded chunk, and `src/stubs/supabase-stubs.test.js` reads
+  the installed supabase-js and fails if an upgrade starts importing or calling
+  something the stubs do not provide.
 
 Two runtime dependencies were also removed outright, because nothing consumed
 them: **react-router-dom** (no `Route`, `Link`, `useNavigate` or `useParams`
 anywhere — navigation is the `currentScreen` state in `App`) and
 **@tanstack/react-query** (no `useQuery` at all; the client existed only so
 `auth.jsx` could `invalidateQueries('user')`, a key nothing had registered).
-Removing both took the entry chunk from 273.19 kB / 78.07 kB gzip to
-243.30 kB / 69.19 kB gzip. Don't re-add either without a consumer.
+Don't re-add either without a consumer.
 
-Where it stands (`npm run build` with the e2e test keys, 2026-10-31, after the
-after-dark pass): the entry chunk is 298.61 kB / 91.68 kB gzip (286.19 kB /
-86.86 kB before it: the door's pure check and gate, the clock table, the rank
-table and the menu's and level-up toast's copy tables are on the boot path),
-CSS is 143.60 kB / 25.09 kB gzip, the GameBoard chunk (Howler inside, and now the
-result, banner and receipt tables) is 126.15 kB / 41.75 kB gzip, `TheDoor` is a
-5.74 kB / 2.54 kB gzip chunk that only a device with no answer fetches, and
-`animations`, `ui`, `state` and `effects` are unchanged. The checked-in `.env`
-inlines a longer Supabase URL and key, so that build reads about 0.4 kB bigger;
+Where it stands (`npm run build`, 2026-12-12, Vite 7.3.7, with
+`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` set to the placeholders the e2e
+config uses; Vite's own raw / gzip figures). What the page itself loads:
+`index-*.js` 57.00 / 20.26 kB, with `react` 142.41 / 45.83 and `supabase`
+128.72 / 32.92 on the modulepreload list, and `index.html` 18.22 / 6.06; CSS is
+157.38 / 27.39. What a returning player then fetches before the menu: `App`
+150.99 / 54.09 and what it imports statically (`gameStore` 112.79 / 36.96,
+`animations` 114.76 / 37.92, `ui` 29.55 / 10.04, `seasons`, `AuthField`,
+`medallion`, `NeonSign`, `paymentProvider`, each under 8 kB).
+
+On demand: `GameBoard` (Howler inside) 170.88 / 58.82, `TheDoor` 5.67 / 2.47
+(only a device with no answer), `SocialHouse` 42.41 / 12.41, `Shop` 34.70 /
+11.17, `Settings` 32.30 / 10.62, `PubBrawl` 15.34 / 5.44, `PurchaseSuccess`
+12.77 / 4.45, `cloudSave` 12.64 / 4.89, `effects` 10.67 / 4.28, `LegalPage`
+6.04 / 2.59, `RealtimeClient` 57.29 / 16.89, `sentry` 144.84 / 50.05,
+`web-vitals` 8.92 / 3.36 and `posthogClient` 226.58 / 75.58 (the last three
+behind their gates). Building with the checked-in `.env` inlines a different
+Supabase URL and key and reads 0.41 kB bigger on the entry (57.41 / 20.46);
 compare like with like. Re-measure and read the gzip column; a new chunk in
 index.html's modulepreload list, or a lazy module's code turning up in
-`index-*.js`, is the thing to look for.
+`index-*.js`, is the thing to look for. Figures from before the game was its
+own chunk (an entry of 298.61 kB, with the store and the menu in it) are not
+comparable.
 
-**Dependency advisories.** As of October 2026 `npm audit` reports 4 moderate,
+**Dependency advisories.** As of October 2026 `npm audit` reported 4 moderate,
 all one advisory: postcss-selector-parser's quadratic parsing of flat
 selectors (GHSA-rj75-hqrm-r3gf), reached through postcss-nested → tailwindcss
 → tailwindcss-animate, with no fix in Tailwind v3. It is a CPU-exhaustion bug
@@ -1474,11 +1530,18 @@ CSS at build time, and no emitted chunk contains the parser, so exposure is
 nil; clearing it means Tailwind v4, which changes how the shipped CSS is
 generated. Before treating a new advisory as player-facing, check whether it
 reaches `dist/`: dompurify and fflate looked like they did, arriving through
-posthog-js, but no emitted chunk contains either.
+posthog-js, but no emitted chunk contains either. That count needs the registry
+to re-check (`npm audit`).
 
 Animations: the `animationsEnabled` store flag feeds `MotionConfig`'s
-`reducedMotion` at the root (`src/main.jsx`), so one switch governs every
-Framer Motion animation. The drifting menu teddies are deliberately CSS, not
+`reducedMotion` in `MotionPreference`, which App renders around every screen
+(`src/components/MotionPreference.jsx`), so one switch governs every Framer
+Motion animation in the game; the door carries its own `MotionConfig`, and
+`applyBootPrefs(readBootPrefs())` in `main.jsx` puts the saved motion, text
+size, colour-blind palette and table cloth on `<html>` from the persist record
+before the game chunk arrives (`src/lib/bootPrefs.js` reads that record and
+nothing else: importing the store there would put the card catalog back on the
+age-gate path). The drifting menu teddies are deliberately CSS, not
 Framer Motion — as JS-driven infinite animations they kept a phone's main
 thread 57% busy on an idle menu.
 
@@ -1623,25 +1686,161 @@ resolve, or a missing/duplicate `visual` or `scene`.
 
 ### Supabase Edge Functions
 
-Deploy with `supabase functions deploy <name>`. Required secrets:
-- `STRIPE_SECRET_KEY`
-- `STRIPE_WEBHOOK_SECRET`
-- `SUPABASE_URL`, `SUPABASE_ANON_KEY` (for JWT verification)
-- `SUPABASE_SERVICE_ROLE_KEY` (the webhook credits gems with it, and
-  `create-checkout-session` records the open starter checkout in
-  `checkout_holds`; hosted functions get it by default)
-- `ALLOWED_ORIGIN` (production domain for CORS/redirect validation)
-- `DENO_ENV=production` (without it `create-checkout-session` also accepts
-  the localhost dev origins)
+`supabase/functions/` holds eleven functions and `_shared/` (modules several
+of them bundle: `pvp.ts`, `jwt.ts`, `sentry.ts`): `create-checkout-session` and
+`stripe-webhook`, `ccbill-checkout` and `ccbill-webhook` (see Monetization),
+`pvp-queue`, `pvp-action`, `pvp-invite` and `pvp-timeout` (Pub Brawl), `replay`
+and `replay-prune`, and `send-push`. `npm run deploy:supabase` deploys them all
+(`supabase functions deploy <name>` deploys one). The gateway's JWT check is
+set in `supabase/config.toml`: **off** for `stripe-webhook` (Stripe signs the
+body, no Supabase JWT exists), `ccbill-webhook` (a digest and an address
+allowlist), and `pvp-timeout` and `replay-prune` (the scheduler's
+`x-pvp-cron-secret`, `PVP_CRON_SECRET`); **on** for `send-push`, `pvp-queue`,
+`pvp-action`, `pvp-invite` and `replay`. The two checkout functions have no
+entry and check the player's token themselves. A function the gateway lets
+through without a JWT has to authenticate its caller some other way, and a
+missing secret must fail closed: the CCBill webhook answers 500 "Webhook not
+configured" rather than accept.
+
+Secrets (`supabase secrets set`; a value is never written to a file, and
+`SUPABASE_*` names are the platform's, which hosted functions get by default):
+
+| Function | It reads |
+|---|---|
+| `create-checkout-session` | `PAYMENT_PROVIDER` (exactly `stripe` opens it), `STRIPE_SECRET_KEY`, `ALLOWED_ORIGIN`, `DENO_ENV`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (the starter checkout's hold lives in `checkout_holds`) |
+| `stripe-webhook` | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (it credits gems with it) |
+| `ccbill-checkout` | `CCBILL_ACCOUNT_NUMBER`, `CCBILL_SUBACCOUNT`, `CCBILL_FLEXFORM_ID`, `CCBILL_SALT`, `ALLOWED_ORIGIN`, `DENO_ENV`, plus the three `SUPABASE_*` above |
+| `ccbill-webhook` | `CCBILL_SALT`, `CCBILL_WEBHOOK_IPS`, optional `CCBILL_WEBHOOK_IP_HEADER`, `DENO_ENV`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` |
+| `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout` | `ALLOWED_ORIGIN`, `DENO_ENV`, `PVP_CRON_SECRET` (the scheduler-called ones), optional `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE`, and `PVP_TURN_MS` / `PVP_MULLIGAN_MS` (load tests only, `docs/LOADTEST.md`); the platform's `SUPABASE_JWKS` verifies session tokens (`_shared/jwt.ts`); `SUPABASE_JWT_SECRET` or `JWT_SECRET` exist on a local stack only |
+| `replay` | `ALLOWED_ORIGIN`, `DENO_ENV`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` |
+| `replay-prune` | `PVP_CRON_SECRET`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` |
+| `send-push` | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_SERVICE_ROLE_JWT` (the legacy service-role JWT a database webhook sends, for projects whose injected key is not a JWT; `docs/PUSH_SETUP.md`), `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` |
+
+`ALLOWED_ORIGIN` is the production origin for CORS and, for checkout, the
+redirect: matched exactly. `DENO_ENV=production` is what stops the functions
+accepting the localhost dev origins, and what makes the CCBill webhook demand
+its allowlist; unset, a function behaves as if on a laptop.
+
+### Deploy and drift guards
+
+Three things reach players on three schedules, and a change that spans them
+has to be ordered. **The web client** goes live when Vercel builds `main`
+(`vercel.json`); that is automatic only if the Vercel project is connected to
+the repository in its Git settings (`docs/LOCAL_CI.md`), otherwise it waits for
+`npx vercel --prod`. Browsers keep an old bundle for days, and a tab open
+across a deploy asks for chunks that are gone (see The shell). **SQL
+migrations and edge functions** reach the project when
+`.github/workflows/deploy-supabase.yml` runs (a push to `main` touching
+`supabase/migrations/**`, `supabase/functions/**`, `supabase/config.toml` or
+the script, or `workflow_dispatch`) or when the owner runs
+`npm run deploy:supabase`. GitHub Actions on this account may be billing-locked
+(`docs/LOCAL_CI.md`), so look at the repository's Actions tab before assuming a
+merge reached the project; `npm run deploy:supabase -- --dry-run` lists what
+the project is missing and posts nothing. **Secrets and
+`supabase/ops/`** are applied by a person, always.
+
+`scripts/deploy-supabase.sh` (the workflow's two jobs call it too: `migrate`
+with `--no-functions`, then `functions` with `--no-migrations`): it applies
+every file after `BASELINE` (`20261107160000`) whose name the project's
+migration history does not list, in filename order, through the Management
+API (which records it), and **stops at the first answer that is not a 2xx**: a
+request that never connected is a failure, not a skipped file, because
+counting it once let the run finish green and the functions deploy against a
+schema missing a file. Then it runs `supabase functions deploy --project-ref
+<ref> --use-api` for every function. Flags: `--dry-run`, `--no-functions`,
+`--no-migrations`. It needs `curl`, `jq` and `SUPABASE_ACCESS_TOKEN`, which
+acts on the production database: the workflow hands it to the two steps that
+run the script and nowhere else, has no workflow-level `env:`, and
+`deployScripts.test.js` fails if one returns. The target is
+`SUPABASE_PROJECT_REF`, defaulting to the project the script names; the same
+project is named by `supabase/config.toml`'s `[project] id`, by the tracked
+`.env`'s URL and by the fallback URL in `src/utils/supabaseClient.js` (a ref is
+an identifier, not a secret; whether that project is the one serving players
+is the owner's to confirm).
+
+**Files at or before `BASELINE` are never applied by the script.** A project
+built from an older `supabase/bootstrap.sql` can lack `20261107120000`,
+`130000`, `140000` and `160000`, which that file once left out; they are
+idempotent. Check before relying on the script, read-only:
+`select to_regclass('public.ladder_players'),
+to_regclass('public.retention_marks'), to_regclass('public.pack_catalog')` and
+whether `players.house_title` exists.
+
+**`supabase/bootstrap.sql`** is the rebuild path: the schema of an empty
+project in one transaction, equal to the migrations through `BASELINE` minus
+their one-time backfills, safe to run again, refusing a database that already
+holds `public.pack_catalog` (the first table a post-baseline migration,
+`20261110120000_pack_economy`, creates). Never also `supabase db push` the
+migrations at or before `BASELINE` onto a database it built, and when
+`BASELINE` moves, bring the file up to it and move the sentinel to a table the
+new baseline's successor creates. Three gates hold it:
+`src/utils/bootstrapDrift.test.js` compares the names the file and the chain
+create; `scripts/check-bootstrap.sh` runs it on scratch databases beside
+`DATABASE_URL` (applies twice with the second run changing nothing, equals the
+chain through the baseline, the later migrations apply on top, and a database
+past it is refused untouched), reading its scaffold out of `check-migrations.sh`
+so the two cannot disagree about what Supabase provides; and both run in the
+`migrations` job. A rebuild goes: bootstrap, `npm run deploy:supabase --
+--no-functions`, the secrets above, `npm run deploy:supabase -- --no-migrations`,
+then `supabase/ops/pub_brawl_schedule.sql`.
+
+**`supabase/ops/pub_brawl_schedule.sql`** is not a migration (it needs
+`pg_cron`, `pg_net` and Vault, which the scratch Postgres lacks). Apply it once
+per project after the functions are deployed; re-running is safe. Before it,
+two Vault secrets: `tt_pvp_cron_secret` (a random value, the same one as the
+`PVP_CRON_SECRET` function secret) and `tt_functions_url`. It then calls
+`pvp-timeout` every minute (turns also end lazily on the next sync or move; the
+sweep catches seats where both players went quiet) and `replay-prune` daily at
+03:17 UTC. Without it nothing sweeps, and the secrets-missing case only logs a
+warning.
+
+`src/utils/envGuard.test.js` holds the tracked `.env` to public keys: no
+credential shapes, and a variable whose name says it is a secret may have no
+value even as a placeholder; its failure names the file, line and rule, never
+the value. `.gitignore` also excludes `supabase/.temp/`, `supabase/.branches/`
+and `*.pem`, `*.key` and `*.p12`. Keys in `.env`'s earlier history belong to an
+older Supabase project this repository no longer uses (whether it still exists
+is for the owner to check); rotating or deleting it is the owner's job, a key
+found in history is never to be used, and none is to be written into a
+document.
+
+What players see while a change is half out is the reason for the order, so
+the pairs that matter (each migration is idempotent unless noted; a function
+whose SQL is missing fails closed, it does not guess):
+
+| Change | Order | If it lands the other way |
+|---|---|---|
+| Money: `20261212110000` to `110200`, then the changed checkout and webhook functions | SQL first, in filename order. Run the pre-check under Monetization before `110000`: it refuses to build over duplicate payment references and names them. | Functions first leaves the new protections off until the SQL lands. If Stripe is the live till, set `PAYMENT_PROVIDER=stripe` **before** `create-checkout-session` deploys, or its Stripe till answers "Gem shop opening soon" the moment it does; `stripe-webhook` is not gated. |
+| Pub Brawl: `20261212120000` to `120400`, then `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout` | SQL first; all four functions bundle `_shared/pvp.ts` and one version should run. `pvp-queue` and `pvp-invite` are the two that call `fieldable`. A seasonal deck needs `20261110150000_card_seasons.sql` applied, or every join with a Naughty List card answers a retryable 500. | Not exercised out of order. Watch Sentry after deploy for errors starting `account age:`, `pvp_save_of:`, `pack_owned:` or `season snapshot unavailable` (retryable 500s: a read failed, nobody was refused). |
+| Replay: `20261212140000` to `140400`, then `replay` | SQL first, all five: the function asks `replay_throttle` before every save and calls `replay_unshare` for Stop sharing. | Function first: it answers the server error (a missing or unreachable throttle is "a server error, not a free pass"), so saves and Stop sharing fail until the SQL lands. |
+| Social identity and export: `20261212150000` to `150300` | SQL before the client or in the same step. If an earlier round of `150000` or `150100` was applied anywhere, run them again (edited in place). | The client degrades honestly against old SQL, but the data-export sentence and the 32-character handle search describe the new SQL and are not true until it is applied. |
+| Push: `20261212160000` and `send-push` | Either order. | Safe both ways (the endpoint allow-list is enforced in the function and the SQL). |
+| Presence policy: `20261212100000` | Apply, then verify: `select has_function_privilege('authenticated','public.social_uuid(text)','execute')` is true, the presence policies exist in `pg_policies` for schema `realtime`, and a real signed-in client joins a presence channel; the policy has only been exercised against a Realtime stub. | Not exercised. |
+| Binder refusal: `20261205191100_pack_spend_races.sql` | Before relying on the refusal path in the live game. | Until applied the client keeps its earlier behaviour, which is safe. |
+| Shared engine modules (`combat/engine.js`, `arrivals.js`, `barService.js`, `battleUtils.js`, `GameBoard/turn.js`, `replay/codec.js`) | Redeploy `pvp-action`, `pvp-invite`, `pvp-queue`, `pvp-timeout` and `replay` with the web release whenever one changes: they re-walk stored matches against recorded hashes. | A changed result for an existing input needs an `ENGINE_VERSION` decision or an opt-in option that defaults to the old result; an additive export is safe. |
 
 ### Environment Variables
 
-Frontend (Vite, must be prefixed with `VITE_`):
-- `VITE_SUPABASE_URL`
-- `VITE_SUPABASE_ANON_KEY`
+Frontend (Vite, must be prefixed with `VITE_`; `.env.example` lists the names
+and `.env` is tracked with exactly four public values, held by `envGuard`):
+- `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`: required in practice, but
+  `src/utils/supabaseClient.js` falls back to a built-in project URL and anon
+  key when either is unset (with a console warning), so a build or dev server
+  with neither still talks to that project. The e2e config sets a fake one so
+  a spec cannot reach it.
 - `VITE_POSTHOG_KEY` (optional, for analytics). Leaving it unset does not just
   disable analytics — the posthog SDK is never downloaded at all, since the
-  import happens after the key check.
+  import happens after the key check; and with it set, nothing loads until the
+  cookie notice's choice is Allow.
+- `VITE_PRODUCT_ANALYTICS` (optional): the allowlisted product events
+  (`src/lib/productEvents.js`: the funnel, the practice hand, shares). On unless
+  unset, `0`, `false` or `off`, and still needs the key and the Allow choice.
+- `VITE_SENTRY_DSN` (optional): crash reporting; a production build with a
+  real DSN, for an admitted device (see Code Splitting). `VITE_SENTRY_ENVIRONMENT`
+  and `VITE_SENTRY_RELEASE` default from Vercel's `VERCEL_ENV` and commit
+  (`vite.config.js`); a local build invents no release. Source-map upload runs
+  only when `SENTRY_AUTH_TOKEN` is set at build time (never in the client
+  bundle; `SENTRY_ORG`, `SENTRY_PROJECT` and `SENTRY_URL` have defaults there).
 - `VITE_SITE_URL` (optional): the site's public address, from which the
   build's `social-meta` plugin (vite.config.js, `src/lib/siteMeta.js`) writes
   the absolute `og:url` / `og:image` / `twitter:image` tags a shared link
@@ -1651,9 +1850,15 @@ Frontend (Vite, must be prefixed with `VITE_`):
 - `VITE_SUPPORT_EMAIL` (optional): set, the purchase screens offer a mailto
   carrying the checkout reference; unset, they offer no address rather than
   an invented one (`src/lib/support.js`).
+- `VITE_PAYMENT_PROVIDER` (optional): `ccbill` or `stripe`; anything else is
+  "none" and the Gem shop says it is opening soon. Terms and Privacy name the
+  processor from it. The server has its own `PAYMENT_PROVIDER` switch; the two
+  are set separately (see Monetization).
+- `VITE_VAPID_PUBLIC_KEY` (optional): the public half of the push key pair
+  (`docs/PUSH_SETUP.md`); unset, Settings says pings are not switched on and
+  never asks for permission.
 
-For local edge-function development, also set `SUPABASE_SERVICE_ROLE_KEY` and
-deploy the webhook with JWT verification disabled —
-`supabase functions deploy stripe-webhook --no-verify-jwt` (also configured
-in `supabase/config.toml`) — since Stripe authenticates via its signature
-header, not a Supabase JWT.
+Edge-function secrets are the table above. Running a function locally needs the
+same names in the local environment; the webhooks and the two scheduler-called
+functions are the ones that must run with the gateway's JWT check off, which
+`supabase/config.toml` already says.
