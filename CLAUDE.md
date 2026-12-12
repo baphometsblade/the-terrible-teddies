@@ -1771,59 +1771,107 @@ the repository's Actions tab before assuming a merge reached the project;
 posts nothing.
 
 `scripts/deploy-supabase.sh` (the workflow's two jobs call it too: `migrate`
-with `--no-functions`, then `functions` with `--no-migrations`): it applies
-every file after `BASELINE` (`20261107160000`) whose name the project's
-migration history does not list, in filename order, through the Management
-API (which records it), and **stops at the first answer that is not a 2xx**: a
-request that never connected is a failure, not a skipped file, because
-counting it once let the run finish green and the functions deploy against a
-schema missing a file. Then it runs `supabase functions deploy --project-ref
-<ref> --use-api` for every function. Flags: `--dry-run`, `--no-functions`,
-`--no-migrations`. It needs `curl`, `jq` and `SUPABASE_ACCESS_TOKEN`, which
-acts on the production database: the workflow hands it to the two steps that
-run the script and nowhere else, has no workflow-level `env:`, and
-`deployScripts.test.js` fails if one returns. The target is
-`SUPABASE_PROJECT_REF`, defaulting to the project the script names; the same
-project is named by `supabase/config.toml`'s `[project] id`, by the tracked
-`.env`'s URL and by the fallback URL in `src/utils/supabaseClient.js` (a ref is
-an identifier, not a secret; whether that project is the one serving players
-is the owner's to confirm).
+with `--no-functions`, then `functions` with `--no-migrations`) applies every
+file after `BASELINE` (`20261107160000`) whose name the project's migration
+history does not list, in filename order, through the Management API (which
+records it), and **stops at the first answer that is not a 2xx**: a request that
+never connected is a failure, not a skipped file, because counting it once let
+the run finish green and the functions deploy against a schema missing a file.
+A file the database refuses therefore leaves every file after it unapplied and,
+in the workflow, the `functions` job unstarted, while the web client is out all
+the same. Then it runs `supabase functions deploy --project-ref <ref> --use-api`
+for every function, with the `supabase` CLI if one is installed and `npx
+supabase` (fetched from the registry) if not. Flags: `--dry-run`,
+`--no-functions`, `--no-migrations`.
+
+It needs `curl`, `jq` and `SUPABASE_ACCESS_TOKEN`, which acts on the production
+database: the workflow hands it to the two steps that run the script and
+nowhere else, has no workflow-level `env:`, and `deployScripts.test.js` fails if
+one returns. The target is `SUPABASE_PROJECT_REF`, and an empty or unset value
+(an Actions secret nobody created arrives empty) falls back to the project the
+script names instead of failing, so read the `Project:` line a run prints first
+(`--dry-run` prints it too) before trusting a green one. That project is also
+named by `supabase/config.toml`'s `[project] id`, by the tracked `.env`'s URL
+and by the fallback URL in `src/utils/supabaseClient.js` (a ref is an
+identifier, not a secret; whether that project is the one serving players is
+the owner's to confirm).
 
 **Files at or before `BASELINE` are never applied by the script.** A project
 built from an older `supabase/bootstrap.sql` can lack `20261107120000`,
-`130000`, `140000` and `160000`, which that file once left out; they are
-idempotent. Check before relying on the script, read-only:
-`select to_regclass('public.ladder_players'),
-to_regclass('public.retention_marks'), to_regclass('public.pack_catalog')` and
-whether `players.house_title` exists.
+`130000`, `140000` and `160000`, which that file once left out. On such a
+project the script applies `20261110120000` and stops at
+`20261110130000_pvp_matches` (`relation "public.ladder_players" does not
+exist`), every file after it waits, and the web client is out regardless. Check
+before relying on the script, read-only (SQL editor or `psql`):
+
+```sql
+select to_regclass('public.pvp_matches') is not null as past_economy,   -- 20261110130000 applied
+       exists (select 1 from information_schema.columns
+               where table_schema = 'public' and table_name = 'players'
+                 and column_name = 'house_title') as house_title,       -- 20261107120000
+       to_regclass('public.ladder_players') is not null as ladder,      -- 20261107130000
+       to_regclass('public.follows') is not null as follows,            -- 20261107140000
+       to_regclass('public.retention_marks') is not null as marks;      -- 20261107160000
+```
+
+The last four true: nothing to do. Any of them false with `past_economy` false:
+apply those files by hand, in filename order, then run the script. Measured on a
+scratch Postgres 16: a database built from the older bootstrap, given the four
+by hand and then every later file, matched a straight-through migration in its
+catalogue (functions with their grants, policies, indexes and constraints), and,
+while `public.pack_catalog` is absent, the current `bootstrap.sql` run over it
+matched a fresh bootstrap build.
+
+Any false with `past_economy` true: stop and compare each file's objects with
+the live catalogue, because **a baseline-era file must never be run whole over
+later migrations**. Over a fully migrated scratch database `20261107140000`
+fails (`cannot change return type of existing function`), and `120000`, `130000`
+and `160000` apply cleanly and put older bodies of `set_house_title`,
+`ladder_touch`, `report_ladder_result`, `social_rate_limit` and
+`claim_retention_mark` back over the fixes of `20261205191000_atomic_rate_limits`
+and `20261205210000_server_reward_proof`. They change nothing only on a database
+holding nothing past the baseline (no `public.pack_catalog`).
 
 **`supabase/bootstrap.sql`** is the rebuild path: the schema of an empty
-project in one transaction, equal to the migrations through `BASELINE` minus
-their one-time backfills, safe to run again, refusing a database that already
-holds `public.pack_catalog` (the first table a post-baseline migration,
-`20261110120000_pack_economy`, creates). Never also `supabase db push` the
-migrations at or before `BASELINE` onto a database it built, and when
-`BASELINE` moves, bring the file up to it and move the sentinel to a table the
-new baseline's successor creates. Three gates hold it:
-`src/utils/bootstrapDrift.test.js` compares the names the file and the chain
-create; `scripts/check-bootstrap.sh` runs it on scratch databases beside
-`DATABASE_URL` (applies twice with the second run changing nothing, equals the
-chain through the baseline, the later migrations apply on top, and a database
-past it is refused untouched), reading its scaffold out of `check-migrations.sh`
-so the two cannot disagree about what Supabase provides; and both run in the
-`migrations` job. A rebuild goes: bootstrap, `npm run deploy:supabase --
---no-functions`, the secrets above, `npm run deploy:supabase -- --no-migrations`,
-then `supabase/ops/pub_brawl_schedule.sql`.
+project in one transaction (it lands whole or not at all), equal to the
+migrations through `BASELINE` minus their one-time backfills, safe to run
+again, refusing a database that already holds `public.pack_catalog` (the first
+table a post-baseline migration, `20261110120000_pack_economy`, creates). Run it
+in the SQL editor, or with `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f
+supabase/bootstrap.sql` where the editor balks at its size (about 146 kB), as a
+role that owns `public` and can create a trigger on `auth.users`. Never also
+`supabase db push` the migrations at or before `BASELINE` onto a database it
+built, and when `BASELINE` moves, bring the file up to it and move the sentinel
+to a table the new baseline's successor creates.
+
+Three gates hold it: `src/utils/bootstrapDrift.test.js` compares the names the
+file and the chain create; `scripts/check-bootstrap.sh` runs it on scratch
+databases beside `DATABASE_URL` (applies twice with the second run changing
+nothing, equals the chain through the baseline, the later migrations apply on
+top, and a database past it is refused untouched), reading its scaffold out of
+`check-migrations.sh` so the two cannot disagree about what Supabase provides;
+and both run in the `migrations` job.
+
+**A rebuild on a new project** points the script at it first
+(`SUPABASE_PROJECT_REF` in the shell, and as the repository's Actions secret of
+that name, or the next merge deploys to the old project) and goes: bootstrap,
+`npm run deploy:supabase -- --no-functions`, the secrets above,
+`npm run deploy:supabase -- --no-migrations`, then
+`supabase/ops/pub_brawl_schedule.sql`.
 
 **`supabase/ops/pub_brawl_schedule.sql`** is not a migration (it needs
 `pg_cron`, `pg_net` and Vault, which the scratch Postgres lacks). Apply it once
 per project after the functions are deployed; re-running is safe. Before it,
-two Vault secrets: `tt_pvp_cron_secret` (a random value, the same one as the
-`PVP_CRON_SECRET` function secret) and `tt_functions_url`. It then calls
-`pvp-timeout` every minute (turns also end lazily on the next sync or move; the
-sweep catches seats where both players went quiet) and `replay-prune` daily at
-03:17 UTC. Without it nothing sweeps, and the secrets-missing case only logs a
-warning.
+create the two Vault secrets, the first with the same random value as the
+`PVP_CRON_SECRET` function secret:
+`select vault.create_secret('<random 32+ bytes>', 'tt_pvp_cron_secret');` and
+`select vault.create_secret('https://<ref>.supabase.co/functions/v1', 'tt_functions_url');`.
+It then calls `pvp-timeout` every minute (turns also end lazily on the next sync
+or move; the sweep catches seats where both players went quiet) and
+`replay-prune` daily at 03:17 UTC. Without it nothing sweeps (a match whose
+seats both went quiet stays open until one of them syncs or moves, and replays
+are never pruned), and a missing secret only logs the warning `pvp cron vault
+secrets missing`.
 
 `src/utils/envGuard.test.js` holds the tracked `.env` to public keys: no
 credential shapes, and a variable whose name says it is a secret may have no
@@ -1836,19 +1884,25 @@ found in history is never to be used, and none is to be written into a
 document.
 
 What players see while a change is half out is the reason for the order, so
-the pairs that matter (each migration is idempotent unless noted; a function
-whose SQL is missing fails closed, it does not guess):
+these are the pairs that matter. A migration is applied once, by name: the
+script never runs one again, and running one a second time by hand is not
+harmless (the baseline files above). The 19 files of the `20261212` wave, run
+again together in filename order over a migrated, empty scratch Postgres 16,
+raised nothing and changed nothing, but one of them alone can put back what a
+later one changed (`20261212140000` alone puts its older `replay_share` back
+over the one `20261212140100` defines), so a re-run is a range in order, never
+a single file.
 
 | Change | Order | If it lands the other way |
 |---|---|---|
-| Money: `20261212110000` to `110200`, then the changed checkout and webhook functions | SQL first, in filename order. Run the pre-check under Monetization before `110000`: it refuses to build over duplicate payment references and names them. | Functions first leaves the new protections off until the SQL lands. If Stripe is the live till, set `PAYMENT_PROVIDER=stripe` **before** `create-checkout-session` deploys, or its Stripe till answers "Gem shop opening soon" the moment it does; `stripe-webhook` is not gated. |
+| Money: `20261212110000` to `110200`, then the changed checkout and webhook functions | SQL first, in filename order. Run the duplicate-reference query under Monetization before `110000`: the file refuses to build over duplicate payment references and names them, and a refused file stops every file after it, so the functions job never starts (the web client ships anyway). With Actions working the merge is the deploy, so that query and `PAYMENT_PROVIDER` are settled before it. | Functions first leaves the new protections off until the SQL lands. If Stripe is the live till, set `PAYMENT_PROVIDER=stripe` **before** `create-checkout-session` deploys, or its Stripe till answers "Gem shop opening soon" the moment it does; `stripe-webhook` is not gated. |
 | Pub Brawl: `20261212120000` to `120400`, then `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout` | SQL first; all four functions bundle `_shared/pvp.ts` and one version should run. `pvp-queue` and `pvp-invite` are the two that call `fieldable`. A seasonal deck needs `20261110150000_card_seasons.sql` applied, or every join with a Naughty List card answers a retryable 500. | Not exercised out of order. Watch Sentry after deploy for errors starting `account age:`, `pvp_save_of:`, `pack_owned:` or `season snapshot unavailable` (retryable 500s: a read failed, nobody was refused). |
 | Replay: `20261212140000` to `140400`, then `replay` | SQL first, all five: the function asks `replay_throttle` before every save and calls `replay_unshare` for Stop sharing. | Function first: it answers the server error (a missing or unreachable throttle is "a server error, not a free pass"), so saves and Stop sharing fail until the SQL lands. |
-| Social identity and export: `20261212150000` to `150300` | SQL before the client or in the same step. If an earlier round of `150000` or `150100` was applied anywhere, run them again (edited in place). | The client degrades honestly against old SQL, but the data-export sentence and the 32-character handle search describe the new SQL and are not true until it is applied. |
+| Social identity and export: `20261212150000` to `150300` | SQL before the client or in the same step. `150000` and `150100` were each edited after their first commit (`git log` on the file shows both versions): a project that applied an earlier version must run the current file by hand, because the script skips a name its history already lists (run again over the current text, either changes nothing); one that applied neither needs nothing special. | The client degrades honestly against old SQL, but the data-export sentence and the 32-character handle search describe the new SQL and are not true until it is applied. |
 | Push: `20261212160000` and `send-push` | Either order. | Safe both ways (the endpoint allow-list is enforced in the function and the SQL). |
 | Presence policy: `20261212100000` | Apply, then verify: `select has_function_privilege('authenticated','public.social_uuid(text)','execute')` is true, the presence policies exist in `pg_policies` for schema `realtime`, and a real signed-in client joins a presence channel; the policy has only been exercised against a Realtime stub. | Not exercised. |
 | Binder refusal: `20261205191100_pack_spend_races.sql` | Before relying on the refusal path in the live game. | Until applied the client keeps its earlier behaviour, which is safe. |
-| Shared engine modules (`combat/engine.js`, `arrivals.js`, `barService.js`, `battleUtils.js`, `GameBoard/turn.js`, `replay/codec.js`) | Redeploy `pvp-action`, `pvp-invite`, `pvp-queue`, `pvp-timeout` and `replay` with the web release whenever one changes: they re-walk stored matches against recorded hashes. | A changed result for an existing input needs an `ENGINE_VERSION` decision or an opt-in option that defaults to the old result; an additive export is safe. |
+| Anything an edge function imports from `src/` (`grep -rn "src/" supabase/functions --include=*.ts --include=*.js`, tests aside, lists the direct imports): the engine and what it imports, the replay codec, `pvp/*.js`, `houseEvents.js`, `houseRules.js`, `social/ladder.js`, `dailyRewardTable.js`, `loginStreak.js`, `data/seasonsCatalog.js` | Each function bakes the files in at deploy. The importers are `pvp-queue`, `pvp-action`, `pvp-invite` and `pvp-timeout` (through `_shared/pvp.ts`) and `replay` (through `replay/guards.js`); `send-push`, `replay-prune` and the checkout and webhook functions import nothing from `src/`. `deploy-supabase.yml` does not watch `src/`, so after a change redeploy by hand: `workflow_dispatch` (it applies any pending migration first) or `npm run deploy:supabase -- --no-migrations` (every function). | Until then the functions run the code they were deployed with: a retuned engine rule or reward table (and with it K, Pub Brawl's ownership allowance) is not in force on the server, and a replay recorded by one version and walked by the other fails the server's re-walk (`playLog` answers `hash` when the walked hash differs, `incompatible` when `v` differs). A changed result for an existing input needs an `ENGINE_VERSION` decision or an opt-in option that defaults to the old result; an additive export is safe. |
 
 ### Environment Variables
 
