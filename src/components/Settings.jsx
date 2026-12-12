@@ -24,8 +24,9 @@ import { PATREON_COPY } from '@/lib/patreon';
 import { isInstalled, listenForInstall } from '@/lib/pwa';
 import {
   browserCanPush, disablePushSubscription, enablePushSubscription, loadNotificationPrefs,
-  needsHomeScreen, pushConfigured, saveNotificationPrefs,
+  needsHomeScreen, pushConfigured, releasePushForSignOut, saveNotificationPrefs,
 } from '@/lib/push/client';
+import { PUSH_NOTES, pushNote } from '@/lib/push/copy';
 
 // The save's state, as an icon beside its words (describeSaveStatus).
 const SAVE_ICON = {
@@ -251,27 +252,22 @@ const NotificationBlock = () => {
     try {
       if (subscribe && next.enabled) {
         if (needsHomeScreen()) {
-          setNote('Add to Home Screen to get pings. Safari only rings an installed app.');
+          setNote(PUSH_NOTES.install);
           return;
         }
+        // Each refusal has its own line (src/lib/push/copy.js): 'install' and
+        // 'denied' from the browser, 'slow', 'missing' and 'unsupported' from
+        // the account, and one for an answer this page has not heard of.
         const sub = await enablePushSubscription();
-        if (sub.reason === 'install') {
-          setNote('Add to Home Screen to get pings. Safari only rings an installed app.');
-          return;
-        }
-        if (sub.reason === 'denied') {
-          setNote('The browser said no. The toggle stays off.');
-          return;
-        }
         if (sub.ok === false) {
-          setNote('The bar could not keep that subscription.');
+          setNote(pushNote(sub.reason));
           return;
         }
       }
       if (!next.enabled) await disablePushSubscription();
       const saved = await saveNotificationPrefs(next);
       if (saved.ok === false) {
-        setNote(saved.reason === 'unavailable' ? 'Pings are not open on this server yet.' : 'The bar could not save that.');
+        setNote(saved.reason === 'unavailable' ? PUSH_NOTES.unavailable : 'The bar could not save that.');
         return;
       }
       setPrefs(next);
@@ -351,6 +347,19 @@ const Fader = ({ id, icon: Icon = Music, label, description, value, onChange }) 
   </SettingRow>
 );
 
+// What a sign-out that did not happen owes the player who stayed: the push
+// subscription releasePushForSignOut took. The permission is already granted,
+// so this does not ask. Its answer is not said (the sign-out error is the one
+// to read), and a failure is logged and goes no further, so it can never throw
+// into the dialog.
+const putPingsBack = async () => {
+  try {
+    await enablePushSubscription();
+  } catch (error) {
+    console.error('Putting pings back failed:', error);
+  }
+};
+
 const Settings = ({ onClose }) => {
   // The whole store: the reset confirmation is worded from the live save.
   const store = useGameStore();
@@ -426,6 +435,17 @@ const Settings = ({ onClose }) => {
     // it does not hold up signing out: the save stays on this device, and is
     // put aside rather than wiped if another account signs in here.
     await saveNow({ timeoutMs: 4000 });
+    // The browser goes to whoever signs in here next, so this account's pings
+    // must not stay on it: let the push subscription go while the session is
+    // still live (the account's row is deleted as the player, which needs it).
+    // Bounded, and a failure or a hang never holds up signing out: staying
+    // signed in on a shared device is the worse of the two.
+    let released = false;
+    try {
+      ({ released } = await releasePushForSignOut());
+    } catch (failure) {
+      console.error('Letting go of pings failed:', failure);
+    }
     // The auth listener (hooks/useSupabaseAuth) nulls the session on sign-out,
     // which drops the app back to the Auth screen automatically.
     //
@@ -440,6 +460,9 @@ const Settings = ({ onClose }) => {
     if (error) {
       console.error('Sign-out failed:', error);
       setSignOutError("Couldn't sign out — check your connection and try again. You are still signed in.");
+      // The player stays, so what the release took goes back. Not awaited: the
+      // error above must not wait on a push service, and is the one to read.
+      if (released) putPingsBack();
       return;
     }
     onClose();
