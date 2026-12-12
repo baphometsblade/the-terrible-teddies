@@ -193,7 +193,12 @@ case "$1" in
   port) echo "0.0.0.0:55555" ;;
 esac
 `;
-  const CHECK_MIGRATIONS = '#!/usr/bin/env bash\necho "check-migrations $DATABASE_URL" >> "$STATE/calls"\n';
+  // A stand-in for one of the two replay scripts: it logs the database it was
+  // given and fails when the variable it is told to watch is set.
+  const checkScript = (name, failsWhen) => `#!/usr/bin/env bash
+echo "${name} $DATABASE_URL" >> "$STATE/calls"
+if [ -n "$${failsWhen}" ]; then echo "${name} failed" >&2; exit 1; fi
+`;
 
   const ci = (step, env = {}) => {
     const box = sandbox('ci-local.sh');
@@ -206,8 +211,11 @@ esac
   // DATABASE_URL is emptied so the step starts its own container, whatever
   // the machine running the test has exported.
   const migrations = (env = {}) => {
-    const box = sandbox('ci-local.sh', { 'scripts/check-migrations.sh': CHECK_MIGRATIONS });
-    chmodSync(join(box.root, 'scripts', 'check-migrations.sh'), 0o755);
+    const box = sandbox('ci-local.sh', {
+      'scripts/check-migrations.sh': checkScript('check-migrations', 'STUB_MIGRATIONS_FAIL'),
+      'scripts/check-bootstrap.sh': checkScript('check-bootstrap', 'STUB_BOOTSTRAP_FAIL'),
+    });
+    for (const name of ['check-migrations.sh', 'check-bootstrap.sh']) chmodSync(join(box.root, 'scripts', name), 0o755);
     box.stub('psql', 'exit 0');
     box.stub('docker', DOCKER);
     return { ...box, result: box.run(['--step', 'migrations', '--no-install'], { DATABASE_URL: '', ...env }) };
@@ -259,11 +267,35 @@ esac
     expect(box.state('calls')).not.toMatch(/run lint/);
   });
 
-  it('replays the migrations against the container it started', () => {
+  it('replays the migrations and then bootstrap.sql against the container it started', () => {
     const { result, state } = migrations();
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('[pass] migrations');
-    expect(state('calls')).toMatch(/check-migrations postgres:\/\/postgres:postgres@127\.0\.0\.1:55555\/postgres/);
+    const url = 'postgres://postgres:postgres@127.0.0.1:55555/postgres';
+    expect(state('calls').trim().split('\n').filter((line) => line.startsWith('check-'))).toEqual([
+      `check-migrations ${url}`,
+      `check-bootstrap ${url}`,
+    ]);
+  });
+
+  it('uses the database it was given, and starts no container', () => {
+    const { result, state } = migrations({ DATABASE_URL: 'postgres://u:p@db.example/scratch' });
+    expect(result.status).toBe(0);
+    expect(state('calls')).not.toMatch(/docker run/);
+    expect(state('calls')).toMatch(/check-bootstrap postgres:\/\/u:p@db\.example\/scratch/);
+  });
+
+  it('fails migrations when bootstrap.sql no longer matches what they build', () => {
+    const { result } = migrations({ STUB_BOOTSTRAP_FAIL: '1' });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('[fail] migrations');
+  });
+
+  it('does not look at bootstrap.sql once the migrations themselves fail', () => {
+    const { result, state } = migrations({ STUB_MIGRATIONS_FAIL: '1' });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('[fail] migrations');
+    expect(state('calls')).not.toMatch(/check-bootstrap/);
   });
 
   it('fails migrations when the container never started, and checks nothing against no database', () => {
@@ -271,6 +303,121 @@ esac
     expect(result.status).toBe(1);
     expect(result.stdout).toContain('[fail] migrations');
     expect(state('calls')).not.toMatch(/check-migrations/);
+  });
+});
+
+describe.skipIf(!toolsPresent)('check-bootstrap.sh around a Postgres that is not there', () => {
+  // psql logs what it was asked, prints a name for current_database(), keeps a
+  // copy of the scaffold it is handed, fails on the file a test names, and
+  // refuses bootstrap.sql on a boot database once a later migration has been
+  // put on it, as the file's own guard does. What is under test is the
+  // script's own flow (what it reads, where it connects, what it cleans up),
+  // not Postgres: the real run is `scripts/ci-local.sh --step migrations`.
+  const PSQL = String.raw`
+echo "psql $*" >> "$STATE/calls"
+case "$*" in
+  *_boot*"-f supabase/bootstrap.sql"*)
+    if grep -q '_boot.*probe_new' "$STATE/calls"; then
+      echo "ERROR: bootstrap.sql is for an empty project, or one built only from it." >&2
+      exit 3
+    fi ;;
+esac
+for arg in "$@"; do
+  case "$arg" in
+    *current_database*) echo scratch; exit 0 ;;
+    */scaffold.sql) cp "$arg" "$STATE/scaffold.sql" ;;
+  esac
+  if [ -n "$STUB_PSQL_FAILS_ON" ] && [ "$(basename "$arg")" = "$STUB_PSQL_FAILS_ON" ]; then
+    echo "psql: stub failure" >&2
+    exit 3
+  fi
+done
+`;
+  const GIVEN = 'postgres://u:p@db.example:5432/base?sslmode=disable';
+  const OLD = 'supabase/migrations/20260101000000_probe_old.sql';
+  const NEW = 'supabase/migrations/20261212000001_probe_new.sql';
+  const real = (name) => readFileSync(join(ROOT, 'scripts', name), 'utf8');
+
+  const bootstrap = ({ migrations = [OLD, NEW], files = {}, env = {} } = {}) => {
+    const box = sandbox('check-bootstrap.sh', {
+      'scripts/check-migrations.sh': real('check-migrations.sh'),
+      'scripts/deploy-supabase.sh': real('deploy-supabase.sh'),
+      'supabase/bootstrap.sql': 'SELECT 1;\n',
+      ...Object.fromEntries(migrations.map((path) => [path, 'SELECT 1;\n'])),
+      ...files,
+    });
+    box.stub('psql', PSQL);
+    const calls = () => box.state('calls').trim().split('\n').filter(Boolean);
+    return { ...box, calls, result: box.run([], { DATABASE_URL: GIVEN, ...env }) };
+  };
+
+  it('does its work on two databases beside the one it was given, and uses that one only to make and drop them', () => {
+    const { result, calls } = bootstrap();
+    expect(result.status).toBe(0);
+    const toGiven = calls().filter((line) => line.startsWith(`psql ${GIVEN} `));
+    const toScratch = calls().filter((line) => !line.startsWith(`psql ${GIVEN} `));
+    for (const line of toGiven) expect(line).toMatch(/ -c (SELECT current_database|CREATE DATABASE|DROP DATABASE)/);
+    expect(toScratch.length).toBeGreaterThan(8);
+    for (const line of toScratch) {
+      expect(line).toMatch(/^psql postgres:\/\/u:p@db\.example:5432\/scratch_bs_\d+_(chain|boot)\?sslmode=disable /);
+    }
+  });
+
+  it('drops both databases when it is done', () => {
+    const { result, calls } = bootstrap();
+    expect(result.status).toBe(0);
+    for (const which of ['chain', 'boot']) {
+      expect(calls().filter((line) => /DROP DATABASE IF EXISTS "scratch_bs_\d+_/.test(line) && line.includes(`_${which}"`))).toHaveLength(1);
+    }
+  });
+
+  it('drops them when a check fails part-way', () => {
+    const { result, calls } = bootstrap({ env: { STUB_PSQL_FAILS_ON: 'bootstrap.sql' } });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('did not apply to an empty project');
+    expect(calls().filter((line) => line.includes('DROP DATABASE IF EXISTS'))).toHaveLength(2);
+  });
+
+  it('builds the reference from the migrations through BASELINE and puts the later ones on both', () => {
+    const { calls } = bootstrap();
+    const applied = (path) => calls().filter((line) => line.includes('--single-transaction') && line.endsWith(path));
+    expect(applied(OLD)).toHaveLength(1);
+    expect(applied(OLD)[0]).toMatch(/_chain\?/);
+    expect(applied(NEW)).toHaveLength(2);
+  });
+
+  it('reads the scaffold out of check-migrations.sh as it stands', () => {
+    const { result, state } = bootstrap();
+    expect(result.status).toBe(0);
+    const scaffold = state('scaffold.sql');
+    for (const part of ['CREATE ROLE anon', 'CREATE SCHEMA IF NOT EXISTS auth', 'realtime.messages', 'public.players']) {
+      expect(scaffold, `the scaffold has lost ${part}`).toContain(part);
+    }
+    expect(scaffold).not.toContain('Scaffolding Supabase-shaped');
+  });
+
+  it('stops before creating anything when check-migrations.sh has no scaffold to read', () => {
+    const { result, calls } = bootstrap({ files: { 'scripts/check-migrations.sh': '#!/usr/bin/env bash\necho nothing to see\n' } });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Could not read the scaffold');
+    expect(calls().filter((line) => line.includes('CREATE DATABASE'))).toEqual([]);
+  });
+
+  it('stops after the first two checks when nothing is later than BASELINE', () => {
+    const { result, calls } = bootstrap({ migrations: [OLD] });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('No migration after BASELINE');
+    expect(calls().filter((line) => line.endsWith(NEW))).toEqual([]);
+  });
+
+  it('reads BASELINE from the deploy script, so there is one place to move it', () => {
+    const { result } = bootstrap({
+      files: { 'scripts/deploy-supabase.sh': real('deploy-supabase.sh').replace(/^BASELINE="\d{14}"/m, 'BASELINE="20270101000000"') },
+    });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('through BASELINE 20270101000000');
+    // Both probe migrations are now at or before it: nothing is left to apply on top.
+    expect(result.stdout).toContain('No migration after BASELINE');
   });
 });
 

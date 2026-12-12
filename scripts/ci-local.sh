@@ -45,9 +45,10 @@ Options:
                    e2e-prod, migrations, lighthouse
   -h, --help       Show this help
 
-Migrations: uses DATABASE_URL if set, otherwise starts a throwaway
-postgres:16 container when Docker is available. If neither is available
-the migrations step is skipped with a loud warning.
+Migrations: replays every migration and then supabase/bootstrap.sql on
+DATABASE_URL if set, otherwise on a throwaway postgres:16 container when
+Docker is available. If neither is available the migrations step is skipped
+with a loud warning.
 
 On Windows, use Git Bash or WSL.
 USAGE
@@ -184,8 +185,9 @@ warn_migrations_skipped() {
 **************************************************************************
 WARNING: migrations check SKIPPED ($reason).
 The GitHub job replays every file in supabase/migrations against a real
-PostgreSQL 16 and asserts the resulting grants. Without that check, a
-migration Postgres would refuse can still look fine here.
+PostgreSQL 16, asserts the resulting grants, and applies supabase/bootstrap.sql
+beside them. Without that check, a migration Postgres would refuse (or a
+bootstrap that has drifted from them) can still look fine here.
 
 To run it:
   - Start a throwaway Postgres 16 and point DATABASE_URL at it, e.g.
@@ -319,6 +321,12 @@ run_lighthouse() {
   return "$status"
 }
 
+# The two replays against one server: the migrations with their assertions, then
+# bootstrap.sql against what they build. Either failing fails the step.
+check_migrations_and_bootstrap() {
+  ./scripts/check-migrations.sh && ./scripts/check-bootstrap.sh
+}
+
 run_migrations_body() {
   MIGRATIONS_SKIPPED=0
   if ! command -v psql >/dev/null 2>&1; then
@@ -328,13 +336,13 @@ run_migrations_body() {
   fi
   if [ -n "${DATABASE_URL:-}" ]; then
     echo "Using DATABASE_URL from the environment."
-    ./scripts/check-migrations.sh
+    check_migrations_and_bootstrap
     return $?
   fi
   if docker_available; then
     echo "No DATABASE_URL set; starting a throwaway postgres:16 container."
     start_throwaway_postgres || return 1
-    ./scripts/check-migrations.sh
+    check_migrations_and_bootstrap
     return $?
   fi
   if command -v docker >/dev/null 2>&1; then
