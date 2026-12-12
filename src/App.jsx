@@ -738,19 +738,20 @@ function AppScreens() {
 
   // An invite link auto-friends once the account exists. The code is captured
   // before any effect strips the address. What the bar answers is said once
-  // (inviteNotice): a refusal is announced, and the stored code goes only when
-  // the server ruled on it. A call that got no answer (offline, a failing
-  // server, a missing migration) leaves it for the next start in this tab. That
-  // cannot loop: this runs once for each sign-in, and nothing it writes is one
-  // of its dependencies.
+  // (inviteNotice): a refusal is announced, and the link is spent, in storage
+  // and in the address, only when the server ruled on it. A call that got no
+  // answer (offline, a failing server, a missing migration) leaves it for the
+  // next start in this tab. That cannot loop: this runs once for each sign-in,
+  // and nothing it writes is one of its dependencies. redeemOnce keeps
+  // StrictMode's second pass in development from asking again.
   useEffect(() => {
     if (!session?.user?.id) return undefined;
     const code = pendingFriend || readFriendInvite(window.sessionStorage);
     if (!code) return undefined;
     let dead = false;
     Promise.all([import('./lib/social/client.js'), import('./lib/social/inviteNotice.js')])
-      .then(async ([{ redeemFriendInvite }, { inviteNotice }]) => {
-        const result = await redeemFriendInvite(code);
+      .then(async ([{ redeemFriendInvite }, { inviteNotice, redeemOnce, withoutInvite }]) => {
+        const result = await redeemOnce(`${session.user.id}:${code}`, () => redeemFriendInvite(code));
         if (dead) return;
         const { clear, notice } = inviteNotice(result);
         if (clear) clearFriendInvite(window.sessionStorage);
@@ -759,6 +760,9 @@ function AppScreens() {
           setShowSocial(true);
         }
         if (notice) toast({ queue: true, ...notice });
+        // Last, and cosmetic: a reload would take the same link again.
+        const address = clear ? withoutInvite(window.location.href) : null;
+        if (address) window.history.replaceState(window.history.state, '', address);
       })
       // Nothing was answered, so nothing was ruled: the code stays.
       .catch(() => {});

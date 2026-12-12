@@ -10,12 +10,17 @@
 //  - `notice`: the announcement for a ruling, or none. The server's answer is
 //    the only thing that is announced: a call that never got one says nothing,
 //    because the offline line and the backend notice already say so.
-//  - `clear`: whether the stored code goes. It goes when the server ruled on it
-//    (accepted, or refused for a reason: asking again would be told the same),
-//    and stays when it did not (offline, a server error, the migration not
-//    there yet), so the next start of the game in this tab tries it again. That
-//    cannot loop: App redeems once for each sign-in, and nothing a redemption
-//    writes is a thing that triggers one.
+//  - `clear`: whether the link is spent, the stored code and the address both.
+//    It is when the server ruled on it (accepted, or refused for a reason:
+//    asking again would be told the same), and not when it did not (offline, a
+//    server error, the migration not there yet), so the next start of the game
+//    in this tab tries it again. That cannot loop: App redeems once for each
+//    sign-in, and nothing a redemption writes is a thing that triggers one.
+//
+// A spent link has to leave the address as well as the stored code. The
+// address is where the code was read from, so a reload would take it again,
+// and the server's answer to a code that has already worked is `used`, which
+// is now said out loud.
 //
 // Lazy with the social client it reads its lines from (App imports both on
 // demand, never on the boot path).
@@ -62,4 +67,40 @@ export function inviteNotice(result) {
     clear: true,
     notice: { title: INVITE_REFUSED_TITLE, description: lineFor(result.reason) },
   };
+}
+
+// One call at a time for each account and code. React's development double-run
+// of an effect starts the same redemption twice, and the server's answer to the
+// second, for a code that has just worked, is `used`: announced, it would sit
+// over the success. Whoever asks while the call is out gets its answer; a call
+// that has settled is forgotten, so the next sign-in redeems for itself.
+const inFlight = new Map();
+
+/**
+ * @template T
+ * @param {string} key the account and the code
+ * @param {() => Promise<T>} redeem
+ * @returns {Promise<T>}
+ */
+export function redeemOnce(key, redeem) {
+  if (!inFlight.has(key)) {
+    inFlight.set(key, Promise.resolve().then(redeem).finally(() => inFlight.delete(key)));
+  }
+  return inFlight.get(key);
+}
+
+/**
+ * The address a spent invite leaves behind: the same page and the rest of its
+ * query, without `?friend=` (friendCodeFromHref reads that one name). Null when
+ * the address carries none, so there is nothing to rewrite.
+ */
+export function withoutInvite(href) {
+  try {
+    const url = new URL(href);
+    if (!url.searchParams.has('friend')) return null;
+    url.searchParams.delete('friend');
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return null;
+  }
 }

@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '../supabase.js';
 import { latestFunction, reasonsIn, sourceOf } from '../migrationSql.js';
 import { SOCIAL_CONTEXT_REASONS, SOCIAL_REASONS, redeemFriendInvite } from './client.js';
+import { friendCodeFromHref } from './friends.js';
 import {
   INVITE_ACCEPTED, INVITE_LINE_MAX, INVITE_REFUSED_ANY, INVITE_REFUSED_TITLE, INVITE_TITLE_MAX, inviteNotice,
+  redeemOnce, withoutInvite,
 } from './inviteNotice.js';
 
 vi.mock('../supabase.js', () => ({ supabase: { rpc: vi.fn() } }));
@@ -152,6 +154,94 @@ describe('what is said fits a toast', () => {
   });
 });
 
+describe('redeemOnce', () => {
+  // A promise the test settles by hand, so nothing waits on a timer.
+  const hold = () => {
+    const held = {};
+    held.promise = new Promise((resolve, reject) => { held.resolve = resolve; held.reject = reject; });
+    return held;
+  };
+
+  it('shares one call among everyone who asks while it is out', async () => {
+    const answer = hold();
+    const redeem = vi.fn(() => answer.promise);
+    const first = redeemOnce('u1:abcdef123456', redeem);
+    const second = redeemOnce('u1:abcdef123456', redeem);
+
+    answer.resolve({ ok: true });
+    expect(await first).toEqual({ ok: true });
+    expect(await second).toEqual({ ok: true });
+    expect(redeem).toHaveBeenCalledTimes(1);
+  });
+
+  it('forgets a call once it has answered, so the next sign-in redeems for itself', async () => {
+    const redeem = vi.fn().mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({ ok: false, reason: 'used' });
+    expect(await redeemOnce('u1:abcdef123456', redeem)).toEqual({ ok: true });
+    expect(await redeemOnce('u1:abcdef123456', redeem)).toEqual({ ok: false, reason: 'used' });
+    expect(redeem).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps two accounts, and two codes, apart', async () => {
+    const redeem = vi.fn(async () => ({ ok: true }));
+    await Promise.all([
+      redeemOnce('u1:abcdef123456', redeem),
+      redeemOnce('u2:abcdef123456', redeem),
+      redeemOnce('u1:fedcba654321', redeem),
+    ]);
+    expect(redeem).toHaveBeenCalledTimes(3);
+  });
+
+  it('gives a failure to everyone who asked, and then forgets it', async () => {
+    const answer = hold();
+    const redeem = vi.fn(() => answer.promise);
+    const first = redeemOnce('u1:abcdef123456', redeem);
+    const second = redeemOnce('u1:abcdef123456', redeem);
+    answer.reject(new Error('the network went'));
+
+    await expect(first).rejects.toThrow('the network went');
+    await expect(second).rejects.toThrow('the network went');
+    redeem.mockResolvedValueOnce({ ok: true });
+    expect(await redeemOnce('u1:abcdef123456', redeem)).toEqual({ ok: true });
+    expect(redeem).toHaveBeenCalledTimes(2);
+  });
+
+  it('turns a call that throws before it answers into a failure like any other', async () => {
+    await expect(redeemOnce('u1:abcdef123456', () => { throw new Error('sync'); })).rejects.toThrow('sync');
+    expect(await redeemOnce('u1:abcdef123456', async () => 'again')).toBe('again');
+  });
+});
+
+describe('withoutInvite', () => {
+  it.each([
+    ['https://example.test/?friend=abcdef123456', '/'],
+    ['https://example.test/?friend=abcdef123456&utm_source=share', '/?utm_source=share'],
+    ['https://example.test/?utm_source=share&friend=abcdef123456#room', '/?utm_source=share#room'],
+    ['https://example.test/play?friend=abcdef123456&duel=XYZ', '/play?duel=XYZ'],
+  ])('takes the invite out of %s and keeps the rest', (href, left) => {
+    expect(withoutInvite(href)).toBe(left);
+  });
+
+  it('has nothing to rewrite when the address carries no invite, or is not an address', () => {
+    for (const href of [
+      'https://example.test/', 'https://example.test/?utm_source=share', 'https://example.test/?friends=1',
+      'not an address', '', undefined, null,
+    ]) {
+      expect(withoutInvite(href), String(href)).toBeNull();
+    }
+  });
+
+  it('leaves an address the reader finds no invite in', () => {
+    for (const href of [
+      'https://example.test/?friend=abcdef123456',
+      'https://example.test/?utm_source=share&friend=abcdef123456&duel=XYZ#room',
+    ]) {
+      expect(friendCodeFromHref(href), href).not.toBe('');
+      const left = new URL(withoutInvite(href), 'https://example.test').href;
+      expect(friendCodeFromHref(left), left).toBe('');
+    }
+  });
+});
+
 // App is not rendered by any test, so its half is read from the source, as
 // appWiring.test.js does for the rest of App: the effect asks the pure module
 // what to do and does only that, and neither module is on the boot path.
@@ -170,6 +260,19 @@ describe('the effect in App that redeems the link', () => {
     expect(effect.match(/clearFriendInvite\(/g)).toHaveLength(1);
     expect(effect).toMatch(/if \(clear\) clearFriendInvite\(window\.sessionStorage\);/);
     expect(effect).toMatch(/const \{ clear, notice \} = inviteNotice\(result\);/);
+  });
+
+  it('asks once for each account and code, whatever runs the effect twice', () => {
+    expect(effect).toMatch(/await redeemOnce\(`\$\{session\.user\.id\}:\$\{code\}`, \(\) => redeemFriendInvite\(code\)\);/);
+  });
+
+  it('takes a spent link out of the address too, last and only when the server ruled', () => {
+    expect(effect).toMatch(/const address = clear \? withoutInvite\(window\.location\.href\) : null;/);
+    expect(effect).toMatch(/if \(address\) window\.history\.replaceState\(window\.history\.state, '', address\);/);
+    // After the announcement: a failure of the rewrite must not cost the player
+    // the answer.
+    expect(effect.indexOf('replaceState')).toBeGreaterThan(effect.indexOf('toast('));
+    expect(effect.match(/replaceState\(/g)).toHaveLength(1);
   });
 
   it('announces what it is told to, queued behind whatever else the launch says', () => {
