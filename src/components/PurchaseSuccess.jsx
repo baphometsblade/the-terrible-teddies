@@ -4,6 +4,7 @@ import { Gem, Hourglass, CircleAlert, Undo2, ShieldAlert, Mail } from 'lucide-re
 import { useGameStore, serverCreditAt } from '../stores/gameStore';
 import {
   verifyPurchaseSession, rememberPendingPurchase, forgetPendingPurchase, watchPurchaseOnScreen,
+  pendingPollDelay,
 } from '../utils/pendingPurchase';
 import { SUPPORT_EMAIL, supportMailto } from '@/lib/support';
 import { fetchServerGemBalance } from '../utils/supabaseClient';
@@ -20,20 +21,10 @@ import { SCRIM_PAD } from '@/lib/safeArea';
 // device's counter can be updated now or catches up on the next launch.
 const BALANCE_READ_ATTEMPTS = 3;
 
-/**
- * How long to wait before the background check number `n` (0-based) while a
- * payment is pending, or null once the screen should stop and say so. Quick
- * at first, when a slow webhook is likeliest to land, then slower: six at
- * 4 s, four at 15 s, then every 30 s, about ten minutes in all. It used to
- * stop after six checks (~24 s) while still saying "We're checking
- * automatically", and then sat there saying it.
- */
-export const pendingPollDelay = (n) => {
-  if (n < 6) return 4_000;
-  if (n < 10) return 15_000;
-  if (n < 27) return 30_000;
-  return null;
-};
+// The schedule lives with the pending-purchase helpers (the boot path): App's
+// watcher for a return that names no payment keeps time by it too. Re-exported
+// so the screen's own tests, and anything else reading it here, still find it.
+export { pendingPollDelay };
 
 // Plain <button>s rather than the shadcn Button: its bg-primary is a utility
 // and would beat the component-layer btn-brass / btn-glass materials. Every
