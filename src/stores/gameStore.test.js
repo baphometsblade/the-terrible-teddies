@@ -1,10 +1,11 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
-import { useGameStore, ALL_CARDS, ACHIEVEMENTS, LAST_CALL_HP, SHOP_ITEMS, PACK_ODDS, PACK_SLOTS, rollRarity, DAILY_REWARDS, dailyClaimDay, keptThroughReset, STARTING_GEMS, SAVE_FIELDS, normalizeSave, serverCreditAt } from './gameStore';
+import { useGameStore, ALL_CARDS, ACHIEVEMENTS, LAST_CALL_HP, SHOP_ITEMS, PACK_ODDS, PACK_SLOTS, rollRarity, DAILY_REWARDS, dailyClaimDay, keptThroughReset, STARTING_GEMS, SAVE_FIELDS, normalizeSave, serverCreditAt, boughtGemsShort } from './gameStore';
 import { PARTY_DOOR_COINS, PARTY_PURSE_CAP } from '@/lib/partyDoor';
 import { getCurrentSeason, getSeason } from '@/utils/season';
 import { BATTLE_PASS_REWARDS } from '@/lib/battlePass';
 import { NIGHTLY_MILESTONES, nightlyMilestone, nextNightlyMilestone } from '@/lib/dailyFight';
 import { battleCoins } from '@/lib/battleCoins';
+import { convenienceById } from '@/lib/convenience';
 
 const get = () => useGameStore.getState();
 const STORAGE_KEY = 'terrible-teddies-storage';
@@ -374,6 +375,57 @@ describe('reconcileServerGems (closes the gem-respend exploit)', () => {
       useGameStore.setState({ lastSyncedServerGems: 80 });
       get().reconcileServerGems(0);
       expect([get().gems, get().gemDebt]).toEqual([340, 0]);
+    });
+  });
+
+  // Binder space is the one shortcut the server enforces, and it takes its
+  // price from the purchased pool (user_gems), which the gems a win earns
+  // never join. Bought with earned gems it is a charge here for a flag the
+  // server will not honour, so it is refused before any gem is taken.
+  describe('Binder space and the purchased pool', () => {
+    const storage = convenienceById('storage');
+
+    it('is refused, and nothing is taken, when the pool cannot pay for it', () => {
+      useGameStore.setState({ gems: 500, lastSyncedServerGems: 0, storageUnlocked: false, pendingGemCharges: [] });
+      expect(get().buyConvenience('storage')).toEqual({ ok: false, reason: 'pool' });
+      expect([get().gems, get().storageUnlocked, get().pendingGemCharges]).toEqual([500, false, []]);
+    });
+
+    it('is sold once the pool covers the price to the gem', () => {
+      useGameStore.setState({ gems: 500, lastSyncedServerGems: storage.gems - 1, storageUnlocked: false, pendingGemCharges: [] });
+      expect(get().buyConvenience('storage')).toEqual({ ok: false, reason: 'pool' });
+      useGameStore.setState({ lastSyncedServerGems: storage.gems });
+      expect(get().buyConvenience('storage')).toEqual({ ok: true });
+      expect([get().gems, get().storageUnlocked, get().pendingGemCharges]).toEqual([500 - storage.gems, true, [storage.gems]]);
+    });
+
+    it('says short before pool, and owned before either', () => {
+      useGameStore.setState({ gems: storage.gems - 1, lastSyncedServerGems: 0, storageUnlocked: false });
+      expect(get().buyConvenience('storage')).toEqual({ ok: false, reason: 'short' });
+      useGameStore.setState({ gems: 500, storageUnlocked: true });
+      expect(get().buyConvenience('storage')).toEqual({ ok: false, reason: 'owned' });
+      expect(get().gems).toBe(500);
+    });
+
+    // The others are effects this device applies by itself, so what was
+    // earned still buys them.
+    it('does not hold the other shortcuts to the pool', () => {
+      useGameStore.setState({ gems: 500, lastSyncedServerGems: 0, pendingGemCharges: [] });
+      for (const id of ['instant_open', 'deck_slots', 'streak_shield']) {
+        expect(get().buyConvenience(id), id).toEqual({ ok: true });
+      }
+      expect(get().gems).toBe(500 - 80 - 40 - 15);
+    });
+
+    it('is the same answer the shop draws its tile from', () => {
+      const asks = (mark, id) => boughtGemsShort({ lastSyncedServerGems: mark }, convenienceById(id));
+      expect(asks(0, 'storage')).toBe(true);
+      expect(asks(storage.gems - 1, 'storage')).toBe(true);
+      expect(asks(storage.gems, 'storage')).toBe(false);
+      expect(asks(undefined, 'storage')).toBe(true);
+      expect(asks(Number.NaN, 'storage')).toBe(true);
+      expect(asks(0, 'instant_open')).toBe(false);
+      expect(boughtGemsShort({ lastSyncedServerGems: 0 }, null)).toBe(false);
     });
   });
 

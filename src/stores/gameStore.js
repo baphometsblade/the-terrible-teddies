@@ -746,6 +746,29 @@ export const creditGems = (state, amount) => {
   return { gems: state.gems + n - pay, gemDebt: owed - pay };
 };
 
+// The shortcuts the server only honours when the price comes out of the
+// purchased pool (user_gems, the gems that were bought; lastSyncedServerGems
+// is the pool as this save last read it). Binder space is the one the server
+// enforces: settle_pack_open caps the binder from the account's unlock, and
+// buy_convenience records that unlock only when it can debit the pool. Earned
+// gems are never in the pool, so a Binder space paid for with them is a
+// charge here for a flag the server will not honour. The others are effects
+// this device applies by itself, which is why they can still be bought with
+// what was earned.
+const POOL_PRICED_SHORTCUTS = ['storage'];
+
+/**
+ * True when `item` is a shortcut the pool has to pay for and the pool, as this
+ * save last read it, cannot cover its price. buyConvenience refuses it before
+ * charging, and the shop draws the tile from the same answer, so the two
+ * cannot disagree. The pending charges are not taken off the pool: an entry
+ * can outlive its receipt (a save from before they were cleared), and a stale
+ * one would refuse a purchase the pool can cover.
+ */
+export const boughtGemsShort = (state, item) =>
+  !!item && POOL_PRICED_SHORTCUTS.includes(item.id)
+  && (Number(state.lastSyncedServerGems) || 0) < item.gems;
+
 // Which pending convenience spends add up to a server drop. Null when the
 // drop is not one of those spends (a chargeback, or a mix this cannot see).
 const consumePendingCharges = (pending, drop) => {
@@ -1779,6 +1802,10 @@ export const useGameStore = create(
           });
         } else if (id === 'storage') {
           if (state.storageUnlocked) return { ok: false, reason: 'owned' };
+          // Before any gem is taken: the server would refuse a price the
+          // purchased pool cannot cover, and the flag set here would be a
+          // paid-for unlock only this device believes in.
+          if (boughtGemsShort(state, item)) return { ok: false, reason: 'pool' };
           set({
             gems: state.gems - item.gems,
             storageUnlocked: true,

@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // The server's answer to a shortcut reaches the store through syncConvenience;
 // gameStore.test.js hands adoptConvenienceReceipt its answers directly, and
 // this file pins the wiring in front of it: that each way of buying asks the
-// server, and that the answer it gets is read for the account that made the
-// charge.
+// server (or, for Binder space with the pool short, does not), and that the
+// answer it gets is read for the account that made the charge.
 vi.mock('@/lib/packSync', async (importOriginal) => ({
   ...(await importOriginal()),
   syncConvenience: vi.fn(() => Promise.resolve(null)),
@@ -93,5 +93,24 @@ describe('a shortcut and the server\'s answer to it', () => {
     answer({ ok: true, replay: false, charged: 1, balance: 9000 });
     await settle();
     expect({ gems: get().gems, mark: get().lastSyncedServerGems, pending: get().pendingGemCharges }).toEqual(second);
+  });
+});
+
+describe('Binder space with the purchased pool short', () => {
+  it('is refused before the server is asked, and before any gem is taken', async () => {
+    useGameStore.setState({ gems: 500, gemDebt: 0, lastSyncedServerGems: 0 });
+    expect(get().buyConvenience('storage')).toEqual({ ok: false, reason: 'pool' });
+    await settle();
+    expect(syncConvenience).not.toHaveBeenCalled();
+    expect([get().gems, get().storageUnlocked, get().pendingGemCharges]).toEqual([500, false, []]);
+  });
+
+  it('is bought, and the server asked, once the pool covers it', async () => {
+    useGameStore.setState({ gems: 500, gemDebt: 0, lastSyncedServerGems: 60 });
+    vi.mocked(syncConvenience).mockResolvedValueOnce({ ok: true, replay: false, charged: 60, balance: 0 });
+    expect(get().buyConvenience('storage')).toEqual({ ok: true });
+    await settle();
+    expect(vi.mocked(syncConvenience).mock.calls[0][1]).toBe('storage');
+    expect([get().gems, get().storageUnlocked, get().lastSyncedServerGems, get().pendingGemCharges]).toEqual([440, true, 0, []]);
   });
 });
