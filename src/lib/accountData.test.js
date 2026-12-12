@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'vitest';
+import { latestFunction } from './migrationSql.js';
+import {
+  ACCOUNT_LIMITS, SLOW_DOWN_ANY, SLOW_DOWN_LINES, accountActionMessage,
+} from './accountData.js';
+
+// "slow down" is one answer for three different limits, and the screen used to
+// say "Give it a minute" to all of them: a player who had downloaded their data
+// three times in the hour was told to wait a minute and went on being refused
+// for the best part of an hour. What each limit is is in check_rate_limit's
+// table; the test reads it from the newest migration that defines it, and from
+// the three functions that spend from it, so a retuned limit or a function
+// moved to another key fails here rather than on a player.
+const limitsInSql = () => {
+  const body = latestFunction('check_rate_limit').body;
+  const limit = (key) => {
+    const found = new RegExp(`WHEN\\s+'${key}'\\s+THEN\\s+v_max\\s*:=\\s*(\\d+);\\s*v_window\\s*:=\\s*(\\d+)`).exec(body);
+    expect(found, `check_rate_limit holds no limit for '${key}'`).not.toBeNull();
+    return { tries: Number(found[1]), seconds: Number(found[2]) };
+  };
+  return {
+    export: limit('data_export'),
+    delete: limit('data_delete'),
+    staff: limit('admin_stats'),
+  };
+};
+
+const SPENDS = {
+  export: ['export_my_data', 'data_export'],
+  delete: ['delete_my_account', 'data_delete'],
+  staff: ['admin_growth_stats', 'admin_stats'],
+};
+
+describe('the limits the account screens name', () => {
+  it('are the ones check_rate_limit holds', () => {
+    expect(ACCOUNT_LIMITS).toEqual(limitsInSql());
+  });
+
+  it('are spent by the functions the screens call, and refused with the words the client reads', () => {
+    for (const [action, [name, key]] of Object.entries(SPENDS)) {
+      const { body } = latestFunction(name);
+      expect(body, `${name} no longer spends '${key}'`).toMatch(new RegExp(`check_rate_limit\\(\\s*'${key}'\\s*\\)`));
+      // accountActionMessage knows the refusal by its code and its message.
+      expect(body, `${name} no longer refuses with PT429 'slow down'`)
+        .toMatch(/RAISE EXCEPTION 'slow down' USING ERRCODE = 'PT429'/);
+      expect(SLOW_DOWN_LINES[action]).toEqual(expect.any(String));
+    }
+  });
+
+  it('are said with the figure and the length of time the SQL holds', () => {
+    const sql = limitsInSql();
+    expect(sql.export.seconds).toBe(3600);
+    expect(SLOW_DOWN_LINES.export).toMatch(new RegExp(`\\b${sql.export.tries} an hour\\b`));
+    expect(SLOW_DOWN_LINES.export).toMatch(/within the hour/);
+    expect(sql.delete.seconds).toBe(86400);
+    expect(SLOW_DOWN_LINES.delete).toMatch(new RegExp(`\\b${sql.delete.tries} tries a day\\b`));
+    expect(SLOW_DOWN_LINES.delete).toMatch(/within a day/);
+    // The staff desk's window is a minute, which is what its line says.
+    expect(sql.staff.seconds).toBe(60);
+    expect(SLOW_DOWN_LINES.staff).toMatch(/\bminute\b/);
+  });
+
+  it('never promise a wait the window does not end within', () => {
+    // A window runs from its first counted request and is fixed, so a refused
+    // caller is free again within the window's length, never "in a minute"
+    // for an hour's limit.
+    expect(SLOW_DOWN_LINES.export).not.toMatch(/\bminute\b/);
+    expect(SLOW_DOWN_LINES.delete).not.toMatch(/\b(?:minute|hour)\b/);
+  });
+});
+
+describe('accountActionMessage', () => {
+  const slow = { code: 'PT429', message: 'slow down' };
+
+  it('says what each thing that was asked is limited to', () => {
+    expect(accountActionMessage(slow, 'nope', 'export')).toBe(SLOW_DOWN_LINES.export);
+    expect(accountActionMessage(slow, 'nope', 'delete')).toBe(SLOW_DOWN_LINES.delete);
+    expect(accountActionMessage(slow, 'nope', 'staff')).toBe(SLOW_DOWN_LINES.staff);
+  });
+
+  it('says only what is true of every limit when the caller does not say what it asked', () => {
+    const line = accountActionMessage(slow, 'nope');
+    expect(line).toBe(SLOW_DOWN_ANY);
+    expect(line).not.toMatch(/\d|minute|hour|day|second/i);
+    // The old line, for a limit that is not a minute long.
+    expect(line).not.toMatch(/give it a minute/i);
+    expect(accountActionMessage(slow, 'nope', 'something-else')).toBe(SLOW_DOWN_ANY);
+    expect(accountActionMessage(slow, 'nope', 'constructor')).toBe(SLOW_DOWN_ANY);
+  });
+
+  it('knows a refusal by its message when the code did not come through', () => {
+    expect(accountActionMessage({ message: 'slow down' }, 'nope', 'export')).toBe(SLOW_DOWN_LINES.export);
+    expect(accountActionMessage({ message: 'SLOW DOWN please' }, 'nope')).toBe(SLOW_DOWN_ANY);
+  });
+
+  it('keeps its other answers', () => {
+    expect(accountActionMessage({ code: 'PT401', message: 'x' }, 'nope', 'export')).toBe('Sign in, then try again.');
+    expect(accountActionMessage({ message: 'not signed in' }, 'nope')).toBe('Sign in, then try again.');
+    expect(accountActionMessage({ message: 'Failed to fetch' }, 'nope', 'export')).toMatch(/Nothing was changed/);
+    expect(accountActionMessage(null, 'The copy did not come back.')).toBe('The copy did not come back.');
+  });
+
+  it('is plain: whole sentences, no shouting, no exclamation marks', () => {
+    for (const line of [...Object.values(SLOW_DOWN_LINES), SLOW_DOWN_ANY]) {
+      expect(line).toMatch(/\.$/);
+      expect(line).not.toMatch(/!|\b[A-Z]{2,}\b/);
+    }
+  });
+});

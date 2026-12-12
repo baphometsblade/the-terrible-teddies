@@ -272,7 +272,11 @@ describe('feature flags', () => {
 
 describe('account data', () => {
   it('speaks a rate limit and a dead network in the house voice', () => {
-    expect(accountActionMessage({ code: 'PT429', message: 'slow down' }, 'nope')).toMatch(/minute/);
+    // This used to be "Give it a minute", said to downloads (3 an hour) and
+    // deletions (2 a day) as well as to the staff counts (30 a minute). With no
+    // action named it now says only what is true of all of them; accountData.test.js
+    // holds each limit's own line to the SQL.
+    expect(accountActionMessage({ code: 'PT429', message: 'slow down' }, 'nope')).toMatch(/wait a while/i);
     expect(accountActionMessage({ message: 'Failed to fetch' }, 'nope')).toMatch(/Nothing was changed/);
   });
 
