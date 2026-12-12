@@ -19,8 +19,8 @@ export const ACCOUNT_LIMITS = Object.freeze({
 });
 
 export const SLOW_DOWN_LINES = Object.freeze({
-  export: `Downloads are limited to ${ACCOUNT_LIMITS.export.tries} an hour. Try again within the hour.`,
-  delete: `Deleting is limited to ${ACCOUNT_LIMITS.delete.tries} tries a day. Try again within a day.`,
+  export: `Downloads are limited to ${ACCOUNT_LIMITS.export.tries} an hour. Wait up to an hour, then try again.`,
+  delete: `Deleting is limited to ${ACCOUNT_LIMITS.delete.tries} tries a day. Wait up to a day, then try again.`,
   staff: 'Give it a minute, then try again.',
 });
 

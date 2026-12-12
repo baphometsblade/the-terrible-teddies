@@ -51,10 +51,10 @@ describe('the limits the account screens name', () => {
     const sql = limitsInSql();
     expect(sql.export.seconds).toBe(3600);
     expect(SLOW_DOWN_LINES.export).toMatch(new RegExp(`\\b${sql.export.tries} an hour\\b`));
-    expect(SLOW_DOWN_LINES.export).toMatch(/within the hour/);
+    expect(SLOW_DOWN_LINES.export).toMatch(/wait up to an hour/i);
     expect(sql.delete.seconds).toBe(86400);
     expect(SLOW_DOWN_LINES.delete).toMatch(new RegExp(`\\b${sql.delete.tries} tries a day\\b`));
-    expect(SLOW_DOWN_LINES.delete).toMatch(/within a day/);
+    expect(SLOW_DOWN_LINES.delete).toMatch(/wait up to a day/i);
     // The staff desk's window is a minute, which is what its line says.
     expect(sql.staff.seconds).toBe(60);
     expect(SLOW_DOWN_LINES.staff).toMatch(/\bminute\b/);
@@ -62,10 +62,12 @@ describe('the limits the account screens name', () => {
 
   it('never promise a wait the window does not end within', () => {
     // A window runs from its first counted request and is fixed, so a refused
-    // caller is free again within the window's length, never "in a minute"
-    // for an hour's limit.
+    // caller is free again at most one window's length later: "up to an hour"
+    // is true of a download, and "a minute" was not. Each line's wait is the
+    // window the SQL holds, in its own unit and no other.
     expect(SLOW_DOWN_LINES.export).not.toMatch(/\bminute\b/);
     expect(SLOW_DOWN_LINES.delete).not.toMatch(/\b(?:minute|hour)\b/);
+    expect(SLOW_DOWN_LINES.staff).not.toMatch(/\b(?:hour|day)\b/);
   });
 });
 
