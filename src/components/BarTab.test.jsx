@@ -1,10 +1,19 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+
+// The account's answer to a shortcut is the test's to hold back or give: the
+// tile reads the charges the page has sent and not had answered.
+vi.mock('@/lib/packSync', async (importOriginal) => ({
+  ...(await importOriginal()),
+  syncConvenience: vi.fn(() => Promise.resolve(null)),
+}));
+
 import {
   Shortcuts, useShortcutBuy, SHORTCUT_REFUSED, BINDER_POOL_LINE, BINDER_POOL_LINE_TILL_CLOSED,
 } from './BarTab';
-import { useGameStore } from '@/stores/gameStore';
+import { useGameStore, BINDER_REFUSED_NOTICE } from '@/stores/gameStore';
+import { syncConvenience } from '@/lib/packSync';
 import { useToast, resetToasts } from '@/components/ui/use-toast';
 import { REPEAT_BUY_MS } from './StoreTile';
 import { convenienceById } from '@/lib/convenience';
@@ -48,7 +57,13 @@ describe('the Shortcuts tiles and the purchased pool', () => {
     vi.useFakeTimers();
     vi.stubEnv('VITE_PAYMENT_PROVIDER', 'ccbill');
     localStorage.clear();
+    // The shortcut charges the page has sent and not had answered are module
+    // state beside the store, which putting the state back does not forget; a
+    // reset does, and it is put back right after.
+    get().resetProgress();
     useGameStore.setState(useGameStore.getInitialState(), true);
+    vi.mocked(syncConvenience).mockReset();
+    vi.mocked(syncConvenience).mockImplementation(() => Promise.resolve(null));
     toasts = [];
     const Probe = () => { toasts.push(useToast().toasts); return null; };
     probeRoot = createRoot(document.createElement('div'));
@@ -127,6 +142,38 @@ describe('the Shortcuts tiles and the purchased pool', () => {
     act(() => confirm().querySelector(`button[aria-label="Buy for ${instant.gems} gems"]`).click());
     expect(get().instantOpen).toBe(true);
     expect(get().gems).toBe(500 - instant.gems);
+  });
+
+  // Two quick buys. The first one's charge is not in the mark until its
+  // receipt lands, so the mark still holds gems the account has spoken for.
+  // The tile asks for the pool that is left, as the store does, instead of
+  // drawing a press the store would refuse; and it opens again when the
+  // receipt shows the pool covers the price.
+  it('draws Binder space out of reach while an earlier charge is unanswered, and open when its receipt shows the pool covers it', async () => {
+    // A gem short of both prices once the Instant Open charge is out of it.
+    useGameStore.setState({ gems: 500, lastSyncedServerGems: storage.gems + instant.gems - 1 });
+    let answer;
+    vi.mocked(syncConvenience).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    show();
+    expect(tile(storage).disabled).toBe(false);
+
+    act(() => tile(instant).click());
+    armed();
+    act(() => confirm().querySelector(`button[aria-label="Buy for ${instant.gems} gems"]`).click());
+    expect(get().instantOpen).toBe(true);
+    expect(tile(storage).disabled).toBe(true);
+    expect(tile(storage).textContent).toContain(BINDER_POOL_LINE);
+
+    // 21 gems were bought in the gap, so the pool after the charge is 80: the
+    // 59 left of the mark and those. The charge is no longer waited on, and
+    // the mark carries it.
+    await act(async () => {
+      answer({ ok: true, replay: false, charged: instant.gems, balance: 80 });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(get().lastSyncedServerGems).toBe(80);
+    expect(tile(storage).disabled).toBe(false);
+    expect(tile(storage).textContent).toContain(storage.blurb);
   });
 
   it('says Yours, not why it is out of reach, for a Binder the save already holds', () => {
@@ -221,5 +268,32 @@ describe('the Shortcuts tiles and the purchased pool', () => {
       }
       expect(SHORTCUT_REFUSED.pool).toMatch(/No gems spent\.$/);
     });
+  });
+});
+
+// What the store raises when the account refuses a Binder space it was paid for
+// (gameStore's adoptConvenienceReceipt): an announcement over whatever is open,
+// so a title on one line and a description in two, in the House's plain voice.
+// A rule and a refund, so no joke and no exclamation mark.
+describe('the notice that a refused Binder space was taken back', () => {
+  it('keeps to the toast budget the till\'s notice keeps to, in the plain voice', () => {
+    const { title, description } = BINDER_REFUSED_NOTICE;
+    expect(title.length).toBeLessThanOrEqual(24);
+    expect(description.length).toBeLessThanOrEqual(48);
+    for (const line of [title, description]) {
+      expect(line).not.toMatch(/!/);
+      expect(line).not.toMatch(/\b[A-Z]{2,}\b/);
+    }
+  });
+
+  it('names the shortcut as the tile does, and says what the tile and the refusal say about the gems', () => {
+    expect(BINDER_REFUSED_NOTICE.title.startsWith(storage.name)).toBe(true);
+    for (const line of [BINDER_REFUSED_NOTICE.description, SHORTCUT_REFUSED.pool, BINDER_POOL_LINE]) {
+      expect(line).toMatch(/\bbought\b/);
+    }
+    // And that they are back: the notice comes after the gems were taken, not
+    // before like the refusal at the press.
+    expect(BINDER_REFUSED_NOTICE.description).toMatch(/back\.$/);
+    expect(SHORTCUT_REFUSED.pool).toMatch(/No gems spent\.$/);
   });
 });

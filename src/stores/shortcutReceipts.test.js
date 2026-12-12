@@ -297,6 +297,41 @@ describe('a shortcut charge the account has not answered yet', () => {
     }
   });
 
+  // The receipt is applied in several writes, and what reads the pool between
+  // them (the shop's tile, drawn on each) must not count the charge twice: once
+  // in the mark the receipt is moving and once in the page's wait. So the wait
+  // is over before the receipt is read, not after it.
+  it('is off the record before the receipt is applied, so no read between its writes counts it twice', async () => {
+    // 21 gems were bought in the gap: the pool after the 80 is 80.
+    useGameStore.setState({ gems: 500, gemDebt: 0, lastSyncedServerGems: 139 });
+    const server = account({ pool: 160 });
+    expect(get().buyConvenience('instant_open')).toEqual({ ok: true });
+    expect(boughtGemsShort(get(), storage)).toBe(true);
+
+    const reads = [];
+    const stop = useGameStore.subscribe((state) => { reads.push(boughtGemsShort(state, storage)); });
+    server.deliver();
+    await settle();
+    stop();
+    expect(get().lastSyncedServerGems).toBe(80);
+    expect(reads.length).toBeGreaterThan(1);
+    expect(reads.at(-1)).toBe(false);
+  });
+
+  // The charges the save keeps pending can outlive their receipts (an answer
+  // that never came), and a stale one is not a request the account has in
+  // hand: counted, it would refuse a Binder space the pool pays for, for as
+  // long as the entry stayed.
+  it('is not the pending charges: one the save still holds from an answer that never came refuses nothing', async () => {
+    useGameStore.setState({ gems: 500, gemDebt: 0, lastSyncedServerGems: 100 });
+    expect(get().buyConvenience('instant_open')).toEqual({ ok: true });
+    await settle();
+    expect(get().pendingGemCharges).toEqual([80]);
+    expect(boughtGemsShort(get(), storage)).toBe(false);
+    expect(get().buyConvenience('storage')).toEqual({ ok: true });
+    expect(get().storageUnlocked).toBe(true);
+  });
+
   it('counts the walk skip\'s charge too: it comes out of the same pool', async () => {
     useGameStore.setState({
       gems: 500, gemDebt: 0, lastSyncedServerGems: 62,

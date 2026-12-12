@@ -6,12 +6,19 @@ import { BATTLE_PASS_REWARDS } from '@/lib/battlePass';
 import { NIGHTLY_MILESTONES, nightlyMilestone, nextNightlyMilestone } from '@/lib/dailyFight';
 import { battleCoins } from '@/lib/battleCoins';
 import { convenienceById } from '@/lib/convenience';
+import { resetToasts } from '@/components/ui/use-toast';
 
 const get = () => useGameStore.getState();
 const STORAGE_KEY = 'terrible-teddies-storage';
 
 beforeEach(() => {
   localStorage.clear();
+  // What the page is still waiting on from the account (the shortcut charges
+  // sent and not yet answered) is module state beside the store, so putting
+  // the state back does not forget it and a Binder space bought in one test
+  // would count against the next one's pool. A reset does forget it, which is
+  // all this call is for: the state is put back below.
+  get().resetProgress();
   // Back to the state the store was created with, actions included. This
   // used to call resetProgress, which no longer wipes everything: it keeps
   // what the player paid for (gems, the season's Premium Pass, unopened gem
@@ -426,6 +433,73 @@ describe('reconcileServerGems (closes the gem-respend exploit)', () => {
       expect(asks(Number.NaN, 'storage')).toBe(true);
       expect(asks(0, 'instant_open')).toBe(false);
       expect(boughtGemsShort({ lastSyncedServerGems: 0 }, null)).toBe(false);
+    });
+
+    // The mark can say the pool covers it and the account still say no: a
+    // reversal this save has not read yet took the pool below the price, or a
+    // second charge landed ahead of this one. buy_convenience then took
+    // nothing and records no unlock, so the gems this save took go back and
+    // the flag goes with them; with the flag kept the player paid, here, for
+    // a binder the server caps. (shortcutReceipts.test.js pins the same
+    // through the wiring, and the notice that says so.)
+    describe('when the account says the pool was short after all', () => {
+      // The notice goes through the real toast here; take it off the line so
+      // the next test starts with the spot and the line empty.
+      afterEach(() => { resetToasts(); });
+
+      const bought = (seed = {}) => {
+        useGameStore.setState({
+          gems: 500, gemDebt: 0, storageUnlocked: false, pendingGemCharges: [], lastSyncedServerGems: storage.gems, ...seed,
+        });
+        const before = get().gems;
+        expect(get().buyConvenience('storage')).toEqual({ ok: true });
+        expect([get().gems, get().storageUnlocked, get().pendingGemCharges]).toEqual([before - storage.gems, true, [storage.gems]]);
+      };
+      const refused = (forUserId = null, sku = 'storage') => get().adoptConvenienceReceipt({ ok: false, short: true }, storage.gems, forUserId, sku);
+
+      it('gives the quote back, takes the unlock back, and leaves the mark to the next reconcile', () => {
+        bought();
+        refused();
+        expect([get().gems, get().gemDebt, get().storageUnlocked, get().pendingGemCharges]).toEqual([500, 0, false, []]);
+        // The answer says the pool was short, not by how much.
+        expect(get().lastSyncedServerGems).toBe(storage.gems);
+      });
+
+      it('pays what is owed first with the quote it gives back', () => {
+        bought({ gems: storage.gems });
+        // A chargeback reconciled while the answer was on its way.
+        useGameStore.setState({ gems: 0, gemDebt: 20 });
+        refused();
+        expect([get().gems, get().gemDebt, get().storageUnlocked]).toEqual([storage.gems - 20, 0, false]);
+      });
+
+      it('takes the pending charge off, and no other', () => {
+        bought();
+        useGameStore.setState({ pendingGemCharges: [15, storage.gems] });
+        refused();
+        expect(get().pendingGemCharges).toEqual([15]);
+      });
+
+      // The server enforces Binder space and nothing else, so it is the only
+      // answer that undoes a purchase; the rest keep the spend and the effect
+      // (a shortcut the server charged nothing for, above), the walk skip
+      // and the quest reroll included.
+      it('is for Binder space alone', () => {
+        for (const sku of [null, 'instant_open', 'deck_slots', 'streak_shield', 'crawl_skip', 'quest_reroll']) {
+          useGameStore.setState({ gems: 420, gemDebt: 0, storageUnlocked: true, pendingGemCharges: [storage.gems] });
+          refused(null, sku);
+          expect([get().gems, get().gemDebt, get().storageUnlocked, get().pendingGemCharges], String(sku)).toEqual([420, 0, true, []]);
+        }
+      });
+
+      it('drops a refusal read for another account\'s save', () => {
+        bought({ ownerUserId: 'u-b' });
+        refused('u-a');
+        expect([get().gems, get().storageUnlocked, get().pendingGemCharges]).toEqual([500 - storage.gems, true, [storage.gems]]);
+        // Under the account that made the charge it applies.
+        refused('u-b');
+        expect([get().gems, get().storageUnlocked, get().pendingGemCharges]).toEqual([500, false, []]);
+      });
     });
   });
 
