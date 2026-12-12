@@ -12,9 +12,11 @@
 -- that is not that function.
 --
 -- NOT VALID: new rows are checked, and the table is not scanned, so this takes
--- no long lock on a populated pvp_actions. Rows written before it are
--- ordinary moves of a few dozen bytes. To have the database vouch for the
--- old ones too, once any oversize leftover is trimmed:
+-- no long lock on a populated pvp_actions. Rows written before it are not
+-- checked, and one a client padded stays until something trims it. To find
+-- them:
+--   SELECT count(*) FROM public.pvp_actions WHERE octet_length(intent::text) > 2048;
+-- and, once there are none, to have the database vouch for the old rows too:
 --   ALTER TABLE public.pvp_actions VALIDATE CONSTRAINT pvp_actions_intent_size;
 -- The number is INTENT_STORE_MAX_BYTES in src/lib/pvp/authority.js, and
 -- authority.test.js fails if the two differ.

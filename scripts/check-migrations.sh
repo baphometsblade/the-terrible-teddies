@@ -3776,11 +3776,11 @@ print("%.3f|%s" % (elapsed, lines[-1] if lines else ""))
 ' "$DB" "$1"
 }
 
-# Waits, up to two seconds, until the named background session is asleep
+# Waits, up to five seconds, until the named background session is asleep
 # inside its open transaction.
 wait_for_holder() {
   local held=""
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  for _ in $(seq 1 50); do
     held=$("${PSQL[@]}" -tA -c "SELECT count(*) FROM pg_stat_activity WHERE application_name = '$1' AND query LIKE '%pg_sleep%';")
     if [ "$held" = "1" ]; then return 0; fi
     sleep 0.1
