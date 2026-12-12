@@ -4,6 +4,8 @@ import { paymentProvider, checkoutFunctionName } from '@/lib/paymentProvider';
 import { redirectToCheckout } from '@/utils/stripe';
 import { useSupabaseAuth } from '@/hooks/useSupabaseAuth';
 import { useDialog } from '@/hooks/useDialog';
+import { useToast } from '@/components/ui/use-toast';
+import { playerFacingError } from '@/lib/network';
 import { SCRIM_PAD } from '@/lib/safeArea';
 
 // Once, on the menu, after the first win. Not during a fight (this is only
@@ -15,6 +17,7 @@ export const StarterOffer = () => {
   const dismiss = useGameStore((s) => s.dismissStarterOffer);
   const show = paymentsOpen && !dismissed && (wins || 0) >= 1;
   const { session } = useSupabaseAuth();
+  const { toast } = useToast();
   const [busy, setBusy] = useState(false);
   const ref = useDialog(() => { if (show) dismiss(); });
   if (!show) return null;
@@ -27,7 +30,20 @@ export const StarterOffer = () => {
       await redirectToCheckout('starter_bundle', endpoint);
     } catch (err) {
       setBusy(false);
-      if (err?.code === 'already_purchased') dismiss();
+      // This account has had its one: nothing to retry, so the offer goes
+      // without a word (the Shop says "Already claimed" on its own tile).
+      if (err?.code === 'already_purchased') {
+        dismiss();
+        return;
+      }
+      // Anything else is the buyer's to be told, in the words the Shop uses
+      // for the same call: the server's own text says whether they were
+      // charged ("You haven't been charged"), which a silent button cannot.
+      toast({
+        title: 'Checkout Failed',
+        description: playerFacingError(err, 'Please try again.'),
+        variant: 'destructive',
+      });
     }
   };
 
