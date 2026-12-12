@@ -73,7 +73,8 @@ collide with the numbered sections below.
    (part C) and read it.
 6. Apply the migrations (part C). Verify them (part F, stage 1).
 7. Deploy the functions (part D). Verify them (part F, stage 2).
-8. Schedule the Pub Brawl clock (part D). Verify it (part F, stage 3).
+8. Schedule the Pub Brawl clock where part D says to (its steps 3 and 4). Verify
+   it (part F, stage 3).
 9. Set the Vercel variables (part E), then merge, or run `npx vercel --prod`.
    Verify the client (part F, stage 4).
 10. Run the smoke test (section 4), then watch (part H).
@@ -757,7 +758,7 @@ For the first week, and especially the first real Pub Brawl queue join.
 - [ ] Dry-run read (C): 14 skips, 19 to apply
 - [ ] Migrations applied; stage 1 passes (F)
 - [ ] Functions deployed; stage 2 passes
-- [ ] Clock scheduled; stage 3 passes
+- [ ] Clock scheduled, or already running (D); stage 3 passes
 - [ ] Vercel variables set; merged; stage 4 passes
 - [ ] Section 4 smoke test passes
 - [ ] The two items in "Security actions" started
