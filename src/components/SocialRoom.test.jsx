@@ -34,6 +34,7 @@ vi.mock('@/lib/replay/client', () => ({
 }));
 
 import SocialRoom from './SocialRoom';
+import { enterCup, drawCup, followPlayer, joinGang, reasonText } from '@/lib/social/client';
 import { feedReplays, openReplay } from '@/lib/replay/client';
 import { useGameStore } from '@/stores/gameStore';
 
@@ -57,6 +58,7 @@ beforeEach(() => {
   useGameStore.setState(useGameStore.getInitialState(), true);
   feedReplays.mockReset();
   openReplay.mockReset();
+  for (const call of [enterCup, drawCup, followPlayer, joinGang, reasonText]) call.mockClear();
 });
 afterEach(() => {
   act(() => root?.unmount());
@@ -100,5 +102,71 @@ describe("the back room's feed of nights", () => {
     await mount([]);
     expect(host.textContent).toContain('Nothing they left the door open for.');
     expect(watchButtons()).toEqual([]);
+  });
+});
+
+// The server answers one reason code in several places ('capped' is a follow
+// limit, a full gang and the cup's three dances, among others), so a screen
+// says where it asked and the words are the place's (reasonText's table, and
+// refusalCopy.test.js, hold the lines themselves).
+describe('what a refusal says where the room asked', () => {
+  const press = async (label) => {
+    const button = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === label);
+    expect(button, label).toBeTruthy();
+    await act(async () => { button.click(); });
+  };
+  const type = async (id, value) => {
+    const input = host.querySelector(`#${id}`);
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    await act(async () => {
+      set.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  const notice = () => host.querySelector('[role="status"]')?.textContent;
+
+  beforeEach(() => {
+    reasonText.mockImplementation((result, context) => `${context ?? 'nowhere'}: ${result?.reason}`);
+  });
+  afterEach(() => {
+    reasonText.mockImplementation(() => 'unavailable');
+  });
+
+  it('asks as a follow when a follow is refused', async () => {
+    followPlayer.mockResolvedValue({ ok: false, reason: 'capped' });
+    await mount([]);
+    await type('room-code', 'abcdef1234');
+    await press('Follow');
+    expect(followPlayer).toHaveBeenCalledWith('abcdef1234');
+    expect(reasonText).toHaveBeenCalledWith({ ok: false, reason: 'capped' }, 'follow');
+    expect(notice()).toBe('follow: capped');
+  });
+
+  it('asks as a gang when a join is refused', async () => {
+    joinGang.mockResolvedValue({ ok: false, reason: 'capped' });
+    await mount([]);
+    await type('gang-join', 'abcd');
+    await press('Join that tag');
+    expect(joinGang).toHaveBeenCalledWith('ABCD');
+    expect(reasonText).toHaveBeenCalledWith({ ok: false, reason: 'capped' }, 'gang');
+    expect(notice()).toBe('gang: capped');
+  });
+
+  it('asks as the cup when the dance is refused, and not when the entry is', async () => {
+    enterCup.mockResolvedValue({ ok: true });
+    drawCup.mockResolvedValue({ ok: false, reason: 'capped' });
+    await mount([]);
+    await press('Enter, then dance');
+    expect(reasonText).toHaveBeenCalledWith({ ok: false, reason: 'capped' }, 'cup');
+    expect(notice()).toBe('cup: capped');
+
+    // Entering is its own answer (a deck to leave out first), worded as ever.
+    enterCup.mockResolvedValue({ ok: false, reason: 'deck' });
+    drawCup.mockClear();
+    reasonText.mockClear();
+    await press('Enter, then dance');
+    expect(drawCup).not.toHaveBeenCalled();
+    expect(reasonText).toHaveBeenCalledWith({ ok: false, reason: 'deck' });
+    expect(notice()).toBe('nowhere: deck');
   });
 });

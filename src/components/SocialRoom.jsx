@@ -74,7 +74,7 @@ const SocialRoom = ({ onStartBrawl }) => {
     const clean = cleanCode(code);
     if (!clean) { setNotice('That is not a code.'); return; }
     const result = await followPlayer(clean);
-    if (result.ok === false) { setNotice(reasonText(result)); return; }
+    if (result.ok === false) { setNotice(reasonText(result, 'follow')); return; }
     setNotice('You are watching them now. Try not to be weird.');
     await refresh();
   });
@@ -139,7 +139,7 @@ const SocialRoom = ({ onStartBrawl }) => {
     const tag = cleanTag(joinTag);
     if (!tag) { setNotice('A tag is 3 or 4 letters.'); return; }
     const result = await joinGang(tag);
-    if (result.ok === false) { setNotice(reasonText(result)); return; }
+    if (result.ok === false) { setNotice(reasonText(result, 'gang')); return; }
     setNotice(`You are in ${tag}. Act like it.`);
     await refresh();
   });
@@ -149,7 +149,7 @@ const SocialRoom = ({ onStartBrawl }) => {
     if (entered.ok === false) { setNotice(reasonText(entered)); return; }
     const result = await drawCup();
     const ticket = ticketFrom(result);
-    if (!ticket) { setNotice(reasonText(result)); return; }
+    if (!ticket) { setNotice(reasonText(result, 'cup')); return; }
     const aside = await matchAside(ticket.matchId);
     startFrom(ticket, onStartBrawl, setNotice, aside?.greeting);
   });

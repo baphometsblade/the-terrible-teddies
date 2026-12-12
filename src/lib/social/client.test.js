@@ -59,7 +59,12 @@ describe('ladder client', () => {
       deck: [1, 2], rival_rating: 1000, your_rating: 1000, kind: 'queue',
     }).deck).toEqual([1, 2]);
     expect(ticketFrom({ ok: false, reason: 'empty' })).toBeNull();
-    expect(reasonText({ reason: 'capped' })).toMatch(/enough/);
+    // 'capped' from a caller that does not say where it asked. It used to be
+    // the ladder's "fought enough this week", which a follow limit, a full
+    // gang, the cup and an invite's uses all borrowed and none of them meant;
+    // now it is true of all of them (refusalCopy.test.js has the rest).
+    expect(reasonText({ reason: 'capped' })).toMatch(/as many as the bar allows/);
+    expect(reasonText({ reason: 'capped' })).not.toMatch(/fought|week/i);
     expect(reasonText({ reason: 'server', message: 'Deck must be 10 cards' })).toBe('Deck must be 10 cards');
   });
 
