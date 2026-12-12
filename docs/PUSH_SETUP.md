@@ -246,6 +246,28 @@ SELECT count(*) FROM (
 ) ranked WHERE place > 5;
 ```
 
+**The file was edited after its first commit.** Its first text refused a sixth
+new endpoint with `reason: 'capped'`; the current text makes room by deleting
+the player's oldest rows instead, because a refusal had no way out from the
+client, which cannot list its rows. Nothing deploys a text that was not the tip
+of `main` at a push, so a project holds the first text only if someone ran the
+file from a branch or by hand, and the deploy script, which applies a name once
+and skips it after, does not bring the edit. A sixth device on the first text is
+answered `capped`, which Settings has no line for (it shows the fallback, `The
+bar could not keep that subscription.`) and the switch stays off; the other five
+keep ringing. One read-only check tells the two texts apart. It reads `t` for
+the current text and `f` for the first, and is empty when the function is
+missing:
+
+```sql
+SELECT strpos(pg_get_functiondef(to_regprocedure('public.save_push_subscription(text,text,text)')),
+              'OFFSET v_cap') > 0 AS saves_displace_the_oldest;
+```
+
+On `f`, run the current file by hand in the SQL editor: it is
+`CREATE OR REPLACE` and the two `DELETE`s above, which touch only rows that
+fail the rules, so look at the two counts first.
+
 Players on an old browser bundle keep working in every row. The answers they
 can get from a save are `ok: true`, or `ok: false` with a reason, and a
 refusal leaves their Pings switch off.
