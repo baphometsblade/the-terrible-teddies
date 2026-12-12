@@ -48,7 +48,7 @@ AS $$
     WHEN cleaned.name = ''
       OR pg_catalog.regexp_replace(
            cleaned.name,
-           '[[:space:] ͏ᅟᅠ  -   ⠀　ㅤﾠ︀-️\U000e0000-\U000e007f]',
+           '[[:space:]\u00A0\u034F\u115F\u1160\u1680\u2000-\u200A\u202F\u205F\u2800\u3000\u3164\uFFA0\uFE00-\uFE0F\U000E0000-\U000E007F]',
            '',
            'g'
          ) = ''
@@ -60,7 +60,7 @@ AS $$
       pg_catalog.left(
         pg_catalog.regexp_replace(
           COALESCE(p_name, ''),
-          '[[:cntrl:]<>­؜᠎​-‏ -‮⁠-⁯﻿￹-￻]',
+          '[[:cntrl:]<>\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB]',
           '',
           'g'
         ),
@@ -142,7 +142,7 @@ BEGIN
     RAISE EXCEPTION 'Unauthorized: must be signed in to set a username';
   END IF;
 
-  -- 2–20 chars, letters/digits/space and a small punctuation set. Rejects
+  -- 2-20 chars, letters/digits/space and a small punctuation set. Rejects
   -- control chars and angle brackets so a hostile name cannot carry markup
   -- into another player's leaderboard row.
   IF pg_catalog.length(v_name) < 2 OR pg_catalog.length(v_name) > 20 THEN

@@ -2683,6 +2683,9 @@ DECLARE
   v_utf8 BOOLEAN := current_setting('server_encoding') = 'UTF8';
   v_name TEXT;
   v_ok BOOLEAN;
+  v_lo INTEGER;
+  v_hi INTEGER;
+  v_cp INTEGER;
   n TEXT;
 BEGIN
   -- What a login brings in. The ASCII rules are the ones that were always there.
@@ -2724,6 +2727,47 @@ BEGIN
     IF public.social_clean_name(repeat(chr(8203), 3) || repeat('x', 40)) <> repeat('x', 32) THEN
       RAISE EXCEPTION 'format characters ate into the 32 characters of a name';
     END IF;
+
+    -- The whole set, one code point at a time. The function writes every
+    -- character as a \u escape, so a mistyped bound would change what it
+    -- strips without anything looking wrong: these ranges are the migration's
+    -- own list (its head comment), and the code point on each side of a range
+    -- must come through.
+    FOR v_lo, v_hi IN SELECT * FROM (VALUES
+      (173, 173), (1564, 1564), (6158, 6158), (8203, 8207), (8232, 8238),
+      (8288, 8303), (65279, 65279), (65529, 65531)
+    ) AS r(lo, hi) LOOP
+      FOR v_cp IN v_lo .. v_hi LOOP
+        IF public.social_clean_name('a' || chr(v_cp) || 'b') <> 'ab' THEN
+          RAISE EXCEPTION 'U+% was not stripped from a name', upper(to_hex(v_cp));
+        END IF;
+      END LOOP;
+      IF public.social_clean_name('a' || chr(v_lo - 1) || 'b') <> 'a' || chr(v_lo - 1) || 'b'
+         OR public.social_clean_name('a' || chr(v_hi + 1) || 'b') <> 'a' || chr(v_hi + 1) || 'b' THEN
+        RAISE EXCEPTION 'the code points beside U+%-U+% were stripped with them', upper(to_hex(v_lo)), upper(to_hex(v_hi));
+      END IF;
+    END LOOP;
+    -- Invisible alone, so a name of only these is Linked, and kept inside a name.
+    FOR v_lo, v_hi IN SELECT * FROM (VALUES
+      (160, 160), (847, 847), (4447, 4448), (5760, 5760), (8192, 8202), (8239, 8239),
+      (8287, 8287), (10240, 10240), (12288, 12288), (12644, 12644), (65440, 65440),
+      (65024, 65039), (917504, 917631)
+    ) AS r(lo, hi) LOOP
+      FOR v_cp IN v_lo .. v_hi LOOP
+        IF public.social_clean_name(chr(v_cp)) <> 'Linked' THEN
+          RAISE EXCEPTION 'a name of only U+% was not refused', upper(to_hex(v_cp));
+        END IF;
+        IF public.social_clean_name('a' || chr(v_cp) || 'b') <> 'a' || chr(v_cp) || 'b' THEN
+          RAISE EXCEPTION 'U+% was stripped from the inside of a name', upper(to_hex(v_cp));
+        END IF;
+      END LOOP;
+    END LOOP;
+    -- Visible characters that sit beside those ranges are names in their own right.
+    FOREACH v_cp IN ARRAY ARRAY[161, 4449, 10241, 12289, 12645, 65441, 65040] LOOP
+      IF public.social_clean_name(chr(v_cp)) <> chr(v_cp) THEN
+        RAISE EXCEPTION 'U+% was taken for an invisible character', upper(to_hex(v_cp));
+      END IF;
+    END LOOP;
   ELSE
     RAISE NOTICE 'server_encoding is %, so the Unicode cases of social_clean_name were not run (CI is UTF8)', current_setting('server_encoding');
   END IF;
