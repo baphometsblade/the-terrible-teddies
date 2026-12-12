@@ -79,3 +79,23 @@ describe('a return from a checkout that names no payment is watched for', () => 
     expect(effect).toMatch(/\}\n {4}\/\/ Clean URL without triggering a reload\n {4}window\.history\.replaceState\(\{\}, '', window\.location\.pathname\);/);
   });
 });
+
+// A page that outlives a deploy asks for chunks that are gone, and only a
+// reload brings them back (src/lib/chunkRecovery.js).
+describe('a page older than the deploy reloads itself where that is safe', () => {
+  const main = read('./main.jsx');
+
+  it('listens for a chunk that will not load before the first lazy import is asked for', () => {
+    expect(main).toMatch(/import \{ watchForStaleChunks \} from '\.\/lib\/chunkRecovery'/);
+    expect(main).toMatch(/^watchForStaleChunks\(\)$/m);
+    // App is a lazy import asked for by the render, so before it.
+    expect(main.indexOf('\nwatchForStaleChunks()')).toBeLessThan(main.indexOf('root.render('));
+  });
+
+  it('does not tell a player a failed screen can be tried again, which a rejected lazy import cannot', () => {
+    for (const rel of ['./App.jsx', './components/DialogErrorBoundary.jsx']) {
+      const text = read(rel);
+      expect(text, rel).not.toMatch(/tries the chunk afresh|re-attempts the chunk|refetches the chunk/);
+    }
+  });
+});

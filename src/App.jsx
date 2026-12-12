@@ -353,7 +353,10 @@ function AppScreens() {
 
   // Close every dialog at once — used by DialogErrorBoundary to return the app
   // to a usable state when a dialog chunk fails to load. Its result also keys
-  // the boundary's reset, so opening any dialog re-attempts the chunk.
+  // the boundary's reset, which clears the notice and mounts the dialog again.
+  // It does not fetch a chunk that failed again: React.lazy keeps the rejected
+  // import for the life of the page, so that dialog fails at once, with no
+  // request, until the page is reloaded (the notice offers the reload).
   const dialogFlags = [
     showTutorial, showCardPacks, showPlayerStats, showSettings, showDailyRewards,
     showShop, showBattlePass, showLeaderboard, showSocial, showChallenges, showDaily, showWardrobe,
@@ -924,8 +927,11 @@ function AppScreens() {
                 replace the entire app with the fatal crash screen. Scoped
                 here, a failed Battle tap is a dismissible notice that drops
                 the player back on the menu. resetKey is the screen, so
-                navigating away and tapping Battle again refetches the chunk
-                instead of being stuck on the failure. */}
+                navigating away clears the notice and mounts the board again,
+                but that does not fetch a chunk that failed again: React.lazy
+                keeps the rejected import for the life of the page, so a
+                second Battle tap fails at once, with no request. Only a
+                reload recovers it, which is what the notice offers. */}
             <DialogErrorBoundary resetKey={currentScreen} onDismiss={() => navigateTo('menu')}>
               <Suspense fallback={<DialogLoader />}>
                 <GameBoard
