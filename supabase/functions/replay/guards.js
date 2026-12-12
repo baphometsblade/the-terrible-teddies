@@ -26,6 +26,35 @@ export const isPlainObject = (value) => value !== null && typeof value === 'obje
  */
 export const privacyArg = (value) => (typeof value === 'string' ? value : '');
 
+// What PostgREST answers (404) when its schema cache has no such function, and
+// what Postgres itself says (42883, undefined_function). Either means a
+// database the migration has not reached: an order of deploys, not a fault in
+// the request.
+const MISSING_FUNCTION = new Set(['PGRST202', '42883']);
+
+/**
+ * Whether `err` says the function it called is not in the database. The code
+ * is what PostgREST's error carries; `status` is read too, for an error that
+ * arrives with its HTTP answer attached (404 is how a function that is not
+ * there is refused), the way the pvp clock reads it for pvp_close_orphans.
+ */
+export const isMissingFunction = (err) => {
+  if (!err || typeof err !== 'object') return false;
+  return err.status === 404 || MISSING_FUNCTION.has(String(err.code ?? ''));
+};
+
+// What a save logs when the pace cannot be asked because replay_throttle is not
+// there. Every save then answers 'server' to the player, who can do nothing
+// about it, so the line names the cause and the migration that cures it.
+export const THROTTLE_MISSING_LINE = 'replay_throttle missing: apply 20261212140100 before deploying replay';
+
+/**
+ * An Error to hand the reporter for whatever `report` was given. The
+ * database's errors come back as plain objects ({ code, message, details,
+ * hint }), which a reporter prints as "[object Object]" and cannot group.
+ */
+export const asError = (err) => (err instanceof Error ? err : new Error(String(err?.message ?? err)));
+
 /**
  * One walk of the engine. Answers `{ walked }` for a log that plays, and
  * `{ answer }` (what to send back) for one that does not, whether the engine

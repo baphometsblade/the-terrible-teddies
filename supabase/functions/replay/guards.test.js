@@ -1,8 +1,12 @@
+import { readFileSync, readdirSync } from 'fs';
+import { resolve } from 'path';
 import { describe, expect, it, vi } from 'vitest';
 import { cardsFor } from '../../../src/lib/pvp/decks.js';
 import { REPLAY_BYTE_BUDGET, logBytes, logProblem, packLog, playLog } from '../../../src/lib/replay/codec.js';
 import { safeName } from '../../../src/lib/social/ladder.js';
-import { answerSave, isPlainObject, privacyArg } from './guards.js';
+import {
+  THROTTLE_MISSING_LINE, answerSave, asError, isMissingFunction, isPlainObject, privacyArg,
+} from './guards.js';
 
 const ids = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const rules = { id: 'standard', hp: 0, energy: 0, damage: 0 };
@@ -48,6 +52,100 @@ describe('privacyArg', () => {
     // Not 'public': a client that sends nothing is not asking to be public.
     for (const value of [undefined, null, 5, {}, [], ['public'], true]) {
       expect(privacyArg(value), String(value)).toBe('');
+    }
+  });
+});
+
+// What the glue does with an error the save reports is a console line and a
+// report to Sentry, neither of which a test can see; the question it asks of
+// the error, and the error it hands over, are these.
+describe('isMissingFunction', () => {
+  it('knows PostgREST\'s and Postgres\'s answers for a function that is not there', () => {
+    // What replay_throttle answers on a database that has not had 20261212140100.
+    expect(isMissingFunction({
+      code: 'PGRST202',
+      message: 'Could not find the function public.replay_throttle(p_action, p_uid) in the schema cache',
+      details: 'Searched for the function public.replay_throttle with parameters p_action, p_uid',
+      hint: null,
+    })).toBe(true);
+    expect(isMissingFunction({ code: '42883', message: 'function public.replay_throttle(uuid, text) does not exist' })).toBe(true);
+    // An Error that carries the code, as newer clients throw.
+    expect(isMissingFunction(Object.assign(new Error('missing'), { code: 'PGRST202' }))).toBe(true);
+    // An error that arrives with the HTTP answer attached: 404 is a function PostgREST does not know.
+    expect(isMissingFunction({ status: 404, message: 'Not Found' })).toBe(true);
+    expect(isMissingFunction({ code: 42883 })).toBe(true);
+  });
+
+  it('is false for every other thing a save can fail with', () => {
+    for (const err of [
+      // A function that is there and said no, or could not run.
+      { code: 'PGRST301', message: 'JWT expired' },
+      { code: '42501', message: 'permission denied for function replay_throttle' },
+      { code: 'P0001', message: 'raised' },
+      { code: '57014', message: 'canceling statement due to statement timeout' },
+      // A table that is not there is a different migration, not this function.
+      { code: 'PGRST205', message: 'Could not find the table' },
+      { code: '42P01', message: 'relation does not exist' },
+      { status: 500, code: '' },
+      { status: 403 },
+      // What a dropped connection or a throwing engine looks like.
+      { code: '', message: 'TypeError: Failed to fetch' },
+      new TypeError('cannot read properties of undefined'),
+      new Error('rpc away'),
+      {},
+    ]) {
+      expect(isMissingFunction(err), JSON.stringify(err) ?? String(err)).toBe(false);
+    }
+  });
+
+  it('is false for anything that is not an object, and never throws', () => {
+    for (const err of [null, undefined, '', 'PGRST202', '42883', 404, 0, true, false, Symbol('PGRST202')]) {
+      expect(isMissingFunction(err), String(typeof err)).toBe(false);
+    }
+  });
+});
+
+describe('THROTTLE_MISSING_LINE', () => {
+  it('names the function that is missing and the migration that adds it, in one line', () => {
+    expect(THROTTLE_MISSING_LINE).toBe('replay_throttle missing: apply 20261212140100 before deploying replay');
+    expect(THROTTLE_MISSING_LINE).not.toMatch(/\n/);
+  });
+
+  // The migration the line sends the owner to must be the one that defines
+  // the function, or the line points at nothing.
+  it('points at the migration that creates replay_throttle', () => {
+    // By repo path, as the other edge tests do: under jsdom import.meta.url is
+    // not a file URL.
+    const dir = resolve(process.cwd(), 'supabase/migrations');
+    const version = THROTTLE_MISSING_LINE.match(/apply (\d+)/)[1];
+    const file = readdirSync(dir).find((name) => name.startsWith(`${version}_`));
+    expect(file, `a migration ${version}`).toBeTruthy();
+    expect(readFileSync(resolve(dir, file), 'utf8')).toMatch(/CREATE\s+(OR\s+REPLACE\s+)?FUNCTION\s+(public\.)?replay_throttle\b/i);
+  });
+});
+
+describe('asError', () => {
+  it('hands an Error through as it is, stack and all', () => {
+    const boom = new TypeError('cannot read properties');
+    expect(asError(boom)).toBe(boom);
+  });
+
+  // The database's errors are plain objects, and a reporter handed one prints
+  // "[object Object]" and has nothing to group by.
+  it('makes an Error of a PostgREST error, with its message', () => {
+    const error = asError({ code: 'PGRST202', message: 'Could not find the function public.replay_throttle', hint: null });
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toBe('Could not find the function public.replay_throttle');
+  });
+
+  it('makes an Error of anything else, saying what it was', () => {
+    expect(asError('rpc away').message).toBe('rpc away');
+    expect(asError(404).message).toBe('404');
+    expect(asError(null).message).toBe('null');
+    expect(asError(undefined).message).toBe('undefined');
+    expect(asError({ message: 'm' }).message).toBe('m');
+    for (const err of ['x', 5, null, undefined, {}, { code: 'X' }, { message: null }, { message: 'm' }]) {
+      expect(asError(err), JSON.stringify(err) ?? String(err)).toBeInstanceOf(Error);
     }
   });
 });
@@ -117,6 +215,39 @@ describe('answerSave', () => {
     expect(h.report).toHaveBeenCalledWith(boom);
     expect(h.walk).not.toHaveBeenCalled();
     expect(h.put).not.toHaveBeenCalled();
+  });
+
+  // The glue hands whatever it is given to the reporter and asks
+  // isMissingFunction of it, so what arrives must be the thrown value itself:
+  // not a copy, not its message, not a wrapper that has lost its code.
+  it('hands the report the very thing the pace threw, once, and a missing function reads as missing', async () => {
+    const postgrest = {
+      code: 'PGRST202',
+      message: 'Could not find the function public.replay_throttle(p_action, p_uid) in the schema cache',
+      details: null,
+      hint: null,
+    };
+    for (const thrown of [postgrest, 'rpc away', undefined, null, new Error('rpc away')]) {
+      const h = harness({ throttle: vi.fn(async () => { throw thrown; }) });
+      expect(await answerSave(goodLog(), h)).toEqual({ ok: false, error: 'server' });
+      expect(h.report).toHaveBeenCalledTimes(1);
+      expect(h.report.mock.calls[0][0]).toBe(thrown);
+      expect(h.walk).not.toHaveBeenCalled();
+      expect(h.put).not.toHaveBeenCalled();
+    }
+    const h = harness({ throttle: vi.fn(async () => { throw postgrest; }) });
+    await answerSave(goodLog(), h);
+    expect(isMissingFunction(h.report.mock.calls[0][0])).toBe(true);
+    expect(asError(h.report.mock.calls[0][0]).message).toBe(postgrest.message);
+  });
+
+  it('does not report a pace that answered, whether it said yes or slow', async () => {
+    const yes = harness();
+    await answerSave(goodLog(), yes);
+    expect(yes.report).not.toHaveBeenCalled();
+    const slow = harness({ throttle: vi.fn(async () => false) });
+    await answerSave(goodLog(), slow);
+    expect(slow.report).not.toHaveBeenCalled();
   });
 
   it('answers bad, and reports it, when the walk throws on a log of the right shape', async () => {
