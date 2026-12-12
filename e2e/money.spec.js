@@ -555,3 +555,34 @@ test('a purchase that pays gems owed says how much did, and the menu agrees', as
   await expect(banner.getByText('10', { exact: true })).toBeVisible();
   await expect(banner.getByText('−490', { exact: true })).toHaveCount(0);
 });
+
+// --- Coming back from CCBill, which names no payment -------------------------
+
+// CCBill's Approval URL is one fixed address, so the buyer comes back to a bare
+// /?purchase=success. App matched only a success with a session id, and this
+// return showed nothing at all: a buyer who had just paid landed on a menu
+// that said nothing about it. The account's gems are watched for instead
+// (src/lib/purchaseReturn.js), on the purchase screen's own schedule.
+test('a return from CCBill that names no payment says it is checking, then confirms the gems when they land', async ({ page }) => {
+  const stub = await stubPurchase(page, null);
+  const gemsBefore = (await saved(page)).gems;
+
+  await page.goto('/?purchase=success');
+  // The account has no gems from it yet: the game says so, once, and plainly.
+  const checking = page.locator('.toast-viewport > li').filter({ hasText: 'Checking your payment' });
+  await expect(checking).toBeVisible(SLOW);
+  await expect(checking).toContainText('The gems arrive when CCBill confirms it.');
+  await expect(page.getByText(/received|within a minute|contact support/i)).toHaveCount(0);
+  // The address is cleaned, as every other return's is, so a reload starts clean.
+  expect(new URL(page.url()).search).toBe('');
+  expect((await saved(page)).gems).toBe(gemsBefore);
+
+  // The webhook lands. The next check, a few seconds on, finds the gems.
+  stub.balance = 500;
+  const confirmed = page.locator('.toast-viewport > li').filter({ hasText: 'Payment confirmed' });
+  await expect(confirmed).toBeVisible(SLOW);
+  await expect(confirmed).toContainText('500 gems from your purchase are on your account.');
+  await expect.poll(async () => (await saved(page)).gems).toBe(gemsBefore + 500);
+  // And that is the end of it: no "still waiting" after the gems have come.
+  await expect(page.getByText('Still waiting on CCBill')).toHaveCount(0);
+});

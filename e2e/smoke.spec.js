@@ -8,6 +8,7 @@
 // The session/stub/boot plumbing lives in e2e/helpers/session.js so
 // e2e/a11y.spec.js can reuse the identical hermetic boot.
 import { getDailyChallenges } from '../src/stores/challenges.js';
+import { CHUNK_RELOAD_KEY } from '../src/lib/chunkRecovery.js';
 import { QUIPS } from '../src/utils/teddyTalk.js';
 import { test, expect, bootToMainMenu, SLOW, sickChips, settledSpeech, slowOpener } from './helpers/session.js';
 
@@ -1151,6 +1152,17 @@ test('challenge scoring is wired to the store: the menu badge and the panel agre
     .toBeVisible();
 });
 
+// In a production build Vite raises `vite:preloadError` for a chunk that will
+// not load (the e2e-prod run; the dev server has no preload helper), and the
+// page then reloads itself unless it already did within the last minute
+// (src/lib/chunkRecovery.js). That reload is the page's answer to a stale
+// deploy; these two tests are about the notice a player gets when it does not
+// happen, so they note one as just done.
+const holdOffChunkReload = (page) => page.evaluate(
+  (key) => sessionStorage.setItem(key, String(Date.now())),
+  CHUNK_RELOAD_KEY,
+);
+
 test('a dialog chunk that fails to load degrades gracefully, not a full-app crash', async ({ page }) => {
   // Regression guard for the app-killing lazy-chunk failure: a dynamic import
   // that rejects (flaky network, or a stale chunk hash after a deploy) used to
@@ -1163,6 +1175,7 @@ test('a dialog chunk that fails to load degrades gracefully, not a full-app cras
   // (…/assets/Shop-<hash>.js). Match both — "Shop" followed by a dot or dash — so
   // this guard holds under the prod-preview e2e run too.
   await page.route(/Shop[-.]/, (r) => r.abort());
+  await holdOffChunkReload(page);
 
   await page.getByRole('button', { name: 'Shop', exact: true }).click();
 
@@ -1193,6 +1206,7 @@ test('a failed battle chunk keeps the app alive too, not just dialogs', async ({
   // fixed for. Battle is the single most-tapped button in the game, so a stale
   // chunk hash after a deploy meant the whole app died on the first tap.
   await page.route(/GameBoard[-.]/, (r) => r.abort());
+  await holdOffChunkReload(page);
 
   await page.getByRole('button', { name: 'Battle', exact: true }).click();
 

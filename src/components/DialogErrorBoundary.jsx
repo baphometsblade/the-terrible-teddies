@@ -5,6 +5,15 @@ import { RARITY_METAL } from '@/lib/rarity';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { SCRIM_PAD } from '@/lib/safeArea';
 
+// Whether `error` is a browser's report that a dynamic import would not load:
+// Chromium's "Failed to fetch dynamically imported module", Firefox's "error
+// loading dynamically imported module", Safari's "Importing a module script
+// failed", Vite's "Unable to preload CSS for …" and the webpack-style "Loading
+// chunk N failed". Whatever the cause, the page that has it cannot recover
+// without a reload (see below), so the notice offers one.
+export const isChunkLoadError = (error) => /dynamically imported module|Importing a module script failed|Unable to preload CSS|Loading (CSS )?chunk \S+ failed/i
+  .test(String(error?.message ?? error ?? ''));
+
 // Scoped error boundary for the lazy-loaded dialog chunks.
 //
 // Without it, a failed dynamic import — a flaky network opening the Shop, or a
@@ -16,11 +25,19 @@ import { SCRIM_PAD } from '@/lib/safeArea';
 //
 // This keeps the failure scoped: show a small dismissible notice and let the
 // parent close the dialog, so the rest of the app stays usable. It resets when
-// the open-dialog set changes, so a later open tries the chunk afresh.
+// the open-dialog set changes, which clears the notice and mounts the dialog's
+// children again, but that does not fetch a chunk that failed: React.lazy keeps
+// a rejected import for the life of the page, and Vite's preload helper never
+// asks twice for a stylesheet it has already tried, so the dialog fails again
+// at once, with no request. Only a reload brings the chunk back, so a notice
+// for a chunk that would not load carries a Reload button beside OK (the page
+// that has it is nearly always older than the last deploy, whose files are
+// gone; src/lib/chunkRecovery.js does the same without being asked, where that
+// is safe).
 class DialogErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
-    this.state = { hasError: false };
+    this.state = { hasError: false, chunkFailed: false };
     // Move focus onto the notice's only control the moment it appears. It is
     // an alertdialog, and screen readers announce one when focus enters it —
     // rendered without focus, this one could appear silently, leaving a
@@ -42,17 +59,25 @@ class DialogErrorBoundary extends React.Component {
     };
     // aria-modal promises the screen behind is out of reach, but nothing made
     // it so: Shift+Tab from OK landed on the menu under the scrim, invisible
-    // and still operable. OK is the notice's only control, so Tab and
-    // Shift+Tab both land on it, wherever focus was. On the document rather
-    // than the card (as useDialog does), because focus can be outside the
-    // card while it shows.
+    // and still operable. So Tab and Shift+Tab stay on the notice's own
+    // controls, OK and, when there is one, Reload, and come in on OK from
+    // wherever focus was. On the document rather than the card (as useDialog
+    // does), because focus can be outside the card while it shows.
     this.onKeyDown = (e) => {
       if (e.key === 'Escape') {
         this.props.onDismiss?.();
       } else if (e.key === 'Tab') {
         e.preventDefault();
-        this.okButton?.focus();
+        const controls = [this.okButton, this.reloadButton].filter(Boolean);
+        const at = controls.indexOf(document.activeElement);
+        const next = at < 0 ? 0 : (at + (e.shiftKey ? controls.length - 1 : 1)) % controls.length;
+        controls[next]?.focus();
       }
+    };
+    this.setReloadButton = (el) => { this.reloadButton = el; };
+    this.reload = () => {
+      if (this.props.onReload) this.props.onReload();
+      else window.location.reload();
     };
     // Focus can also be moved behind the scrim without a key: a dialog open in
     // this boundary is unmounted by the failure, and useDialog's cleanup hands
@@ -65,8 +90,8 @@ class DialogErrorBoundary extends React.Component {
     };
   }
 
-  static getDerivedStateFromError() {
-    return { hasError: true };
+  static getDerivedStateFromError(error) {
+    return { hasError: true, chunkFailed: isChunkLoadError(error) };
   }
 
   componentDidCatch(error, info) {
@@ -78,10 +103,12 @@ class DialogErrorBoundary extends React.Component {
 
   componentDidUpdate(prevProps) {
     // Dismissing the notice closes the dialog, which changes resetKey; clearing
-    // the error here means the next open attempt re-mounts the chunk instead of
-    // being stuck showing the failure forever.
+    // the error here means the next open mounts the dialog's children instead
+    // of being stuck showing the notice forever. A chunk that did not load
+    // fails again at once (see above), and the notice comes back with its
+    // Reload button.
     if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ hasError: false });
+      this.setState({ hasError: false, chunkFailed: false });
     }
   }
 
@@ -119,7 +146,9 @@ class DialogErrorBoundary extends React.Component {
             </div>
             <h2 className="relative font-display text-2xl font-extrabold leading-tight text-plush-100 mb-2">Couldn&apos;t open that</h2>
             <p id="dialog-load-failure-detail" className="relative text-plush-200 text-sm leading-relaxed mb-6">
-              That screen failed to load — usually a network hiccup. Your game is fine; give it another try. Probably Chuck.
+              {this.state.chunkFailed
+                ? 'That screen failed to load: the connection may have dropped, or a newer version of the game may be out. Reload to try again; your game is saved.'
+                : 'That screen failed to load — usually a network hiccup. Your game is fine; give it another try. Probably Chuck.'}
             </p>
             <button
               type="button"
@@ -129,6 +158,18 @@ class DialogErrorBoundary extends React.Component {
             >
               OK
             </button>
+            {/* After OK, so OK stays the first stop and the one focus lands
+                on. Glass, not brass: OK is still the one primary action. */}
+            {this.state.chunkFailed && (
+              <button
+                type="button"
+                ref={this.setReloadButton}
+                onClick={this.reload}
+                className={`btn-glass relative mt-3 w-full h-11 rounded-xl font-display text-base font-bold ${FOCUS_OUTLINE}`}
+              >
+                Reload game
+              </button>
+            )}
           </div>
         </div>
       );

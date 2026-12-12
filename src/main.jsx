@@ -6,6 +6,7 @@ import './index.css'
 import { applyBootPrefs, readBootPrefs } from './lib/bootPrefs'
 import { noteArrival } from './lib/arrival'
 import { armInstallPrompt, registerShell } from './lib/pwa'
+import { watchForStaleChunks } from './lib/chunkRecovery'
 import ErrorBoundary from './components/ErrorBoundary'
 import OfflineNotice from './components/OfflineNotice'
 import DoorGate from './components/DoorGate'
@@ -37,6 +38,10 @@ applyBootPrefs(readBootPrefs())
 // Answer "does this browser take AVIF?" before any card art is preloaded in
 // script, so those preloads ask for the file the page's <picture> will use.
 detectAvif()
+// A page that outlives a deploy asks for chunks that are gone, and nothing but
+// a reload brings them back: reload for it, where that costs the player
+// nothing (src/lib/chunkRecovery.js). Before anything lazy is asked for.
+watchForStaleChunks()
 // The static landing is for browsers that do not run JavaScript. Once React
 // is up it would sit in the document as a second set of links, which a
 // turned-away device is not supposed to have.

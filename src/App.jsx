@@ -17,10 +17,16 @@ import { LookPrefs, MotionPreference } from './components/MotionPreference';
 import { refreshPartyDoor } from './hooks/usePartyDoor';
 import { applyPageTitle } from './lib/pageTitle';
 import { useGameStore, ALL_CARDS } from './stores/gameStore';
-import { fetchServerGemBalance, ensurePlayerProfile, isSupabaseConfigured } from './utils/supabaseClient';
+import { ensurePlayerProfile, isSupabaseConfigured } from './utils/supabaseClient';
 import { useRehydrateOnFocus } from './hooks/useRehydrateOnFocus';
 import { useAnalyticsIdentity } from './hooks/useAnalyticsIdentity';
 import { bindSaveToUser } from './lib/saveBinding';
+import { fetchAndApplyServerGems, applyPartyDoor } from './lib/applyServerBalances';
+import { purchaseReturn, createPaymentWatch } from './lib/purchaseReturn';
+import { tapOpensRoom } from './lib/notificationTap';
+// The schedule, not the purchase screen it was written for: that is a lazy
+// chunk, and importing it from there would put the whole screen in the entry.
+import { pendingPollDelay } from './utils/pendingPurchase';
 
 // The cloud save's controller (the decision, the sending, Settings' status)
 // loads with the sign-in it serves rather than on first paint, as the dialogs
@@ -348,7 +354,10 @@ function AppScreens() {
 
   // Close every dialog at once — used by DialogErrorBoundary to return the app
   // to a usable state when a dialog chunk fails to load. Its result also keys
-  // the boundary's reset, so opening any dialog re-attempts the chunk.
+  // the boundary's reset, which clears the notice and mounts the dialog again.
+  // It does not fetch a chunk that failed again: React.lazy keeps the rejected
+  // import for the life of the page, so that dialog fails at once, with no
+  // request, until the page is reloaded (the notice offers the reload).
   const dialogFlags = [
     showTutorial, showCardPacks, showPlayerStats, showSettings, showDailyRewards,
     showShop, showBattlePass, showLeaderboard, showSocial, showChallenges, showDaily, showWardrobe,
@@ -405,8 +414,35 @@ function AppScreens() {
   };
   const toGems = (closeFrom) => routeTo(closeFrom, () => openShop('gems'));
 
-  const { tutorialCompleted, totalBattles, setTutorialCompleted, lastLoginDate, pendingAchievements, reconcileServerGems, reconcilePartyDoor, dailyKey, dailyResult, dailyStreak, dailyBest } = useGameStore();
+  const { tutorialCompleted, totalBattles, setTutorialCompleted, lastLoginDate, pendingAchievements, dailyKey, dailyResult, dailyStreak, dailyBest } = useGameStore();
   const { toast } = useToast();
+
+  // A return from a checkout that names no payment (CCBill's Approval URL is
+  // one fixed address, so the buyer comes back to a bare ?purchase=success):
+  // there is no purchase screen to open, so the account's gems are watched for
+  // instead (src/lib/purchaseReturn.js). Decided here, from the address as the
+  // page loaded it, before the effect below cleans it; and started from the
+  // sign-in's reconcile, below, never ahead of it. Stripe's return names its
+  // payment and has its screen, so only the id-less one is given a watch.
+  const signedInUid = useRef(null);
+  signedInUid.current = session?.user?.id ?? null;
+  const [paymentWatch] = useState(() => {
+    if (typeof window === 'undefined' || purchaseReturn(window.location.search)?.kind !== 'paid') return null;
+    return createPaymentWatch({
+      check: fetchAndApplyServerGems,
+      say: (notice) => toast({ queue: true, ...notice }),
+      delayAfter: pendingPollDelay,
+      account: () => signedInUid.current,
+      inView: () => document.visibilityState !== 'hidden',
+    });
+  });
+  // A check put off while the tab was hidden runs when it is shown again.
+  useEffect(() => {
+    if (!paymentWatch) return undefined;
+    const onShown = () => { if (document.visibilityState === 'visible') paymentWatch.resume(); };
+    document.addEventListener('visibilitychange', onShown);
+    return () => document.removeEventListener('visibilitychange', onShown);
+  }, [paymentWatch]);
 
   // Show achievement unlock toasts — every queued achievement, one after another.
   //
@@ -551,17 +587,26 @@ function AppScreens() {
       // account has changed while the request was in flight (sign out, sign
       // in as someone else on a shared device), the store drops it rather
       // than crediting the new player with the previous one's purchases.
-      fetchServerGemBalance(uid)
-        .then((serverBalance) => {
-          if (serverBalance !== null) reconcileServerGems(serverBalance, uid);
-        })
+      //
+      // Both replies are applied through applyServerBalances, which re-reads
+      // the save before it writes: a reply can land in a tab that went to the
+      // background while the request was out, and that tab's store holds a
+      // snapshot older than what the tab in front has saved since.
+      //
+      // The gems' answer also goes to the watch for a return from a checkout
+      // that named no payment, if the page was loaded as one. That is where it
+      // starts: after the decision, as the credit itself must be, so that a
+      // device new to the account does not read its wiped save's mark as "every
+      // gem the account ever bought is news".
+      fetchAndApplyServerGems(uid)
+        .then((credit) => paymentWatch?.observe(uid, credit))
         .catch((err) => console.error('Gem reconcile failed:', err));
       // The party-door purse, after the save that will be played is the one
       // in the store. A door claimed on another device credits the rise
       // above this save's mark and nothing already counted.
       refreshPartyDoor(uid)
         .then((door) => {
-          if (door) reconcilePartyDoor(door.purse, uid);
+          if (door) applyPartyDoor(uid, door.purse);
         })
         .catch((err) => console.error('Party door reconcile failed:', err));
     };
@@ -613,18 +658,20 @@ function AppScreens() {
       clearTimeout(fallback);
       document.removeEventListener('visibilitychange', countWait);
     };
-  }, [session, reconcileServerGems, reconcilePartyDoor]);
+  }, [session, paymentWatch]);
 
-  // Detect Stripe Checkout return
+  // Detect a return from a checkout. Stripe's names its payment, and the
+  // purchase screen looks it up; a cancelled one says so; one that names no
+  // payment (CCBill's) has only its address cleaned here, and is picked up by
+  // paymentWatch from the sign-in's reconcile. The address is read when the
+  // effect runs, not from state, so StrictMode's second pass finds it already
+  // cleaned and announces nothing twice.
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const purchase = params.get('purchase');
-    const sessionId = params.get('session_id');
-    if (purchase === 'success' && sessionId) {
-      setPurchaseSessionId(sessionId);
-      // Clean URL without triggering a reload
-      window.history.replaceState({}, '', window.location.pathname);
-    } else if (purchase === 'cancelled') {
+    const back = purchaseReturn(window.location.search);
+    if (!back) return;
+    if (back.kind === 'stripe') {
+      setPurchaseSessionId(back.sessionId);
+    } else if (back.kind === 'cancelled') {
       // Short enough for one line under its title at 320: as two it reached
       // the first-run tutorial's step bar, which opens over the menu here.
       // Queued, so a launch's other announcements do not cut it short.
@@ -633,9 +680,18 @@ function AppScreens() {
         title: 'Checkout cancelled',
         description: 'You weren’t charged.',
       });
-      window.history.replaceState({}, '', window.location.pathname);
     }
+    // Clean URL without triggering a reload
+    window.history.replaceState({}, '', window.location.pathname);
   }, [toast]);
+
+  // The room a notification points at (?social=room). A cold start gets there
+  // by the launch address below; a game window that is already open, by the
+  // service worker's message further down.
+  const openSocialRoom = useCallback(() => {
+    setSocialTab('room');
+    setShowSocial(true);
+  }, []);
 
   // Handle the manifest's app shortcuts (long-press the installed icon ->
   // Battle / Shop / Daily Rewards), which land here as ?action=<name>, and a
@@ -657,12 +713,28 @@ function AppScreens() {
       setDuelCode(duel);
       setShowSocial(true);
     }
-    if (social === 'room') {
-      setSocialTab('room');
-      setShowSocial(true);
-    }
+    if (social === 'room') openSocialRoom();
     window.history.replaceState({}, '', window.location.pathname);
-  }, [session, navigateTo]);
+  }, [session, navigateTo, openSocialRoom]);
+
+  // A notification tapped while the game is open. The worker brings this
+  // window forward and says where the notification pointed (public/sw.js); it
+  // cannot take the window there itself, because navigating a window reloads
+  // it, and a reload in the middle of a battle books a loss. So the page opens
+  // the place, as the launch address above would have; what it will open, and
+  // when, is tapOpensRoom's to say.
+  useEffect(() => {
+    if (!signedIn || !('serviceWorker' in navigator)) return undefined;
+    const onMessage = (event) => {
+      const page = {
+        origin: window.location.origin,
+        screen: document.documentElement.dataset.screen,
+      };
+      if (tapOpensRoom(event.data, page)) openSocialRoom();
+    };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, [signedIn, openSocialRoom]);
 
   // An invite link auto-friends once the account exists. The code is captured
   // before any effect strips the address. A missing migration is a no-op.
@@ -880,8 +952,11 @@ function AppScreens() {
                 replace the entire app with the fatal crash screen. Scoped
                 here, a failed Battle tap is a dismissible notice that drops
                 the player back on the menu. resetKey is the screen, so
-                navigating away and tapping Battle again refetches the chunk
-                instead of being stuck on the failure. */}
+                navigating away clears the notice and mounts the board again,
+                but that does not fetch a chunk that failed again: React.lazy
+                keeps the rejected import for the life of the page, so a
+                second Battle tap fails at once, with no request. Only a
+                reload recovers it, which is what the notice offers. */}
             <DialogErrorBoundary resetKey={currentScreen} onDismiss={() => navigateTo('menu')}>
               <Suspense fallback={<DialogLoader />}>
                 <GameBoard
