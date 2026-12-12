@@ -174,16 +174,39 @@ const score = (query, row) => {
   if (name === query) return 0;
   if (name.startsWith(query)) return 1;
   if (discord === query) return 2;
-  if (discord.startsWith(query)) return 3;
   return 4;
 };
 
-/** Same order find_players uses: exact name, prefix, exact Discord, Discord prefix. */
+/**
+ * Same order find_players uses: exact name, name prefix, a whole Discord
+ * handle, then a name that only contains the words. Part of a Discord handle
+ * ranks nothing, because the server finds nobody by it.
+ */
 export const rankSearch = (query, rows) => {
   const q = String(query || '').trim().toLowerCase();
   return [...(rows || [])].sort((a, b) => (
     score(q, a) - score(q, b) || String(a.username || '').localeCompare(String(b.username || ''))
   ));
+};
+
+/**
+ * Who can read a linked handle, in words. The authority is find_players
+ * (supabase/migrations/20261212150200_handles_for_pals.sql): a pal sees both
+ * handles, anyone else finds a Discord handle only by typing the whole of it
+ * into the search, and an X handle is a pal's alone. `offered` says which
+ * logins the link flow is showing, so the line never names one it does not
+ * have a button for.
+ * @param {{ discord?: boolean, x?: boolean }} offered
+ */
+export const handleVisibility = ({ discord, x } = {}) => {
+  if (discord && x) {
+    return 'Pals can see the handles you link. Anyone else finds your Discord handle only by typing all of it into the search. Your X handle is for pals only.';
+  }
+  if (discord) {
+    return 'Pals can see the handle you link. Anyone else finds it only by typing all of it into the search.';
+  }
+  if (x) return 'Pals can see the handle you link. Nobody else can.';
+  return '';
 };
 
 /**

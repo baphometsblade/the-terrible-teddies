@@ -1,12 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '../supabase.js';
-import { challengeFriend, reportLadderResult, ticketFrom, reasonText, isMissingRpc, loadWeekly } from './client.js';
+import {
+  challengeFriend, reportLadderResult, ticketFrom, reasonText, isMissingRpc, loadWeekly, unpublishGhost,
+} from './client.js';
 import { LADDER_RETRY_MS } from '../rewardTicket.js';
 
 vi.mock('../supabase.js', () => ({ supabase: { rpc: vi.fn() } }));
 
 afterEach(() => {
   vi.clearAllMocks();
+  // A queued answer a failed test never asked for would be the next test's.
+  supabase.rpc.mockReset();
 });
 
 describe('ladder client', () => {
@@ -31,6 +35,22 @@ describe('ladder client', () => {
     const board = await loadWeekly();
     expect(board.unavailable).toBe(true);
     expect(board.rows).toEqual([]);
+  });
+
+  it('takes the deck off the bar with no arguments, and reads a deck that was not there as done', async () => {
+    supabase.rpc.mockResolvedValueOnce({ data: { ok: true, removed: true }, error: null });
+    expect(await unpublishGhost()).toEqual({ ok: true, removed: true });
+    expect(supabase.rpc).toHaveBeenCalledWith('unpublish_ghost', undefined);
+
+    // Nothing to take down is the same outcome, not a failure to report.
+    supabase.rpc.mockResolvedValueOnce({ data: { ok: true, removed: false }, error: null });
+    expect(await unpublishGhost()).toEqual({ ok: true, removed: false });
+
+    // Before the migration lands the function does not exist.
+    supabase.rpc.mockResolvedValueOnce({ data: null, error: { code: 'PGRST202', message: 'missing' }, status: 404 });
+    const missing = await unpublishGhost();
+    expect(missing).toEqual({ ok: false, reason: 'unavailable' });
+    expect(reasonText(missing)).toMatch(/ladder|bar/i);
   });
 
   it('reads a ticket and a reason', () => {

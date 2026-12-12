@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   DISCORD_SCOPES, LIVE_SEAM, X_SCOPES,
   applyFriendAction, canSeePresence, challengePlan, cleanGuildIds, cleanInvite,
-  enabledPlatforms, friendCodeFromHref, friendInviteUrl, guildIdsFromPayload,
+  enabledPlatforms, friendCodeFromHref, friendInviteUrl, guildIdsFromPayload, handleVisibility,
   presenceForScreen, presenceHidden, rankSearch, readPresence, setPresenceHidden,
   suggestFriends, xIntentUrl,
 } from './friends.js';
@@ -48,6 +48,42 @@ describe('friend and suggestion rules', () => {
       { username: 'Someone', discord_name: 'beatrice' },
     ]);
     expect(rows.map((row) => row.username)).toEqual(['Bea', 'Beatrice', 'Someone']);
+  });
+
+  // find_players ranks 0 exact name, 1 name prefix, 2 a whole Discord handle,
+  // 4 the rest; part of a handle finds nobody, so it ranks nothing.
+  it('ranks as the server does: name, name prefix, a whole handle, then the rest', () => {
+    const rows = rankSearch('Bea', [
+      { username: 'Zed', discord_name: 'bea' },
+      { username: 'Albea', discord_name: null },
+      { username: 'Beatrice', discord_name: null },
+      { username: 'Bea', discord_name: null },
+      { username: 'Cora', discord_name: 'beatrice' },
+    ]);
+    expect(rows.map((row) => row.username)).toEqual(['Bea', 'Beatrice', 'Zed', 'Albea', 'Cora']);
+  });
+
+  // The line the link flow prints. The rule it states is find_players': a pal
+  // sees both handles, a stranger finds a Discord handle only by typing all of
+  // it, an X handle is a pal's alone.
+  it('says who can see a linked handle, for the logins on offer and no others', () => {
+    const both = handleVisibility({ discord: true, x: true });
+    expect(both).toMatch(/^Pals can see the handles you link\./);
+    expect(both).toMatch(/Discord handle only by typing all of it into the search/);
+    expect(both).toMatch(/X handle is for pals only/);
+
+    const discord = handleVisibility({ discord: true, x: false });
+    expect(discord).toMatch(/^Pals can see the handle you link\./);
+    expect(discord).toMatch(/only by typing all of it into the search/);
+    expect(discord).not.toMatch(/\bX\b/);
+
+    const x = handleVisibility({ discord: false, x: true });
+    expect(x).toMatch(/^Pals can see the handle you link\./);
+    expect(x).not.toMatch(/Discord|typing/);
+
+    expect(handleVisibility({ discord: false, x: false })).toBe('');
+    expect(handleVisibility()).toBe('');
+    expect([both, discord, x].some((line) => line.includes('!'))).toBe(false);
   });
 
   it('moves a request the way the server does, and a block ends it', () => {

@@ -35,6 +35,13 @@ export const publishGhost = (deck, label) => call('publish_ghost', {
   p_label: label,
 });
 
+/**
+ * Take the player's own deck off the bar. The dare link dies with it; a fight
+ * already begun still settles. `removed: false` is a deck that was not there,
+ * which is the same outcome and not a failure.
+ */
+export const unpublishGhost = () => call('unpublish_ghost');
+
 /** Draw a stranger's saved deck. May come back as the ticket already open. */
 export const drawGhost = () => call('draw_ghost');
 

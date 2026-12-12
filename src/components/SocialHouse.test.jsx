@@ -14,6 +14,7 @@ vi.mock('@/lib/social/client', () => ({
   loadFriendGhosts: vi.fn(() => Promise.resolve({ rows: [] })),
   loadCard: vi.fn(() => Promise.resolve({})),
   publishGhost: vi.fn(() => Promise.resolve({ ok: true })),
+  unpublishGhost: vi.fn(() => Promise.resolve({ ok: true, removed: true })),
   drawGhost: vi.fn(),
   openChallenge: vi.fn(),
   forfeitOpen: vi.fn(),
@@ -28,6 +29,7 @@ vi.mock('@/components/SocialRoom', () => ({ default: () => null }));
 vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
 
 import SocialHouse from './SocialHouse';
+import { reasonText, unpublishGhost } from '@/lib/social/client';
 import { challengeUrl } from '@/lib/social/ladder';
 import { CARD_W, SHARE_NOTES, victorySpec } from '@/lib/social/victoryCard';
 import { useGameStore } from '@/stores/gameStore';
@@ -223,5 +225,185 @@ describe('the ladder card', () => {
     } finally {
       delete navigator.clipboard;
     }
+  });
+});
+
+// The way off the bar: the dare link dies with the deck, so it takes two
+// presses, and a double-click is not the second.
+describe('taking the deck off the bar', () => {
+  const PULL = 'Take it off the bar';
+  const ARMED = 'Press again to pull it';
+  const ASK = 'Press again to pull the deck. The dare link goes with it. A fight already started still finishes.';
+  const labels = () => [...host.querySelectorAll('button')].map((b) => b.textContent.trim());
+
+  beforeEach(() => {
+    vi.mocked(unpublishGhost).mockClear();
+    vi.mocked(unpublishGhost).mockImplementation(() => Promise.resolve({ ok: true, removed: true }));
+  });
+
+  it('is not offered while no deck is on the bar', async () => {
+    standings.answers = [noDare];
+    await open();
+    await tab('Brawls');
+    expect(labels()).toContain('Leave it on the bar');
+    expect(labels()).not.toContain(PULL);
+  });
+
+  it('is offered once a deck is on the bar, as a full-height control that has not yet done anything', async () => {
+    standings.answers = [withDare];
+    await open();
+    await tab('Brawls');
+    const control = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === PULL);
+    expect(control).toBeTruthy();
+    expect(control.className).toMatch(/\bh-11\b/);
+    expect(unpublishGhost).not.toHaveBeenCalled();
+  });
+
+  it('says what it will do on the first press and only does it on the second', async () => {
+    standings.answers = [withDare, noDare];
+    await open();
+    await tab('Brawls');
+    const clock = vi.spyOn(Date, 'now');
+    try {
+      clock.mockReturnValue(1_000_000);
+      await press(PULL);
+      expect(unpublishGhost).not.toHaveBeenCalled();
+      expect(status()).toBe(ASK);
+      expect(labels()).toContain(ARMED);
+
+      clock.mockReturnValue(1_000_000 + 500);
+      await press(ARMED);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(unpublishGhost).toHaveBeenCalledTimes(1);
+    expect(status()).toBe('Off the bar. That dare is dead and nobody can pick the deck. Your rating stays on the board.');
+    // The deck is gone, so the control is, and the focus is on the control that puts one back.
+    expect(labels()).not.toContain(PULL);
+    expect(labels()).not.toContain(ARMED);
+    expect(document.activeElement?.textContent.trim()).toBe('Leave it on the bar');
+  });
+
+  it('does not take the second tap of a double-tap for the answer', async () => {
+    standings.answers = [withDare, noDare];
+    await open();
+    await tab('Brawls');
+    const clock = vi.spyOn(Date, 'now');
+    try {
+      clock.mockReturnValue(2_000_000);
+      await press(PULL);
+      clock.mockReturnValue(2_000_000 + 120);
+      await press(ARMED);
+      expect(unpublishGhost).not.toHaveBeenCalled();
+      expect(labels()).toContain(ARMED);
+
+      clock.mockReturnValue(2_000_000 + 700);
+      await press(ARMED);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(unpublishGhost).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a held key, and gives up on its own if nobody answers', async () => {
+    standings.answers = [withDare];
+    await open();
+    await tab('Brawls');
+    const control = () => [...host.querySelectorAll('button')].find((b) => /off the bar|pull it/.test(b.textContent));
+
+    const held = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+    await act(async () => { control().dispatchEvent(held); });
+    expect(held.defaultPrevented).toBe(true);
+    const first = new KeyboardEvent('keydown', { key: 'Enter', repeat: false, bubbles: true, cancelable: true });
+    await act(async () => { control().dispatchEvent(first); });
+    expect(first.defaultPrevented).toBe(false);
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await act(async () => { control().click(); });
+      expect(control().textContent.trim()).toBe(ARMED);
+      expect(status()).toBe(ASK);
+      await act(async () => { vi.advanceTimersByTime(6000); });
+      expect(control().textContent.trim()).toBe(PULL);
+      expect(status()).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(unpublishGhost).not.toHaveBeenCalled();
+  });
+
+  it('is put back by anything else the player does, warning and all', async () => {
+    standings.answers = [withDare];
+    await open();
+    await tab('Brawls');
+    await press(PULL);
+    expect(labels()).toContain(ARMED);
+    expect(status()).toBe(ASK);
+
+    await press('Copy the dare');
+    expect(labels()).toContain(PULL);
+    expect(labels()).not.toContain(ARMED);
+    expect(status()).not.toBe(ASK);
+    expect(unpublishGhost).not.toHaveBeenCalled();
+  });
+
+  it('says so when there was nothing to take down, and what the bar said when it could not', async () => {
+    standings.answers = [withDare];
+    await open();
+    await tab('Brawls');
+    const clock = vi.spyOn(Date, 'now');
+    try {
+      vi.mocked(unpublishGhost).mockImplementationOnce(() => Promise.resolve({ ok: true, removed: false }));
+      clock.mockReturnValue(3_000_000);
+      await press(PULL);
+      clock.mockReturnValue(3_000_000 + 500);
+      await press(ARMED);
+      expect(status()).toBe('Nothing of yours was on the bar.');
+
+      // Any other refusal is the ladder's own line for it (the dialog asks for
+      // that line on every render, so the stand-in answers for the whole test).
+      vi.mocked(unpublishGhost).mockImplementationOnce(() => Promise.resolve({ ok: false, reason: 'server', message: 'The bar could not do that.' }));
+      vi.mocked(reasonText).mockImplementation((result) => result?.message || 'unavailable');
+      clock.mockReturnValue(4_000_000);
+      await press(PULL);
+      clock.mockReturnValue(4_000_000 + 500);
+      await press(ARMED);
+      expect(status()).toBe('The bar could not do that.');
+    } finally {
+      clock.mockRestore();
+      vi.mocked(reasonText).mockImplementation(() => 'unavailable');
+    }
+    expect(unpublishGhost).toHaveBeenCalledTimes(2);
+    // The deck is still on the bar, so the control that takes it down is still there.
+    expect(labels()).toContain(PULL);
+  });
+
+  // A server the migration has not reached answers 'unavailable'. The ladder's
+  // line for that, "not open on this server yet", would be false here (it is
+  // open, and this is a deck on it), so the control says what is true: the deck
+  // is still up. The mocked reasonText answers 'unavailable' for it, which is
+  // what this must not print.
+  it('says the deck is still on the bar when the server cannot take one down yet', async () => {
+    standings.answers = [withDare];
+    await open();
+    await tab('Brawls');
+    vi.mocked(unpublishGhost).mockImplementationOnce(() => Promise.resolve({ ok: false, reason: 'unavailable' }));
+    const clock = vi.spyOn(Date, 'now');
+    try {
+      clock.mockReturnValue(5_000_000);
+      await press(PULL);
+      clock.mockReturnValue(5_000_000 + 500);
+      await press(ARMED);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(unpublishGhost).toHaveBeenCalledTimes(1);
+    expect(status()).toBe('This server cannot take a deck down yet. Yours is still on the bar.');
+    // Nothing is claimed as done: the dare and the deck are exactly as they were, and the
+    // control is back, ready, for the day the server can.
+    expect(status()).not.toMatch(/Off the bar|dead|ladder is not open/i);
+    expect(labels()).toContain(PULL);
+    expect(labels()).not.toContain(ARMED);
+    expect(host.querySelector('button[disabled]')).toBeNull();
   });
 });

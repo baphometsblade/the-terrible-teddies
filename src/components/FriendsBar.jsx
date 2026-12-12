@@ -7,7 +7,7 @@ import { REPORT_REASONS } from '@/lib/social/room';
 import { copyText } from '@/lib/social/victoryCard';
 import { encodeQr } from '@/lib/social/qr';
 import {
-  PRESENCE_EVENT, friendInviteUrl, presenceLabel, setPresenceHidden, xIntentUrl,
+  PRESENCE_EVENT, friendInviteUrl, handleVisibility, presenceLabel, setPresenceHidden, xIntentUrl,
 } from '@/lib/social/friends';
 import {
   blockPlayer, challengeFriend, createFriendInvite, findPlayers, loadFriendRequests,
@@ -19,6 +19,12 @@ import { subscribePresence } from '@/lib/social/presence';
 
 const btn = `inline-flex h-11 items-center justify-center gap-2 rounded-xl px-4 font-display font-bold ${FOCUS_OUTLINE}`;
 const field = `mt-1 h-11 w-full rounded-xl border border-white/10 bg-night-950/60 px-3 text-plush-100 ${FOCUS_OUTLINE}`;
+
+// find_players answers 'missing' for a search it will not run: under two
+// characters, or over its cap (24 on a server that predates the 32-character
+// handles). Either way it found nobody, and the generic line for 'missing'
+// ("That challenge is not on the bar") is about dare codes.
+const NO_ONE = 'Nobody by that name is in the bar.';
 
 const startGhost = (ticket, onStart, setNotice) => {
   const cards = cardsFromIds(ticket.deck, ALL_CARDS);
@@ -131,9 +137,13 @@ const FriendsBar = ({ onStartBrawl }) => {
 
   const onSearch = () => run(async () => {
     const result = await findPlayers(query);
-    if (result.ok === false) { setNotice(reasonText(result)); setFound([]); return; }
+    if (result.ok === false) {
+      setNotice(result.reason === 'missing' ? NO_ONE : reasonText(result));
+      setFound([]);
+      return;
+    }
     setFound(result.rows || []);
-    if (!result.rows?.length) setNotice('Nobody by that name is in the bar.');
+    if (!result.rows?.length) setNotice(NO_ONE);
   });
 
   const onInvite = () => run(async () => {
@@ -226,6 +236,9 @@ const FriendsBar = ({ onStartBrawl }) => {
             </button>
           ))}
         </div>
+        {(showDiscord || showX) && (
+          <p className="mt-2 text-xs text-plush-300">{handleVisibility({ discord: showDiscord, x: showX })}</p>
+        )}
         {showDiscord && (
           <p className="mt-2 text-xs text-plush-300">We keep a hash of shared servers, not the gossip.</p>
         )}
@@ -259,7 +272,7 @@ const FriendsBar = ({ onStartBrawl }) => {
 
       <div>
         <label className="block text-sm text-plush-200" htmlFor="pal-search">
-          A name, or a Discord handle
+          A name, or a whole Discord handle
           <input
             id="pal-search"
             value={query}
@@ -267,7 +280,7 @@ const FriendsBar = ({ onStartBrawl }) => {
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
-            maxLength={24}
+            maxLength={32}
             className={field}
           />
         </label>
