@@ -14,8 +14,11 @@ Prices stay the server bundle table (USD cents) in
 
 > ### GO-LIVE GATE: read this before the till opens
 >
-> **Do not set `CCBILL_SALT`, and do not build the shop with
-> `VITE_PAYMENT_PROVIDER=ccbill`, until one of these is true:**
+> **Do not open the till until one of these is true.** The till is open once
+> the FlexForm is promoted to live and the shop is built with
+> `VITE_PAYMENT_PROVIDER=ccbill`: do not do either before A or B. The salt has
+> its own rule, in the two paragraphs that close this box, because B cannot be
+> proved without it.
 >
 > - **A.** CCBill itself confirms the billed amount for the `transactionId`
 >   before a credit is made, through a DataLink transaction lookup (CCBill's
@@ -25,7 +28,7 @@ Prices stay the server bundle table (USD cents) in
 > - **B.** `CCBILL_WEBHOOK_IPS` is set (IPv4 addresses and IPv4 ranges only,
 >   see the secrets table), and the request header the webhook reads the
 >   caller's address from has been proved against the real platform, end to
->   end, over IPv4, by the steps in "Prove the address header" below.
+>   end, over IPv4, by all seven steps in "Prove the address header" below.
 >
 > **Why.** The digest the webhook checks is `MD5(subscriptionId + "1" + salt)`.
 > It covers the `subscriptionId` and nothing else. The user, the bundle, the
@@ -65,17 +68,51 @@ Prices stay the server bundle table (USD cents) in
 > The till does not open until A exists or B has been proved, and A is the
 > real fix.
 >
-> **The salt is the CCBill till's switch on the server.** With `CCBILL_SALT`
-> unset, `ccbill-checkout` cannot sign a payment link (it answers 503 and
-> charges nothing) and the webhook answers 500. Once it is set, with the rest
-> of the secrets in section 1, any signed-in player who calls `ccbill-checkout`
-> directly gets a link, whatever the web build's `VITE_PAYMENT_PROVIDER` says,
-> because that variable only chooses the button. The one step that needs the
-> salt before the gate is met is step 6 of
-> "Prove the address header", which posts a signed test event: set the salt for
-> it in the same command as the allowlist and `DENO_ENV=production`, with the
-> FlexForm not yet promoted to live and the web build not yet on `ccbill`. A
-> post from an address that is not listed is refused before its digest is read.
+> **The salt is the CCBill till's switch on the server, and the proof needs
+> it.** With `CCBILL_SALT` unset, `ccbill-checkout` cannot sign a payment link
+> (it answers 503 and charges nothing) and the webhook answers 500. B cannot be
+> proved with the switch off: step 6 of "Prove the address header" posts a
+> signed test event, step 7 runs a CCBill test sale (the webhook has to accept
+> CCBill's own post, and the link has to be signed by `ccbill-checkout`), and
+> the test posts of section 6 need the salt as well. So the salt goes on
+> before the gate is met, once, immediately before step 6, in the same command
+> as `CCBILL_WEBHOOK_IPS` and `DENO_ENV=production` (the second command of
+> section 1), while the FlexForm is not yet promoted to live and the web build
+> is not yet on `ccbill`, and it then stays set. A post from an address that is
+> not listed is refused before its digest is read.
+>
+> Once the salt is set, any signed-in player who calls `ccbill-checkout`
+> directly gets a signed link, whatever the web build's
+> `VITE_PAYMENT_PROVIDER` says, because that variable only chooses the button;
+> until the form is promoted, the link leads to a form that is not live. The
+> comment at the head of `ccbill-webhook/index.ts` words the rule as "do not
+> set `CCBILL_SALT`" until A or B; read it as this box does, since B cannot be
+> met otherwise.
+
+## The order to do it in
+
+The sections below are numbered by topic, not by time. Followed from the top,
+they would set the salt and promote the form before the proof. This is the
+order; each row names where the detail is.
+
+| Step | Do | Where | A player sees, until the next step |
+| --- | --- | --- | --- |
+| 1 | If Stripe is selling today, set the secret `PAYMENT_PROVIDER=stripe`. | "Stripe is shut on the server too" | Nothing. It has to be on before the Stripe checkout function is deployed, which any Deploy Supabase run does. |
+| 2 | Run the read-only duplicate-reference query on the live `purchases` table and clear any row it returns. | Section 8 | Nothing. A repeated reference makes migration `20261212110000` refuse, and a refusal stops the Deploy Supabase run at that file. |
+| 3 | Merge to `main`. | Section 2 | The web bundle is live at once. The SQL and the functions follow when the workflow or `npm run deploy:supabase` runs, and the table in section 2 gives each state in between. The shop is whatever the build's `VITE_PAYMENT_PROVIDER` chooses, as before; nothing here changes it until step 9. |
+| 4 | Read the secrets the project holds (`supabase secrets list`, names only) and set the ones that are not the salt. | Section 1, first command | Nothing. |
+| 5 | In the CCBill admin: the webhook URL and the five events, then the FlexForm, steps 1 to 4, leaving the form unpromoted. | Sections 3 and 4 | Nothing. |
+| 6 | Prove the address header with the throwaway function: steps 1 to 5. | Section 7 | Nothing. |
+| 7 | Set the salt, the allowlist and `DENO_ENV=production` in one command. | Section 1, second command | Nothing: the form is not live and the web build is not on `ccbill`. |
+| 8 | Prove it on the real function and with a CCBill test sale: steps 6 and 7, and the signed test posts of section 6. | Sections 7 and 6 | Nothing. |
+| 9 | The gate is met (A, or all of B). Promote the FlexForm to live, then build the shop with `VITE_PAYMENT_PROVIDER=ccbill`. | Section 4 step 5, then section 5 | The Buy buttons appear: the till is open. |
+| 10 | The live check: the smallest bundle, a real card. | End of section 6 | |
+
+Steps 4 and 5 do not depend on the merge. If step 4 lists `CCBILL_SALT`
+already, the till's switch is on, and until the functions are deployed the
+project may still run the webhook from before this merge, which took any post
+with a valid digest when `CCBILL_WEBHOOK_IPS` was unset. Set
+`CCBILL_WEBHOOK_IPS` and `DENO_ENV=production` now rather than at step 7.
 
 ## Stripe is shut on the server too
 
@@ -107,19 +144,31 @@ the point.
 ## 1. Supabase secrets
 
 Set these on project `wqdrbywcktxgytkyqcco` (Dashboard → Edge Functions → Secrets,
-or the CLI). Do not put them in the frontend or in git. Set the salt, the
-allowlist and `DENO_ENV` in one command, as below, so that the function is never
-salted without its allowlist. To see which secrets the project already holds
-(it does not print the values): `supabase secrets list --project-ref wqdrbywcktxgytkyqcco`.
+or the CLI). Do not put them in the frontend or in git. To see which secrets the
+project already holds (names only, never the values):
+`supabase secrets list --project-ref wqdrbywcktxgytkyqcco`.
+
+They go on in two commands, because the salt is the till's switch and waits
+for the proof (the box at the top, and "The order to do it in"). The first has
+no salt and can be run at any time:
 
 ```bash
 supabase secrets set --project-ref wqdrbywcktxgytkyqcco \
   CCBILL_ACCOUNT_NUMBER=900000 \
   CCBILL_SUBACCOUNT=0000 \
   CCBILL_FLEXFORM_ID=your-flexform-id \
+  ALLOWED_ORIGIN='https://your-production-origin'
+```
+
+The second is run once, immediately before step 6 of "Prove the address
+header", and not earlier. It sets the salt, the allowlist and `DENO_ENV`
+together, so that the function is never salted without its allowlist. Run
+again with the same values it changes nothing:
+
+```bash
+supabase secrets set --project-ref wqdrbywcktxgytkyqcco \
   CCBILL_SALT='your-salt' \
   CCBILL_WEBHOOK_IPS='64.38.212.0/24,64.38.215.0/24,64.38.240.0/24,64.38.241.0/24' \
-  ALLOWED_ORIGIN='https://your-production-origin' \
   DENO_ENV=production
 ```
 
@@ -128,8 +177,8 @@ supabase secrets set --project-ref wqdrbywcktxgytkyqcco \
 | `CCBILL_ACCOUNT_NUMBER` | CCBill admin, main account number (digits). |
 | `CCBILL_SUBACCOUNT` | Subaccount the FlexForm belongs to, usually 4 digits (`0000`). |
 | `CCBILL_FLEXFORM_ID` | The FlexForm id in the form URL. |
-| `CCBILL_SALT` | The encryption/digest salt. Merchant Support issues it, or you choose one (up to 32 characters) and give them the same value. It signs both the payment link and the webhook. |
-| `CCBILL_WEBHOOK_IPS` | **Required in production.** With `DENO_ENV=production` the webhook answers 500 (`Webhook not configured`) until it is set, and it checks before it reads the post. Posts from any other address are rejected with 403, and so is a post with no address at all. **IPv4 only:** each entry is a dotted address (`64.38.212.9`) or an IPv4 range (`64.38.212.0/24`), separated by commas or spaces. An IPv6 entry, or any entry that does not parse, matches nothing and says nothing about it, and a caller whose address reads as IPv6 is refused whatever the list holds; a list of only such entries refuses every post. The value above is the postback ranges the code carries as `CCBILL_PUBLISHED_WEBHOOK_RANGES` (`webhook.js`: Ashburn, Amsterdam and Phoenix); they cannot be checked from the repository, so confirm them against CCBill's current webhook documentation before the till opens. Never `0.0.0.0/0`, which allows everyone. Without `DENO_ENV=production` it may be left unset, and then the digest is the only check; that is for posting signed test events at a throwaway instance, not for real traffic. |
+| `CCBILL_SALT` | The encryption/digest salt. Merchant Support issues it, or you choose one (up to 32 characters) and give them the same value. It signs both the payment link and the webhook. Set it only with the second command, immediately before step 6 of "Prove the address header"; with it unset the webhook answers 500 to every post. |
+| `CCBILL_WEBHOOK_IPS` | **Required in production.** With `DENO_ENV=production` the webhook answers 500 (`Webhook not configured`) until it is set, and it checks before it reads the post. Posts from any other address are rejected with 403, and so is a post with no address at all. **IPv4 only:** each entry is a dotted address (`64.38.212.9`) or an IPv4 range (`64.38.212.0/24`), separated by commas or spaces. An IPv6 entry, or any entry that does not parse, matches nothing and says nothing about it, and a caller whose address reads as IPv6 is refused whatever the list holds; a list of only such entries refuses every post. The value in the second command is the postback ranges the code carries as `CCBILL_PUBLISHED_WEBHOOK_RANGES` (`webhook.js`: Ashburn, Amsterdam and Phoenix); they cannot be checked from the repository, so confirm them against CCBill's current webhook documentation before the till opens. Never `0.0.0.0/0`, which allows everyone. Without `DENO_ENV=production` it may be left unset, and then the digest is the only check; that is for posting signed test events at a throwaway instance, not for real traffic. |
 | `CCBILL_WEBHOOK_IP_HEADER` | Optional. The request header the caller's address is read from. Default `cf-connecting-ip`. It must be one the platform sets itself and overwrites on the way in, and it must be proved before use (see "Prove the address header"). It holds one address; if it holds a chain, only the right-most entry is read, because anything to its left was written by the caller. A name that is not a valid header name reads as no address at all, so a list denies every post; it does not crash the function. A rejected post logs `Webhook rejected: <reason> <address>`, and the address reads `no client address` when the header was missing, which is how a wrong header name shows up. |
 | `ALLOWED_ORIGIN` | The site origin allowed to call `ccbill-checkout`. |
 | `DENO_ENV` | `production` turns off the localhost origins, and makes `ccbill-webhook` refuse to run without `CCBILL_WEBHOOK_IPS`. The webhook reads it ignoring case and surrounding spaces; the checkout functions compare it exactly, so write it as `production`. |
@@ -142,12 +191,16 @@ credits gems with the service role only, through `fulfill_gem_purchase` and
 `reverse_gem_purchase`.
 
 `CCBILL_SALT` is not a card number and not an API password. There is no CCBill
-refund API on these secrets. A second Starter Gem Pack is not credited; that
-webhook answers 500 and names the transaction so you can refund it in the
-CCBill admin. The row is not recorded as `refunded_duplicate`, since that
-would tell the buyer the money was already back. Their screen ends on "Still
-waiting on CCBill" (section 4), which nothing later corrects: refunding it in
-the CCBill admin and telling the buyer is up to you.
+refund API on these secrets. A second Starter Gem Pack is not credited: the
+webhook answers 500 with the text "Duplicate one-per-account sale was not
+credited; refund it in CCBill" and writes `Fulfillment failed:
+one_per_account_refund_required <transaction id>` to the function's log in the
+Supabase dashboard. The response body does not carry the transaction, so the
+log is where to find which one to refund in the CCBill admin. The row is not
+recorded as `refunded_duplicate`, since that would tell the buyer the money was
+already back. Their screen ends on "Still waiting on CCBill" (section 4), which
+nothing later corrects: refunding it in the CCBill admin and telling the buyer
+is up to you.
 
 ## 2. Apply the migrations, then deploy the functions
 
@@ -160,24 +213,39 @@ deploys every function, taking each one's `verify_jwt` from
 `supabase/config.toml`. That workflow may be billing-locked, so open the
 Actions tab rather than assuming it ran. From a laptop with
 `SUPABASE_ACCESS_TOKEN` set, `npm run deploy:supabase -- --dry-run` lists what
-the same two jobs would do, and the command without `--dry-run` does it. Secrets
-are set by hand and no deploy sets them, so section 1 comes first.
+the same two jobs would do, and the command without `--dry-run` does it; it
+needs `curl` and `jq` on the machine. Secrets are set by hand and no deploy sets
+them: section 1 says which go on before the deploy (none of the CCBill ones
+has to) and which wait for the proof.
 
 What each piece does when it arrives alone, and what a player sees meanwhile:
 
 | Piece | Order | State if it arrives alone | What a player sees |
 | --- | --- | --- | --- |
 | `PAYMENT_PROVIDER=stripe` secret, only if Stripe is selling | Before this version of `create-checkout-session`. Harmless at any time: a version that does not read it ignores it. | Without it that function is shut. | Every Stripe Buy fails with "Gem shop opening soon". Nothing is charged. Payments already taken still settle, since the Stripe webhook does not read it. |
-| Migration `20261212110000`, the unique payment reference | Run the read-only query in section 8 first; the migration refuses to apply over duplicate references and changes nothing. Safe before or after either version of the webhook: both answer a refused row with 500. | Not applied: a repeated subscription id credits again. | Nothing. |
+| Migration `20261212110000`, the unique payment reference | Run the read-only query in section 8 before the merge. The migration refuses to apply over duplicate references and changes nothing, but a refusal stops the whole deploy run at that file (below). Safe before or after either version of the webhook: both answer a refused row with 500. | Not applied: a repeated subscription id credits again. | Nothing. |
 | Migration `20261212110100`, `gems_reversed` | Safe before or after the functions: both reversal functions keep their signatures and grants. | Not applied: a won Stripe dispute restores the whole bundle even if the reversal took less. | Nothing, until a reversal. |
-| `ccbill-webhook` with `CCBILL_WEBHOOK_IPS` and `DENO_ENV` | Secrets first, in one command (section 1), then the function. | `DENO_ENV=production` with no list: every post answers 500 `Webhook not configured`. A list, with a header the platform does not set: 403 on every post, and the log reads `no client address`. Neither set: the digest alone, as before this version. A refused post credits nothing; how CCBill redelivers one is its own rule and is not in this repository. | Nothing while the till is shut. With it open, a buyer who paid sees "Still waiting on CCBill" after about ten minutes, and the gems arrive at their next sign-in once a post has landed. |
-| Web build with `VITE_PAYMENT_PROVIDER=ccbill` | Last: after the gate, the secrets and the functions. | Built before them, the Buy buttons show and `ccbill-checkout` cannot sign a link (503). Unset, the Shop says "Gem shop opening soon". | A "Checkout Failed" toast reading "Couldn't start checkout. You haven't been charged — please try again." Nothing is charged. |
+| `ccbill-webhook`, and the second secrets command of section 1 (the salt, `CCBILL_WEBHOOK_IPS`, `DENO_ENV`) | The function arrives with the deploy, whatever the secrets are. The second command goes on at step 6 of section 7, in one command, so the function is never salted without its allowlist. | No salt: every post answers 500 `Webhook not configured`. Salt and `DENO_ENV=production` with no list: the same 500. A list, with a header the platform does not set: 403 on every post, and the log reads `no client address`. Salt set and neither the list nor `DENO_ENV=production`: the digest alone, as the version before this merge did. A refused post credits nothing; how CCBill redelivers one is its own rule and is not in this repository. | Nothing while the till is shut. With it open, a buyer who paid sees "Still waiting on CCBill" after about ten minutes, and the gems arrive at their next sign-in once a post has landed. |
+| Web build with `VITE_PAYMENT_PROVIDER=ccbill`, and the FlexForm's promotion to live | Last, the form first: after the gate, the secrets and the functions. | Built before them, the Buy buttons show and `ccbill-checkout` cannot sign a link (503). Unset, the Shop says "Gem shop opening soon". | A "Checkout Failed" toast reading "Couldn't start checkout. You haven't been charged — please try again." Nothing is charged. |
 | The return watch (section 4), part of the web bundle | Needs nothing on the server. | A browser still on an older bundle says nothing on a return from CCBill: the gems arrive the same way and are read at its next sign-in. | Nothing, or the notices of section 4. |
 
 In the workflow the migrations run ahead of the functions, which is the order to
 keep: the unique index should be in place before the stricter webhook takes its
 first live post. No function needs either migration to run, and neither
 migration needs a function.
+
+**A refusal stops the run.** `scripts/deploy-supabase.sh` sends every pending
+migration in filename order and exits at the first one the project refuses (the
+log prints the project's message, then `<file> failed with HTTP <code>`); the
+workflow's `functions` job needs its `migrate` job, so it does not start. A
+refusal at `20261212110000` therefore leaves every later migration unapplied
+(`20261212110100` and `110200`, the Pub Brawl files `120000` to `120400`, the
+social series from `140000` and the push allowlist `160000`) and every
+function undeployed, `ccbill-webhook`, `replay` and `send-push` among them,
+while the new web bundle is already live. The files before it stay applied. After a fix, run the workflow again (it can be started
+by hand from the Actions tab) or `npm run deploy:supabase`: it skips what the
+project has recorded and carries on from the refused file.
+`docs/SOCIAL_SETUP.md` says what a player meets while the social files wait.
 
 To see what the live project already has, one read-only query. It returns one
 row with `1` in both columns once both migrations are in:
@@ -219,14 +287,22 @@ Enable these events and no others:
 - `Chargeback` — takes the gems back and marks the purchase `disputed`
 - `Void` — takes the gems back (the purchase becomes `refunded`)
 
-A `Refund` takes the gems only when both its amounts are present and equal:
-`billedAmount` against `billedInitialPrice`. Anything else is ignored: a
-smaller refund (`partial_refund`), a larger one, or one missing either figure.
-`Chargeback` and `Void` are ignored only when both amounts are present and the
-refunded one is smaller. A reversal whose purchase is not recorded yet is
-answered with HTTP 409, so that it is delivered again after the sale, while the
-event is under an hour old, and with 200 `not_found` after that. A second
-delivery of the same transaction id is a no-op.
+All three reversals are screened the same way before any amount is read. A
+post with no subscription id is ignored (`no_subscription`), and so is one
+that names a currency other than USD (`currency_mismatch`). The currency is the
+first of `billedCurrencyCode`, `billedCurrency`, `accountingCurrencyCode`,
+`accountingCurrency` and `currencyCode` that the post carries, so a post that
+carries none passes this check, and one that carries only an accounting
+currency other than USD is ignored. After that a `Refund` takes the gems only
+when both its amounts are present and equal: `billedAmount` against
+`billedInitialPrice`. Anything else is ignored: a smaller refund
+(`partial_refund`), a larger one (`refund_amount_mismatch`), or one missing
+either figure (`refund_amount_unknown`). `Chargeback` and `Void` do not need
+the figures: they are ignored on the amounts only when both are present and the
+refunded one is smaller (`partial_refund`). A reversal whose purchase is not
+recorded yet is answered with HTTP 409, so that it is delivered again after the
+sale, while the event is under an hour old, and with 200 `not_found` after
+that. A second delivery of the same transaction id is a no-op.
 
 The post must include `dynamicPricingValidationDigest` or `responseDigest`:
 
@@ -289,7 +365,9 @@ In the FlexForm editor:
    have to be allowed on the account; the gem table includes $0.99.
 4. Approval URL: `https://your-production-origin/?purchase=success`
    Denial URL: `https://your-production-origin/?purchase=cancelled`
-5. Promote the form to live.
+5. Do not promote the form to live yet. Leave it as it is until the go-live
+   gate is met and the checks in sections 6 and 7 have passed; section 5 gives
+   the order. Steps 1 to 4 can be done now.
 
 **What the buyer sees on the way back.** The two addresses are fixed, so unlike
 Stripe's they name no payment, and there is no purchase screen to open: the
@@ -366,10 +444,12 @@ recipe. The salt is never put on the link.
 
 ## 5. Open the shop
 
-Only once the go-live gate at the top is met: A built, or B proved. This is the
-last step, not the fifth: do it after the checks in sections 6 and 7 have passed,
-whatever order the numbers suggest. Set the frontend variable and rebuild. It is
-public; it only chooses the till.
+Only once the go-live gate at the top is met (A built, or B proved) and the
+checks in sections 6 and 7 have passed. This and the FlexForm's promotion
+(section 4, step 5) are the last steps, whatever order the numbers suggest.
+Promote the form first, then set the frontend variable and rebuild, so that
+nobody is offered a Buy button for a form that is not live. The variable is
+public and only chooses the button; the server decides what it will sign.
 
 ```bash
 VITE_PAYMENT_PROVIDER=ccbill
@@ -381,7 +461,10 @@ Unset, the shop stays on "Gem shop opening soon".
 
 In the CCBill admin, create a test-transaction user and run a payment with the
 test card numbers published in CCBill's Test Transaction Guide. Confirm the
-FlexForm shows the bundle price, not a price baked into the form.
+FlexForm shows the bundle price, not a price baked into the form. Everything
+in this section, test sale and test posts alike, needs `CCBILL_SALT` on the
+project, so it comes after the second command of section 1 (see the box at the
+top for why that is safe with the form unpromoted).
 
 CCBill's test posts are not a reason to turn the digest check off. A post
 without a matching digest is rejected. To exercise crediting before a live
@@ -392,12 +475,12 @@ transaction id):
 SUB=0913022401000012345
 SALT='your-salt'
 DIGEST=$(printf '%s' "${SUB}1${SALT}" | md5sum | awk '{print $1}')
-USER=<supabase-user-uuid>
+BUYER=<supabase-user-uuid>
 
 curl -4 -sS -X POST \
   'https://wqdrbywcktxgytkyqcco.supabase.co/functions/v1/ccbill-webhook' \
   -H 'Content-Type: application/json' \
-  -d "{\"eventType\":\"NewSaleSuccess\",\"subscriptionId\":\"${SUB}\",\"transactionId\":\"txn-test-1\",\"billedInitialPrice\":\"0.99\",\"billedCurrencyCode\":\"840\",\"X-userId\":\"${USER}\",\"X-bundleId\":\"gems_small\",\"dynamicPricingValidationDigest\":\"${DIGEST}\",\"timestamp\":\"2026-11-07 12:00:00\"}"
+  -d "{\"eventType\":\"NewSaleSuccess\",\"subscriptionId\":\"${SUB}\",\"transactionId\":\"txn-test-1\",\"billedInitialPrice\":\"0.99\",\"billedCurrencyCode\":\"840\",\"X-userId\":\"${BUYER}\",\"X-bundleId\":\"gems_small\",\"dynamicPricingValidationDigest\":\"${DIGEST}\",\"timestamp\":\"2026-11-07 12:00:00\"}"
 ```
 
 Expect `{"received":true,"outcome":"credited"}`. Send the same body again and
@@ -416,8 +499,8 @@ connect over IPv6, which the function reads as an address no entry can match,
 whatever your `/32` says. Section 7's echo function prints the address the
 platform sees for you.
 
-A live check, once the form is promoted: buy the smallest bundle with a real
-card and confirm all of these.
+A live check, once the form is promoted and the shop is built on `ccbill`
+(section 5): buy the smallest bundle with a real card and confirm all of these.
 
 - The return lands on the menu with no reload and says "Checking your payment",
   then "Payment confirmed"; or only "Payment confirmed" when the webhook was
@@ -440,7 +523,9 @@ same for functions is the one thing to prove before relying on it. Nothing here
 can be checked from the repository.
 
 1. Write a throwaway function that answers with the request headers, and
-   deploy it without JWT verification so `curl` can reach it. Do not commit it.
+   deploy it without JWT verification so `curl` can reach it. Put it at
+   `supabase/functions/echo-address/index.ts`, the path the CLI deploys from,
+   and do not commit it.
 
    ```ts
    Deno.serve((req) =>
@@ -475,34 +560,53 @@ can be checked from the repository.
    only way to open the till.
 4. Repeat from a second network (a phone's hotspot will do), again with `-4`,
    and see the value follow the caller.
-5. Delete the throwaway function:
+5. Delete the throwaway function, the deployed copy and the local folder:
 
    ```bash
    supabase functions delete echo-address --project-ref wqdrbywcktxgytkyqcco
+   rm -r supabase/functions/echo-address
    ```
 
-6. Prove it on the real function, with the signed `NewSaleSuccess` from the test
-   mode section (`curl -4`). From your own machine, with your address not on the
-   list, it must be refused with 403 whatever headers you add. Then add your
-   IPv4 address to `CCBILL_WEBHOOK_IPS` as a `/32` and the same post must credit;
-   take the `/32` out again. This step is the one that needs `CCBILL_SALT` on the
-   function before the gate is met: see the end of the box at the top for how to
-   set it, and do not promote the FlexForm or build the shop on `ccbill` until
-   this has passed.
+   `npm run deploy:supabase` deploys every directory under `supabase/functions`
+   that is on your disk, committed or not, and the workflow deploys every one
+   that is committed. A folder left behind is put back on the project by the
+   next deploy (with JWT verification on, because `supabase/config.toml` has no
+   entry for it), and a committed one is deployed by the next merge, so check
+   that `git status` shows nothing of it before any later deploy.
+
+6. Prove it on the real function. This is the first step that needs
+   `CCBILL_SALT` on the project: run the second command of section 1 now, not
+   earlier, and leave the salt set afterwards. Then post the signed
+   `NewSaleSuccess` from the test mode section (`curl -4`). From your own
+   machine, with your address not on the list, it must be refused with 403
+   whatever headers you add. Then add your IPv4 address to `CCBILL_WEBHOOK_IPS`
+   as a `/32` and the same post must credit; take the `/32` out again.
 7. A post from CCBill itself has to be accepted too, and whether its senders
    reach the function over IPv4 is not something this repository can show. Run
    one CCBill test transaction (section 6) with the form not yet live, and read
-   the function's log in the Supabase dashboard. `Webhook rejected: Forbidden
-   <address>` with an IPv6 address in it means the list is shutting out the very
-   caller it exists for; `no client address` means the header is not the one the
-   platform sets.
+   the function's log in the Supabase dashboard. The payment link has to be
+   signed by `ccbill-checkout`, so this step needs the salt as well, and the web
+   build is not on `ccbill` yet: ask the function for the link yourself, by a
+   POST of `{"bundle_id":"gems_small"}` to
+   `https://wqdrbywcktxgytkyqcco.supabase.co/functions/v1/ccbill-checkout` with
+   your own session token as the bearer. The `url` in the answer is the link.
+   `Webhook rejected: Forbidden <address>` with an IPv6 address in it means the
+   list is shutting out the very caller it exists for; `no client address`
+   means the header is not the one the platform sets.
+
+B is met only when steps 1 to 7 have all passed. Until then the form stays
+unpromoted and the web build stays off `ccbill`.
 
 ## 8. Before applying the unique-reference migration
 
 `20261212110000_one_purchase_per_payment_reference.sql` builds a unique index
 over `purchases.payment_intent`. If the table already holds two rows for one
 reference, the migration stops, names up to twenty of them and changes nothing.
-Check first with a read-only query; it should return no rows:
+Of the `20261212*` migrations it is the only one written to stop on what it
+finds in the data, and a refusal there stops the whole Deploy Supabase run at
+that file: no later migration is applied and no function is deployed (section
+2, "A refusal stops the run"). So check before the merge, with a read-only
+query; it should return no rows:
 
 ```sql
 SELECT payment_intent, count(*)
@@ -520,6 +624,10 @@ credited more than once: decide which purchase stands, give each other row a
 NULL `payment_intent` or remove it, correct what was credited by hand, then
 apply the migration. A row with a NULL `payment_intent` can no longer be found
 by a refund or a chargeback, so do this only to the rows that should not stand.
+
+If the run has already stopped there, fix the rows the log names and run the
+workflow or `npm run deploy:supabase` again: the files before this one stay
+applied, and the run carries on from it.
 
 Building the index holds a SHARE lock on `purchases` while it runs, so writes to
 that table, a webhook credit among them, wait for that moment.
