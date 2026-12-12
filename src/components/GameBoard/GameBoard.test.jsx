@@ -5,6 +5,7 @@ import { MODIFIERS, NIGHTLY_PARAM, nightlyReturn, nightlyMilestone } from '@/lib
 import { shareLink } from '@/lib/arrival';
 import { SHARE_NOTES } from '@/lib/social/victoryCard';
 import { ALL_CARDS } from '@/stores/gameStore';
+import { useToast, resetToasts } from '@/components/ui/use-toast';
 
 // The board's sound and server sync are side effects this test has no use
 // for (jsdom has no audio, and there is no backend). What it would have sent
@@ -1473,5 +1474,392 @@ describe('GameBoard practice hand', () => {
     expect(container.querySelector('[role="dialog"][aria-label="Defeat"]')).not.toBeNull();
     expect(useGameStore.getState().totalLosses).toBe(1);
     expect(serverSyncs).toEqual([]);
+  });
+});
+
+// Chuck holds no hand: he plays off the top of his deck, and what he plays
+// settles on the spot. A heal, a draw, a buff and On the Tab had no resolver
+// for him, so each was laid on his table as a creature with no health: his heal
+// never healed, and the card sat in one of his three seats with its rules text
+// on it, a target nothing could clear. Specials are spent when they are played;
+// only creatures and traps ever sit on his side.
+describe("GameBoard Chuck's plain specials", { timeout: 60_000 }, () => {
+  const advance = (ms) => act(async () => { vi.advanceTimersByTime(ms); });
+  const advanceUntil = async (done, limitMs = 12000) => {
+    for (let waited = 0; !done() && waited < limitMs; waited += 100) await advance(100);
+    expect(done(), 'the board never got there').toBeTruthy();
+  };
+  const opponentSlots = () => [...container.querySelectorAll('[data-field="opponent"]')];
+  // The announcer keeps the last eight entries, and a turn of Chuck's writes
+  // more than that, so what he said is kept as it is added.
+  let said = [];
+  let listening = null;
+  const listen = () => {
+    said = [];
+    listening = new MutationObserver((records) => {
+      records.forEach((record) => record.addedNodes.forEach((node) => said.push(node.textContent)));
+    });
+    listening.observe(container.querySelector('[role="log"]'), { childList: true });
+  };
+  const chuckHealth = () => {
+    const [, now, max] = container.querySelector('[aria-label^="Chuck health"]')
+      .getAttribute('aria-label').match(/(\d+) of (\d+)/);
+    return { now: Number(now), max: Number(max) };
+  };
+  const card = (id) => ALL_CARDS.find((c) => c.id === id);
+  // A creature Chuck can never afford, so what is on his table stays put.
+  const wall = (n, over = {}) => ({
+    id: 990 + n, name: 'Test Wall', attack: 0, defense: 3, type: 'action', cost: 99,
+    ability: 'none', rarity: 'common', ...over,
+  });
+  const night = (deck, modifierId = 'open-bar') => ({
+    key: '2026-12-01',
+    modifier: MODIFIERS.find((mod) => mod.id === modifierId),
+    crewName: 'The Door Staff',
+    deck,
+  });
+  // The deal shuffles with Math.random, and the draws that follow it use real
+  // ones. 0.9999 swaps nothing, so the deck is dealt in the order written, and
+  // the mock is only held for the deal.
+  const dealt = async (props) => {
+    const roll = vi.spyOn(Math, 'random').mockReturnValue(0.9999);
+    try {
+      await renderBoard({ onBackToMenu: () => {}, ...props });
+    } finally {
+      roll.mockRestore();
+    }
+    listen();
+  };
+  const throughChucksTurn = async () => {
+    await act(async () => button('End Turn').click());
+    await advanceUntil(() => !button('End Turn'));
+    await advanceUntil(() => button('End Turn'));
+  };
+
+  beforeEach(() => {
+    useGameStore.setState(useGameStore.getInitialState(), true);
+    useGameStore.setState({ difficulty: 'normal', firstFightSeen: true });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  });
+  afterEach(() => {
+    listening?.disconnect();
+    vi.useRealTimers();
+    fixedCrew.cards = null;
+  });
+
+  it('spends a heal played into a full bar, and leaves his table as it was', async () => {
+    await dealt({
+      daily: night([wall(0, { name: 'Opener Wall' }), card(40), wall(1), wall(2), wall(3)]),
+    });
+    expect(opponentSlots()).toHaveLength(1);
+    await advanceUntil(() => button('End Turn'));
+    await throughChucksTurn();
+    expect(opponentSlots()).toHaveLength(1);
+    expect(opponentSlots()[0].textContent).toContain('Opener Wall');
+    expect(opponentSlots().map((slot) => slot.textContent).join(' ')).not.toContain('Emergency Fluff Job');
+    expect(said).toContain('Emergency Fluff Job did nothing. Already full.');
+  });
+
+  it('puts back what a hurt Chuck is missing, and no more', async () => {
+    // Cara's 3 attack kills the 1 HP opener the turn she arrives (Quickie) and
+    // tramples the 2 over to his face. His heal is the card he plays in answer.
+    fixedCrew.cards = [wall(0, { name: 'Pushover', defense: 1 }), card(40), wall(1), wall(2)];
+    useGameStore.setState({ currentDeck: Array(6).fill('ma-4') });
+    await dealt({});
+    await advanceUntil(() => button('End Turn'));
+    const full = chuckHealth();
+    expect(full.now).toBe(full.max);
+    await act(async () => container.querySelector('[aria-label="Play Cab-of-Shame Cara"]').click());
+    await act(async () => container.querySelector('[aria-label="Select Cab-of-Shame Cara to attack"]').click());
+    await act(async () => opponentSlots()[0].click());
+    expect(chuckHealth().now).toBe(full.max - 2);
+    await throughChucksTurn();
+    expect(said).toContain('Emergency Fluff Job puts 2 back.');
+    expect(chuckHealth().now).toBe(full.max);
+    // The pushover's exit is a fade, and the heal never took a seat of its own.
+    expect(opponentSlots().map((slot) => slot.textContent).join(' ')).not.toContain('Emergency Fluff Job');
+  });
+
+  it('opens on a creature when the shuffle puts a special on top', async () => {
+    await dealt({
+      daily: night([card(40), wall(0, { name: 'Opener Wall' }), wall(1), wall(2)]),
+    });
+    expect(opponentSlots()).toHaveLength(1);
+    expect(opponentSlots()[0].textContent).toContain('Opener Wall');
+    expect(opponentSlots()[0].textContent).not.toContain('Emergency Fluff Job');
+  });
+
+  it('opens on an empty table for a deck of nothing but specials, and plays them out without a seat', async () => {
+    await dealt({
+      brawl: {
+        matchId: 'match-1', rivalName: 'Ada', label: 'Saved deck', cards: [card(40), card(41), card(44)], faceHp: 30, onSettled: () => {},
+      },
+    });
+    expect(opponentSlots()).toHaveLength(0);
+    await advanceUntil(() => button('End Turn'));
+    await throughChucksTurn();
+    expect(opponentSlots()).toHaveLength(0);
+    expect(said).toContain('Emergency Fluff Job did nothing. Already full.');
+  });
+
+  it('runs up no bill for On the Tab, which dealt a handless Chuck no cards', async () => {
+    await dealt({
+      brawl: {
+        matchId: 'match-1',
+        rivalName: 'Ada',
+        label: 'Saved deck',
+        cards: [wall(0, { name: 'Opener Wall' }), card('ck-on-the-tab'), wall(1), wall(2)],
+        faceHp: 30,
+        onSettled: () => {},
+      },
+    });
+    await advanceUntil(() => button('End Turn'));
+    await throughChucksTurn();
+    expect(said).toContain('On the Tab. He plays off the top of the deck, so no cards and no bill.');
+    expect(opponentSlots()).toHaveLength(1);
+    // The bill used to come due at the start of his next turn: 2 HP for nothing.
+    await throughChucksTurn();
+    expect(chuckHealth()).toEqual({ now: 30, max: 30 });
+    expect(said.join(' ')).not.toContain('pays the tab');
+  });
+
+  it('spends a special whose effect nothing resolves, rather than seating it among the creatures', async () => {
+    const mystery = {
+      id: 'zz-mystery', name: 'Mystery Round', type: 'special', effect: 'zap', amount: 1, cost: 1,
+      attack: 0, defense: 0, rarity: 'common',
+    };
+    await dealt({ daily: night([wall(0, { name: 'Opener Wall' }), mystery, wall(1), wall(2)]) });
+    await advanceUntil(() => button('End Turn'));
+    await throughChucksTurn();
+    expect(opponentSlots()).toHaveLength(1);
+    expect(opponentSlots()[0].textContent).toContain('Opener Wall');
+    expect(said).toContain('Mystery Round did nothing the bar recognises.');
+  });
+});
+
+// The energy rail reads "left/maximum". The maximum read the plain curve and the
+// house rule but not the night's opening bonus, so an Open Bar night, which
+// deals 4 on turn 1, opened on "4/3" and told a screen reader "4 of 3 energy".
+describe('GameBoard energy rail', () => {
+  const night = (modifierId) => ({
+    key: '2026-12-01',
+    modifier: MODIFIERS.find((mod) => mod.id === modifierId),
+    crewName: 'The Door Staff',
+    deck: ALL_CARDS.filter((card) => card.type === 'action').slice(0, 6),
+  });
+  const heard = () => [...container.querySelectorAll('.sr-only')]
+    .map((el) => el.textContent).find((text) => text.endsWith(' energy'));
+
+  beforeEach(() => {
+    useGameStore.setState(useGameStore.getInitialState(), true);
+    useGameStore.setState({ difficulty: 'normal', firstFightSeen: true });
+  });
+
+  it('counts the night\'s opening bonus in the turn\'s maximum', async () => {
+    await renderBoard({ onBackToMenu: () => {}, daily: night('open-bar') });
+    await act(() => new Promise((resolve) => { setTimeout(resolve, 700); })); // the draw phase
+    expect(container.querySelector('[data-energy]').textContent).toBe('4/4');
+    expect(heard()).toBe('4 of 4 energy');
+  });
+
+  it('keeps the plain curve on a night with no bonus', async () => {
+    await renderBoard({ onBackToMenu: () => {}, daily: night('short-pour') });
+    await act(() => new Promise((resolve) => { setTimeout(resolve, 700); }));
+    expect(container.querySelector('[data-energy]').textContent).toBe('3/3');
+    expect(heard()).toBe('3 of 3 energy');
+  });
+});
+
+// A Hungover bear sits out the turn after it swings, and Chuck's Eggnog and
+// Off-Duty Chuck sit bears out too. Only a ready creature is a button, so the
+// keyboard was held to it; a tap on the sitting bear still reached the board,
+// which refused a trap, a bear that had just arrived and one that had swung, and
+// nothing else, so the pointer opened the prompt and the swing landed.
+describe('GameBoard sit-outs', { timeout: 60_000 }, () => {
+  const advance = (ms) => act(async () => { vi.advanceTimersByTime(ms); });
+  const advanceUntil = async (done, limitMs = 12000) => {
+    for (let waited = 0; !done() && waited < limitMs; waited += 100) await advance(100);
+    expect(done(), 'the board never got there').toBeTruthy();
+  };
+  const opponentSlots = () => [...container.querySelectorAll('[data-field="opponent"]')];
+  const wall = (n) => ({
+    id: 990 + n, name: 'Test Wall', attack: 0, defense: 40, type: 'action', cost: 99,
+    ability: 'none', rarity: 'common', instanceId: `o-wall-${n}`,
+  });
+  // Hank hits for 3 and the wall has 40: what is left says how often he swung.
+  const swings = () => (40 - Number(opponentSlots()[0].textContent.match(/(\d+) of 40 HP/)[1])) / 3;
+  let probeRoot;
+  const seen = [];
+
+  beforeEach(async () => {
+    useGameStore.setState(useGameStore.getInitialState(), true);
+    useGameStore.setState({ difficulty: 'normal', firstFightSeen: true, currentDeck: Array(10).fill(22) });
+    fixedCrew.cards = Array.from({ length: 8 }, (_, n) => wall(n));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    // The board shows its toasts through the Toaster, which is not mounted here;
+    // this reads the same one-toast-at-a-time line.
+    resetToasts();
+    seen.length = 0;
+    const Probe = () => { seen.push(useToast().toasts); return null; };
+    probeRoot = createRoot(document.createElement('div'));
+    await act(async () => probeRoot.render(<Probe />));
+  });
+  afterEach(async () => {
+    await act(async () => probeRoot.unmount());
+    resetToasts();
+    vi.useRealTimers();
+    fixedCrew.cards = null;
+  });
+
+  // Turn 1 plays Hank, turn 2 swings him, so turn 3 finds him sitting.
+  const toTheMorningAfter = async () => {
+    await renderBoard({ onBackToMenu: () => {} });
+    await advanceUntil(() => button('End Turn'));
+    await act(async () => container.querySelector('[aria-label="Play Hungover Hank"]').click());
+    await act(async () => button('End Turn').click());
+    await advanceUntil(() => !button('End Turn'));
+    await advanceUntil(() => button('End Turn'));
+    await act(async () => container.querySelector('[aria-label="Select Hungover Hank to attack"]').click());
+    await act(async () => opponentSlots()[0].click());
+    expect(swings()).toBe(1);
+    await act(async () => button('End Turn').click());
+    await advanceUntil(() => !button('End Turn'));
+    await advanceUntil(() => button('End Turn'));
+  };
+
+  it('does not start an attack when a hungover bear is tapped, and says why', async () => {
+    await toTheMorningAfter();
+    // He is no button, as before. A tap still lands on the slot.
+    expect(container.querySelector('[aria-label="Select Hungover Hank to attack"]')).toBeNull();
+    await act(async () => container.querySelector('[data-field="player"]').click());
+    expect(container.querySelector('[data-strike-preview]')).toBeNull();
+    const toast = seen.at(-1)[0];
+    expect(toast.title).toBe('Sleeping it off');
+    expect(toast.description).toBe('Hungover Hank is hungover. It cannot attack this turn.');
+    // And nothing was armed for the next tap to land on.
+    await act(async () => opponentSlots()[0].click());
+    expect(swings()).toBe(1);
+  });
+
+  it('lets him swing again once the morning is over', async () => {
+    await toTheMorningAfter();
+    await act(async () => button('End Turn').click());
+    await advanceUntil(() => !button('End Turn'));
+    await advanceUntil(() => button('End Turn'));
+    await act(async () => container.querySelector('[aria-label="Select Hungover Hank to attack"]').click());
+    await act(async () => opponentSlots()[0].click());
+    expect(swings()).toBe(2);
+  });
+});
+
+// Eggnog's Nice coin takes back the sitting its own pour added, not a hangover
+// the bear had earned. A table of nothing but bears that swung last turn leaves
+// the pour no one fresh, so it falls back to one that is already sitting out,
+// and the coin used to wake it, on either side of the table. The board asks
+// resolveArrival to keep that hangover at both of its call sites; the PvP
+// engine, which shares the function, does not (arrivals.test.js pins both), so
+// dropping the option from the board would put the old result back unnoticed.
+describe("GameBoard Eggnog's Nice coin", { timeout: 60_000 }, () => {
+  const advance = (ms) => act(async () => { vi.advanceTimersByTime(ms); });
+  const advanceUntil = async (done, limitMs = 12000) => {
+    for (let waited = 0; !done() && waited < limitMs; waited += 100) await advance(100);
+    expect(done(), 'the board never got there').toBeTruthy();
+  };
+  const opponentSlots = () => [...container.querySelectorAll('[data-field="opponent"]')];
+  const playerSlots = () => [...container.querySelectorAll('[data-field="player"]')];
+  // The chip is what a player sees on a bear that sits this turn out.
+  const sittingOut = (slot) => slot.querySelector('[data-status-chip]')?.textContent === 'Hungover';
+  const card = (id) => ALL_CARDS.find((c) => c.id === id);
+  // A creature that hurts no one and takes a lot to clear, so what is on a table
+  // stays put. `cost` is what keeps Chuck from playing it, or lets him.
+  const wall = (n, over = {}) => ({
+    id: 990 + n, name: `Test Wall ${n}`, attack: 0, defense: 40, type: 'action', cost: 99,
+    ability: 'none', rarity: 'common', ...over,
+  });
+  // The announcer keeps the last eight entries, and a turn of Chuck's writes
+  // more than that, so what was said is kept as it is added.
+  let said = [];
+  let listening = null;
+  const listen = () => {
+    said = [];
+    listening = new MutationObserver((records) => {
+      records.forEach((record) => record.addedNodes.forEach((node) => said.push(node.textContent)));
+    });
+    listening.observe(container.querySelector('[role="log"]'), { childList: true });
+  };
+  // The deal shuffles with Math.random; 0.9999 swaps nothing, so Chuck's crew
+  // is dealt in the order written.
+  const deal = async () => {
+    const roll = vi.spyOn(Math, 'random').mockReturnValue(0.9999);
+    try {
+      await renderBoard({ onBackToMenu: () => {} });
+    } finally {
+      roll.mockRestore();
+    }
+    listen();
+    await advanceUntil(() => button('End Turn'));
+  };
+  const endTurn = async () => {
+    await act(async () => button('End Turn').click());
+    await advanceUntil(() => !button('End Turn'));
+    await advanceUntil(() => button('End Turn'));
+  };
+  // Math.random reading 0 takes the first of a pool and flips Nice, which is
+  // the coin the nog needs to come up. Held only for the moves that pour.
+  const underNiceCoin = async (move) => {
+    const roll = vi.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      await move();
+    } finally {
+      roll.mockRestore();
+    }
+  };
+
+  beforeEach(() => {
+    useGameStore.setState(useGameStore.getInitialState(), true);
+    useGameStore.setState({ difficulty: 'normal', firstFightSeen: true });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  });
+  afterEach(() => {
+    listening?.disconnect();
+    vi.useRealTimers();
+    fixedCrew.cards = null;
+  });
+
+  it("keeps the player's bear sitting out when Chuck's Eddie pours for it and the coin comes up Nice", async () => {
+    useGameStore.setState({ currentDeck: Array(10).fill(22) });
+    // Chuck's three energy go on the filler his first turn, so Eddie is his
+    // second turn's play, after the player's Hank has swung.
+    fixedCrew.cards = [wall(0), wall(1, { cost: 3 }), card('xm-nog'), wall(2)];
+    await deal();
+    await act(async () => container.querySelector('[aria-label="Play Hungover Hank"]').click());
+    await endTurn();
+    await act(async () => container.querySelector('[aria-label="Select Hungover Hank to attack"]').click());
+    await act(async () => opponentSlots()[0].click());
+    await underNiceCoin(endTurn);
+    // Eddie arrived and poured for the only bear on the player's table, the
+    // morning after he swung.
+    expect(opponentSlots().map((slot) => slot.textContent).join(' ')).toContain('Eggnog Eddie');
+    expect(said).toContain('Eggnog Eddie poured for Hungover Hank. It agreed with him. +1 attack.');
+    // The coin took back only the sitting the pour added. Hank's own stays.
+    expect(sittingOut(playerSlots()[0])).toBe(true);
+    expect(container.querySelector('[aria-label="Select Hungover Hank to attack"]')).toBeNull();
+  });
+
+  it("keeps Chuck's bear sitting out when the player's Eddie pours for it and the coin comes up Nice", async () => {
+    useGameStore.setState({ currentDeck: Array(10).fill('xm-nog') });
+    // Hank is his opener: he cannot swing on his first turn, swings on his
+    // second and is sitting out through the player's third.
+    fixedCrew.cards = [card(22), wall(1), wall(2)];
+    await deal();
+    await endTurn();
+    await endTurn();
+    expect(opponentSlots()).toHaveLength(1);
+    expect(sittingOut(opponentSlots()[0])).toBe(true);
+    await underNiceCoin(async () => {
+      await act(async () => container.querySelector('[aria-label="Play Eggnog Eddie"]').click());
+    });
+    expect(said).toContain('Eggnog Eddie poured for Hungover Hank. It agreed with him. +1 attack.');
+    expect(sittingOut(opponentSlots()[0])).toBe(true);
   });
 });

@@ -1,6 +1,8 @@
 // Chuck's bar service. Pure, so the board, the headless sim and the tests
 // share one resolution of his drinks. A card the engine does not know
-// returns null and the older heal / draw / buff path is left alone.
+// returns null and the older heal / draw / buff path is left alone. That path
+// is the player's own, on the board; Chuck, who holds no hand, settles the
+// same three cards in playPlainSpecial below.
 //
 // Last call is the same 5 HP the board already uses (LAST_CALL_HP).
 
@@ -141,6 +143,89 @@ export const commitBarSpecial = (side, card) => {
     buff: bar.buff || 0,
     healed: bar.healed || 0,
   };
+};
+
+/**
+ * The plain specials (heal, buff, draw) and On the Tab, for a side that plays
+ * straight off its deck and holds no hand: Chuck. The player's own heal, buff
+ * and draw stay on the board's older path, which floats the numbers off the
+ * face and toasts a wasted play. Chuck had no path at all, so a plain special
+ * in his crew (the nightly Door Staff, the Disgraced, the Closing Shift, any
+ * ghost deck) was laid on his table as a creature with no health: his heal
+ * never healed, his buff never buffed, and the card sat in one of his three
+ * seats, a legal target, with its rules text on it.
+ *
+ * A heal and a buff land as the PvP engine lands them (a Pour on the side tops
+ * the heal; a buff is for creatures, never a trap). A draw has nowhere to
+ * land, so it is spent. So is On the Tab: the bill is the price of the cards,
+ * and none were dealt, so none is run up. (The player's own tab comes due
+ * whether or not the draw found a card, because a hand can be full or a deck
+ * dry. Nothing is ever dealt to a side with no hand.)
+ *
+ * Same result shape as commitBarSpecial, so the board settles either one with
+ * the same lines. Returns null for any other card, the bar's own included.
+ */
+export const playPlainSpecial = (side, card) => {
+  if (!card || card.type !== 'special') return null;
+  const amount = amountOf(card);
+  const field = side.field || [];
+  const settled = (over) => ({
+    health: side.health,
+    field,
+    hand: side.hand || [],
+    deck: side.deck || [],
+    drawn: 0,
+    healed: 0,
+    topped: 0,
+    buff: 0,
+    energyCut: 0,
+    due: 0,
+    ...over,
+  });
+
+  switch (card.effect) {
+    case 'heal': {
+      const health = Math.max(0, Number(side.health) || 0);
+      const maxHealth = Math.max(1, Number(side.maxHealth) || 30);
+      const healed = Math.min(Math.max(0, maxHealth - health), amount + pourExtra(field));
+      return settled({
+        effect: 'heal',
+        health: health + healed,
+        healed,
+        log: healed
+          ? `${card.name} puts ${healed} back.`
+          : `${card.name} did nothing. Already full.`,
+      });
+    }
+    case 'buff': {
+      let pumped = 0;
+      const next = field.map((on) => {
+        if (on?.type !== 'action') return on;
+        pumped += 1;
+        return { ...on, attack: (on.attack || 0) + amount };
+      });
+      return settled({
+        effect: 'buff',
+        field: next,
+        buff: pumped ? amount : 0,
+        log: pumped
+          ? `${card.name} pumps the table by ${amount}.`
+          : `${card.name} did nothing. Nobody on the table to pump.`,
+      });
+    }
+    case 'draw':
+      return settled({
+        effect: 'draw',
+        log: `${card.name} draws nothing. He plays off the top of the deck.`,
+      });
+    case 'onTab':
+      return settled({
+        effect: 'onTab',
+        log: `${card.name}. He plays off the top of the deck, so no cards and no bill.`,
+      });
+    default:
+      return null;
+  }
 };
 
 export const energyAfterCut = (energy, cut) => Math.max(0, (Number(energy) || 0) - Math.max(0, Number(cut) || 0));

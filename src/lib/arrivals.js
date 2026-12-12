@@ -26,14 +26,23 @@ const enemyCreatures = (field) => field
   .map((card, index) => ({ card, index }))
   .filter((row) => row.card.type === 'action');
 
+// `wasHungover` is what the target had before the spill. A table that is
+// already wholly sitting out leaves the pour no one fresh to sit down, so it
+// falls back to every creature, and a Nice coin that hands back only the
+// hangover the spill added needs to know the target had one already
+// (resolveArrival's `keepEarnedHangover`).
 export const spillEggnog = (enemyField, random = Math.random) => {
   const field = clone(enemyField);
   const options = enemyCreatures(field).filter((row) => !row.card.hungover);
   const pool = options.length ? options : enemyCreatures(field);
-  if (!pool.length) return { enemyField: field, target: null };
+  if (!pool.length) return { enemyField: field, target: null, wasHungover: false };
   const picked = pool[pickIndex(pool.length, random)];
   const target = { ...picked.card, hungover: true };
-  return { enemyField: replaceAt(field, picked.index, target), target };
+  return {
+    enemyField: replaceAt(field, picked.index, target),
+    target,
+    wasHungover: !!picked.card.hungover,
+  };
 };
 
 export const regiftAttack = (ownField, enemyField, instanceId, random = Math.random) => {
@@ -105,6 +114,17 @@ const applyCoin = ({ card, face, ownHp, enemyHp, maxHp }) => {
 /**
  * The arriving card is already on `ownField`. Returns the table after the
  * arrival, plus what the faces owe.
+ *
+ * `keepEarnedHangover` is the single-player board's rule for Eggnog: a Nice
+ * coin hands back the sitting its own pour added, never a hangover the target
+ * had earned by swinging. It is off unless a caller asks, on purpose. The Pub
+ * Brawl engine, the edge functions that walk a stored log again and the
+ * headless sim all call this with no option, and a replay's hash was taken
+ * with a Nice coin waking a bear that was already sitting out. Whether that
+ * bear wakes decides whether its next swing is legal, so a changed default
+ * would fail a log that walked when it was stored. Moving the engine over is
+ * an engine-version decision (ENGINE_VERSION in combat/engine.js), not this
+ * function's.
  */
 export const resolveArrival = ({
   card,
@@ -114,6 +134,7 @@ export const resolveArrival = ({
   enemyHp,
   random = Math.random,
   maxHp = 30,
+  keepEarnedHangover = false,
 }) => {
   const logs = [];
   let own = clone(ownField);
@@ -135,8 +156,9 @@ export const resolveArrival = ({
     // time Eddie keeps the round and hits harder.
     const lands = spilled.target && flipCoin(random) === 'naughty';
     if (spilled.target && !lands) {
+      const hungover = keepEarnedHangover ? spilled.wasHungover : false;
       enemy = enemy.map((row) => (
-        row.instanceId === spilled.target.instanceId ? { ...row, hungover: false } : row
+        row.instanceId === spilled.target.instanceId ? { ...row, hungover } : row
       ));
     }
     if (!spilled.target || !lands) {

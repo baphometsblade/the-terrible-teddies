@@ -1,7 +1,7 @@
 import {
   damageToCreatureHp, resolveCreatureHit, rallyField, effectiveCost, effectiveAttack,
   canAttack, canSwingFace, readyCreatures, pickBlackoutTarget, getValidTargets,
-  gainedFuryStack, describeBlockedTarget,
+  gainedFuryStack, describeBlockedTarget, describeCantAttack,
 } from './battleUtils';
 
 describe('damageToCreatureHp (creature-HP model)', () => {
@@ -307,6 +307,95 @@ describe('canAttack / readyCreatures (summoning sickness)', () => {
     expect(canSwingFace(settled)).toBe(true);
     expect(canSwingFace(creature({ ability: 'rush', summoningSick: true, hasAttacked: true }))).toBe(false);
     expect(canSwingFace(creature({ summoningSick: false }))).toBe(true);
+  });
+});
+
+describe('describeCantAttack (the words for canAttack\'s refusal)', () => {
+  const creature = (over = {}) => ({ type: 'action', name: 'Hank', attack: 2, defense: 2, ...over });
+
+  it('answers null for a creature that can swing', () => {
+    expect(describeCantAttack(creature())).toBeNull();
+    expect(describeCantAttack(creature({ ability: 'rush', summoningSick: true }))).toBeNull();
+  });
+
+  it('names a Hungover bear that is sitting out, which the tap used to let swing', () => {
+    const [morning] = readyCreatures([creature({ ability: 'hungover', pendingHangover: true, hasAttacked: true })]);
+    expect(canAttack(morning)).toBe(false);
+    expect(describeCantAttack(morning)).toEqual({
+      title: 'Sleeping it off',
+      description: 'Hank is hungover. It cannot attack this turn.',
+    });
+  });
+
+  it('names a kissed bear', () => {
+    expect(describeCantAttack(creature({ kissed: true }))).toEqual({
+      title: 'Still blushing',
+      description: 'Hank was kissed. It cannot attack this turn.',
+    });
+    // A Quickie that was kissed is not sick as far as the rule goes: it is the kiss.
+    expect(describeCantAttack(creature({ ability: 'rush', summoningSick: true, kissed: true })).title)
+      .toBe('Still blushing');
+  });
+
+  it('keeps the words the board already used for the other three refusals', () => {
+    expect(describeCantAttack({ type: 'trap', name: 'Read Receipt' })).toEqual({
+      title: 'Let it come to you',
+      description: 'Read Receipt springs automatically when an enemy strikes it.',
+    });
+    expect(describeCantAttack(creature({ summoningSick: true }))).toEqual({
+      title: 'Still finding the floor',
+      description: 'Hank only just staggered in \u2014 it can swing from your next turn.',
+    });
+    expect(describeCantAttack(creature({ hasAttacked: true }))).toEqual({
+      title: 'Needs a minute',
+      description: 'Hank has already attacked this turn',
+    });
+  });
+
+  it('says what a special is, if one ever reaches the table', () => {
+    expect(describeCantAttack({ type: 'special', name: 'Pep Talk' })).toEqual({
+      title: 'Nothing to swing',
+      description: 'Pep Talk is not a creature.',
+    });
+  });
+
+  // The reason and the rule must never disagree: a reason for a card canAttack
+  // allows blocks a legal swing, and a refusal with no reason is the silent
+  // no-op, or the swing that lands. Walk every combination of what gates a swing.
+  it('gives a reason for exactly the cards canAttack refuses', () => {
+    let refused = 0;
+    let allowed = 0;
+    for (const type of ['action', 'trap', 'special']) {
+      for (const ability of ['none', 'rush', 'hungover']) {
+        for (const flags of Array.from({ length: 16 }, (_, n) => n)) {
+          const card = {
+            type,
+            name: 'Card',
+            ability,
+            summoningSick: !!(flags & 1),
+            hasAttacked: !!(flags & 2),
+            hungover: !!(flags & 4),
+            kissed: !!(flags & 8),
+          };
+          const reason = describeCantAttack(card);
+          const label = JSON.stringify(card);
+          if (canAttack(card)) {
+            expect(reason, `${label} can swing but was given a reason`).toBeNull();
+            allowed += 1;
+          } else {
+            expect(reason, `${label} cannot swing and was given no reason`).not.toBeNull();
+            // A toast title is one line, and the description names the card.
+            expect(reason.title).toMatch(/^[^\n]+$/);
+            expect(reason.description).toContain('Card');
+            refused += 1;
+          }
+        }
+      }
+    }
+    // Guard the guard: 3 types x 3 abilities x 16 flag sets. Only a creature
+    // with nothing on it can swing, and a Quickie can swing sick as well.
+    expect(allowed).toBe(4);
+    expect(refused).toBe(140);
   });
 });
 
