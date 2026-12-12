@@ -98,12 +98,27 @@ The sections below are numbered by topic, not by time. Followed from the top,
 they would set the salt and promote the form before the proof. This is the
 order; each row names where the detail is.
 
+Every command in this guide acts on project `wqdrbywcktxgytkyqcco`, by name or,
+for `npm run deploy:supabase`, by default; a query pasted into the SQL editor
+acts on whichever project the dashboard has open. That ref is the one in
+`supabase/config.toml`, the default of `scripts/deploy-supabase.sh` and the
+fallback built into `src/utils/supabaseClient.js`. Nothing in this repository
+says that it is the project that serves players, and these commands set
+payment secrets on it, so confirm that before step 1. The live site's own
+requests go to `<ref>.supabase.co` (the browser's network panel shows the
+host), and the Vercel project may build the site with a `VITE_SUPABASE_URL` of
+its own. If the project is another one, change the ref in every command below
+and set `SUPABASE_PROJECT_REF` for the deploy script and, as the Actions secret
+of that name, for the workflow: an unset or empty value falls back to the ref
+above. The script prints a `Project:` line naming its target before it sends
+anything.
+
 | Step | Do | Where | A player sees, until the next step |
 | --- | --- | --- | --- |
 | 1 | If Stripe is selling today, set the secret `PAYMENT_PROVIDER=stripe`. | "Stripe is shut on the server too" | Nothing. It has to be on before the Stripe checkout function is deployed, which any Deploy Supabase run does. |
 | 2 | Run the read-only duplicate-reference query on the live `purchases` table and clear any row it returns. | Section 8 | Nothing. A repeated reference makes migration `20261212110000` refuse, and a refusal stops the Deploy Supabase run at that file. |
 | 3 | Merge to `main`. | Section 2 | The web bundle is live at once. The SQL and the functions follow when the workflow or `npm run deploy:supabase` runs, and the table in section 2 gives each state in between. The shop is whatever the build's `VITE_PAYMENT_PROVIDER` chooses, as before; nothing here changes it until step 9. |
-| 4 | Read the secrets the project holds (`supabase secrets list`, names only) and set the ones that are not the salt. | Section 1, first command | Nothing. |
+| 4 | Read which secrets the project holds (`supabase secrets list`, which does not show their values) and set the ones that are not the salt. | Section 1, first command | Nothing. |
 | 5 | In the CCBill admin: the webhook URL and the five events, then the FlexForm, steps 1 to 4, leaving the form unpromoted. | Sections 3 and 4 | Nothing. |
 | 6 | Prove the address header with the throwaway function: steps 1 to 5. | Section 7 | Nothing. |
 | 7 | Set the salt, the allowlist and `DENO_ENV=production` in one command. | Section 1, second command | Nothing: the form is not live and the web build is not on `ccbill`. |
@@ -149,9 +164,10 @@ the point.
 
 ## 1. Supabase secrets
 
-Set these on project `wqdrbywcktxgytkyqcco` (Dashboard → Edge Functions → Secrets,
-or the CLI). Do not put them in the frontend or in git. To see which secrets the
-project already holds (names only, never the values):
+Set these on project `wqdrbywcktxgytkyqcco`, after confirming it is the project
+that serves players ("The order to do it in" says how), in Dashboard → Edge
+Functions → Secrets or with the CLI. Do not put them in the frontend or in git.
+To see which secrets the project already holds, without their values:
 `supabase secrets list --project-ref wqdrbywcktxgytkyqcco`.
 
 They go on in two commands, because the salt is the till's switch and waits
@@ -266,7 +282,7 @@ So the first deploy that carries the rule can turn a list that worked, by
 letting everyone in, into a webhook that takes no post at all, and a buyer then
 waits as the last column above says.
 
-`supabase secrets list` shows names only, so the value cannot be read back.
+`supabase secrets list` does not show the values, so the value cannot be read back.
 Before that deploy, set `CCBILL_WEBHOOK_IPS` again, to the value in the second
 command of section 1 or to your own list written as the secrets table says: a
 secret set to what it already holds changes nothing, and every version reads a
@@ -330,9 +346,12 @@ only. `ccbill-checkout` keeps JWT verification and also checks the bearer token
 itself.
 
 ```bash
-supabase functions deploy ccbill-checkout --project-ref wqdrbywcktxgytkyqcco
-supabase functions deploy ccbill-webhook --project-ref wqdrbywcktxgytkyqcco --no-verify-jwt
+supabase functions deploy ccbill-checkout --project-ref wqdrbywcktxgytkyqcco --use-api
+supabase functions deploy ccbill-webhook --project-ref wqdrbywcktxgytkyqcco --use-api --no-verify-jwt
 ```
+
+`--use-api` is the flag `scripts/deploy-supabase.sh` passes to every function
+deploy it runs, so a by-hand deploy and the script go out the same way.
 
 ## 3. Webhook URL
 
@@ -565,6 +584,13 @@ curl -4 -sS -X POST \
   -d "{\"eventType\":\"NewSaleSuccess\",\"subscriptionId\":\"${SUB}\",\"transactionId\":\"txn-test-1\",\"billedInitialPrice\":\"0.99\",\"billedCurrencyCode\":\"840\",\"X-userId\":\"${BUYER}\",\"X-bundleId\":\"gems_small\",\"dynamicPricingValidationDigest\":\"${DIGEST}\",\"timestamp\":\"2026-11-07 12:00:00\"}"
 ```
 
+`BUYER` is the id of an account you own, because the credit and the reversal
+land on it; a value that is not a UUID is answered 500 `Invalid user binding`.
+In the SQL editor, `SELECT id FROM auth.users WHERE email = '<address>';` with
+that account's address gives it. The `user.id` in the session record that
+account's browser keeps is the same value (step 7 of section 7 says where that
+record is).
+
 Expect `{"received":true,"outcome":"credited"}`. Send the same body again and
 expect `"outcome":"duplicate"` and no second credit. Then void or refund that
 transaction in the CCBill admin (or POST a `Refund` with `billedInitialPrice`
@@ -617,7 +643,7 @@ can be checked from the repository.
    ```
 
    ```bash
-   supabase functions deploy echo-address --project-ref wqdrbywcktxgytkyqcco --no-verify-jwt
+   supabase functions deploy echo-address --project-ref wqdrbywcktxgytkyqcco --use-api --no-verify-jwt
    ```
 
 2. From a machine whose public IPv4 address you know, call it with forged
@@ -671,13 +697,19 @@ can be checked from the repository.
    build is not on `ccbill` yet: ask the function for the link yourself, by a
    POST of `{"bundle_id":"gems_small"}` to
    `https://wqdrbywcktxgytkyqcco.supabase.co/functions/v1/ccbill-checkout` with
-   your own session token as the bearer. The `url` in the answer is the link.
-   `Webhook rejected: Forbidden <address>` with an IPv6 address in it means the
-   list is shutting out the very caller it exists for; `no client address`
-   means the header is not the one the platform sets; `Webhook not configured:
-   CCBILL_WEBHOOK_IPS entry "..." is not an IPv4 address or an IPv4 block
-   written address/1-32` means an entry of the list cannot be read (a space
-   inside `address/32` is the usual cause), and then no post reaches the
+   your own session token as the bearer (an `Authorization: Bearer <token>`
+   header). The token is the `access_token` in the session record that the
+   signed-in game page keeps in the browser's local storage under
+   `sb-<ref>-auth-token`, where `<ref>` is the first label of the Supabase URL;
+   the browser's developer tools show it. It is short-lived (an hour, unless the
+   project's token lifetime was changed) and it is a password for that account,
+   so keep it out of notes, tickets and commits. The `url` in the answer is the
+   link. `Webhook rejected: Forbidden <address>` with an IPv6 address in it
+   means the list is shutting out the very caller it exists for; `no client
+   address` means the header is not the one the platform sets; `Webhook not
+   configured: CCBILL_WEBHOOK_IPS entry "..." is not an IPv4 address or an IPv4
+   block written address/1-32` means an entry of the list cannot be read (a
+   space inside `address/32` is the usual cause), and then no post reaches the
    address check at all.
 
 B is met only when steps 1 to 7 have all passed. Until then the form stays
