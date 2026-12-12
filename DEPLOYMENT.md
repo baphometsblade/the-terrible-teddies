@@ -22,7 +22,7 @@ is the Stripe setup, for as long as Stripe is selling.
 | --- | --- | --- | --- |
 | Web client | `src/`, `public/`, `api/`, `vercel.json` | A Vercel build of `main` | At the merge, if the Vercel project builds `main` by itself (`docs/LOCAL_CI.md` says it may not; then `npx vercel --prod`). Variables are read at build time. |
 | Database | `supabase/migrations/` | `npm run deploy:supabase`, the Deploy Supabase workflow, or the SQL editor | Only when one of those runs. |
-| Edge functions | `supabase/functions/` | The same script and workflow, or `npx supabase functions deploy <name>` | Same. The Pub Brawl and replay functions bundle files from `src/` (engine, deck rules, replay codec, season catalog), so a change there is a function change. |
+| Edge functions | `supabase/functions/` | The same script and workflow, or `npx supabase functions deploy <name>` | Same. The Pub Brawl and replay functions bundle files from `src/` (engine, deck rules, replay codec, season catalog), so a change there is a function change. The workflow starts for thirty of those `src/` files (part A); a script run by hand always deploys all eleven. |
 | Function secrets | none, never in git | Dashboard, Edge Functions, Secrets, or `npx supabase secrets set` | By hand. |
 | Pub Brawl clock | `supabase/ops/pub_brawl_schedule.sql` | The SQL editor, once per project | By hand. |
 
@@ -37,9 +37,11 @@ reliability.
 ## Taking the December 2026 hardening wave live
 
 The wave is every change after `e3045d55`, the commit `main` was on before it.
-It adds 19 migrations (`20261212100000` to `20261212160000`), changes eight of
-the eleven Edge Functions, adds secrets and variables, and ships a client
-written against the new database. Two facts shape the whole runbook. The client
+It adds 21 migrations (`20261212100000` to `20261212180000`; two of them,
+`20261212110100` and `20261212150200`, were edited after their first commit, so
+B3 checks what the project holds before you apply them), changes eight of the
+eleven Edge Functions, adds secrets and variables, and ships a client written
+against the new database. Two facts shape the whole runbook. The client
 reaches players at the merge and the database and functions do not, and a
 browser keeps the bundle it already has for days. So an old client will meet the
 new server, and a new client can meet the old one. Part A says what each meeting
@@ -58,7 +60,11 @@ collide with the numbered sections below.
    `main` by itself.
 2. Run the probes (part B). They only read. Stop if the duplicate-reference
    query returns a row, if an older migration is missing from the project, or if
-   the dry-run lists files other than part C expects.
+   the dry-run lists files other than part C expects. B3 also answers what the
+   dry-run cannot: whether the project already holds an earlier draft of
+   `20261212110100` or `20261212150200`. The script applies a file only when the
+   project's history does not list its name, so an earlier draft stays for good
+   unless you replace it by hand before step 6 (B3 says how).
 3. Look at the counts the migrations will delete or rewrite (part B), decide
    they are what you expect, and look at the project's backups (part G). Those
    deletions cannot be undone.
@@ -90,24 +96,48 @@ Merging to `main` is one event for the client and, depending on one setting you
 have to check, possibly two more for the database and the functions.
 
 **The deploy workflow can do the database and functions for you, whether you
-want it to or not.** `.github/workflows/deploy-supabase.yml` runs on every push
-to `main` that touches `supabase/migrations/`, `supabase/functions/`,
-`supabase/config.toml`, `scripts/deploy-supabase.sh` or the workflow itself, and
-this merge touches the migrations, the functions, the script and the workflow.
-It applies every migration the project has not recorded, in filename order (job
+want it to or not.** `.github/workflows/deploy-supabase.yml` runs on a push to
+`main` that changes `supabase/migrations/**`, `supabase/functions/**`,
+`supabase/config.toml`, `scripts/deploy-supabase.sh`, the workflow file itself or
+one of thirty files under `src/`, and from the Actions tab's "Run workflow"
+button. The thirty are the files the functions bundle when they deploy (the
+match engine and the card tables it deals from, the Pub Brawl views, lines and
+timing, the replay codec, the daily reward table, the login streak and the
+season catalogue); the list is the workflow's `on.push.paths`, and
+`src/utils/deployScripts.test.js` fails the unit run, naming the file, when a
+function imports a `src/` file that list lacks. A change to the interface alone
+starts nothing, and neither does anything under `supabase/ops/` or
+`supabase/bootstrap.sql`. This merge changes migrations, functions, the script,
+the workflow and some of those `src/` files, so it starts the workflow. The run
+applies every migration the project has not recorded, in filename order (job
 `migrate`), and then, only if that succeeded, redeploys all eleven functions
 (job `functions`), with whatever secrets exist at that moment. If one migration
 fails, the files before it stay applied, the functions job does not start, and
 the project is left on the old functions over a partly migrated database (row 4
 of the table below, less complete). Nothing tells you but the run, so read it.
 
+**A redeploy is a no-op only when the project already matches `main`.** The
+workflow compares nothing: the `functions` job deploys all eleven every time,
+and the `migrate` job applies every file the project's history does not list. A
+run started a week from now by a `src/` file is harmless only if the deployed
+functions already equal `main`. If any of this wave's function changes are
+still undeployed when it starts, that run deploys them unattended, with
+whatever secrets exist at that moment, and the one that hurts is
+`create-checkout-session`: its new version answers "Gem shop opening soon"
+unless `PAYMENT_PROVIDER` is `stripe`, so a Stripe till that was selling
+stops. Finish the wave by hand before the merge, or merge knowing the run will
+finish it.
+
 `docs/LOCAL_CI.md` records GitHub Actions as locked over a billing issue on this
 account. A locked account starts no run, and nothing reaches Supabase until you
 run the script yourself. Do not rely on that: if billing has been fixed since,
-the paragraph above is what happens at the merge. Either way, do parts B to F
+the paragraphs above are what happens at the merge. Either way, do parts B to F
 before merging. With Actions working, its run on the merge then finds every
 migration already recorded, skips them, and redeploys the functions you
-deployed a few minutes earlier.
+deployed a few minutes earlier. While it stays locked, a later change to one of
+the thirty `src/` files reaches the functions only when you run
+`npm run deploy:supabase -- --no-migrations` yourself (`docs/LOCAL_CI.md`, "Merge
+rule").
 
 Three things only you can see:
 
@@ -133,9 +163,9 @@ would lose the battle or the match) and never while the browser is offline
 
 | State, and how you get there | What a player sees | Verdict |
 | --- | --- | --- |
-| 1. New client, old database. You merged before part C. | Settings, "Take it off the bar": "This server cannot take a deck down yet. Yours is still on the bar." and nothing comes down (`150000`). Download my data: the sentence above the button promises the whole export, the old server returns only the profile, save, gems and payments, and the line after the download names what is missing (`150300`). Friends: a handle of 25 to 32 characters finds nobody, "Nobody by that name is in the bar." (`150200`). Replays: Stop sharing says "The bar could not stop that share." and the night stays shared (`140400`). Nothing crashes. | Avoid. Wrong copy is on screen for the length of the gap. Apply `150000` to `150300` before the client or in the same step. |
-| 2. Old client (cached bundle), new database and functions. The normal state for days after the client ships. | The Friends search label "A name, or a Discord handle" finds nobody for a partial handle, because a handle now matches only whole, or for a pal (`150200`); suggestion and request rows no longer carry a Discord name, which an old client copes with (no crash). Replay saves from an old client still land, with the nickname cleaned on the server. Pub Brawl moves are unchanged: old clients send intents the new functions accept. A deck the ownership check refuses shows the server's own refusal line; a retryable server error from that check shows the generic line "The queue did not take that." Notification taps from an old service worker only focus the window. | Expected. It fades as bundles refresh. |
-| 3. New functions, old database. You deployed part D before part C. | Pub Brawl: every emote answers "slow" (HTTP 429) until `120300`; an invite is filled by the function as before until `120400`; the sweep reports `orphans: 0` until `120000`. Replays: every save answers "server" and stores nothing, so the player is not offered Watch, until `140100`; Stop sharing answers "server" until `140400`. Push: either order is safe. Stripe checkout is shut unless `PAYMENT_PROVIDER` is `stripe`. | Avoid. Part C first. |
+| 1. New client, old database. You merged before part C. | Settings, "Take it off the bar": "This server cannot take a deck down yet. Yours is still on the bar." and nothing comes down (`150000`). Download my data: the sentence above the button promises the whole export, the old server returns only the profile, save, gems and payments, and the line after the download names what is missing (`150300`). Friends: a handle of 25 to 32 characters finds nobody, "Nobody by that name is in the bar." (`150200`). The line about linked handles says only "Pals can see the handle(s) you link.": the client prints its sentences about strangers and the X handle only when the database holds the `handles_for_pals` flag, which `150200` seeds, so it promises nothing the old `find_players` does not do. There is no Blocked list and no line about lifting a block: the client reads the missing `list_blocked_players` as "no list" and the panel looks as it did (`180000`). Replays: Stop sharing says "The bar could not stop that share." and the night stays shared (`140400`). Nothing crashes. | Avoid. Wrong copy is on screen for the length of the gap. Apply `140400` and `150000` to `150300` before the client or in the same step. `150200` is the one that guards privacy: until it is applied `find_players` still hands both linked handles to anyone who searches, as it did before the wave. |
+| 2. Old client (cached bundle), new database and functions. The normal state for days after the client ships. | The Friends search label "A name, or a Discord handle" finds nobody for a partial handle, because a handle now matches only whole, or for a pal (`150200`); suggestion and request rows no longer carry a Discord name, which an old client copes with (no crash). A gang named after the house (The House, Support, Admin) is refused with the server's own sentence, "That name is spoken for" (`170000`). Replay saves from an old client still land, with the nickname cleaned on the server. Pub Brawl moves are unchanged: old clients send intents the new functions accept. A deck the ownership check refuses shows the server's own refusal line; a retryable server error from that check shows the generic line "The queue did not take that." Notification taps from an old service worker only focus the window. | Expected. It fades as bundles refresh. |
+| 3. New functions, old database. You deployed part D before part C. | Pub Brawl: every emote answers "slow" (HTTP 429) until `120300`; an invite is filled by the function as before until `120400`; the sweep reports `orphans: 0` until `120000`. Replays: every save answers "server" and stores nothing, so the player is not offered Watch, until `140100` (the function's log then says `replay_throttle missing: apply 20261212140100 before deploying replay`); Stop sharing answers "server" until `140400`. Push: either order is safe. Stripe checkout is shut unless `PAYMENT_PROVIDER` is `stripe`. | Avoid. Part C first. |
 | 4. New database, old functions. Between part C and part D, and the one you want to sit in. | No visible change. The old Pub Brawl function's second call, to the invite fill, answers "missing" and is ignored; the old function stores each move's intent, which the new size check refuses only above 2048 bytes (ordinary moves are tens of bytes). The old `replay` function never asks for the save pace, so saves work, uncapped by the function but capped by the database's own star and share limits. | Safe for as long as you like. |
 
 Any other combination is the union of two rows. The unlisted fifth case, a new
@@ -160,11 +190,13 @@ file name after the 14-digit timestamp and looks for that exact name in this
 list. Files at or before the baseline `20261107160000` are never looked at.
 Compare with the files in `supabase/migrations/` after `20261107160000_retention_marks`.
 The 14 files from `20261110120000_pack_economy` to `20261205210000_server_reward_proof`
-should already be listed, and the 19 of part C should not be. The dry-run in
-part C prints this comparison as `skip` and `would apply` lines. One of the 14
-matters to the client: its refusal of Binder space bought with earned gems
-relies on `20261205191100_pack_spend_races`, and without that migration the
-client behaves as it did before.
+should already be listed, and the 21 of part C should not be. The dry-run in
+part C prints this comparison as `skip` and `would apply` lines. A name listed
+here is skipped whatever its text is, which is why two files that were edited
+after their first commit need B3. One of the 14 matters to the client: its
+refusal of Binder space bought with earned gems relies on
+`20261205191100_pack_spend_races`, and without that migration the client
+behaves as it did before.
 
 **B2. The four older migrations the old `bootstrap.sql` lacked.** Before this
 wave `supabase/bootstrap.sql` was four migrations short of the baseline, and the
@@ -178,26 +210,50 @@ select
             and column_name = 'house_title')               as house_titles,
   to_regclass('public.ladder_players') is not null           as social_ladder,
   to_regclass('public.follows') is not null                  as social_room,
-  to_regclass('public.retention_marks') is not null          as retention_marks;
+  to_regclass('public.retention_marks') is not null          as retention_marks,
+  to_regclass('public.pvp_matches') is not null              as past_economy;
 ```
 
-All four must be `t`. If one is `f`, stop: the project was built from the old
-bootstrap file and part C cannot go in as it stands. The missing files are
-`20261107120000_retention_house_titles`, `20261107130000_social_ladder`,
-`20261107140000_social_room` and `20261107160000_retention_marks`, in that
-order. Running one by hand in the SQL editor is safe only while none of the 14
-files from `20261110120000` on is applied (B1 shows it), because an old file put
-back over a newer one replaces the newer function bodies; measured on a scratch
-database, `20261107140000_social_room.sql` stops with "cannot change return type
-of existing function" once a later migration has changed `gang_board()`. If some
-of the 14 are already applied and one of these four is missing, ask an engineer
-before running anything.
+The first four must be `t`. If one is `f`, part C cannot go in as it stands. The
+missing files are `20261107120000_retention_house_titles`,
+`20261107130000_social_ladder`, `20261107140000_social_room` and
+`20261107160000_retention_marks`, and what to do depends on the last column:
 
-**B3. Which of the 19 are already in.** Before part C every row should say
+- `past_economy` is `f` (`20261110130000_pvp_matches` is not applied): run the
+  missing files by hand in the SQL editor, in filename order, each with
+  `begin;` above and `commit;` below, then run part C. This is where the script
+  leaves such a project: it applies `20261110120000_pack_economy`, then stops at
+  `20261110130000_pvp_matches` with `relation "public.ladder_players" does not
+  exist`, and every file after it waits. Measured on a scratch database that
+  held the baseline-era files except these four: after `pack_economy`, the four
+  by hand and every later file, its functions with their grants, policies,
+  indexes and constraints matched a straight-through build (one column of
+  `players` sat one place further along).
+- `past_economy` is `t` with any of the four `f`: stop and ask an engineer
+  before running anything. An old file put back over a newer one replaces the
+  newer function bodies. Measured over a fully migrated scratch database,
+  `20261107140000_social_room.sql` stops with "cannot change return type of
+  existing function" once a later migration has changed `gang_board()`, and the
+  other three apply and put older bodies of six functions back
+  (`set_house_title`, `ladder_touch`, `report_ladder_result`,
+  `social_rate_limit`, `claim_retention_mark` and `publish_ghost`, which loses
+  the reserved-label rule of `20261212170000`).
+
+`supabase/bootstrap.sql` can also fill the gap, but it is for an empty project
+and refuses any database that holds `public.pack_catalog`, which
+`20261110120000_pack_economy` creates (section 1, "Apply the schema"); the four
+files by hand are the way that works in both states.
+
+**B3. Which of the 21 are already in.** Before part C every row should say
 `f`. After part C every row should say `t`. A `t` before you start means
-someone applied that file, or an earlier draft of it. Re-run it by hand: each
-of the 19 was run a second time on a scratch PostgreSQL 16 database that already
-had it, without error.
+someone applied that file, or the same text by hand: leave it alone, and the
+dry-run will still list it as `would apply` if the project's history does not
+name it (part C says what applying it again does). Each row asks for what the
+file's final text makes true, so a row says `f` over an earlier draft of a file
+that was edited after its first commit. Two files were: `20261212110100` and
+`20261212150200`. B3b reads those two apart, and **it is the check to run before
+anything is applied**, because the script never applies a name the project's
+history already lists.
 
 ```sql
 select m.file, m.applied
@@ -206,7 +262,7 @@ from (values
      coalesce(has_function_privilege('authenticated', to_regprocedure('public.social_uuid(text)'), 'execute'), false)),
   ('20261212110000_one_purchase_per_payment_reference', to_regclass('public.purchases_payment_intent_key') is not null),
   ('20261212110100_restore_what_was_reversed',
-     exists (select 1 from information_schema.columns where table_schema='public' and table_name='purchases' and column_name='gems_reversed')),
+     coalesce(pg_get_functiondef(to_regprocedure('public.restore_gem_purchase(text)')) like '%IF v_user_id IS NOT NULL THEN%', false)),
   ('20261212110200_battle_result_brakes',
      coalesce(pg_get_functiondef(to_regprocedure('public.sync_battle_result(boolean,integer,integer,integer)')) like '%battle_result_gap%', false)),
   ('20261212120000_pvp_orphan_matches', to_regprocedure('public.pvp_close_orphans()') is not null),
@@ -227,13 +283,64 @@ from (values
   ('20261212150000_unpublish_ghost', to_regprocedure('public.unpublish_ghost()') is not null),
   ('20261212150100_clean_names', to_regprocedure('public.social_name_reserved(text)') is not null),
   ('20261212150200_handles_for_pals',
-     coalesce(pg_get_function_result(to_regprocedure('public.list_friend_requests()')) not like '%discord_name%', false)),
+     coalesce(pg_get_function_result(to_regprocedure('public.list_friend_requests()')) not like '%discord_name%', false)
+     and exists (select 1 from public.feature_flags where key = 'handles_for_pals')),
   ('20261212150300_export_my_data_complete',
      coalesce(pg_get_functiondef(to_regprocedure('public.export_my_data()')) like '%left_out%', false)),
-  ('20261212160000_push_endpoint_allowlist', to_regprocedure('public.push_endpoint_allowed(text)') is not null)
+  ('20261212160000_push_endpoint_allowlist', to_regprocedure('public.push_endpoint_allowed(text)') is not null),
+  ('20261212170000_reserved_names_gangs_and_decks',
+     coalesce(pg_get_functiondef(to_regprocedure('public.create_gang(text,text)')) like '%social_name_reserved%', false)
+     and coalesce(pg_get_functiondef(to_regprocedure('public.publish_ghost(integer[],text)')) like '%social_name_reserved%', false)),
+  ('20261212180000_list_blocked_players', to_regprocedure('public.list_blocked_players()') is not null)
 ) as m(file, applied)
 order by m.file;
 ```
+
+**B3b. The two files that were edited after their first commit.** The script
+matches by name, so a project that applied an earlier draft of either file (by
+the script, or by hand and recorded) is skipped for good and keeps the old text.
+The earlier draft of `20261212110100` made `restore_gem_purchase` raise 23502
+for a won dispute on a sale whose account was deleted (the webhook then answers
+500 and Stripe retries for days); the earlier draft of `20261212150200` did not
+seed the `handles_for_pals` flag, so the Friends panel keeps its short line
+about handles even though the server now keeps them from strangers. Run this
+before part C; it reads one history table and two things in the schema.
+
+```sql
+select m.file,
+       exists (select 1 from supabase_migrations.schema_migrations s where s.name = m.name) as in_history,
+       m.earlier_part_in,
+       m.final_text_in
+from (values
+  ('20261212110100_restore_what_was_reversed', 'restore_what_was_reversed',
+     exists (select 1 from information_schema.columns
+             where table_schema = 'public' and table_name = 'purchases' and column_name = 'gems_reversed'),
+     coalesce(pg_get_functiondef(to_regprocedure('public.restore_gem_purchase(text)')) like '%IF v_user_id IS NOT NULL THEN%', false)),
+  ('20261212150200_handles_for_pals', 'handles_for_pals',
+     coalesce(pg_get_function_result(to_regprocedure('public.list_friend_requests()')) not like '%discord_name%', false),
+     exists (select 1 from public.feature_flags where key = 'handles_for_pals'))
+) as m(file, name, earlier_part_in, final_text_in)
+order by m.file;
+```
+
+| `in_history` | `earlier_part_in` | `final_text_in` | What it means | What to do |
+| --- | --- | --- | --- | --- |
+| `f` | `f` | `f` | Not applied. | Nothing special: part C applies the current text. |
+| `t` | `t` | `t` | Applied, current text. | Nothing. The dry-run prints `skip` for it. |
+| `t` | `t` | `f` | An earlier draft is in, and the script will skip it for good. | Replace it by hand, below, before part C. |
+| `f` | `t` | `t` | The current text was run by hand and not recorded. | Nothing to fix. Part C applies it again, which changes nothing, and records it. |
+| `f` | `t` | `f` | An earlier draft was run by hand and not recorded. | The script will apply the current text, so part C fixes it. Check B3b again afterwards. |
+
+To replace an earlier draft by hand: open the current file from your checkout
+in the SQL editor, put `begin;` on the line above and `commit;` on the line
+below, run it, and run B3b again; `final_text_in` must now say `t`. Both files
+are written to run again (`CREATE OR REPLACE`, `ADD COLUMN IF NOT EXISTS`,
+`INSERT ... ON CONFLICT DO NOTHING`), and no later file in the wave defines
+what either one defines, so nothing puts the old text back. Measured on a
+scratch database built with the earlier drafts: running the two current files
+this way made its catalogue equal to a clean build's. If the project's history
+and schema match none of the rows above, stop and ask an engineer. A project
+that has applied neither file needs nothing here.
 
 **B4. The duplicate-reference check.** `20261212110000` refuses to apply, and
 changes nothing, if two `purchases` rows share a payment reference (for a Stripe
@@ -372,20 +479,24 @@ where s.save ->> 'storageUnlocked' = 'true'
   and coalesce(u.storage, false) = false;
 ```
 
-**Stop conditions.** B4 returns a row. B2 shows an `f`. B1 shows fewer of the 14
-earlier migrations than expected. A count in B5 that you did not expect.
+**Stop conditions.** B4 returns a row. B2 shows an `f` among its first four
+columns and you have not yet filled the gap as B2 says (or `past_economy` is `t`
+beside one). B1 shows fewer of the 14 earlier migrations than expected. B3b
+shows an earlier draft you have not yet replaced. A count in B5 that you did not
+expect.
 
 ### C. The migrations
 
-All 19 are in `supabase/migrations/`, apply in filename order, and are meant to
+All 21 are in `supabase/migrations/`, apply in filename order, and are meant to
 be applied once, together. None has a down script. The third column is the
-important one: four of them delete or rewrite rows.
+important one: four of them delete or rewrite rows. Two files, `110100` and
+`150200`, were edited after their first commit: B3b is the check for them.
 
 | File (`.sql`) | What it does | Deletes or rewrites rows at apply | Goes with |
 | --- | --- | --- | --- |
 | `20261212100000_presence_policy_grant` | Lets signed-in players run `social_uuid(text)`, which the friends-presence Realtime policy needs. Before it, joining presence failed with "permission denied for function social_uuid". | No. | Friends presence. Tested only against a Realtime stub; watch the Realtime logs after the first real join (part H). |
 | `20261212110000_one_purchase_per_payment_reference` | A unique index on `purchases.payment_intent`: one payment reference, one purchase. | No. Refuses, naming up to 20 groups, and changes nothing if duplicates exist (B4). Holds a lock that pauses writes to `purchases` while the index builds. | Before the CCBill till opens. A captured digest is then worth one credit instead of any number; the go-live gate in `docs/payments-ccbill.md` still stands. A second row for one reference fails 23505 and the webhook answers 500. |
-| `20261212110100_restore_what_was_reversed` | `purchases.gems_reversed` records what a refund or chargeback actually took, and a won dispute restores that, not the whole bundle. | No. Adds a nullable column; older reversed rows restore the whole bundle as before. | Before the next refund or dispute. The webhooks need no redeploy for it. |
+| `20261212110100_restore_what_was_reversed` | `purchases.gems_reversed` records what a refund or chargeback actually took, and a won dispute restores that, not the whole bundle. A won dispute on a sale whose account has been deleted (`purchases.user_id` is set to NULL then) is restored too: the sale is marked completed and no gems are credited, since there is no balance to credit. Before this text it raised 23502 and the webhook answered 500. | No. Adds a nullable column; older reversed rows restore the whole bundle as before. | Before the next refund or dispute. The webhooks need no redeploy for it. Edited after its first commit: an earlier draft in the project's history is skipped for good (B3b). |
 | `20261212110200_battle_result_brakes` | `sync_battle_result` counts at most one result per 20 seconds, and 200 in a 24-hour window that opens at the first counted result (up to 400 can land across one boundary); a dropped call returns silently. | No. | The client is unchanged. The result is still the client's own word (see "Product decisions"). |
 | `20261212120000_pvp_orphan_matches` | `pvp_close_orphans()`, service role only: finishes active Pub Brawl matches left with fewer than two players. The survivor wins by forfeit, or the match is marked abandoned; no rating, slip or replay. | Yes. The file ends by running it once, which finishes every match counted by the last query of B5. | Before the four `pvp-*` functions, whose clock calls it. |
 | `20261212120100_delete_account_pvp_residue` | Account deletion also clears Pub Brawl leftovers (rate-limit rows, the move log, push debounce rows, ladder rival references), renames slip names to "A former regular", scrubs the id from match results, then closes orphans. | No. It changes what later deletions do. | After `120000`. Anyone redefining `pvp_rate`, `delete_my_account`, `pvp_open_match` or `pvp_open_direct` must start from the bodies in these files. |
@@ -398,10 +509,12 @@ important one: four of them delete or rewrite rows.
 | `20261212140300_replay_summary_names` | `replay_summary` returns at most two names of at most 24 characters. | No. | Nothing. |
 | `20261212140400_replay_unshare` | `replay_unshare(uuid)`: owner only, privacy back to participants, share code cleared, the old link dead for good; it spends the keep pace. | No. | Before the `replay` function's unshare operation and the client's Stop sharing. |
 | `20261212150000_unpublish_ghost` | `unpublish_ghost()`: takes the caller's deck off the bar, and ends follows onto them from everyone who is not a pal. | No. Deletes nothing at apply. | Before or with the client ("Take it off the bar"). |
-| `20261212150100_clean_names` | `social_clean_name` strips control, bidirectional and zero-width characters and angle brackets and cuts to 32. A new username that passes for the house is refused (House, Chuck, Management, Support, Admin, Administrator, Staff, Moderator, Bouncer, Bouncer Bruno, with or without a leading "the", folded for case, spacing, punctuation and look-alike digits); stored names are never evicted. A name with nothing visible left becomes "Linked". | Yes. Rewrites `linked_identities.display_name` where cleaning changes it (B5). | Before or with the client. |
-| `20261212150200_handles_for_pals` | A linked Discord handle is found only by a pal or by typing all of it; suggestions and requests stop returning handles; the search takes 32 characters instead of 24. Drops and recreates `list_friend_requests`. | No. | Before or with the client. Apply it in one transaction (the script sends it as one query; see below for the SQL editor). |
+| `20261212150100_clean_names` | `social_clean_name` strips control, bidirectional and zero-width characters and angle brackets and cuts to 32. A new username that passes for the house is refused (House, Chuck, Management, Support, Admin, Administrator, Staff, Moderator, Bouncer, Bouncer Bruno, with or without a leading "the", folded for case, spacing, punctuation and look-alike digits); stored names are never evicted. A name with nothing visible left becomes "Linked". | Yes. Rewrites `linked_identities.display_name` where cleaning changes it (B5). | Before or with the client. Before `170000`, which calls the `social_name_reserved` function this file creates. |
+| `20261212150200_handles_for_pals` | A linked Discord handle is found only by a pal or by typing all of it, and the X handle only by a pal; suggestions and requests stop returning handles; the search takes 32 characters instead of 24. Drops and recreates `list_friend_requests`. Seeds the `handles_for_pals` flag row (`feature_flags`, on; `ON CONFLICT DO NOTHING`, so running the file again never switches back on a flag you turned off). | No. | Before or with the client. The client prints its sentences about who can find a handle only while that flag row reads on, so a new client over an old database promises nothing the old search does not do; switching the row off hides the sentences and does not undo the rule. Apply it in one transaction (the script sends it as one query; see below for the SQL editor). Edited after its first commit: an earlier draft in the history lacks the flag row (B3b). |
 | `20261212150300_export_my_data_complete` | `export_my_data` returns every table linked to the account. `scripts/check-migrations.sh` fails if a table that points at `auth.users` is neither exported nor deliberately left out. | No. | Before or with the client ("Download my data"). |
 | `20261212160000_push_endpoint_allowlist` | `save_push_subscription` accepts only the four push services' hosts and keeps a player's five newest subscriptions: a sixth new one pushes out the oldest, and answers ok. | Yes. Deletes subscriptions off the allowed hosts, then every one past a player's five newest (B5). `send-push` would not have contacted the first kind, and the five it keeps are the ones it would have used. | Nothing: `send-push` re-checks hosts itself, so migration and function go in either order. |
+| `20261212170000_reserved_names_gangs_and_decks` | `create_gang` refuses a gang name that passes for the house with "That name is spoken for" (the sentence and the SQLSTATE 22023 the username rule uses), and `publish_ghost` repairs a reserved deck label to "Saved deck" instead of refusing. It is the same ten names and folding as `150100`. It does not cover the name a Pub Brawl seat is opened under (see "Reserved names" under "Product decisions"). | No. A gang or deck that already carries a reserved name keeps it. | After `150100`, which creates `social_name_reserved`: applied first, this file goes in without complaint (a function body is not checked against what exists) and then every `create_gang` and every `publish_ghost` call fails with `function public.social_name_reserved(text) does not exist` until `150100` is in (measured). The script's filename order rules that out; by hand, keep the order. No client or function change: the shipped client always sends the label "Saved deck", and an old client shows the server's own sentence for a refused gang name. |
+| `20261212180000_list_blocked_players` | `list_blocked_players()`: the caller's own blocks, newest first, at most 200, with the name each player plays under; signed-in players only (anon is revoked). A player who has been blocked reads an empty list, as one who blocked nobody does. Blocks beyond the newest 200 stay in force and are not listed (a block is paced at ten a day, so that takes twenty days). | No. One new function and its grants. | Before or with the client. Until it is applied the client reads the missing function as "no list": no Blocked section and no line about lifting a block, and the panel looks as it did. Unblocking lifts only the player's own block, not the friendship and follows that blocking ended, and a pair who blocked each other stays shut until both lift. No edge function reads it. |
 
 **How to apply.** The script reads the files from your checkout and talks to the
 Supabase Management API. It needs `curl` and `jq`, and an access token from the
@@ -419,27 +532,37 @@ npm run deploy:supabase -- --no-functions   # applies the migrations; stops at t
 The dry-run prints `Project:`, `Baseline:`, `Already recorded on the project: N
 migration name(s).`, one `skip <file> (already applied)` or `would apply <file>`
 per file after the baseline, and `Dry-run: N migration(s) would be applied. None
-were posted.` Expect 14 `skip` lines and 19 `would apply` lines. Anything else
-is a question to answer first (B1). The real run prints `apply <file>` per file
-and `Applied N migration(s).`. It stops at the first answer that is not a 2xx,
-so a failure leaves the earlier files applied and the later ones not; fix the
-cause and run it again, and it carries on from the first file the project has
-not recorded. Each file is sent as one query, which Postgres runs as a single
-transaction unless the file manages transactions itself (none of the 19 does), so
-a file that fails should leave nothing of itself behind; B3 shows which are in.
+were posted.` Expect 14 `skip` lines and 21 `would apply` lines; each file B3b
+found in the project's history is one more `skip` and one fewer `would apply`.
+Anything else is a question to answer first (B1). The real run prints
+`apply <file>` per file and `Applied N migration(s).`. It stops at the first
+answer that is not a 2xx, so a failure leaves the earlier files applied and the
+later ones not; fix the cause and run it again, and it carries on from the first
+file the project has not recorded. Each file is sent as one query, which
+Postgres runs as a single transaction unless the file manages transactions
+itself (none of the 21 does), so a file that fails should leave nothing of
+itself behind; B3 shows which are in.
 
 Two traps. Never edit a migration that has been applied anywhere: the script
-matches by name, so an edited file is not applied again. And never post a file
-out of order or twice by hand without checking: the 19 can all be run twice,
-but older files cannot always be (B2).
+matches by name, so an edited file is not applied again (this wave edited two
+files after their first commit, which is why B3b exists). And never post a file
+out of order or twice by hand without checking. The 21 can be run again
+together, in filename order: run that way over a scratch database that already
+held them, they raised nothing and changed nothing in its catalogue. One file
+alone from the middle is not always harmless: `20261212140000` run alone puts
+its older `replay_share` back over the one `20261212140100` defines (measured;
+`140000` to `140400` run in order restore it), so repeat a range, not a single
+file. Each of the other twenty, run alone over a project holding all 21,
+changed nothing. Older files cannot be run again at all (B2).
 
 **The SQL editor instead.** Open each file and paste it whole, in filename
 order, with `begin;` on the line above and `commit;` below, so that it lands as
 one transaction whatever the editor does (`20261212150200` drops and recreates a
 function and must). This does not record the file in the project's migration
 history, so a later run of the script will list it as `would apply` and post it
-again. The 19 tolerate that. `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f <file>`
-does the same from a terminal.
+again. The 21 tolerate that, as a range in order (the traps above).
+`psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f <file>` does the
+same from a terminal.
 
 **Optional, after `20261212120200`.** The size check was added `NOT VALID`, so it
 guards new rows only. When you want it to cover the old ones too:
