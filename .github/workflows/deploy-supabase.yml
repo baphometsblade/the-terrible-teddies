@@ -22,6 +22,45 @@ on:
       - "supabase/config.toml"
       - "scripts/deploy-supabase.sh"
       - ".github/workflows/deploy-supabase.yml"
+      # Code the functions import from outside supabase/functions: the match
+      # engine and the card tables it deals from, the Pub Brawl views and lines,
+      # the replay codec, the daily reward table and the login streak. Vercel
+      # ships the web client on the same push; a function left on the old copy
+      # of these files runs a different match from the client's, and checks
+      # deck ownership against a reward table that has since been retuned.
+      # Exactly these files and not src/**, so a change to the interface alone
+      # redeploys nothing. src/utils/deployScripts.test.js walks the functions'
+      # imports and fails, naming each file, when one is missing from this list.
+      - "src/components/GameBoard/turn.js"
+      - "src/data/cardRegistry.js"
+      - "src/data/chuckCrew.js"
+      - "src/data/expansion-last-orders.js"
+      - "src/data/henDoHavoc.js"
+      - "src/data/naughtyList.js"
+      - "src/data/seasonsCatalog.js"
+      - "src/lib/arrivals.js"
+      - "src/lib/barService.js"
+      - "src/lib/combat/catalog.js"
+      - "src/lib/combat/engine.js"
+      - "src/lib/combat/rng.js"
+      - "src/lib/dailyRewardTable.js"
+      - "src/lib/deck.js"
+      - "src/lib/effects.js"
+      - "src/lib/fatigue.js"
+      - "src/lib/houseEvents.js"
+      - "src/lib/houseRules.js"
+      - "src/lib/loginStreak.js"
+      - "src/lib/matchNight.js"
+      - "src/lib/mulligan.js"
+      - "src/lib/pvp/authority.js"
+      - "src/lib/pvp/decks.js"
+      - "src/lib/pvp/lines.js"
+      - "src/lib/pvp/timing.js"
+      - "src/lib/pvp/views.js"
+      - "src/lib/replay/codec.js"
+      - "src/lib/social/ghostDeck.js"
+      - "src/lib/social/ladder.js"
+      - "src/utils/battleUtils.js"
   workflow_dispatch:
 
 permissions:
