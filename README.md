@@ -69,14 +69,15 @@ The first e2e run needs the browser: `npx playwright install chromium`.
 A fresh clone builds as it is. The tracked `.env` holds the browser's public
 keys and nothing else (`src/utils/envGuard.test.js` fails on a secret in it), so
 to point the game at your own Supabase project put your values in `.env.local`,
-which git ignores, and never in `.env`. `.env.example` lists the variables a
-deployment sets; part E of `DEPLOYMENT.md` says what each does and what happens
-when it is missing, and names two optional ones `.env.example` leaves out
-(`VITE_BOOTH_HEAT` and `VITE_GEMINI_API_KEY`, for the battle log's booth lines:
-`docs/legacy-nsfw/README.md`). Leave `VITE_GEMINI_API_KEY` unset: everything with
-a `VITE_` prefix is published in the page's JavaScript. Server secrets (payment
-keys, the push private key, the cron secret) are Supabase function secrets and
-never go in a file in this repository.
+which git ignores, and never in `.env`. `.env.example` has the main variables,
+each with a comment. Part E of `DEPLOYMENT.md` says what the ones a deployment
+sets do and what happens when each is missing, and it covers two optional ones
+`.env.example` leaves out (`VITE_BOOTH_HEAT` and `VITE_GEMINI_API_KEY`, for the
+battle log's booth lines: `docs/legacy-nsfw/README.md`). Leave
+`VITE_GEMINI_API_KEY` unset: everything with a `VITE_` prefix is published in
+the page's JavaScript. Server secrets (payment keys, the push private key, the
+cron secret) are Supabase function secrets and never go in a file in this
+repository.
 
 `CLAUDE.md` has the architecture notes. `DEPLOYMENT.md` is the production
 runbook: the Supabase schema, migrations and Edge Functions, the payment
