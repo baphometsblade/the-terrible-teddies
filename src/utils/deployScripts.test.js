@@ -27,12 +27,32 @@
  * Each script is copied into a scratch tree beside stand-ins for curl, npm,
  * npx, docker and psql that log what they were asked and answer from a script,
  * so no test touches a network, a registry, a container or a browser.
+ *
+ * The workflow's own trigger is the fifth, and the last block holds it. The
+ * deployed functions bundle about thirty files out of src/ (the match engine,
+ * the Pub Brawl views, the replay codec, the daily reward table), and a merge
+ * that touched only those started no deploy: Vercel shipped the client, the
+ * functions stayed on the old copy. That block needs no stand-ins. It reads the
+ * workflow's push filter and the functions' source as they are, walks the
+ * imports, and fails, naming each file, when the filter does not cover one.
  */
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -471,5 +491,430 @@ describe('deploy-supabase.yml hands the production token to the deploy steps and
     const thirdParty = steps().filter((step) => /uses:\s*(?!actions\/)/.test(step));
     expect(thirdParty.length).toBeGreaterThan(0);
     for (const step of thirdParty) expect(step).not.toMatch(/secrets\./);
+  });
+});
+
+// The push filter, held against what the deployed functions bundle.
+//
+// The functions import code from src/: the match engine and the card tables it
+// deals from, the Pub Brawl views and lines, the replay codec, the daily reward
+// table, the login streak. Vercel ships the client the moment a merge lands;
+// the functions ship only when deploy-supabase.yml runs, and it ran only for a
+// change under supabase/. A merge that touched src/ alone (a retuned reward
+// table, an engine fix) left the deployed functions on the old copy: an engine
+// that disagrees with the client's is a PvP desync, and the ownership bound,
+// which is computed from the reward table, goes stale with the table. So the
+// filter has to name those files, and these tests hold it to the imports.
+
+const FUNCTIONS_DIR = join('supabase', 'functions');
+const CODE_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+// A test imports the code it tests and is not bundled, so the walk does not
+// start from one: it would ask the filter for every helper a test happens to
+// pull in.
+const TEST_FILE = /[._](?:test|spec)\.[cm]?[jt]sx?$/;
+
+// The specifiers a source file names: import ... from, export ... from, a bare
+// import 'x', and import('x') with a literal. A regex, not a parser, and built
+// to over-approximate: this is a net for the files that must not be missed, so
+// an import written inside a block comment or a string is followed too (a file
+// it names costs the filter one line; a file missed leaves a function stale),
+// and so is a type-only import, which a bundler erases. Whole-line comments
+// are dropped first, because a commented-out import is the likeliest false
+// alarm and no line of code starts with // or *. Checked, when it was written,
+// against esbuild's own import records for every code file in the repo: they
+// agree apart from those type-only imports.
+const SPECIFIER_FORMS = [
+  // import a from 'x'    import { a, b as c } from 'x'    import * as a from 'x'
+  // import type { A } from 'x'    export { a } from 'x'    export * from 'x'
+  // What stands between the keyword and `from` may run over lines and hold
+  // comments, but never a quote, a parenthesis or a semicolon: that is another
+  // statement already. The lookbehind keeps obj.import(...) out.
+  // A comment in the gap is matched one way only (a line comment to the end of
+  // its line, a block comment to its first */), because the loop is lazy and
+  // retries: with comments that could end anywhere, six trailing comments in
+  // the gap of a commented `export default {` object took two seconds, and
+  // fourteen would not have finished.
+  /(?<![.$\w])(?:import|export)\b(?:[^'"`;()/]|\/\/[^\n]*(?=\n|$)|\/\*(?:[^*]|\*(?!\/))*\*\/)*?\bfrom\s*(['"])([^'"\n]+)\1/g,
+  // import 'x'
+  /(?<![.$\w])import\s*(['"])([^'"\n]+)\1/g,
+  // import('x')
+  /(?<![.$\w])import\s*\(\s*(['"`])([^'"`\n]+)\1/g,
+];
+
+function importSpecifiers(source) {
+  const code = source.replace(/^[ \t]*(?:\/\/|\*).*$/gm, '');
+  const found = SPECIFIER_FORMS.flatMap((form) => Array.from(code.matchAll(form), (match) => match[2]));
+  return [...new Set(found)];
+}
+
+// Every code file under a directory.
+const codeFilesUnder = (dir) =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : codeFilesUnder(path);
+    return CODE_FILE.test(entry.name) ? [path] : [];
+  });
+
+// Every file the deployed functions bundle, as sorted repo-relative paths: each
+// non-test code file under supabase/functions, and whatever those import by a
+// relative path, transitively. A bare name and a node:, npm:, jsr: or https:
+// specifier name a package, not a file of ours; a path above the repo, or one
+// that names nothing on disk, is not bundled from here. Static imports only: a
+// file read at run time (new URL(x, import.meta.url)) would go unseen, and so
+// would an import map that aliased a bare name to a file, of which
+// supabase/functions has none.
+function bundledFiles(root) {
+  const reached = new Set();
+  const visit = (file) => {
+    if (reached.has(file)) return;
+    reached.add(file);
+    if (!CODE_FILE.test(file)) return;
+    for (const specifier of importSpecifiers(readFileSync(file, 'utf8'))) {
+      if (!/^\.\.?\//.test(specifier)) continue;
+      const target = resolve(dirname(file), specifier);
+      if (/^\.\.(?:[\\/]|$)/.test(relative(root, target))) continue;
+      if (existsSync(target) && statSync(target).isFile()) visit(target);
+    }
+  };
+  for (const file of codeFilesUnder(join(root, FUNCTIONS_DIR))) if (!TEST_FILE.test(file)) visit(file);
+  return [...reached].map((file) => relative(root, file).split(sep).join('/')).sort();
+}
+
+// The list under on.push.paths, read from the workflow's own text without a
+// YAML library: this file's block style (a key, its children one level in, a
+// list of plain, 'single' or "double" quoted entries, # comments) and nothing
+// else. Anything it does not recognise throws, so rewriting the workflow in
+// another style breaks this test loudly instead of the guard reading too little.
+function readPushPaths(yaml) {
+  const live = yaml.split(/\r?\n/).filter((line) => line.trim() !== '' && !line.trimStart().startsWith('#'));
+  const depth = (line) => line.length - line.trimStart().length;
+  // The lines nested under `key:`, which must be one of the block's own children.
+  const under = (block, key) => {
+    if (!block?.length) return null;
+    const own = depth(block[0]);
+    const at = block.findIndex((line) => depth(line) === own && new RegExp(`^${key}:\\s*(?:#.*)?$`).test(line.trim()));
+    if (at === -1) return null;
+    const nested = [];
+    for (const line of block.slice(at + 1)) {
+      if (depth(line) <= own) break;
+      nested.push(line);
+    }
+    return nested;
+  };
+  const list = under(under(under(live, 'on'), 'push'), 'paths');
+  if (!list?.length) throw new Error('on.push.paths is not a block list in this workflow');
+  const entry = /^-\s+(?:"([^"]*)"|'([^']*)'|([^\s"'#][^#]*?))(?:\s+#.*)?$/;
+  return list.map((line) => {
+    const match = entry.exec(line.trim());
+    if (!match || depth(line) !== depth(list[0])) throw new Error(`cannot read this entry of on.push.paths: ${line.trim()}`);
+    return match[1] ?? match[2] ?? match[3];
+  });
+}
+
+// GitHub's path filter, as far as the workflow uses it:
+//   *    any run of characters except "/"
+//   **   any run of characters, "/" included; "**/" may also match nothing, so
+//        docs/**/x.md matches docs/x.md
+//   !    leading: a match takes the path out again, and a later pattern can put
+//        it back, since the patterns are read in order
+// Everything else is literal, "." included, and a pattern must match the whole
+// path. GitHub also gives ? + [ ] regex-like meanings, which are not modelled
+// here, so a pattern holding one throws rather than being matched wrongly.
+function globToRegExp(glob) {
+  if (/[?+[\]]/.test(glob)) throw new Error(`"${glob}" uses ? + [ or ], which this test does not model: list the files instead`);
+  let source = '';
+  for (let at = 0; at < glob.length; at += 1) {
+    if (glob.startsWith('**/', at)) {
+      source += '(?:.*/)?';
+      at += 2;
+    } else if (glob.startsWith('**', at)) {
+      source += '.*';
+      at += 1;
+    } else if (glob[at] === '*') {
+      source += '[^/]*';
+    } else {
+      source += glob[at].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  return new RegExp(`^${source}$`);
+}
+
+const pathFilterMatches = (patterns, path) =>
+  patterns.reduce((matched, pattern) => {
+    const negated = pattern.startsWith('!');
+    return globToRegExp(negated ? pattern.slice(1) : pattern).test(path) ? !negated : matched;
+  }, false);
+
+const uncovered = (patterns, files) => files.filter((file) => !pathFilterMatches(patterns, file));
+
+// A scratch repo under <tmp>/repo, from { path: text }. A key that climbs out
+// with ../ lands beside it in <tmp>, which goes with it.
+function tree(files) {
+  const outer = mkdtempSync(join(tmpdir(), 'tt-bundle-'));
+  scratch.push(outer);
+  const root = join(outer, 'repo');
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  return root;
+}
+
+describe('deploy-supabase.yml starts the deploy when a file the functions bundle changes', () => {
+  const workflow = () => readFileSync(join(ROOT, '.github', 'workflows', 'deploy-supabase.yml'), 'utf8');
+
+  it('names, in its push filter, every file the deployed functions bundle', () => {
+    const bundled = bundledFiles(ROOT);
+    // A walk that saw nothing would pass for the wrong reason.
+    expect(bundled, 'the walk no longer reaches the match engine from the functions').toContain('src/lib/combat/engine.js');
+    const missing = uncovered(readPushPaths(workflow()), bundled);
+    expect(
+      missing,
+      `${missing.length} file(s) the edge functions bundle would not start .github/workflows/deploy-supabase.yml ` +
+        'when they change, so a merge touching only them leaves the deployed functions on the old copy. ' +
+        `Add to on.push.paths:\n${missing.map((file) => `      - "${file}"`).join('\n')}`,
+    ).toEqual([]);
+  });
+
+  it('leaves the interface out, so a change to a screen redeploys nothing', () => {
+    const filter = readPushPaths(workflow());
+    // The engine imports turn.js, so that one is listed; the board's component
+    // beside it never is, and no catch-all stands in for the list.
+    for (const file of ['src/App.jsx', 'src/main.jsx', 'src/index.css', 'src/components/Shop.jsx', 'src/components/GameBoard/GameBoard.jsx']) {
+      expect(pathFilterMatches(filter, file), `${file} would start a production deploy`).toBe(false);
+    }
+  });
+
+  it('fails, naming the file, when the entry covering one is taken out', () => {
+    const filter = readPushPaths(workflow());
+    const bundled = bundledFiles(ROOT);
+    const engine = 'src/lib/combat/engine.js';
+    const covering = filter.filter((pattern) => pathFilterMatches([pattern], engine));
+    expect(covering.length, 'nothing in the filter covers the match engine').toBeGreaterThan(0);
+    expect(uncovered(filter, bundled)).not.toContain(engine);
+    expect(uncovered(filter.filter((pattern) => !covering.includes(pattern)), bundled)).toContain(engine);
+  });
+
+  it('fails, naming the file, when a copy of the functions gains an import of a src file the filter lacks', () => {
+    const real = bundledFiles(ROOT);
+    const copy = Object.fromEntries(real.map((file) => [file, readFileSync(join(ROOT, file), 'utf8')]));
+    const root = tree({
+      ...copy,
+      // One new import straight from a function, and one in the engine, further
+      // down the chain.
+      'supabase/functions/replay/index.ts': `${copy['supabase/functions/replay/index.ts']}\nimport { fresh } from "../../../src/lib/freshTable.js";\n`,
+      'src/lib/freshTable.js': 'export const fresh = 1;\n',
+      'src/lib/combat/engine.js': `${copy['src/lib/combat/engine.js']}\nimport './newRule.js';\n`,
+      'src/lib/combat/newRule.js': 'export const rule = 1;\n',
+    });
+    const added = ['src/lib/combat/newRule.js', 'src/lib/freshTable.js'];
+    const walked = bundledFiles(root);
+    // The copy is walked as the real tree is, wherever it sits...
+    expect(walked.filter((file) => !added.includes(file))).toEqual(real);
+    // ...and what it gained is what the filter fails to cover, on top of
+    // whatever it already failed to.
+    const filter = readPushPaths(workflow());
+    expect(uncovered(filter, walked)).toEqual([...uncovered(filter, real), ...added].sort());
+  });
+
+  describe('the walk', () => {
+    it('follows relative imports through shared and src modules, and stops at what is not bundled', () => {
+      const root = tree({
+        'supabase/functions/_shared/pvp.ts': [
+          'import { go } from "../../../src/lib/engine.js";',
+          'import { serve } from "https://deno.land/std@0.168.0/http/server.ts";',
+          'import webpush from "npm:web-push@3.6.7";',
+          'import type { Claims } from "jsr:@panva/jose@6.2.17";',
+          'import { hooks } from "node:async_hooks";',
+          'import { left } from "left-pad";',
+          '',
+        ].join('\n'),
+        'supabase/functions/demo/index.ts': [
+          'import "../_shared/pvp.ts";',
+          'export * from "./local.js";',
+          'const lazy = () => import("../../../src/lib/lazy.js");',
+          'import "../../../../outside.js";',
+          'import "./missing.js";',
+          '',
+        ].join('\n'),
+        'supabase/functions/demo/local.js': 'import data from "./table.json";\nexport const local = data;\n',
+        // Reached, and so asked of the filter, but a data file is not read for
+        // imports, even when it holds text that looks like one.
+        'supabase/functions/demo/table.json': '{ "note": "import \'../../../src/lib/never.js\'" }',
+        // Neither is shipped, and neither is somewhere to start from.
+        'supabase/functions/demo/local.test.js': 'import "../../../src/lib/only-a-test-needs-this.js";\n',
+        'supabase/functions/demo/index_test.ts': 'import "../../../src/lib/only-a-deno-test-needs-this.js";\n',
+        // A cycle, and a file imported twice.
+        'src/lib/engine.js': 'import { rng } from "./rng.js";\nimport "./rng.js";\nexport const go = rng;\n',
+        'src/lib/rng.js': 'import { go } from "./engine.js";\nexport const rng = 1;\nexport const back = go;\n',
+        'src/lib/lazy.js': 'export const lazy = 1;\n',
+        'src/lib/never.js': 'export const never = 1;\n',
+        'src/lib/only-a-test-needs-this.js': 'export const a = 1;\n',
+        'src/lib/only-a-deno-test-needs-this.js': 'export const b = 1;\n',
+        '../outside.js': 'export const outside = 1;\n',
+      });
+      expect(bundledFiles(root)).toEqual([
+        'src/lib/engine.js',
+        'src/lib/lazy.js',
+        'src/lib/rng.js',
+        'supabase/functions/_shared/pvp.ts',
+        'supabase/functions/demo/index.ts',
+        'supabase/functions/demo/local.js',
+        'supabase/functions/demo/table.json',
+      ]);
+    });
+
+    it('reads the specifier out of every form of import and re-export', () => {
+      const source = [
+        "import a from './default.js';",
+        'import { b, c as d } from "./named.js";',
+        "import * as e from './namespace.js';",
+        "import f, { g } from './mixed.js';",
+        "import type { H } from './type.ts';",
+        'import {',
+        "  i, // the 'i' (see \"docs\")",
+        '  j, /* and the j */',
+        '} from',
+        "  './multi-line.js';",
+        "import './side-effect.js';",
+        "export { k } from './reexport.js';",
+        "export * from './star.js';",
+        "export * as l from './star-as.js';",
+        "const m = await import('./dynamic.js');",
+        "import data from './data.json' with { type: 'json' };",
+        "import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';",
+        'import { n } from "../../../src/lib/up.js"',
+        'export const after = 1',
+      ].join('\n');
+      expect(importSpecifiers(source).sort()).toEqual(
+        [
+          './default.js',
+          './named.js',
+          './namespace.js',
+          './mixed.js',
+          './type.ts',
+          './multi-line.js',
+          './side-effect.js',
+          './reexport.js',
+          './star.js',
+          './star-as.js',
+          './dynamic.js',
+          './data.json',
+          'https://deno.land/std@0.168.0/http/server.ts',
+          '../../../src/lib/up.js',
+        ].sort(),
+      );
+    });
+
+    it('does not take a commented-out line, a method call or a stray `from` for an import', () => {
+      const source = [
+        "// import { a } from './commented-out.js';",
+        '/**',
+        " * import { b } from './in-a-doc-comment.js';",
+        ' */',
+        "obj.import('./a-method.js');",
+        "const note = 'from \"./not-an-import.js\"';",
+        "export default { from: './a-value.js', import: './another-value.js' };",
+        'export function f(from) { return from; }',
+        // A regex literal holding both kinds of quote and a backtick, the shape
+        // that throws a quote-tracking reader out of step. This one keeps no
+        // state to lose, and the import after it is read.
+        "const header = /^[!#$%&'*+.^_`|~0-9a-z-]+$/;",
+        "const real = () => import('./after-the-regex.js');",
+      ].join('\n');
+      expect(importSpecifiers(source)).toEqual(['./after-the-regex.js']);
+    });
+
+    it('reads a gap full of trailing comments in linear time', () => {
+      const lines = ['export default {'];
+      for (let i = 0; i < 40; i += 1) lines.push(`  key${i}: ${i}, // ${'note '.repeat(6)}`);
+      lines.push('};', "import './after.js';");
+      // A runaway pattern would hang the whole run; under a timeout it fails.
+      const scan = () => runInNewContext('importSpecifiers(source)', { importSpecifiers, source: lines.join('\n') }, { timeout: 2000 });
+      expect(scan()).toEqual(['./after.js']);
+    });
+
+    it('follows an import written inside a block comment or a string, on purpose', () => {
+      const source = ['/* import "./in-a-block-comment.js"; */', "const code = \"import x from './in-a-string.js'\";"].join('\n');
+      expect(importSpecifiers(source).sort()).toEqual(['./in-a-block-comment.js', './in-a-string.js']);
+    });
+  });
+
+  describe('the filter reader', () => {
+    const workflowText = [
+      '# a comment before anything',
+      'name: Demo',
+      '',
+      'on:',
+      '  push:',
+      '    branches: [ "main" ]',
+      '    paths:',
+      '      - "double/**"       # a trailing comment',
+      "      - 'single/*.js'",
+      '      - plain/file.js',
+      '      # a comment between entries',
+      '',
+      '      - "!double/skip.js"',
+      '    paths-ignore:',
+      '      - "not/this"',
+      '  workflow_dispatch:',
+      'jobs:',
+      '  paths:',
+      '    - "nor/this"',
+      '',
+    ].join('\n');
+
+    it('reads the entries under on.push.paths and nothing near them', () => {
+      const expected = ['double/**', 'single/*.js', 'plain/file.js', '!double/skip.js'];
+      expect(readPushPaths(workflowText)).toEqual(expected);
+      expect(readPushPaths(workflowText.replace(/\n/g, '\r\n'))).toEqual(expected);
+    });
+
+    it('throws on a workflow it cannot read, rather than reading too little', () => {
+      const without = workflowText.replace('    paths:\n', '    pathz:\n');
+      expect(() => readPushPaths(without)).toThrow(/on\.push\.paths is not a block list/);
+      const flow = workflowText.replace('    paths:\n', '    paths: [ "a", "b" ]\n');
+      expect(() => readPushPaths(flow)).toThrow(/on\.push\.paths is not a block list/);
+      const trailing = workflowText.replace("      - 'single/*.js'", "      - 'single/*.js' extra");
+      expect(() => readPushPaths(trailing)).toThrow(/cannot read this entry of on\.push\.paths: - 'single\/\*\.js' extra/);
+      const nested = workflowText.replace('      - plain/file.js', '      - plain/file.js\n          continued: here');
+      expect(() => readPushPaths(nested)).toThrow(/cannot read this entry of on\.push\.paths: continued: here/);
+    });
+  });
+
+  describe('the glob reader', () => {
+    it('matches a path the way the workflow filter does', () => {
+      const matches = (pattern, path) => pathFilterMatches([pattern], path);
+      // * stays inside a directory; ** does not.
+      expect(matches('src/*.js', 'src/a.js')).toBe(true);
+      expect(matches('src/*.js', 'src/lib/a.js')).toBe(false);
+      expect(matches('src/**', 'src/lib/deep/a.js')).toBe(true);
+      expect(matches('**.js', 'src/js/app.js')).toBe(true);
+      // **/ may stand for no directory at all.
+      expect(matches('src/**/a.js', 'src/a.js')).toBe(true);
+      expect(matches('src/**/a.js', 'src/x/y/a.js')).toBe(true);
+      expect(matches('**/a.js', 'a.js')).toBe(true);
+      // A plain path is the whole path, a dot is a dot, and the case counts.
+      expect(matches('src/lib/a.js', 'src/lib/a.js')).toBe(true);
+      expect(matches('src/lib/a.js', 'src/lib/aXjs')).toBe(false);
+      expect(matches('src/lib/a.js', 'src/lib/a.jsx')).toBe(false);
+      expect(matches('src/lib/a.js', 'x/src/lib/a.js')).toBe(false);
+      expect(matches('src/lib/a.js', 'src/lib/A.js')).toBe(false);
+    });
+
+    it('reads a leading ! as taking the path out, and a later pattern as putting it back', () => {
+      const filter = ['src/**', '!src/**/*.test.js'];
+      expect(pathFilterMatches(filter, 'src/lib/a.js')).toBe(true);
+      expect(pathFilterMatches(filter, 'src/lib/a.test.js')).toBe(false);
+      expect(pathFilterMatches([...filter, 'src/lib/a.test.js'], 'src/lib/a.test.js')).toBe(true);
+      expect(pathFilterMatches(['!src/**/*.test.js', 'src/**'], 'src/lib/a.test.js')).toBe(true);
+      expect(pathFilterMatches(filter, 'docs/a.md')).toBe(false);
+    });
+
+    it('throws on the characters it does not model', () => {
+      for (const pattern of ['src/lib/[ab].js', 'src/lib/a?.js', 'src/lib/a+.js']) {
+        expect(() => pathFilterMatches([pattern], 'src/lib/a.js'), pattern).toThrow(/does not model/);
+      }
+    });
   });
 });
