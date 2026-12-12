@@ -8,7 +8,7 @@ import { sameSecret, userIdFromAuth } from "./jwt.ts";
 import { createMatch, pvpRules, stateHash } from "../../../src/lib/combat/engine.js";
 import { packLog } from "../../../src/lib/replay/codec.js";
 import { cardsFor, knownDeck } from "../../../src/lib/pvp/decks.js";
-import { BUNDLED_SEASON_IDS } from "../../../src/data/seasonsCatalog.js";
+import { judgeDeck } from "./pvpOwnership.js";
 import { acceptAction } from "../../../src/lib/pvp/authority.js";
 import {
   GHOST_OFFER_MS, MULLIGAN_MS, TURN_MS,
@@ -98,45 +98,54 @@ async function userId(authHeader: string | null) {
   return userIdFromAuth(authHeader, anon, url);
 }
 
-const STARTERS = ["1", "2", "3", "4", "5", "6", "30", "31", "40", "41", "42"];
-
-function inPool(id: string, seasons: { card_ids?: string[]; status?: string }[]) {
-  let seasonal = BUNDLED_SEASON_IDS.has(id);
-  let active = false;
-  for (const season of seasons) {
-    if (!(season.card_ids || []).map(String).includes(id)) continue;
-    seasonal = true;
-    if (season.status === "active") active = true;
-  }
-  return !seasonal || active;
-}
-
-function owns(owned: string[], card: { id: string | number; filed?: number | null }) {
-  const have = new Set(owned.map(String));
-  return have.has(String(card.id)) || (card.filed != null && have.has(String(card.filed)));
-}
-
 async function fieldable(user: string, deckIds: number[]) {
   const problem = knownDeck(deckIds);
   if (problem) return problem;
   const cards = cardsFor(deckIds);
   if (!cards) return "That deck has a card the bar does not serve.";
   // Three independent reads: the save, the pack ledger, and the season
-  // snapshot. Asked together, they cost one round trip of wall time.
+  // snapshot. Asked together, they cost one round trip of wall time. The save
+  // and the ledger decide what is owned, so one that fails fails the request,
+  // a server error the client can retry: read as an empty collection it would
+  // tell an honest player they own nothing. The save is the client's own
+  // writing and proves little by itself; pvpOwnership.js says how far it is
+  // believed.
   const [save, packed, snap] = await Promise.all([
-    rpc("pvp_save_of", { p_uid: user }),
+    trip(() => service.rpc("pvp_save_of", { p_uid: user })),
     trip(() => service.from("pack_owned").select("card_id").eq("user_id", user)),
     trip(() => service.rpc("open_card_pack")),
   ]);
-  const owned = Array.isArray(save?.ownedCards) ? save.ownedCards.map(String) : [];
-  if (!packed.error) {
-    for (const row of packed.data || []) owned.push(String(row.card_id));
+  if (save.error) throw new Error(`pvp_save_of: ${save.error.message}`);
+  if (packed.error) throw new Error(`pack_owned: ${packed.error.message}`);
+  // Only a deck holding a seasonal card needs the snapshot, so a read that
+  // failed does not fail every join: judgeDeck is handed null, fails the
+  // request for such a deck and decides any other without it. It must not
+  // arrive as "no season is on", which would call an honest player's seasonal
+  // card out of season. open_card_pack answers `seasons` as an array whenever
+  // it answers at all (empty with no season on the books), so anything else is
+  // a read that failed.
+  const seasons = !snap.error && Array.isArray(snap.data?.seasons) ? snap.data.seasons : null;
+  const verdict = await judgeDeck({
+    cards,
+    claimed: save.data?.ownedCards,
+    ledger: (packed.data || []).map((row) => row.card_id),
+    seasons,
+    accountAgeMs: () => accountAgeMs(user),
+  });
+  return verdict.message;
+}
+
+// How long ago the account was made, from auth: the one record of it that a
+// player's own requests cannot write (the save and the profile row both are).
+// judgeDeck asks only when a deck rests on the save for more cards than a new
+// account may hold, so a deck of starters and pack cards pays no trip.
+async function accountAgeMs(user: string) {
+  const { data, error } = await trip(() => service.auth.admin.getUserById(user));
+  const made = Date.parse(String(data?.user?.created_at ?? ""));
+  if (error || !Number.isFinite(made)) {
+    throw new Error(`account age: ${error?.message ?? "the account has no created_at"}`);
   }
-  const seasons = Array.isArray(snap.data?.seasons) ? snap.data.seasons : [];
-  const hasRecord = (save && Array.isArray(save.ownedCards)) || (!packed.error && (packed.data || []).length > 0);
-  const collection = hasRecord ? owned : STARTERS;
-  const blocked = cards.some((card) => !owns(collection, card) || !inPool(String(card.id), seasons));
-  return blocked ? "That deck has a card you cannot field." : null;
+  return Date.now() - made;
 }
 
 // A failed call tells the player SERVER_LINE and the reporter the database's
