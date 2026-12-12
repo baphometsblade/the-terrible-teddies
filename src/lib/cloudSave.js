@@ -79,12 +79,29 @@ export const progressOf = (save) => {
 
 const FRESH_PROGRESS = progressOf(normalizeSave({}));
 
+// The flags in keptThroughReset's answer that record a purchase rather than
+// hold one. firstConvenience is the bonus deck slot's ledger: the first bought
+// gems to land add the slot, once, and the ledger says it has been added. The
+// slot is bonusDeckSlot, which counts for itself; the ledger alone holds
+// nothing a player would miss.
+const LEDGER_FLAGS = ['firstConvenience'];
+
 /**
  * Whether a save holds anything a reset keeps beyond what a new save starts
  * with (keptThroughReset): gems above the starting ones, unopened Premium or
  * Legendary packs, a running Coin Doubler, cosmetics, this season's Premium
- * Pass. A wiped save can still hold these, and they were paid for, so it is
- * never thrown away as if it were empty.
+ * Pass, and the Shortcuts bought with gems (Instant open, Extra deck slots,
+ * Binder space, and the bonus deck slot the first purchase adds). A wiped save
+ * can still hold these, and they were paid for, so it is never thrown away as
+ * if it were empty. The gems that bought a Shortcut are spent, which leaves
+ * its flag as the only sign, on a save never synced, that the player paid.
+ *
+ * The flags are read off the kept object rather than listed here: every
+ * boolean the reset keeps counts, bar the ledger above, so a flag the reset
+ * starts to keep is protected without anyone coming back to this list.
+ * cloudSave.test.js names every key keptThroughReset returns and fails on one
+ * it was not told about, so a new flag is decided on (held, or a ledger) and
+ * not counted by default.
  */
 export const holdsPaidItems = (save, now = new Date()) => {
   const kept = keptThroughReset(normalizeSave(save), now);
@@ -93,7 +110,7 @@ export const holdsPaidItems = (save, now = new Date()) => {
     || kept.legendaryPacks > 0
     || kept.coinDoublerExpiresAt !== null
     || kept.unlockedCosmetics.length > 0
-    || kept.hasBattlePassPremium === true;
+    || Object.entries(kept).some(([key, held]) => held === true && !LEDGER_FLAGS.includes(key));
 };
 
 /** A save with nothing in it: no progress past a new one, and nothing paid for. */

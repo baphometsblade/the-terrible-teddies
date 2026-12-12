@@ -1336,6 +1336,53 @@ describe('dailyClaimDay', () => {
   });
 });
 
+// The seven-day table is declared once, in src/lib/dailyRewardTable.js, and the
+// store re-exports that very array (pvpOwnership.test.js pins it). The server's
+// ownership check reads the same rows to count the cards a run of claims can
+// have paid, so a claim that changed one would retune the allowance with it.
+describe('DAILY_REWARDS is read, never written, by the claims that pay from it', () => {
+  it('is left as it was by the claims: every day of the cycle, a shielded night, a long bender and a comeback', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.25);
+    vi.useFakeTimers();
+    const before = JSON.stringify(DAILY_REWARDS);
+    const rows = [...DAILY_REWARDS];
+    // Seven nights in a row (day 7 banks a shield), one night missed and
+    // covered by it, six more into the second week, four away, three back.
+    const nights = [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 18, 19, 20];
+    const claimAll = (ownedCards) => {
+      useGameStore.setState({ ownedCards, lastLoginDate: null, consecutiveLogins: 0, streakShields: 0 });
+      return nights.map((night) => {
+        const now = new Date(2026, 5, 1 + night, 12);
+        vi.setSystemTime(now);
+        const predicted = dailyClaimDay(get(), now);
+        const reward = get().checkDailyLogin();
+        expect(reward.day).toBe(predicted.day);
+        // What the claim hands the panel is a copy of the row, free to be written to.
+        expect(DAILY_REWARDS).not.toContain(reward);
+        return reward;
+      });
+    };
+    // A collection with cards left to draw, and a complete one, where the
+    // card days pay coins instead: the two ways a card day reads its row.
+    const drawing = claimAll([...useGameStore.getInitialState().ownedCards]);
+    const complete = claimAll(ALL_CARDS.map((card) => card.id));
+
+    // So the runs did reach what reads a row: each day, a shield spent, the
+    // second week's bonus on a day's coins, a comeback, a card paid as coins.
+    for (const rewards of [drawing, complete]) {
+      expect(new Set(rewards.map((r) => r.day))).toEqual(new Set(DAILY_REWARDS.map((r) => r.day)));
+      expect(rewards.some((r) => r.usedShield)).toBe(true);
+      expect(rewards.some((r) => r.bonusCoins > 0)).toBe(true);
+      expect(rewards.some((r) => r.comeback)).toBe(true);
+    }
+    expect(complete.some((r) => r.substitutedCards > 0)).toBe(true);
+
+    expect(JSON.stringify(DAILY_REWARDS)).toBe(before);
+    expect(DAILY_REWARDS).toHaveLength(rows.length);
+    DAILY_REWARDS.forEach((row, index) => expect(row, `row ${index + 1}`).toBe(rows[index]));
+  });
+});
+
 describe('buyShopItem', () => {
   it('rejects purchases the player cannot afford', () => {
     const gemItem = SHOP_ITEMS.find(i => i.currency === 'gems');

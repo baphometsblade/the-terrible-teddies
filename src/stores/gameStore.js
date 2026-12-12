@@ -16,6 +16,7 @@ import { LAST_ORDERS_CARDS } from '@/data/expansion-last-orders';
 import { MORNING_AFTER_CARDS } from '@/data/expansionMorningAfter';
 import { NAUGHTY_LIST_CARDS } from '@/data/naughtyList';
 import { resolveLogin } from '@/lib/loginStreak';
+import { DAILY_REWARDS } from '@/lib/dailyRewardTable';
 import { effectiveDailyGrant } from '@/lib/nextStool';
 import { comebackFor } from '@/lib/comeback';
 import { battleCoins } from '@/lib/battleCoins';
@@ -188,15 +189,12 @@ export const ACHIEVEMENTS = [
   { id: 'comeback_3', name: 'Crawls Back Grinning', description: `Win 3 battles at ${LAST_CALL_HP} HP or less`, reward: 1200, icon: 'Undo2', locked: 'One happy ending was enough.' },
 ];
 
-export const DAILY_REWARDS = [
-  { day: 1, coins: 50, gems: 0, cards: 0, packs: 0 },
-  { day: 2, coins: 75, gems: 0, cards: 1, packs: 0 },
-  { day: 3, coins: 100, gems: 5, cards: 0, packs: 0 },
-  { day: 4, coins: 100, gems: 0, cards: 2, packs: 0 },
-  { day: 5, coins: 150, gems: 0, cards: 0, packs: 1 },
-  { day: 6, coins: 200, gems: 10, cards: 3, packs: 0 },
-  { day: 7, coins: 300, gems: 25, cards: 0, packs: 2 },
-];
+// The seven-day login table is declared in src/lib/dailyRewardTable.js, a module
+// with no imports, so that the server's ownership check can read the very rows
+// the claim pays from (an edge function cannot import this store). It is
+// re-exported, as the one array and not a copy, so every reader of the store
+// keeps its import and the two cannot drift. Edit the rows there.
+export { DAILY_REWARDS };
 
 /**
  * The day of the seven a daily claim made at `now` pays, and the streak it

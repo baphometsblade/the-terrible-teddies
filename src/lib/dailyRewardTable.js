@@ -6,9 +6,13 @@
 // age. An edge function cannot import the store, so the table lives where
 // both can: pure data, no imports.
 //
-// gameStore.js still declares its own copy until it imports this one
-// (`export { DAILY_REWARDS } from '@/lib/dailyRewardTable'`);
-// pvpOwnership.test.js fails if the two ever differ.
+// gameStore.js imports this table and re-exports it, so the store's
+// DAILY_REWARDS is this very array: one table, not a copy kept in step with
+// it. The rows are edited here and nowhere else, and nothing writes to them;
+// pvpOwnership.test.js fails if the store stops exporting this array, and
+// gameStore.test.js if a claim changes a row. Keep the file free of imports:
+// Deno resolves no alias or extensionless path, and the store carries whatever
+// this imports onto the game's first load.
 
 export const DAILY_REWARDS = [
   { day: 1, coins: 50, gems: 0, cards: 0, packs: 0 },
