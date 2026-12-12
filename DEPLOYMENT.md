@@ -372,7 +372,7 @@ order by m.file;
 | `t` | `t` | `f` | An earlier text is in, and the script will skip it for good. | Replace it by hand, below, before part C. |
 | `f` | `t` | `t` | The current text was run by hand and not recorded. | Nothing to fix. Part C applies it again, which changes nothing, and records it. |
 | `f` | `t` | `f` | An earlier text was run by hand and not recorded. | The script will apply the current text, so part C fixes it. Check B3b again afterwards. |
-| `t` | `f` | `f` | The history lists the file and the schema holds none of it: a restore from an older backup, or a record written without the SQL. The script will skip it for good. | Run the current file by hand, as below. Any other of the 21 that B1 lists and B3 reads `f` is in the same state. |
+| `t` | `f` | `f` | The history lists the file but the schema holds none of it, so the file never ran or was undone. The script will skip it for good. | Run the current file by hand, as below. Any other of the 21 that B1 lists and B3 reads `f` is in the same state. |
 
 To replace an earlier text by hand: for each file whose row asks for it, in
 filename order, open the current file from your checkout in the SQL editor, put
