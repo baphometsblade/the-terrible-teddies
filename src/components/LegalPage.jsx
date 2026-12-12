@@ -71,11 +71,11 @@ const CrashReports = () => (
       If the game crashes or hits an error, a crash report can be sent to Sentry, the
       error-monitoring service this game uses. It holds the error message, where in the
       code it happened, the page address, and a short trail of what the page was doing
-      just before: what was tapped, the requests it made and its console messages.
-      Anything after a ? or # in an address is removed. No name, email or account id is
-      attached, and email addresses and sign-in keys are taken out of the text before it
-      leaves your device. Like any server your browser talks to, Sentry also sees your IP
-      address and browser type.
+      just before: what was tapped, the requests it made and its console messages. In
+      the page address and in the address of each request, anything after a ? or # is
+      removed. No name, email or account id is attached, and email addresses and sign-in
+      keys are taken out of the text before it leaves your device. Like any server your
+      browser talks to, Sentry also sees your IP address and browser type.
     </p>
     <p>
       Crash reports start only after the age gate has let you in, and a device that was

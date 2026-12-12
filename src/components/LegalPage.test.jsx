@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import LegalPage from './LegalPage';
 import { PAYMENT_PROCESSOR_LABEL } from '@/lib/paymentProvider';
 import { SENTRY_TRACES_SAMPLE_RATE } from '@/lib/sentry';
+import { scrubSentryEvent } from '@/lib/sentryScrub';
 
 // Claims against reality for the two public pages. They may name only the
 // processor this build's till really uses, say plainly while it is shut, and
@@ -102,6 +103,30 @@ describe('the crash reports', () => {
     expect(text).toContain('a device that was turned away sends none');
     expect(text).toContain('They are not analytics, so refusing analytics does not turn them off.');
     expect(text).toContain('Refusing, or not having chosen yet, turns both off.');
+  });
+
+  it('promise only what the scrubber really does to a report', () => {
+    productionWithSentry();
+    const text = pageText('privacy');
+    expect(text).toContain('In the page address and in the address of each request, anything after a ? or # is removed.');
+    expect(text).toContain('No name, email or account id is attached, and email addresses and sign-in keys are taken out of the text');
+
+    const report = scrubSentryEvent({
+      request: { url: 'https://game.test/play?invite=abc#top', headers: { cookie: 'a=b' } },
+      user: { id: 'u1', email: 'p@example.test', ip_address: '203.0.113.7' },
+      message: 'login failed for p@example.test, token=abc123def456',
+      breadcrumbs: [
+        { category: 'fetch', data: { method: 'GET', url: 'https://api.test/rest/v1/saves?user_id=eq.7&select=*' } },
+        { category: 'navigation', data: { from: '/lobby?room=9', to: '/play#top' } },
+      ],
+    });
+    expect(report.request.url).toBe('https://game.test/play');
+    expect(report.user).toBeUndefined();
+    expect(report.message).toBe('login failed for [email], token=[redacted]');
+    expect(report.breadcrumbs[0].data.url).toBe('https://api.test/rest/v1/saves');
+    for (const address of [report.breadcrumbs[1].data.from, report.breadcrumbs[1].data.to]) {
+      expect(address).not.toMatch(/[?#]/);
+    }
   });
 
   it('say how often the speed measurements are taken from the rate the code uses', () => {
