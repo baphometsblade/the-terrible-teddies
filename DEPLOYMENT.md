@@ -39,7 +39,7 @@ reliability.
 The wave is every change after `e3045d55`, the commit `main` was on before it.
 It adds 21 migrations (`20261212100000` to `20261212180000`; two of them,
 `20261212110100` and `20261212150200`, were edited after their first commit, so
-B3 checks what the project holds before you apply them), changes eight of the
+B3b checks what the project holds before you apply them), changes eight of the
 eleven Edge Functions, adds secrets and variables, and ships a client written
 against the new database. Two facts shape the whole runbook. The client
 reaches players at the merge and the database and functions do not, and a
@@ -60,11 +60,11 @@ collide with the numbered sections below.
    `main` by itself.
 2. Run the probes (part B). They only read. Stop if the duplicate-reference
    query returns a row, if an older migration is missing from the project, or if
-   the dry-run lists files other than part C expects. B3 also answers what the
+   the dry-run lists files other than part C expects. B3b answers what the
    dry-run cannot: whether the project already holds an earlier draft of
    `20261212110100` or `20261212150200`. The script applies a file only when the
    project's history does not list its name, so an earlier draft stays for good
-   unless you replace it by hand before step 6 (B3 says how).
+   unless you replace it by hand before step 6 (B3b says how).
 3. Look at the counts the migrations will delete or rewrite (part B), decide
    they are what you expect, and look at the project's backups (part G). Those
    deletions cannot be undone.
@@ -193,7 +193,7 @@ The 14 files from `20261110120000_pack_economy` to `20261205210000_server_reward
 should already be listed, and the 21 of part C should not be. The dry-run in
 part C prints this comparison as `skip` and `would apply` lines. A name listed
 here is skipped whatever its text is, which is why two files that were edited
-after their first commit need B3. One of the 14 matters to the client: its
+after their first commit need B3b. One of the 14 matters to the client: its
 refusal of Binder space bought with earned gems relies on
 `20261205191100_pack_spend_races`, and without that migration the client
 behaves as it did before.
@@ -303,7 +303,7 @@ matches by name, so a project that applied an earlier draft of either file (by
 the script, or by hand and recorded) is skipped for good and keeps the old text.
 The earlier draft of `20261212110100` made `restore_gem_purchase` raise 23502
 for a won dispute on a sale whose account was deleted (the webhook then answers
-500 and Stripe retries for days); the earlier draft of `20261212150200` did not
+500 and the event is retried); the earlier draft of `20261212150200` did not
 seed the `handles_for_pals` flag, so the Friends panel keeps its short line
 about handles even though the server now keeps them from strangers. Run this
 before part C; it reads one history table and two things in the schema.
@@ -735,7 +735,7 @@ Check each stage before starting the next. Nothing here changes data.
 ### G. What can be undone
 
 Roll the code back, not the database. Every old function and every old client
-works against the new database (part A, row 4), so the usual remedy for a
+works against the new database (part A, rows 4 and 2), so the usual remedy for a
 problem found after the wave is to put the previous code back, which is quick
 and loses nothing.
 
@@ -1056,16 +1056,17 @@ the purchase confirmation name the signed-in account.
 a `?friend=<code>` link is made the inviter's friend at once, without being
 asked (`redeem_friend_invite`; a friendship writes a follow each way). The
 screen says "You are in" and "Their deck is one tap away." when it worked. When
-the server refuses, the toast says "Invite refused" with the reason: their own invite, one already taken, a code the bar has no record of,
-one used 40 times, a block between the two, or the ten tries a day
-(`src/lib/social/inviteNotice.js`). An answer that never came (offline, a server
-error, the migration missing) says nothing and keeps the code for the next
-start. It is deliberate, and `App.jsx` says so. A redeemer can use a code once,
-and a code works for 40 redemptions. The alternative is a card that names the
-inviter and asks "Take it" or "Not now". That reverses documented behaviour, so
-it needs your agreement. One open item beside it: the code is held in memory for
-the life of the page, so a different account that signs in on the same page load
-redeems the same code.
+the server refuses, the toast says "Invite refused" with the reason: their own
+invite, one already taken, a code the bar has no record of, one used 40 times,
+a block between the two, or the ten tries a day (`src/lib/social/inviteNotice.js`).
+An answer that never came (offline, a server error, the migration missing) says
+nothing and keeps the code for the next start. `App.jsx` documents the
+befriending as the intended behaviour. A redeemer can use a code once, and a
+code works for 40 redemptions. The alternative is a card that names the inviter
+and asks "Take it" or "Not now". That reverses documented behaviour, so it needs
+your agreement. One open item beside it: the code is held in memory for the life
+of the page, so a different account that signs in on the same page load redeems
+the same code.
 
 **Discord guild lists are the caller's word.** `remember_guilds` stores whatever
 guild ids a signed-in player sends, never checking them with Discord, so
@@ -1287,8 +1288,8 @@ migrations, so every file after the baseline should show as `would apply`), and
 put the new ref in place of `wqdrbywcktxgytkyqcco` in every command you copy from
 this file: part D's per-function deploys, `secrets set`, the curl probes and the
 `tt_functions_url` in Vault. The Deploy Supabase workflow reads the repository
-secret `SUPABASE_PROJECT_REF`; change it too, or the next push to `main` deploys
-to the old project.
+secret `SUPABASE_PROJECT_REF`; change it too, or its next run (a push that
+changes one of the paths in part A, or a manual one) deploys to the old project.
 
 ### Cloud saves and the server-side rank (`20261023000000_cloud_saves_and_rank.sql`)
 
