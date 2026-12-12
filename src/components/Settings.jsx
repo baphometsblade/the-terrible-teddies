@@ -323,19 +323,17 @@ const NotificationBlock = () => {
         <PingSwitch
           id="ping-challenge"
           label="Dares"
-          description="A challenge, or someone saying yes."
+          description="A pal dares you, or accepts your friend request."
           checked={prefs.enabled && prefs.challenges}
           disabled={busy || !prefs.enabled}
           onChange={(challenges) => write({ ...prefs, challenges })}
         />
-        <PingSwitch
-          id="ping-turn"
-          label="Your turn"
-          description="Only when this tab is in the background."
-          checked={prefs.enabled && prefs.yourTurn}
-          disabled={busy || !prefs.enabled}
-          onChange={(yourTurn) => write({ ...prefs, yourTurn })}
-        />
+        {/* There is no "Your turn" row because nothing sends one: push_your_turn
+            has no caller, so a switch for it promised a ping that never came.
+            The choice itself stays in `prefs` and goes back to the account as it
+            was read, so a player who had turned it off still has it off on the
+            day a match sends it. Settings.pings.test.jsx fails, and says to add
+            the row back, the moment the SQL does send one. */}
       </div>
       {note && <p role="status" className="mt-2 text-sm text-plush-200">{note}</p>}
     </div>
