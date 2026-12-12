@@ -510,7 +510,7 @@ effect on a function's next start; a Vercel variable only on the next build.
 | `PVP_CRON_SECRET` | `pvp-timeout`, `replay-prune` | The value the scheduler sends as `x-pvp-cron-secret`; the same value as Vault's `tt_pvp_cron_secret`. | Unset or different: every call answers 401 `{"ok":false,"error":"auth"}`. Matches still end lazily; the sweep and the nightly replay retention do not run. |
 | `PVP_TURN_MS`, `PVP_MULLIGAN_MS` | the `pvp-*` functions | Optional overrides of the turn and mulligan clocks. Defaults are 90,000 and 45,000 ms (`src/lib/pvp/timing.js`). | Leave unset. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_SERVICE_ROLE_JWT` | `send-push` | Web Push signing. See `docs/PUSH_SETUP.md`. | Push is dormant. |
-| `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | all functions | Error reports from the functions. Off unless `SENTRY_DSN` is set; the environment defaults to `production`. | No reports. Part H depends on this or on the function logs. |
+| `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout`, `send-push` (the other functions report nothing) | Error reports from those five. Off unless `SENTRY_DSN` is set; the environment defaults to `production`. | No reports. Part H depends on this or on the function logs. |
 
 Hosted functions are also given `SUPABASE_URL`, `SUPABASE_ANON_KEY` and
 `SUPABASE_SERVICE_ROLE_KEY` by the platform. Nothing refuses to boot for a
@@ -625,8 +625,10 @@ rows carry subscription keys.
 
 For the first week, and especially the first real Pub Brawl queue join.
 
-- **Sentry, if `SENTRY_DSN` is set on the functions** (otherwise the function
-  logs in the dashboard hold the same lines). Events carry a `function` tag.
+- **Sentry, if `SENTRY_DSN` is set on the functions** (only `pvp-queue`,
+  `pvp-action`, `pvp-invite`, `pvp-timeout` and `send-push` report; for
+  everything else, and without a DSN, read the function logs in the dashboard).
+  Events carry a `function` tag.
   - `pvp-rpc:<name>`: a database call from a Pub Brawl function failed, with the
     database's own words as the message. The first suspect is a migration of
     part C that is not on the project. `pvp-rpc:pvp_close_orphans` should not
@@ -674,6 +676,14 @@ For the first week, and especially the first real Pub Brawl queue join.
   transaction id, so the buyer's money has to be returned in CCBill's admin.
 - **Support mail** about names: `150100` rewrote some, and the reserved list now
   refuses a few for new usernames.
+- **1 January 2027, 00:00 UTC**: Battle Pass Season 3 ends and Season 4 starts
+  (`src/utils/season.js`; its boundaries are UTC, whatever a player's clock
+  says). A pass is settled on the player's own device the next time the menu
+  opens after that, and any tier reached but not claimed is delivered then
+  (`syncSeason` in `src/stores/gameStore.js`). If the wave is live before then,
+  it is the first season change the new client meets, so read the first week's
+  support mail about passes with it in mind. The limited card seasons are a separate system: the database's
+  clock decides whether one is in packs (`open_card_pack`).
 
 ### The same wave, as a checklist
 
