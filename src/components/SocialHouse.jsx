@@ -225,14 +225,14 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
   const onFriendGhost = (row) => run(async () => {
     const result = await challengeFriend(row.user_id, 'ghost');
     const ticket = result.ticket || ticketFrom(result);
-    if (!ticket) { setNotice(reasonText(result)); return; }
+    if (!ticket) { setNotice(reasonText(result, 'ladder-challenge')); return; }
     deal(ticket);
   });
 
   const onDraw = () => run(async () => {
     const result = await drawGhost();
     const ticket = ticketFrom(result);
-    if (!ticket) { setNotice(reasonText(result)); return; }
+    if (!ticket) { setNotice(reasonText(result, 'ladder-queue')); return; }
     if (ticket.resume) setNotice('They kept it warm for you.');
     deal(ticket);
   });
@@ -242,13 +242,13 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
     if (!clean) { setNotice('That is not a challenge code.'); return; }
     const result = await openChallenge(clean);
     const ticket = ticketFrom(result);
-    if (!ticket) { setNotice(reasonText(result)); return; }
+    if (!ticket) { setNotice(reasonText(result, 'ladder-challenge')); return; }
     deal(ticket);
   });
 
   const onForfeit = () => run(async () => {
     const result = await forfeitOpen();
-    if (result.ok === false) { setNotice(reasonText(result)); return; }
+    if (result.ok === false) { setNotice(reasonText(result, 'forfeit')); return; }
     setNotice('You walked. Booked as a loss.');
     await refresh();
   });
@@ -293,7 +293,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
     if (!clean) return;
     const result = await openChallenge(clean);
     const ticket = ticketFrom(result);
-    if (!ticket) { setNotice(reasonText(result)); return; }
+    if (!ticket) { setNotice(reasonText(result, 'ladder-challenge')); return; }
     deal(ticket);
   });
 

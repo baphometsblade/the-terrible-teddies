@@ -216,11 +216,16 @@ export function ticketFrom(data) {
 }
 
 // What a reason code means, in the house's voice. Plain, and no claim about
-// a cause the server did not name. `server` uses the message it sent.
+// a cause the server did not name. `server` uses the message it sent. These
+// are the lines for a caller that does not say where it asked, so each says
+// only what every place the code can come from bears out: the server answers
+// one code in several unrelated places (`capped` alone is a follow limit, a
+// full gang, the cup, two ladder windows and an invite's uses). A caller that
+// knows where it asked says so (SOCIAL_CONTEXT_REASONS below).
 export const SOCIAL_REASONS = Object.freeze({
   empty: 'Nobody has left a deck out.',
   self: 'That one is your deck.',
-  capped: 'You two have fought enough this week.',
+  capped: 'That is as many as the bar allows.',
   slow: 'The bar needs a minute.',
   early: 'The bar is still counting that one.',
   closed: 'That brawl is already on the books.',
@@ -240,8 +245,83 @@ export const SOCIAL_REASONS = Object.freeze({
   unreachable: 'Couldn’t reach the server. Nothing was changed.',
 });
 
-export const reasonText = (result) => {
+// The numbers the server's caps stand at, which the lines below are written
+// from. Each is the figure in the SQL named beside it, and
+// src/lib/social/refusalCopy.test.js fails when a migration moves one, so the
+// copy is retuned with the cap rather than left promising the old number.
+export const SOCIAL_LIMITS = Object.freeze({
+  follows: 40, // follow_player: refuses once the player holds 40 follows, pals included
+  gangMembers: 12, // join_gang: refuses a gang that already holds 12
+  cupDances: 3, // draw_cup: 3 finished cup fights in the ISO week
+  queueFights: 3, // ladder_issue('queue'): 3 finished fights in the ISO week, a pair
+  dailyDares: 8, // ladder_issue('challenge'): 8 dares in a rolling day, a pair
+  inviteUses: 40, // redeem_friend_invite: an invite stops at 40 uses
+  inviteTries: 10, // social_rate_limit('social_invite_take'): 10 tries in 24 hours
+});
+
+const LIMITS = SOCIAL_LIMITS;
+
+// What a code means where the caller says where it asked: context, then
+// reason, then the line. Only a code that means something else (or something
+// narrower) in that place has an entry; any other code in that place is still
+// SOCIAL_REASONS' line. Every figure is a SOCIAL_LIMITS one.
+//   follow            follow_player
+//   gang              join_gang
+//   cup               draw_cup
+//   forfeit           forfeit_open_match
+//   ladder-queue      draw_ghost (through ladder_issue 'queue')
+//   ladder-challenge  open_challenge and challenge_friend (ladder_issue 'challenge')
+//   invite            redeem_friend_invite; every line fits a toast's two
+//                     lines over a dialog, 48 characters (inviteNotice.js)
+export const SOCIAL_CONTEXT_REASONS = Object.freeze({
+  follow: Object.freeze({
+    capped: `You follow ${LIMITS.follows} players, the most the bar allows. Drop one first.`,
+  }),
+  gang: Object.freeze({
+    capped: `That gang is full. It holds ${LIMITS.gangMembers}.`,
+    missing: 'No gang wears that tag.',
+  }),
+  cup: Object.freeze({
+    capped: `That is all ${LIMITS.cupDances} dances for this week.`,
+    missing: 'You are not in this week’s cup.',
+    empty: 'Nobody in the cup is left for you to dance with.',
+  }),
+  forfeit: Object.freeze({
+    missing: 'Nothing is open to walk away from.',
+  }),
+  'ladder-queue': Object.freeze({
+    capped: `You two have fought ${LIMITS.queueFights} times this week. That is as many as the bar allows.`,
+  }),
+  'ladder-challenge': Object.freeze({
+    capped: `You two have had ${LIMITS.dailyDares} dares in a day, which is all the bar allows. Try again later.`,
+  }),
+  invite: Object.freeze({
+    capped: `Used ${LIMITS.inviteUses} times. Ask them for a new one.`,
+    used: 'You already took that invite.',
+    self: 'That is your own invite.',
+    missing: 'The bar has no invite by that code.',
+    no: 'That invite is not open to you.',
+    slow: `Only ${LIMITS.inviteTries} tries a day. Open the link again later.`,
+  }),
+});
+
+// A table's own entry only: a bare lookup answers a reason of "constructor"
+// or "toString" with the function every object inherits.
+const own = (table, key) => (
+  table && Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined
+);
+
+/**
+ * The words for a refusal. `context` names where the player asked (the keys of
+ * SOCIAL_CONTEXT_REASONS); with none, or for a code nothing there says
+ * anything narrower about, the line is the one that is true of every place the
+ * code can come from. A server's own message wins, and a reason nobody knows
+ * is the unreachable line, as it was.
+ */
+export const reasonText = (result, context) => {
   if (!result) return SOCIAL_REASONS.unreachable;
   if (result.message) return result.message;
-  return SOCIAL_REASONS[result.reason] || SOCIAL_REASONS.unreachable;
+  return own(own(SOCIAL_CONTEXT_REASONS, context), result.reason)
+    || own(SOCIAL_REASONS, result.reason)
+    || SOCIAL_REASONS.unreachable;
 };
