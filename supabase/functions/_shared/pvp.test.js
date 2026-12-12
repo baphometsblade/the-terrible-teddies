@@ -63,12 +63,14 @@ const DECK = [1, 2, 3, 4, 5, 6, 30, 31, 40, 41];
 const failure = (message, code = '', status = 400) => ({ __error: { message, code }, status });
 const callsTo = (name) => fake.world.calls.filter((call) => call.name === name);
 
-function loaded(over = {}) {
+// A match as pvp_load answers it, with every clock read off `now` so that what a
+// handler decides never depends on the day the suite happens to run.
+function loaded(over = {}, now = Date.now()) {
   const setup = {
     seed: 7, deckA: cardsFor(DECK), deckB: cardsFor(DECK), nameA: 'Alpha', nameB: 'Bravo', rules: pvpRules(null), first: 'a',
   };
   const state = createMatch(setup);
-  const seen = new Date().toISOString();
+  const seen = new Date(now).toISOString();
   return {
     ok: true,
     id: MATCH,
@@ -79,7 +81,7 @@ function loaded(over = {}) {
     setup,
     night: null,
     result: null,
-    deadline: new Date(Date.now() + 60_000).toISOString(),
+    deadline: new Date(now + 60_000).toISOString(),
     grace_used: false,
     applied: false,
     players: [
@@ -260,8 +262,10 @@ describe('an emote\'s budget', () => {
 });
 
 describe('the clock\'s sweep', () => {
-  const NOW = Date.UTC(2026, 11, 12, 20, 0, 0);
-  const due = (id, over = {}) => loaded({ id, deadline: new Date(NOW - 1000).toISOString(), ...over });
+  let NOW;
+  beforeEach(() => { NOW = Date.now(); });
+  // The clock ran out a second ago, with both players seen just now.
+  const due = (id, over = {}) => loaded({ id, deadline: new Date(NOW - 1000).toISOString(), ...over }, NOW);
   const script = ({ ids, matches, orphans = 0 }) => {
     fake.world.answers.pvp_close_orphans = orphans;
     fake.world.answers.pvp_claim_pairs = [];
