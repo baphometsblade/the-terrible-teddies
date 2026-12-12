@@ -20,6 +20,12 @@ import { subscribePresence } from '@/lib/social/presence';
 const btn = `inline-flex h-11 items-center justify-center gap-2 rounded-xl px-4 font-display font-bold ${FOCUS_OUTLINE}`;
 const field = `mt-1 h-11 w-full rounded-xl border border-white/10 bg-night-950/60 px-3 text-plush-100 ${FOCUS_OUTLINE}`;
 
+// find_players answers 'missing' for a search it will not run: under two
+// characters, or over its cap (24 on a server that predates the 32-character
+// handles). Either way it found nobody, and the generic line for 'missing'
+// ("That challenge is not on the bar") is about dare codes.
+const NO_ONE = 'Nobody by that name is in the bar.';
+
 const startGhost = (ticket, onStart, setNotice) => {
   const cards = cardsFromIds(ticket.deck, ALL_CARDS);
   if (cards.length < 8) {
@@ -131,9 +137,13 @@ const FriendsBar = ({ onStartBrawl }) => {
 
   const onSearch = () => run(async () => {
     const result = await findPlayers(query);
-    if (result.ok === false) { setNotice(reasonText(result)); setFound([]); return; }
+    if (result.ok === false) {
+      setNotice(result.reason === 'missing' ? NO_ONE : reasonText(result));
+      setFound([]);
+      return;
+    }
     setFound(result.rows || []);
-    if (!result.rows?.length) setNotice('Nobody by that name is in the bar.');
+    if (!result.rows?.length) setNotice(NO_ONE);
   });
 
   const onInvite = () => run(async () => {

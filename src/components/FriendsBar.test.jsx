@@ -30,6 +30,7 @@ vi.mock('@/lib/social/presence', () => ({ subscribePresence: vi.fn(() => () => {
 
 import FriendsBar from './FriendsBar';
 import { handleVisibility } from '@/lib/social/friends';
+import { findPlayers } from '@/lib/social/client';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -130,5 +131,35 @@ describe('searching for a pal', () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]).toContain('bea.rix.bear');
     expect(rows[1]).not.toMatch(/bea\./);
+  });
+
+  // The server answers 'missing' for a search it will not run: under two
+  // characters, or over its cap, which on a server that predates the
+  // 32-character handles is 24, so a long handle typed whole finds nobody there.
+  // The line for 'missing' elsewhere is about dare codes.
+  it('says nobody is there when the server will not run the search, not that a challenge is missing', async () => {
+    vi.mocked(findPlayers).mockImplementationOnce(() => Promise.resolve({ ok: false, reason: 'missing', rows: [] }));
+    await open();
+    const input = host.querySelector('#pal-search');
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    await act(async () => {
+      set.call(input, 'a.handle.of.twenty.eight.chr');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const find = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Find them');
+    await act(async () => { find.click(); });
+    await flush();
+    expect(host.querySelector('[role="status"]').textContent).toBe('Nobody by that name is in the bar.');
+    expect(host.querySelectorAll('ul li')).toHaveLength(0);
+  });
+
+  it('still says what the server said for any other refusal', async () => {
+    vi.mocked(findPlayers).mockImplementationOnce(() => Promise.resolve({ ok: false, reason: 'slow', rows: [] }));
+    await open();
+    const find = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Find them');
+    await act(async () => { find.click(); });
+    await flush();
+    // The stand-in for reasonText answers 'unavailable' for everything.
+    expect(host.querySelector('[role="status"]').textContent).toBe('unavailable');
   });
 });
