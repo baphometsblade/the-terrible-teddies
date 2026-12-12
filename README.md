@@ -11,8 +11,9 @@ not age verification.
 
 - **Battles**: turn-based card combat against a difficulty-scaled AI. Each
   turn you draw, then play cards and attack in any order until you end it.
-  Cards have energy costs and abilities (taunt, piercing, shield, stealth,
-  protect, fury, swarm, royal), plus trap and special cards.
+  Cards have energy costs and abilities such as taunt, piercing, shield and
+  stealth (`src/lib/abilities.js` has the full set, with each one's rules text
+  and the name its card face uses), plus trap and special cards.
 - **Pub Brawl**: live matches between two players with a ten-card deck, found
   by queue or by invitation. The server runs the rules and the clock; the
   browser only sends what the player wants to do. Finished nights can be kept as
@@ -68,9 +69,14 @@ The first e2e run needs the browser: `npx playwright install chromium`.
 A fresh clone builds as it is. The tracked `.env` holds the browser's public
 keys and nothing else (`src/utils/envGuard.test.js` fails on a secret in it), so
 to point the game at your own Supabase project put your values in `.env.local`,
-which git ignores, and never in `.env`. `.env.example` lists every variable.
-Server secrets (payment keys, the push private key, the cron secret) are
-Supabase function secrets and never go in a file in this repository.
+which git ignores, and never in `.env`. `.env.example` lists the variables a
+deployment sets; part E of `DEPLOYMENT.md` says what each does and what happens
+when it is missing, and names two optional ones `.env.example` leaves out
+(`VITE_BOOTH_HEAT` and `VITE_GEMINI_API_KEY`, for the battle log's booth lines:
+`docs/legacy-nsfw/README.md`). Leave `VITE_GEMINI_API_KEY` unset: everything with
+a `VITE_` prefix is published in the page's JavaScript. Server secrets (payment
+keys, the push private key, the cron secret) are Supabase function secrets and
+never go in a file in this repository.
 
 `CLAUDE.md` has the architecture notes. `DEPLOYMENT.md` is the production
 runbook: the Supabase schema, migrations and Edge Functions, the payment
@@ -114,6 +120,10 @@ Set these in the Vercel project (not in git):
 | `SENTRY_ORG` | Build, optional | Defaults to `matrix-monster`. |
 | `SENTRY_PROJECT` | Build, optional | Defaults to `terrible-teddies`. Must match the Sentry project slug. |
 | `SENTRY_URL` | Build, optional | Defaults to `https://us.sentry.io`. |
+
+After a deploy, load the site once past the age door with `?tt-sentry-test=1` to
+send one deliberate test error. The Privacy page's crash-report paragraphs
+appear only in a build that reports: production, with a DSN.
 
 Source maps are `hidden` and are not served from `dist/`. The org is
 `matrix-monster` on `us.sentry.io`; the project itself is created separately.
