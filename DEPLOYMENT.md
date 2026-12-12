@@ -373,7 +373,7 @@ important one: four of them delete or rewrite rows.
 | `20261212140400_replay_unshare` | `replay_unshare(uuid)`: owner only, privacy back to participants, share code cleared, the old link dead for good; it spends the keep pace. | No. | Before the `replay` function's unshare operation and the client's Stop sharing. |
 | `20261212150000_unpublish_ghost` | `unpublish_ghost()`: takes the caller's deck off the bar, and ends follows onto them from everyone who is not a pal. | No. Deletes nothing at apply. | Before or with the client ("Take it off the bar"). |
 | `20261212150100_clean_names` | `social_clean_name` strips control, bidirectional and zero-width characters and angle brackets and cuts to 32. A new username that passes for the house is refused (House, Chuck, Management, Support, Admin, Administrator, Staff, Moderator, Bouncer, Bouncer Bruno, with or without a leading "the", folded for case, spacing, punctuation and look-alike digits); stored names are never evicted. A name with nothing visible left becomes "Linked". | Yes. Rewrites `linked_identities.display_name` where cleaning changes it (B5). | Before or with the client. |
-| `20261212150200_handles_for_pals` | A linked Discord handle is found only by a pal or by typing all of it; suggestions and requests stop returning handles; the search takes 32 characters instead of 24. Drops and recreates `list_friend_requests`. | No. | Before or with the client. Apply it in one transaction (the script does; see below for the SQL editor). |
+| `20261212150200_handles_for_pals` | A linked Discord handle is found only by a pal or by typing all of it; suggestions and requests stop returning handles; the search takes 32 characters instead of 24. Drops and recreates `list_friend_requests`. | No. | Before or with the client. Apply it in one transaction (the script sends it as one query; see below for the SQL editor). |
 | `20261212150300_export_my_data_complete` | `export_my_data` returns every table linked to the account. `scripts/check-migrations.sh` fails if a table that points at `auth.users` is neither exported nor deliberately left out. | No. | Before or with the client ("Download my data"). |
 | `20261212160000_push_endpoint_allowlist` | `save_push_subscription` accepts only the four push services' hosts and keeps a player's five newest subscriptions: a sixth new one pushes out the oldest, and answers ok. | Yes. Deletes subscriptions off the allowed hosts, then every one past a player's five newest (B5). `send-push` would not have contacted the first kind, and the five it keeps are the ones it would have used. | Nothing: `send-push` re-checks hosts itself, so migration and function go in either order. |
 
@@ -398,7 +398,9 @@ is a question to answer first (B1). The real run prints `apply <file>` per file
 and `Applied N migration(s).`. It stops at the first answer that is not a 2xx,
 so a failure leaves the earlier files applied and the later ones not; fix the
 cause and run it again, and it carries on from the first file the project has
-not recorded. Each file goes in as one transaction.
+not recorded. Each file is sent as one query, which Postgres runs as a single
+transaction unless the file manages transactions itself (none of the 19 does), so
+a file that fails should leave nothing of itself behind; B3 shows which are in.
 
 Two traps. Never edit a migration that has been applied anywhere: the script
 matches by name, so an edited file is not applied again. And never post a file
@@ -682,8 +684,9 @@ For the first week, and especially the first real Pub Brawl queue join.
   opens after that, and any tier reached but not claimed is delivered then
   (`syncSeason` in `src/stores/gameStore.js`). If the wave is live before then,
   it is the first season change the new client meets, so read the first week's
-  support mail about passes with it in mind. The limited card seasons are a separate system: the database's
-  clock decides whether one is in packs (`open_card_pack`).
+  support mail about passes with it in mind. The limited card seasons are a
+  separate system: the database's clock decides whether one is in packs
+  (`open_card_pack`).
 
 ### The same wave, as a checklist
 
@@ -716,18 +719,21 @@ and must not carry a value, a prefix or a fingerprint of any of them.
 
 | What | Where in history |
 | --- | --- |
-| A Supabase `service_role` key (a JWT with full database access, held in the variable `VITE_SUPABASE_API_KEY`) for the retired project | Exactly two commits, both 2024-08-30: `392fa467` ("Update API settings and keys") and `45037851` ("Add email and Midjourney ID"). The next commit that touched the file, `c521f055` (2024-09-18), changed it; every commit before that still holds it. |
-| OpenAI secret keys (`OPENAI_API_KEY`, `VITE_OPENAI_API_KEY`) | The names are in 23 commits from 2024-08-10 (`8d613fd5`) to 2024-09-27 (`fa05afa0`). The audit found a key-shaped value in 18 of them, from `c2b706c7` (2024-08-14) to `f148c226` (2024-09-26). |
-| Keys for PicoApps (`PICOAPPS_API_KEY`, `VITE_PICO_API_KEY`), Midjourney (`MIDJOURNEY_API_KEY`, `MIDJOURNEY_ID`), Perplexity (`PERPLEXITYAI_API_KEY`, `VITE_PERPLEXITYAI_API_KEY`), Unsplash (`UNSPLASH_ACCESS_KEY`) and an AI image service (`VITE_AI_IMAGE_API_KEY`) | 21 commits from 2024-08-10 to 2024-10-15 (`f07712c0`). The audit's first key-shaped hit was `79dbfe36`. |
-| A personal email address (`USER_EMAIL`) | `45037851`. Other commits named by the audit: `aa56ea19`, `48802324`, `8ac4bb7c`, `fa05afa0`. |
+| A Supabase `service_role` key (a JWT with full database access, held in the variable `VITE_SUPABASE_API_KEY`) for the retired project | Exactly two commits, both 2024-08-30: `392fa467` ("Update API settings and keys") and `45037851` ("Add email and Midjourney ID"). The file kept that value until the next commit that touched it, `c521f055` (2024-09-18), changed it, so every commit in between holds it in its tree too. |
+| OpenAI secret keys (`OPENAI_API_KEY`, `VITE_OPENAI_API_KEY`) | The names are in 23 commits from 2024-08-10 (`da43bf88`) to 2024-09-27 (`fa05afa0`). A value shaped like an OpenAI secret key is in 18 of them, from `c2b706c7` (2024-08-14) to `f148c226` (2024-09-26). |
+| Keys for PicoApps (`PICOAPPS_API_KEY`, `VITE_PICO_API_KEY`), Midjourney (`MIDJOURNEY_API_KEY`, `MIDJOURNEY_ID`), Perplexity (`PERPLEXITYAI_API_KEY`, `VITE_PERPLEXITYAI_API_KEY`), Unsplash (`UNSPLASH_ACCESS_KEY`) and an AI image service (`VITE_AI_IMAGE_API_KEY`) | 21 commits, each holding a value, from 2024-08-10 (`79dbfe36`) to 2024-10-15 (`f07712c0`). |
+| A personal email address (`USER_EMAIL`) | `45037851`, the only version of `.env` that holds an email-shaped string. |
 | The retired project's anon keys (public by design) | 47 commits. Not a secret. |
 
-The current `.env` holds only public keys. In the history of `.env` the audit
-found no Stripe live key, webhook signing secret, CCBill salt, VAPID private key,
-Sentry token, access token or private key. A `VITE_` name is compiled into the
-page when code reads it, so a build made from that file may have published
-those keys as well; revoke them either way. List every commit that touched the
-file (58 at the time of writing) without printing its contents:
+The current `.env` holds only public keys. Scanning all 58 versions of `.env`
+for this document, by shape and by variable name, found no Stripe secret or
+webhook signing secret, private-key block, Sentry token, Supabase access token,
+GitHub token or AWS key, and no variable named for Stripe, CCBill, VAPID,
+Sentry, an access token, a salt, a private key or the service role. A `VITE_`
+name is compiled into the page when code reads it, so a build made from that
+file may have published those keys as well; revoke them either way. List every
+commit that touched the file (58 at the time of writing) without printing its
+contents:
 
 ```bash
 git log --format='%h %ad %s' --date=short -- .env
