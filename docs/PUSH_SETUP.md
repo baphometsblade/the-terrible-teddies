@@ -1,7 +1,9 @@
 # Push notifications
 
 Pings are opt-in. The game asks for permission only after a player turns
-Pings on in Settings. There is no native iOS or Android app. On iPhone and
+Pings on in Settings; signing in again on a device that already has the
+permission puts its subscription back without asking (see "Signing out, and
+back in"). There is no native iOS or Android app. On iPhone and
 iPad, Safari delivers Web Push only to a site that has been added to the
 Home Screen, and only from Safari 16.4 onward. Settings says so.
 
@@ -32,7 +34,11 @@ a gone one: it deletes none of those rows, and the ping stays unsent for any
 player whose devices all fail (see "When a ping does not arrive"). Each
 player then has to switch Pings off and on again, and the off step matters:
 switching on reuses a browser subscription that already exists, and only the
-off step discards it.
+off step discards it. A sign-out that releases the device and a sign-in after
+it do the same job without the switch: the release discards the browser's
+subscription and the sign-in's re-arm makes a new one against the key the site
+was built with (see "Signing out, and back in"). A browser that never signs out
+and never has its switch touched keeps re-saving the old subscription.
 
 ## Secrets
 
@@ -109,7 +115,11 @@ npx supabase functions deploy send-push
 The Deploy Supabase workflow (`.github/workflows/deploy-supabase.yml`) does
 this, after the migrations, on a push to `main` that touches
 `supabase/migrations`, `supabase/functions`, `supabase/config.toml`,
-`scripts/deploy-supabase.sh` or the workflow file itself, and on a manual run.
+`scripts/deploy-supabase.sh`, the workflow file itself or one of the thirty
+`src/` files the functions bundle (the match engine and what it imports, the
+replay codec, the reward table; the workflow lists them under `on.push.paths`,
+and `src/utils/deployScripts.test.js` fails, naming the file, when one the
+functions import is missing from the list), and on a manual run.
 `npm run deploy:supabase` does the same by hand (it needs `curl`, `jq` and
 `SUPABASE_ACCESS_TOKEN`); add `-- --dry-run` first to list what it would
 apply. The workflow's own header says Actions on this account may be
@@ -120,9 +130,11 @@ the baseline (`20261107160000`) and the push migration comes after it.
 The workflow and the script deploy every function, not only `send-push`: they
 run `functions deploy` with no name, so every directory under
 `supabase/functions` goes out, the Stripe checkout and the CCBill functions
-among them. `create-checkout-session` answers 503 to every Buy unless the
-project secret `PAYMENT_PROVIDER` is `stripe`, so if Stripe is selling today,
-set that secret before any run that deploys functions
+among them. That holds for a run that a `src/` file started as much as for one
+that a function started: `send-push` imports nothing from `src/`, and is
+redeployed unchanged with the rest. `create-checkout-session` answers 503 to
+every Buy unless the project secret `PAYMENT_PROVIDER` is `stripe`, so if
+Stripe is selling today, set that secret before any run that deploys functions
 (`docs/payments-ccbill.md`, "Stripe is shut on the server too"). A migration
 the project refuses stops the run before any function is deployed, `send-push`
 included (`docs/SOCIAL_SETUP.md`, "Applying the SQL and the functions"). To
@@ -301,9 +313,198 @@ What evicting costs:
 - Pings is an account switch. Switching it off on one device stops every
   device's pings, and only that device's row is deleted; the others ring again
   when the player switches it back on anywhere.
+- Signing out deletes the device's row too and leaves the switch on, so the
+  device is the one thing the account then lacks; the next sign-in puts it back
+  (see "Signing out, and back in").
 - Anyone holding a player's session can push the player's devices out with
   new endpoints, at most ten saves an hour. Holding the session already
   allows switching the player's pings off.
+
+## What Settings says when Pings will not switch on
+
+Turning Pings on does two things in order, and the switch moves only when both
+work: the browser's half (permission, then a subscription) and the account's
+half (`save_push_subscription`, then the preferences). The first refusal ends
+it, the switch stays where it was and one line appears under the switches
+until the next try. The lines are `PUSH_NOTES` in `src/lib/push/copy.js`, one
+for each reason a refusal can carry. `src/lib/push/client.test.js` derives the
+reasons from the client and from the newest migration that defines
+`save_push_subscription`, so a reason added in SQL fails that test until a line
+exists for it.
+
+| Reason | The line | Cause |
+| --- | --- | --- |
+| `install` | Add to Home Screen to get pings. Safari only rings an installed app. | iPhone or iPad in a Safari tab, not on the Home Screen; the same sentence also stands above the switches while that is so |
+| `denied` | The browser said no. The toggle stays off. | the permission prompt was refused or dismissed, or the browser's site settings already block notifications |
+| `unsupported` | This browser's push service is not one the bar can reach. The toggle stays off. | the browser has no push (the standing line below says so), or the account answered `unsupported`: a host off the list, see "Which push services are allowed" |
+| `unavailable` | Pings are not open on this server yet. | the save call failed or its function does not exist: the push migration is not applied, or the server could not be reached |
+| `slow` | Too many tries this hour. Try again in an hour. | the account's ten saves an hour (`push_sub`) are used up |
+| `missing` | The browser gave the bar a subscription it could not use. The toggle stays off. | an endpoint that is not `https://` or is over 2000 characters, or a key outside 8 to 200 characters |
+| any other | The bar could not keep that subscription. | `PUSH_NOTE_FALLBACK`: a reason this bundle has no line for (a server newer than the browser's copy of the game), or a browser that threw instead of answering |
+
+A browser can refuse outright instead of answering: `pushManager.subscribe()`
+rejects where the browser's push service is off (Brave without Google's, a
+private window). Settings catches that, logs `Turning pings on failed:` to the
+console and shows the fallback line, so the switch never snaps back in silence.
+
+When the subscription was saved and the preferences were not, the line is
+"The bar could not save that.", or "Pings are not open on this server yet."
+when `set_notification_prefs` itself is missing. The switch stays off and the
+device's row stays on the account; with the account's switch off nothing is
+sent to it.
+
+Three more lines are standing states and not refusals:
+
+- "Pings are not switched on for this bar yet." replaces the switches when the
+  build has no `VITE_VAPID_PUBLIC_KEY`.
+- "Checking the bell." sits where the switches go until `my_notification_prefs`
+  answers. Where that function is missing, or answers an error, it never goes
+  away, which is how a database without the push migration looks.
+- "This browser does not take pings." stands above the switches, which still
+  draw, in a browser with no push support that is not the iPhone case.
+
+The switch reads the account's setting, not what this browser holds. A second
+browser, or one whose permission was reset after the switch went on, reads
+Pings on and rings nothing, and the sign-in's re-arm below does not change
+that, because it never asks for permission. The player switches Pings off and
+on there: the off step releases whatever the browser holds, and the on step
+asks.
+
+## Signing out, and back in
+
+A push subscription belongs to the browser and its row to the account:
+`push_subscriptions` is keyed `(user_id, endpoint)`, and only the signed-in
+owner may delete a row (`delete_push_subscription` binds `auth.uid()` and
+raises `PT401` without a session). A device handed on after a sign-out would
+keep ringing for the account that left, so the release has to happen while the
+session is live, and the account's own switch has to survive it.
+
+Settings' Sign Out (`handleSignOut` in `src/components/Settings.jsx`) does, in
+this order:
+
+1. Sends the cloud save, waiting at most 4 seconds (`saveNow`).
+2. Releases this device's push, `releasePushForSignOut` in
+   `src/lib/push/client.js`. It clears the re-arm marker and overtakes any
+   re-arm still working, then unsubscribes the browser's subscription and
+   deletes the account's row for that endpoint, the two in parallel and each on
+   its own clock, so a push service that never answers cannot keep the row and
+   a server that never answers cannot keep the subscription. It gives up after
+   3 seconds and never throws.
+3. Signs out. A release that failed or ran out of time never holds this up:
+   staying signed in on a shared device is the worse of the two.
+
+The account's Pings switch (`notification_prefs.enabled`) is not touched,
+because it belongs to the account and not to the device. Signing in again is
+what puts a subscription back.
+
+If the sign-out itself fails (offline, the token endpoint unreachable),
+Settings says "Couldn't sign out — check your connection and try again. You are
+still signed in." and gives the device back what the release took, but only
+when the release proved it: `released` is true only when the browser's
+unsubscribe answered, and a 3 second timeout still reports it if that answer
+had come by then. The restore is `enablePushSubscription()` again, which does
+not ask, since the permission is already granted. It is not awaited and its
+answer is not said; a failure is logged as `Putting pings back failed:`. A
+release that timed out before the unsubscribe answered restores nothing, so a
+player who stays signed in after one may find pings off on this device until
+the game next starts its push runtime (a page load, a sign-in or a token
+refresh), whose re-arm puts it back.
+
+The provider's `logout` in `src/integrations/supabase/auth.jsx` releases the
+same way and then signs out. It holds the chunk load and the release together
+to 4 seconds (`LOGOUT_RELEASE_MS`), does not read the sign-out's error and
+restores nothing. Nothing in `src/` calls it today: Settings' button has its
+own sequence above. A new sign-out control has to run one or the other, because
+the release must come before `signOut()`. A session that ends some other way,
+such as a refresh token that expires or is revoked, never runs a release.
+Deleting the account needs none: `user_id` cascades, and the page's storage,
+the re-arm marker included, is cleared (`clearLocalAccount`).
+
+What the owner sees when a release cannot complete: the player is told nothing
+and the sign-out goes through. The cost lands on the account's side.
+
+- The unsubscribe went through and the row delete did not (offline at that
+  moment, the 3 seconds ran out, or no session was left to delete as). The row
+  names a subscription the browser no longer has. A send to it gets a 404 or
+  410 and `send-push` drops it (`drop_push_endpoint`, every row with that
+  endpoint). Nothing rings.
+- The unsubscribe did not go through. The browser still holds the subscription
+  and the account's row still points at it, so the device keeps ringing the
+  departed account's pings, until a push service answers 404 or 410, or the
+  account's cap of five pushes the row out, or someone deletes it. If the next
+  player to sign in there turns Pings on, the browser hands the same
+  subscription back and the endpoint is then held by two accounts.
+
+A read-only query for the second case, in the SQL editor:
+
+```sql
+-- an endpoint held by more than one account: a device handed on without a release
+SELECT endpoint, count(DISTINCT user_id) AS accounts, min(created_at) AS first_saved
+FROM public.push_subscriptions
+GROUP BY endpoint
+HAVING count(DISTINCT user_id) > 1;
+```
+
+Signing back in: when the game starts its push runtime for a signed-in account
+(`startPushRuntime`, from an App effect keyed on the user id and the access
+token, so on a sign-in, on a page load with a stored session and on each token
+refresh) and `my_notification_prefs` answers `enabled: true`, it calls
+`rearmPushSubscription({ userId })` and does not wait for it. The release left
+the account's switch on and the browser without a subscription, so without the
+re-arm a player who signs out and in finds Pings on in Settings and nothing
+arriving.
+
+The re-arm, in order:
+
+1. Never asks. It calls no `Notification.requestPermission()`, and does nothing
+   unless the permission is already `granted`. It also does nothing, and says
+   `ok`, with no user id, on an iPhone tab that is not on the Home Screen,
+   without a key or a browser that can push, and where no service worker is
+   registered (a development build, a refused registration).
+2. Takes the subscription the browser holds, or subscribes against the site's
+   `VITE_VAPID_PUBLIC_KEY` (silent, since the permission is given).
+3. Skips the save when the marker says this account was sent this endpoint
+   within the last 12 hours (`REARM_EVERY_MS`). The marker is the localStorage
+   key `terrible-teddies-push-registered`, `{ uid, endpoint, at }`, written by
+   turning Pings on and by a re-arm that saved, and removed whenever push is
+   let go of (the sign-out release, or Pings switched off).
+   Twelve hours keeps a browser far inside the ten saves an hour that
+   `push_sub` allows, and heals a row the account lost to a 404 or 410. With
+   storage blocked there is no marker, so every runtime start saves once.
+4. Otherwise calls `save_push_subscription` and writes the marker only when it
+   answered `ok`; a refusal or a failure leaves none, so the next start tries
+   again.
+
+It is bounded to 10 seconds (`REARM_TIMEOUT_MS`), never throws, and stops at
+its next step if push is let go of while it works (the release, or Pings turned
+off), because saving after that would undo it. The runtime does not read its
+answer, so a re-arm that fails shows nothing to the player and writes nothing
+to the log.
+
+In-between states. The release and the re-arm are client code and need no
+migration, function or secret: `delete_push_subscription` and
+`save_push_subscription` exist since `20261110170000`, so the client may go live
+before or after any SQL or function and nothing breaks.
+
+- Client live, push SQL absent: the release's row delete fails without
+  throwing and the sign-out goes on; the re-arm never starts, because
+  `my_notification_prefs` already failed. Nothing is shown.
+- A browser still on an older bundle (a browser keeps one for days) neither
+  releases nor re-arms. Its sign-out leaves the row and the subscription on the
+  device, which is the second case above: on a shared device the departed
+  account keeps ringing it until a push service answers 404 or 410 or the
+  account's cap pushes the row out.
+- The same browser on the new bundle later re-arms on its next start, with no
+  marker, and saves the subscription it holds for whoever is signed in then.
+  The departed account's row for that endpoint is not removed by this; it waits
+  for the same 404, 410 or cap.
+
+Held by `src/components/Settings.signout.test.jsx` (the order, the restore only
+after a failed sign-out and only when released, the lines),
+`src/integrations/supabase/auth.logout.test.jsx`, `src/lib/push/client.test.js`
+(release, disable, the refusal reasons, the re-arm) and
+`src/lib/push/runtime.test.js` (the re-arm is reached from the runtime, once
+and not waited on).
 
 ## How a ping is delivered
 
@@ -351,7 +552,7 @@ What raises each kind of ping:
 | `challenge_live`, `challenge_ghost` | the `push_friend_challenge` trigger, on a new `friend_challenges` row | Dares | the friend challenged |
 | `accept_challenge` | the same trigger, when a row turns `accepted`; only `accept_friend_challenge` does that, and the game does not call it | Dares | the challenger |
 | `accept_request` | `push_friend_accept`, when a friend request turns `accepted` | Dares | the one who asked |
-| `your_turn` | `push_your_turn`, which nothing calls (see "Your turn") | Your turn | |
+| `your_turn` | `push_your_turn`, which nothing calls (see "Your turn") | none: Settings draws no Your turn switch while nothing sends the ping | |
 
 The triggers swallow every error, so a ping that cannot be queued never rolls
 back the friend request or dare that caused it. A broken ping path shows up as
@@ -436,8 +637,9 @@ that the platform enforces it. If sends ever hang, that is the first suspect.
 
 ## What a tap does
 
-The payload's `url` is `/?social=room` for friend, dare and accept pings, and
-`/` for `your_turn`. `public/sw.js` shows the notification. On a tap it
+The payload's `url` is `/?social=room` for friend, dare and accept pings (`/`
+is what `push_your_turn` would send, and nothing sends it). `public/sw.js`
+shows the notification. On a tap it
 brings an open game window forward and posts it `{ type: "open-url", url }`,
 or opens the url in a new window when none is open; it never navigates an
 open window, because that reloads the page and a reload in the middle of a
@@ -454,18 +656,32 @@ or `authenticated`. If `player_focus` says the recipient's tab was visible in
 the last two minutes it queues the in-app toast only; otherwise it queues the
 push as well.
 
-Nothing calls it. `20261110130000_pvp_matches.sql` is on this tree, but its
-turn function, `pvp_commit`, does not call `push_your_turn`, and no other
-migration, function or client code does either (only the migration check
-script does, to test the focus rule and that a player cannot call it). So no
-`your_turn` ping is ever queued. Settings still shows a Your turn switch and saves it
-(`notification_prefs.your_turn`), and it changes nothing. Wiring it is a
-migration that adds this line to the security-definer function that records
-a turn:
+Nothing calls it. The function that records a Pub Brawl turn, `pvp_commit`
+(`20261110130000_pvp_matches.sql`), does not, and no later migration, edge
+function or client code does either (the migration check script calls it, to
+test the focus rule and that a player cannot). So no `your_turn` ping is ever
+queued, and Settings has no Your turn switch: it drew one for a while, the
+switch saved a choice that changed nothing, and it was taken out of
+`NotificationBlock`. The column stays, `notification_prefs.your_turn`. Settings
+reads it and sends it back unchanged as `p_turn` in every save, so a player who
+had turned it off still has it off on the day a match sends one;
+`set_notification_prefs` gives `p_turn` no default, which is why every save has
+to carry it, and `src/lib/push/client.test.js` pins the argument list.
+
+Wiring it is two changes that have to land together. A migration adds this line
+to the security-definer function that records a turn:
 
 ```sql
 PERFORM public.push_your_turn(match_id, next_user, actor_user);
 ```
+
+and the Your turn row goes back into `NotificationBlock`. `Settings.pings.test.jsx`
+holds each switch Settings draws to the SQL that sends it, and sees a sender
+only when something runs the function that raises it. With the call in place and
+no switch it fails, naming the column and saying that this kind is sent now and
+its switch should be added back; with the switch and no call it fails the other
+way. A browser still on an older bundle keeps drawing the switch for as long as
+it keeps that bundle; what it saves is the same column, which nothing reads.
 
 The open game reports focus with `set_tab_focused` (on every visibility change
 and once a minute while it is open) and its status with `report_presence`
