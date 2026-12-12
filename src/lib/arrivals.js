@@ -26,14 +26,22 @@ const enemyCreatures = (field) => field
   .map((card, index) => ({ card, index }))
   .filter((row) => row.card.type === 'action');
 
+// `wasHungover` is what the target had before the spill. A table that is
+// already wholly sitting out leaves the pour no one fresh to sit down, so it
+// falls back to every creature, and a Nice coin has to hand back the hangover
+// the spill added, not one the target had already earned.
 export const spillEggnog = (enemyField, random = Math.random) => {
   const field = clone(enemyField);
   const options = enemyCreatures(field).filter((row) => !row.card.hungover);
   const pool = options.length ? options : enemyCreatures(field);
-  if (!pool.length) return { enemyField: field, target: null };
+  if (!pool.length) return { enemyField: field, target: null, wasHungover: false };
   const picked = pool[pickIndex(pool.length, random)];
   const target = { ...picked.card, hungover: true };
-  return { enemyField: replaceAt(field, picked.index, target), target };
+  return {
+    enemyField: replaceAt(field, picked.index, target),
+    target,
+    wasHungover: !!picked.card.hungover,
+  };
 };
 
 export const regiftAttack = (ownField, enemyField, instanceId, random = Math.random) => {
@@ -136,7 +144,7 @@ export const resolveArrival = ({
     const lands = spilled.target && flipCoin(random) === 'naughty';
     if (spilled.target && !lands) {
       enemy = enemy.map((row) => (
-        row.instanceId === spilled.target.instanceId ? { ...row, hungover: false } : row
+        row.instanceId === spilled.target.instanceId ? { ...row, hungover: spilled.wasHungover } : row
       ));
     }
     if (!spilled.target || !lands) {

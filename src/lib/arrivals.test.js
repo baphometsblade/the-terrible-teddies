@@ -124,6 +124,89 @@ describe('Eggnog and Regift', () => {
   });
 });
 
+// The nog is a coin: Naughty sits the pick out, Nice hands Eddie +1 attack and
+// takes the sitting back. "Takes it back" means the sitting the spill added.
+// A Hungover bear that swung last turn is hungover through the whole of the
+// other side's turn, and a table of nothing but those leaves the spill no one
+// fresh to pick, so it falls back to a bear that is already sitting out. A Nice
+// coin used to write `hungover: false` on that bear, waking a hangover it had
+// earned and the other side had paid for.
+describe('Eggnog and a hangover the target already had', () => {
+  const eddie = { ...byId('xm-nog'), instanceId: 'eddie', currentHp: 3 };
+  // The PvP tapes replay these draws in this order: the pick, then the coin.
+  const rolls = (...values) => {
+    let used = 0;
+    const random = () => values[used++];
+    random.used = () => used;
+    return random;
+  };
+  const arrive = (enemyField, random) => resolveArrival({
+    card: eddie, ownField: [eddie], enemyField, ownHp: 30, enemyHp: 30, random,
+  });
+  const sitting = (over) => bear({ hungover: true, ...over });
+
+  it('leaves a bear that was already hungover hungover when the coin comes up Nice', () => {
+    const hank = sitting({ instanceId: 'hank', name: 'Hank' });
+    const nice = arrive([hank], rolls(0, 0.1));
+    expect(nice.enemyField[0].hungover).toBe(true);
+    expect(canAttack({ ...nice.enemyField[0], hasAttacked: false, summoningSick: false })).toBe(false);
+    expect(nice.ownField[0].attack).toBe(eddie.attack + 1);
+    expect(nice.logs.join(' ')).toMatch(/It agreed with him/);
+  });
+
+  it('leaves it hungover on Naughty too, and Eddie keeps his attack', () => {
+    const hank = sitting({ instanceId: 'hank', name: 'Hank' });
+    const naughty = arrive([hank], rolls(0, 0.9));
+    expect(naughty.enemyField[0].hungover).toBe(true);
+    expect(naughty.ownField[0].attack).toBe(eddie.attack);
+    expect(naughty.logs.join(' ')).toMatch(/They miss their next swing/);
+  });
+
+  it('still hands back the sitting its own pour added, on Nice', () => {
+    const fresh = bear({ instanceId: 'fresh', name: 'Fresh' });
+    expect(arrive([fresh], rolls(0, 0.1)).enemyField[0].hungover).toBe(false);
+    expect(arrive([fresh], rolls(0, 0.9)).enemyField[0].hungover).toBe(true);
+  });
+
+  it('wakes no one but the bear it poured for', () => {
+    const a = sitting({ instanceId: 'a', name: 'A' });
+    const b = bear({ instanceId: 'b', name: 'B' });
+    // A fresh bear exists, so the pour goes to B and A is not in the pool.
+    const mixed = arrive([a, b], rolls(0, 0.1));
+    expect(mixed.enemyField.map((card) => !!card.hungover)).toEqual([true, false]);
+    // Nobody is fresh: the pool is the whole table and the second bear is
+    // picked. On Nice both are still sitting out, as they were.
+    const c = sitting({ instanceId: 'c', name: 'C' });
+    const all = arrive([a, c], rolls(0.9, 0.1));
+    expect(all.enemyField.map((card) => !!card.hungover)).toEqual([true, true]);
+  });
+
+  it('keeps the draws in order, the pick and then the coin, and flips no coin with nobody to pour for', () => {
+    const a = bear({ instanceId: 'a', name: 'A' });
+    const b = bear({ instanceId: 'b', name: 'B' });
+    // 0.9 picks the second of two. Were the coin drawn first it would read
+    // Naughty, the pour would land, and B would still be sitting.
+    const random = rolls(0.9, 0.1);
+    const nice = arrive([a, b], random);
+    expect(random.used()).toBe(2);
+    expect(nice.enemyField.map((card) => !!card.hungover)).toEqual([false, false]);
+    expect(nice.logs.join(' ')).toMatch(/poured for B/);
+
+    const none = rolls();
+    arrive([], none);
+    expect(none.used()).toBe(0);
+  });
+
+  it('reports what the target was before the spill', () => {
+    const fresh = bear({ instanceId: 'fresh' });
+    const sat = sitting({ instanceId: 'sat' });
+    expect(spillEggnog([fresh], () => 0).wasHungover).toBe(false);
+    expect(spillEggnog([sat], () => 0).wasHungover).toBe(true);
+    expect(spillEggnog([sat, fresh], () => 0).wasHungover).toBe(false);
+    expect(spillEggnog([], () => 0)).toMatchObject({ target: null, wasHungover: false });
+  });
+});
+
 describe('Encore', () => {
   it('ignores Shield and takes it off a bear that lives', () => {
     const elf = { ...byId('xm-elf'), instanceId: 'elf' };
