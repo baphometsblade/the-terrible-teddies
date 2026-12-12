@@ -45,7 +45,9 @@ silently discards everything past 77 tokens, and what it drops is the tail of
 the prompt — exactly where the staging and the visual punchline live. The
 script pins the text encoding as UTF-8 on purpose; decoding the em-dash each
 prompt uses as cp1252 inflates counts by ~4 tokens and invents overruns that
-are not there.
+are not there. `art:generate` and `art:manifest` call `vite-node`, which neither
+`package.json` nor `package-lock.json` declares, so on a clean install they stop
+with `vite-node: not found`; declaring it is an open owner decision.
 
 `art:og` and `art:icons` draw from the game itself (index.css's backdrop, the
 Baloo 2 wordmark, shipped card art; `scripts/brand/`), photographed in
@@ -96,14 +98,22 @@ each is described where its subject is:
 App is and is not allowed to call: the server-balance path, the reconcile
 count, the chunk-recovery and notification wiring); `purchaseReturn.test.js`
 (it parses the return addresses out of `docs/payments-ccbill.md`);
-`pvpOwnership.test.js`, `pvp/authority.test.js` and `pvp/decks.test.js` (Pub
-Brawl); `social/hiddenCharacters.test.js` and `AccountData.test.jsx`
-(Social identity and data export); `send-push/deliver.test.js` (Push);
-`shortcutReceipts.test.js` and `BarTab.test.jsx` (Store & progression);
-`sentry.test.js` and `sentry.sdk.allowed.test.js` / `sentry.sdk.refused.test.js`
-(the door and crash reporting). A test is the only gate for a claim a
-document makes: when a document and a table disagree, the fix goes in the same
-change as the test that would have caught it.
+`_shared/pvpOwnership.test.js`, `pvp/authority.test.js` and `pvp/decks.test.js`
+(Pub Brawl); `social/hiddenCharacters.test.js`, `AccountData.test.jsx`,
+`social/refusalCopy.test.js`, `accountData.test.js` and
+`social/inviteNotice.test.js` (Social identity and data export);
+`send-push/deliver.test.js`, `push/client.test.js`, `Settings.pings.test.jsx`,
+`Settings.signout.test.jsx` and `auth.logout.test.jsx` (Push); the key
+inventory in `cloudSave.test.js` (Cloud save); `shortcutReceipts.test.js` and
+`BarTab.test.jsx` (Store & progression); `sentry.test.js` and
+`sentry.sdk.allowed.test.js` / `sentry.sdk.refused.test.js` (the door and crash
+reporting). Five of those (`refusalCopy`, `accountData`, `inviteNotice`,
+`push/client`, `Settings.pings`) read the migrations themselves through
+`src/lib/migrationSql.js`, a test-only helper with its own test (the newest
+definition wins, comments are cut; nothing in the game imports it), so a
+figure, a window or a switch in the copy is held to the SQL it describes. A
+test is the only gate for a claim a document makes: when a document and a table
+disagree, the fix goes in the same change as the test that would have caught it.
 
 End-to-end tests (`npm run test:e2e`, Playwright, `e2e/`; 33 specs, list them
 with `ls e2e/*.spec.js`) boot the real app hermetically (fake session seeded in
@@ -228,10 +238,12 @@ All game state lives in `src/stores/gameStore.js`:
   off the queue (`dismissLevelUp`), so it is never said twice
 
 The store is the single source of truth. Components read via hooks and dispatch
-actions; no prop drilling for game state. `DAILY_REWARDS` is also in
-`src/lib/dailyRewardTable.js` (pure data with no imports, because the server's
-ownership check cannot import the store); `pvpOwnership.test.js` fails if the
-store's table and that file's differ (see Pub Brawl).
+actions; no prop drilling for game state. `DAILY_REWARDS` is declared once, in
+`src/lib/dailyRewardTable.js` (pure data with no imports: the server's ownership
+check cannot import the store, and Deno resolves no `@/` alias), and the store
+imports and re-exports that same array, not a copy.
+`_shared/pvpOwnership.test.js` pins the identity (`toBe`) and `gameStore.test.js`
+that no claim changes a row (see Pub Brawl).
 
 `SAVE_FIELDS` is `Object.keys(initialState)`, and everything that copies a
 save is built from it: the cloud save, the parked save, the backup. A field
@@ -270,8 +282,9 @@ server balance (`applyServerGems`, `applyPartyDoor`; see Monetization). **Any
 write a late reply makes to the store has this exposure** and goes through
 there or calls `rehydrateSave` first. Direct callers of the reconcile actions
 remain in `settlePendingPurchase.js`, `PurchaseSuccess.jsx` and
-`usePartyDoor.js`, and `gameStore.js` has one in a Shortcut's receipt path; they
-run after a focus or an awaited read and carry the same exposure.
+`usePartyDoor.js` (each passes the account its read was made for, where the
+save has an owner), and `gameStore.js` has one in a Shortcut's receipt path;
+they run after a focus or an awaited read and carry the same exposure.
 
 ### Cloud save
 
@@ -370,15 +383,20 @@ never-synced empty save that rule 5 would replace with the pre-reset one.
 The server reads the saved copy, but only to bound a claim: the Pub Brawl
 ownership check takes the cards a save names as believable up to a number set by
 the account's age, never as proof of ownership (see Pub Brawl). Rule 5's "nothing
-paid for" test (`holdsPaidItems` in `cloudSave.js`) has to count everything
-`keptThroughReset` keeps that a player paid for, the Shortcut flags
-(`instantOpen`, `decksUnlocked`, `storageUnlocked`, `bonusDeckSlot`) among them:
-the gems that bought one are spent, so on a save never synced the flag is the
-only sign, and a save whose only sign is something the test does not count reads
-as fresh to rule 5 and is replaced by the account's. When `keptThroughReset`
-learns a key, decide there whether it holds something paid for or only records
-it (`firstConvenience` is a record), and give `cloudSave.test.js` a save holding
-that key alone.
+paid for" test (`holdsPaidItems` in `cloudSave.js`) counts what `keptThroughReset`
+keeps that a player paid for: gems above `STARTING_GEMS`, Premium and Legendary
+packs, a running Coin Doubler, any cosmetic, and **every boolean the reset keeps
+bar the `LEDGER_FLAGS` (`firstConvenience`, a record)**, so the Shortcut flags
+(`instantOpen`, `decksUnlocked`, `storageUnlocked`, `bonusDeckSlot`) and this
+season's Premium Pass count without being listed. The gems that bought a
+Shortcut are spent, so on a save never synced the flag is the only sign, and a
+save whose only sign is something the test misses reads as fresh to rule 5 and
+is replaced by the account's. The key inventory in `cloudSave.test.js` names
+every key `keptThroughReset` returns, with a save setting only that key, and
+fails on a key it was not told about or one answered differently from how it
+was filed (held, or a record), so a new key is decided on and never counted or
+missed by default; a paid item that is not a boolean needs its own threshold in
+`holdsPaidItems`.
 
 App holds Daily Rewards and the first-run tutorial until the save is settled
 for this sign-in (`saveReady`: the first decision has settled —
@@ -453,6 +471,14 @@ panel survives a reload of its tab (sessionStorage, for the hour the link's
 session lasts). Supabase's Site URL, redirect allow-list and SMTP must be set
 for any of it to work (DEPLOYMENT.md, "Auth: Site URL, redirect URLs and
 email").
+
+**Signing out.** Both ways out that keep the account, Settings' Sign Out and the
+provider's `logout`, let go of this device's push subscription before the
+session ends (`releasePushForSignOut`, bounded; see Push), then call
+`supabase.auth.signOut()`. The provider imports the push client on demand, so
+the entry chunk does not carry it, and waits at most `LOGOUT_RELEASE_MS` (4 s)
+for it before signing out regardless. `Settings.signout.test.jsx` and
+`auth.logout.test.jsx` pin both paths.
 
 ### The door: the first-launch age check
 
@@ -568,7 +594,9 @@ clear of itself through `src/lib/keepClear.js` — never page-level
 controls.
 
 The manifest's shortcuts arrive as `?action=battle|shop|rewards`, and a ping's
-tap as `?social=room` (App reads and strips both once signed in).
+tap as `?social=room` (App reads and strips both once signed in). A friend's
+invite arrives as `?friend=<code>`, read before any effect strips the address and
+redeemed once the account exists (see Social identity and data export).
 
 **A deploy under an open tab.** Chunk names are hashed and the old ones are gone
 after a deploy, so a lazy import in a tab that predates it fails.
@@ -671,20 +699,31 @@ server both say so:
 from the server's price table through `flexforms.js`, pure and tested, so the
 browser never sends a price; `ccbill-webhook/index.ts` with its decisions in
 `webhook.js`; the setup is `docs/payments-ccbill.md`):
-- **The go-live gate** is boxed at the top of `ccbill-webhook/index.ts` and
-  must not be argued around. The digest CCBill sends is
+- **The go-live gate** is boxed at the top of `ccbill-webhook/index.ts` and of
+  the doc, and must not be argued around. The digest CCBill sends is
   `MD5(subscriptionId + "1" + salt)`: it covers the subscription id and
   nothing else, so a buyer holding one approval digest could post a sale for
-  any account and any bundle. Do not set `CCBILL_SALT` or build with
-  `VITE_PAYMENT_PROVIDER=ccbill` until either (A) CCBill's own DataLink
-  lookup confirms the billed amount (**not built**), or (B) `CCBILL_WEBHOOK_IPS`
-  is set and the address header has been proved against the real platform end
-  to end (a forged request refused, a CCBill test post accepted; "Prove the
-  address header" in the doc).
+  any account and any bundle. **The till** (the FlexForm promoted to live, or a
+  web build with `VITE_PAYMENT_PROVIDER=ccbill`) **stays shut until** either (A)
+  CCBill's own DataLink lookup confirms the billed amount (**not built**), or
+  (B) `CCBILL_WEBHOOK_IPS` is set and the address header has been proved against
+  the real platform end to end, over IPv4 (a forged request refused, a CCBill
+  test post accepted: the seven steps of "Prove the address header" in the doc).
+  **The salt is not the till.** It is the server's CCBill switch (without it
+  `ccbill-checkout` answers 503 and the webhook 500), and the proof cannot run
+  without it, so it goes on once, immediately before step 6, in one command with
+  `CCBILL_WEBHOOK_IPS` and `DENO_ENV=production`, while the form is not live and
+  the build is not on `ccbill`. The comment at the head of `index.ts` still says
+  "do not set `CCBILL_SALT`" until A or B; read it as the doc does, since B
+  cannot be met otherwise.
 - `webhookConfigProblem({ salt, allowlist, env })` makes the function answer
-  500 "Webhook not configured" without `CCBILL_SALT`, and, when `DENO_ENV` is
-  `production`, without `CCBILL_WEBHOOK_IPS` (IPv4 addresses and IPv4 CIDRs
-  only). The caller's address is read from one header, named by
+  500 "Webhook not configured" (the problem goes to the log) without
+  `CCBILL_SALT`; when `DENO_ENV` is `production`, without `CCBILL_WEBHOOK_IPS`;
+  and **in every environment**, when a list is set and any entry is not an IPv4
+  address or an IPv4 block written `address/1-32` (`ipEntryValid`: no `/0`, no
+  trailing slash, no IPv6, no hostname), instead of skipping the entry. A list
+  once set fails closed, and a caller whose address reads as IPv6 matches
+  nothing (403). The caller's address is read from one header, named by
   `CCBILL_WEBHOOK_IP_HEADER` (default `cf-connecting-ip`), taking the
   right-most hop (`clientIpFromHeaders`): never `x-real-ip` and never the left
   end of `x-forwarded-for`, which the caller writes. Which header the host
@@ -750,7 +789,14 @@ flags above say otherwise:
   (`20261212110100_restore_what_was_reversed.sql`). A NULL figure, a purchase
   reversed before the column existed, restores the whole bundle as it always
   did. The balance row is locked before it is read, so a Shortcut bought at
-  the same moment cannot slip between the read and the debit.
+  the same moment cannot slip between the read and the debit (an overlap
+  section of `scripts/check-migrations.sh` pins the locks). A dispute won for a
+  sale whose account is gone (`purchases.user_id` is ON DELETE SET NULL, and
+  `delete_my_account` keeps the sale) skips the balance write, still marks the
+  sale completed and answers `restored`; it used to raise 23502, so the webhook
+  answered 500 and Stripe retried for days. That is an edit of
+  `20261212110100` after its first commit, which the deploy script does not
+  carry to a project that already applied it (see Deploy and drift guards).
 - `supabase/functions/stripe-webhook/eventRouting.js` — the decision layer
   (which event means fulfil / reverse / restore / ignore), extracted as pure JS
   with no Deno or network imports so Vitest can reach it. `vitest.config.js`
@@ -816,7 +862,12 @@ the Approval and Denial addresses out of `docs/payments-ccbill.md`), or
   `settlePendingPurchase()` (`src/hooks/settlePendingPurchase.js`) settles on
   each return to the tab, so a buyer who left the screen early still gets the
   gems without a reload, or hears why not. With `VITE_SUPPORT_EMAIL` set, the
-  screen offers a mailto carrying the checkout reference.
+  screen offers a mailto carrying the checkout reference. The screen holds the
+  account the save belongs to (`ownerUserId`) for the whole check, reads the
+  balance for it and credits it with `reconcileServerGems(balance, forUserId)`,
+  as `settlePendingPurchase` does, so a sign-out and sign-in on a shared device
+  inside the read cannot credit one account's balance to the other; a store with
+  no owner has none to hold (`PurchaseSuccess.test.jsx`).
 - A `paid` return has nothing to look up, so it gets a **watch**:
   `createPaymentWatch` re-reads the account's gem balance on the same schedule
   until the gems turn up or the checks run out, and says so in the House voice
