@@ -1410,10 +1410,10 @@ the saver's tapes", "replay_unshare").
   first), `create_gang` (the same refusal, SQLSTATE 22023) and `publish_ghost`
   (a reserved label becomes "Saved deck"). **Not covered:** the name a Pub Brawl
   seat is opened under (`safeName` in `src/lib/social/ladder.js` checks
-  characters and length; closing it means redefining `pvp_enqueue`,
-  `pvp_invite_create` and `pvp_open_direct` from the `20261212120400` bodies and
-  checking what a stored replay's hash covers, seat names being in it) and a
-  rename made offline, which reaches Pub Brawl unchecked.
+  characters and length only) and a rename made offline, which reaches Pub
+  Brawl unchecked. Closing it means redefining `pvp_enqueue`,
+  `pvp_invite_create` and `pvp_open_direct` and re-checking what a stored
+  replay's hash covers (the header of `20261212170000` says why).
 - **The rename has a contract.** `setPlayerUsername` (`src/utils/supabaseClient.js`)
   never throws and answers `{ ok: true, name }` or `{ ok: false, message,
   refused }`; `refused` is true only when a rule of `set_player_username` ruled
