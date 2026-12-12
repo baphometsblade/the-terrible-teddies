@@ -89,12 +89,13 @@ have to check, possibly two more for the database and the functions.
 want it to or not.** `.github/workflows/deploy-supabase.yml` runs on every push
 to `main` that touches `supabase/migrations/`, `supabase/functions/`,
 `supabase/config.toml`, `scripts/deploy-supabase.sh` or the workflow itself, and
-this merge touches all of them. It applies every migration the project has not
-recorded, in filename order (job `migrate`), and then, only if that succeeded,
-redeploys all eleven functions (job `functions`), with whatever secrets exist at
-that moment. If one migration fails, the files before it stay applied, the
-functions job does not start, and the project is left in the state of row 4 of
-the table below or earlier: safe, and quiet, so read the run.
+this merge touches the migrations, the functions, the script and the workflow.
+It applies every migration the project has not recorded, in filename order (job
+`migrate`), and then, only if that succeeded, redeploys all eleven functions
+(job `functions`), with whatever secrets exist at that moment. If one migration
+fails, the files before it stay applied, the functions job does not start, and
+the project is left on the old functions over a partly migrated database (row 4
+of the table below, less complete). Nothing tells you but the run, so read it.
 
 `docs/LOCAL_CI.md` records GitHub Actions as locked over a billing issue on this
 account. A locked account starts no run, and nothing reaches Supabase until you
@@ -122,13 +123,14 @@ browsers keep working against it (row 4).
 open tab, an installed home-screen copy and a service worker can all hold an
 old one for days. A tab that asks for a chunk the new deploy no longer has gets
 the dialog's "Reload game", and the game also reloads itself, at most once a
-minute and never on the battle or deck screens (`src/lib/chunkRecovery.js`).
-Plan for both bundles being live at once.
+minute, never on the battle, deck or Pub Brawl table screens (a reload there
+would lose the battle or the match) and never while the browser is offline
+(`src/lib/chunkRecovery.js`). Plan for both bundles being live at once.
 
 | State, and how you get there | What a player sees | Verdict |
 | --- | --- | --- |
-| 1. New client, old database. You merged before part C. | Settings, "Take it off the bar": "This server cannot take a deck down yet. Yours is still on the bar." and nothing comes down (`150000`). Download my data: the sentence above the button promises the whole export, the old server returns only the profile, save, gems and payments, and the line after the download names what is missing (`150300`). Friends: a handle of 25 to 32 characters finds nobody, "Nobody by that name is in the bar." (`150200`). Replays: Stop sharing says "The bar could not stop that share." and the night stays shared (`140400`). Binder space is not refused for earned gems until `20261205191100` is applied, which keeps the old behaviour. Nothing crashes. | Avoid. Wrong copy is on screen for the length of the gap. Apply `150000` to `150300` before the client or in the same step. |
-| 2. Old client (cached bundle), new database and functions. The normal state for days after the client ships. | The Friends search label "A name, or a Discord handle" finds nobody for a partial handle, because a handle now matches only whole, or for a pal (`150200`); suggestion and request rows lose a Discord name they never printed. Replay saves from an old client still land, with the nickname cleaned on the server. Pub Brawl moves are unchanged: old clients send intents the new functions accept. A deck the ownership check refuses, or a server error, shows the generic line "The queue did not take that." Notification taps from an old service worker only focus the window. | Expected. It fades as bundles refresh. |
+| 1. New client, old database. You merged before part C. | Settings, "Take it off the bar": "This server cannot take a deck down yet. Yours is still on the bar." and nothing comes down (`150000`). Download my data: the sentence above the button promises the whole export, the old server returns only the profile, save, gems and payments, and the line after the download names what is missing (`150300`). Friends: a handle of 25 to 32 characters finds nobody, "Nobody by that name is in the bar." (`150200`). Replays: Stop sharing says "The bar could not stop that share." and the night stays shared (`140400`). Nothing crashes. | Avoid. Wrong copy is on screen for the length of the gap. Apply `150000` to `150300` before the client or in the same step. |
+| 2. Old client (cached bundle), new database and functions. The normal state for days after the client ships. | The Friends search label "A name, or a Discord handle" finds nobody for a partial handle, because a handle now matches only whole, or for a pal (`150200`); suggestion and request rows no longer carry a Discord name, which an old client copes with (no crash). Replay saves from an old client still land, with the nickname cleaned on the server. Pub Brawl moves are unchanged: old clients send intents the new functions accept. A deck the ownership check refuses shows the server's own refusal line; a retryable server error from that check shows the generic line "The queue did not take that." Notification taps from an old service worker only focus the window. | Expected. It fades as bundles refresh. |
 | 3. New functions, old database. You deployed part D before part C. | Pub Brawl: every emote answers "slow" (HTTP 429) until `120300`; an invite is filled by the function as before until `120400`; the sweep reports `orphans: 0` until `120000`. Replays: every save answers "server" and stores nothing, so the player is not offered Watch, until `140100`; Stop sharing answers "server" until `140400`. Push: either order is safe. Stripe checkout is shut unless `PAYMENT_PROVIDER` is `stripe`. | Avoid. Part C first. |
 | 4. New database, old functions. Between part C and part D, and the one you want to sit in. | No visible change. The old Pub Brawl function's second call, to the invite fill, answers "missing" and is ignored; the old function stores each move's intent, which the new size check refuses only above 2048 bytes (ordinary moves are tens of bytes). The old `replay` function never asks for the save pace, so saves work, uncapped by the function but capped by the database's own star and share limits. | Safe for as long as you like. |
 
@@ -154,7 +156,10 @@ list. Files at or before the baseline `20261107160000` are never looked at.
 Compare with the files in `supabase/migrations/` after `20261107160000_retention_marks`.
 The 14 files from `20261110120000_pack_economy` to `20261205210000_server_reward_proof`
 should already be listed, and the 19 of part C should not be. The dry-run in
-part C prints this comparison as `skip` and `would apply` lines.
+part C prints this comparison as `skip` and `would apply` lines. One of the 14
+matters to the client: its refusal of Binder space bought with earned gems
+relies on `20261205191100_pack_spend_races`, and without that migration the
+client behaves as it did before.
 
 **B2. The four older migrations the old `bootstrap.sql` lacked.** Before this
 wave `supabase/bootstrap.sql` was four migrations short of the baseline, and the
@@ -238,9 +243,13 @@ group by 1
 having count(*) > 1;
 ```
 
-A row here is a payment that was credited more than once. Decide which purchase
-stands and correct the others by hand, then apply. `docs/payments-ccbill.md`
-section 8 has the same query.
+A row here is a payment reference recorded on two purchases, each of which
+credited its gems. For each pair decide which row is the real purchase (a
+reference is one payment, so at most one is), give the other a NULL
+`payment_intent` or remove it, and apply the migration again. That does not take
+back gems already credited; how to do that is a question for an engineer, since
+it changes a player's balance. `docs/payments-ccbill.md` section 8 has the same
+query.
 
 **B5. What the migrations will delete or rewrite.** Four migrations change
 existing rows, and none of the changes can be undone from SQL. Read the numbers
@@ -286,9 +295,8 @@ where m.status = 'active'
 Each of the four was checked on a scratch database against what the migration
 then did: the follow count matched the rows deleted, the push counts matched the
 rows deleted, the handle count matched the rows updated and the stranded count
-went to zero. The last query's expression is the migration's own, so a match
-that is still being played by one person who has not yet been paired is counted
-too; that is the case the migration closes.
+went to zero. The last query is the condition `pvp_close_orphans` closes on: an
+active match with fewer than two seats.
 
 **B6. Whether Stripe has ever sold, and whether CCBill has.**
 
@@ -350,24 +358,24 @@ important one: four of them delete or rewrite rows.
 | File (`.sql`) | What it does | Deletes or rewrites rows at apply | Goes with |
 | --- | --- | --- | --- |
 | `20261212100000_presence_policy_grant` | Lets signed-in players run `social_uuid(text)`, which the friends-presence Realtime policy needs. Before it, joining presence failed with "permission denied for function social_uuid". | No. | Friends presence. Tested only against a Realtime stub; watch the Realtime logs after the first real join (part H). |
-| `20261212110000_one_purchase_per_payment_reference` | A unique index on `purchases.payment_intent`: one payment reference, one purchase. | No. Refuses, naming up to 20 groups, and changes nothing if duplicates exist (B4). Holds a lock that pauses writes to `purchases` while the index builds. | Before the CCBill till opens: it is what stops one captured digest buying twice. A second row for a reference fails 23505 and the webhook answers 500. |
+| `20261212110000_one_purchase_per_payment_reference` | A unique index on `purchases.payment_intent`: one payment reference, one purchase. | No. Refuses, naming up to 20 groups, and changes nothing if duplicates exist (B4). Holds a lock that pauses writes to `purchases` while the index builds. | Before the CCBill till opens. A captured digest is then worth one credit instead of any number; the go-live gate in `docs/payments-ccbill.md` still stands. A second row for one reference fails 23505 and the webhook answers 500. |
 | `20261212110100_restore_what_was_reversed` | `purchases.gems_reversed` records what a refund or chargeback actually took, and a won dispute restores that, not the whole bundle. | No. Adds a nullable column; older reversed rows restore the whole bundle as before. | Before the next refund or dispute. The webhooks need no redeploy for it. |
-| `20261212110200_battle_result_brakes` | `sync_battle_result` counts at most one result per 20 seconds and 200 per rolling 24 hours; a dropped call returns silently. | No. | The client is unchanged. The result is still the client's own word (see "Product decisions"). |
+| `20261212110200_battle_result_brakes` | `sync_battle_result` counts at most one result per 20 seconds, and 200 in a 24-hour window that opens at the first counted result (up to 400 can land across one boundary); a dropped call returns silently. | No. | The client is unchanged. The result is still the client's own word (see "Product decisions"). |
 | `20261212120000_pvp_orphan_matches` | `pvp_close_orphans()`, service role only: finishes active Pub Brawl matches left with fewer than two players. The survivor wins by forfeit, or the match is marked abandoned; no rating, slip or replay. | Yes. The file ends by running it once, which finishes every match counted by the last query of B5. | Before the four `pvp-*` functions, whose clock calls it. |
-| `20261212120100_delete_account_pvp_residue` | Account deletion also clears Pub Brawl leftovers (rate-limit rows, the move log, push debounce rows, ladder rival references), renames slip names to "A former regular", scrubs the id from match results, then closes orphans. | No. It shapes later deletions. | After `120000`. Anyone redefining `pvp_rate`, `delete_my_account`, `pvp_open_match` or `pvp_open_direct` must start from the bodies in these files. |
-| `20261212120200_pvp_actions_intent_cap` | A check that a stored move's intent is at most 2048 bytes, added `NOT VALID`. | No. New rows are checked, existing rows are not scanned. | Optional follow-up in part F. |
+| `20261212120100_delete_account_pvp_residue` | Account deletion also clears Pub Brawl leftovers (rate-limit rows, the move log, push debounce rows, ladder rival references), renames slip names to "A former regular", scrubs the id from match results, then closes orphans. | No. It changes what later deletions do. | After `120000`. Anyone redefining `pvp_rate`, `delete_my_account`, `pvp_open_match` or `pvp_open_direct` must start from the bodies in these files. |
+| `20261212120200_pvp_actions_intent_cap` | A check that a stored move's intent is at most 2048 bytes, added `NOT VALID`. | No. New rows are checked, existing rows are not scanned. | Optional follow-up below this table. |
 | `20261212120300_pvp_emote_budget` | The `pvp_emote` bucket in `pvp_rate`: 6 emotes per 30 seconds. | No. | Before `pvp-action`. Until it is applied every emote answers "slow". |
 | `20261212120400_pvp_open_locks` | Both players are locked, lower id first, when a match opens, and an invite is spent in the same transaction as the seats (`pvp_open_match`, `pvp_open_direct`). | No. | Before `pvp-queue` and `pvp-invite`. Until then the function fills the invite as before and reports a lost fill as `pvp-invite-fill`. |
-| `20261212140000_block_closes_follow` | Blocking ends follows both ways; `follow_player` refuses a blocked pair; replay lists skip blocked pairs; `replay_share` refuses an unknown privacy value. | Yes. Deletes every follow across a block, both directions (B5). | Nothing. |
-| `20261212140100_replay_caps` | Replay pace and size limits: saves 60 an hour (`replay_throttle`), star, share and keep 30 per 10 minutes, at most 50 kept nights (starred or shared) per player. | No. Nights already over 50 are not touched. | Before the `replay` function: without `replay_throttle` every save answers "server". |
-| `20261212140200_replay_prune_owner_scope` | `replay_prune(p_owner)` ranks only that player's nights. The nightly sweep is unchanged. | No. Deletes nothing at apply. | Nothing. |
+| `20261212140000_block_closes_follow` | A block now stays shut: `follow_player` refuses a blocked pair, friends-only replays stop reaching one (a public share link is unchanged), and `replay_share` refuses a privacy value it does not know (it used to read one as public and mint a link). | Yes. Deletes every follow across a block, both directions (B5). | Nothing. |
+| `20261212140100_replay_caps` | Replay limits: saves 60 an hour (`replay_throttle`); star, share and unshare share one pace of 30 per 10 minutes; at most 50 kept nights (starred or shared) per player, the 51st refused with "full". | No. Nights already over 50 are not touched. | Before the `replay` function: without `replay_throttle` every save answers "server". |
+| `20261212140200_replay_prune_owner_scope` | `replay_prune(p_owner)` ranks only that player's nights, so a save no longer scans every player's. The nightly sweep and what it deletes are unchanged. | No. Deletes nothing at apply. | Nothing. |
 | `20261212140300_replay_summary_names` | `replay_summary` returns at most two names of at most 24 characters. | No. | Nothing. |
 | `20261212140400_replay_unshare` | `replay_unshare(uuid)`: owner only, privacy back to participants, share code cleared, the old link dead for good; it spends the keep pace. | No. | Before the `replay` function's unshare operation and the client's Stop sharing. |
 | `20261212150000_unpublish_ghost` | `unpublish_ghost()`: takes the caller's deck off the bar, and ends follows onto them from everyone who is not a pal. | No. Deletes nothing at apply. | Before or with the client ("Take it off the bar"). |
-| `20261212150100_clean_names` | `social_clean_name` strips control, bidirectional and zero-width characters and angle brackets and cuts to 32. New reserved names are refused (House, Chuck, Management, Support, Admin, Administrator, Staff, Moderator, Bouncer, Bouncer Bruno, with an optional leading "the"); stored names are never evicted. | Yes. Rewrites `linked_identities.display_name` where cleaning changes it (B5). | Before or with the client. |
+| `20261212150100_clean_names` | `social_clean_name` strips control, bidirectional and zero-width characters and angle brackets and cuts to 32. A new username that passes for the house is refused (House, Chuck, Management, Support, Admin, Administrator, Staff, Moderator, Bouncer, Bouncer Bruno, with or without a leading "the", folded for case, spacing, punctuation and look-alike digits); stored names are never evicted. A name with nothing visible left becomes "Linked". | Yes. Rewrites `linked_identities.display_name` where cleaning changes it (B5). | Before or with the client. |
 | `20261212150200_handles_for_pals` | A linked Discord handle is found only by a pal or by typing all of it; suggestions and requests stop returning handles; the search takes 32 characters instead of 24. Drops and recreates `list_friend_requests`. | No. | Before or with the client. Apply it in one transaction (the script does; see below for the SQL editor). |
 | `20261212150300_export_my_data_complete` | `export_my_data` returns every table linked to the account. `scripts/check-migrations.sh` fails if a table that points at `auth.users` is neither exported nor deliberately left out. | No. | Before or with the client ("Download my data"). |
-| `20261212160000_push_endpoint_allowlist` | `save_push_subscription` accepts only the four push services' hosts and keeps a player's five newest subscriptions: a sixth new one pushes out the oldest, and answers ok. | Yes. Deletes subscriptions off the allowed hosts, then every one past a player's five newest (B5). An affected device keeps showing pings as on until its player switches them off and on in Settings. | Nothing: `send-push` re-checks hosts itself, so migration and function go in either order. |
+| `20261212160000_push_endpoint_allowlist` | `save_push_subscription` accepts only the four push services' hosts and keeps a player's five newest subscriptions: a sixth new one pushes out the oldest, and answers ok. | Yes. Deletes subscriptions off the allowed hosts, then every one past a player's five newest (B5). `send-push` would not have contacted the first kind, and the five it keeps are the ones it would have used. | Nothing: `send-push` re-checks hosts itself, so migration and function go in either order. |
 
 **How to apply.** The script reads the files from your checkout and talks to the
 Supabase Management API. It needs `curl` and `jq`, and an access token from the
@@ -420,9 +428,9 @@ simplest way; the table is for staging them or for finding what a function needs
 
 | Function | Changed | Gateway JWT | Needs first | Secrets it reads |
 | --- | --- | --- | --- | --- |
-| `pvp-queue`, `pvp-action`, `pvp-invite` | Yes: `_shared/pvp.ts`, the new `_shared/pvpOwnership.js` and shared engine, deck and view files. | On | Migrations `120000` to `120400`. Already on the project: `20261110130000_pvp_matches` and `20261110150000_card_seasons`, because the ownership check reads `pvp_save_of`, `pack_owned` and `open_card_pack`. | Platform-provided Supabase keys; `SENTRY_DSN` optional. |
+| `pvp-queue`, `pvp-action`, `pvp-invite` | Yes: `_shared/pvp.ts`, the new `_shared/pvpOwnership.js` and shared engine, deck and view files. | On | Migrations `120000` to `120400`. Also needed, and expected on the project already (B1): `20261110120000_pack_economy` (the `pack_owned` ledger), `20261110130000_pvp_matches` (`pvp_save_of`) and `20261110150000_card_seasons` (`open_card_pack`), which the ownership check reads. | `ALLOWED_ORIGIN` and `DENO_ENV` (browser calls); optional `PVP_TURN_MS`, `PVP_MULLIGAN_MS`, `SENTRY_DSN`. |
 | `pvp-timeout` | Yes, same files. | Off. The scheduler sends `x-pvp-cron-secret`. | Same. | `PVP_CRON_SECRET`. |
-| `replay` | Yes: `index.ts`, the new `guards.js`, and the shared replay codec. | On | `140100` and `140400`. | None new. |
+| `replay` | Yes: `index.ts`, the new `guards.js`, and the shared replay codec. | On | `140100` and `140400`. | `ALLOWED_ORIGIN` and `DENO_ENV` (browser calls). |
 | `send-push` | Yes: `index.ts`, `deliver.js`. | On. It also compares the bearer to the service role key itself. | `20261110170000_push_notifications`; `160000` in either order. | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_SERVICE_ROLE_JWT` (`docs/PUSH_SETUP.md`). |
 | `create-checkout-session` | Yes: it answers 503 `{"error":"Gem shop opening soon"}` unless `PAYMENT_PROVIDER` is `stripe`. | On | The `PAYMENT_PROVIDER` secret, first, if Stripe is selling. | Stripe keys, `ALLOWED_ORIGIN`, `DENO_ENV`. |
 | `ccbill-webhook` | Yes: in production it refuses every post until `CCBILL_WEBHOOK_IPS` is set, and it reads the caller's address from one named header. | Off | `110000`, `110100`, before the till opens. | `CCBILL_*`, `DENO_ENV`. |
@@ -436,7 +444,7 @@ match is ever served by two versions of its own rules.
 # The script, which deploys all eleven with the JWT setting in supabase/config.toml:
 npm run deploy:supabase -- --no-migrations
 
-# Or one at a time. The four with JWT off take the flag as well, belt and braces:
+# Or one at a time. The two of these that run with JWT off take the flag as well, as belt and braces:
 npx supabase functions deploy pvp-queue               --project-ref wqdrbywcktxgytkyqcco --use-api
 npx supabase functions deploy pvp-action              --project-ref wqdrbywcktxgytkyqcco --use-api
 npx supabase functions deploy pvp-invite              --project-ref wqdrbywcktxgytkyqcco --use-api
@@ -468,8 +476,8 @@ already there. Otherwise, once, after the functions are deployed:
    select vault.create_secret('https://wqdrbywcktxgytkyqcco.supabase.co/functions/v1', 'tt_functions_url');
    ```
 
-   A secret that already exists under that name has to be updated, not created
-   (Dashboard, Vault, or `vault.update_secret`).
+   A secret that already exists under that name cannot be created again: change
+   that secret's value instead.
 4. Run `supabase/ops/pub_brawl_schedule.sql` in the SQL editor. It enables
    `pg_cron` and `pg_net`, creates `private.pvp_cron_call(text)` (which will
    call only `pvp-timeout` and `replay-prune`) and schedules `pvp-timeout`
@@ -477,7 +485,9 @@ already there. Otherwise, once, after the functions are deployed:
    is safe to run again.
 
 If the two values ever differ, every scheduled call answers 401 and the clock is
-silent; part H shows where that appears.
+silent; part H shows where that appears. If either Vault name is missing or
+empty, `private.pvp_cron_call` raises the warning "pvp cron vault secrets
+missing" in the database logs and sends nothing.
 
 ### E. Secrets and variables
 
@@ -491,8 +501,8 @@ effect on a function's next start; a Vercel variable only on the next build.
 | Name | Read by | What it does | If missing or wrong |
 | --- | --- | --- | --- |
 | `PAYMENT_PROVIDER` | `create-checkout-session` | `stripe` (any case, spaces ignored) opens the Stripe checkout; anything else shuts it. | Unset, blank, `ccbill` and a typo all shut it: 503 `{"error":"Gem shop opening soon"}`, no session. If Stripe is selling, set `stripe` before deploying the function. `stripe-webhook` does not read it, so a payment already taken, and its refund or dispute, still settle. |
-| `DENO_ENV` | `create-checkout-session`, `ccbill-checkout`, `ccbill-webhook` | `production` drops the localhost origins and makes `ccbill-webhook` require its address allowlist. | Unset: localhost origins are accepted, and the CCBill webhook may run on its digest alone. Set `production`. |
-| `ALLOWED_ORIGIN` | the two checkout functions | The one site origin allowed to call them; redirect URLs are built from it. | Checkout calls from the site are refused. |
+| `DENO_ENV` | `create-checkout-session`, `ccbill-checkout`, `ccbill-webhook`, `replay`, the `pvp-*` functions | `production` drops the localhost origins from browser calls and makes `ccbill-webhook` require its address allowlist. | Unset: localhost origins are accepted, and the CCBill webhook may run on its digest alone. Set `production`. |
+| `ALLOWED_ORIGIN` | `create-checkout-session`, `ccbill-checkout`, `replay`, the `pvp-*` functions | The one site origin (scheme and host, no path) the functions answer to in a browser; the checkout functions also build their redirect addresses from it. | Unset, or not the site's exact origin: the browser blocks every call from the game to those functions as a cross-origin error, so Pub Brawl, replays and checkout stop working. |
 | `CCBILL_WEBHOOK_IPS` | `ccbill-webhook` | IPv4 addresses and IPv4 CIDR ranges, comma or whitespace separated, that may post. An IPv6 entry or caller never matches. | With `DENO_ENV=production`, every post answers 500 "Webhook not configured" before the body is read. A post from another address, or with none readable, answers 403. The ranges are in `docs/payments-ccbill.md`. |
 | `CCBILL_WEBHOOK_IP_HEADER` | `ccbill-webhook` | The one request header the caller's address is read from. Default `cf-connecting-ip`. When it holds a chain only the right-most entry counts; `x-real-ip` and the left of `x-forwarded-for` are never read. | A header a caller can write turns the allowlist into decoration. Prove it first: `docs/payments-ccbill.md`, "Prove the address header". |
 | `CCBILL_SALT`, `CCBILL_ACCOUNT_NUMBER`, `CCBILL_SUBACCOUNT`, `CCBILL_FLEXFORM_ID` | CCBill functions | The CCBill account. | Do not set `CCBILL_SALT` until the go-live gate in `docs/payments-ccbill.md` is met. Without it the webhook answers 500, in any environment. |
@@ -514,7 +524,7 @@ with that prefix is in the public bundle.
 | --- | --- | --- |
 | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | The project the client talks to. | The client falls back to this repository's project (section 1). |
 | `VITE_PAYMENT_PROVIDER` | `ccbill`, `stripe`, or unset. Chooses the shop's till, and the processor the Terms and Privacy pages name. | Unset or anything else: the shop says "Gem shop opening soon" and the legal pages say card payments are not open yet. `stripe` also needs the `PAYMENT_PROVIDER` secret. `ccbill` only after the go-live gate. |
-| `VITE_VAPID_PUBLIC_KEY` | The public half of the push key pair (`npx web-push generate-vapid-keys`; the private half is `VAPID_PRIVATE_KEY`). | Settings does not ask for notification permission. |
+| `VITE_VAPID_PUBLIC_KEY` | The public half of the push key pair (`npx web-push generate-vapid-keys`; the private half is `VAPID_PRIVATE_KEY`). | Settings says "Pings are not switched on for this bar yet." |
 | `VITE_SITE_URL` | The site's public address for link previews. | Falls back to `VERCEL_PROJECT_PRODUCTION_URL`, then to `https://terribleteddies.vercel.app` (`src/lib/siteMeta.js`). A value that is not an absolute `http(s)` URL fails the build. |
 | `VITE_SUPPORT_EMAIL` | An address the purchase screens offer, with the checkout reference. | They offer none rather than an invented one. |
 | `VITE_SENTRY_DSN` and friends | Crash reports from the client, in production builds only. | No SDK is downloaded and nothing is sent. Details in "Platform, growth and reliability". |
@@ -531,14 +541,14 @@ Check each stage before starting the next. Nothing here changes data.
 | | The B5 queries again. | `follows_across_blocks` 0, `stranded_matches` 0, `off_the_list` 0, `past_the_five_newest` 0, `handles_to_clean` 0. |
 | | B4. | No rows. |
 | 2. After the functions | `curl -sS -X POST https://wqdrbywcktxgytkyqcco.supabase.co/functions/v1/pvp-timeout` | HTTP 401 `{"ok":false,"error":"auth"}`: the function itself, not the gateway. A 401 whose JSON has a `message` field is the gateway, which means the function was deployed with JWT on. A GET answers 405 `{"ok":false,"error":"method"}`. |
-| | `curl -sS -X POST https://wqdrbywcktxgytkyqcco.supabase.co/functions/v1/ccbill-webhook` | Plain text from the function: 500 `Webhook not configured` while the secrets are not set, 400 or 403 once they are. Never a JSON `message` from the gateway. |
+| | `curl -sS -X POST https://wqdrbywcktxgytkyqcco.supabase.co/functions/v1/ccbill-webhook` | Plain text from the function: 500 `Webhook not configured` while `CCBILL_SALT` is unset, which is the expected answer while the till is shut, and 400 or 403 once the secrets are set. Never a JSON `message` from the gateway. |
 | | `curl -sS -X POST https://wqdrbywcktxgytkyqcco.supabase.co/functions/v1/stripe-webhook` | 400 `Missing Stripe-Signature header`. |
 | | The same call to `create-checkout-session`, with the project's public anon key as `Authorization: Bearer <anon key>` and as `apikey`. | While Stripe is meant to be shut: 503 `{"error":"Gem shop opening soon"}`. If Stripe is selling and you set the secret: anything but that 503. |
 | | Dashboard, Edge Functions. | The eight changed functions show a deploy time from today. |
 | | With a signed-in player's token, POST the JSON body `null` to `replay`. | 400 `{"ok":false,"error":"bad"}`. |
 | 3. After the clock | `select jobname, schedule, active from cron.job order by jobname;` | `pvp-timeout` `* * * * *` `t`, `replay-prune` `17 3 * * *` `t`. |
 | | `select name from vault.secrets where name in ('tt_pvp_cron_secret','tt_functions_url') order by name;` | Both names. Never select `decrypted_secret`. |
-| | A minute later, the `pvp-timeout` logs in the dashboard, or `select status_code, content from net._http_response order by created desc limit 5;` | HTTP 200 and `{"ok":true,"due":N,"finished":N,"errors":0,"paired":N,"orphans":N}`. 401 every minute means the Vault value and `PVP_CRON_SECRET` differ. |
+| | A minute later, the `pvp-timeout` logs in the dashboard, or the recent answers `pg_net` keeps: `select status_code, content from net._http_response order by created desc limit 5;` | HTTP 200 and `{"ok":true,"due":N,"finished":N,"errors":0,"paired":N,"orphans":N}`. 401 every minute means the Vault value and `PVP_CRON_SECRET` differ. |
 | 4. After the client | Vercel, Deployments: the deployment for the merge commit. | Ready, and Production. |
 | | A private window on the live address. | The game loads; section 4 passes. |
 
@@ -557,7 +567,9 @@ and loses nothing.
   `PAYMENT_PROVIDER` says, and the old `ccbill-webhook` takes posts without an
   address allowlist. Do not roll those two back unless you mean to.
 - **Secrets.** Set or unset by hand: `npx supabase secrets unset NAME --project-ref wqdrbywcktxgytkyqcco`.
-- **The clock.** `select cron.unschedule('pvp-timeout'); select cron.unschedule('replay-prune');`.
+- **The clock.** `select cron.unschedule('pvp-timeout'); select cron.unschedule('replay-prune');`
+  stops both jobs (pg_cron's `cron.unschedule` takes a job's name). Running
+  `supabase/ops/pub_brawl_schedule.sql` again brings them back.
 - **Migrations.** There are no down scripts. Three additions can be removed with
   one line each:
 
@@ -587,8 +599,9 @@ and loses nothing.
   | New: `pvp_close_orphans()`, `pvp_lock_players(uuid, uuid)`, `replay_throttle`, `replay_keep_full`, `replay_unshare(uuid)`, `unpublish_ghost()`, `social_name_reserved(text)`, `push_endpoint_allowed(text)` | none; `drop function` them, after the functions that call them are put back |
 
   Undo `120100` before `120000`, since `delete_my_account` calls
-  `pvp_close_orphans`. Roll back `120300` only together with the four `pvp-*`
-  functions, or every emote answers "slow".
+  `pvp_close_orphans`. Put the old `pvp_rate` back (`120300`) only together with
+  the old `pvp-action`: the new function spends the `pvp_emote` bucket, which the
+  old `pvp_rate` does not know, and every emote then answers "slow".
 
 **What cannot be undone.** Four migrations delete or rewrite rows. A migration
 cannot give them back, and none of them is worth undoing, but you should know:
@@ -597,9 +610,8 @@ cannot give them back, and none of them is worth undoing, but you should know:
   unblocking.
 - `150100`: linked display names are rewritten to their cleaned form; the
   original text is gone.
-- `160000`: push subscriptions off the allowed hosts and past a player's five
-  newest are deleted. The player switches pings off and on to register the
-  device again.
+- `160000`: push subscriptions off the allowed hosts (which `send-push` never
+  contacted) and past a player's five newest are deleted.
 - `120000`: stranded matches are finished. They were stranded.
 
 Before part C, look at Dashboard, Database, Backups. Whether this project keeps
@@ -626,19 +638,22 @@ For the first week, and especially the first real Pub Brawl queue join.
     fill was lost. It can only happen before `120400` is applied.
   - `pvp-queue` and `pvp-invite` events whose message begins `account age:`,
     `pvp_save_of:`, `pack_owned:` or `season snapshot unavailable`. These come
-    from the ownership check on a join. The player is told "The queue did not
-    take that." (a retryable HTTP 500, never a refusal), so an honest player is
-    not told they own nothing. `season snapshot unavailable` means a deck with a
-    seasonal card met an unreadable `open_card_pack`: `20261110150000_card_seasons`
-    is missing. The others name the read that failed: the save, the pack ledger,
-    or the account's age from auth.
+    from the ownership check on a join. The join fails with a retryable HTTP 500
+    and never with a refusal, so an honest player is not told they own nothing
+    (an old client shows "The queue did not take that."). `season snapshot
+    unavailable` means a deck with a seasonal card met an unreadable
+    `open_card_pack`: usually `20261110150000_card_seasons` is missing, and a
+    transient failed read clears on a retry. The others name the read that
+    failed: the save, the pack ledger, or the account's age from auth.
   - The three refusals a player can see are "That deck has a card you do not
     own.", "That deck has a seasonal card that is out of season." and "The house
     cannot confirm you own every card in that deck. Swap some out." The last one
     is the ownership check working: a new account's save is believed only as far
     as its age allows, and a deck of ten cards is believed in full after about
     ten days (`supabase/functions/_shared/pvpOwnership.js` explains the rule).
-    A flood of it on accounts that are not new is not expected.
+    It can also reach a young account that opened packs while the server's roll
+    was unreachable: those cards are in the save and in no ledger. A flood of it
+    on accounts past ten days is not expected.
 - **`send-push: left unsent <id> <statuses>`** in the `send-push` logs: every
   device that could be tried failed, the row keeps `sent_at` null and the function
   answered 503 `{"ok":false,"reason":"retry",...}`. A 401 or 403 in the statuses is
@@ -652,9 +667,11 @@ For the first week, and especially the first real Pub Brawl queue join.
   "permission denied for function social_uuid" and no policy errors. The policy
   behind `100000` was exercised only against a stub.
 - **The webhooks' deliveries**, in the Stripe dashboard for Stripe, and CCBill's
-  own admin once the till opens: nothing failing. A second Starter Gem Pack
-  that arrives through CCBill is answered 500 with the transaction named, so you
-  can refund it there (`docs/payments-ccbill.md`).
+  own admin once the till opens: nothing failing. A second Starter Gem Pack sold
+  through CCBill is not credited and is not refunded for you: `ccbill-webhook`
+  answers 500 "Duplicate one-per-account sale was not credited; refund it in
+  CCBill" and logs `Fulfillment failed: one_per_account_refund_required` with the
+  transaction id, so the buyer's money has to be returned in CCBill's admin.
 - **Support mail** about names: `150100` rewrote some, and the reserved list now
   refuses a few for new usernames.
 
@@ -689,16 +706,18 @@ and must not carry a value, a prefix or a fingerprint of any of them.
 
 | What | Where in history |
 | --- | --- |
-| A Supabase `service_role` key (a JWT with full database access, variable `VITE_SUPABASE_API_KEY`) for the retired project | Two commits, both 2024-08-30: `392fa467` ("Update API settings and keys") and `45037851` ("Add email and Midjourney ID"). Removed in `c521f055` (2024-09-18), which does not remove it from the commits before it. |
-| OpenAI-style secret keys (`OPENAI_API_KEY`, `VITE_OPENAI_API_KEY`) | 18 commits, first `c2b706c7` (2024-08-14), last `f148c226` (2024-09-26). |
-| Keys for an image-generation service, a search service, a stock-photo service and other providers | 21 commits, first `79dbfe36` (2024-08-10), last `f07712c0` (2024-10-15). |
-| A personal email address, and further provider ids | `45037851`. Other commits named by the audit: `aa56ea19`, `48802324`, `8ac4bb7c`, `fa05afa0`. |
-| The retired project's anon keys (public by design) | Many commits. Not a secret. |
+| A Supabase `service_role` key (a JWT with full database access, held in the variable `VITE_SUPABASE_API_KEY`) for the retired project | Exactly two commits, both 2024-08-30: `392fa467` ("Update API settings and keys") and `45037851` ("Add email and Midjourney ID"). The next commit that touched the file, `c521f055` (2024-09-18), changed it; every commit before that still holds it. |
+| OpenAI secret keys (`OPENAI_API_KEY`, `VITE_OPENAI_API_KEY`) | The names are in 23 commits from 2024-08-10 (`8d613fd5`) to 2024-09-27 (`fa05afa0`). The audit found a key-shaped value in 18 of them, from `c2b706c7` (2024-08-14) to `f148c226` (2024-09-26). |
+| Keys for PicoApps (`PICOAPPS_API_KEY`, `VITE_PICO_API_KEY`), Midjourney (`MIDJOURNEY_API_KEY`, `MIDJOURNEY_ID`), Perplexity (`PERPLEXITYAI_API_KEY`, `VITE_PERPLEXITYAI_API_KEY`), Unsplash (`UNSPLASH_ACCESS_KEY`) and an AI image service (`VITE_AI_IMAGE_API_KEY`) | 21 commits from 2024-08-10 to 2024-10-15 (`f07712c0`). The audit's first key-shaped hit was `79dbfe36`. |
+| A personal email address (`USER_EMAIL`) | `45037851`. Other commits named by the audit: `aa56ea19`, `48802324`, `8ac4bb7c`, `fa05afa0`. |
+| The retired project's anon keys (public by design) | 47 commits. Not a secret. |
 
-The current `.env` holds only public keys: no `sk_live`, webhook signing secret,
-CCBill salt, VAPID private key, Sentry token, access token or private key was
-found in any commit. List every commit that touched the file without printing
-its contents:
+The current `.env` holds only public keys. In the history of `.env` the audit
+found no Stripe live key, webhook signing secret, CCBill salt, VAPID private key,
+Sentry token, access token or private key. A `VITE_` name is compiled into the
+page when code reads it, so a build made from that file may have published
+those keys as well; revoke them either way. List every commit that touched the
+file (58 at the time of writing) without printing its contents:
 
 ```bash
 git log --format='%h %ad %s' --date=short -- .env
@@ -731,8 +750,8 @@ What to do, and who can:
    the committed email address out of it.
 
 Going forward: the tracked `.env` may hold exactly `VITE_SUPABASE_URL`,
-`VITE_SUPABASE_ANON_KEY` (a JWT whose role is `anon`), `VITE_POSTHOG_KEY` (a
-`phc_` project key) and `VITE_PRODUCT_ANALYTICS`. Everything else goes in
+`VITE_SUPABASE_ANON_KEY` (a JWT whose role is `anon`), `VITE_POSTHOG_KEY`
+(PostHog's public project key) and `VITE_PRODUCT_ANALYTICS`. Everything else goes in
 `.env.local`, which git ignores (`*.local`), or in Vercel and Supabase.
 `src/utils/envGuard.test.js` enforces this in CI, scanning every tracked `.env*`
 file for the shape of a credential, and prints only `file:line:rule`, never the
@@ -786,21 +805,23 @@ builds A, or accept B once proved.
 **Login by link (PKCE).** The client uses supabase-js's implicit flow, so a link
 that carries `#access_token=...&refresh_token=...` in its fragment signs the
 browser in as whoever the link names, replacing the player's own session
-(login CSRF). The player's save is parked, not lost, and everything they do
-afterwards lands on the other account; it becomes money-relevant the day the
-till reopens. `flowType: 'pkce'` closes it. The cost: an emailed link (password
-reset, sign-up confirmation) must be opened in the same browser that asked for
-it, the password-reset and confirmation e2e specs and the `passwordRecovery`
-tests change to read `?code=`, and the "Email template" step of section 1 changes.
+(login CSRF). The player's own save is not lost (it is on their account, or
+parked on the device), but everything they do afterwards lands on the other
+account; it becomes money-relevant the day the till reopens. `flowType: 'pkce'`
+closes it. The cost: an emailed link (password reset, sign-up confirmation) must
+be opened in the same browser that asked for it, `e2e/password-reset.spec.js`
+and `src/lib/passwordRecovery.test.js` change, and the "Email template" step of
+section 1 changes.
 If you decline, record it as an accepted risk and, before the till reopens, make
 the purchase confirmation name the signed-in account.
 
 **`?friend=` invite links befriend without asking.** A signed-in player who opens
-a `?friend=<code>` link is made the inviter's friend and follower at once; the
-only trace is the toast "You are in". It is documented behaviour (`App.jsx`). An
-existing block does stop it. The alternative is a card that names the inviter
-and asks, as `?duel=` and `?pub=` already do. That reverses documented
-behaviour, so it needs your agreement.
+a `?friend=<code>` link is made the inviter's friend at once (`redeem_friend_invite`;
+a friendship writes a follow each way), and the only trace on screen is the
+toast "You are in". It is deliberate, and `App.jsx` says so. A block between the
+two stops it, a redeemer can use a code once, and a code works for 40
+redemptions. The alternative is a card that names the inviter and asks "Take it"
+or "Not now". That reverses documented behaviour, so it needs your agreement.
 
 **Discord guild lists are the caller's word.** `remember_guilds` stores whatever
 guild ids a signed-in player sends, never checking them with Discord, so
@@ -808,8 +829,7 @@ guild ids a signed-in player sends, never checking them with Discord, so
 not in. The fix is to fetch the list on the server with the Discord provider
 token, write it with the service role, and revoke `remember_guilds` from
 `authenticated`, which also lets `https://discord.com` leave the content
-security policy's `connect-src`. The cheaper stopgap is to require two shared
-guilds before a suggestion appears.
+security policy's `connect-src`.
 
 **Ladder results trust the challenger.** `report_ladder_result` takes the
 challenger's word for who won. Part A of that finding is done:
@@ -819,7 +839,8 @@ opt-out), and a ticket already open, for up to 45 minutes, still settles. The
 saved greeting and taunt are lost when a deck is unpublished.
 
 **Battle results are the client's word.** `sync_battle_result` is now braked
-(`110200`), not attested: a script can still report up to 200 wins a day. The
+(`110200`), not attested: a script can still report up to 200 wins in each
+24-hour window, and up to twice that across one window boundary. The
 real fix is the one `record_pack_win` already uses since `20261205210000`: count
 a win only when it redeems a reward ticket issued when the battle began, which
 needs the client to carry the ticket from the start of a battle to its result.
@@ -840,15 +861,17 @@ client cannot heal it. B9 counts them. Either insert their `convenience_unlocks`
 row with `storage` true, or refund the gems.
 
 **Pub Brawl energy (ENGINE-3).** Pub Brawl passes a count of both players' turns
-(`state.turnNumber`, which advances at every turn start for either seat) to
-`energyForTurn`, so each seat gains one energy per turn of its own, twice the
-rate the Tutorial teaches ("Your first turn gets 3, and it climbs by one every
-other turn, up to 10"), and the second seat starts one ahead. Client and server
-agree, so nothing desyncs, and no test pins the curve. Decide it. To match the
-Tutorial, change the engine call to `energyForTurn(Math.ceil(state.turnNumber / 2))`,
-bump `ENGINE_VERSION`, and deploy the `pvp-*` functions and the client together
-(stored replays run the same engine). To keep the faster ramp, change the
-Tutorial's sentence and add an engine test for both seats.
+(`state.turnNumber`, which `beginTurn` in `src/lib/combat/engine.js` advances at
+every turn start for either seat) to `energyForTurn`, so each seat gains one
+energy per turn of its own, twice the rate the Tutorial teaches ("Your first turn
+gets 3, and it climbs by one every other turn, up to 10"), and the second seat
+starts one ahead. Client and server run the same engine file, so nothing
+desyncs, and no test pins the curve. Decide it. To match the Tutorial, change the
+engine call to `energyForTurn(Math.ceil(state.turnNumber / 2))`, bump
+`ENGINE_VERSION` (it marks stored replays whose ruleset would no longer
+reconstruct), and deploy the `pvp-*` functions, `replay` and the client together.
+To keep the faster ramp, change the Tutorial's sentence and add an engine test
+for both seats.
 
 **The balance simulator (ENGINE-6).** `src/utils/battleSim.js` `takeTurn` applies
 a trap's damage to the attacker and then the face hit as well, where the board
@@ -859,9 +882,13 @@ rates, and `src/data/quickieCards.test.js` then fails ("Quickie Quinn is outside
 corridors in `quickieCards.test.js`, `naughtyList.test.js` and
 `afterHoursCards.test.js`, or leave the simulator as it is.
 
-**Eggnog in Pub Brawl (ENGINE-4-PVP).** The single-player board fixes the Eggnog
-hangover through an opt-in flag (`keepEarnedHangover`); Pub Brawl's engine is
-unchanged, because changing it is an `ENGINE_VERSION` decision (see above).
+**Eggnog in Pub Brawl (ENGINE-4-PVP).** On the single-player board an Eggnog Nice
+coin hands back only the sitting its own pour added, never a hangover the bear
+had earned by swinging (`keepEarnedHangover` in `src/lib/arrivals.js`). Pub
+Brawl's engine, the functions that walk a stored log again and the headless
+simulator run without that rule, because a stored replay's hash was taken with a
+Nice coin waking a bear that was already sitting out. Moving them over changes
+whether a stored log still walks, so it is an `ENGINE_VERSION` decision.
 
 **Unsent pushes.** Nothing replays a `push_outbox` row that no device took.
 Decide whether to add a scheduler that does (part H shows the by-hand replay).
@@ -1057,11 +1084,19 @@ functions needs what, and which take `--no-verify-jwt`. The standing rules:
   `20260912000000`) has been applied; deployed first, it fails every won-dispute
   event until the database catches up. The same rule is why part C comes before
   part D.
-- A function that imports from `src/` (the Pub Brawl functions: engine, deck
-  rules, views and clock constants; `replay`: the replay codec) changes when
-  those files change, but only once it is redeployed. After any change under
-  `src/lib/combat`, `src/lib/pvp` or `src/lib/replay`, deploy the functions as
-  well as the client, and bump `ENGINE_VERSION` if the rules of play changed.
+- Three server modules import from `src/`: `_shared/pvp.ts` (every `pvp-*`
+  function), `_shared/pvpOwnership.js` (the deck-ownership check) and
+  `replay/guards.js` (`replay`). A function runs the engine, deck rules, clock
+  constants, replay codec, daily-reward and login-streak tables, season list and
+  house events and rules that were in the tree when it was last deployed, so a
+  change to any of those files reaches players only once the functions are
+  redeployed. List the direct imports with
+  `grep -rnE "from ['\"](\.\./)+src/" supabase/functions --include=*.ts --include=*.js | grep -v '\.test\.js'`;
+  each pulls in more (the engine reaches `src/components/GameBoard/turn.js`,
+  `src/utils/battleUtils.js`, `src/lib/arrivals.js`, `src/lib/fatigue.js` and
+  others), and a change to any of those counts too. Deploy the functions with
+  the client, and bump `ENGINE_VERSION` (`src/lib/combat/engine.js`) if the rules
+  of play changed.
 
 The Stripe webhook needs seven Stripe events, not three — the full list, and why
 each one matters, is in step 3 of section 2.
@@ -1075,8 +1110,8 @@ Dashboard → Edge Functions → Secrets (or `npx supabase secrets set KEY=value
 
 | Secret | Where it comes from |
 | --- | --- |
-| `STRIPE_SECRET_KEY` | Stripe → Developers → API keys (`sk_live_…`) |
-| `STRIPE_WEBHOOK_SECRET` | created in step 3 of section 2 (`whsec_…`) |
+| `STRIPE_SECRET_KEY` | Stripe → Developers → API keys (the live secret key) |
+| `STRIPE_WEBHOOK_SECRET` | created in step 3 of section 2 (the endpoint's signing secret) |
 | `PAYMENT_PROVIDER` | `stripe` only while Stripe is selling; see part E |
 | `SUPABASE_URL` | Settings → API (hosted functions get it by default) |
 | `SUPABASE_ANON_KEY` | Settings → API (hosted functions get it by default) |
@@ -1169,7 +1204,7 @@ settled whatever the shop is selling.
    keeps paying and loses the gems, and no replay can repair it — fulfillment
    is idempotent on `stripe_session_id` and returns `duplicate` before it
    reaches the credit.
-   - Copy the signing secret (`whsec_…`) into `STRIPE_WEBHOOK_SECRET`.
+   - Copy the endpoint's signing secret into `STRIPE_WEBHOOK_SECRET`.
 
    Without the refund/dispute events the fulfillment still works, but a
    refunded or charged-back customer keeps their gems.
@@ -1187,7 +1222,7 @@ core set:
 | `VITE_SUPABASE_URL` | `https://<project-ref>.supabase.co` |
 | `VITE_SUPABASE_ANON_KEY` | Settings → API anon key |
 | `VITE_PAYMENT_PROVIDER` | `ccbill`, `stripe`, or unset (the shop says "Gem shop opening soon") |
-| `VITE_VAPID_PUBLIC_KEY` | optional: the public half of the push key pair (`docs/PUSH_SETUP.md`); unset, Settings does not ask for permission |
+| `VITE_VAPID_PUBLIC_KEY` | optional: the public half of the push key pair (`docs/PUSH_SETUP.md`); unset, Settings says "Pings are not switched on for this bar yet." |
 | `VITE_POSTHOG_KEY` | optional analytics |
 | `VITE_SITE_URL` | optional: the site's public address (`https://your-domain.com`), for the link-preview tags |
 | `VITE_SUPPORT_EMAIL` | optional: a support address the purchase screens offer, with the checkout reference |
@@ -1314,26 +1349,26 @@ Point `ALLOWED_ORIGIN` (Supabase secret) at the deployed domain.
 - The client-callable sync RPCs (`sync_battle_result`, `sync_player_level`)
   clamp each call (level +2, coins ≤ 1000 per battle) and are rate limited to
   5 calls a minute per action. `sync_battle_result` also counts at most one
-  result per 20 seconds and 200 in a rolling 24 hours (`battle_result_gap` and
-  `battle_result_day`, through `consume_rate_limit`, so they are not in
-  `check_rate_limit`'s list); a call the brakes drop returns silently. That caps
-  a scripted client instead of stopping it: it can still climb the public
-  leaderboard, up to 200 reported wins a day, because the result is still the
-  client's own word. The migration's header works the numbers out. Gems are
-  unaffected; they come only from the webhooks. A cheat-proof leaderboard would
-  need each result tied to a ticket issued when the battle began, as
-  `record_pack_win` already is.
+  result per 20 seconds, and 200 in a 24-hour window that opens at the first
+  counted result (`battle_result_gap` and `battle_result_day`, through
+  `consume_rate_limit`, so they are not in `check_rate_limit`'s list); a call
+  the brakes drop returns silently. That caps a scripted client instead of
+  stopping it: it can still climb the public leaderboard, up to 200 reported
+  wins in a window, because the result is still the client's own word. The
+  migration's header works the numbers out. Gems are unaffected; they come only
+  from the webhooks. A cheat-proof leaderboard would need each result tied to a
+  ticket issued when the battle began, as `record_pack_win` already is.
 - The rate limiter's `check_rate_limit` accepts only actions the system uses
   (`checkout`, `battle_result`, `level_sync`, the platform actions
   `admin_stats`, `activity_ping`, `match_log`, `data_export` and
   `data_delete`, and the pack actions `pack_open`, `convenience` and
-  `pack_win`), so it cannot be used to write unlimited rows. House titles
-  spend the same counter under the fixed action `house_title`. The other
+  `pack_win`), so it cannot be used to write unlimited rows. The other
   limits write their number where they are used, through `consume_rate_limit`:
-  the two battle-result brakes, Pub Brawl's `pvp_queue`, `pvp_action`,
-  `pvp_invite` and `pvp_emote` (through `pvp_rate`), and the replay buckets
-  `replay_save` and `replay_keep` (through `replay_throttle`); each is one
-  `rate_limits` row per account and action.
+  house titles, retention marks, party doors, reward tickets, the two
+  battle-result brakes, Pub Brawl's `pvp_queue`, `pvp_action`, `pvp_invite` and
+  `pvp_emote` (through `pvp_rate`), and the replay buckets `replay_save` and
+  `replay_keep` (through `replay_throttle`); each is one `rate_limits` row per
+  account and action.
 - Pub Brawl decides who may field a card from the pack ledger (`pack_owned`,
   which no client role can write) and only half believes the save, as far as
   the account's age allows (`pvpOwnership.js`); a failed read is a retryable
