@@ -1713,6 +1713,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         ownHp: playerHealth,
         enemyHp: opponentHealth,
         maxHp: PLAYER_MAX_HEALTH,
+        // Eggnog's Nice coin must not wake a bear that was already sitting out.
+        // Only the board asks (see resolveArrival): the PvP engine does not.
+        keepEarnedHangover: true,
       })
       : null;
 
@@ -2274,6 +2277,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         ownHp: waveOppHp,
         enemyHp: wavePlayerHp,
         maxHp: opponentMaxHealth,
+        keepEarnedHangover: true,
       });
       waveOpp = arrival.ownField;
       wavePlayer = arrival.enemyField;
