@@ -39,6 +39,11 @@ const btn = `inline-flex h-11 items-center justify-center gap-2 rounded-xl px-4 
 // the button, the second does it. An armed button gives up on its own.
 const PULL_ARMED_MS = 6000;
 const PULL_ASK = 'Press again to pull the deck. The dare link goes with it. A fight already started still finishes.';
+// A server that has not got unpublish_ghost yet answers 'unavailable', and the
+// ladder's usual line for that ("not open on this server yet") is false here:
+// the ladder is open, and the one thing the player needs to hear is that the
+// deck, and the dare link already pasted somewhere, are still up.
+const PULL_UNAVAILABLE = 'This server cannot take a deck down yet. Yours is still on the bar.';
 
 const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '', receipt = null }) => {
   const dialogRef = useDialog(onClose);
@@ -200,6 +205,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
     if (Date.now() - pullArmedAt.current < DOUBLE_PRESS_MS) return;
     run(async () => {
       const result = await unpublishGhost();
+      if (result.reason === 'unavailable') { setNotice(PULL_UNAVAILABLE); return; }
       if (result.ok === false) { setNotice(reasonText(result)); return; }
       refocusPublish.current = true;
       setNotice(result.removed

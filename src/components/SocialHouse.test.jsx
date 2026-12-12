@@ -29,7 +29,7 @@ vi.mock('@/components/SocialRoom', () => ({ default: () => null }));
 vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
 
 import SocialHouse from './SocialHouse';
-import { unpublishGhost } from '@/lib/social/client';
+import { reasonText, unpublishGhost } from '@/lib/social/client';
 import { challengeUrl } from '@/lib/social/ladder';
 import { CARD_W, SHARE_NOTES, victorySpec } from '@/lib/social/victoryCard';
 import { useGameStore } from '@/stores/gameStore';
@@ -347,7 +347,7 @@ describe('taking the deck off the bar', () => {
     expect(unpublishGhost).not.toHaveBeenCalled();
   });
 
-  it('says so when there was nothing to take down, and when the bar cannot be reached', async () => {
+  it('says so when there was nothing to take down, and what the bar said when it could not', async () => {
     standings.answers = [withDare];
     await open();
     await tab('Brawls');
@@ -360,15 +360,50 @@ describe('taking the deck off the bar', () => {
       await press(ARMED);
       expect(status()).toBe('Nothing of yours was on the bar.');
 
-      vi.mocked(unpublishGhost).mockImplementationOnce(() => Promise.resolve({ ok: false, reason: 'unavailable' }));
+      // Any other refusal is the ladder's own line for it (the dialog asks for
+      // that line on every render, so the stand-in answers for the whole test).
+      vi.mocked(unpublishGhost).mockImplementationOnce(() => Promise.resolve({ ok: false, reason: 'server', message: 'The bar could not do that.' }));
+      vi.mocked(reasonText).mockImplementation((result) => result?.message || 'unavailable');
       clock.mockReturnValue(4_000_000);
       await press(PULL);
       clock.mockReturnValue(4_000_000 + 500);
       await press(ARMED);
-      expect(status()).toBe('unavailable');
+      expect(status()).toBe('The bar could not do that.');
+    } finally {
+      clock.mockRestore();
+      vi.mocked(reasonText).mockImplementation(() => 'unavailable');
+    }
+    expect(unpublishGhost).toHaveBeenCalledTimes(2);
+    // The deck is still on the bar, so the control that takes it down is still there.
+    expect(labels()).toContain(PULL);
+  });
+
+  // A server the migration has not reached answers 'unavailable'. The ladder's
+  // line for that, "not open on this server yet", would be false here (it is
+  // open, and this is a deck on it), so the control says what is true: the deck
+  // is still up. The mocked reasonText answers 'unavailable' for it, which is
+  // what this must not print.
+  it('says the deck is still on the bar when the server cannot take one down yet', async () => {
+    standings.answers = [withDare];
+    await open();
+    await tab('Brawls');
+    vi.mocked(unpublishGhost).mockImplementationOnce(() => Promise.resolve({ ok: false, reason: 'unavailable' }));
+    const clock = vi.spyOn(Date, 'now');
+    try {
+      clock.mockReturnValue(5_000_000);
+      await press(PULL);
+      clock.mockReturnValue(5_000_000 + 500);
+      await press(ARMED);
     } finally {
       clock.mockRestore();
     }
-    expect(unpublishGhost).toHaveBeenCalledTimes(2);
+    expect(unpublishGhost).toHaveBeenCalledTimes(1);
+    expect(status()).toBe('This server cannot take a deck down yet. Yours is still on the bar.');
+    // Nothing is claimed as done: the dare and the deck are exactly as they were, and the
+    // control is back, ready, for the day the server can.
+    expect(status()).not.toMatch(/Off the bar|dead|ladder is not open/i);
+    expect(labels()).toContain(PULL);
+    expect(labels()).not.toContain(ARMED);
+    expect(host.querySelector('button[disabled]')).toBeNull();
   });
 });
