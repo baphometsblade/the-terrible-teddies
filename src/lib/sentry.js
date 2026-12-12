@@ -1,10 +1,25 @@
 // Error monitoring. The SDK is fetched only in a production build whose
-// VITE_SENTRY_DSN is a real DSN, and only after the age door has let the device in (DoorGate calls
-// initializeSentry from the same place it starts analytics). A deploy with
-// no DSN never downloads it and never calls Sentry.init. Source maps are
-// built hidden and are not served; see vite.config.js.
+// VITE_SENTRY_DSN is a real DSN, and only for a device the age door has let in.
+// initializeSentry is the one call that lets a device in, and DoorGate makes it
+// from the same place it starts analytics. Until it has run, nothing here
+// downloads the SDK, keeps an error or sends one, whoever asks: the crash screen
+// sits outside the door, so a render error on a device that was turned away, or
+// has not answered yet, reaches captureSentry like any other and must find it
+// closed. A deploy with no DSN never downloads the SDK and never calls
+// Sentry.init. Source maps are built hidden and are not served; see
+// vite.config.js.
+//
+// For a device that is let in, what goes out is split by the analytics choice
+// (src/lib/consent.js), because the two are not the same kind of thing:
+//   - an error report goes whatever the choice. It is how a crash is found,
+//     and it carries the scrubbed error, not the player (sentryScrub.js);
+//   - a count of visits and speed measurements describe how the game is used.
+//     They are analytics, like PostHog's, and follow Allow and Refuse: unless
+//     analytics are allowed the SDK starts without them.
+// The Privacy page says the same in words (LegalPage.jsx).
 
 import { noteFailure } from './supabaseHealth.js';
+import { readConsent } from './consent.js';
 
 export const SENTRY_CONNECT_SRC = Object.freeze([
   'https://*.ingest.sentry.io',
@@ -17,6 +32,10 @@ const queue = [];
 const MAX_QUEUE = 10;
 let client = null;
 let starting = false;
+// Whether the age door has let this device in. Set by initializeSentry and by
+// nothing else, so a device the door turned away, or has not answered, never
+// downloads the SDK and never queues an error to send later.
+let admitted = false;
 
 export function readSentryDsn(env = import.meta.env) {
   const raw = String(env?.VITE_SENTRY_DSN ?? '').trim();
@@ -31,6 +50,23 @@ export const sentryEnvironment = (env = import.meta.env) => String(env?.VITE_SEN
 // Monitoring runs in production builds only: dev and the test suites never
 // report, whatever the env holds.
 export const sentryEnabled = (env = import.meta.env) => Boolean(env?.PROD) && Boolean(readSentryDsn(env));
+
+// Performance traces: one visit in twenty, and only while analytics are
+// allowed. The Privacy page derives its "one visit in N" from this number.
+export const SENTRY_TRACES_SAMPLE_RATE = 0.05;
+
+// The SDK counts every page load as a "session" (release health) through a
+// default integration, and sends that count to Sentry whatever else is set. A
+// count of visits is analytics, so it is dropped unless they are allowed.
+// sentry.test.js reads the installed SDK and fails if an upgrade renames the
+// integration: a filter that matches nothing would start counting visits
+// again with no error anywhere.
+export const SENTRY_SESSION_INTEGRATION = 'BrowserSession';
+
+// Whether the device has allowed analytics. Asked when the SDK starts, and
+// again each time it samples a trace, so a Refuse in Settings stops them at
+// once instead of at the next reload.
+const analyticsAllowed = () => readConsent() === 'granted';
 
 export const SENTRY_TEST_PARAM = 'tt-sentry-test';
 
@@ -65,9 +101,11 @@ const flush = () => {
   }
 };
 
-// `load` is the dynamic import. Tests pass their own so a missing DSN can
-// be shown to never fetch the SDK. Production uses the default.
-export function initializeSentry(env = import.meta.env, load = () => import('./sentryClient.js')) {
+const loadSdk = () => import('./sentryClient.js');
+
+// Starts the SDK, once. The callers settle whether the device may be sent
+// anything at all; this settles what an admitted device is sent.
+function start(env, load) {
   if (client || starting || typeof window === 'undefined') return;
   if (!sentryEnabled(env)) return;
   const dsn = readSentryDsn(env);
@@ -75,15 +113,23 @@ export function initializeSentry(env = import.meta.env, load = () => import('./s
   Promise.resolve()
     .then(load)
     .then((Sentry) => {
+      // Asked now, not when the download began: a choice made while the SDK
+      // arrives counts.
+      const measure = analyticsAllowed();
       Sentry.init({
         dsn,
         release: sentryRelease(env),
         environment: sentryEnvironment(env),
         sendDefaultPii: false,
-        // Performance: one page load in twenty. No trace headers go to any
+        // Errors go either way. Allowed, the SDK also times the page load and
+        // keeps its page-load count; otherwise it starts without both, and
+        // without the tracing integration at all. No trace headers go to any
         // other origin (Supabase, PostHog), so no CORS preflight changes.
-        integrations: [Sentry.browserTracingIntegration()],
-        tracesSampleRate: 0.05,
+        integrations: (defaults) => (measure
+          ? [...defaults, Sentry.browserTracingIntegration()]
+          : defaults.filter((integration) => integration.name !== SENTRY_SESSION_INTEGRATION)),
+        // A sampler rather than a rate, so the choice is read at every trace.
+        ...(measure ? { tracesSampler: () => (analyticsAllowed() ? SENTRY_TRACES_SAMPLE_RATE : 0) } : {}),
         tracePropagationTargets: [],
         // Session Replay is not loaded at all (privacy and quota).
         replaysSessionSampleRate: 0,
@@ -116,15 +162,28 @@ export function initializeSentry(env = import.meta.env, load = () => import('./s
     });
 }
 
+// The one way in, called by DoorGate once the door has let the device in (a
+// returning player's stored pass, or a first pass as the door swings). Nothing
+// else calls it: a call from anywhere else would admit a device the door has
+// not. `env` and `load` are for tests, which pass their own `load` so a missing
+// DSN can be shown never to fetch the SDK. Production uses the defaults.
+export function initializeSentry(env = import.meta.env, load = loadSdk) {
+  admitted = true;
+  start(env, load);
+}
+
+// A crash on a device the door has not let in is dropped on the spot, not held
+// for a pass that may never come: the crash screen sits outside the door, so
+// this is the way a turned-away device's error would otherwise leave it.
 export function captureSentry(error, context) {
   try {
-    if (!sentryEnabled()) return;
+    if (!admitted || !sentryEnabled()) return;
     if (client) {
       client.captureException(error, context ? { tags: { context } } : undefined);
       return;
     }
     if (queue.length < MAX_QUEUE) queue.push([error, context]);
-    initializeSentry();
+    start(import.meta.env, loadSdk);
   } catch (err) {
     console.error('Failed to report an error:', err);
   }
