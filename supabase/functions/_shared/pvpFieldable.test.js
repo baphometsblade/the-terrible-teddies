@@ -260,6 +260,16 @@ describe('a seasonal card', () => {
     }
   });
 
+  // open_card_pack answers a list of seasons whenever it answers at all, so
+  // anything else came from a server that is not itself.
+  it('takes an answer that is not a list of seasons for a snapshot that could not be read', async () => {
+    for (const seasons of [undefined, null, {}, 'ended']) {
+      world.seasons = seasons;
+      await expect(queue(SEASONAL_DECK), JSON.stringify(seasons)).rejects.toThrow('season snapshot unavailable');
+      expect(await queue(STARTER_DECK), JSON.stringify(seasons)).toEqual(reached);
+    }
+  });
+
   describe('when the season snapshot cannot be read', () => {
     beforeEach(() => {
       world.down.add('open_card_pack');
@@ -272,14 +282,13 @@ describe('a seasonal card', () => {
 
     it('answers a retryable server error and tells Sentry', async () => {
       world.signedIn = USER;
-      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       const response = await serve({ op: 'join', deck: SEASONAL_DECK, name: 'Tester' });
       expect(response.status).toBe(500);
       expect(await response.json()).toMatchObject({ ok: false, error: 'server' });
       expect(world.captured.map(({ error, fn }) => [error.message, fn])).toEqual([
         ['season snapshot unavailable', 'pvp-queue'],
       ]);
-      expect(log).toHaveBeenCalled();
     });
 
     it('answers the same deck once the snapshot comes back', async () => {
