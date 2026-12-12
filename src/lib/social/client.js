@@ -125,6 +125,9 @@ const rowsOf = async (name, args, emptyMessage) => {
 };
 
 export const loadFriends = () => rowsOf('list_friends', undefined, 'Could not load your pals.');
+// The players this one has blocked, for the Blocked list. A server that has
+// not got list_blocked_players yet answers { unavailable: true, rows: [] }.
+export const loadBlockedPlayers = () => rowsOf('list_blocked_players', undefined, 'Could not load your blocked list.');
 export const loadFriendRequests = () => rowsOf('list_friend_requests', undefined, 'Could not load requests.');
 export const loadFriendGhosts = () => rowsOf('friend_ghosts', undefined, 'Could not load their decks.');
 export const loadFriendsBoard = () => rowsOf('friends_board', undefined, 'Could not load the friends\' week.');

@@ -3,15 +3,20 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // What the server says, in the order FriendsBar asks. `flags` is which logins
-// the project has switched on; `mine` is what this player has linked.
-const server = vi.hoisted(() => ({ flags: {}, mine: {}, found: [] }));
+// the project has switched on; `mine` is what this player has linked; `pals`
+// sit with them; `blocked` is the answer to list_blocked_players, which on a
+// server that predates it is "unavailable".
+const server = vi.hoisted(() => ({
+  flags: {}, mine: {}, found: [], pals: [], blocked: { unavailable: true, rows: [] },
+}));
 vi.mock('@/lib/social/client', () => ({
   blockPlayer: vi.fn(),
   challengeFriend: vi.fn(),
   createFriendInvite: vi.fn(),
   findPlayers: vi.fn(() => Promise.resolve({ ok: true, rows: server.found })),
+  loadBlockedPlayers: vi.fn(() => Promise.resolve(server.blocked)),
   loadFriendRequests: vi.fn(() => Promise.resolve({ rows: [] })),
-  loadFriends: vi.fn(() => Promise.resolve({ rows: [] })),
+  loadFriends: vi.fn(() => Promise.resolve({ rows: server.pals })),
   loadSuggestions: vi.fn(() => Promise.resolve({ rows: [] })),
   reasonText: vi.fn(() => 'unavailable'),
   removeFriend: vi.fn(),
@@ -19,6 +24,7 @@ vi.mock('@/lib/social/client', () => ({
   requestFriend: vi.fn(),
   respondFriend: vi.fn(),
   setAppearOffline: vi.fn(),
+  unblockPlayer: vi.fn(),
 }));
 vi.mock('@/lib/social/links', () => ({
   linkPlatform: vi.fn(),
@@ -46,7 +52,9 @@ vi.mock('@/lib/featureFlags', () => ({
 
 import FriendsBar from './FriendsBar';
 import { HANDLES_FLAG, LIVE_DARE_NOTICE, handleVisibility } from '@/lib/social/friends';
-import { challengeFriend, findPlayers, loadFriends } from '@/lib/social/client';
+import {
+  blockPlayer, challengeFriend, findPlayers, loadBlockedPlayers, loadFriends, reasonText, unblockPlayer,
+} from '@/lib/social/client';
 import { flagEnabled, loadFeatureFlags } from '@/lib/featureFlags';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -64,14 +72,22 @@ beforeEach(() => {
   server.flags = { discord: false, x: false };
   server.mine = { ok: true, discord: { linked: false }, x: { linked: false }, appear_offline: false };
   server.found = [];
+  server.pals = [];
+  server.blocked = { unavailable: true, rows: [] };
+  // Calls, not implementations: the mocks below are set per test.
+  vi.clearAllMocks();
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   act(() => root.unmount());
   host.remove();
+  // Bare mocks keep an implementation a test gave them until it is taken away.
+  vi.mocked(blockPlayer).mockReset();
+  vi.mocked(unblockPlayer).mockReset();
 });
 
 const flush = async () => {
@@ -309,5 +325,403 @@ describe('a live dare', () => {
     // on the menu, and the notice sends the player there.
     expect(said).toMatch(/Pub Brawl/);
     expect(said).not.toMatch(/not open|closed/i);
+  });
+});
+
+// A block ends the stool and both follows, and the game could never undo one:
+// unblock_player existed and nothing called it. The Blocked list is the way
+// back, and it only exists on a server that has list_blocked_players.
+const BLOCKED = [
+  { user_id: 'b1', username: 'Dana', blocked_at: '2026-12-12T10:00:00Z' },
+  { user_id: 'b2', username: 'Eli', blocked_at: '2026-12-11T10:00:00Z' },
+];
+const buttons = () => [...host.querySelectorAll('button')];
+const buttonNamed = (name) => buttons().find((b) => b.textContent.trim() === name);
+const headingNamed = (name) => [...host.querySelectorAll('h4')].find((h) => h.textContent.trim() === name);
+const status = () => host.querySelector('[role="status"]')?.textContent;
+const press = async (button) => { await act(async () => { button.click(); }); await flush(); };
+
+describe('the Blocked list', () => {
+  it('is not on the screen while the server cannot list blocks, and says nothing about it', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await open();
+    expect(host.querySelector('#pals-heading')).not.toBeNull();
+    expect(loadBlockedPlayers).toHaveBeenCalled();
+    expect(headingNamed('Blocked')).toBeUndefined();
+    expect(buttons().some((b) => /Unblock/.test(b.textContent))).toBe(false);
+    expect(status()).toBeUndefined();
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('is not on the screen when the list fails to load, and says nothing about it', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    server.blocked = { error: 'Could not load your blocked list.', rows: [] };
+    await open();
+    expect(host.querySelector('#pals-heading')).not.toBeNull();
+    expect(headingNamed('Blocked')).toBeUndefined();
+    expect(host.textContent).not.toMatch(/blocked list/i);
+    expect(status()).toBeUndefined();
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('is not on the screen when the load itself throws, and the panel still opens', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(loadBlockedPlayers).mockImplementationOnce(() => Promise.reject(new Error('offline')));
+    await open();
+    expect(host.querySelector('#pals-heading')).not.toBeNull();
+    expect(headingNamed('Blocked')).toBeUndefined();
+    expect(status()).toBeUndefined();
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('is not on the screen when the answer has no list in it', async () => {
+    server.blocked = { rows: undefined };
+    await open();
+    expect(host.querySelector('#pals-heading')).not.toBeNull();
+    expect(headingNamed('Blocked')).toBeUndefined();
+  });
+
+  it('is not on the screen while nobody is blocked', async () => {
+    server.blocked = { rows: [] };
+    await open();
+    expect(host.querySelector('#pals-heading')).not.toBeNull();
+    expect(headingNamed('Blocked')).toBeUndefined();
+    expect(buttons().some((b) => /Unblock/.test(b.textContent))).toBe(false);
+  });
+
+  it('lists each blocked player under a heading, with an Unblock button of their own', async () => {
+    server.blocked = { rows: BLOCKED };
+    await open();
+    const heading = headingNamed('Blocked');
+    expect(heading).toBeDefined();
+    const section = heading.parentElement;
+    const rows = [...section.querySelectorAll('ul > li')];
+    expect(rows.map((li) => li.querySelector('span').textContent)).toEqual(['Dana', 'Eli']);
+    const unblock = rows.map((li) => li.querySelector('button'));
+    expect(unblock.map((b) => b.textContent.trim())).toEqual(['Unblock', 'Unblock']);
+    // Two of them on a screen, so each says whose it is.
+    expect(unblock.map((b) => b.getAttribute('aria-label'))).toEqual(['Unblock Dana', 'Unblock Eli']);
+    for (const b of unblock) {
+      expect(b.getAttribute('type')).toBe('button');
+      expect(b.className).toMatch(/\bh-11\b/);
+    }
+    // Said where the buttons are, before one is pressed.
+    expect(section.textContent).toMatch(/Unblocking ends the block and nothing else\. The stool and the follows do not come back\./);
+  });
+
+  it('unblocks the one asked for, reads the list again and says what it did and did not do', async () => {
+    server.blocked = { rows: BLOCKED };
+    vi.mocked(unblockPlayer).mockImplementation(async (id) => {
+      server.blocked = { rows: server.blocked.rows.filter((row) => row.user_id !== id) };
+      return { ok: true };
+    });
+    await open();
+    const reads = vi.mocked(loadBlockedPlayers).mock.calls.length;
+    await press(host.querySelector('[aria-label="Unblock Eli"]'));
+    expect(unblockPlayer).toHaveBeenCalledTimes(1);
+    expect(unblockPlayer).toHaveBeenCalledWith('b2');
+    expect(vi.mocked(loadBlockedPlayers).mock.calls.length).toBeGreaterThan(reads);
+    const rows = [...headingNamed('Blocked').parentElement.querySelectorAll('ul > li span')].map((s) => s.textContent);
+    expect(rows).toEqual(['Dana']);
+    // What it did, and what it did not: the block is gone, nothing else came back.
+    expect(status()).toBe('Unblocked Eli. The stool and the follows do not come back.');
+    expect(status()).not.toMatch(/!/);
+  });
+
+  it('puts the focus on the Blocked heading when others remain, and on the pals when the last one goes', async () => {
+    server.blocked = { rows: BLOCKED };
+    vi.mocked(unblockPlayer).mockImplementation(async (id) => {
+      server.blocked = { rows: server.blocked.rows.filter((row) => row.user_id !== id) };
+      return { ok: true };
+    });
+    await open();
+    await press(host.querySelector('[aria-label="Unblock Dana"]'));
+    expect(document.activeElement).toBe(headingNamed('Blocked'));
+    await press(host.querySelector('[aria-label="Unblock Eli"]'));
+    expect(headingNamed('Blocked')).toBeUndefined();
+    expect(document.activeElement).toBe(headingNamed('Who sits with you'));
+  });
+
+  it('leaves the focus where the player put it, when it was not lost', async () => {
+    server.blocked = { rows: BLOCKED };
+    vi.mocked(unblockPlayer).mockImplementation(async (id) => {
+      server.blocked = { rows: server.blocked.rows.filter((row) => row.user_id !== id) };
+      return { ok: true };
+    });
+    await open();
+    const search = host.querySelector('#pal-search');
+    await act(async () => { search.focus(); });
+    await act(async () => { host.querySelector('[aria-label="Unblock Dana"]').click(); });
+    await flush();
+    expect(document.activeElement).toBe(search);
+  });
+
+  it('says why in the server\'s words when it will not unblock, and leaves the row', async () => {
+    server.blocked = { rows: BLOCKED };
+    const refusal = { ok: false, reason: 'server', message: 'The bar could not do that.' };
+    vi.mocked(unblockPlayer).mockImplementation(async () => refusal);
+    await open();
+    await press(host.querySelector('[aria-label="Unblock Dana"]'));
+    expect(unblockPlayer).toHaveBeenCalledWith('b1');
+    expect(reasonText).toHaveBeenCalledWith(refusal);
+    // The stand-in for reasonText answers 'unavailable' for everything.
+    expect(status()).toBe('unavailable');
+    expect(status()).not.toMatch(/Unblocked/);
+    const rows = [...headingNamed('Blocked').parentElement.querySelectorAll('ul > li span')].map((s) => s.textContent);
+    expect(rows).toEqual(['Dana', 'Eli']);
+    expect(host.querySelector('[aria-label="Unblock Dana"]').disabled).toBe(false);
+  });
+
+  it('is not unblocked by a key held down', async () => {
+    server.blocked = { rows: BLOCKED };
+    await open();
+    const unblock = host.querySelector('[aria-label="Unblock Dana"]');
+    // Chrome clicks a focused button on every auto-repeat of Enter.
+    const held = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+    await act(async () => { unblock.dispatchEvent(held); });
+    expect(held.defaultPrevented).toBe(true);
+    const first = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    await act(async () => { unblock.dispatchEvent(first); });
+    expect(first.defaultPrevented).toBe(false);
+    expect(unblockPlayer).not.toHaveBeenCalled();
+  });
+});
+
+describe('blocking a pal', () => {
+  const PALS = [
+    { user_id: 'u1', username: 'Beatrix', tier: 'Regular' },
+    { user_id: 'u2', username: 'Cid', tier: 'Regular' },
+  ];
+  const openProfile = async (name) => {
+    const row = buttons().find((b) => b.textContent.includes(name));
+    await act(async () => { row.click(); });
+  };
+  const blockButton = () => buttons().find((b) => /^(Block|Press again to block)$/.test(b.textContent.trim()));
+  const ask = () => host.querySelector('[aria-live="polite"]')?.textContent;
+  // Date.now is what tells a second press from the second tap of a double-tap.
+  const clock = () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    return { advance: (ms) => { now += ms; } };
+  };
+  // What the server does with a block, for a server that can list them.
+  const serverBlocks = () => vi.mocked(blockPlayer).mockImplementation(async (id) => {
+    if (!server.blocked.unavailable) {
+      server.blocked = { rows: [{ user_id: id, username: 'Beatrix', blocked_at: 'now' }, ...server.blocked.rows] };
+    }
+    return { ok: true };
+  });
+
+  it('takes two presses: the first arms the button, says what will happen and calls nothing', async () => {
+    server.pals = PALS;
+    await open();
+    await openProfile('Beatrix');
+    const button = blockButton();
+    const idle = button.className;
+    await press(button);
+    expect(blockPlayer).not.toHaveBeenCalled();
+    // The same box either way: only the words change, so nothing moves under
+    // the finger that is about to press again.
+    expect(blockButton()).toBe(button);
+    expect(button.textContent.trim()).toBe('Press again to block');
+    expect(button.className).toBe(idle);
+    expect(button.className).toMatch(/\bh-11\b/);
+    // For a screen reader, and not in the notice at the top: that would push
+    // this button down the page.
+    expect(ask()).toBe('Press again to block Beatrix. The stool and the follows go with it.');
+    expect(status()).toBeUndefined();
+  });
+
+  it('does not promise an undo to a player whose server cannot list blocks', async () => {
+    server.pals = PALS;
+    await open();
+    await openProfile('Beatrix');
+    await press(blockButton());
+    expect(ask()).not.toMatch(/lift|undo|Blocked/i);
+  });
+
+  it('says, where the server can list blocks, that lifting one later does not bring them back', async () => {
+    server.pals = PALS;
+    server.blocked = { rows: [] };
+    await open();
+    await openProfile('Beatrix');
+    await press(blockButton());
+    expect(ask()).toBe('Press again to block Beatrix. The stool and the follows go with it. Lifting the block later does not bring them back.');
+  });
+
+  it('blocks on the second press, and not before the double-tap that armed it is over', async () => {
+    server.pals = PALS;
+    serverBlocks();
+    const time = clock();
+    await open();
+    await openProfile('Beatrix');
+    await press(blockButton());
+    // The second tap of a double-tap is not an answer.
+    time.advance(100);
+    await press(blockButton());
+    expect(blockPlayer).not.toHaveBeenCalled();
+    expect(blockButton().textContent.trim()).toBe('Press again to block');
+    time.advance(400);
+    await press(blockButton());
+    expect(blockPlayer).toHaveBeenCalledTimes(1);
+    expect(blockPlayer).toHaveBeenCalledWith('u1');
+    // The card goes with the block.
+    expect(blockButton()).toBeUndefined();
+    expect(buttons().some((b) => b.textContent.includes('Say it to their face'))).toBe(false);
+  });
+
+  it('gives up after six seconds, and the next press arms it again instead of blocking', async () => {
+    server.pals = PALS;
+    serverBlocks();
+    const time = clock();
+    await open();
+    await openProfile('Beatrix');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await act(async () => { blockButton().click(); });
+    await act(async () => { vi.advanceTimersByTime(5999); });
+    expect(blockButton().textContent.trim()).toBe('Press again to block');
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(blockButton().textContent.trim()).toBe('Block');
+    expect(ask()).toBe('');
+    time.advance(60_000);
+    await act(async () => { blockButton().click(); });
+    expect(blockPlayer).not.toHaveBeenCalled();
+    expect(blockButton().textContent.trim()).toBe('Press again to block');
+  });
+
+  it('is not confirmed by a key held down', async () => {
+    server.pals = PALS;
+    const time = clock();
+    await open();
+    await openProfile('Beatrix');
+    await press(blockButton());
+    time.advance(1000);
+    const held = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+    await act(async () => { blockButton().dispatchEvent(held); });
+    expect(held.defaultPrevented).toBe(true);
+    const first = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    await act(async () => { blockButton().dispatchEvent(first); });
+    expect(first.defaultPrevented).toBe(false);
+    expect(blockPlayer).not.toHaveBeenCalled();
+  });
+
+  it('is taken back when the focus leaves the button', async () => {
+    server.pals = PALS;
+    await open();
+    await openProfile('Beatrix');
+    const button = blockButton();
+    await act(async () => { button.focus(); });
+    await press(button);
+    expect(button.textContent.trim()).toBe('Press again to block');
+    await act(async () => { button.blur(); });
+    expect(button.textContent.trim()).toBe('Block');
+    expect(ask()).toBe('');
+  });
+
+  it('is taken back by Escape, which then leaves the dialog open', async () => {
+    server.pals = PALS;
+    await open();
+    await openProfile('Beatrix');
+    // The dialog hears Escape on document.
+    const heard = vi.fn();
+    document.addEventListener('keydown', heard);
+    try {
+      const button = blockButton();
+      await press(button);
+      const escape = () => new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      await act(async () => { button.dispatchEvent(escape()); });
+      expect(button.textContent.trim()).toBe('Block');
+      expect(heard).not.toHaveBeenCalled();
+      // Not armed: Escape is the dialog's, as it always was.
+      await act(async () => { button.dispatchEvent(escape()); });
+      expect(heard).toHaveBeenCalledTimes(1);
+    } finally {
+      document.removeEventListener('keydown', heard);
+    }
+  });
+
+  it('is taken back by any other move: another action, or another pal', async () => {
+    server.pals = PALS;
+    vi.mocked(challengeFriend).mockImplementation(() => Promise.resolve({ ok: true, mode: 'live' }));
+    const time = clock();
+    await open();
+    await openProfile('Beatrix');
+    await press(blockButton());
+    await press(buttonNamed('Say it to their face'));
+    expect(blockButton().textContent.trim()).toBe('Block');
+    // Armed for one pal, then another's card is opened: the question was not about them.
+    await press(blockButton());
+    expect(blockButton().textContent.trim()).toBe('Press again to block');
+    await openProfile('Cid');
+    expect(blockButton().textContent.trim()).toBe('Block');
+    time.advance(1000);
+    await press(blockButton());
+    expect(blockPlayer).not.toHaveBeenCalled();
+    expect(ask()).toBe('Press again to block Cid. The stool and the follows go with it.');
+  });
+
+  it('keeps the old words after a block on a server that cannot list blocks', async () => {
+    server.pals = PALS;
+    serverBlocks();
+    const time = clock();
+    await open();
+    await openProfile('Beatrix');
+    await press(blockButton());
+    time.advance(500);
+    await press(blockButton());
+    expect(status()).toBe('Blocked. They will not see you at the bar.');
+    expect(headingNamed('Blocked')).toBeUndefined();
+  });
+
+  it('says it can be undone from Blocked once Blocked has them', async () => {
+    server.pals = PALS;
+    server.blocked = { rows: [] };
+    serverBlocks();
+    const time = clock();
+    await open();
+    await openProfile('Beatrix');
+    await press(blockButton());
+    time.advance(500);
+    await press(blockButton());
+    expect(status()).toMatch(/^Blocked\. They will not see you at the bar\. /);
+    expect(status()).toMatch(/undo that from Blocked/);
+    expect(status()).toMatch(/The stool and the follows do not come back\./);
+    expect(status()).not.toMatch(/!/);
+    const rows = [...headingNamed('Blocked').parentElement.querySelectorAll('ul > li span')].map((s) => s.textContent);
+    expect(rows).toEqual(['Beatrix']);
+  });
+
+  it('does not point at Blocked when the list could not be read after the block', async () => {
+    server.pals = PALS;
+    server.blocked = { rows: [] };
+    vi.mocked(blockPlayer).mockImplementation(async () => {
+      server.blocked = { error: 'Could not load your blocked list.', rows: [] };
+      return { ok: true };
+    });
+    const time = clock();
+    await open();
+    await openProfile('Beatrix');
+    await press(blockButton());
+    time.advance(500);
+    await press(blockButton());
+    expect(status()).toBe('Blocked. They will not see you at the bar.');
+    expect(headingNamed('Blocked')).toBeUndefined();
+  });
+
+  it('says why when the block is refused, and keeps the card', async () => {
+    server.pals = PALS;
+    const refusal = { ok: false, reason: 'slow' };
+    vi.mocked(blockPlayer).mockImplementation(async () => refusal);
+    const time = clock();
+    await open();
+    await openProfile('Beatrix');
+    await press(blockButton());
+    time.advance(500);
+    await press(blockButton());
+    expect(blockPlayer).toHaveBeenCalledWith('u1');
+    expect(reasonText).toHaveBeenCalledWith(refusal);
+    expect(status()).toBe('unavailable');
+    expect(blockButton().textContent.trim()).toBe('Block');
+    expect(buttonNamed('Say it to their face')).toBeDefined();
   });
 });

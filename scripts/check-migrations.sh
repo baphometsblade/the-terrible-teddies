@@ -4758,6 +4758,305 @@ END $$;
 ROLLBACK;
 SQL
 
+echo "==> Asserting list_blocked_players: a player reads the blocks they made, newest first, and nobody else's"
+# What the Friends panel's Blocked list stands on (20261212180000). player_blocks
+# stays closed to the client roles, so this function is the only way to read it:
+# the caller's own rows, never the rows where the caller is the one blocked
+# (which would tell a player who blocked them), named as list_friends names
+# them, newest first, no more than 200, refused to anon and to a call with no
+# session, and answered from a range of the primary key. One transaction,
+# rolled back: the second block seeds 205 accounts, and the first one's pals
+# and blocks are nobody else's business.
+"${PSQL[@]}" <<'SQL'
+BEGIN;
+DO $$
+DECLARE
+  v_a      UUID := 'b10c1100-0000-4000-8000-0000000000a1';
+  v_b      UUID := 'b10c1100-0000-4000-8000-0000000000b2';
+  v_c      UUID := 'b10c1100-0000-4000-8000-0000000000c3';
+  v_d      UUID := 'b10c1100-0000-4000-8000-0000000000d4';
+  v_e      UUID := 'b10c1100-0000-4000-8000-0000000000e5';
+  v_f      UUID := 'b10c1100-0000-4000-8000-0000000000f6';
+  v_who    UUID;
+  v_json   JSONB;
+  v_pal    TEXT;
+  v_ids    UUID[];
+  v_names  TEXT[];
+  v_times  TIMESTAMPTZ[];
+  v_at_c   TIMESTAMPTZ;
+  v_denied BOOLEAN;
+  v_n      INTEGER;
+BEGIN
+  -- Who is who. A blocks B (a pal, with both logins linked), then F (an
+  -- account with no name yet), then C. E blocks A. D has nothing to do with
+  -- anyone. The ids sort b < c < f, so neither id order, up nor down, is the
+  -- order the list is asked to come in.
+  INSERT INTO auth.users (id) VALUES (v_a), (v_b), (v_c), (v_d), (v_e), (v_f);
+  INSERT INTO public.players (user_id, username)
+  VALUES (v_a, 'Ada'), (v_b, 'Bea'), (v_c, 'Cid'), (v_d, 'Dot'), (v_e, 'Eli')
+  ON CONFLICT (user_id) DO UPDATE SET username = EXCLUDED.username;
+  DELETE FROM public.players WHERE user_id = v_f;
+  INSERT INTO public.linked_identities (user_id, provider, provider_user_id, display_name) VALUES
+    (v_b, 'discord', 'b10c-listed-b', 'bea.discord'),
+    (v_b, 'x', 'b10c-listed-bx', 'bea_on_x');
+
+  -- The shape the client reads, and who may run it: the signed-in role and
+  -- nobody else (anon holds PUBLIC's grant too, so this covers both). It is a
+  -- definer function with a pinned search_path.
+  IF pg_catalog.pg_get_function_result('public.list_blocked_players()'::regprocedure)
+       IS DISTINCT FROM 'TABLE(user_id uuid, username text, blocked_at timestamp with time zone)' THEN
+    RAISE EXCEPTION 'list_blocked_players changed its columns: %',
+      pg_catalog.pg_get_function_result('public.list_blocked_players()'::regprocedure);
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_proc
+    WHERE oid = 'public.list_blocked_players()'::regprocedure
+      AND prosecdef AND proconfig @> ARRAY['search_path=""']
+  ) THEN
+    RAISE EXCEPTION 'list_blocked_players is not SECURITY DEFINER with an empty search_path';
+  END IF;
+  IF has_function_privilege('anon', 'public.list_blocked_players()', 'EXECUTE') THEN
+    RAISE EXCEPTION 'anon can EXECUTE list_blocked_players';
+  END IF;
+  IF NOT has_function_privilege('authenticated', 'public.list_blocked_players()', 'EXECUTE') THEN
+    RAISE EXCEPTION 'authenticated cannot EXECUTE list_blocked_players';
+  END IF;
+  v_denied := FALSE;
+  BEGIN
+    EXECUTE 'SET LOCAL ROLE anon';
+    SELECT count(*) INTO v_n FROM public.list_blocked_players();
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_denied := TRUE;
+  END;
+  EXECUTE 'RESET ROLE';
+  IF NOT v_denied THEN RAISE EXCEPTION 'anon could call list_blocked_players'; END IF;
+  -- The signed-in role with no session behind it is refused, as every
+  -- sibling refuses it.
+  PERFORM set_config('request.jwt.claims', '', true);
+  v_denied := FALSE;
+  BEGIN
+    EXECUTE 'SET LOCAL ROLE authenticated';
+    SELECT count(*) INTO v_n FROM public.list_blocked_players();
+  EXCEPTION WHEN OTHERS THEN
+    v_denied := SQLSTATE = 'PT401';
+  END;
+  EXECUTE 'RESET ROLE';
+  IF NOT v_denied THEN RAISE EXCEPTION 'list_blocked_players answered a caller with no session'; END IF;
+
+  -- A and B sit together, and A reads B's name the way a pal does.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_json := public.request_friend(v_b);
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_b::text, 'role', 'authenticated')::text, true);
+  v_json := public.request_friend(v_a);
+  IF v_json->>'status' <> 'accepted' THEN RAISE EXCEPTION 'setup: A and B did not sit together: %', v_json; END IF;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  SELECT f.username INTO v_pal FROM public.list_friends() f WHERE f.user_id = v_b;
+  IF v_pal IS DISTINCT FROM 'Bea' THEN RAISE EXCEPTION 'setup: list_friends named B %', v_pal; END IF;
+
+  -- Nothing to read before there is a block.
+  SELECT count(*) INTO v_n FROM public.list_blocked_players();
+  IF v_n <> 0 THEN RAISE EXCEPTION 'a player who blocked nobody read % rows', v_n; END IF;
+
+  v_json := public.block_player(v_b);
+  IF v_json->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'A could not block B: %', v_json; END IF;
+  v_json := public.block_player(v_f);
+  IF v_json->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'A could not block F: %', v_json; END IF;
+  v_json := public.block_player(v_c);
+  IF v_json->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'A could not block C: %', v_json; END IF;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_e::text, 'role', 'authenticated')::text, true);
+  v_json := public.block_player(v_a);
+  IF v_json->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'E could not block A: %', v_json; END IF;
+
+  -- Blocks made in one transaction share a clock; give them real days. E's is
+  -- the newest block of all, so a list that took it would put it first.
+  EXECUTE 'RESET ROLE';
+  UPDATE public.player_blocks SET created_at = pg_catalog.now() - INTERVAL '3 days' WHERE blocker = v_a AND blocked = v_b;
+  UPDATE public.player_blocks SET created_at = pg_catalog.now() - INTERVAL '2 days' WHERE blocker = v_a AND blocked = v_f;
+  UPDATE public.player_blocks SET created_at = pg_catalog.now() - INTERVAL '1 day'  WHERE blocker = v_a AND blocked = v_c;
+  SELECT created_at INTO v_at_c FROM public.player_blocks WHERE blocker = v_a AND blocked = v_c;
+
+  -- The table itself stays shut to a signed-in player: the function is the
+  -- only way to read it, not a grant.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  v_denied := FALSE;
+  BEGIN
+    EXECUTE 'SET LOCAL ROLE authenticated';
+    SELECT count(*) INTO v_n FROM public.player_blocks;
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_denied := TRUE;
+  END;
+  EXECUTE 'RESET ROLE';
+  IF NOT v_denied THEN RAISE EXCEPTION 'a signed-in player could read player_blocks directly'; END IF;
+
+  -- A reads exactly the three players they blocked, newest first, under the
+  -- names the rest of the bar gives them: B's is the one list_friends gave
+  -- while they sat together, F has no name yet, and none of it is B's Discord
+  -- or X handle.
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  SELECT array_agg(l.user_id ORDER BY l.n), array_agg(l.username ORDER BY l.n), array_agg(l.blocked_at ORDER BY l.n)
+    INTO v_ids, v_names, v_times
+  FROM public.list_blocked_players() WITH ORDINALITY AS l(user_id, username, blocked_at, n);
+  EXECUTE 'RESET ROLE';
+  IF v_ids IS DISTINCT FROM ARRAY[v_c, v_f, v_b] THEN
+    RAISE EXCEPTION 'A read the wrong blocks, or not newest first: %', v_ids;
+  END IF;
+  IF v_names IS DISTINCT FROM ARRAY['Cid', 'Player_' || pg_catalog.left(v_f::text, 8), v_pal] THEN
+    RAISE EXCEPTION 'the blocked list named them differently from the bar: %', v_names;
+  END IF;
+  IF v_names[2] IS DISTINCT FROM public.ladder_display_name(v_f) THEN
+    RAISE EXCEPTION 'the blocked list is not named by ladder_display_name: %', v_names[2];
+  END IF;
+  IF position('bea.discord' IN array_to_string(v_names, '|')) > 0
+     OR position('bea_on_x' IN array_to_string(v_names, '|')) > 0 THEN
+    RAISE EXCEPTION 'the blocked list showed a linked handle: %', v_names;
+  END IF;
+  IF v_times[1] IS DISTINCT FROM v_at_c THEN
+    RAISE EXCEPTION 'blocked_at is not the time of the block: % against %', v_times[1], v_at_c;
+  END IF;
+  IF NOT (v_times[1] > v_times[2] AND v_times[2] > v_times[3]) THEN
+    RAISE EXCEPTION 'blocked_at does not fall from the first row to the last: %', v_times;
+  END IF;
+  -- The list is not what keeps the stool gone: B was a pal, and is not now.
+  IF public.social_friends(v_a, v_b) THEN RAISE EXCEPTION 'a block left the friendship'; END IF;
+
+  -- Whoever was blocked reads nothing of it: not that they were, not by
+  -- whom. Bystanders read nothing. E blocked A, so E reads A and A does not
+  -- read E.
+  FOREACH v_who IN ARRAY ARRAY[v_b, v_c, v_d, v_f] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', v_who::text, 'role', 'authenticated')::text, true);
+    EXECUTE 'SET LOCAL ROLE authenticated';
+    SELECT count(*) INTO v_n FROM public.list_blocked_players();
+    EXECUTE 'RESET ROLE';
+    IF v_n <> 0 THEN
+      RAISE EXCEPTION 'player % (blocked, or a bystander) read % rows of other people''s blocks', v_who, v_n;
+    END IF;
+  END LOOP;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_e::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  SELECT array_agg(l.user_id), array_agg(l.username) INTO v_ids, v_names FROM public.list_blocked_players() l;
+  EXECUTE 'RESET ROLE';
+  IF v_ids IS DISTINCT FROM ARRAY[v_a] OR v_names IS DISTINCT FROM ARRAY['Ada'] THEN
+    RAISE EXCEPTION 'E did not read exactly the one player they blocked: % %', v_ids, v_names;
+  END IF;
+
+  -- Lifting a block takes that row off the list and only that row, and what
+  -- the block ended does not come back. Lifting it twice, or lifting a block
+  -- that was never made, changes nothing.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_json := public.unblock_player(v_b);
+  IF v_json->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'A could not unblock B: %', v_json; END IF;
+  SELECT array_agg(l.user_id ORDER BY l.n) INTO v_ids
+  FROM public.list_blocked_players() WITH ORDINALITY AS l(user_id, username, blocked_at, n);
+  IF v_ids IS DISTINCT FROM ARRAY[v_c, v_f] THEN
+    RAISE EXCEPTION 'unblocking B did not leave exactly C and F on the list: %', v_ids;
+  END IF;
+  v_json := public.unblock_player(v_b);
+  v_json := public.unblock_player(v_d);
+  SELECT array_agg(l.user_id ORDER BY l.n) INTO v_ids
+  FROM public.list_blocked_players() WITH ORDINALITY AS l(user_id, username, blocked_at, n);
+  EXECUTE 'RESET ROLE';
+  IF v_ids IS DISTINCT FROM ARRAY[v_c, v_f] THEN
+    RAISE EXCEPTION 'a second unblock, or one of a stranger, changed the list: %', v_ids;
+  END IF;
+  IF public.social_friends(v_a, v_b) THEN RAISE EXCEPTION 'unblocking brought the stool back'; END IF;
+  IF EXISTS (
+    SELECT 1 FROM public.follows
+    WHERE (follower = v_a AND followee = v_b) OR (follower = v_b AND followee = v_a)
+  ) THEN
+    RAISE EXCEPTION 'unblocking brought a follow back';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.player_blocks WHERE blocker = v_e AND blocked = v_a) THEN
+    RAISE EXCEPTION 'A lifted a block that E had made';
+  END IF;
+
+  RAISE NOTICE 'list_blocked_players assertions passed';
+END $$;
+
+-- The cap, and the plan. A player with 205 blocks (made here as the table's
+-- owner: block_player is paced at ten a day, and the pace is not what is under
+-- test) reads the newest 200, in order, and the five oldest wait until newer
+-- ones are lifted.
+DO $$
+DECLARE
+  v_big    UUID := 'b10c1102-0000-4000-8000-000000000000';
+  v_first  UUID := 'b10c1101-0000-4000-8000-000000000001';
+  v_200th  UUID := 'b10c1101-0000-4000-8000-000000000200';
+  v_201st  UUID := 'b10c1101-0000-4000-8000-000000000201';
+  v_ids    UUID[];
+  v_times  TIMESTAMPTZ[];
+  v_json   JSONB;
+  v_def    TEXT;
+  v_sql    TEXT;
+  v_plan   TEXT;
+BEGIN
+  INSERT INTO auth.users (id)
+  SELECT v_big
+  UNION ALL
+  SELECT ('b10c1101-0000-4000-8000-' || pg_catalog.lpad(i::text, 12, '0'))::uuid
+  FROM generate_series(1, 205) AS i;
+  -- Block number 1 is the newest, 205 the oldest.
+  INSERT INTO public.player_blocks (blocker, blocked, created_at)
+  SELECT v_big,
+         ('b10c1101-0000-4000-8000-' || pg_catalog.lpad(i::text, 12, '0'))::uuid,
+         pg_catalog.now() - (i * INTERVAL '1 minute')
+  FROM generate_series(1, 205) AS i;
+
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_big::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  SELECT array_agg(l.user_id ORDER BY l.n), array_agg(l.blocked_at ORDER BY l.n)
+    INTO v_ids, v_times
+  FROM public.list_blocked_players() WITH ORDINALITY AS l(user_id, username, blocked_at, n);
+  EXECUTE 'RESET ROLE';
+  IF cardinality(v_ids) <> 200 THEN
+    RAISE EXCEPTION 'a player with 205 blocks read % rows, not 200', cardinality(v_ids);
+  END IF;
+  IF v_ids[1] IS DISTINCT FROM v_first OR v_ids[200] IS DISTINCT FROM v_200th THEN
+    RAISE EXCEPTION 'the 200 are not the newest 200 (first %, last %)', v_ids[1], v_ids[200];
+  END IF;
+  IF v_201st = ANY (v_ids) THEN RAISE EXCEPTION 'a block past the 200th was on the list'; END IF;
+  IF EXISTS (
+    SELECT 1 FROM generate_series(2, 200) AS i WHERE v_times[i - 1] <= v_times[i]
+  ) THEN
+    RAISE EXCEPTION 'the 200 are not newest first';
+  END IF;
+
+  -- Lift the newest: the oldest block the list had left out takes the last place.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_big::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_json := public.unblock_player(v_first);
+  SELECT array_agg(l.user_id ORDER BY l.n) INTO v_ids
+  FROM public.list_blocked_players() WITH ORDINALITY AS l(user_id, username, blocked_at, n);
+  EXECUTE 'RESET ROLE';
+  IF cardinality(v_ids) <> 200 OR v_ids[200] IS DISTINCT FROM v_201st OR v_first = ANY (v_ids) THEN
+    RAISE EXCEPTION 'lifting the newest block did not bring the 201st onto the list (% rows, last %)',
+      cardinality(v_ids), v_ids[200];
+  END IF;
+
+  -- The read is a range of the primary key, not a scan of the table. A table
+  -- this small is cheapest read whole, so sequential scans are priced out
+  -- first, as the trophy board's check does: a predicate the key cannot serve
+  -- (a cast, a function round blocker) still scans, and this sees it. The
+  -- statement is the function's own, with this player for its variable.
+  v_def := pg_catalog.pg_get_functiondef('public.list_blocked_players()'::regprocedure);
+  v_sql := (regexp_match(replace(v_def, chr(10), ' '), 'RETURN QUERY\s+(SELECT [^;]*);'))[1];
+  IF v_sql IS NULL OR position('v_uid' IN v_sql) = 0 THEN
+    RAISE EXCEPTION 'the check could not read the function''s query out of its definition';
+  END IF;
+  v_sql := replace(v_sql, 'v_uid', quote_literal(v_big::text) || '::uuid');
+  PERFORM set_config('enable_seqscan', 'off', true);
+  EXECUTE 'EXPLAIN (FORMAT JSON) ' || v_sql INTO v_plan;
+  PERFORM set_config('enable_seqscan', 'on', true);
+  IF v_plan !~ '"Index Cond": "\((b\.)?blocker = ' OR v_plan ~ '"Node Type": "Seq Scan"' THEN
+    RAISE EXCEPTION 'list_blocked_players does not read a range of the primary key of player_blocks: %', v_plan;
+  END IF;
+
+  RAISE NOTICE 'list_blocked_players cap and plan assertions passed';
+END $$;
+ROLLBACK;
+SQL
+
 echo "==> Asserting replay limits: nights kept, the pace of saving and keeping, a prune that ranks one player"
 "${PSQL[@]}" <<'SQL'
 DO $$
