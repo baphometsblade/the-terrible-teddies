@@ -739,7 +739,7 @@ Vercel variable only on the next build.
 | `PVP_CRON_SECRET` | `pvp-timeout`, `replay-prune` | The value the scheduler sends as `x-pvp-cron-secret`; the same value as Vault's `tt_pvp_cron_secret`. Made once, with the clock (part D). | Unset or different: every call answers 401 `{"ok":false,"error":"auth"}`. Matches still end lazily; the sweep and the nightly replay retention do not run. Do not set it again while the clock runs and B8 lists it: a new value would not match Vault's copy, and a mismatch silences the clock. Part D has the one way to change both. |
 | `PVP_TURN_MS`, `PVP_MULLIGAN_MS` | the `pvp-*` functions | Optional overrides of the turn and mulligan clocks. Defaults are 90,000 and 45,000 ms (`src/lib/pvp/timing.js`). | Leave unset. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_SERVICE_ROLE_JWT` | `send-push` | Web Push signing. See `docs/PUSH_SETUP.md`. | Push is dormant. |
-| `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout`, `send-push`, and `replay` for a failed save only (the other functions report nothing) | Error reports from those six. Off unless `SENTRY_DSN` is set; the environment defaults to `production`. | No reports. Part H depends on this or on the function logs. |
+| `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout`, `send-push`, and `replay` for a save whose pace could not be asked or whose log made the engine throw (the other functions report nothing) | Error reports from those six. Off unless `SENTRY_DSN` is set; the environment defaults to `production`. | No reports. Part H depends on this or on the function logs. |
 
 Hosted functions are also given `SUPABASE_URL`, `SUPABASE_ANON_KEY` and
 `SUPABASE_SERVICE_ROLE_KEY` by the platform. Nothing refuses to boot for a
@@ -876,9 +876,9 @@ For the first week, and especially the first real Pub Brawl queue join.
 
 - **Sentry, if `SENTRY_DSN` is set on the functions** (`pvp-queue`, `pvp-action`,
   `pvp-invite`, `pvp-timeout` and `send-push` report what they throw, `replay`
-  reports a failed save only, and nothing else reports; for everything else, and
-  without a DSN, read the function logs in the dashboard). Events carry a
-  `function` tag.
+  reports only a save whose pace could not be asked or whose log made the
+  engine throw, and nothing else reports; for everything else, and without a
+  DSN, read the function logs in the dashboard). Events carry a `function` tag.
   - `pvp-rpc:<name>`: a database call from a Pub Brawl function failed, with the
     database's own words as the message. The first suspect is a migration of
     part C that is not on the project. `pvp-rpc:pvp_close_orphans` should not
@@ -901,10 +901,11 @@ For the first week, and especially the first real Pub Brawl queue join.
     threw while walking a log of the right shape and the wrong game. A burst of
     the first kind right after a deploy is the order of parts C and D. The rest
     of `replay` reports nothing: a failed store logs `replay put` and answers
-    "server"; star, share, stop sharing, my nights, the feed and open answer
-    `{"ok":false,"error":"server"}` with HTTP 200 and no log at all, so a
-    player's report of one of those leaves no trace in the function's logs (look
-    in the database's); an uncaught throw logs `replay` and answers 500.
+    "server"; star, share, stop sharing, my nights, the feed, a match's own
+    night (`for-match`) and open answer `{"ok":false,"error":"server"}` with HTTP
+    200 and no log at all, so a player's report of one of those leaves no trace
+    in the function's logs (look in the database's); an uncaught throw logs
+    `replay` and answers 500.
   - `pvp-queue` and `pvp-invite` events whose message begins `account age:`,
     `pvp_save_of:`, `pack_owned:` or `season snapshot unavailable`. These come
     from the ownership check on a join. The join fails with a retryable HTTP 500

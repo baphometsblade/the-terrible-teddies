@@ -134,9 +134,10 @@ Source maps are `hidden` and are not served from `dist/`. The org is
 Six Edge Functions send their own error reports when the `SENTRY_DSN` function
 secret is set (`supabase/functions/_shared/sentry.ts`): `pvp-queue`,
 `pvp-action`, `pvp-invite`, `pvp-timeout` and `send-push` report their
-failures, and `replay` reports a failed save and nothing else. What each report
-is called, and what else to read in the function logs, is in `DEPLOYMENT.md`
-(part H of the December 2026 wave).
+failures, and `replay` reports only a save whose pace could not be asked or
+whose log made the engine throw. What each report is called, and what else to
+read in the function logs, is in `DEPLOYMENT.md` (part H of the December 2026
+wave).
 
 ## Testing
 
