@@ -146,11 +146,19 @@ const PurchaseSuccess = ({ sessionId, onDone }) => {
         // watching it apparently not arrive — a support ticket, or a chargeback
         // that would then claw the gems back for real. Retry briefly, and if it
         // still fails, say what is true instead.
+        //
+        // The account this save belongs to is held for the whole check: the
+        // balance is read for it and credited only to it, as
+        // settlePendingPurchase does on a return to the tab. A sign-out and a
+        // sign-in on a shared device can land inside the read, and the store
+        // drops a balance read for an account the save has stopped belonging
+        // to. A store with no owner has none to hold and reads as it did.
+        const forUserId = useGameStore.getState().ownerUserId || null;
         let serverBalance = null;
         for (let attempt = 0; attempt < BALANCE_READ_ATTEMPTS; attempt++) {
           if (attempt > 0) await new Promise((r) => setTimeout(r, 600 * attempt));
           if (!mountedRef.current) return;
-          serverBalance = await fetchServerGemBalance();
+          serverBalance = await fetchServerGemBalance(forUserId);
           if (serverBalance !== null) break;
         }
         if (!mountedRef.current) return;
@@ -159,7 +167,7 @@ const PurchaseSuccess = ({ sessionId, onDone }) => {
         // screen during the reads, gave up the pick-up on the next return to
         // the tab, and the gems waited for the next launch.
         if (serverBalance !== null) {
-          reconcileServerGems(serverBalance);
+          reconcileServerGems(serverBalance, forUserId);
           forgetPendingPurchase(sessionId);
           setOwed(owedLine(purchase.gems_granted, serverCreditAt(serverBalance), useGameStore.getState().gemDebt));
         }

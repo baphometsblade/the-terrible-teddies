@@ -4,13 +4,21 @@ import { createRoot } from 'react-dom/client';
 import { MotionGlobalConfig } from 'framer-motion';
 
 // The purchases row, as each check reads it (null: Stripe has not confirmed).
-const net = { row: null, checks: 0, balance: 500 };
+const net = { row: null, checks: 0, balance: 500, readFor: [], afterRead: null };
 vi.mock('../utils/pendingPurchase', async (importOriginal) => ({
   ...(await importOriginal()),
   verifyPurchaseSession: async () => { net.checks += 1; if (net.hang) await new Promise(() => {}); return net.row; },
 }));
-// The server balance after one 500-gem purchase (null: the read failed).
-vi.mock('../utils/supabaseClient', () => ({ fetchServerGemBalance: async () => net.balance }));
+// The server balance after one 500-gem purchase (null: the read failed). It
+// records whose balance was asked for, and `afterRead` runs between the read
+// and the answer, which is where an account change on a shared device lands.
+vi.mock('../utils/supabaseClient', () => ({
+  fetchServerGemBalance: async (userId) => {
+    net.readFor.push(userId ?? null);
+    net.afterRead?.();
+    return net.balance;
+  },
+}));
 vi.mock('@/lib/celebrate', () => ({ celebrate: vi.fn() }));
 // An owner who has configured a support address.
 vi.mock('@/lib/support', async (importOriginal) => {
@@ -46,7 +54,7 @@ beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
   useGameStore.setState(useGameStore.getInitialState(), true);
-  Object.assign(net, { row: null, checks: 0, hang: false, balance: 500 });
+  Object.assign(net, { row: null, checks: 0, hang: false, balance: 500, readFor: [], afterRead: null });
 });
 afterEach(() => {
   act(() => root?.unmount());
@@ -241,6 +249,31 @@ describe('a confirmed payment whose new balance could not be read', () => {
     await render('cs_test_read');
     expect(text()).toContain('Purchase Complete!');
     expect(pendingPurchase()).toBeNull();
+  });
+});
+
+describe('whose account the balance is read for', () => {
+  const completed = { status: 'completed', gems_granted: 500, bundle_id: 'gems_large' };
+
+  it('reads and credits the balance for the account the save belongs to', async () => {
+    useGameStore.setState({ ownerUserId: 'user-a' });
+    net.row = completed;
+    await render('cs_test_bound');
+    expect(net.readFor).toEqual(['user-a']);
+    expect(useGameStore.getState().gems).toBe(510);
+    expect(pendingPurchase()).toBeNull();
+  });
+
+  // A sign-out and a sign-in on a shared device can land inside the read. The
+  // answer is then the previous account's, and the save that now belongs to
+  // someone else must not be credited with it.
+  it('does not credit a balance to a save that changed hands during the read', async () => {
+    useGameStore.setState({ ownerUserId: 'user-a' });
+    net.row = completed;
+    net.afterRead = () => useGameStore.setState({ ownerUserId: 'user-b' });
+    await render('cs_test_switched');
+    expect(net.readFor).toEqual(['user-a']);
+    expect(useGameStore.getState().gems).toBe(10);
   });
 });
 
