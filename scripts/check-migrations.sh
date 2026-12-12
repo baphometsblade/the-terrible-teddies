@@ -2560,6 +2560,118 @@ BEGIN
 END $$;
 SQL
 
+echo "==> Asserting unpublish_ghost takes the follows made through the dare with it, and leaves a pal's"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_a UUID := '5b100000-0000-4000-8000-0000000000a1';  -- takes the deck down
+  v_b UUID := '5b100000-0000-4000-8000-0000000000a2';  -- a stranger who follows A by A's dare
+  v_c UUID := '5b100000-0000-4000-8000-0000000000a3';  -- A's pal
+  v_d UUID := '5b100000-0000-4000-8000-0000000000a4';  -- someone A follows by D's dare
+  v_json JSONB;
+  v_code_a TEXT;
+  v_code_a2 TEXT;
+  v_code_d TEXT;
+  v_row RECORD;
+  v_seen BOOLEAN;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_a), (v_b), (v_c), (v_d);
+  INSERT INTO public.players (user_id, username)
+  VALUES (v_a, 'Alma'), (v_b, 'Bruno'), (v_c, 'Cleo'), (v_d, 'Dax')
+  ON CONFLICT (user_id) DO UPDATE SET username = EXCLUDED.username;
+
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  v_code_a := (public.publish_ghost(ARRAY[1,2,3,4,5,6,7,8,9,10]::integer[], 'Saved deck'))->>'code';
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_d::text, 'role', 'authenticated')::text, true);
+  v_code_d := (public.publish_ghost(ARRAY[1,2,3,4,5,6,7,8,9,10]::integer[], 'Saved deck'))->>'code';
+  IF v_code_a IS NULL OR v_code_d IS NULL THEN
+    RAISE EXCEPTION 'setup: both decks should be on the bar (% / %)', v_code_a, v_code_d;
+  END IF;
+
+  -- B follows A by the dare; C is A's pal (a follow each way, as befriending writes them);
+  -- A follows D by D's dare.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_b::text, 'role', 'authenticated')::text, true);
+  v_json := public.follow_player(v_code_a);
+  IF v_json->>'ok' <> 'true' THEN RAISE EXCEPTION 'setup: B could not follow A by the dare: %', v_json; END IF;
+  PERFORM public.social_befriend(v_a, v_c);
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  v_json := public.follow_player(v_code_d);
+  IF v_json->>'ok' <> 'true' THEN RAISE EXCEPTION 'setup: A could not follow D by the dare: %', v_json; END IF;
+
+  -- While the deck is up B's row carries the code B drops it with.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_b::text, 'role', 'authenticated')::text, true);
+  v_seen := FALSE;
+  FOR v_row IN SELECT * FROM public.list_follows() LOOP
+    IF v_row.username = 'Alma' AND v_row.code = v_code_a THEN v_seen := TRUE; END IF;
+  END LOOP;
+  IF NOT v_seen THEN RAISE EXCEPTION 'setup: B''s follow of A did not list A with the dare'; END IF;
+
+  -- A takes the deck down.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  v_json := public.unpublish_ghost();
+  IF v_json->>'removed' <> 'true' THEN RAISE EXCEPTION 'setup: the deck did not come down: %', v_json; END IF;
+
+  -- The stranger's follow went with the dare: no row, nothing listed that can no longer be
+  -- dropped, and the slot under the cap of 40 is free again.
+  IF EXISTS (SELECT 1 FROM public.follows WHERE follower = v_b AND followee = v_a) THEN
+    RAISE EXCEPTION 'a stranger''s follow outlived the dare it was made through, with no code left to drop it by';
+  END IF;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_b::text, 'role', 'authenticated')::text, true);
+  IF EXISTS (SELECT 1 FROM public.list_follows() WHERE username = 'Alma') THEN
+    RAISE EXCEPTION 'list_follows still lists a deck that came down';
+  END IF;
+  IF (SELECT count(*) FROM public.follows WHERE follower = v_b) <> 0 THEN
+    RAISE EXCEPTION 'a follow nobody can drop is still counted against the follower';
+  END IF;
+
+  -- The pal keeps both directions of the friendship's follows; A's own follow of D is A's.
+  IF NOT EXISTS (SELECT 1 FROM public.follows WHERE follower = v_c AND followee = v_a)
+     OR NOT EXISTS (SELECT 1 FROM public.follows WHERE follower = v_a AND followee = v_c) THEN
+    RAISE EXCEPTION 'unpublish_ghost cut a pal''s follows, which belong to the friendship and not to the dare';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.follows WHERE follower = v_a AND followee = v_d) THEN
+    RAISE EXCEPTION 'unpublish_ghost removed a follow the caller made themselves';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.ghost_decks WHERE user_id = v_d AND code = v_code_d) THEN
+    RAISE EXCEPTION 'unpublish_ghost touched another player''s deck';
+  END IF;
+
+  -- A second call finds nothing on the bar and changes nothing, the pal's follows included.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  v_json := public.unpublish_ghost();
+  IF v_json->>'removed' <> 'false' THEN RAISE EXCEPTION 'a repeated unpublish answered %', v_json; END IF;
+  IF (SELECT count(*) FROM public.follows WHERE followee = v_a) <> 1
+     OR (SELECT count(*) FROM public.follows WHERE follower = v_a) <> 2 THEN
+    RAISE EXCEPTION 'a repeated unpublish changed follows';
+  END IF;
+
+  -- A new deck is a new dare. B can follow it, sees its code, and Drop works.
+  v_code_a2 := (public.publish_ghost(ARRAY[1,2,3,4,5,6,7,8,9,10]::integer[], 'Saved deck'))->>'code';
+  IF v_code_a2 IS NULL OR v_code_a2 = v_code_a THEN
+    RAISE EXCEPTION 'a republished deck came back under the dead dare: %', v_code_a2;
+  END IF;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_b::text, 'role', 'authenticated')::text, true);
+  v_json := public.follow_player(v_code_a);
+  IF v_json->>'ok' <> 'false' THEN RAISE EXCEPTION 'the dead dare took a follow: %', v_json; END IF;
+  v_json := public.follow_player(v_code_a2);
+  IF v_json->>'ok' <> 'true' THEN RAISE EXCEPTION 'B could not follow the new dare: %', v_json; END IF;
+  v_seen := FALSE;
+  FOR v_row IN SELECT * FROM public.list_follows() LOOP
+    IF v_row.username = 'Alma' AND v_row.code = v_code_a2 THEN v_seen := TRUE; END IF;
+  END LOOP;
+  IF NOT v_seen THEN RAISE EXCEPTION 'B''s follow of the new dare did not list its code'; END IF;
+  v_json := public.unfollow_player(v_code_a2);
+  IF v_json->>'ok' <> 'true'
+     OR EXISTS (SELECT 1 FROM public.follows WHERE follower = v_b AND followee = v_a) THEN
+    RAISE EXCEPTION 'B could not drop a follow of the new dare: %', v_json;
+  END IF;
+
+  DELETE FROM public.rate_limits WHERE user_id IN (v_a, v_b, v_c, v_d);
+  DELETE FROM auth.users WHERE id IN (v_a, v_b, v_c, v_d);
+  RAISE NOTICE 'unpublish_ghost follow assertions passed';
+END $$;
+SQL
+
 echo "==> Asserting names: invisible characters never reach another player, and the house's own names are spoken for"
 "${PSQL[@]}" <<'SQL'
 DO $$
