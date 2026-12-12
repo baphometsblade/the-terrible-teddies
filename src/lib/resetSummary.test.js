@@ -3,6 +3,7 @@ import { describeReset } from './resetSummary';
 import { useGameStore, FRESH_START } from '@/stores/gameStore';
 import { getCurrentSeason, getSeason } from '@/utils/season';
 import { tutorialDue } from '@/lib/firstNight';
+import { convenienceById } from '@/lib/convenience';
 
 const get = () => useGameStore.getState();
 const NOW = new Date('2026-11-02T12:00:00Z'); // Season 3
@@ -111,5 +112,55 @@ describe('the reset confirmation', () => {
   it('says a balance under the starting amount is topped up, not kept', () => {
     useGameStore.setState({ gems: 3 });
     expect(describeReset(get(), NOW).keeps[0]).toBe(`${FRESH_START.gems} gems, the starting amount`);
+  });
+
+  // Instant open, Extra deck slots and Binder space are flags a reset used to
+  // clear, selling a player what the account already held. They stay, so the
+  // confirmation says so, by the names the Shop sells them under.
+  describe('the Shortcuts it keeps', () => {
+    const name = (id) => convenienceById(id).name;
+    const shortcutLine = () => describeReset(get(), NOW).keeps.find((line) => line.startsWith('Shortcuts'));
+
+    it('names none while the save holds none', () => {
+      expect(shortcutLine()).toBeUndefined();
+      expect(describeReset(get(), NOW).keeps).toEqual([`${FRESH_START.gems} gems`]);
+    });
+
+    it('names what is held, and only that, by the Shop\'s own names in the Shop\'s order', () => {
+      useGameStore.setState({ storageUnlocked: true });
+      expect(shortcutLine()).toBe(`Shortcuts: ${name('storage')}`);
+      useGameStore.setState({ instantOpen: true });
+      expect(shortcutLine()).toBe(`Shortcuts: ${name('instant_open')} and ${name('storage')}`);
+      useGameStore.setState({ decksUnlocked: true });
+      expect(shortcutLine()).toBe(`Shortcuts: ${name('instant_open')}, ${name('deck_slots')} and ${name('storage')}`);
+    });
+
+    // What the line promises is what resetProgress does.
+    it('is true: everything it names is still held after the reset', () => {
+      useGameStore.setState({ instantOpen: true, storageUnlocked: true });
+      expect(shortcutLine()).toMatch(/Instant open and Binder space$/);
+      get().resetProgress();
+      expect([get().instantOpen, get().decksUnlocked, get().storageUnlocked]).toEqual([true, false, true]);
+      expect(shortcutLine()).toMatch(/Instant open and Binder space$/);
+    });
+
+    // A first purchase of gems adds one saved-deck slot. Said alone only while
+    // Extra deck slots does not already say the shelf is full.
+    it('names the bonus deck slot alone, and not beside Extra deck slots', () => {
+      useGameStore.setState({ bonusDeckSlot: true, firstConvenience: true });
+      expect(describeReset(get(), NOW).keeps).toContain('An extra deck slot, for buying gems');
+      useGameStore.setState({ decksUnlocked: true });
+      expect(describeReset(get(), NOW).keeps).not.toContain('An extra deck slot, for buying gems');
+      expect(shortcutLine()).toBe(`Shortcuts: ${name('deck_slots')}`);
+    });
+
+    it('stays plain, and every kept line is its own (the list keys on its text)', () => {
+      useGameStore.setState({
+        instantOpen: true, decksUnlocked: true, storageUnlocked: true, bonusDeckSlot: true, firstConvenience: true,
+      });
+      const { keeps } = describeReset(get(), NOW);
+      expect(new Set(keeps).size).toBe(keeps.length);
+      for (const line of keeps) expect(line).not.toMatch(/!/);
+    });
   });
 });

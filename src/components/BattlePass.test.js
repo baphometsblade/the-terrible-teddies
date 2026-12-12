@@ -13,7 +13,10 @@ import { cosmeticLabel } from '@/lib/cosmetics';
 // What the Battle Pass promises, against what the store and the tables do.
 // Each expectation is derived from the live tables, not restated.
 
-const toast = vi.fn();
+// Hoisted with the mock: the store raises its own notices through the toast
+// module, so the mock is built as soon as the store is imported, which is
+// before a plain const down here would exist.
+const toast = vi.hoisted(() => vi.fn());
 vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast }), toast }));
 const { default: BattlePass } = await import('./BattlePass');
 

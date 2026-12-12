@@ -1,16 +1,24 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
-import { useGameStore, ALL_CARDS, ACHIEVEMENTS, LAST_CALL_HP, SHOP_ITEMS, PACK_ODDS, PACK_SLOTS, rollRarity, DAILY_REWARDS, dailyClaimDay, keptThroughReset, STARTING_GEMS, SAVE_FIELDS, normalizeSave, serverCreditAt } from './gameStore';
+import { useGameStore, ALL_CARDS, ACHIEVEMENTS, LAST_CALL_HP, SHOP_ITEMS, PACK_ODDS, PACK_SLOTS, rollRarity, DAILY_REWARDS, dailyClaimDay, keptThroughReset, STARTING_GEMS, SAVE_FIELDS, normalizeSave, serverCreditAt, boughtGemsShort } from './gameStore';
 import { PARTY_DOOR_COINS, PARTY_PURSE_CAP } from '@/lib/partyDoor';
 import { getCurrentSeason, getSeason } from '@/utils/season';
 import { BATTLE_PASS_REWARDS } from '@/lib/battlePass';
 import { NIGHTLY_MILESTONES, nightlyMilestone, nextNightlyMilestone } from '@/lib/dailyFight';
 import { battleCoins } from '@/lib/battleCoins';
+import { convenienceById } from '@/lib/convenience';
+import { resetToasts } from '@/components/ui/use-toast';
 
 const get = () => useGameStore.getState();
 const STORAGE_KEY = 'terrible-teddies-storage';
 
 beforeEach(() => {
   localStorage.clear();
+  // What the page is still waiting on from the account (the shortcut charges
+  // sent and not yet answered) is module state beside the store, so putting
+  // the state back does not forget it and a Binder space bought in one test
+  // would count against the next one's pool. A reset does forget it, which is
+  // all this call is for: the state is put back below.
+  get().resetProgress();
   // Back to the state the store was created with, actions included. This
   // used to call resetProgress, which no longer wipes everything: it keeps
   // what the player paid for (gems, the season's Premium Pass, unopened gem
@@ -202,10 +210,296 @@ describe('reconcileServerGems (closes the gem-respend exploit)', () => {
       expect([get().gems, get().gemDebt]).toEqual([0, 39]);
       expect(get().pendingGemCharges).toEqual([]);
 
-      // With nothing owed, it all reaches the balance.
-      useGameStore.setState({ gems: 7, gemDebt: 0, pendingGemCharges: [3] });
+      // With nothing owed, it all reaches the balance. The mark is seeded
+      // again, to what it was before this walk's 2 gems were taken: a receipt
+      // moves it down by the charge and reads the balance against that. Left
+      // at the 498 the step above ended on, the charge would take it to 496
+      // and the balance would read as two gems of purchase to credit.
+      useGameStore.setState({ gems: 7, gemDebt: 0, pendingGemCharges: [3], lastSyncedServerGems: 500 });
       get().adoptConvenienceReceipt({ ok: true, charged: 2, balance: 498, replay: false }, 3);
       expect([get().gems, get().gemDebt]).toEqual([8, 0]);
+    });
+  });
+
+  // A receipt's balance is the whole purchased pool, so it carries anything
+  // that landed in the pool since this save last read it. The mark used to be
+  // set to that balance, and the next reconcile then saw nothing to credit (a
+  // purchase made between the last read and the shortcut never arrived) and
+  // nothing to take (a chargeback in the same gap was never applied). The
+  // mark now moves down by what the server charged and the balance is read
+  // against it.
+  describe('a shortcut receipt read against the pool', () => {
+    const buy = (id, seed) => {
+      useGameStore.setState({ gemDebt: 0, pendingGemCharges: [], ...seed });
+      expect(get().buyConvenience(id)).toMatchObject({ ok: true });
+    };
+
+    it('credits a purchase that landed after the last read', () => {
+      buy('instant_open', { gems: 100, lastSyncedServerGems: 100 });
+      expect(get().gems).toBe(20);
+      // 180 gems were bought in the gap: the pool held 280 and lost 80.
+      get().adoptConvenienceReceipt({ ok: true, charged: 80, balance: 200, replay: false }, 80);
+      expect(get().gems).toBe(200);
+      expect(get().lastSyncedServerGems).toBe(200);
+      expect(get().pendingGemCharges).toEqual([]);
+      // The first bought gems to land bring the bonus deck slot, as any reconcile's do.
+      expect([get().firstConvenience, get().bonusDeckSlot]).toEqual([true, true]);
+    });
+
+    it('credits a purchase from a mark that had never seen any gem bought', () => {
+      // Earned gems, a mark of 0, and 160 bought in the gap: the shield took
+      // 15 from the pool, so 145 is left and all of the 160 is still to come.
+      buy('streak_shield', { gems: 20, lastSyncedServerGems: 0 });
+      expect(get().gems).toBe(5);
+      get().adoptConvenienceReceipt({ ok: true, charged: 15, balance: 145, replay: false }, 15);
+      expect(get().gems).toBe(5 + 160);
+      expect(get().lastSyncedServerGems).toBe(145);
+    });
+
+    it('applies a chargeback that landed after the last read', () => {
+      buy('streak_shield', { gems: 100, lastSyncedServerGems: 100 });
+      expect(get().gems).toBe(85);
+      // 50 gems were charged back in the gap: the pool lost them and the 15.
+      get().adoptConvenienceReceipt({ ok: true, charged: 15, balance: 35, replay: false }, 15);
+      expect([get().gems, get().gemDebt]).toEqual([35, 0]);
+      expect(get().lastSyncedServerGems).toBe(35);
+    });
+
+    it('leaves a pool nothing happened to exactly where it was', () => {
+      buy('instant_open', { gems: 500, lastSyncedServerGems: 500 });
+      get().adoptConvenienceReceipt({ ok: true, charged: 80, balance: 420, replay: false }, 80);
+      expect([get().gems, get().gemDebt, get().lastSyncedServerGems]).toEqual([420, 0, 420]);
+    });
+
+    // A replay is the answer to a nonce the server had already seen: it
+    // charged nothing this time, so the mark does not move, and the balance
+    // is read against it all the same.
+    it('reads a replay against an unmoved mark, and refunds nothing', () => {
+      buy('instant_open', { gems: 100, lastSyncedServerGems: 20 });
+      expect(get().gems).toBe(20);
+      get().adoptConvenienceReceipt({ ok: true, replay: true, charged: 0, balance: 120 }, 80);
+      // The 100 bought in the gap arrives; the 80 taken here is not handed back.
+      expect(get().gems).toBe(120);
+      expect(get().lastSyncedServerGems).toBe(120);
+      expect(get().pendingGemCharges).toEqual([]);
+    });
+
+    // Two quick buys can be answered in either order. The later receipt's
+    // balance already holds the earlier charge, and the reconcile it runs
+    // takes that charge off the pending list as the server applying it; the
+    // earlier receipt then arrives for a charge that is no longer pending and
+    // is the older reading of the pool, which it must not move the mark by.
+    it('does not take a charge twice when the receipts come back out of order', () => {
+      useGameStore.setState({ gems: 100, gemDebt: 0, lastSyncedServerGems: 100, pendingGemCharges: [] });
+      expect(get().buyConvenience('instant_open')).toMatchObject({ ok: true });  // 80
+      expect(get().buyConvenience('streak_shield')).toMatchObject({ ok: true }); // 15
+      expect([get().gems, get().pendingGemCharges]).toEqual([5, [80, 15]]);
+
+      get().adoptConvenienceReceipt({ ok: true, charged: 15, balance: 5, replay: false }, 15);
+      expect([get().gems, get().lastSyncedServerGems, get().pendingGemCharges]).toEqual([5, 5, []]);
+      get().adoptConvenienceReceipt({ ok: true, charged: 80, balance: 20, replay: false }, 80);
+      expect([get().gems, get().gemDebt, get().lastSyncedServerGems]).toEqual([5, 0, 5]);
+    });
+
+    // The answer is for the save that made the charge. A sign-out and a
+    // sign-in on a shared device while it was on its way hands the save to
+    // another account, and the balance in it is the first one's pool.
+    it('drops a receipt for another account\'s save', () => {
+      useGameStore.setState({ ownerUserId: 'u-b', gems: 10, gemDebt: 0, lastSyncedServerGems: 0, pendingGemCharges: [80] });
+      get().adoptConvenienceReceipt({ ok: true, charged: 80, balance: 420, replay: false }, 80, 'u-a');
+      get().adoptConvenienceReceipt({ ok: true, owned: true }, 80, 'u-a');
+      expect([get().gems, get().gemDebt, get().lastSyncedServerGems, get().pendingGemCharges]).toEqual([10, 0, 0, [80]]);
+      // Under the account that made the charge it applies: 500 bought in the
+      // gap, 80 taken, 420 left.
+      get().adoptConvenienceReceipt({ ok: true, charged: 80, balance: 420, replay: false }, 80, 'u-b');
+      expect([get().gems, get().lastSyncedServerGems, get().pendingGemCharges]).toEqual([510, 420, []]);
+    });
+
+    it('takes the balance as the mark from a receipt that does not say what it charged', () => {
+      buy('instant_open', { gems: 100, lastSyncedServerGems: 100 });
+      get().adoptConvenienceReceipt({ ok: true, balance: 20 }, 80);
+      expect([get().gems, get().lastSyncedServerGems, get().pendingGemCharges]).toEqual([20, 20, []]);
+    });
+
+    it('ignores an answer with no balance, and one with nothing in it', () => {
+      buy('instant_open', { gems: 100, lastSyncedServerGems: 100 });
+      get().adoptConvenienceReceipt(null, 80);
+      get().adoptConvenienceReceipt({ ok: true, charged: 80, balance: Number.NaN }, 80);
+      get().adoptConvenienceReceipt({ ok: true, charged: 80 }, 80);
+      expect([get().gems, get().lastSyncedServerGems, get().pendingGemCharges]).toEqual([20, 100, [80]]);
+    });
+  });
+
+  // buy_convenience refuses a shortcut the account already holds (PT403,
+  // after the nonce was checked, so on a later day) and one the purchased
+  // pool cannot pay for; syncConvenience hands the store both as answers. In
+  // neither did the server take a gem.
+  describe('a shortcut the server charged nothing for', () => {
+    const bought = (seed = {}) => {
+      useGameStore.setState({
+        gems: 500, gemDebt: 0, instantOpen: false, pendingGemCharges: [], lastSyncedServerGems: 0, ...seed,
+      });
+      expect(get().buyConvenience('instant_open')).toMatchObject({ ok: true });
+      expect([get().instantOpen, get().pendingGemCharges]).toEqual([true, [80]]);
+    };
+
+    // A reset used to clear the flags, so a player who had reset bought what
+    // the account already held, and was charged here and nowhere else.
+    it('gives the quote back when the account already holds it, and keeps the unlock', () => {
+      bought();
+      expect(get().gems).toBe(420);
+      get().adoptConvenienceReceipt({ ok: true, owned: true }, 80);
+      expect([get().gems, get().gemDebt, get().instantOpen, get().pendingGemCharges]).toEqual([500, 0, true, []]);
+      // The pool was not touched: nothing was charged there.
+      expect(get().lastSyncedServerGems).toBe(0);
+    });
+
+    it('pays what is owed first with the quote it gives back', () => {
+      bought({ gems: 80 });
+      // A chargeback reconciled while the answer was on its way.
+      useGameStore.setState({ gems: 0, gemDebt: 30 });
+      get().adoptConvenienceReceipt({ ok: true, owned: true }, 80);
+      expect([get().gems, get().gemDebt]).toEqual([50, 0]);
+    });
+
+    it('takes the pending charge off, and no other', () => {
+      bought();
+      useGameStore.setState({ pendingGemCharges: [15, 80] });
+      get().adoptConvenienceReceipt({ ok: true, owned: true }, 80);
+      expect(get().pendingGemCharges).toEqual([15]);
+    });
+
+    // What was spent was earned, which never joins the pool, so the server
+    // took nothing. The spend and its effect stand, as they do when no answer
+    // comes; only the pending charge goes, because nothing will ever apply
+    // it and a later drop in the pool must not be put down to it.
+    it('keeps the spend and the effect when the pool could not pay, and drops only the pending charge', () => {
+      bought();
+      expect(get().gems).toBe(420);
+      get().adoptConvenienceReceipt({ ok: false, short: true }, 80);
+      expect([get().gems, get().instantOpen, get().pendingGemCharges, get().lastSyncedServerGems]).toEqual([420, true, [], 0]);
+      // So a real clawback of the same size is a clawback, not that spend.
+      useGameStore.setState({ lastSyncedServerGems: 80 });
+      get().reconcileServerGems(0);
+      expect([get().gems, get().gemDebt]).toEqual([340, 0]);
+    });
+  });
+
+  // Binder space is the one shortcut the server enforces, and it takes its
+  // price from the purchased pool (user_gems), which the gems a win earns
+  // never join. Bought with earned gems it is a charge here for a flag the
+  // server will not honour, so it is refused before any gem is taken.
+  describe('Binder space and the purchased pool', () => {
+    const storage = convenienceById('storage');
+
+    it('is refused, and nothing is taken, when the pool cannot pay for it', () => {
+      useGameStore.setState({ gems: 500, lastSyncedServerGems: 0, storageUnlocked: false, pendingGemCharges: [] });
+      expect(get().buyConvenience('storage')).toEqual({ ok: false, reason: 'pool' });
+      expect([get().gems, get().storageUnlocked, get().pendingGemCharges]).toEqual([500, false, []]);
+    });
+
+    it('is sold once the pool covers the price to the gem', () => {
+      useGameStore.setState({ gems: 500, lastSyncedServerGems: storage.gems - 1, storageUnlocked: false, pendingGemCharges: [] });
+      expect(get().buyConvenience('storage')).toEqual({ ok: false, reason: 'pool' });
+      useGameStore.setState({ lastSyncedServerGems: storage.gems });
+      expect(get().buyConvenience('storage')).toEqual({ ok: true });
+      expect([get().gems, get().storageUnlocked, get().pendingGemCharges]).toEqual([500 - storage.gems, true, [storage.gems]]);
+    });
+
+    it('says short before pool, and owned before either', () => {
+      useGameStore.setState({ gems: storage.gems - 1, lastSyncedServerGems: 0, storageUnlocked: false });
+      expect(get().buyConvenience('storage')).toEqual({ ok: false, reason: 'short' });
+      useGameStore.setState({ gems: 500, storageUnlocked: true });
+      expect(get().buyConvenience('storage')).toEqual({ ok: false, reason: 'owned' });
+      expect(get().gems).toBe(500);
+    });
+
+    // The others are effects this device applies by itself, so what was
+    // earned still buys them.
+    it('does not hold the other shortcuts to the pool', () => {
+      useGameStore.setState({ gems: 500, lastSyncedServerGems: 0, pendingGemCharges: [] });
+      for (const id of ['instant_open', 'deck_slots', 'streak_shield']) {
+        expect(get().buyConvenience(id), id).toEqual({ ok: true });
+      }
+      expect(get().gems).toBe(500 - 80 - 40 - 15);
+    });
+
+    it('is the same answer the shop draws its tile from', () => {
+      const asks = (mark, id) => boughtGemsShort({ lastSyncedServerGems: mark }, convenienceById(id));
+      expect(asks(0, 'storage')).toBe(true);
+      expect(asks(storage.gems - 1, 'storage')).toBe(true);
+      expect(asks(storage.gems, 'storage')).toBe(false);
+      expect(asks(undefined, 'storage')).toBe(true);
+      expect(asks(Number.NaN, 'storage')).toBe(true);
+      expect(asks(0, 'instant_open')).toBe(false);
+      expect(boughtGemsShort({ lastSyncedServerGems: 0 }, null)).toBe(false);
+    });
+
+    // The mark can say the pool covers it and the account still say no: a
+    // reversal this save has not read yet took the pool below the price, or a
+    // second charge landed ahead of this one. buy_convenience then took
+    // nothing and records no unlock, so the gems this save took go back and
+    // the flag goes with them; with the flag kept the player paid, here, for
+    // a binder the server caps. (shortcutReceipts.test.js pins the same
+    // through the wiring, and the notice that says so.)
+    describe('when the account says the pool was short after all', () => {
+      // The notice goes through the real toast here; take it off the line so
+      // the next test starts with the spot and the line empty.
+      afterEach(() => { resetToasts(); });
+
+      const bought = (seed = {}) => {
+        useGameStore.setState({
+          gems: 500, gemDebt: 0, storageUnlocked: false, pendingGemCharges: [], lastSyncedServerGems: storage.gems, ...seed,
+        });
+        const before = get().gems;
+        expect(get().buyConvenience('storage')).toEqual({ ok: true });
+        expect([get().gems, get().storageUnlocked, get().pendingGemCharges]).toEqual([before - storage.gems, true, [storage.gems]]);
+      };
+      const refused = (forUserId = null, sku = 'storage') => get().adoptConvenienceReceipt({ ok: false, short: true }, storage.gems, forUserId, sku);
+
+      it('gives the quote back, takes the unlock back, and leaves the mark to the next reconcile', () => {
+        bought();
+        refused();
+        expect([get().gems, get().gemDebt, get().storageUnlocked, get().pendingGemCharges]).toEqual([500, 0, false, []]);
+        // The answer says the pool was short, not by how much.
+        expect(get().lastSyncedServerGems).toBe(storage.gems);
+      });
+
+      it('pays what is owed first with the quote it gives back', () => {
+        bought({ gems: storage.gems });
+        // A chargeback reconciled while the answer was on its way.
+        useGameStore.setState({ gems: 0, gemDebt: 20 });
+        refused();
+        expect([get().gems, get().gemDebt, get().storageUnlocked]).toEqual([storage.gems - 20, 0, false]);
+      });
+
+      it('takes the pending charge off, and no other', () => {
+        bought();
+        useGameStore.setState({ pendingGemCharges: [15, storage.gems] });
+        refused();
+        expect(get().pendingGemCharges).toEqual([15]);
+      });
+
+      // The server enforces Binder space and nothing else, so it is the only
+      // answer that undoes a purchase; the rest keep the spend and the effect
+      // (a shortcut the server charged nothing for, above), the walk skip
+      // and the quest reroll included.
+      it('is for Binder space alone', () => {
+        for (const sku of [null, 'instant_open', 'deck_slots', 'streak_shield', 'crawl_skip', 'quest_reroll']) {
+          useGameStore.setState({ gems: 420, gemDebt: 0, storageUnlocked: true, pendingGemCharges: [storage.gems] });
+          refused(null, sku);
+          expect([get().gems, get().gemDebt, get().storageUnlocked, get().pendingGemCharges], String(sku)).toEqual([420, 0, true, []]);
+        }
+      });
+
+      it('drops a refusal read for another account\'s save', () => {
+        bought({ ownerUserId: 'u-b' });
+        refused('u-a');
+        expect([get().gems, get().storageUnlocked, get().pendingGemCharges]).toEqual([500 - storage.gems, true, [storage.gems]]);
+        // Under the account that made the charge it applies.
+        refused('u-b');
+        expect([get().gems, get().storageUnlocked, get().pendingGemCharges]).toEqual([500, false, []]);
+      });
     });
   });
 
@@ -1375,11 +1669,49 @@ describe('resetProgress keeps what the player paid for', () => {
     expect(get().claimedBattlePassRewards).toEqual({ free: [], premium: [] });
   });
 
+  // The Shortcuts that stay bought are flags, not counters. A reset that
+  // cleared them sold the same thing twice: the account's own record of the
+  // purchase (convenience_unlocks) is not touched by a reset, so buying again
+  // took the gems here and nothing there.
+  it('keeps the Shortcuts bought with gems, and the bonus deck slot with its ledger', () => {
+    useGameStore.setState({
+      instantOpen: true, decksUnlocked: true, storageUnlocked: true,
+      bonusDeckSlot: true, firstConvenience: true,
+      streakShields: 1, paidRerollsToday: 2,
+    });
+    get().resetProgress();
+    expect([get().instantOpen, get().decksUnlocked, get().storageUnlocked]).toEqual([true, true, true]);
+    expect([get().bonusDeckSlot, get().firstConvenience]).toEqual([true, true]);
+    // Used up, not kept: a shield and the day's rerolls go with the rest.
+    expect([get().streakShields, get().paidRerollsToday]).toEqual([0, 0]);
+  });
+
+  it('does not hand out a Shortcut the save never held', () => {
+    get().resetProgress();
+    expect([get().instantOpen, get().decksUnlocked, get().storageUnlocked]).toEqual([false, false, false]);
+    expect([get().bonusDeckSlot, get().firstConvenience]).toEqual([false, false]);
+  });
+
+  it('refuses a kept Shortcut as owned afterwards, and takes no gem for it', () => {
+    useGameStore.setState({
+      gems: 500, lastSyncedServerGems: 500, instantOpen: true, decksUnlocked: true, storageUnlocked: true,
+    });
+    get().resetProgress();
+    for (const id of ['instant_open', 'deck_slots', 'storage']) {
+      expect(get().buyConvenience(id), id).toEqual({ ok: false, reason: 'owned' });
+    }
+    expect([get().gems, get().pendingGemCharges]).toEqual([500, []]);
+  });
+
   it('is described by the same object it applies', () => {
     // Settings words its confirmation from keptThroughReset, so what it says
     // survives is exactly what does.
-    useGameStore.setState({ gems: 777, premiumPacks: 3, seasonKey: season(), hasBattlePassPremium: true });
+    useGameStore.setState({
+      gems: 777, premiumPacks: 3, seasonKey: season(), hasBattlePassPremium: true,
+      instantOpen: true, storageUnlocked: true, bonusDeckSlot: true, firstConvenience: true,
+    });
     const promised = keptThroughReset(get());
+    expect([promised.instantOpen, promised.storageUnlocked, promised.bonusDeckSlot, promised.firstConvenience]).toEqual([true, true, true, true]);
     get().resetProgress();
     for (const [key, value] of Object.entries(promised)) expect(get()[key], key).toEqual(value);
   });
