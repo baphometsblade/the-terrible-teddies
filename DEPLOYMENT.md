@@ -74,7 +74,8 @@ collide with the numbered sections below.
    (part D, steps 1 and 2); if the clock runs and B8 lists the secret, leave it
    exactly as it is: a function secret cannot be read back, so a new value
    would not match the copy in Vault, and a mismatch silences the clock. Leave
-   `CCBILL_SALT` unset until the go-live gate in `docs/payments-ccbill.md` is met.
+   `CCBILL_SALT` out of this step: `docs/payments-ccbill.md` sets it once, in
+   one command with the address allowlist (part E, its row).
 5. From a checkout of the exact commit you are about to merge, run the dry-run
    (part C) and read it.
 6. Apply the migrations (part C). Verify them (part F, stage 1).
@@ -682,7 +683,7 @@ Vercel variable only on the next build.
 | `ALLOWED_ORIGIN` | `create-checkout-session`, `ccbill-checkout`, `replay`, the `pvp-*` functions | The one site origin the functions answer to in a browser, compared character for character with the `Origin` the browser sends: scheme and host (and the port, if it is not the default), no path and no trailing slash. This repository's own site is `https://terribleteddies.vercel.app`; use the custom domain instead if players load the game from one. The checkout functions also build their redirect addresses from it. | Unset, or not the site's exact origin (a second domain, a trailing slash, a path): the browser blocks every call from the game to those functions as a cross-origin error, so Pub Brawl, replays and checkout stop working. |
 | `CCBILL_WEBHOOK_IPS` | `ccbill-webhook` | IPv4 addresses and IPv4 blocks written `address/bits` with bits from 1 to 32, comma or whitespace separated, that may post. Every entry is checked, in every environment: one that is neither (an IPv6 address, a trailing slash, `/0`, a typo) makes the function answer 500 "Webhook not configured" to every post and log `CCBILL_WEBHOOK_IPS entry "<the entry>" is not an IPv4 address or an IPv4 block written address/1-32`, rather than being skipped, because a list that quietly does less than was written is worse than a shut door. A caller whose address is IPv6 never matches. | With `DENO_ENV=production`, unset, every post answers 500 "Webhook not configured" before the body is read. A post from another address, or with none readable, answers 403. The ranges are in `docs/payments-ccbill.md`. |
 | `CCBILL_WEBHOOK_IP_HEADER` | `ccbill-webhook` | The one request header the caller's address is read from. Default `cf-connecting-ip`. When it holds a chain only the right-most entry counts; `x-real-ip` and the left of `x-forwarded-for` are never read. | A header a caller can write turns the allowlist into decoration. Prove it first: `docs/payments-ccbill.md`, "Prove the address header". |
-| `CCBILL_SALT`, `CCBILL_ACCOUNT_NUMBER`, `CCBILL_SUBACCOUNT`, `CCBILL_FLEXFORM_ID` | CCBill functions | The CCBill account. | Do not set `CCBILL_SALT` until the go-live gate in `docs/payments-ccbill.md` is met. Without it the webhook answers 500, in any environment. |
+| `CCBILL_SALT`, `CCBILL_ACCOUNT_NUMBER`, `CCBILL_SUBACCOUNT`, `CCBILL_FLEXFORM_ID` | CCBill functions | The CCBill account. `CCBILL_SALT` is the CCBill till's switch on the server: it signs the payment link and the webhook's digest. | Leave `CCBILL_SALT` out of this wave. `docs/payments-ccbill.md` sets it once, at step 7 of its own order, in the same command as `CCBILL_WEBHOOK_IPS` and `DENO_ENV=production`, because the proof of the address header needs a signed test post, and the till stays shut until the FlexForm is promoted and the web build says `ccbill`. Unset, the webhook answers 500 in any environment and `ccbill-checkout` answers 503 "You haven't been charged". If B8 already lists `CCBILL_SALT`, set `CCBILL_WEBHOOK_IPS` and `DENO_ENV=production` before the functions go out: the webhook the project runs today takes any post with a valid digest while the list is unset. |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Stripe functions | Section 2. | Stripe checkout and its webhook fail. |
 | `PVP_CRON_SECRET` | `pvp-timeout`, `replay-prune` | The value the scheduler sends as `x-pvp-cron-secret`; the same value as Vault's `tt_pvp_cron_secret`. Made once, with the clock (part D). | Unset or different: every call answers 401 `{"ok":false,"error":"auth"}`. Matches still end lazily; the sweep and the nightly replay retention do not run. Do not set it again while the clock runs and B8 lists it: a new value would not match Vault's copy, and a mismatch silences the clock. Part D has the one way to change both. |
 | `PVP_TURN_MS`, `PVP_MULLIGAN_MS` | the `pvp-*` functions | Optional overrides of the turn and mulligan clocks. Defaults are 90,000 and 45,000 ms (`src/lib/pvp/timing.js`). | Leave unset. |
@@ -1035,9 +1036,11 @@ dashboards say through which processor. The digest the webhook checks covers the
 subscription id and nothing else, so until CCBill itself confirms the billed
 amount (option A in `docs/payments-ccbill.md`, a DataLink lookup, which is not
 built and needs a CCBill account to test), or the address allowlist and its
-header are proved on the real platform (option B), do not set `CCBILL_SALT` and
-do not build with `VITE_PAYMENT_PROVIDER=ccbill`. Decide who builds A, or accept
-B once proved.
+header are proved on the real platform (option B), do not promote the CCBill
+FlexForm to live and do not build with `VITE_PAYMENT_PROVIDER=ccbill`. The salt
+goes on before that gate, not after it, because proving B takes a signed test
+post (part E, its row; the order is in the guide). Decide who builds A, or
+accept B once proved.
 
 **Login by link (PKCE).** The client uses supabase-js's implicit flow, so a link
 that carries `#access_token=...&refresh_token=...` in its fragment signs the
@@ -1246,10 +1249,10 @@ create a trigger on `auth.users`. Its contract:
 - It is one transaction, so it lands whole or not at all, and every statement in
   it is idempotent, so running it again on a database built from it is safe.
 - **When it may be run over a project that holds anything: only while
-  `public.pack_catalog` does not exist.** The file enforces that itself: its
-  first statement raises an exception naming the table, and being one
-  transaction it then changes nothing; `scripts/check-bootstrap.sh` checks that
-  every definition is left as it was. `pack_catalog` is created by the first
+  `public.pack_catalog` does not exist.** The file enforces that itself: the
+  first statement after its `BEGIN` raises an exception naming the table, and
+  being one transaction it then changes nothing; `scripts/check-bootstrap.sh`
+  checks that every definition is left as it was. `pack_catalog` is created by the first
   migration after the baseline (`20261110120000_pack_economy`) and never by this
   file, so finding it means later migrations are on the database, and replaying
   the file there would put older function bodies and policies back over newer
