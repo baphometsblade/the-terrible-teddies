@@ -1,9 +1,18 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
+
+// The nights it lists are not what these tests are about, and the real list
+// is a request to an edge function.
+vi.mock('@/lib/replay/client', () => ({
+  listReplays: vi.fn(() => Promise.resolve({ ok: true, rows: [] })),
+  openReplay: vi.fn(),
+}));
+
 import PlayerStats from './PlayerStats';
 import { useGameStore, ACHIEVEMENTS } from '@/stores/gameStore';
 import { HOUSE_RANKS, houseRank, rankLevels } from '@/lib/houseRank';
+import { supabase } from '@/utils/supabaseClient';
 
 // The header's house rank: derived from the level, drawn under the name.
 let host;
@@ -25,6 +34,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root?.unmount());
   host?.remove();
+  vi.restoreAllMocks();
 });
 
 describe("Player Stats' house rank", () => {
@@ -145,5 +155,210 @@ describe("Player Stats' file", () => {
     useGameStore.setState({ level: HOUSE_RANKS[2].min });
     render();
     expect(host.querySelector('[data-house-rank-line]').textContent).toBe(HOUSE_RANKS[2].promotedLong);
+  });
+});
+
+// The rename applies the name at once and settles it by what the server says.
+// The real setPlayerUsername runs against a stubbed rpc, so what is pinned is
+// the answer the server gives (a RAISE EXCEPTION is a P0001 with the
+// function's own words) and not a contract the test made up on both sides.
+describe("Player Stats' rename", () => {
+  const SIGNED_IN = { data: { user: { id: 'user-1' } }, error: null };
+  const gone = () => useGameStore.getState().playerName;
+  const heading = () => host.querySelector('h2').textContent;
+  const alert = () => host.querySelector('[role="alert"]');
+  const field = () => host.querySelector('input[aria-label="Player name"]');
+  const flush = async () => {
+    for (let i = 0; i < 4; i += 1) await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0); }); });
+  };
+  const open = async () => {
+    await act(async () => { host.querySelector('button[aria-label="Edit player name"]').click(); });
+  };
+  const type = async (text) => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    await act(async () => {
+      set.call(field(), text);
+      field().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  const save = async () => {
+    const button = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Save');
+    await act(async () => { button.click(); });
+    await flush();
+  };
+  const rename = async (text) => { await open(); await type(text); await save(); };
+  const deferred = () => {
+    let resolve;
+    const promise = new Promise((done) => { resolve = done; });
+    return { promise, resolve };
+  };
+
+  beforeEach(async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(supabase.auth, 'getUser').mockResolvedValue(SIGNED_IN);
+    useGameStore.setState({ playerName: 'Ada' });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => { root.render(createElement(PlayerStats, { onClose() {} })); });
+    await flush();
+  });
+
+  it('takes the name the server stored, and keeps it in the field', async () => {
+    const rpc = vi.spyOn(supabase, 'rpc').mockResolvedValue({ data: 'Zed', error: null });
+    await rename('zed');
+    expect(rpc).toHaveBeenCalledWith('set_player_username', { p_username: 'zed' });
+    expect(gone()).toBe('Zed');
+    expect(heading()).toBe('Zed');
+    expect(alert()).toBeNull();
+    await open();
+    expect(field().value).toBe('Zed');
+  });
+
+  it('keeps a name the server took as it is', async () => {
+    vi.spyOn(supabase, 'rpc').mockResolvedValue({ data: 'Bea', error: null });
+    await rename('  Bea ');
+    expect(gone()).toBe('Bea');
+    expect(alert()).toBeNull();
+  });
+
+  it('puts the old name back for a reserved one, and says what the server said', async () => {
+    vi.spyOn(supabase, 'rpc').mockResolvedValue({
+      data: null, error: { code: 'P0001', message: 'That name is spoken for' },
+    });
+    await rename('Support');
+    // Pub Brawl and the replays print the store's name, so the store must not
+    // keep a name the server refused.
+    expect(gone()).toBe('Ada');
+    expect(heading()).toBe('Ada');
+    expect(alert().textContent).toBe('That name is spoken for');
+    // The field never shows a name the store no longer holds.
+    await open();
+    expect(field().value).toBe('Ada');
+  });
+
+  it('puts the old name back for one of the wrong length, with the server\'s line', async () => {
+    vi.spyOn(supabase, 'rpc').mockResolvedValue({
+      data: null, error: { code: 'P0001', message: 'Username must be 2 to 20 characters' },
+    });
+    await rename('x');
+    expect(gone()).toBe('Ada');
+    expect(alert().textContent).toBe('Username must be 2 to 20 characters');
+    await open();
+    expect(field().value).toBe('Ada');
+  });
+
+  it('keeps the name on this device when the server cannot be reached, and says only that', async () => {
+    vi.spyOn(supabase, 'rpc').mockResolvedValue({
+      data: null, error: { code: '', message: 'TypeError: Failed to fetch', details: '', hint: '' },
+    });
+    await rename('Bea');
+    expect(gone()).toBe('Bea');
+    expect(heading()).toBe('Bea');
+    const line = alert().textContent;
+    expect(line).toMatch(/saved on this device/i);
+    expect(line).toMatch(/has not reached the leaderboard yet/i);
+    // What other players see depends on the screen, so the line does not say.
+    expect(line).not.toMatch(/other players|everyone|see/i);
+    expect(line).not.toContain('!');
+    await open();
+    expect(field().value).toBe('Bea');
+  });
+
+  it('keeps the name on this device when the call itself throws, or there is no session', async () => {
+    vi.spyOn(supabase, 'rpc').mockImplementation(() => { throw new TypeError('Failed to fetch'); });
+    await rename('Bea');
+    expect(gone()).toBe('Bea');
+    expect(alert().textContent).toMatch(/not reached the leaderboard yet/i);
+
+    supabase.auth.getUser.mockResolvedValue({ data: { user: null }, error: null });
+    await rename('Cy');
+    expect(gone()).toBe('Cy');
+    expect(alert().textContent).toMatch(/not reached the leaderboard yet/i);
+  });
+
+  it('keeps the name when the answer is from the server\'s plumbing and not about the name', async () => {
+    vi.spyOn(supabase, 'rpc').mockResolvedValue({
+      data: null, error: { code: 'PGRST301', message: 'JWT expired' },
+    });
+    await rename('Bea');
+    expect(gone()).toBe('Bea');
+    expect(alert().textContent).toMatch(/not reached the leaderboard yet/i);
+    // Not the server's developer text, and not a refusal.
+    expect(alert().textContent).not.toMatch(/JWT/);
+  });
+
+  it('never says other players still see the old name, whatever happened', async () => {
+    const answers = [
+      { data: 'Bea', error: null },
+      { data: null, error: { code: 'P0001', message: 'That name is spoken for' } },
+      { data: null, error: { code: '', message: 'TypeError: Failed to fetch' } },
+      { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } },
+    ];
+    const rpc = vi.spyOn(supabase, 'rpc');
+    for (const [i, answer] of answers.entries()) {
+      rpc.mockResolvedValueOnce(answer);
+      await rename(`Name ${i}`);
+      expect(host.textContent, JSON.stringify(answer)).not.toMatch(/other players still see|your old one/i);
+    }
+  });
+
+  it('clears the last line when the next save starts', async () => {
+    const rpc = vi.spyOn(supabase, 'rpc');
+    rpc.mockResolvedValueOnce({ data: null, error: { code: 'P0001', message: 'That name is spoken for' } });
+    await rename('Support');
+    expect(alert()).not.toBeNull();
+    rpc.mockResolvedValueOnce({ data: 'Bea', error: null });
+    await rename('Bea');
+    expect(alert()).toBeNull();
+    expect(gone()).toBe('Bea');
+  });
+
+  it('undoes only its own write: a name that has moved on since is left alone', async () => {
+    const answer = deferred();
+    vi.spyOn(supabase, 'rpc').mockReturnValue(answer.promise);
+    await rename('Bea');
+    expect(gone()).toBe('Bea');
+    // The account's save is taken while the request is out.
+    act(() => useGameStore.setState({ playerName: 'Cy' }));
+    await act(async () => { answer.resolve({ data: null, error: { code: 'P0001', message: 'That name is spoken for' } }); });
+    await flush();
+    expect(gone()).toBe('Cy');
+    expect(heading()).toBe('Cy');
+    expect(alert().textContent).toBe('That name is spoken for');
+  });
+
+  it('brings an open field into step when the name it holds is refused, and leaves one being typed in', async () => {
+    const answer = deferred();
+    vi.spyOn(supabase, 'rpc').mockReturnValue(answer.promise);
+    await rename('Bea');
+    // Reopened while the request is out, the field holds the name just applied.
+    await open();
+    expect(field().value).toBe('Bea');
+    await act(async () => { answer.resolve({ data: null, error: { code: 'P0001', message: 'That name is spoken for' } }); });
+    await flush();
+    expect(gone()).toBe('Ada');
+    expect(field().value).toBe('Ada');
+
+    // Typing something else in it is not clobbered by a late answer.
+    const late = deferred();
+    supabase.rpc.mockReturnValue(late.promise);
+    await type('Cy');
+    await save();
+    await open();
+    await type('Dee');
+    await act(async () => { late.resolve({ data: null, error: { code: 'P0001', message: 'That name is spoken for' } }); });
+    await flush();
+    expect(field().value).toBe('Dee');
+    expect(gone()).toBe('Ada');
+  });
+
+  it('asks the server nothing for a name of nothing', async () => {
+    const rpc = vi.spyOn(supabase, 'rpc').mockResolvedValue({ data: 'x', error: null });
+    await rename('   ');
+    expect(rpc).not.toHaveBeenCalled();
+    expect(gone()).toBe('Ada');
+    expect(alert()).toBeNull();
   });
 });

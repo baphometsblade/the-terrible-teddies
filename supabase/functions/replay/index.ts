@@ -1,7 +1,8 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.104.1";
 import { userIdFromAuth } from "../_shared/jwt.ts";
-import { answerSave, isPlainObject, privacyArg } from "./guards.js";
+import { captureEdgeError } from "../_shared/sentry.ts";
+import { answerSave, asError, isMissingFunction, isPlainObject, privacyArg, THROTTLE_MISSING_LINE } from "./guards.js";
 
 const url = Deno.env.get("SUPABASE_URL") ?? "";
 const anon = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -71,7 +72,16 @@ serve(async (req) => {
           }
           return data;
         },
-        report: (err: unknown) => console.error("replay save", err),
+        // Hears what the save turns into an answer: a pace that cannot be asked
+        // (the player gets 'server' and cannot fix it) and an engine that throws
+        // on a log. Both reach the reporter as an Error it can group, and a
+        // database that has not had replay_throttle yet is named in the log for
+        // whoever reads it.
+        report: (err: unknown) => {
+          console.error("replay save", err);
+          if (isMissingFunction(err)) console.error(THROTTLE_MISSING_LINE);
+          captureEdgeError(asError(err), "replay-save");
+        },
       });
       return json(answer, 200, headers);
     }

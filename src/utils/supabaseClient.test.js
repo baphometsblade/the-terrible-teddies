@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import {
   supabase, getPlayerSave, putPlayerSave, NO_SESSION,
   ensurePlayerProfile, setPlayerUsername, syncBattleResult, syncPlayerLevel,
@@ -50,7 +50,9 @@ describe('profile and battle sync', () => {
     vi.spyOn(supabase.auth, 'getUser').mockResolvedValue({ data: { user: null }, error: null });
     const rpc = vi.spyOn(supabase, 'rpc');
     expect(await ensurePlayerProfile('Ada')).toBeNull();
-    expect(await setPlayerUsername('Ada')).toBeNull();
+    // A rename with no session is not a refusal: nothing was asked, so the
+    // name was neither taken nor ruled on.
+    expect(await setPlayerUsername('Ada')).toEqual({ ok: false, message: 'Couldn’t save that name.', refused: false });
     expect(await syncBattleResult(true, 1, 2, 3)).toBeNull();
     expect(await syncPlayerLevel(2, 40)).toBeNull();
     expect(rpc).not.toHaveBeenCalled();
@@ -59,7 +61,7 @@ describe('profile and battle sync', () => {
   it('send the payload and never a user id', async () => {
     const rpc = vi.spyOn(supabase, 'rpc').mockResolvedValue({ data: 'Ada', error: null });
     expect(await ensurePlayerProfile('Ada', 'user-1')).toBe(true);
-    expect(await setPlayerUsername('Ada', 'user-1')).toBe('Ada');
+    expect(await setPlayerUsername('Ada', 'user-1')).toEqual({ ok: true, name: 'Ada' });
     expect(await syncBattleResult(false, 4, 2, 9, 'user-1')).toBe(true);
     expect(await syncPlayerLevel(3, 40, 'user-1')).toBe(true);
     expect(rpc).toHaveBeenNthCalledWith(1, 'upsert_player_profile', { p_username: 'Ada' });
@@ -72,6 +74,98 @@ describe('profile and battle sync', () => {
     });
     expect(rpc).toHaveBeenNthCalledWith(4, 'sync_player_level', { p_level: 3, p_xp: 40 });
     for (const [, args] of rpc.mock.calls) expect(args).not.toHaveProperty('p_user_id');
+  });
+});
+
+// The rename answers the way the social client's calls do, because PlayerStats
+// applies the name before the server answers and has to settle it three ways.
+// A bare null for every failure sent the player "other players still see your
+// old one" for a name that was never judged, and never the server's reason.
+describe('the rename', () => {
+  const NOT_SAVED = 'Couldn’t save that name.';
+  const answer = (error, data = null) => vi.spyOn(supabase, 'rpc').mockResolvedValue({ data, error });
+
+  beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}); });
+
+  it('hands back the name the server stored, which is the one to keep', async () => {
+    const rpc = answer(null, 'Ada Lovelace');
+    expect(await setPlayerUsername('  Ada Lovelace  ', 'user-1')).toEqual({ ok: true, name: 'Ada Lovelace' });
+    expect(rpc).toHaveBeenCalledWith('set_player_username', { p_username: '  Ada Lovelace  ' });
+    // A server that says nothing back took what it was sent, as before.
+    for (const data of [null, undefined, '', 5, { name: 'x' }]) {
+      answer(null, data);
+      expect(await setPlayerUsername('Ada', 'user-1'), String(data)).toEqual({ ok: true, name: 'Ada' });
+    }
+  });
+
+  // What PostgREST sends for a RAISE EXCEPTION in set_player_username: SQLSTATE
+  // P0001 and the function's own words.
+  it.each([
+    ['a reserved name', 'That name is spoken for'],
+    ['a name of the wrong length', 'Username must be 2 to 20 characters'],
+    ['a name with characters it does not allow', 'Username contains disallowed characters'],
+  ])('says what the rule said, as a refusal, for %s', async (_what, message) => {
+    answer({ code: 'P0001', message, details: null, hint: null });
+    expect(await setPlayerUsername('Support', 'user-1')).toEqual({ ok: false, message, refused: true });
+  });
+
+  it('calls any other rule of the server a refusal too, and keeps its words', async () => {
+    for (const code of ['PT429', 'PT400', '22023', '23505', '23514']) {
+      answer({ code, message: `rule ${code}` });
+      expect(await setPlayerUsername('Ada', 'user-1'), code).toEqual({ ok: false, message: `rule ${code}`, refused: true });
+    }
+    // A rule with nothing to say still gets a line to show.
+    for (const message of ['', '   ', undefined]) {
+      answer({ code: 'P0001', message });
+      expect(await setPlayerUsername('Ada', 'user-1')).toEqual({ ok: false, message: NOT_SAVED, refused: true });
+    }
+  });
+
+  it('does not call a dropped connection a refusal', async () => {
+    for (const message of ['TypeError: Failed to fetch', 'TypeError: Load failed', 'TypeError: NetworkError when attempting to fetch resource.']) {
+      answer({ code: '', message, details: '', hint: '' });
+      expect(await setPlayerUsername('Ada', 'user-1'), message).toEqual({
+        ok: false, message: 'Couldn’t reach the server. Nothing was changed.', refused: false,
+      });
+    }
+  });
+
+  it('does not call a call that threw a refusal, and never throws itself', async () => {
+    const rpc = vi.spyOn(supabase, 'rpc');
+    rpc.mockImplementationOnce(() => { throw new TypeError('Failed to fetch'); });
+    expect(await setPlayerUsername('Ada', 'user-1')).toEqual({
+      ok: false, message: 'Couldn’t reach the server. Nothing was changed.', refused: false,
+    });
+    rpc.mockRejectedValueOnce('an answer that is not even an error');
+    expect(await setPlayerUsername('Ada', 'user-1')).toEqual({ ok: false, message: NOT_SAVED, refused: false });
+    // The lookup of whose account it is can throw too.
+    vi.spyOn(supabase.auth, 'getUser').mockRejectedValue(new Error('storage gone'));
+    expect(await setPlayerUsername('Ada')).toEqual({ ok: false, message: 'storage gone', refused: false });
+    expect(console.error).toHaveBeenCalled();
+  });
+
+  // The server answered, but about its own plumbing and not about the name:
+  // the name was neither taken nor ruled on, so it is not a refusal, and the
+  // caller must not undo the player's rename for it.
+  it('does not call an answer from the server\'s plumbing a refusal', async () => {
+    for (const code of [
+      'PGRST202', 'PGRST205', 'PGRST301', 'PGRST000', 'PGRST116',
+      '42883', '42P01', '42501',
+      '08006', '40001', '40P01', '53300', '57014', '57P01', '58030', 'XX000',
+    ]) {
+      answer({ code, message: `plumbing ${code}` });
+      expect(await setPlayerUsername('Ada', 'user-1'), code).toEqual({ ok: false, message: `plumbing ${code}`, refused: false });
+    }
+  });
+
+  it('answers the same for a project that has not got the function', async () => {
+    answer({
+      code: 'PGRST202',
+      message: 'Could not find the function public.set_player_username(p_username) in the schema cache',
+    });
+    const result = await setPlayerUsername('Ada', 'user-1');
+    expect(result.ok).toBe(false);
+    expect(result.refused).toBe(false);
   });
 });
 

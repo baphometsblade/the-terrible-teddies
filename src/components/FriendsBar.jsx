@@ -7,8 +7,9 @@ import { REPORT_REASONS } from '@/lib/social/room';
 import { copyText } from '@/lib/social/victoryCard';
 import { encodeQr } from '@/lib/social/qr';
 import {
-  LIVE_DARE_NOTICE, PRESENCE_EVENT, friendInviteUrl, handleVisibility, presenceLabel, setPresenceHidden, xIntentUrl,
+  HANDLES_FLAG, LIVE_DARE_NOTICE, PRESENCE_EVENT, friendInviteUrl, handleVisibility, presenceLabel, setPresenceHidden, xIntentUrl,
 } from '@/lib/social/friends';
+import { flagEnabled, loadFeatureFlags } from '@/lib/featureFlags';
 import {
   blockPlayer, challengeFriend, createFriendInvite, findPlayers, loadFriendRequests,
   loadFriends, loadSuggestions, reasonText, removeFriend, reportPlayer, requestFriend,
@@ -84,6 +85,13 @@ const FriendsBar = ({ onStartBrawl }) => {
   const [profile, setProfile] = useState(null);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  // Whether the server keeps a linked handle from a stranger's search. Not
+  // assumed: the client deploys before the migration that does it, so the line
+  // under the link buttons says only what holds on every server until the
+  // flag that migration seeds says otherwise. A cached answer starts it (a
+  // returning player's flags are already on the device); a flags request that
+  // fails leaves it as it was.
+  const [masked, setMasked] = useState(() => flagEnabled(HANDLES_FLAG, false));
 
   const refresh = async () => {
     const [pals, asks, ideas, mine, flags] = await Promise.all([
@@ -116,6 +124,13 @@ const FriendsBar = ({ onStartBrawl }) => {
 
   useEffect(() => { refresh(); }, []);
   useEffect(() => subscribePresence(setPresence), []);
+  useEffect(() => {
+    let live = true;
+    loadFeatureFlags().then(() => {
+      if (live) setMasked(flagEnabled(HANDLES_FLAG, false));
+    });
+    return () => { live = false; };
+  }, []);
 
   const run = async (work) => {
     if (busy) return;
@@ -237,7 +252,7 @@ const FriendsBar = ({ onStartBrawl }) => {
           ))}
         </div>
         {(showDiscord || showX) && (
-          <p className="mt-2 text-xs text-plush-300">{handleVisibility({ discord: showDiscord, x: showX })}</p>
+          <p className="mt-2 text-xs text-plush-300">{handleVisibility({ discord: showDiscord, x: showX, masked })}</p>
         )}
         {showDiscord && (
           <p className="mt-2 text-xs text-plush-300">We keep a hash of shared servers, not the gossip.</p>

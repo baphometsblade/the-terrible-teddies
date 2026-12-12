@@ -20,6 +20,13 @@ import { houseRank, rankLevels } from '@/lib/houseRank';
 import { listReplays, openReplay } from '@/lib/replay/client';
 import { nightTitle } from '@/lib/replay/nightTitle';
 
+// What a rename says when the server gave no ruling (offline, or an answer that
+// was not about the name). The name stays on this device, so the line says that
+// and that it has not arrived. It says nothing about what other players see:
+// Pub Brawl and the replays print this device's name, the leaderboard prints
+// the server's.
+const NAME_NOT_SENT = 'Name saved on this device. It has not reached the leaderboard yet. Save it again in a moment to try once more.';
+
 // An achievement's badge: brass once unlocked, a dimmed outline before.
 const AchievementBadge = ({ achievement, unlocked }) => {
   const Icon = achievementIcon(achievement);
@@ -124,26 +131,41 @@ const PlayerStats = ({ onClose }) => {
     if (!trimmed) { setEditingName(false); return; }
 
     // Apply locally first so the rename still feels instant.
+    const previous = playerName;
     setPlayerName(trimmed);
     setEditingName(false);
     setNameError(null);
 
-    // ...but do NOT discard what the server says. This was fire-and-forget, on
-    // the reasoning that the server "is the source of truth for what other
-    // players see" — which is exactly why a rejection matters. set_player_username
-    // enforces 2-20 characters and a charset, and is rate limited; on any of
-    // those, setPlayerUsername returns null, the leaderboard keeps the OLD name,
-    // and the player was never told. They saw their new name everywhere in the
-    // app and appeared to everyone else under the previous one, with nothing
-    // anywhere indicating a mismatch.
-    const stored = await setPlayerUsername(trimmed);
-    if (stored === null) {
-      setNameError("Couldn't save that name for the leaderboard — other players still see your old one.");
+    // ...but settle it by what the server says. Only the write made here is
+    // undone or rewritten: a name that has moved on since (another save, an
+    // account's save taken by the cloud sync) is left alone, and the edit
+    // field is only brought into step while it still holds what was typed, so
+    // it never shows a name the store no longer holds.
+    const mine = () => useGameStore.getState().playerName === trimmed;
+    const result = await setPlayerUsername(trimmed);
+    if (result.ok) {
+      // The server trims and may return a normalised form; adopt it so local
+      // and public names cannot drift apart.
+      if (result.name !== trimmed && mine()) {
+        setPlayerName(result.name);
+        setNewName((typed) => (typed === trimmed ? result.name : typed));
+      }
       return;
     }
-    // The server trims and may return a normalised form; adopt it so local and
-    // public names cannot drift apart.
-    if (stored !== trimmed) setPlayerName(stored);
+    if (result.refused) {
+      // A rule said no ("That name is spoken for", "Username must be 2 to 20
+      // characters"). It is not a name the game keeps anywhere, so the old one
+      // comes back, in the field too, and the server's own line says why.
+      if (mine()) {
+        setPlayerName(previous);
+        setNewName((typed) => (typed === trimmed ? previous : typed));
+      }
+      setNameError(result.message);
+      return;
+    }
+    // No ruling, offline or otherwise: the name stays on this device, and the
+    // line says that and no more.
+    setNameError(NAME_NOT_SENT);
   };
 
   const TABS = [
