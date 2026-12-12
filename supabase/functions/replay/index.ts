@@ -56,12 +56,14 @@ serve(async (req) => {
           if (error) throw error;
           return data === true;
         },
-        put: async () => {
+        // Writes the log it is handed, not the one that came in: the names may
+        // have been cut down to ones the bar can print, and the hash with them.
+        put: async (kept: unknown) => {
           const { data, error } = await service.rpc("replay_put", {
             p_owner: user,
             p_opponent: null,
             p_match: null,
-            p_log: log,
+            p_log: kept,
           });
           if (error) {
             console.error("replay put", error);

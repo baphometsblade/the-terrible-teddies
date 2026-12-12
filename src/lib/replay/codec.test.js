@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { COMBAT_CATALOG } from '../combat/catalog.js';
 import { createMatch, applyIntent, stateHash } from '../combat/engine.js';
 import { cardsFor } from '../pvp/decks.js';
+import { safeName } from '../social/ladder.js';
 import {
-  ENGINE_VERSION, REPLAY_BYTE_BUDGET, REPLAY_DECK_MAX, logBytes, logProblem, packLog, playLog,
-  setupFrom, validLogShape,
+  ENGINE_VERSION, REPLAY_BYTE_BUDGET, REPLAY_DECK_MAX, REPLAY_NAME_MAX, cleanName, logBytes, logProblem,
+  packLog, playLog, setupFrom, validLogShape,
 } from './codec.js';
 import { compileTape } from './houseTape.js';
 
@@ -224,17 +225,24 @@ describe('a log from a stranger', () => {
     }
   });
 
-  it('wants two names the bar would print, as they stand', () => {
+  // A stored name is what the bar prints, but the one that arrives is what the
+  // player typed: a cached bundle sends the nickname as it was entered, so the
+  // shape check wants two strings of a sane length and the save cleans them.
+  it('wants two names that are strings of a length a nickname could be', () => {
     const log = good();
     for (const names of [
       'oops', 5, {}, null, undefined, [], ['Ada'], ['Ada', 'Bea', 'Cy'], [1, 2], ['Ada', {}], [['Ada'], 'Bea'],
-      ['A', 'Bea'], ['x'.repeat(25), 'Bea'], ['x'.repeat(100), 'Bea'], ['Ada <b>', 'Bea'], ['Caf\u00e9', 'Bea'],
-      [' Ada', 'Bea'], ['Ada', 'Bea '], ['', 'Bea'],
+      ['Ada', null], ['x'.repeat(REPLAY_NAME_MAX + 1), 'Bea'], ['Ada', '\u{1F9F8}'.repeat(REPLAY_NAME_MAX)],
     ]) {
       expect(logProblem({ ...log, names }), JSON.stringify(names)).toBe('bad');
     }
-    expect(logProblem({ ...log, names: ['Ada_9', 'Bea.?!-'] })).toBeNull();
-    expect(logProblem({ ...log, names: ['x'.repeat(24), 'Bea'] })).toBeNull();
+    // Each of these is a plausible nickname: let in, for the save to clean.
+    for (const names of [
+      ['Ada_9', 'Bea.?!-'], ['x'.repeat(REPLAY_NAME_MAX), 'Bea'], ['Jos\u00e9', "O'Brien"], ['A', 'Bea'], ['', 'Bea'],
+      [' Ada', 'Bea '], ['Ada <b>', 'Bea'], ['\u0422\u0435\u0434\u0434\u0438', '\u6CF0\u8FEA'], ['Ted#1', 'Mr\u00a0T'],
+    ]) {
+      expect(logProblem({ ...log, names }), JSON.stringify(names)).toBeNull();
+    }
   });
 
   it('refuses the rest of what a row could carry that the database or the engine would trip on', () => {
@@ -299,8 +307,9 @@ describe('a log from a stranger', () => {
       notes: [{ s: 'a', t: 'play', c: ids[0] }, { s: 'a', t: 'end' }],
     });
     for (const [typed, kept] of [
-      ['Ada', 'Ada'], [' Ada ', 'Ada'], ['Caf\u00e9 Bear', 'You'], ['\u{1F43B} Teddy', 'You'],
-      ['x'.repeat(30), 'You'], ['<i>Ada</i>', 'You'], ['A', 'You'], ['', 'You'], [undefined, 'You'],
+      ['Ada', 'Ada'], [' Ada ', 'Ada'], ['Caf\u00e9 Bear', 'Cafe Bear'], ['\u{1F43B} Teddy', 'Teddy'],
+      ['x'.repeat(30), 'x'.repeat(24)], ['<i>Ada</i>', 'iAdai'], ['A', 'You'], ['', 'You'], [undefined, 'You'],
+      [5, 'You'], [{ name: 'Ada' }, 'You'], ['\u0422\u0435\u0434\u0434\u0438', 'You'],
     ]) {
       const log = tape(typed);
       expect(log, JSON.stringify(typed)).toBeTruthy();
@@ -310,6 +319,72 @@ describe('a log from a stranger', () => {
       const walked = playLog(log);
       expect(walked.ok, `${typed}: ${walked.error}`).toBe(true);
       expect(walked.hash).toBe(log.hash);
+    }
+  });
+
+  it('cuts the rival\'s name the same way', () => {
+    const log = compileTape({
+      kind: 'ghost', seed: 3, deckA: ids, deckB: ids, names: ['Ada', 'Ren\u00e9e_99'], rules,
+      notes: [{ s: 'a', t: 'end' }],
+    });
+    expect(log.names).toEqual(['Ada', 'Renee_99']);
+    expect(playLog(log).ok).toBe(true);
+    expect(compileTape({
+      kind: 'ghost', seed: 3, deckA: ids, deckB: ids, names: ['Ada', '\u6CF0\u8FEA'], rules, notes: [],
+    }).names).toEqual(['Ada', 'Them']);
+  });
+});
+
+// One definition of "a name the bar can print", for the client that writes a
+// tape and the edge function that takes one from a client that did not.
+describe('cleanName', () => {
+  it('turns accents into their letters and drops what the bar will not print', () => {
+    for (const [typed, kept] of [
+      ['Jos\u00e9', 'Jose'], ['Zo\u00eb', 'Zoe'], ['Chlo\u00e9', 'Chloe'], ['Ni\u00f1o', 'Nino'], ['M\u00fcller', 'Muller'],
+      ['Bj\u00f6rn', 'Bjorn'], ['Am\u00e9lie', 'Amelie'], ['Fran\u00e7ois', 'Francois'], ['Ren\u00e9e', 'Renee'],
+      ["O'Brien", 'OBrien'], ["Ted's Pal", 'Teds Pal'], ['Ted#1', 'Ted1'], ['Ted@home', 'Tedhome'], ['R&B', 'RB'],
+      ['Teddy (pro)', 'Teddy pro'], ['Ted, Jr', 'Ted Jr'], ['100%', '100'], ['Ted$', 'Ted'],
+      ['\u{1F9F8} Teddy', 'Teddy'], ['Ted\u{1F480}', 'Ted'], ['\uFF21da', 'Ada'], ['\uFB01sh', 'fish'],
+    ]) {
+      expect(cleanName(typed, 'You'), typed).toBe(kept);
+    }
+  });
+
+  it('keeps a name the bar already prints, as it stands', () => {
+    for (const name of ['Fresh Meat', 'Ada', 'xX_Teddy_Xx', 'Mr. T', 'Player 1', 'BearHug!', 'ok', 'Why?', 'a-b', 'x'.repeat(24)]) {
+      expect(cleanName(name, 'You'), name).toBe(name);
+    }
+  });
+
+  it('turns every kind of white space into one space, and trims', () => {
+    expect(cleanName('  Ada \t Bea\u00a0\u00a0Cy\n', 'You')).toBe('Ada Bea Cy');
+    expect(cleanName('Ada\u2003Bea', 'You')).toBe('Ada Bea');
+  });
+
+  it('cuts to 24, and does not leave a space on the end of the cut', () => {
+    expect(cleanName('x'.repeat(40), 'You')).toBe('x'.repeat(24));
+    expect(cleanName(`${'x'.repeat(23)} yyyy`, 'You')).toBe('x'.repeat(23));
+  });
+
+  it('is the seat\'s default for nothing, for one letter, and for anything that is not text', () => {
+    for (const typed of ['', ' ', 'A', '\u00c9', '\u0422\u0435\u0434\u0434\u0438', '\u6CF0\u8FEA', '\u{1F9F8}', '<>', '  \t ', '\u0301']) {
+      expect(cleanName(typed, 'Them'), JSON.stringify(typed)).toBe('Them');
+    }
+    for (const value of [undefined, null, 5, true, {}, [], ['Ada'], { toString: () => 'Ada' }]) {
+      expect(cleanName(value, 'You'), String(value)).toBe('You');
+    }
+  });
+
+  it('always answers a name safeName would let through unchanged, or the default', () => {
+    // A spread of what players type, hostile and ordinary, none of it left to chance.
+    const typed = [
+      '<script>alert(1)</script>', '../../etc/passwd', 'a\u0000b', 'a\ud800b', '\u202eAda', 'Ada\u200b', '\ufdfa', 'ﬃ',
+      '\u00c5ngstr\u00f6m', 'Ng\u00f4', '\u1e9e', 'x\u0301'.repeat(30), '!!', '--', '__', '..', '?',
+    ];
+    for (const name of typed) {
+      const cleaned = cleanName(name, 'You');
+      expect(safeName(cleaned, null), JSON.stringify(name)).toBe(cleaned);
+      expect(cleanName(cleaned, 'You'), `again: ${JSON.stringify(name)}`).toBe(cleaned);
     }
   });
 });

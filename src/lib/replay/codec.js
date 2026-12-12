@@ -10,6 +10,10 @@ export const REPLAY_BYTE_BUDGET = 8192;
 // most today; the engine stamps and shuffles every id it is given, so this is
 // the bound on what a hostile log can make one walk cost.
 export const REPLAY_DECK_MAX = 40;
+// Longest seat name a log may arrive with. The bar's own limit on a nickname is
+// 20 (set_player_username); the rest is slack for the free text an older bundle
+// sends, which is cut down to a printable name before the night is kept.
+export const REPLAY_NAME_MAX = 64;
 export { ENGINE_VERSION };
 
 export function packAction(action) {
@@ -81,14 +85,44 @@ const deckIds = (list) => Array.isArray(list)
   && list.length <= REPLAY_DECK_MAX
   && list.every((id) => (typeof id === 'number' ? Number.isInteger(id) : typeof id === 'string' && CARD_ID.test(id)));
 
-// Two names the bar could print: the ones safeName lets through, as they
-// are. The engine hashes the seat names into the state, so a name cannot be
-// tidied after the fact; a log whose names would need it is not this log.
-// The fallback is null, which no string equals: with '' as the fallback an
-// empty name "survived" safeName unchanged and was let through.
+// Two names, each text of a length a nickname could be. They are not asked to
+// be printable here: a bundle cached from before the save was checked sends the
+// nickname as it was typed (accents, apostrophes, emoji, a single letter), and
+// a save that refused it was a night with no replay and no word as to why. The
+// save cuts them down with cleanName instead, once the log has been walked as
+// it was sent.
 const nameList = (names) => Array.isArray(names)
   && names.length === 2
-  && names.every((name) => typeof name === 'string' && safeName(name, null) === name);
+  && names.every((name) => typeof name === 'string' && name.length <= REPLAY_NAME_MAX);
+
+/**
+ * A seat name the bar can print, made of whatever was typed: an accented
+ * letter gives up its mark (Jose), what the bar will not print is dropped
+ * (OBrien), white space becomes one space, the rest is cut to 24, and a name
+ * with fewer than two characters left is the seat's default. Anything that is
+ * not text is the default too. What comes back is always one safeName lets
+ * through as it stands, or the fallback.
+ *
+ * The client cuts its own nickname with this before the tape is hashed, and
+ * the replay function cuts what an older bundle sent. The engine hashes the
+ * seat names, so a log whose names change has to be walked again (see
+ * supabase/functions/replay/guards.js).
+ */
+export function cleanName(value, fallback) {
+  if (typeof value !== 'string') return fallback;
+  // NFKD splits an accented letter into the letter and its mark, so dropping
+  // what the bar will not print drops the mark and leaves the letter. It also
+  // folds the width and ligature variants (a full-width A, "fi") back to plain.
+  const text = value
+    .normalize('NFKD')
+    .replace(/\s+/g, ' ')
+    .replace(/[^A-Za-z0-9 _.!?-]/g, '')
+    .replace(/ {2,}/g, ' ')
+    .trim()
+    .slice(0, 24)
+    .trim();
+  return safeName(text, fallback);
+}
 
 /**
  * Why a log must not reach the engine: 'size' (past the budget), 'incompatible'

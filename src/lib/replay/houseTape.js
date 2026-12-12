@@ -3,8 +3,7 @@
 
 import { applyIntent, createMatch } from '../combat/engine.js';
 import { cardsFor } from '../pvp/decks.js';
-import { safeName } from '../social/ladder.js';
-import { packLog } from './codec.js';
+import { cleanName, packLog } from './codec.js';
 
 let tape = null;
 
@@ -46,10 +45,11 @@ export function compileTape(raw) {
   const deckB = cardsFor(raw.deckB);
   if (!deckA || !deckB) return null;
   // The seat names are hashed into the state and stored in the log, and the
-  // save endpoint takes only the names the bar would print. The player's own
-  // nickname is free text, so it is cut down here, before anything is dealt
-  // or hashed, to one that will be accepted ('You' when it would not be).
-  const names = [safeName(raw.names?.[0], 'You'), safeName(raw.names?.[1], 'Them')];
+  // bar keeps only names it would print. The player's own nickname is free
+  // text, so it is cut down here (Jose for José, the seat's default when
+  // nothing printable is left), before anything is dealt or hashed, and the
+  // replay function has nothing of it left to change.
+  const names = [cleanName(raw.names?.[0], 'You'), cleanName(raw.names?.[1], 'Them')];
   let state = createMatch({
     seed: raw.seed,
     deckA,
