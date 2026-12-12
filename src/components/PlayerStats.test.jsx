@@ -354,6 +354,90 @@ describe("Player Stats' rename", () => {
     expect(gone()).toBe('Ada');
   });
 
+  // A mobile keyboard puts a space after a suggestion, so the text typed is
+  // rarely the name that was applied; the field must still come back with what
+  // the store holds.
+  it.each(['Support ', ' Support', '  Support  '])(
+    'puts the old name back in the field for a refused name typed as %j',
+    async (typed) => {
+      vi.spyOn(supabase, 'rpc').mockResolvedValue({
+        data: null, error: { code: 'P0001', message: 'That name is spoken for' },
+      });
+      await rename(typed);
+      expect(gone()).toBe('Ada');
+      expect(heading()).toBe('Ada');
+      await open();
+      expect(field().value).toBe('Ada');
+    },
+  );
+
+  it('opens the field on the name the store holds now, not the one it was last closed on', async () => {
+    await open();
+    await type('Half typed');
+    // Escape cancels the edit...
+    await act(async () => {
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    // ...and the account's save is taken while the field is shut.
+    act(() => useGameStore.setState({ playerName: 'Cy' }));
+    await open();
+    expect(field().value).toBe('Cy');
+  });
+
+  it('lets one rename settle before the next starts, so no answer lands on the wrong save', async () => {
+    const first = deferred();
+    const rpc = vi.spyOn(supabase, 'rpc').mockReturnValue(first.promise);
+    const saveKey = () => [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Save');
+    const pressEnter = async () => {
+      await act(async () => {
+        field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      });
+    };
+
+    await rename('Support');
+    expect(gone()).toBe('Support');
+
+    // The pencil still opens the field, on the name just applied, but the key
+    // is down: neither a press nor Enter starts a second save, so the second
+    // can never take the first's unsettled name for the name before it.
+    await open();
+    expect(field().value).toBe('Support');
+    expect(saveKey().disabled).toBe(true);
+    await type('Bea');
+    await act(async () => { saveKey().click(); });
+    await pressEnter();
+    await flush();
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(gone()).toBe('Support');
+
+    // The first is refused: the settled name comes back, the line says why, the
+    // key is up again, and what was typed meanwhile is left alone.
+    await act(async () => { first.resolve({ data: null, error: { code: 'P0001', message: 'That name is spoken for' } }); });
+    await flush();
+    expect(gone()).toBe('Ada');
+    expect(alert().textContent).toBe('That name is spoken for');
+    expect(saveKey().disabled).toBe(false);
+    expect(field().value).toBe('Bea');
+
+    // Now the second goes, and clears the first one's line.
+    rpc.mockResolvedValueOnce({ data: 'Bea', error: null });
+    await save();
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(gone()).toBe('Bea');
+    expect(alert()).toBeNull();
+  });
+
+  it('is ready for another rename after one whose request threw', async () => {
+    const rpc = vi.spyOn(supabase, 'rpc').mockImplementationOnce(() => { throw new TypeError('Failed to fetch'); });
+    await rename('Bea');
+    expect(alert().textContent).toMatch(/not reached the leaderboard yet/i);
+    rpc.mockResolvedValueOnce({ data: 'Cy', error: null });
+    await rename('Cy');
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(gone()).toBe('Cy');
+    expect(alert()).toBeNull();
+  });
+
   it('asks the server nothing for a name of nothing', async () => {
     const rpc = vi.spyOn(supabase, 'rpc').mockResolvedValue({ data: 'x', error: null });
     await rename('   ');

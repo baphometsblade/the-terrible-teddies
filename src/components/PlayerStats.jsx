@@ -124,8 +124,21 @@ const PlayerStats = ({ onClose }) => {
 
   const [nameError, setNameError] = useState(null);
   const [backRoom, setBackRoom] = useState(false);
+  // One rename out at a time. Saving closes the field at once, so the pencil
+  // can open it again while the request is still out (supabase-js sets no
+  // fetch timeout, so a stalled network keeps one out a long while). A second
+  // save then took the first's unsettled name for "the name before", and an
+  // older answer landed on a newer save: a refusal could leave the store
+  // holding a name the server had refused, or a stale line under an accepted
+  // one. Waiting keeps `previous` a settled name and every answer for the
+  // save it belongs to; the Save key shows it is waiting. The ref is the
+  // guard (it is true at once, where state is not until the next render) and
+  // the state is only what the key draws.
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
 
   const handleSaveName = async () => {
+    if (savingRef.current) return;
     const trimmed = newName.trim();
     refocusEdit.current = true;
     if (!trimmed) { setEditingName(false); return; }
@@ -135,37 +148,46 @@ const PlayerStats = ({ onClose }) => {
     setPlayerName(trimmed);
     setEditingName(false);
     setNameError(null);
+    savingRef.current = true;
+    setSaving(true);
 
-    // ...but settle it by what the server says. Only the write made here is
-    // undone or rewritten: a name that has moved on since (another save, an
-    // account's save taken by the cloud sync) is left alone, and the edit
-    // field is only brought into step while it still holds what was typed, so
-    // it never shows a name the store no longer holds.
-    const mine = () => useGameStore.getState().playerName === trimmed;
-    const result = await setPlayerUsername(trimmed);
-    if (result.ok) {
-      // The server trims and may return a normalised form; adopt it so local
-      // and public names cannot drift apart.
-      if (result.name !== trimmed && mine()) {
-        setPlayerName(result.name);
-        setNewName((typed) => (typed === trimmed ? result.name : typed));
+    try {
+      // ...but settle it by what the server says. Only the write made here is
+      // undone or rewritten: a name that has moved on since (another save, an
+      // account's save taken by the cloud sync) is left alone, and the edit
+      // field is only brought into step while it still holds what was applied,
+      // so it never shows a name the store no longer holds. (The field is
+      // seeded from the store whenever the pencil opens it, which is why what
+      // it holds then is the trimmed name, never the raw text typed.)
+      const mine = () => useGameStore.getState().playerName === trimmed;
+      const result = await setPlayerUsername(trimmed);
+      if (result.ok) {
+        // The server trims and may return a normalised form; adopt it so local
+        // and public names cannot drift apart.
+        if (result.name !== trimmed && mine()) {
+          setPlayerName(result.name);
+          setNewName((typed) => (typed === trimmed ? result.name : typed));
+        }
+        return;
       }
-      return;
-    }
-    if (result.refused) {
-      // A rule said no ("That name is spoken for", "Username must be 2 to 20
-      // characters"). It is not a name the game keeps anywhere, so the old one
-      // comes back, in the field too, and the server's own line says why.
-      if (mine()) {
-        setPlayerName(previous);
-        setNewName((typed) => (typed === trimmed ? previous : typed));
+      if (result.refused) {
+        // A rule said no ("That name is spoken for", "Username must be 2 to 20
+        // characters"). It is not a name the game keeps anywhere, so the old
+        // one comes back, in the field too, and the server's own line says why.
+        if (mine()) {
+          setPlayerName(previous);
+          setNewName((typed) => (typed === trimmed ? previous : typed));
+        }
+        setNameError(result.message);
+        return;
       }
-      setNameError(result.message);
-      return;
+      // No ruling, offline or otherwise: the name stays on this device, and the
+      // line says that and no more.
+      setNameError(NAME_NOT_SENT);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
-    // No ruling, offline or otherwise: the name stays on this device, and the
-    // line says that and no more.
-    setNameError(NAME_NOT_SENT);
   };
 
   const TABS = [
@@ -260,7 +282,8 @@ const PlayerStats = ({ onClose }) => {
                   <button
                     type="button"
                     onClick={handleSaveName}
-                    className={`btn-brass inline-flex h-11 shrink-0 items-center rounded-xl px-4 font-display font-bold ${FOCUS_OUTLINE}`}
+                    disabled={saving}
+                    className={`btn-brass inline-flex h-11 shrink-0 items-center rounded-xl px-4 font-display font-bold disabled:cursor-wait disabled:opacity-60 ${FOCUS_OUTLINE}`}
                   >
                     Save
                   </button>
@@ -273,7 +296,12 @@ const PlayerStats = ({ onClose }) => {
                   <button
                     ref={editButtonRef}
                     type="button"
-                    onClick={() => setEditingName(true)}
+                    // The field opens on the name the store holds now: the one
+                    // it was last closed on can be stale (the account's save
+                    // taken by the cloud sync, a refused name put back, a
+                    // normalised one adopted), and a raw typed text with a
+                    // space after it is not what the store holds either.
+                    onClick={() => { setNewName(playerName); setEditingName(true); }}
                     aria-label="Edit player name"
                     className={`btn-glass grid h-11 w-11 shrink-0 place-items-center rounded-xl text-plush-200 hover:text-white ${FOCUS_OUTLINE}`}
                   >
