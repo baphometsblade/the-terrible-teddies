@@ -3220,6 +3220,85 @@ BEGIN
 END $$;
 SQL
 
+echo "==> Asserting the handles_for_pals capability flag: seeded on with the rule, readable by clients, written by none"
+# The client prints its sentences about linked handles only when this row says
+# the server keeps the rule, because the client deploys at once and the
+# migration that changes find_players may be applied days later. So the row has
+# to arrive with the rule, be readable by the two roles a client signs in as,
+# and be writable by neither: a client able to set it could print a promise the
+# server does not keep.
+HANDLES_FLAG_STEP="$(awk '/^INSERT INTO public.feature_flags/ { on = 1 } on { print } on && /;$/ { exit }' supabase/migrations/20261212150200_handles_for_pals.sql)"
+test -n "$HANDLES_FLAG_STEP" || { echo "the handles migration lost its capability flag" >&2; exit 1; }
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_on     BOOLEAN;
+  v_desc   TEXT;
+  v_seen   BOOLEAN;
+  v_role   TEXT;
+  v_stmt   TEXT;
+  v_denied BOOLEAN;
+BEGIN
+  -- (1) Seeded on, and the description says which file it vouches for.
+  SELECT enabled, description INTO v_on, v_desc FROM public.feature_flags WHERE key = 'handles_for_pals';
+  IF NOT FOUND THEN RAISE EXCEPTION 'the handles_for_pals flag was not seeded'; END IF;
+  IF v_on IS NOT TRUE THEN RAISE EXCEPTION 'the handles_for_pals flag was seeded off'; END IF;
+  IF v_desc NOT LIKE '%20261212150200%' THEN
+    RAISE EXCEPTION 'the handles_for_pals flag does not name the migration it vouches for (%)', v_desc;
+  END IF;
+
+  -- (2) The anon key and a signed-in player both read it, as the client does.
+  FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    EXECUTE format('SET LOCAL ROLE %I', v_role);
+    SELECT enabled INTO v_seen FROM public.feature_flags WHERE key = 'handles_for_pals';
+    RESET ROLE;
+    IF v_seen IS DISTINCT FROM TRUE THEN
+      RAISE EXCEPTION '% could not read the handles_for_pals flag (saw %)', v_role, v_seen;
+    END IF;
+  END LOOP;
+
+  -- (3) Neither writes it: not to switch it off, not to remove it, not to
+  --     forge it over the top of the real one.
+  FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    FOREACH v_stmt IN ARRAY ARRAY[
+      $s$UPDATE public.feature_flags SET enabled = FALSE WHERE key = 'handles_for_pals'$s$,
+      $s$DELETE FROM public.feature_flags WHERE key = 'handles_for_pals'$s$,
+      $s$INSERT INTO public.feature_flags (key, enabled) VALUES ('handles_for_pals', FALSE) ON CONFLICT (key) DO UPDATE SET enabled = FALSE$s$
+    ] LOOP
+      v_denied := FALSE;
+      BEGIN
+        EXECUTE format('SET LOCAL ROLE %I', v_role);
+        EXECUTE v_stmt;
+      EXCEPTION WHEN insufficient_privilege THEN
+        v_denied := TRUE;
+      END;
+      RESET ROLE;
+      IF NOT v_denied THEN RAISE EXCEPTION '% could write the handles_for_pals flag: %', v_role, v_stmt; END IF;
+    END LOOP;
+  END LOOP;
+  IF (SELECT enabled FROM public.feature_flags WHERE key = 'handles_for_pals') IS NOT TRUE THEN
+    RAISE EXCEPTION 'a refused write still changed the handles_for_pals flag';
+  END IF;
+
+  RAISE NOTICE 'handles_for_pals flag assertions passed';
+END $$;
+SQL
+# The seed is the migration's own statement, replayed: it puts a missing row
+# back on, and leaves a flag the owner switched off exactly as they left it.
+"${PSQL[@]}" -c "UPDATE public.feature_flags SET enabled = FALSE WHERE key = 'handles_for_pals';"
+"${PSQL[@]}" -c "$HANDLES_FLAG_STEP"
+HANDLES_FLAG_KEPT=$("${PSQL[@]}" -tA -c "SELECT enabled FROM public.feature_flags WHERE key = 'handles_for_pals';")
+"${PSQL[@]}" -c "DELETE FROM public.feature_flags WHERE key = 'handles_for_pals';"
+"${PSQL[@]}" -c "$HANDLES_FLAG_STEP"
+HANDLES_FLAG_BACK=$("${PSQL[@]}" -tA -c "SELECT enabled FROM public.feature_flags WHERE key = 'handles_for_pals';")
+"${PSQL[@]}" -c "$HANDLES_FLAG_STEP"
+HANDLES_FLAG_ONCE=$("${PSQL[@]}" -tA -c "SELECT count(*) FROM public.feature_flags WHERE key = 'handles_for_pals';")
+if [ "$HANDLES_FLAG_KEPT" != "f" ] || [ "$HANDLES_FLAG_BACK" != "t" ] || [ "$HANDLES_FLAG_ONCE" != "1" ]; then
+  echo "    FAIL replaying the capability flag's seed: after the owner switched it off enabled=$HANDLES_FLAG_KEPT (expected f), after its row was lost enabled=$HANDLES_FLAG_BACK (expected t), rows after a third run=$HANDLES_FLAG_ONCE (expected 1)" >&2
+  exit 1
+fi
+echo "    ok   the flag is seeded on, read by both client roles, written by neither, and its seed respects a flag switched off"
+
 echo "==> Asserting export_my_data: what the account holds, other people by name only, no secrets"
 "${PSQL[@]}" <<'SQL'
 CREATE FUNCTION pg_temp.expect(p_ok BOOLEAN, p_what TEXT) RETURNS VOID LANGUAGE plpgsql AS $f$
