@@ -76,7 +76,8 @@ export async function enablePushSubscription() {
 // The registration this page's worker lives under, or undefined when none is
 // registered (a dev build, a refused registration). `ready` answers with it
 // too, but it never settles while nothing is registered, so whatever waited on
-// it hung: the lookup that can say "none" comes first.
+// it hung: the lookup that can say "none" comes first. Every browser that can
+// push has the lookup; one that somehow did not is waited on through `ready`.
 const workerRegistration = (workers) => (
   typeof workers.getRegistration === 'function' ? workers.getRegistration() : workers.ready
 );

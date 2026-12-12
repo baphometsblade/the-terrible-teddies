@@ -461,7 +461,7 @@ const Settings = ({ onClose }) => {
       console.error('Sign-out failed:', error);
       setSignOutError("Couldn't sign out — check your connection and try again. You are still signed in.");
       // The player stays, so what the release took goes back. Not awaited: the
-      // error above is on screen already and is the one to read.
+      // error above must not wait on a push service, and is the one to read.
       if (released) putPingsBack();
       return;
     }
