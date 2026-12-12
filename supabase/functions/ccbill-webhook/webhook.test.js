@@ -8,7 +8,7 @@ import { ACTION } from './webhook.js';
 import {
   verifyResponseDigest, authenticateWebhook, routeEvent, saleCredit,
   fulfillmentSuccessResponse, fulfillmentErrorResponse, reversalResponse,
-  parseWebhookIps, ipAllowed, clientIpFromHeaders, mergeWebhookPayload,
+  parseWebhookIps, ipAllowed, ipEntryValid, ipInEntry, clientIpFromHeaders, mergeWebhookPayload,
   CCBILL_PUBLISHED_WEBHOOK_RANGES, priceToCents,
   DEFAULT_IP_HEADER, webhookConfigProblem,
 } from './webhook.js';
@@ -107,6 +107,47 @@ describe('IP allowlist', () => {
     expect(ipAllowed(null, list)).toBe(false);
     expect(ipAllowed('64.38.212.10', parseWebhookIps('64.38.212.10'))).toBe(true);
   });
+
+  // The prefix used to go through Number(), and Number('') and Number(' ') are
+  // 0: `64.38.212.0/` read as a block of every address, and because a caller
+  // is let in by ANY entry, that one typo opened the whole list to the whole
+  // internet, with the digest as the only thing left.
+  const MALFORMED = [
+    '64.38.212.0/', '0.0.0.0/', '64.38.212.0/ ', '/24', '64.38.212.0/33', '64.38.212.0/x',
+    '64.38.212.0/0', '0.0.0.0/0', '64.38.212.0/24/8', '64.38.212.0/-1', '64.38.212.0/0x10',
+    '64.38.212.0/1e1', '64.38.212.0/+8', '64.38.212.0/024x', '64.38.212/24', '64.38.212.0.1/24',
+    '300.38.212.0/24', '64.38.212.256', '', '/', 'cloudflare', '64.38.212.0/ 24',
+  ];
+
+  it.each(MALFORMED)('reads %j as no entry at all, and lets nobody in by it', (entry) => {
+    expect(ipEntryValid(entry)).toBe(false);
+    for (const ip of ['8.8.8.8', '64.38.212.10', '0.0.0.0', '255.255.255.255']) {
+      expect(ipInEntry(ip, entry)).toBe(false);
+    }
+  });
+
+  it('does not let one malformed member open a list whose other members are fine', () => {
+    for (const bad of MALFORMED.filter((entry) => entry.trim() && !/\s/.test(entry))) {
+      const list = parseWebhookIps(`${CCBILL_PUBLISHED_WEBHOOK_RANGES.join(',')},${bad}`);
+      expect(ipAllowed('8.8.8.8', list)).toBe(false);
+      expect(ipAllowed('64.38.212.10', list)).toBe(true);
+    }
+  });
+
+  it('reads the blocks and addresses that are written properly, edges included', () => {
+    for (const entry of ['64.38.212.0/24', '64.38.212.10', '10.0.0.0/8', '203.0.113.9/32', '128.0.0.0/1']) {
+      expect(ipEntryValid(entry)).toBe(true);
+    }
+    expect(ipInEntry('64.38.212.255', '64.38.212.0/24')).toBe(true);
+    expect(ipInEntry('64.38.213.0', '64.38.212.0/24')).toBe(false);
+    expect(ipInEntry('203.0.113.9', '203.0.113.9/32')).toBe(true);
+    expect(ipInEntry('203.0.113.8', '203.0.113.9/32')).toBe(false);
+    expect(ipInEntry('10.255.255.255', '10.0.0.0/8')).toBe(true);
+    expect(ipInEntry('11.0.0.0', '10.0.0.0/8')).toBe(false);
+    // /1 is the widest block there is: the top half of the address space.
+    expect(ipInEntry('200.1.1.1', '128.0.0.0/1')).toBe(true);
+    expect(ipInEntry('100.1.1.1', '128.0.0.0/1')).toBe(false);
+  });
 });
 
 // The version this replaces took x-real-ip first and the last x-forwarded-for
@@ -188,6 +229,24 @@ describe('production needs an allowlist', () => {
 
   it('is ready in production once a list is set', () => {
     expect(webhookConfigProblem({ salt: SALT, allowlist: list, env: 'production' })).toBeNull();
+  });
+
+  it('says out loud, in every environment, that an entry is not an address or a block', () => {
+    for (const env of [undefined, 'development', 'production']) {
+      for (const bad of ['64.38.212.0/', '64.38.212.0/0', '0.0.0.0/0', '64.38.212.0/33', 'nonsense', '64.38.212.0/ 24']) {
+        const problem = webhookConfigProblem({
+          salt: SALT, allowlist: parseWebhookIps(`${CCBILL_PUBLISHED_WEBHOOK_RANGES[0]},${bad}`), env,
+        });
+        expect(problem, `${bad} in ${env}`).toMatch(/^CCBILL_WEBHOOK_IPS entry ".*" is not an IPv4 address or an IPv4 block/);
+      }
+    }
+  });
+
+  it('names the entry it could not read, and no more of it than is useful', () => {
+    const problem = webhookConfigProblem({ salt: SALT, allowlist: ['64.38.212.0/'], env: 'production' });
+    expect(problem).toContain('"64.38.212.0/"');
+    const long = webhookConfigProblem({ salt: SALT, allowlist: ['x'.repeat(500)], env: 'production' });
+    expect(long.length).toBeLessThan(200);
   });
 
   it('leaves the list optional everywhere else, so a signed test post from a dev machine still works', () => {

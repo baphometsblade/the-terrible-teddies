@@ -110,16 +110,31 @@ function ipv4ToInt(ip) {
   return (((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0);
 }
 
+/**
+ * Whether `entry` is something the allowlist can mean: a bare IPv4 address, or
+ * a block written address/bits with bits from 1 to 32. Nothing else is read as
+ * one. The prefix is matched as digits, never converted with Number(): Number('')
+ * and Number(' ') are 0, which made `64.38.212.0/` (a trailing slash, or a
+ * space after it) a block of the whole internet, and because the list admits a
+ * caller that matches ANY entry, one such member opened all of it. /0 is
+ * refused for the same reason: a list that lets every address in is not a list.
+ */
+export function ipEntryValid(entry) {
+  if (typeof entry !== 'string') return false;
+  if (!entry.includes('/')) return ipv4ToInt(entry) != null;
+  const [base, bitsText, ...extra] = entry.split('/');
+  if (extra.length || !/^\d{1,2}$/.test(bitsText)) return false;
+  const bits = Number(bitsText);
+  return bits >= 1 && bits <= 32 && ipv4ToInt(base) != null;
+}
+
 export function ipInEntry(ip, entry) {
   const address = ipv4ToInt(ip);
-  if (address == null || typeof entry !== 'string') return false;
+  if (address == null || !ipEntryValid(entry)) return false;
   if (!entry.includes('/')) return address === ipv4ToInt(entry);
   const [base, bitsText] = entry.split('/');
-  const bits = Number(bitsText);
-  if (!Number.isInteger(bits) || bits < 0 || bits > 32) return false;
   const network = ipv4ToInt(base);
-  if (network == null) return false;
-  const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
+  const mask = (~0 << (32 - Number(bitsText))) >>> 0;
   return (address & mask) === (network & mask);
 }
 
@@ -184,6 +199,15 @@ export function webhookConfigProblem({ salt, allowlist, env }) {
   if (typeof salt !== 'string' || salt.length === 0) return 'CCBILL_SALT is not set';
   const production = typeof env === 'string' && env.trim().toLowerCase() === 'production';
   if (production && !allowlist) return 'CCBILL_WEBHOOK_IPS is not set';
+  // A list, once set, fails closed: an entry that is not an address or a
+  // block (a typo, a trailing slash, a prefix of 0) can never match anyone, so
+  // it is said out loud here instead of leaving a list that quietly does less
+  // than the operator wrote. In every environment: a list is only ever set on
+  // purpose.
+  const bad = (allowlist || []).find((entry) => !ipEntryValid(entry));
+  if (bad !== undefined) {
+    return `CCBILL_WEBHOOK_IPS entry ${JSON.stringify(String(bad).slice(0, 64))} is not an IPv4 address or an IPv4 block written address/1-32`;
+  }
   return null;
 }
 
