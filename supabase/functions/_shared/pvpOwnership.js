@@ -263,9 +263,10 @@ export async function judgeDeck({ cards, claimed, ledger, seasons, accountAgeMs 
     if (keys.some((key) => pass.has(key))) continue;
     unverified.add(String(card.id));
   }
-  // A snapshot that could not be read says nothing, and nothing is not "no
-  // season is on": a bundled seasonal card cannot be judged either way, so the
-  // request fails and is tried again. A deck without one never needed it.
+  // A snapshot that could not be read is not one that lists no season: judged
+  // on it, an honest holder's seasonal card would be called out of season for a
+  // read that failed, so the request fails and is tried again. A deck with no
+  // bundled seasonal card never needed the snapshot.
   if (seasons === null && cards.some((card) => BUNDLED_SEASON_IDS.has(String(card.id)))) {
     throw new Error("season snapshot unavailable");
   }
