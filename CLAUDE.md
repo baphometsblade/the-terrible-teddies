@@ -5,20 +5,39 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Build & Development Commands
 
 ```bash
-npm run dev          # Start dev server on port 8080
-npm run build        # Production build to dist/
-npm run preview      # Preview production build locally
-npm run lint         # ESLint check (js,jsx files)
-npm test             # Run the Vitest suite once
-npm run test:watch   # Vitest in watch mode
-npm run test:e2e     # Playwright end-to-end suite
-npm run art:generate # Regenerate card art (see public/cards/README.md)
-npm run art:monitor  # Live dashboard for an art-generation run
-npm run art:thumbs   # Rebuild the 192x256 card thumbnails
-npm run art:tokens   # Check every art prompt against CLIP's 77-token limit
-npm run art:og       # Render public/og-image.jpg, the link-preview picture
-npm run art:icons    # Render the favicons, app icons and apple-touch-icon
+npm run dev            # Start dev server on port 8080
+npm run build          # Production build to dist/
+npm run build:dev      # The same build in Vite's development mode
+npm run preview        # Preview production build locally
+npm run lint           # ESLint check (js,jsx files), zero warnings allowed
+npm run typecheck      # tsc over three files only (see below)
+npm test               # Run the Vitest suite once
+npm run test:watch     # Vitest in watch mode
+npm run test:e2e       # Playwright end-to-end suite
+npm run ci:local       # Every CI job on this machine (scripts/ci-local.sh)
+npm run deploy:supabase  # Apply pending migrations, then deploy the edge functions
+npm run art:generate   # Regenerate card art (see public/cards/README.md)
+npm run art:fooocus    # Render plates on a local Fooocus-API (docs/ART_DIRECTION.md)
+npm run art:inpaint    # Repaint part of an existing plate there
+npm run art:manifest   # Rebuild art/fooocus-manifest.json from the catalog
+npm run art:monitor    # Live dashboard for an art-generation run
+npm run art:thumbs     # Rebuild the card thumbnails and mid-size variants
+npm run art:quality    # Score those variants against their masters (SSIMULACRA2)
+npm run art:unique     # Check that every bear's art signature is distinct
+npm run art:tokens     # Check every art prompt against CLIP's 77-token limit
+npm run art:og         # Render public/og-image.jpg, the link-preview picture
+npm run art:icons      # Render the favicons, app icons and apple-touch-icon
+npm run sounds:battle  # Regenerate the battle clips (scripts/make-battle-sounds.py)
 ```
+
+`typecheck` is `tsc --noEmit -p tsconfig.json` with `checkJs` and `strict` on,
+but `tsconfig.json` lists three files in `include` (`src/lib/network.js`,
+`menuKeys.js`, `safeStorage.js`). A new file is not type-checked until it is
+added there. `ci:local` runs the CI steps in order (install, lint, typecheck,
+build, unit, e2e, e2e-prod, migrations; Lighthouse only with `--lighthouse`)
+and takes `--no-install`, `--quick`, `--skip-e2e` and `--step NAME`
+(`docs/LOCAL_CI.md`). `deploy:supabase` is described under Deploy and drift
+guards.
 
 `art:tokens` needs `pip install tokenizers` and is not in CI (it downloads a
 model). Run it after editing any `scene` in `src/data/cardArt.js`: CLIP
@@ -42,12 +61,14 @@ Tests use **Vitest** (jsdom) and live next to the code as `*.test.js`, or
 JSX). The suite focuses on the pure, high-stakes logic — the `gameStore`
 economy/money paths, `battleUtils` damage math, the opponent AI, the
 deck/season helpers, the cloud save's decision table, and a `gemBundles`
-guard that fails if the four gem price tables (Shop UI, checkout session,
-webhook, analytics) ever drift. Run a single file with
-`npx vitest run src/stores/gameStore.test.js`. A throwaway probe suite goes
-under a dunder directory (`src/__probe__/`): vitest.config.js excludes
-`src/__*__/**`, and anywhere else the include glob collects it into the real
-run.
+guard that fails if any of the six gem price tables (the checkout, Stripe
+webhook, CCBill checkout and CCBill webhook functions, the Shop UI and the
+analytics value) drift. The edge functions' pure decision modules
+(`supabase/functions/**/*.js`) are collected too, since there is no Deno in CI.
+Run a single file with `npx vitest run src/stores/gameStore.test.js`. A
+throwaway probe suite goes under a dunder directory (`src/__probe__/`):
+vitest.config.js excludes `src/__*__/**`, and anywhere else the include glob
+collects it into the real run.
 
 A second family of tests pins **claims against reality**, because prose and
 data drift apart silently while code keeps compiling. Each derives what it
@@ -65,15 +86,33 @@ class naming a shade the palette lacks generates no CSS and no error),
 `csp.test.js` (vercel.json's script-src hash must match index.html's one
 inline script, or the loader never leaves), `migrations.test.js` +
 `scripts/check-migrations.sh` (the SQL must apply to a real Postgres and the
-security properties must hold), and `stubs/supabase-stubs.test.js` (see Code
-Splitting).
+security properties must hold), `stubs/supabase-stubs.test.js` and
+`stubs/realtimeChunks.test.js` (see Code Splitting).
 
-End-to-end tests (`npm run test:e2e`, Playwright, `e2e/`) boot the real app
-hermetically (fake session seeded in localStorage, the fake Supabase project
-and PostHog stubbed or aborted; the shared boot lives in
-`e2e/helpers/session.js`, whose context fixture also seeds the age door's pass in
-every spec: the `doorPassed` option, default true, is turned off by
-`door.spec.js` and the door blocks of the others). Fifteen specs: `smoke` (boot, a full battle turn
+The newer ones guard what is easy to drift between two files that must agree;
+each is described where its subject is:
+`utils/bootstrapDrift.test.js`, `utils/deployScripts.test.js` and
+`utils/envGuard.test.js` (Deploy and drift guards); `appWiring.test.js` (what
+App is and is not allowed to call: the server-balance path, the reconcile
+count, the chunk-recovery and notification wiring); `purchaseReturn.test.js`
+(it parses the return addresses out of `docs/payments-ccbill.md`);
+`pvpOwnership.test.js`, `pvp/authority.test.js` and `pvp/decks.test.js` (Pub
+Brawl); `social/hiddenCharacters.test.js` and `AccountData.test.jsx`
+(Social identity and data export); `send-push/deliver.test.js` (Push);
+`shortcutReceipts.test.js` and `BarTab.test.jsx` (Store & progression);
+`sentry.test.js` and `sentry.sdk.allowed.test.js` / `sentry.sdk.refused.test.js`
+(the door and crash reporting). A test is the only gate for a claim a
+document makes: when a document and a table disagree, the fix goes in the same
+change as the test that would have caught it.
+
+End-to-end tests (`npm run test:e2e`, Playwright, `e2e/`; 33 specs, list them
+with `ls e2e/*.spec.js`) boot the real app hermetically (fake session seeded in
+localStorage, the fake Supabase project and PostHog stubbed or aborted; the
+shared boot lives in `e2e/helpers/session.js`, whose context fixture also seeds
+the age door's pass in every spec: the `doorPassed` option, default true, is
+turned off by `door.spec.js` and the door blocks of the others).
+
+The ones the rest of this file leans on: `smoke` (boot, a full battle turn
 including an attack/exhaustion cycle, game over → Play Again,
 shop/deck-builder/challenges, nested-dialog Escape, the cross-tab pickup),
 `a11y` (axe-core, WCAG 2.1 A/AA, against every screen and dialog; fails on any
@@ -86,7 +125,17 @@ installed iPhone's status bar), `targets` (every control a finger can meet is
 (BootScreen's escalation and recovery), `board`, `packs`, `battlepass`,
 `collection-deck`, `meta-screens`, `money`, `cloud-save`, `password-reset`,
 `door` (the first-launch age check, below) and `shell` (Back, titles, focus
-between screens, the loader hand-off).
+between screens, the loader hand-off). The rest are named for the feature they
+exercise (`social`, `friends`, `pub-brawl`, `replay`, `nightly`, `party-door`,
+`practice`, `retention`, `season-banner`, `season-live`, `back-room`,
+`combat-feel`, `card-art`, `house-rules`, `platform`, `polish`, `csp-worker`).
+
+Playwright runs them as the `chromium` project, except `house-preview.spec.js`:
+that one belongs to the `desktop` and `mobile` projects and runs against a
+`vite build` plus `vite preview` on port 8091 which Playwright starts itself,
+so a full `npm run test:e2e` also builds `dist/`. The dev-server specs use port
+8090 (`E2E_PORT`), and the config bakes in the fake Supabase project and blanks
+`VITE_SENTRY_DSN` and `VITE_POSTHOG_KEY`, so a key in `.env` cannot reach them.
 
 Two rules for writing them. **Motion is off by default**: playwright.config.js
 sets `contextOptions: { reducedMotion: 'reduce' }`. A bare
@@ -99,13 +148,27 @@ one, and an overlap check (a toast over a dialog's controls) is polled
 (`expect.poll`) until the entrance has settled, since on a loaded machine the
 first visible frame can still be moving. An overlap that persists still fails.
 
-CI (`.github/workflows/node.js.yml`) runs lint, build, unit and e2e on every
-PR to `main`, plus two jobs worth knowing about: `e2e-prod` reruns the smoke
-spec against a real `vite preview` of `dist/` (a prod-only break — chunking,
-minification, a stale CSP hash — is invisible to the dev-server run), and
-`migrations` replays every SQL file against a postgres:16 service container and
-asserts the resulting grants, because a migration Postgres refuses to apply is
-invisible to every other gate.
+CI (`.github/workflows/node.js.yml`, on every push to and pull request against
+`main`) calls `scripts/ci-local.sh --step <name>` once per step it runs, so a
+laptop and GitHub run the same commands: the `build` job (Node 20 and 22) runs
+install, lint, typecheck, build and unit that way; `e2e`, `e2e-prod` and
+`lighthouse` run install and then their own step; `migrations` is that step
+alone. `e2e-prod` reruns the smoke spec against a real `vite preview` of `dist/`
+(a prod-only break — chunking, minification, a stale CSP hash — is invisible to
+the dev-server run).
+
+`migrations` replays every SQL file against a postgres:16
+service container and asserts the resulting grants, then runs
+`scripts/check-bootstrap.sh` against what they built, because a migration
+Postgres refuses to apply is invisible to every other gate. `lighthouse`
+audits the production page a crawler meets against `lighthouserc.json`.
+GitHub Actions on this account may be billing-locked (`docs/LOCAL_CI.md`
+records that it was; look at the repository's Actions tab for what is true
+now): when it is, `npm run ci:local` is the gate that has to pass before a
+merge. The script's steps are chained with `&&` and `|| return 1` rather than
+left to `set -e`, because bash ignores `set -e` for everything an `if`
+condition runs and every step runs inside one; `deployScripts.test.js` holds
+that.
 
 ## Architecture Overview
 
@@ -116,6 +179,12 @@ invisible to every other gate.
   from the local store
 - **Supabase** for auth + edge functions + database
 - **Framer Motion** for animations, **Howler.js** for sounds, **canvas-confetti** for effects
+- **Sentry** (`@sentry/react`) for crash reports and **PostHog** for analytics,
+  both lazy chunks behind the age door, and PostHog behind the cookie choice
+  too (see Code Splitting)
+- **The shell and the game are separate chunks.** `src/main.jsx` mounts the
+  legal pages, the landing, the door and the providers, and the game, `App`, is
+  a lazy chunk (see Authentication Flow and Code Splitting)
 
 Battle sound effects live in `src/utils/sounds.js`, served from
 `public/sounds/` — **never hotlinked**. They used to point at a third-party
@@ -158,7 +227,11 @@ All game state lives in `src/stores/gameStore.js`:
   second pass; the battle's result panel shows its own level-up and takes it
   off the queue (`dismissLevelUp`), so it is never said twice
 
-The store is the single source of truth. Components read via hooks and dispatch actions; no prop drilling for game state.
+The store is the single source of truth. Components read via hooks and dispatch
+actions; no prop drilling for game state. `DAILY_REWARDS` is also in
+`src/lib/dailyRewardTable.js` (pure data with no imports, because the server's
+ownership check cannot import the store); `pvpOwnership.test.js` fails if the
+store's table and that file's differ (see Pub Brawl).
 
 `SAVE_FIELDS` is `Object.keys(initialState)`, and everything that copies a
 save is built from it: the cloud save, the parked save, the backup. A field
@@ -184,9 +257,21 @@ array's identity. The cloud save does its own re-read before each decision
 (invariant (e) under Cloud save), since a decision can also start without a
 return to the tab (a retry timer, a token refresh, coming back online).
 Deliberately *not* the `storage` event: that fires the moment the other tab
-writes, which can land mid-render and swap state under a screen being read. Safe mid-battle — the battle lives in GameBoard's React
-state, not the store, and is dealt from a snapshot (see Battle System) — and
-`e2e/smoke.spec.js` pins both that and the cross-tab pickup.
+writes, which can land mid-render and swap state under a screen being read.
+Safe mid-battle — the battle lives in GameBoard's React state, not the store,
+and is dealt from a snapshot (see Battle System) — and `e2e/smoke.spec.js` pins
+both that and the cross-tab pickup.
+
+A reply that lands in a background tab has no focus event behind it, so
+`rehydrateSave()` (`src/lib/saveBinding.js`, skipped on the same own-save test)
+is the same re-read for code that writes after an await: `bindSaveToUser` calls
+it first, and `src/lib/applyServerBalances.js` calls it before it applies a
+server balance (`applyServerGems`, `applyPartyDoor`; see Monetization). **Any
+write a late reply makes to the store has this exposure** and goes through
+there or calls `rehydrateSave` first. Direct callers of the reconcile actions
+remain in `settlePendingPurchase.js`, `PurchaseSuccess.jsx` and
+`usePartyDoor.js`, and `gameStore.js` has one in a Shortcut's receipt path; they
+run after a focus or an awaited read and carry the same exposure.
 
 ### Cloud save
 
@@ -205,12 +290,15 @@ session change): `bindSaveToUser(uid)` first and synchronously (a different
 account's save is parked if its account has not got it, then the store is
 wiped for the newcomer, and a parked save of the newcomer's comes back), then
 `ensurePlayerProfile` (independent of the save), then `startCloudSync`, whose
-`onSettled` — and only that — runs `reconcileServerGems`. The reconcile
-credits the server's purchase total above the save's `lastSyncedServerGems`
-mark, and taking the account's save replaces that mark with the one matching
-its gems, so it must see the mark of the save that will be played: reconciled
-first, a fresh device (mark 0) re-credited every gem the account had ever
-bought.
+`onSettled` — and only that — runs App's `reconcile()` (the gem balance through
+`fetchAndApplyServerGems`, the party door's purse through `applyPartyDoor`; App
+never calls `reconcileServerGems` itself). The reconcile credits the server's
+purchase total above the save's `lastSyncedServerGems` mark, and taking the
+account's save replaces that mark with the one matching its gems, so it must see
+the mark of the save that will be played: reconciled first, a fresh device
+(mark 0) re-credited every gem the account had ever bought. `appWiring.test.js`
+pins the order: `reconcile()` is reached from `onSettled` and from the path
+where the cloud-save chunk failed to load, and nowhere else.
 
 `decideSync` (rules in order, `cloudSave.test.js` pins each):
 1. The account has no save: send this one (base rev 0).
@@ -260,7 +348,7 @@ Invariants that are easy to break:
   after cloudSave's) to book the abandoned battle's loss, which is then sent
   by itself.
 - **(d)** Gems are reconciled only from `onSettled`, after a decision — never
-  beside it.
+  beside it (`appWiring.test.js` counts the calls).
 - **(e)** `cloudSave` re-reads localStorage (`persist.rehydrate`) before every
   decision, and before noting a sync in a hidden tab (`commitMeta`), so it
   decides on what the tabs last wrote. Drop the re-read and a stale tab's
@@ -279,6 +367,19 @@ out so the save does not carry a copy of itself), `backup:<uid>` and
 reaches the account as an ordinary change rather than reading as a
 never-synced empty save that rule 5 would replace with the pre-reset one.
 
+The server reads the saved copy, but only to bound a claim: the Pub Brawl
+ownership check takes the cards a save names as believable up to a number set by
+the account's age, never as proof of ownership (see Pub Brawl). Rule 5's "nothing
+paid for" test (`holdsPaidItems` in `cloudSave.js`) has to count everything
+`keptThroughReset` keeps that a player paid for, the Shortcut flags
+(`instantOpen`, `decksUnlocked`, `storageUnlocked`, `bonusDeckSlot`) among them:
+the gems that bought one are spent, so on a save never synced the flag is the
+only sign, and a save whose only sign is something the test does not count reads
+as fresh to rule 5 and is replaced by the account's. When `keptThroughReset`
+learns a key, decide there whether it holds something paid for or only records
+it (`firstConvenience` is a record), and give `cloudSave.test.js` a save holding
+that key alone.
+
 App holds Daily Rewards and the first-run tutorial until the save is settled
 for this sign-in (`saveReady`: the first decision has settled —
 `whenFirstDecision(uid)` — or `SAVE_WAIT_MS`, 5 s, has passed with the tab in
@@ -293,7 +394,40 @@ them.
 
 ### Authentication Flow
 
-`src/integrations/supabase/auth.jsx` provides `SupabaseProvider` context. The `useSupabaseAuth` hook gives `{ session, loading }`. App.jsx gates all game content behind auth—unauthenticated users see the Auth component.
+`src/integrations/supabase/auth.jsx` provides `SupabaseProvider` context. The
+`useSupabaseAuth` hook gives `{ session, loading }`. App.jsx gates the game
+behind auth: a signed-out player sees the Auth component, or a **practice
+hand** (below).
+
+**The page, outermost first.** `ErrorBoundary > OfflineNotice` (a status line for
+a device with no network, outside the door and the session), then by address:
+`/terms` and `/privacy` render the lazy `LegalPage` alone (`legalKind`: plain, no
+door, no session; `vercel.json` rewrites both to `index.html`); `/admin` renders
+the lazy `AdminDashboard` in App's place (`isAdminPath`: the staff desk, which
+reads an `admins` row and calls `admin_growth_stats`); anything else is
+`FrontOfHouse > DoorGate > SupabaseProvider` around `ConsentNotice`,
+`BackendNotice` (online, but the backend is not answering), `PlatformRuntime`
+(feature flags, web vitals once analytics are allowed, a once-a-visit
+`touch_player_activity`) and a `Suspense` (fallback `BootScreen`) holding the
+lazy `App`.
+
+`FrontOfHouse` puts `PublicLanding`, an SFW poster, in front of the
+door for a device that has not answered it, unless the `public_landing` flag is
+off (`feature_flags`, readable by clients and cached; a missing table or row
+means on) or the visit is a shortcut (`?action=`) or a recovery link
+(`showPublicLanding`, `src/lib/publicPaths.js`). `ConsentNotice` asks the cookie
+question once per device (`terrible-teddies-consent`, `src/lib/consent.js`:
+anything unreadable is "not yet", never a yes) and leaves analytics off until
+Allow.
+
+**The practice hand.** A device nobody owns yet (`practiceGate` in
+`src/lib/practice.js`: no `ownerUserId`) is offered a hand before it has an
+account. The fight is the ordinary battle and writes the ordinary local save;
+signing up adopts that save (`bindToUser` claims a save with no owner), and a
+device that already belongs to an account is never offered it, since playing
+would change that account's save while it was signed out. The Auth screen warms
+the GameBoard chunk when idle for it. `practice.test.js` fails if the starting
+coins in the copy drift from `FRESH_START`.
 
 While `loading` is true the app renders `BootScreen`, and that gate is longer
 than it looks. Every returning player's stored access token has expired — they
@@ -317,15 +451,18 @@ the lazy `PasswordRecovery` *in place of* App, not over it, so the game never
 boots underneath with Daily Rewards and the menu wanting the keyboard; the
 panel survives a reload of its tab (sessionStorage, for the hour the link's
 session lasts). Supabase's Site URL, redirect allow-list and SMTP must be set
-for any of it to work: DEPLOYMENT.md §1.
+for any of it to work (DEPLOYMENT.md, "Auth: Site URL, redirect URLs and
+email").
 
 ### The door: the first-launch age check
 
-A device with no answer yet meets Bouncer Bruno before anything else: a steel
-door, a slot framing his shades, an amber "ID REQUIRED" sign and a labelled
-"Year you were born" field. It is a **courtesy gate in the fiction, not age
-verification**, and no copy claims otherwise. `main.jsx` is
-`ErrorBoundary > MotionPreference > DoorGate > SupabaseProvider > App`.
+A device with no answer yet meets Bouncer Bruno before anything of the game (the
+SFW landing aside, see Authentication Flow): a steel door, a slot framing his
+shades, an amber "ID REQUIRED" sign and a labelled "Year you were born" field.
+It is a **courtesy gate in the fiction, not age verification**, and no copy
+claims otherwise. `main.jsx` is `ErrorBoundary > OfflineNotice > FrontOfHouse >
+DoorGate > SupabaseProvider > App`; the motion setting is inside App now, and the
+door carries its own.
 
 - **`src/lib/door.js`** is pure (no imports, no React, so the e2e helper can
   import its key). One localStorage record per device,
@@ -347,17 +484,27 @@ verification**, and no copy claims otherwise. `main.jsx` is
   strand it on the crash screen. The door is deliberately not inside a
   DialogErrorBoundary: a dismissible notice would be a way in.
 - **What it holds back**: nothing of the game mounts (no sign-in, no Daily
-  Rewards, no tutorial) and **PostHog starts only after a pass**: in the
-  `useState` initializer for a stored pass (so a first-render crash is still
-  reported) and in an effect for a first-ever one. What it does *not* hold
-  back: the game's modules are in the entry chunk and still load, so
-  supabase-js restores or refreshes a stored session at import. Making that
-  strict would mean lazy-loading App, costing every returning player a request;
-  it was decided against. `?action=` and a password-recovery link survive the
+  Rewards, no tutorial), and **PostHog and Sentry start only after a pass**
+  (`initializePostHog`, `initializeSentry`): in the `useState` initializer for
+  a stored pass, so a first-render crash is still reported, and in an effect
+  for a first-ever one. `captureSentry` drops every error until
+  `initializeSentry` has run, because `ErrorBoundary` sits outside the door and
+  a device that was turned away would otherwise report itself. What it does
+  *not* hold back: supabase-js is on the boot path and restores or refreshes a
+  stored session at import. `?action=` and a password-recovery link survive the
   door (authLanding and supabase-js read the address at module load; a
   recovery landing also writes its resume marker then, so a reload at the door
   still shows the set-password panel). The crash screen's "Clear Data" keeps
   the door record (`ErrorBoundary.handleClearData`).
+- **The game is its own chunk.** While the door is up (state `ask`, never under
+  test) DoorGate starts fetching `App`, so it is usually parsed before the
+  swing ends; a declined device fetches neither the door nor the game.
+- **SFW until let in.** DoorGate sets `html[data-content]` before its children
+  render (`contentMode`): `nsfw` only for a pass, `sfw` for the landing, the
+  swing, a decline, the legal pages and the staff desk. While it is `sfw`
+  `TeddyCard` holds card art back (`heldBack`), and DoorGate warms the door's
+  chunk only, never the art: a cropped bear portrait is still a card from the
+  adult set.
 - **No brass on any answer**: every control on the door is `.btn-glass`, so it
   does not light the answer it wants; every control is 44px, takes
   `ignoreKeyRepeat` and `useArmedAfterOpen` (the double-tap that launched the
@@ -391,10 +538,10 @@ for a dialog whose chunk is still in flight, so giving up on the spinner
 closes the dialog it stands for. One entry, never one per layer: per-layer
 entries broke on stacked layers (one layer's `history.back()` popstate closed
 the next) and raced pushes against pending backs. Leaving the page from a
-guard (the Shop's Stripe redirect) replaces the guard through the Navigation
-API, so Back from Stripe lands on the game. A dialog opened with no user
-gesture (Daily Rewards by itself) may not hold Back in Chrome, which skips
-such entries.
+guard (the Shop's redirect to a checkout) replaces the guard through the
+Navigation API, so Back from the checkout lands on the game. A dialog opened
+with no user gesture (Daily Rewards by itself) may not hold Back in Chrome,
+which skips such entries.
 
 `useDialog(onClose)` is the dialog contract: focus in on open (the first
 control, or the one marked `data-autofocus` — the result panel's upsell sat
@@ -420,8 +567,32 @@ clear of itself through `src/lib/keepClear.js` — never page-level
 `scroll-padding`, which also moved the page for the sticky chrome's own
 controls.
 
-The manifest's shortcuts arrive as `?action=battle|shop|rewards` (App reads
-and strips it once signed in).
+The manifest's shortcuts arrive as `?action=battle|shop|rewards`, and a ping's
+tap as `?social=room` (App reads and strips both once signed in).
+
+**A deploy under an open tab.** Chunk names are hashed and the old ones are gone
+after a deploy, so a lazy import in a tab that predates it fails.
+`src/lib/chunkRecovery.js` answers Vite's `vite:preloadError` (production only;
+`watchForStaleChunks()` in `main.jsx` registers it before any lazy import) with
+one reload, `reloadForStaleChunk`, which does nothing while a screen holds what
+a reload would lose (`html[data-screen]` is `battle` or `deck`, or a Pub Brawl
+table is up: `PubBrawl` marks its own wrapper `data-screen="pub"`, never
+`<html>`, because `ConsentNotice` and index.css read the attribute there; a
+reload books a live battle's loss, drops an unsaved deck and forfeits a Pub
+Brawl match, whose state lives in the page) or while `navigator.onLine` is
+false, and runs at most once a minute (`CHUNK_RELOAD_GAP_MS`, sessionStorage
+`tt-chunk-reload`) so a chunk that is truly missing cannot loop. Where it holds
+back, `DialogErrorBoundary` shows the failure with "Reload game";
+`ErrorBoundary`'s Try Again cannot recover a failed lazy import.
+
+**A ping's tap.** `public/sw.js` answers `notificationclick` by posting
+`{ type: 'open-url', url }` to the first open window and focusing it, and opens a
+window only when none exists. The page decides (`tapOpensRoom` in
+`src/lib/notificationTap.js`): this origin, `?social=room` only, never while the
+screen is `battle`. **Nothing navigates or reloads a window from a worker
+message**, because a reload mid-battle books a loss.
+`src/swNotificationClick.test.js` runs the real `sw.js` in a vm and
+`appWiring.test.js` pins App's side.
 
 ### Toasts
 
@@ -432,10 +603,15 @@ twice over. Two kinds share it:
   once and replaces whatever is up, and is assertive to a screen reader
   (Radix `type: 'foreground'`): a rule refusing a move must be heard now.
 - **Announcements** (`queue: true`: achievements, level-ups, season
-  deliveries, cloud-save and late-payment notices) wait their turn, stay up
-  for `readingTime(title, description)` (55 ms a character plus a second,
+  deliveries, cloud-save and late-payment notices, and a refused Binder space,
+  which the store raises when the account answers short) wait their turn, stay
+  up for `readingTime(title, description)` (55 ms a character plus a second,
   4–10 s), and are polite (`'background'`). One that feedback interrupts goes
-  back to the front of the line and is shown again whole.
+  back to the front of the line and is shown again whole. `gameStore.js`
+  imports this module, so a test that mocks `@/components/ui/use-toast` with a
+  factory must create what the factory reads with `vi.hoisted`
+  (`BattlePass.test.js`), or spread `importOriginal()` as
+  `shortcutReceipts.test.js` does.
 - `dismiss()` with no id clears the spot and holds the line for
   `CLEAR_HOLD_MS` (1.5 s). GameBoard does this at every turn boundary, as it
   asks whether to leave and at game over. It never empties the line: it once
@@ -464,19 +640,90 @@ lg.
 
 ### Monetization
 
-**Stripe Checkout** (real payments, not simulation):
-- `supabase/functions/create-checkout-session/` — creates Stripe session, verifies JWT, validates origin
+**Two tills behind one switch.** Gems are sold through Stripe Checkout or
+CCBill FlexForms, and the shop sells through neither until the build and the
+server both say so:
+- **Browser:** `VITE_PAYMENT_PROVIDER`, read by `paymentProvider()`
+  (`src/lib/paymentProvider.js`): `ccbill`, `stripe`, or anything else, which
+  is `'none'` and is the default. `'none'` shows "Gem shop opening soon" and
+  never a button that cannot take payment. `checkoutFunctionName()` maps the
+  provider to the edge function (`ccbill-checkout` or `create-checkout-session`)
+  and `redirectToCheckout(bundleId, functionName)` in `src/utils/stripe.js`
+  calls it with the player's JWT (`redirectToStripeCheckout` is the old name,
+  kept as a wrapper). `PAYMENT_PROCESSOR_LABEL` is the one place a processor is
+  named in copy, and the Privacy page takes its processor from it, so it cannot
+  name one while the shop sells through the other. The closed shop's
+  "tell me when it opens" record is `src/lib/tillWatch.js`: one localStorage
+  key beside the save, never in it. `.env.example` records why production is
+  meant to use CCBill: Stripe's rules ban this game's explicit content.
+- **Server:** the secret `PAYMENT_PROVIDER`. `create-checkout-session` answers
+  503 `{"error":"Gem shop opening soon"}` unless it is exactly `stripe`
+  (trimmed, any case; `stripeCheckoutRefusal` in `checkoutGuards.js`), and the
+  gate runs before auth and the rate limit. `stripe-webhook` is deliberately
+  not gated, so a payment taken before the switch is still fulfilled or
+  reversed; a test pins that. The two flags are independent: a build can show
+  the till while the server refuses, and the Shop and `StarterOffer` then toast
+  "Checkout Failed". Deploying this version of `create-checkout-session`
+  closes the Stripe till until the secret says `stripe`, so if Stripe is
+  taking payments, set the secret first.
+
+**CCBill** (`supabase/functions/ccbill-checkout/` builds the FlexForms address
+from the server's price table through `flexforms.js`, pure and tested, so the
+browser never sends a price; `ccbill-webhook/index.ts` with its decisions in
+`webhook.js`; the setup is `docs/payments-ccbill.md`):
+- **The go-live gate** is boxed at the top of `ccbill-webhook/index.ts` and
+  must not be argued around. The digest CCBill sends is
+  `MD5(subscriptionId + "1" + salt)`: it covers the subscription id and
+  nothing else, so a buyer holding one approval digest could post a sale for
+  any account and any bundle. Do not set `CCBILL_SALT` or build with
+  `VITE_PAYMENT_PROVIDER=ccbill` until either (A) CCBill's own DataLink
+  lookup confirms the billed amount (**not built**), or (B) `CCBILL_WEBHOOK_IPS`
+  is set and the address header has been proved against the real platform end
+  to end (a forged request refused, a CCBill test post accepted; "Prove the
+  address header" in the doc).
+- `webhookConfigProblem({ salt, allowlist, env })` makes the function answer
+  500 "Webhook not configured" without `CCBILL_SALT`, and, when `DENO_ENV` is
+  `production`, without `CCBILL_WEBHOOK_IPS` (IPv4 addresses and IPv4 CIDRs
+  only). The caller's address is read from one header, named by
+  `CCBILL_WEBHOOK_IP_HEADER` (default `cf-connecting-ip`), taking the
+  right-most hop (`clientIpFromHeaders`): never `x-real-ip` and never the left
+  end of `x-forwarded-for`, which the caller writes. Which header the host
+  overwrites is a fact to measure, not assume.
+- A sale is fulfilled on `NewSaleSuccess` after the amount and currency match
+  the server's table; `Refund` (full amount only), `Chargeback` and `Void`
+  reverse through `reverse_gem_purchase`. CCBill has no restore path: unlike
+  Stripe, a reversal there stays until someone restores it by hand.
+- `20261212110000_one_purchase_per_payment_reference.sql` makes
+  `purchases.payment_intent` unique (a partial index, NULLs excluded). For
+  CCBill that column holds the subscription id and `stripe_session_id` the
+  transaction id, so one captured digest used to mint a credit per fresh
+  transaction id; now a second row for one reference fails 23505 and the
+  webhook answers 500. It does not make a forged post safe (one credit at any
+  bundle the forger names is still one credit), which is what the gate is for.
+  The migration refuses to apply over existing duplicates and names up to
+  twenty; look first with
+  `SELECT payment_intent, count(*) FROM purchases WHERE payment_intent IS NOT NULL GROUP BY 1 HAVING count(*) > 1;`
+  (it must return no rows).
+
+**Stripe** (`create-checkout-session/` and `stripe-webhook/`), off unless both
+flags above say otherwise:
+- `supabase/functions/create-checkout-session/` — creates the Stripe session,
+  verifies the JWT, validates the origin
 - `supabase/functions/create-checkout-session/checkoutGuards.js` — its
   security decisions, pure and tested: origin allowlisting (exact match only —
   `success_url` is built from it, so a prefix comparison would turn a completed
   checkout into an open redirect), own-property bundle lookup (a bare
   `TABLE[id]` returns a truthy function for `constructor`/`toString`, sails past
-  the `!bundle` check and prices the session from `undefined`), and the
-  one-per-account refusal. The gem table itself deliberately stays in
-  `index.ts`, because `gemBundles.test.js` regex-parses it from there to guard
-  price drift across all four tables: both edge functions' `GEM_BUNDLES`,
-  `src/components/Shop.jsx`'s `GEM_BUNDLES` and `src/utils/purchaseAnalytics.js`'s
-  `BUNDLE_PRICES` (the revenue event's value).
+  the `!bundle` check and prices the session from `undefined`), the
+  one-per-account refusal and the provider gate. The gem table itself
+  deliberately stays in `index.ts`, because `gemBundles.test.js` regex-parses
+  it from there to guard price drift across all **six** tables: the
+  `GEM_BUNDLES` of `create-checkout-session`, `stripe-webhook`,
+  `ccbill-checkout` and `ccbill-webhook` (all four must be identical),
+  `src/components/Shop.jsx`'s tiles and offers, and
+  `src/utils/purchaseAnalytics.js`'s `BUNDLE_PRICES` (the revenue event's value).
+  The server tables are the only prices; `GEM_BUNDLES` includes
+  `starter_bundle` (one per account, below).
 - `supabase/functions/stripe-webhook/` — handles `checkout.session.completed`
   and credits gems via `fulfill_gem_purchase()`, which records the purchase
   and credits it in one transaction (a failed credit rolls the row back, so
@@ -496,6 +743,14 @@ lg.
   and `charge.dispute.funds_reinstated` put the gems back via
   `restore_gem_purchase()`; without them a reversal is permanent, since
   fulfillment is idempotent on `stripe_session_id` and cannot re-credit.
+- **A reversal and its restore are symmetric.** `reverse_gem_purchase` clamps at
+  the buyer's balance (gems already spent on server-recorded Shortcuts are not
+  there to take) and writes what it actually took to `purchases.gems_reversed`;
+  `restore_gem_purchase` gives back exactly that
+  (`20261212110100_restore_what_was_reversed.sql`). A NULL figure, a purchase
+  reversed before the column existed, restores the whole bundle as it always
+  did. The balance row is locked before it is read, so a Shortcut bought at
+  the same moment cannot slip between the read and the debit.
 - `supabase/functions/stripe-webhook/eventRouting.js` — the decision layer
   (which event means fulfil / reverse / restore / ignore), extracted as pure JS
   with no Deno or network imports so Vitest can reach it. `vitest.config.js`
@@ -543,19 +798,38 @@ lg.
   lookups fail closed (503, "you haven't been charged") for the starter until
   the SQL exists. It also needs `SUPABASE_SERVICE_ROLE_KEY`, which hosted edge
   functions get by default.
-- `src/utils/stripe.js` — `redirectToStripeCheckout(bundleId)` gets user's JWT and calls edge function
-- `src/components/PurchaseSuccess.jsx` — after the return from Stripe, checks
-  for the webhook's row, backing off while it is pending (`pendingPollDelay`:
-  4 s, then 15 s, then 30 s, about ten minutes in all) and saying what is true
-  in each phase (pending, refunded, refunded as a duplicate, disputed). On
-  landing it leaves a per-tab marker (`src/utils/pendingPurchase.js`,
-  sessionStorage, a day's life) that `settlePendingPurchase()`
-  (`src/hooks/settlePendingPurchase.js`) settles on each return to the tab, so
-  a buyer who left the screen early still gets the gems without a reload — or
-  hears why not. With `VITE_SUPPORT_EMAIL` set, the screen offers a mailto
-  carrying the checkout reference.
 
-Gem bundles are defined server-side in the edge function (prices cannot be tampered client-side).
+**Coming back from a checkout.** `src/lib/purchaseReturn.js` reads the address
+before any effect strips it: `purchaseReturn(search)` is `{ kind: 'stripe',
+sessionId }` (Stripe's `success_url` names the session), `{ kind: 'paid' }`
+(CCBill's Approval URL is one fixed address, so the buyer lands on a bare
+`/?purchase=success` and no payment is named; `purchaseReturn.test.js` parses
+the Approval and Denial addresses out of `docs/payments-ccbill.md`), or
+`{ kind: 'cancelled' }`.
+- A Stripe return opens `src/components/PurchaseSuccess.jsx`, which checks for
+  the webhook's row, backing off while it is pending (`pendingPollDelay` in
+  `src/utils/pendingPurchase.js`, on the boot path, which the screen
+  re-exports: six checks 4 s apart, four 15 s apart, then every 30 s, about ten
+  minutes in all) and says what is true in each phase (pending, refunded,
+  refunded as a duplicate, disputed). On landing it leaves a per-tab marker
+  (`pendingPurchase.js`, sessionStorage, a day's life) that
+  `settlePendingPurchase()` (`src/hooks/settlePendingPurchase.js`) settles on
+  each return to the tab, so a buyer who left the screen early still gets the
+  gems without a reload, or hears why not. With `VITE_SUPPORT_EMAIL` set, the
+  screen offers a mailto carrying the checkout reference.
+- A `paid` return has nothing to look up, so it gets a **watch**:
+  `createPaymentWatch` re-reads the account's gem balance on the same schedule
+  until the gems turn up or the checks run out, and says so in the House voice
+  (`PAYMENT_NOTICE`: "Checking your payment" once, a stalled notice at the end,
+  `confirmedNotice` when the gems land; announcements, plain, naming the
+  processor and promising no time). It starts only from the sign-in's
+  `reconcile()` (after the cloud save has decided), polls only while the tab
+  is in view and resumes on `visibilitychange`, ends silently on sign-out or
+  another account, and App cleans the address for every kind of return.
+  `appWiring.test.js` pins those starting points.
+
+Gem bundles are defined server-side in the edge functions (prices cannot be
+tampered client-side).
 
 Rules on the client side of the money:
 - **Gems come in through `creditGems`, always.** A reversal whose gems were
@@ -569,16 +843,34 @@ Rules on the client side of the money:
   `lastSyncedServerGems` (spent gems are never restored by re-reading the
   server), applies a fall as a reversal, and drops a balance read for an
   account the save no longer belongs to (sign-out and sign-in mid-request on
-  a shared device).
+  a shared device). App never calls it, or `reconcilePartyDoor`, directly: the
+  sign-in goes through `src/lib/applyServerBalances.js` (`fetchAndApplyServerGems`,
+  `applyPartyDoor`), which re-reads the save first (see Two tabs). A balance is
+  read with the save's mark taken beforehand and dropped when the mark has
+  moved since, so a reply that landed after another tab's credit or a Shortcut's
+  spend is read afresh rather than taken for a refund or a purchase.
 - **The revenue event fires once per checkout session**
   (`trackPurchaseOnce`, a localStorage mark per session id), whichever of the
   purchase screen and `settlePendingPurchase` sees it complete first.
 - **Reset All Progress keeps what was paid for** (`keptThroughReset`: gems,
   gems owed, Premium and Legendary packs, a running Coin Doubler, cosmetics,
-  this season's Premium Pass) and the claim ledgers that would otherwise let
-  the same tiers and challenges be claimed again. Settings words its
-  confirmation from the same object (`src/lib/resetSummary.js`), so the copy
+  the Shortcut flags (`instantOpen`, `decksUnlocked`, `storageUnlocked`,
+  `bonusDeckSlot`, and the `firstConvenience` ledger), this season's Premium
+  Pass) and the claim ledgers that would otherwise let the same tiers and
+  challenges be claimed again. The Shortcut flags are kept because the
+  account's own record of the purchase (`convenience_unlocks`) is untouched by
+  a reset: a cleared flag sold the same thing twice, charging gems here and
+  nothing there. Streak shields, rerolls and walk skips are used up, not
+  kept. Settings words its confirmation from the same object
+  (`src/lib/resetSummary.js`, which lists the kept Shortcuts), so the copy
   cannot promise more or less than the reset does.
+- **Battle results are the client's word.** `sync_battle_result` takes
+  `won` from the browser, so it is braked, not proved: five results a minute,
+  one counted result per 20 seconds and 200 per 24 hours
+  (`20261212110200_battle_result_brakes.sql`, through `consume_rate_limit`).
+  Nothing money-bearing reads those columns, only the ranking. The remaining
+  fix is a reward ticket issued when the battle begins, as `record_pack_win`
+  does (`20261205210000`); it needs the client to carry the ticket to the result.
 
 ### Store & progression
 
@@ -598,10 +890,55 @@ Rules on the client side of the money:
   `REPEAT_BUY_MS` in `src/components/StoreTile.jsx`. The confirm and its
   guards are one hook, `useGemConfirm` (same file), which `useStoreBuy` is
   built on and which every other gem spend uses too: the Shop's Shortcuts
-  (`BarTab.jsx`), a paid quest reroll (`Challenges.jsx`) and the Back Room's
-  skip. A new gem spend goes through it; none spends on a single press.
-  When the server charges other than the quote, `adoptConvenienceReceipt`
-  takes the difference by the debt rules (a refund through `creditGems`).
+  (`src/components/BarTab.jsx`), a paid quest reroll (`Challenges.jsx`) and
+  the Back Room's skip. A new gem spend goes through it; none spends on a
+  single press.
+- **Shortcuts are charged on the page and settled by the account.**
+  `buyConvenience` (like the Back Room's `skipCrawlTimer` and a paid quest
+  reroll) takes the gems and sets the effect at once, then `sendShortcut`
+  asks the server (`buy_convenience`, a nonce per purchase, prices and daily
+  caps in SQL, mirrored by `src/lib/convenience.js`) and
+  `adoptConvenienceReceipt(data, quoted, forUserId, sku)` reads the answer for
+  the account that made the charge, by the debt rules: a charge other than the
+  quote moves the balance by the difference (a refund through `creditGems`),
+  `owned` refunds the quote, and `short` (the account's purchased pool could
+  not cover it) drops the pending charge and, for Binder space alone, also
+  refunds the quote, takes `storageUnlocked` back and announces
+  `BINDER_REFUSED_NOTICE`. `packSync.convenienceRefusal` tells those two
+  refusals apart by their PT403 message; any other error leaves the charge to
+  the next reconcile, and a change to those messages has to change it and
+  `packSync.test.js` together. Refusals need `20261205191100_pack_spend_races.sql`.
+- **Binder space is priced from the purchased pool, not the wallet.**
+  `settle_pack_open` caps the binder from the account's unlock, and
+  `buy_convenience` records the unlock only when it can debit `user_gems`
+  (bought gems; `lastSyncedServerGems` is the pool as the save last read it),
+  so a Binder space paid with earned gems was a charge for a flag the server
+  never honoured. `POOL_PRICED_SHORTCUTS` names the shortcuts like that, and
+  `boughtGemsShort(state, item)` is true when the mark less this page's
+  unanswered charges (`inFlightCharges`, in memory; never the persisted
+  `pendingGemCharges`, which can outlive their receipts and would refuse a
+  purchase the pool covers) is under the price. `buyConvenience` answers in
+  this order: unknown, short, owned, pool, before any gem moves; the Shop's
+  tile draws from the same answer (`BINDER_POOL_LINE`, and
+  `BINDER_POOL_LINE_TILL_CLOSED` while `paymentProvider()` is `'none'`), so the
+  two cannot disagree, and a press that gets through anyway is refused with
+  the toast `SHORTCUT_REFUSED.pool` (`BarTab.jsx`; one title line and two of
+  description is all a toast over a dialog has room for, which is why the tile
+  carries the whole explanation). Deliberate for now: earned gems cannot buy
+  Binder space, and letting them is a product decision that also needs a server
+  change.
+- **The in-flight record, and what the Back Room's skip cannot do.**
+  `inFlightCharges` is module state beside the store, in no `SAVE_FIELDS`,
+  `partialize` or cloud payload; a request releases its entry when it settles
+  (before its answer is read), and a reset, a sign-out and another account's
+  sign-in forget the lot. The Back Room's skip is not covered by the pool
+  rule: nothing in SQL ever sets `pack_wallet.crawl_gate_until`, so the server
+  answers `no walk to skip`, its receipt is always empty, and its charge waits
+  for a reconcile. Tests: `shortcutReceipts.test.js` (each way of buying
+  through to the server's answer, `syncConvenience` mocked), `BarTab.test.jsx`
+  (the tile, its two plain lines, the refusals) and `gameStore.test.js`; a
+  file that touches the record calls `get().resetProgress()` in `beforeEach`
+  before putting the state back, because the record is not part of the state.
 - **Quest rerolls stack.** The free swap and each paid one are kept in order
   per period (`questRerolls`: `dailySwap` plus `dailyPaid`, the same weekly;
   `src/lib/questReroll.js`) and applied in order wherever a board is shown,
@@ -641,12 +978,19 @@ Rules on the client side of the money:
   attack with ready creatures in any order. End Turn is the one turn control,
   glass while a move is left and brass once none is (`hasMoveLeft` in
   `GameBoard/turn.js`, which also owns `energyForTurn`)
+- Energy has one source: `playerEnergyForTurn(turn, { modifier, rule })` in
+  `turn.js` (the curve, the night's `openingBonus`, which is turn 1 only, and
+  the house rule's energy, capped at 10) serves the deal, each later grant and
+  the rail's maximum, visible and sr-only; the rail once read "4/3" on a turn
+  that had dealt 4. Chuck's opening budget reads the same `openingBonus`
 - Card abilities: taunt, piercing, shield, stealth, protect, fury, swarm,
   royal; their rules text lives in `src/lib/abilities.js`
 - `battleStatsRef` accumulates damage/healing/cardsPlayed/damageTaken per game for challenge tracking
 - On game end, calls `recordBattleResult(won, damageDealt, healingDone, finalHP, cardsPlayed, damageTaken)`,
   which returns `{ xpGain, coinsGain, progress }` (`progress` is `addXP`'s
-  account of the level, bar and bonus coins, which the result panel draws)
+  account of the level, bar and bonus coins, which the result panel draws), and
+  `syncBattleResult` reports it to the account for the ranking: the server takes
+  the browser's word, so it is braked, not proved (see Monetization)
 
 **A game is dealt from a snapshot.** The deck and the difficulty are read from
 the store once, at the deal, keyed on `gameId` (Play Again bumps it). The deal
@@ -665,6 +1009,59 @@ its first turn. Two traps to know about: the opponent-turn write-back must
 re-ready its stale copy of the player's field or surviving creatures brick
 permanently, and the opponent's field is readied *after* its attack wave, so
 cards it played that turn still sit out the turn they arrived.
+`describeCantAttack(card)` (`src/utils/battleUtils.js`) is the one place that
+words a refusal and is null exactly when `canAttack` is true; `selectCardForAttack`,
+`attackTarget` and `attackOpponentDirectly` all ask it, so a tap, the keyboard
+and a stale selection get the same answer ("Let it come to you", "Still
+finding the floor", "Needs a minute", "Still blushing", "Sleeping it off",
+"Nothing to swing").
+
+**Chuck's table holds only creatures and traps.** His plain specials (heal,
+buff, draw, On the Tab) settle through `playPlainSpecial` in
+`src/lib/barService.js`, pure and with `commitBarSpecial`'s result shape;
+`executeOpponentTurn` runs `playPlainSpecial(...) || commitBarSpecial(...)`,
+and a special nothing resolves is spent with a log line, so none can sit among
+his creatures as a target with no health. His opener is `openerFirst(deck)`
+(`GameBoard/turn.js`): the first non-special card of his deck, or an empty table
+for a deck of specials. On the Tab costs him no bill, because nothing is dealt
+to a side with no hand (`chuckCrew.test.js` still greps for `commitBarSpecial`).
+
+**The board and Pub Brawl share modules, and a stored replay is the reason to
+be careful.** The PvP edge functions bundle `src/lib/combat/engine.js` with what
+it imports (`arrivals.js`, `barService.js`, `battleUtils.js`,
+`GameBoard/turn.js`), the replay codec and the generated `combat/catalog.js`
+(`pvp/decks.js` reads it; `catalog.test.js` fails once a card's combat fields
+move and the file does not). Each function carries its own copy from the moment
+it was deployed (see Deploy and drift guards), and walks a stored match again
+against the hashes it recorded for as long as the replay is kept. A change to
+what those compute for an existing input needs an `ENGINE_VERSION` decision (the
+SQL `replay_put` checks the literal version too) or an option whose default
+keeps the old result; an additive export (`describeCantAttack`,
+`playPlainSpecial`, `openerFirst`, `playerEnergyForTurn`) is safe.
+
+**The live example is Eggnog.** `resolveArrival({ keepEarnedHangover })` makes
+its Nice coin hand back only the sitting its own pour added, not a hangover the
+target had earned by swinging. It is off by default, and only GameBoard's two
+arrival calls (the player's play and Chuck's wave) pass true, because a stored
+replay's hash was taken with a Nice coin that woke a bear already sitting out.
+So a Pub Brawl match and a single-player game differ in that one rare case,
+**on purpose, until the owner decides to move the engine over**: a bump makes
+every stored replay answer `incompatible`, and it takes a new migration for
+`replay_put`'s literal, the option passed in `engine.js` and the "in a PvP
+replay" block of `arrivals.test.js` rewritten. That file pins both modes and a
+real engine-and-codec walk (state hash `ce84f265`), and `GameBoard.test.jsx`
+pins the board's two sites.
+
+**The balance sim has the old opener.** `src/utils/battleSim.js` (`makeSide`)
+seats `deck[0]` of any type, a special included, and settles On the Tab
+through `commitBarSpecial` with no hand, so it does not play the board's rules
+yet; `getValidTargets` still treats any non-trap card as a target for the same
+reason. The seeded corridors that read it (every new card between 45% and 58%
+in `src/data/naughtyList.test.js` and `src/data/afterHoursCards.test.js`) are
+sensitive to that filter, so whoever brings the sim in line (seat
+`openerFirst(deck).opener`, settle specials with `playPlainSpecial(...) ||
+commitBarSpecial(...)`, then tighten the filter) must re-measure and re-seed
+them in the same change.
 
 **Cards on the board.** `TeddyCard variant="board"` is the table layout: the
 rows are zoomed to fit the felt (0.64 on a 320px phone), so the cost (paid)
@@ -777,24 +1174,280 @@ Daily/weekly challenges use real stats from the store:
   resets one whose stamp has moved on: an un-stamped week once left "Collect N
   New Cards" satisfied and re-claimable every rotation
 
+### Pub Brawl: what the server decides
+
+Pub Brawl is the live, rated game. The player sends intents to `pvp-queue`,
+`pvp-invite`, `pvp-action` and `pvp-timeout` (shared glue:
+`supabase/functions/_shared/pvp.ts`), which run the client's own engine
+(`src/lib/combat/engine.js`) and store the result. This section is what they
+check instead of trusting.
+
+**Which cards a rated deck may hold** (`fieldable` in `pvp.ts`, which calls
+`judgeDeck` in `_shared/pvpOwnership.js`: pure JS with explicit `.js` import
+extensions so Vitest and Deno both load it; its header is the long version).
+Every card must be a starter (`STARTER_IDS`, equal to `FRESH_START.cardIds`); in
+the pack ledger `pack_owned`, which only `settle_pack_open` writes (the server
+rolled that pack); a Battle Pass card the save claims (`PASS_CARD_IDS`, a
+literal list with a parity test); or one of at most **K** more that only the
+cloud save vouches for. A seasonal card must also be in season
+(`open_card_pack`'s snapshot; a deck with no `BUNDLED_SEASON_IDS` card is
+decided without it).
+
+`put_player_save` takes any JSON, so the save proves nothing by itself: it is
+believed only as far as an honest account could have come by cards the server
+never saw, which means the daily login (it draws unowned cards). K is bounded
+by the account's age (`claimAllowance`, from `dailyCardCeiling`, a search over
+every claiming pattern through the real `resolveLogin`, so retuning the streak
+or the reward table retunes it, once the pvp functions are redeployed: they
+bundle those files, see Deploy and drift guards): 1 for a new account, 3 at a
+day, 6 at three, 12 at ten, 27 at thirty, counted per deck, because a false
+refusal of an honest player costs more than the cheating it stops. The age is
+auth's `created_at` (`auth.admin.getUserById`, so `SUPABASE_SERVICE_ROLE_KEY`),
+asked only when a deck needs more than a new account's one card.
+
+A read that fails (`pvp_save_of`, `pack_owned`, the age, or the season for a deck
+that needs it) throws: the function answers 500 `{ ok: false, error: 'server' }`
+with a Sentry report, never "you own nothing". A player sees one of three
+`DECK_REFUSALS` ("That deck has a card you do not own.", "...a seasonal card that
+is out of season.", "The house cannot confirm you own every card in that deck.
+Swap some out."). Only `pvp-queue` and `pvp-invite` call `fieldable`. The pvp
+RPCs are service-role only, so it is the one gate: SQL `pvp_deck_ok`,
+`pvp_enqueue` and `pvp_invite_create` check shape only, and any new caller must
+run `judgeDeck` first.
+
+**Deliberate, not oversights.** Battle Pass cards are free to claim; an account
+past about ten days is believed whole; a device clock moved to an unclaimed date
+claims the daily again; `settle_pack_open` ledgers for any signed-in caller (30
+a minute) without checking that a pack is held, so a forger can fill the ledger
+within days; a pack rolled on the client when the roll was unreachable is in no
+ledger. The end state is for the server to grant the daily and pass cards itself
+and gate `settle_pack_open` on a held pack: **server-held pack inventory is an
+open owner decision**, as is `report_ladder_result` trusting the challenger
+(`publish_ghost` checks a deck's shape only). The cloud save is therefore read
+server-side, only to bound a claim; the header of
+`20261023000000_cloud_saves_and_rank.sql` ("nothing on the server reads it to
+grant") predates that and stays, being an applied migration.
+
+**What the functions answer.** `bad` (400: the body is not a JSON object),
+`slow` (429: the action budget, or the emote budget of 6 in 30 seconds through
+`pvp_rate('pvp_emote')`, `20261212120300`; an emote bumps the match version under
+whoever is mid-move and dropping the bump would change every stored replay hash,
+so the engine is left alone and the emote is rationed), `server` (a failing
+`rpc()` answers `{ ok: false, error: 'server', message: SERVER_LINE }`, with
+`SERVER_LINE` from `src/lib/pvp/lines.js`; an uncaught throw is a 500
+`{ ok: false, error: 'server' }` with no message), and the open reasons `taken`
+and `busy` from `pvp_open_direct`.
+
+What Sentry is told, and so what to search for: `pvp-rpc:<name>` is the
+database's own words from a failed `rpc()` (`pvp_close_orphans` reports under it
+too, except where it is simply not migrated in yet, which is not a fault),
+`pvp-<function>` (`pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout`) is an
+uncaught throw, `pvp-timeout` is also one match the sweep could not end (the
+sweep goes on to the next), and `pvp-invite-fill` is a lost invite fill, the
+fallback described below.
+
+A stored move is small: `intentForStore` (`src/lib/pvp/authority.js`) builds it
+field by field (`type`, `instanceId`, `attackerId`, `targetId`, `tauntId`,
+`toss`) and refuses a field in a shape the engine cannot read.
+`INTENT_STORE_MAX_BYTES` (2048) equals the CHECK `pvp_actions_intent_size`
+(`20261212120200`, `NOT VALID`, so old rows are not scanned; the file prints the
+count and `VALIDATE` steps), and `authority.test.js` fails if they drift. **A new
+engine intent field must be added to `intentForStore` or it is silently
+dropped.** `src/lib/pvp/decks.js`'s `KNOWN` holds a card's id and the integer it
+is filed under; `decks.test.js` checks every catalogue card is served.
+
+**No match without two seats.** `pvp_players.user_id` cascades, so deleting an
+account used to leave its match `active` with one player, locking the survivor
+out of the queue and every invite. `pvp_close_orphans()` (`20261212120000`)
+finishes every active match with fewer than two players (the survivor wins by
+forfeit; nothing is settled, so no rating moves and no slip or replay is
+written) at the start of each `pvp-timeout` sweep, inside `delete_my_account`,
+and once as a repair in its own migration. `delete_my_account` has one definition
+(`20261212120100`; its header lists what it clears, including the player's name
+on their slips, which becomes "A former regular"). Names inside a finished
+match's state and log and an opponent's saved replay stay, since a replay's hash
+covers the seat names.
+
+`pvp_lock_players` (`20261212120400`) takes a per-player transaction lock, lower
+id first, in `pvp_open_match` and `pvp_open_direct`, so two openings sharing a
+player cannot both pass `pvp_busy`; `pvp_open_direct` also spends the invite in
+that transaction (`spent: true`), and the edge function fills the invite itself
+only when the marker is missing. Anyone redefining `pvp_rate`,
+`delete_my_account`, `pvp_open_match` or `pvp_open_direct` starts from
+`20261212120300`, `20261212120100` and `20261212120400`. `pvp-timeout` and
+`replay-prune` are called by a scheduler with `x-pvp-cron-secret`
+(`PVP_CRON_SECRET`, `verify_jwt = false`; see Deploy and drift guards), and
+`supabase/functions/_shared/pvp.test.js` is the pattern for testing the Deno glue
+under Vitest (it mocks the esm.sh client, `jwt.ts` and `sentry.ts`).
+
+### Replays and sharing
+
+A night is a stored replay; **kept** means starred or shared in any way. A
+player keeps at most 50 (the 51st star or share answers `full`; a night already
+kept takes no new place), and starring, sharing and stopping a share spend one
+pace of 30 in 10 minutes (`slow`). Saving is paced at 60 an hour through
+`replay_throttle` **before** the engine walk, so a flood costs a counter, not an
+engine run (`20261212140100`). `replay_prune(p_owner)` ranks only that player's
+tapes (`140200`) and `replay_summary` answers at most two names of 24 characters
+whatever the log holds (`140300`). `replay_unshare` (`140400`, owner only) takes
+the link off for good (sharing again mints a new code), turns the privacy back to
+participants and leaves a star alone: it is the only way a shared night stops
+counting. Deploy the `replay` function after all five migrations (`140000` to
+`140400`); until `replay_unshare` exists the function answers `server` for the
+unshare op, which the player reports as a share it could not stop.
+
+The save path is `answerSave` in `supabase/functions/replay/guards.js`, and the
+order is the point: `logProblem` (`src/lib/replay/codec.js`: at most 8192 bytes
+of compact JSON, a plain object, `v` equal to `ENGINE_VERSION` else
+`incompatible`, a finite seed, two decks of 1 to 40 ids, exactly two string names
+of at most `REPLAY_NAME_MAX` (64) characters, plain intent rows), then the pace,
+then the walk in a `try`/`catch` (`bad`, which also checks the client's own
+hash), then `cleanName` on both names (cut to 24 characters, "You" and "Them"
+when too little is left). A name that changed is re-walked under the clean
+names, stored under the **new** hash and checked by `logProblem` again.
+`compileTape` (`src/lib/replay/houseTape.js`) uses the same `cleanName`, and
+`nightTitle.js` is the only place a row's names become a title. Codes: `auth`,
+`bad`, `size`, `incompatible`, `deck`, `hash`, `slow`, `full`, `missing`,
+`private`, `server`. `guards.test.js` pins the order.
+
+**Who may watch.** A friends or public tape is watchable by viewers who follow
+the owner (befriending writes a follow each way). A blocked pair is excluded from
+the follows branch and the feed, and `follow_player` refuses a blocked pair with
+the answer an unknown code gets, so a block is not announced (`20261212140000`,
+which also stopped `replay_share` turning an unknown privacy into `public`). A
+public share link is an address anyone may hold: a block does not touch it, and
+it dies when the night is unshared. Stopping a share is not counted in analytics
+(`SHARE_OUTCOMES` has no value for it). Open to a stranger holding a ghost code,
+by design: the lineup, a challenge and a gang tag. `check-migrations.sh` pins the
+SQL side ("a block closes the follow path", "replay limits", "replay_prune ranks
+the saver's tapes", "replay_unshare").
+
+### Social identity and data export
+
+- **Taking a deck off the bar.** `unpublish_ghost()` (`20261212150000`) deletes
+  the caller's `ghost_decks` row, so the dare link stops answering and no new
+  fight, challenge or cup draw can open against the deck (a ticket already open
+  keeps the deck it was dealt and still settles; the rating stays). It also
+  deletes the follows made through the dead code, except a pal's, and only when a
+  deck was removed, so a retry changes nothing. The control is "Take it off the
+  bar" in `SocialHouse`, a two-press button (armed for 6 s) with the double-tap
+  and key-repeat guards; against an old server it says "This server cannot take
+  a deck down yet. Yours is still on the bar."
+- **Who sees a linked handle** (`20261212150200`). A pal sees both the Discord and
+  X handle (`list_friends`, `find_players`); a stranger sees a Discord handle only
+  by typing all of it into `find_players` (exact, case folded, 2 to 32
+  characters, never a substring: a partial match would be an oracle for the
+  masked name); the X handle is never searchable; `suggest_friends` and
+  `list_friend_requests` no longer return `discord_name`. `handleVisibility` in
+  `src/lib/social/friends.js` prints that rule to the player, so change the SQL
+  and the line together.
+- **Names other players read** (`20261212150100_clean_names.sql`).
+  `social_clean_name` strips control, bidirectional and invisible format
+  characters and angle brackets from a linked login's display name, falling back
+  to "Linked". Its character sets are written as backslash-u escapes, and
+  `src/lib/social/hiddenCharacters.test.js` fails if a migration that mentions
+  `social_clean_name`, or the harness, holds a raw control, format, separator,
+  combining or filler character (the harness runs its Unicode cases only on a
+  UTF8 database and prints a NOTICE when it skips). `social_name_reserved` keeps
+  the house's own names (an optional leading "The", letters only, look-alike
+  digits folded) out of `set_player_username` ("That name is spoken for") and
+  `upsert_player_profile` (`Player_<uid8>` instead). Names are not unique: every
+  account is "Fresh Meat" before it picks one.
+- **The export** (`export_my_data`, `20261212150300`) returns every user-keyed
+  table's own rows: never a secret or a capability (keys, codes, payment
+  references, tokens), other players by display name only, and a `left_out` note.
+  Three tables are left out on purpose (`push_debounce`, `push_hourly`,
+  `pvp_views`). `scripts/check-migrations.sh` fails when a table with a foreign
+  key to `auth.users` is neither read by the export nor on that list (a second
+  guard covers non-FK `user_id` tables, with `pvp_actions` and `rate_limits`
+  allowed), so **anyone adding a user-keyed table extends `export_my_data` in a
+  new migration or adds it to the list with a reason.** `AccountData` builds its
+  download sentence from `EXPORT_PARTS`, and `AccountData.test.jsx` derives the
+  sections it expects from the newest migration defining `export_my_data`.
+
+### Push
+
+`supabase/functions/send-push/` is called by a database webhook with the service
+role key as the bearer; its decisions are `deliver.js` (pure, tested) and
+`index.ts` is the glue. The bearer is compared in constant time to
+`SUPABASE_SERVICE_ROLE_KEY` or `PUSH_SERVICE_ROLE_JWT`, on top of
+`verify_jwt = true`, so a player's token or a forged role claim cannot send a
+ping. Without `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` it
+answers 503 "unconfigured"; the browser's half is `VITE_VAPID_PUBLIC_KEY`
+(`docs/PUSH_SETUP.md`).
+- **Where a ping may go.** Only a push service's own hosts: `fcm.googleapis.com`,
+  `*.push.services.mozilla.com`, `*.push.apple.com`, `*.notify.windows.com`
+  (`PUSH_ENDPOINT` in `deliver.js`, matched from the string start to the first
+  slash). The same list is in SQL as `push_endpoint_allowed` (`20261212160000`),
+  and `deliver.test.js` runs both against one table plus a look-alike for every
+  literal dot (`check-migrations.sh` does too), so change all of them together.
+  `save_push_subscription` answers `slow` (more than 10 saves an hour), `missing`
+  or `unsupported` (a host off the list); a player keeps at most
+  `MAX_SUBSCRIPTIONS` (5), and a sixth new endpoint clears the oldest (there is no
+  "capped" any more). The migration deletes rows off the list or beyond a
+  player's newest five.
+- **Delivery.** `SEND_OPTIONS` is a 5 s timeout and a 1 h TTL; a 429, a 5xx or no
+  status is retried after 300 ms and 900 ms; a 404 or 410 drops the subscription.
+  The outbox row is marked sent only when a device took the push or none could be
+  tried. If every device failed it is left unsent and the function answers 503
+  `{ ok: false, reason: 'retry' }` with a `send-push: left unsent` warning in the
+  logs. **Nothing replays an unsent row** (an owner decision); to replay one by
+  hand POST `{"outbox_id": "<uuid>"}` with the service role key.
+- **A sign-out has to release the device's subscription.** A row is keyed
+  `(user_id, endpoint)` and only the signed-in player may delete it
+  (`delete_push_subscription` binds `auth.uid()`), so the release must run
+  while the session is still live, or a shared device keeps receiving a
+  departed account's pings until that account turns them off. The ways out that
+  keep the account are Settings' Sign Out and the provider's `logout` in
+  `auth.jsx`; deleting the account takes its rows with it (`delete_my_account`
+  deletes the auth user, and `user_id` cascades). Read both handlers for the
+  release, called directly or through a helper in `src/lib/push/client.js` (the
+  row goes through the `delete_push_subscription` RPC), and treat a sign-out
+  that leaves the subscription behind as a defect.
+
 ### Code Splitting & Bundle Weight
 
-Vite config uses `manualChunks` for animations/ui/state/effects (no `vendor`:
-it never matched, and emitted a 1-byte file). `effects` is canvas-confetti
-alone. **Howler is deliberately not in it**: its only importer is
-`src/utils/sounds.js`, which only GameBoard imports, so Rollup keeps it in the
-GameBoard chunk; grouped with confetti it downloaded with every dialog that
-celebrates, Daily Rewards' once-a-day auto-open included.
+Vite config uses `manualChunks` for `react` (react, react-dom and scheduler),
+`sentry`, `web-vitals`, `animations` (framer-motion), `ui` (Radix), `state`
+(zustand), `effects` (canvas-confetti) and `supabase` (the `@supabase` catch-all,
+with the exemption below); there is no `vendor`: it never matched, and emitted
+a 1-byte file. React is its own chunk because, left to chance, Rollup parked it
+inside the Sentry and Framer chunks and the age-gate entry then imported those
+whole libraries to call `useState`. **Howler is deliberately in no group**: its
+only importer is `src/utils/sounds.js`, which only GameBoard imports, so Rollup
+keeps it in the GameBoard chunk; grouped with confetti it downloaded with every
+dialog that celebrates, Daily Rewards' once-a-day auto-open included. Source
+maps are built hidden and moved to `sourcemaps/` beside `dist/` (gitignored,
+never served; `hideSourceMaps()` in `vite.config.js`).
 
-The screens and dialogs are lazy-loaded via `React.lazy()`: `GameBoard`,
-`DeckBuilder`, `TeddyCollection`, the nine dialogs (`Tutorial`,
+**The game is a lazy chunk.** `src/main.jsx` carries the legal pages, the
+landing, the door gate and the providers, and `App` is
+`lazy(() => import('./App.jsx'))`: the store, the menu and the card catalog.
+`index.html` preloads two chunks only, `react` and `supabase`
+(`modulePreload.resolveDependencies` also filters `sentry-` and `web-vitals-`
+out of any preload list: both are fetched on demand). A device with no answer
+at the door starts fetching App while the door is on screen
+(`DoorGate`, state `ask`, not under test); a returning player's pass renders
+the children at once, so the chunk is requested then and `BootScreen` covers
+the wait; a declined device fetches neither the door nor the game.
+`src/components/ui/coin.test.js` pins this by walking static imports: from
+`main.jsx` it must not reach App, the store, the menu or `productEvents`, nor
+the Sentry or PostHog SDKs, nor `game-chrome.jsx`; from `App.jsx` it must reach
+the menu and the coin and still not `game-chrome.jsx`.
+
+Inside App the screens and dialogs are `React.lazy()` too: `GameBoard`,
+`DeckBuilder`, `TeddyCollection`, `SocialHouse`, `PubBrawl`, `ReplayPlayer`,
+`Wardrobe`, `DailyFight`, `PurchaseSuccess` and the dialogs `Tutorial`,
 `CardPackOpening`, `PlayerStats`, `Settings`, `DailyRewards`, `Shop`,
-`BattlePass`, `Leaderboard`, `Challenges`) and `PurchaseSuccess`. GameBoard
-matters most: it is only reachable by tapping Battle, but a static import put
-it and its tail on the boot path for everyone, and dragged the `effects` chunk
-into index.html's modulepreload list. Further lazy edges: `cloudSave`
-(App, with the sign-in), `PasswordRecovery` (auth.jsx, a recovery landing
-only), `ForgotPassword` (Auth.jsx), the drawn achievement toast
+`BattlePass`, `Leaderboard` and `Challenges`. GameBoard matters most: a static
+import put it and its tail on the boot path for everyone, and dragged
+`effects` into the modulepreload list. The sign-in screen warms it when the
+browser is idle, because the practice hand is the way in for a new device
+(`Auth.jsx`). Further lazy edges: `cloudSave` (App, with the sign-in), the
+social client, presence, links and the push runtime (App, after sign-in),
+`productEvents` (and `web-vitals` behind it), `PasswordRecovery` (auth.jsx, a
+recovery landing only), `ForgotPassword` (Auth.jsx), `LegalPage` and
+`AdminDashboard` (main.jsx, by address), the drawn achievement toast
 (`src/lib/achievementAnnouncements.js`, with the first unlock), and Daily
 Rewards' card reveal (the Card Packs module, only on a day that draws cards).
 
@@ -803,63 +1456,94 @@ and `<BrassCoin>` (`src/components/ui/coin.jsx`, on TeddyCard's cost, and
 TeddyCard is on the menu) are leaf modules on purpose. `game-chrome.jsx`
 re-exports both, but **anything on the boot path imports the leaf, never
 game-chrome**: one such import put the whole of game-chrome in the entry
-chunk. `coin.test.js` walks the static imports from `src/main.jsx` and fails
-if game-chrome is reachable.
+chunk, and it is shared chrome for every lazy dialog, so it belongs behind
+them.
 
-Two more non-obvious things keep the entry chunk small. Change either at your
-peril:
+Three more non-obvious things keep the weight off first paint. Change any of
+them at your peril:
 
-- **posthog-js is imported dynamically, after the key check** (`src/utils/analytics.js`).
-  It is ~225 kB and does nothing without `VITE_POSTHOG_KEY`, so a static import
-  shipped a quarter-megabyte of inert SDK to every visitor. Because the import
-  now races startup, sends go through a bounded 50-entry buffer that flushes on
-  load — events fired before it arrives are queued, not dropped. A queued
-  event is not a sent one: `trackEvent`'s optional `onSent` runs only once
-  the SDK has it, and anything that tells a player a count was made (the
-  closed till's poll) waits for that. Every event passes `before_send`
-  (`src/lib/posthogScrub.js`, loaded with the SDK in the lazy
-  `posthogClient` chunk), which cuts every address and referrer to its
-  origin, first path segment and `utm_*` (another site: its origin), so
+- **posthog-js is imported dynamically, after the key and consent checks**
+  (`src/utils/analytics.js`). It is ~225 kB and does nothing without
+  `VITE_POSTHOG_KEY`, so a static import shipped a quarter-megabyte of inert SDK
+  to every visitor; and it stays unloaded until the device has allowed
+  analytics (`readConsent() === 'granted'`, `src/lib/consent.js`; a refusal
+  drops what is sent and what is queued). Because the import races startup,
+  sends go through a bounded 50-entry buffer that flushes on load: events fired
+  before it arrives are queued, not dropped. A queued event is not a sent one:
+  `trackEvent`'s optional `onSent` runs only once the SDK has it, and anything
+  that tells a player a count was made (the closed till's poll) waits for that.
+  Every event passes `before_send` (`src/lib/posthogScrub.js`, loaded with the
+  SDK in the lazy `posthogClient` chunk), which cuts every address and referrer
+  to its origin, first path segment and `utm_*` (another site: its origin), so
   invite, dare, replay and slip codes and a confirmation link's tokens never
   leave the device. `/flags` is off (`advanced_disable_flags`): it sent the
-  first address without passing `before_send`. Who PostHog is told the
-  player is follows the account (`useAnalyticsIdentity`, decided in
+  first address without passing `before_send`. Who PostHog is told the player
+  is follows the account (`useAnalyticsIdentity`, decided in
   `src/lib/analyticsIdentity.js` against what the SDK already holds), never
   while auth is loading.
-- **`@supabase/realtime-js` and `@supabase/storage-js` are aliased to local
-  stubs** in `vite.config.js` (`src/stubs/`). supabase-js imports both at module
-  top level and constructs them eagerly, so ~85 kB of websocket and file-storage
-  code shipped on first paint although this app only uses auth, `.from()` and
-  `.rpc()`. **If you need Realtime or Storage, remove the alias** — the stubs
-  throw with a message saying exactly that. `src/stubs/supabase-stubs.test.js`
-  reads the installed supabase-js and fails if an upgrade starts importing or
-  calling something the stubs do not provide.
-
-Measured end to end, these took first-paint JS from 950.98 kB / 294.93 kB gzip
-to 546.03 kB / 167.23 kB gzip.
+- **The Sentry SDK is a lazy chunk behind a gate** (`src/lib/sentry.js`; the
+  SDK and its scrubber are `sentryClient.js` and `sentryScrub.js`). Nothing is
+  downloaded unless this is a production build with a real `VITE_SENTRY_DSN`
+  and the door has let the device in (`initializeSentry`, called from
+  `DoorGate` beside PostHog's start): until then `captureSentry` drops every
+  error, because the crash screen sits outside the door and a device that was
+  turned away would otherwise report itself. For an admitted device an error
+  report goes whatever the analytics choice, scrubbed; the visit count (the
+  `BrowserSession` integration) and the 0.05 trace sample are analytics and
+  follow Allow and Refuse.
+- **`@supabase/storage-js` is aliased to a stub and `@supabase/realtime-js` is
+  swapped for one by a plugin** (`src/stubs/`, both in `vite.config.js`).
+  supabase-js imports both at module top level and constructs them eagerly, so
+  ~85 kB of websocket and file-storage code shipped on first paint although
+  this app's auth, `.from()` and `.rpc()` need neither. Storage is a
+  `resolve.alias` to `supabase-storage.js`. Realtime is the `realtime-split`
+  plugin (`enforce: 'pre'`, `realtimeSplit()`): it resolves
+  `@supabase/realtime-js` to `supabase-realtime.js` for every importer except
+  `src/lib/social/presence.js`, `src/lib/push/runtime.js` and
+  `src/lib/pvp/client.js`, which get the real client in a lazy
+  `RealtimeClient-*` chunk. **A fourth module that needs Realtime has to be
+  added to that list.** The stub's own error text and header comments still
+  say "aliased" and "remove that alias", which is true of Storage only. The
+  real package is built on `@supabase/phoenix`, which the `supabase` catch-all in
+  `manualChunks` would also swallow: both are exempted there, because left in it
+  ~26 kB (8 kB gzip) of websocket client shipped on every first paint behind a
+  stub meant to keep it off. `src/stubs/realtimeChunks.test.js` fails if either
+  returns to the preloaded chunk, and `src/stubs/supabase-stubs.test.js` reads
+  the installed supabase-js and fails if an upgrade starts importing or calling
+  something the stubs do not provide.
 
 Two runtime dependencies were also removed outright, because nothing consumed
 them: **react-router-dom** (no `Route`, `Link`, `useNavigate` or `useParams`
 anywhere — navigation is the `currentScreen` state in `App`) and
 **@tanstack/react-query** (no `useQuery` at all; the client existed only so
 `auth.jsx` could `invalidateQueries('user')`, a key nothing had registered).
-Removing both took the entry chunk from 273.19 kB / 78.07 kB gzip to
-243.30 kB / 69.19 kB gzip. Don't re-add either without a consumer.
+Don't re-add either without a consumer.
 
-Where it stands (`npm run build` with the e2e test keys, 2026-10-31, after the
-after-dark pass): the entry chunk is 298.61 kB / 91.68 kB gzip (286.19 kB /
-86.86 kB before it: the door's pure check and gate, the clock table, the rank
-table and the menu's and level-up toast's copy tables are on the boot path),
-CSS is 143.60 kB / 25.09 kB gzip, the GameBoard chunk (Howler inside, and now the
-result, banner and receipt tables) is 126.15 kB / 41.75 kB gzip, `TheDoor` is a
-5.74 kB / 2.54 kB gzip chunk that only a device with no answer fetches, and
-`animations`, `ui`, `state` and `effects` are unchanged. The checked-in `.env`
-inlines a longer Supabase URL and key, so that build reads about 0.4 kB bigger;
+Where it stands (`npm run build`, 2026-12-12, Vite 7.3.7, with
+`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` set to the placeholders the e2e
+config uses; Vite's own raw / gzip figures). What the page itself loads:
+`index-*.js` 57.00 / 20.26 kB, with `react` 142.41 / 45.83 and `supabase`
+128.72 / 32.92 on the modulepreload list, and `index.html` 18.22 / 6.06; CSS is
+157.38 / 27.39. What a returning player then fetches before the menu: `App`
+150.99 / 54.09 and what it imports statically (`gameStore` 112.79 / 36.96,
+`animations` 114.76 / 37.92, `ui` 29.55 / 10.04, `seasons`, `AuthField`,
+`medallion`, `NeonSign`, `paymentProvider`, each under 8 kB).
+
+On demand: `GameBoard` (Howler inside) 170.88 / 58.82, `TheDoor` 5.67 / 2.47
+(only a device with no answer), `SocialHouse` 42.41 / 12.41, `Shop` 34.70 /
+11.17, `Settings` 32.30 / 10.62, `PubBrawl` 15.34 / 5.44, `PurchaseSuccess`
+12.77 / 4.45, `cloudSave` 12.64 / 4.89, `effects` 10.67 / 4.28, `LegalPage`
+6.04 / 2.59, `RealtimeClient` 57.29 / 16.89, `sentry` 144.84 / 50.05,
+`web-vitals` 8.92 / 3.36 and `posthogClient` 226.58 / 75.58 (the last three
+behind their gates). Building with the checked-in `.env` inlines a different
+Supabase URL and key and reads 0.41 kB bigger on the entry (57.41 / 20.46);
 compare like with like. Re-measure and read the gzip column; a new chunk in
 index.html's modulepreload list, or a lazy module's code turning up in
-`index-*.js`, is the thing to look for.
+`index-*.js`, is the thing to look for. Figures from before the game was its
+own chunk (an entry of 298.61 kB, with the store and the menu in it) are not
+comparable.
 
-**Dependency advisories.** As of October 2026 `npm audit` reports 4 moderate,
+**Dependency advisories.** As of October 2026 `npm audit` reported 4 moderate,
 all one advisory: postcss-selector-parser's quadratic parsing of flat
 selectors (GHSA-rj75-hqrm-r3gf), reached through postcss-nested → tailwindcss
 → tailwindcss-animate, with no fix in Tailwind v3. It is a CPU-exhaustion bug
@@ -868,11 +1552,18 @@ CSS at build time, and no emitted chunk contains the parser, so exposure is
 nil; clearing it means Tailwind v4, which changes how the shipped CSS is
 generated. Before treating a new advisory as player-facing, check whether it
 reaches `dist/`: dompurify and fflate looked like they did, arriving through
-posthog-js, but no emitted chunk contains either.
+posthog-js, but no emitted chunk contains either. That count needs the registry
+to re-check (`npm audit`).
 
 Animations: the `animationsEnabled` store flag feeds `MotionConfig`'s
-`reducedMotion` at the root (`src/main.jsx`), so one switch governs every
-Framer Motion animation. The drifting menu teddies are deliberately CSS, not
+`reducedMotion` in `MotionPreference`, which App renders around every screen
+(`src/components/MotionPreference.jsx`), so one switch governs every Framer
+Motion animation in the game; the door carries its own `MotionConfig`, and
+`applyBootPrefs(readBootPrefs())` in `main.jsx` puts the saved motion, text
+size, colour-blind palette and table cloth on `<html>` from the persist record
+before the game chunk arrives (`src/lib/bootPrefs.js` reads that record and
+nothing else: importing the store there would put the card catalog back on the
+age-gate path). The drifting menu teddies are deliberately CSS, not
 Framer Motion — as JS-driven infinite animations they kept a phone's main
 thread 57% busy on an idle menu.
 
@@ -1017,25 +1708,229 @@ resolve, or a missing/duplicate `visual` or `scene`.
 
 ### Supabase Edge Functions
 
-Deploy with `supabase functions deploy <name>`. Required secrets:
-- `STRIPE_SECRET_KEY`
-- `STRIPE_WEBHOOK_SECRET`
-- `SUPABASE_URL`, `SUPABASE_ANON_KEY` (for JWT verification)
-- `SUPABASE_SERVICE_ROLE_KEY` (the webhook credits gems with it, and
-  `create-checkout-session` records the open starter checkout in
-  `checkout_holds`; hosted functions get it by default)
-- `ALLOWED_ORIGIN` (production domain for CORS/redirect validation)
-- `DENO_ENV=production` (without it `create-checkout-session` also accepts
-  the localhost dev origins)
+`supabase/functions/` holds eleven functions and `_shared/` (modules several
+of them bundle: `pvp.ts`, `jwt.ts`, `sentry.ts`): `create-checkout-session` and
+`stripe-webhook`, `ccbill-checkout` and `ccbill-webhook` (see Monetization),
+`pvp-queue`, `pvp-action`, `pvp-invite` and `pvp-timeout` (Pub Brawl), `replay`
+and `replay-prune`, and `send-push`. `npm run deploy:supabase` deploys them all
+(`supabase functions deploy <name>` deploys one). The gateway's JWT check is
+set in `supabase/config.toml`: **off** for `stripe-webhook` (Stripe signs the
+body, no Supabase JWT exists), `ccbill-webhook` (a digest and an address
+allowlist), and `pvp-timeout` and `replay-prune` (the scheduler's
+`x-pvp-cron-secret`, `PVP_CRON_SECRET`); **on** for `send-push`, `pvp-queue`,
+`pvp-action`, `pvp-invite` and `replay`. The two checkout functions have no
+entry and check the player's token themselves. A function the gateway lets
+through without a JWT has to authenticate its caller some other way, and a
+missing secret must fail closed: the CCBill webhook answers 500 "Webhook not
+configured" rather than accept.
+
+Secrets (`supabase secrets set`; a value is never written to a file, and
+`SUPABASE_*` names are the platform's, which hosted functions get by default):
+
+| Function | It reads |
+|---|---|
+| `create-checkout-session` | `PAYMENT_PROVIDER` (exactly `stripe` opens it), `STRIPE_SECRET_KEY`, `ALLOWED_ORIGIN`, `DENO_ENV`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (the starter checkout's hold lives in `checkout_holds`) |
+| `stripe-webhook` | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (it credits gems with it) |
+| `ccbill-checkout` | `CCBILL_ACCOUNT_NUMBER`, `CCBILL_SUBACCOUNT`, `CCBILL_FLEXFORM_ID`, `CCBILL_SALT`, `ALLOWED_ORIGIN`, `DENO_ENV`, plus the three `SUPABASE_*` above |
+| `ccbill-webhook` | `CCBILL_SALT`, `CCBILL_WEBHOOK_IPS`, optional `CCBILL_WEBHOOK_IP_HEADER`, `DENO_ENV`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` |
+| `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout` | `ALLOWED_ORIGIN`, `DENO_ENV`, `PVP_CRON_SECRET` (the scheduler-called ones), optional `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE`, and `PVP_TURN_MS` / `PVP_MULLIGAN_MS` (load tests only, `docs/LOADTEST.md`); the platform's `SUPABASE_JWKS` verifies session tokens (`_shared/jwt.ts`); `SUPABASE_JWT_SECRET` or `JWT_SECRET` exist on a local stack only |
+| `replay` | `ALLOWED_ORIGIN`, `DENO_ENV`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` |
+| `replay-prune` | `PVP_CRON_SECRET`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` |
+| `send-push` | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_SERVICE_ROLE_JWT` (the legacy service-role JWT a database webhook sends, for projects whose injected key is not a JWT; `docs/PUSH_SETUP.md`), `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` |
+
+`ALLOWED_ORIGIN` is the production origin for CORS and, for checkout, the
+redirect: matched exactly. `DENO_ENV=production` is what stops the functions
+accepting the localhost dev origins, and what makes the CCBill webhook demand
+its allowlist; unset, a function behaves as if on a laptop.
+
+### Deploy and drift guards
+
+Three things reach players on three schedules, and a change that spans them
+has to be ordered. **The web client** goes live when Vercel builds `main`
+(`vercel.json`); that is automatic only if the Vercel project is connected to
+the repository in its Git settings (`docs/LOCAL_CI.md`), otherwise it waits for
+`npx vercel --prod`. Browsers keep an old bundle for days, and a tab open
+across a deploy asks for chunks that are gone (see The shell), so an old client
+meets new SQL and functions for as long as that lasts. **Secrets and
+`supabase/ops/`** are applied by a person, always.
+
+**SQL migrations and edge functions** reach the project when
+`.github/workflows/deploy-supabase.yml` runs or when the owner runs
+`npm run deploy:supabase`. The workflow runs on a push to `main` that touches
+`supabase/migrations/**`, `supabase/functions/**`, `supabase/config.toml`,
+`scripts/deploy-supabase.sh` or the workflow file itself, and on
+`workflow_dispatch`; a push that touches only `src/` runs nothing there,
+although the edge functions bundle `src/` files (the last row of the table
+below).
+With Actions working, such a merge is the deploy (`migrate`, then `functions`,
+which `needs: migrate`), so what must come first (the duplicate query and
+`PAYMENT_PROVIDER` in the money row) is done before the merge, and Vercel builds
+the web client from the same merge whether or not that run succeeds. GitHub
+Actions on this account may be billing-locked (`docs/LOCAL_CI.md`), so look at
+the repository's Actions tab before assuming a merge reached the project;
+`npm run deploy:supabase -- --dry-run` lists what the project is missing and
+posts nothing.
+
+`scripts/deploy-supabase.sh` (the workflow's two jobs call it too: `migrate`
+with `--no-functions`, then `functions` with `--no-migrations`) applies every
+file after `BASELINE` (`20261107160000`) whose name the project's migration
+history does not list, in filename order, through the Management API (which
+records it), and **stops at the first answer that is not a 2xx**: a request that
+never connected is a failure, not a skipped file, because counting it once let
+the run finish green and the functions deploy against a schema missing a file.
+A file the database refuses therefore leaves every file after it unapplied and,
+in the workflow, the `functions` job unstarted, while the web client is out all
+the same. Then it runs `supabase functions deploy --project-ref <ref> --use-api`
+for every function, with the `supabase` CLI if one is installed and `npx
+supabase` (fetched from the registry) if not. Flags: `--dry-run`,
+`--no-functions`, `--no-migrations`.
+
+It needs `curl`, `jq` and `SUPABASE_ACCESS_TOKEN`, which acts on the production
+database: the workflow hands it to the two steps that run the script and
+nowhere else, has no workflow-level `env:`, and `deployScripts.test.js` fails if
+one returns. The target is `SUPABASE_PROJECT_REF`, and an empty or unset value
+(an Actions secret nobody created arrives empty) falls back to the project the
+script names instead of failing, so read the `Project:` line a run prints first
+(`--dry-run` prints it too) before trusting a green one. That project is also
+named by `supabase/config.toml`'s `[project] id`, by the tracked `.env`'s URL
+and by the fallback URL in `src/utils/supabaseClient.js` (a ref is an
+identifier, not a secret; whether that project is the one serving players is
+the owner's to confirm).
+
+**Files at or before `BASELINE` are never applied by the script.** A project
+built from an older `supabase/bootstrap.sql` can lack `20261107120000`,
+`130000`, `140000` and `160000`, which that file once left out. On a project
+lacking all four the script applies `20261110120000` and stops at
+`20261110130000_pvp_matches` (`relation "public.ladder_players" does not
+exist`), every file after it waits, and the web client is out regardless. Check
+before relying on the script, read-only (SQL editor or `psql`):
+
+```sql
+-- past_economy: 20261110130000 is applied. The four after it are, in order,
+-- what 20261107120000, 130000, 140000 and 160000 create.
+select to_regclass('public.pvp_matches') is not null as past_economy,
+       exists (select 1 from information_schema.columns
+               where table_schema = 'public' and table_name = 'players'
+                 and column_name = 'house_title') as house_title,
+       to_regclass('public.ladder_players') is not null as ladder,
+       to_regclass('public.follows') is not null as follows,
+       to_regclass('public.retention_marks') is not null as marks;
+```
+
+The last four true: nothing to do. Any of them false with `past_economy` false:
+apply those files by hand, in filename order, then run the script. Measured on a
+scratch Postgres 16: a database built from the older bootstrap and taken by the
+script as far as `20261110120000`, then given the four by hand and every later
+file, matched a straight-through migration in its catalogue (functions with
+their grants, policies, indexes and constraints); and, while `public.pack_catalog`
+is absent, the current `bootstrap.sql` run over such a database matched a fresh
+bootstrap build.
+
+Any false with `past_economy` true: stop and compare each file's objects with
+the live catalogue, because **a baseline-era file must never be run whole over
+later migrations**. Over a fully migrated scratch database `20261107140000`
+fails (`cannot change return type of existing function`), and `120000`, `130000`
+and `160000` apply cleanly and put older bodies of `set_house_title`,
+`ladder_touch`, `report_ladder_result`, `social_rate_limit` and
+`claim_retention_mark` back over the fixes of `20261205191000_atomic_rate_limits`
+and `20261205210000_server_reward_proof`. They change nothing only on a database
+holding nothing past the baseline (no `public.pack_catalog`).
+
+**`supabase/bootstrap.sql`** is the rebuild path: the schema of an empty
+project in one transaction (it lands whole or not at all), equal to the
+migrations through `BASELINE` minus their one-time backfills, safe to run
+again, refusing a database that already holds `public.pack_catalog` (the first
+table a post-baseline migration, `20261110120000_pack_economy`, creates). Run it
+in the SQL editor, or with `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f
+supabase/bootstrap.sql` where the editor balks at its size (about 146 kB), as a
+role that owns `public` and can create a trigger on `auth.users`. Never also
+`supabase db push` the migrations at or before `BASELINE` onto a database it
+built, and when `BASELINE` moves, bring the file up to it and move the sentinel
+to a table the new baseline's successor creates.
+
+Two gates hold it: `src/utils/bootstrapDrift.test.js` compares the names the
+file and the chain create (in the unit suite, no database), and
+`scripts/check-bootstrap.sh` runs it on scratch databases beside `DATABASE_URL`
+(applies twice with the second run changing nothing, equals the chain through
+the baseline, the later migrations apply on top, and a database past it is
+refused untouched), reading its scaffold out of `check-migrations.sh` so the two
+cannot disagree about what Supabase provides. The `migrations` job runs the
+script right after `check-migrations.sh`.
+
+**A rebuild on a new project** points the script at it first
+(`SUPABASE_PROJECT_REF` in the shell, and as the repository's Actions secret of
+that name, or the next merge deploys to the old project) and goes: bootstrap,
+`npm run deploy:supabase -- --no-functions`, the secrets above,
+`npm run deploy:supabase -- --no-migrations`, then
+`supabase/ops/pub_brawl_schedule.sql`.
+
+**`supabase/ops/pub_brawl_schedule.sql`** is not a migration (it needs
+`pg_cron`, `pg_net` and Vault, which the scratch Postgres lacks). Apply it once
+per project after the functions are deployed; re-running is safe. Before it,
+create the two Vault secrets, the first with the same random value as the
+`PVP_CRON_SECRET` function secret:
+`select vault.create_secret('<random 32+ bytes>', 'tt_pvp_cron_secret');` and
+`select vault.create_secret('https://<ref>.supabase.co/functions/v1', 'tt_functions_url');`.
+It then calls `pvp-timeout` every minute (turns also end lazily on the next sync
+or move; the sweep catches seats where both players went quiet) and
+`replay-prune` daily at 03:17 UTC. Without it nothing sweeps (a match whose
+seats both went quiet stays open until one of them syncs or moves, and replays
+are never pruned), and a missing secret only logs the warning `pvp cron vault
+secrets missing`.
+
+`src/utils/envGuard.test.js` holds the tracked `.env` to public keys: no
+credential shapes, and a variable whose name says it is a secret may have no
+value even as a placeholder; its failure names the file, line and rule, never
+the value. `.gitignore` also excludes `supabase/.temp/`, `supabase/.branches/`
+and `*.pem`, `*.key` and `*.p12`. Keys in `.env`'s earlier history belong to an
+older Supabase project this repository no longer uses (whether it still exists
+is for the owner to check); rotating or deleting it is the owner's job, a key
+found in history is never to be used, and none is to be written into a
+document.
+
+What players see while a change is half out is the reason for the order, so
+these are the pairs that matter. A migration is applied once, by name: the
+script never runs one again, and running one a second time by hand is not
+harmless (the baseline files above). The 19 files of the `20261212` wave, run
+again together in filename order over a migrated, empty scratch Postgres 16,
+raised nothing and changed nothing in the catalogue, but one of them alone can
+put back what a later one changed (`20261212140000` alone puts its older
+`replay_share` back over the one `20261212140100` defines), so a re-run is a
+range in order, never a single file.
+
+| Change | Order | If it lands the other way |
+|---|---|---|
+| Money: `20261212110000` to `110200`, then the changed checkout and webhook functions | SQL first, in filename order. Run the duplicate-reference query under Monetization before `110000`: the file refuses to build over duplicate payment references and names them, and a refused file stops every file after it, so the functions job never starts (the web client ships anyway). With Actions working the merge is the deploy, so that query and `PAYMENT_PROVIDER` are settled before it. | Functions first leaves the new protections off until the SQL lands. If Stripe is the live till, set `PAYMENT_PROVIDER=stripe` **before** `create-checkout-session` deploys, or its Stripe till answers "Gem shop opening soon" the moment it does; `stripe-webhook` is not gated. |
+| Pub Brawl: `20261212120000` to `120400`, then `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout` | SQL first; all four functions bundle `_shared/pvp.ts` and one version should run. `pvp-queue` and `pvp-invite` are the two that call `fieldable`. A seasonal deck needs `20261110150000_card_seasons.sql` applied, or every join with a Naughty List card answers a retryable 500. | Not exercised out of order. Watch Sentry after deploy for errors starting `account age:`, `pvp_save_of:`, `pack_owned:` or `season snapshot unavailable` (retryable 500s: a read failed, nobody was refused). |
+| Replay: `20261212140000` to `140400`, then `replay` | SQL first, all five: the function asks `replay_throttle` before every save and calls `replay_unshare` for Stop sharing. | Function first: it answers the server error (a missing or unreachable throttle is "a server error, not a free pass"), so saves and Stop sharing fail until the SQL lands. |
+| Social identity and export: `20261212150000` to `150300` | SQL before the client or in the same step. `150000` and `150100` were each edited after their first commit (`git log` on the file shows both versions): a project that applied an earlier version must run the current file by hand, because the script skips a name its history already lists (run again over the current text, either changes nothing); one that applied neither needs nothing special. | The client degrades honestly against old SQL, but the data-export sentence and the 32-character handle search describe the new SQL and are not true until it is applied. |
+| Push: `20261212160000` and `send-push` | Either order. | Safe both ways (the endpoint allow-list is enforced in the function and the SQL). |
+| Presence policy: `20261212100000` | Apply, then verify: `select has_function_privilege('authenticated','public.social_uuid(text)','execute')` is true, the presence policies exist in `pg_policies` for schema `realtime`, and a real signed-in client joins a presence channel; the policy has only been exercised against a Realtime stub. | Not exercised. |
+| Binder refusal: `20261205191100_pack_spend_races.sql` | Before relying on the refusal path in the live game. | Until applied the client keeps its earlier behaviour, which is safe. |
+| Anything an edge function imports from `src/` (`grep -rn "from .*src/" supabase/functions --include=*.ts --include=*.js`, tests aside, lists the direct imports): the engine and what it imports, the replay codec, `pvp/*.js`, `houseEvents.js`, `houseRules.js`, `social/ladder.js`, `dailyRewardTable.js`, `loginStreak.js`, `data/seasonsCatalog.js` | Each function bakes the files in at deploy. The importers are `pvp-queue`, `pvp-action`, `pvp-invite` and `pvp-timeout` (through `_shared/pvp.ts`) and `replay` (through `replay/guards.js`); `send-push`, `replay-prune` and the checkout and webhook functions import nothing from `src/`. `deploy-supabase.yml` does not watch `src/`, so after a change redeploy every importer together, by hand, so that one version of the code runs: `workflow_dispatch` (it applies any pending migration first) or `npm run deploy:supabase -- --no-migrations` (every function). | Until then the functions run the code they were deployed with: a retuned engine rule or reward table (and with it K, Pub Brawl's ownership allowance) is not in force on the server, and a replay recorded by one version and walked by the other fails the server's re-walk (`playLog` answers `hash` when the walked hash differs, `incompatible` when `v` differs). A changed result for an existing input needs an `ENGINE_VERSION` decision or an opt-in option that defaults to the old result; an additive export is safe. |
 
 ### Environment Variables
 
-Frontend (Vite, must be prefixed with `VITE_`):
-- `VITE_SUPABASE_URL`
-- `VITE_SUPABASE_ANON_KEY`
+Frontend (Vite, must be prefixed with `VITE_`; `.env.example` lists the names
+and `.env` is tracked with exactly four public values, held by `envGuard`):
+- `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`: required in practice, but
+  `src/utils/supabaseClient.js` falls back to a built-in project URL and anon
+  key when either is unset (with a console warning), so a build or dev server
+  with neither still talks to that project. The e2e config sets a fake one so
+  a spec cannot reach it.
 - `VITE_POSTHOG_KEY` (optional, for analytics). Leaving it unset does not just
   disable analytics — the posthog SDK is never downloaded at all, since the
-  import happens after the key check.
+  import happens after the key check; and with it set, nothing loads until the
+  cookie notice's choice is Allow.
+- `VITE_PRODUCT_ANALYTICS` (optional): the allowlisted product events
+  (`src/lib/productEvents.js`: the funnel, the practice hand, shares). On unless
+  unset, `0`, `false` or `off`, and still needs the key and the Allow choice.
+- `VITE_SENTRY_DSN` (optional): crash reporting; a production build with a
+  real DSN, for an admitted device (see Code Splitting). `VITE_SENTRY_ENVIRONMENT`
+  and `VITE_SENTRY_RELEASE` default from Vercel's `VERCEL_ENV` and commit
+  (`vite.config.js`); a local build invents no release. Source-map upload runs
+  only when `SENTRY_AUTH_TOKEN` is set at build time (never in the client
+  bundle; `SENTRY_ORG`, `SENTRY_PROJECT` and `SENTRY_URL` have defaults there).
 - `VITE_SITE_URL` (optional): the site's public address, from which the
   build's `social-meta` plugin (vite.config.js, `src/lib/siteMeta.js`) writes
   the absolute `og:url` / `og:image` / `twitter:image` tags a shared link
@@ -1045,9 +1940,15 @@ Frontend (Vite, must be prefixed with `VITE_`):
 - `VITE_SUPPORT_EMAIL` (optional): set, the purchase screens offer a mailto
   carrying the checkout reference; unset, they offer no address rather than
   an invented one (`src/lib/support.js`).
+- `VITE_PAYMENT_PROVIDER` (optional): `ccbill` or `stripe`; anything else is
+  "none" and the Gem shop says it is opening soon. Terms and Privacy name the
+  processor from it. The server has its own `PAYMENT_PROVIDER` switch; the two
+  are set separately (see Monetization).
+- `VITE_VAPID_PUBLIC_KEY` (optional): the public half of the push key pair
+  (`docs/PUSH_SETUP.md`); unset, Settings says pings are not switched on and
+  never asks for permission.
 
-For local edge-function development, also set `SUPABASE_SERVICE_ROLE_KEY` and
-deploy the webhook with JWT verification disabled —
-`supabase functions deploy stripe-webhook --no-verify-jwt` (also configured
-in `supabase/config.toml`) — since Stripe authenticates via its signature
-header, not a Supabase JWT.
+Edge-function secrets are the table above. Running a function locally needs the
+same names in the local environment; the webhooks and the two scheduler-called
+functions are the ones that must run with the gateway's JWT check off, which
+`supabase/config.toml` already says.
