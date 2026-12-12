@@ -109,7 +109,7 @@ unconfigured:
 Deploy:
 
 ```sh
-npx supabase functions deploy send-push
+npx supabase functions deploy send-push --use-api
 ```
 
 The Deploy Supabase workflow (`.github/workflows/deploy-supabase.yml`) does
@@ -369,11 +369,16 @@ rejects where the browser's push service is off (Brave without Google's, a
 private window). Settings catches that, logs `Turning pings on failed:` to the
 console and shows the fallback line, so the switch never snaps back in silence.
 
-When the subscription was saved and the preferences were not, the line is
-"The bar could not save that.", or "Pings are not open on this server yet."
-when `set_notification_prefs` itself is missing. The switch stays off and the
-device's row stays on the account; with the account's switch off nothing is
-sent to it.
+When the subscription was saved and the preferences were not, the line says how
+the save failed. "Pings are not open on this server yet." is the `unavailable`
+line again: the `set_notification_prefs` call failed (the function is missing,
+the server could not be reached, or the session was refused) or answered
+something that is not an object, so it does not prove a migration is missing.
+"The bar could not save that." is the function's own refusal: `slow` (more than
+30 preference saves an hour, `push_pref`) or `missing` (a quiet-hours bound
+outside 0 to 23, or a time-zone offset outside 840 minutes either way). The
+switch stays off and the device's row stays on the account; with the account's
+switch off nothing is sent to it.
 
 Three more lines are standing states and not refusals:
 
@@ -443,21 +448,34 @@ Deleting the account needs none: `user_id` cascades, and the page's storage,
 the re-arm marker included, is cleared (`clearLocalAccount`).
 
 What the owner sees when a release cannot complete: the player is told nothing
-and the sign-out goes through. The cost lands on the account's side.
+and the sign-out goes through. The cost lands on the account's side. The two
+halves of the release are independent, so there are three ways for it to fall
+short, and which one a device is in decides whether anything rings.
 
 - The unsubscribe went through and the row delete did not (offline at that
   moment, the 3 seconds ran out, or no session was left to delete as). The row
   names a subscription the browser no longer has. A send to it gets a 404 or
   410 and `send-push` drops it (`drop_push_endpoint`, every row with that
   endpoint). Nothing rings.
-- The unsubscribe did not go through. The browser still holds the subscription
-  and the account's row still points at it, so the device keeps ringing the
-  departed account's pings, until a push service answers 404 or 410, or the
-  account's cap of five pushes the row out, or someone deletes it. If the next
-  player to sign in there turns Pings on, the browser hands the same
-  subscription back and the endpoint is then held by two accounts.
+- The unsubscribe did not go through and the row delete did (the case the 3
+  seconds exist for: a push service that leaves the unsubscribe waiting while
+  the account answers inside them). The account holds no row for the device,
+  and the browser keeps a subscription that no account's row points at.
+  Nothing rings. The next account to turn Pings on there, or whose sign-in re-arms it,
+  is handed that same subscription and saves it as its own, so the endpoint
+  has one holder.
+- Neither went through (the unsubscribe failed and the row delete failed too).
+  The browser still holds the subscription and the account's row still points
+  at it, so the device keeps ringing the departed account's pings, until a push
+  service answers 404 or 410, or the account's cap of five pushes the row out,
+  or someone deletes it. If the next player to sign in there turns Pings on, or
+  has them on already and the sign-in's re-arm saves it, the browser hands the
+  same subscription back and the endpoint is then held by two accounts.
 
-A read-only query for the second case, in the SQL editor:
+Only the third case can be seen as such, and only once another account has
+saved the same endpoint: the first leaves a row that looks like any other until
+a send to it is answered 404 or 410, and the second leaves nothing on the
+account at all. A read-only query for the third, in the SQL editor:
 
 ```sql
 -- an endpoint held by more than one account: a device handed on without a release
@@ -513,7 +531,7 @@ before or after any SQL or function and nothing breaks.
   `my_notification_prefs` already failed. Nothing is shown.
 - A browser still on an older bundle (a browser keeps one for days) neither
   releases nor re-arms. Its sign-out leaves the row and the subscription on the
-  device, which is the second case above: on a shared device the departed
+  device, which is the third case above: on a shared device the departed
   account keeps ringing it until a push service answers 404 or 410 or the
   account's cap pushes the row out.
 - The same browser on the new bundle later re-arms on its next start, with no
