@@ -73,13 +73,95 @@ export async function enablePushSubscription() {
   return data && data.ok ? { ok: true, endpoint: json.endpoint } : (data || { ok: false });
 }
 
+// The registration this page's worker lives under, or undefined when none is
+// registered (a dev build, a refused registration). `ready` answers with it
+// too, but it never settles while nothing is registered, so whatever waited on
+// it hung: the lookup that can say "none" comes first.
+const workerRegistration = (workers) => (
+  typeof workers.getRegistration === 'function' ? workers.getRegistration() : workers.ready
+);
+
+// Each half answers true or false and never throws, so neither can take the
+// other down with it.
+const letSubscriptionGo = async (subscription) => {
+  try {
+    // A browser says false when the subscription was already gone.
+    return (await subscription.unsubscribe()) !== false;
+  } catch {
+    return false;
+  }
+};
+
+const dropAccountRow = async (endpoint) => {
+  try {
+    const { error } = await supabase.rpc('delete_push_subscription', { p_endpoint: endpoint });
+    return !error;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Lets this device's push go: the account's row for the browser's
+ * subscription, and the subscription itself. The two are copies of one thing
+ * and each goes on its own, so a push service that never answers cannot keep
+ * the row, and a server that never answers cannot keep the subscription. The
+ * row call is the player's own, so it needs the live session.
+ *
+ *   ok        the account holds no row for this device any more (or never did)
+ *   released  the browser's subscription was there and has been unsubscribed
+ *
+ * Never throws: a browser that will not say what it holds is `ok: false`.
+ * @returns {Promise<{ ok: boolean, released: boolean }>}
+ */
+async function letGoOfPush() {
+  try {
+    if (!browserCanPush()) return { ok: true, released: false };
+    const registration = await workerRegistration(navigator.serviceWorker);
+    const subscription = await registration?.pushManager?.getSubscription();
+    if (!subscription) return { ok: true, released: false };
+    const { endpoint } = subscription;
+    const [released, rowGone] = await Promise.all([
+      letSubscriptionGo(subscription),
+      endpoint ? dropAccountRow(endpoint) : true,
+    ]);
+    return { ok: rowGone, released };
+  } catch {
+    return { ok: false, released: false };
+  }
+}
+
 export async function disablePushSubscription() {
-  if (!browserCanPush() || !navigator.serviceWorker) return { ok: true };
-  const registration = await navigator.serviceWorker.ready.catch(() => null);
-  const subscription = await registration?.pushManager?.getSubscription();
-  const endpoint = subscription?.endpoint || '';
-  if (subscription) await subscription.unsubscribe().catch(() => {});
-  if (!endpoint) return { ok: true };
-  await supabase.rpc('delete_push_subscription', { p_endpoint: endpoint });
-  return { ok: true };
+  const { ok } = await letGoOfPush();
+  return ok ? { ok: true } : { ok: false, reason: 'unavailable' };
+}
+
+/**
+ * Signing out hands the browser to whoever signs in next, so this account's
+ * pings must not stay attached to it: the row on the account and the
+ * subscription in the browser both go, and the row goes while the session is
+ * still live (call this before supabase.auth.signOut()).
+ *
+ * Bounded and never throws, because a release that hangs or fails must never
+ * be the reason a player stays signed in on a shared device: a push service
+ * can leave an unsubscribe waiting for good, and there is nothing to wait for
+ * when no worker is registered. Past `timeoutMs` it gives up and says so.
+ *
+ * `released` is for a sign-out that then fails: the player stays signed in and
+ * the subscription is theirs to be given back (enablePushSubscription, which
+ * does not ask again once the permission is granted). It is true only when a
+ * subscription was there and was unsubscribed, never on a timeout.
+ *
+ * @returns {Promise<{ ok: boolean, released: boolean, timedOut?: true }>}
+ */
+export async function releasePushForSignOut({ timeoutMs = 3000 } = {}) {
+  let timer;
+  const gaveUp = new Promise((resolve) => {
+    timer = setTimeout(() => resolve({ ok: false, released: false, timedOut: true }), timeoutMs);
+  });
+  try {
+    return await Promise.race([letGoOfPush(), gaveUp]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
