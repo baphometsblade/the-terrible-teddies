@@ -581,6 +581,15 @@ export async function handleInvite(user: string, body: Record<string, unknown>) 
   // else got the invite first). It used to open the match and then fill the
   // invite as a second call whose answer nobody read.
   if (!opened?.ok) return opened;
+  // A database that has not had that migration yet opens the match without
+  // spending the invite and says nothing of it, so the invite is filled here
+  // as it always was, and an answer that says the fill lost is reported
+  // instead of dropped. That match is already open for both seats and cannot
+  // be taken back from the host, so the caller is still shown it.
+  if (opened.spent !== true) {
+    const filled = await rpc("pvp_invite_fill", { p_code: invite.code, p_match: id });
+    if (!filled?.ok) captureEdgeError(new Error(`pvp invite fill answered ${filled?.error}`), "pvp-invite-fill");
+  }
   return callerView(user, id);
 }
 
@@ -616,13 +625,32 @@ async function sweepDue(id: string, now: number): Promise<"finished" | "error" |
   return forced?.view?.reason === "timeout" || forced?.timedOut ? "finished" : "error";
 }
 
+// What PostgREST (and Postgres behind it) answer for a function that is not
+// there: a database that has not had the migration yet.
+const MISSING_FUNCTION = new Set(["PGRST202", "PGRST205", "42883", "42P01"]);
+
+/**
+ * An account removed mid-match leaves a match with a seat missing, which no
+ * move can finish and which keeps the player who is left out of the queue.
+ * delete_my_account closes its own on the spot; this covers an account removed
+ * any other way. Where the function has not been migrated in yet there is
+ * nothing to close, which is not a fault: the clock below must still run, and
+ * the reporter is not told once a minute. Any other failure is reported.
+ */
+async function closeOrphans(): Promise<number> {
+  const { data, error, status } = await trip(() => service.rpc("pvp_close_orphans", {}));
+  if (error) {
+    if (status !== 404 && !MISSING_FUNCTION.has(error.code)) {
+      captureEdgeError(new Error(error.message), "pvp-rpc:pvp_close_orphans");
+    }
+    return 0;
+  }
+  return typeof data === "number" ? data : 0;
+}
+
 export async function handleTimeout(now = Date.now()) {
-  // An account removed mid-match leaves a match with a seat missing, which no
-  // move can finish and which keeps the player who is left out of the queue.
-  // Close those first, so nothing below meets one. (delete_my_account does the
-  // same on the spot; this covers an account removed any other way.)
-  const closed = await rpc("pvp_close_orphans", {});
-  const orphans = typeof closed === "number" ? closed : 0;
+  // Close those first, so nothing below meets one.
+  const orphans = await closeOrphans();
   // The clock's minute is also the matchmaker's safety net: clients poll the
   // queue slowly now that Realtime brings the match, so stools whose windows
   // widened into each other are paired here even if neither is polling.

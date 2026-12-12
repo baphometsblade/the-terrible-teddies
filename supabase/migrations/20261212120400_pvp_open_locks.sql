@@ -175,7 +175,10 @@ BEGIN
     INSERT INTO public.pvp_views (match_id, user_id, version, payload)
     VALUES (v_id, (v_views->>'user_id')::uuid, (p_body->'state'->>'version')::integer, v_views->'payload');
   END LOOP;
-  RETURN pg_catalog.jsonb_build_object('ok', true, 'match_id', v_id);
+  -- 'spent' tells the edge function the invite is already filled. A database
+  -- without this migration answers without it, and the edge function then
+  -- fills the invite itself, as it did before.
+  RETURN pg_catalog.jsonb_build_object('ok', true, 'match_id', v_id, 'spent', v_code IS NOT NULL);
 END;
 $$;
 

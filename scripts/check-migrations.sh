@@ -3632,8 +3632,8 @@ BEGIN
   -- An invite is spent by the opening itself: the match, its seats and the
   -- invite's row change together or not at all.
   v_out := public.pvp_open_direct(pg_temp.brawl_body(v_m[1], v_a, v_b, 'SEQINV1'));
-  IF v_out IS DISTINCT FROM pg_catalog.jsonb_build_object('ok', true, 'match_id', v_m[1]) THEN
-    RAISE EXCEPTION 'the first accept of an invite answered %', v_out;
+  IF v_out IS DISTINCT FROM pg_catalog.jsonb_build_object('ok', true, 'match_id', v_m[1], 'spent', true) THEN
+    RAISE EXCEPTION 'the first accept of an invite answered % (the edge function fills the invite itself when it is not told "spent")', v_out;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.pvp_invites
                  WHERE code = 'SEQINV1' AND status = 'filled' AND match_id = v_m[1])
@@ -3685,7 +3685,7 @@ BEGIN
   -- An opening that spends no invite still seats both, and a player cannot
   -- sit across from themselves.
   v_out := public.pvp_open_direct(pg_temp.brawl_body(v_m[6], v_g, v_h, NULL));
-  IF v_out IS DISTINCT FROM pg_catalog.jsonb_build_object('ok', true, 'match_id', v_m[6]) THEN
+  IF v_out IS DISTINCT FROM pg_catalog.jsonb_build_object('ok', true, 'match_id', v_m[6], 'spent', false) THEN
     RAISE EXCEPTION 'an opening with no invite answered %', v_out;
   END IF;
   IF public.pvp_open_direct(pg_temp.brawl_body(v_m[7], v_c, v_c, NULL)) IS DISTINCT FROM '{"ok": false, "error": "bad"}'::jsonb
