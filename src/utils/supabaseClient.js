@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { browserLocalStorage } from '@/lib/safeStorage';
 import { parsePartyDoor } from '@/lib/partyDoor';
+import { isTransportFailure, playerFacingError } from '@/lib/network';
 
 // The current project. A deploy that sets the Vite variables uses those; a
 // build that does not still talks to this project rather than a retired one.
@@ -75,10 +76,6 @@ export const ensurePlayerProfile = async (username = null, userId = null) => {
   return true;
 };
 
-// Set the player's public display name (the leaderboard reads players.username).
-// Server-side validation lives in set_player_username; this returns the stored
-// name on success or null on failure so the caller can keep the local store in
-// step only when the write actually landed.
 // Wear or clear the account's house title. The id must be one set_house_title
 // allows; anything else is refused. `missing` means the migration is not
 // applied yet, and the local save is the title until it is.
@@ -132,18 +129,57 @@ const readPartyDoor = async (fn) => {
 export const fetchPartyDoor = () => readPartyDoor('party_door_view');
 export const claimPartyDoorRpc = () => readPartyDoor('claim_party_door');
 
-export const setPlayerUsername = async (username, userId = null) => {
-  const uid = await resolveUserId(userId);
-  if (!uid) return null;
+// Set the player's public display name (the leaderboard reads players.username).
+// The rules live in set_player_username: 2 to 20 characters, a small set of
+// characters, and not a name that passes for the house. The answer has the
+// shape the social client's calls have, because the caller has to tell three
+// outcomes apart and a bare null told it none of them:
+//   { ok: true, name }                     the server took it. `name` is its
+//                                          own form, which the caller adopts.
+//   { ok: false, message, refused: true }  a rule said no. `message` is the
+//                                          server's own line ("That name is
+//                                          spoken for"), as it wrote it.
+//   { ok: false, message, refused: false } the name was never judged: no answer
+//                                          (offline, no session, the call
+//                                          threw) or an answer from the
+//                                          server's plumbing and not its rules.
+//                                          A caller that keeps the name on this
+//                                          device may say only that it has not
+//                                          arrived.
+// It never throws, so a caller that applied the name first can always settle it.
+const NAME_NOT_SAVED = 'Couldn’t save that name.';
 
-  const { data, error } = await supabase.rpc('set_player_username', {
-    p_username: username,
-  });
-  if (error) {
-    console.error('Error setting username:', error);
-    return null;
+// A code that says the server answered without ruling on the name: PostgREST's
+// own layer (PGRST...: a function its schema cache lacks, a token it would not
+// take, a database it could not reach), a permission or an object that is not
+// there (42501, 42883, 42P01), and Postgres failing rather than judging
+// (08 connection, 40 rolled back, 53 resources, 57 intervention, 58 system,
+// XX internal). Any other code is a rule that said no: P0001 from the
+// function's own RAISE EXCEPTION, a PT... code of ours, a constraint.
+const NOT_A_RULING = /^(PGRST|42501$|42883$|42P01$|08|40|53|57|58|XX)/;
+
+const nameRefused = (error) => {
+  const code = String(error?.code || '');
+  return code !== '' && !NOT_A_RULING.test(code) && !isTransportFailure(error);
+};
+
+export const setPlayerUsername = async (username, userId = null) => {
+  try {
+    const uid = await resolveUserId(userId);
+    if (!uid) return { ok: false, message: NAME_NOT_SAVED, refused: false };
+
+    const { data, error } = await supabase.rpc('set_player_username', {
+      p_username: username,
+    });
+    if (error) {
+      console.error('Error setting username:', error);
+      return { ok: false, message: playerFacingError(error, NAME_NOT_SAVED), refused: nameRefused(error) };
+    }
+    return { ok: true, name: typeof data === 'string' && data !== '' ? data : username };
+  } catch (err) {
+    console.error('Error setting username:', err);
+    return { ok: false, message: playerFacingError(err, NAME_NOT_SAVED), refused: false };
   }
-  return data ?? username;
 };
 
 export const syncBattleResult = async (won, damageDealt = 0, healingDone = 0, coinsEarned = 0, userId = null) => {
