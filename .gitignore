@@ -67,3 +67,16 @@ __pycache__/
 src/__*__/
 vitest.*.config.js
 e2e/perf*.spec.js
+
+# Supabase CLI state. `supabase link` writes the project ref, the pooler URL
+# and the service versions into supabase/.temp/, and `supabase branches` keeps
+# the current branch in supabase/.branches/: one machine's CLI, never source.
+supabase/.temp/
+supabase/.branches/
+
+# Key material. A private key, certificate bundle or keystore is not source and
+# nothing here needs one, so a stray one is a credential about to be committed.
+# (The tracked .env is held to public keys by src/utils/envGuard.test.js.)
+*.pem
+*.key
+*.p12
