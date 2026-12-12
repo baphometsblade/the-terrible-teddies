@@ -80,7 +80,8 @@ before any run that deploys functions (`docs/payments-ccbill.md`, "Stripe is
 shut on the server too"; the same document covers the two CCBill functions).
 To put out one function alone, run the SQL half with `--no-functions` and
 deploy that function by hand:
-`npx supabase functions deploy replay --project-ref <project-ref>`.
+`npx supabase functions deploy replay --project-ref <project-ref> --use-api`
+(the flag the script passes to its own deploys).
 
 The script sends each migration newer than its baseline (`20261107160000`) as
 one query, in filename order, and skips a file whose name (the part after the
@@ -184,10 +185,21 @@ missing, so it never turns on a flag someone switched off.
 and renamed `20261212170000_reserved_names_gangs_and_decks.sql`; only comments
 changed, and the functions are identical. The script matches the part after the
 timestamp, so a project that holds the first name sees the second as pending and
-sends it again, which changes nothing. Two more files of the wave were edited
-after their first commit and belong to other guides: `20261212110100`
-(`docs/payments-ccbill.md`, section 2) and `20261212160000`
-(`docs/PUSH_SETUP.md`, "The file was edited after its first commit").
+sends it again, which changes nothing.
+
+Four more files of the wave were edited after their first commit, and none of
+them is part of this series (with the three above and the rename, eight of the
+twenty-one files have a second commit in `git log --follow`). `20261212110100`
+is covered in `docs/payments-ccbill.md` (section 2) and `20261212160000` in
+`docs/PUSH_SETUP.md` ("The file was edited after its first commit"). The other
+two are Pub Brawl files that `DEPLOYMENT.md` lists with the rest of the wave:
+`20261212120200` changed only its header comment, and `20261212120400` first
+spent an invite in the transaction that seats the players without saying so in
+its answer, where the current text adds `'spent': true`. A project holding that
+first text shows the player nothing: the current `pvp-invite` function fills
+the invite itself whenever the answer lacks the marker, so it fills this one a
+second time, the fill answers `missing`, the function reports that to Sentry as
+`pvp-invite-fill`, and the player is still given the match.
 
 ### Running a file again
 
@@ -398,12 +410,15 @@ at runtime with no build error, and nothing tests the list.
    exist when the file runs. It does not create or alter the table (hosted
    Supabase rejects that). If Realtime was enabled later, run the policy block
    at the bottom of that file again.
-3. Each policy calls `can_see_presence(social_uuid(split_part(topic, ':', 2)))`.
-   `can_see_presence` is true for the player, and for a pal who has not chosen
-   to appear offline, and never across a block in either direction.
+3. The select policy, `social_presence_select`, calls
+   `can_see_presence(social_uuid(split_part(topic, ':', 2)))`. The insert
+   policy, `social_presence_insert`, calls neither: it only lets a player track
+   presence on their own `presence:<their id>` topic. `can_see_presence` is true
+   for the player, and for a pal who has not chosen to appear offline, and never
+   across a block in either direction.
 4. `20261212100000_presence_policy_grant.sql` grants `authenticated` EXECUTE on
-   `social_uuid(text)`. The policy runs as the signed-in player, so without the
-   grant every join is refused with "permission denied for function
+   `social_uuid(text)`. The select policy runs as the signed-in player, so
+   without the grant every join is refused with "permission denied for function
    social_uuid". The client waits only for a confirmed join, so pals just show
    as not around and nothing says why. A database that applied the social SQL
    before this file has that symptom until it is applied.
