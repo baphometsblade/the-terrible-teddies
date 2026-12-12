@@ -92,27 +92,26 @@ security properties must hold), `stubs/supabase-stubs.test.js` and
 `stubs/realtimeChunks.test.js` (see Code Splitting).
 
 The newer ones guard what is easy to drift between two files that must agree;
-each is described where its subject is:
-`utils/bootstrapDrift.test.js`, `utils/deployScripts.test.js` and
-`utils/envGuard.test.js` (Deploy and drift guards); `appWiring.test.js` (what
-App is and is not allowed to call: the server-balance path, the reconcile
-count, the chunk-recovery and notification wiring); `purchaseReturn.test.js`
-(it parses the return addresses out of `docs/payments-ccbill.md`);
+each is described where its subject is: `utils/bootstrapDrift.test.js`,
+`utils/deployScripts.test.js` and `utils/envGuard.test.js` (Deploy and drift
+guards); `appWiring.test.js` (what App may call); `purchaseReturn.test.js`;
 `_shared/pvpOwnership.test.js`, `pvp/authority.test.js` and `pvp/decks.test.js`
-(Pub Brawl); `social/hiddenCharacters.test.js`, `AccountData.test.jsx`,
+(Pub Brawl); `shortcutReceipts.test.js` and `BarTab.test.jsx` (Store &
+progression); the key inventory in `cloudSave.test.js`; `sentry.test.js` and
+`sentry.sdk.allowed.test.js` / `sentry.sdk.refused.test.js` (the door and crash
+reporting).
+
+For Social and Push: `social/hiddenCharacters.test.js`, `AccountData.test.jsx`,
 `social/refusalCopy.test.js`, `accountData.test.js` and
 `social/inviteNotice.test.js` (Social identity and data export);
 `send-push/deliver.test.js`, `push/client.test.js`, `Settings.pings.test.jsx`,
-`Settings.signout.test.jsx` and `auth.logout.test.jsx` (Push and sign-out); the
-key inventory in `cloudSave.test.js` (Cloud save); `shortcutReceipts.test.js`
-and `BarTab.test.jsx` (Store & progression); `sentry.test.js` and
-`sentry.sdk.allowed.test.js` / `sentry.sdk.refused.test.js` (the door and crash
-reporting). Five of the Social and Push ones (`refusalCopy`, `accountData`,
-`inviteNotice`, `push/client`, `Settings.pings`) read the migrations through
-`src/lib/migrationSql.js`, a test-only helper with its own test, so a figure or
-a switch in the copy is held to the SQL it describes. A test is the only gate
-for a claim a document makes: when a document and a table disagree, the fix goes
-in the same change as the test that would have caught it.
+`Settings.signout.test.jsx` and `auth.logout.test.jsx` (Push and sign-out). Five
+of them (`refusalCopy`, `accountData`, `inviteNotice`, `push/client`,
+`Settings.pings`) read the migrations through `src/lib/migrationSql.js`, a
+test-only helper with its own test, so a figure or a switch in the copy is held
+to the SQL it describes. A test is the only gate for a claim a document makes:
+when a document and a table disagree, the fix goes in the same change as the test
+that would have caught it.
 
 End-to-end tests (`npm run test:e2e`, Playwright, `e2e/`; 33 specs, list them
 with `ls e2e/*.spec.js`) boot the real app hermetically (fake session seeded in
@@ -378,21 +377,21 @@ out so the save does not carry a copy of itself), `backup:<uid>` and
 reaches the account as an ordinary change rather than reading as a
 never-synced empty save that rule 5 would replace with the pre-reset one.
 
-The server reads the saved copy, but only to bound a claim: the Pub Brawl
-ownership check takes the cards a save names as believable up to a number set by
-the account's age, never as proof of ownership (see Pub Brawl). Rule 5's "nothing
-paid for" test (`holdsPaidItems` in `cloudSave.js`) counts what `keptThroughReset`
-keeps that a player paid for: gems above `STARTING_GEMS`, Premium and Legendary
-packs, a running Coin Doubler, any cosmetic, and **every boolean the reset keeps
-bar the `LEDGER_FLAGS` (`firstConvenience`, a record)**, so the Shortcut flags
+The server reads the saved copy only to bound a claim: the Pub Brawl ownership
+check believes the cards a save names up to a number set by the account's age,
+never as proof (see Pub Brawl). Rule 5's "nothing paid for" test
+(`holdsPaidItems` in `cloudSave.js`) counts what `keptThroughReset` keeps that a
+player paid for: gems above `STARTING_GEMS`, Premium and Legendary packs, a
+running Coin Doubler, any cosmetic, and **every boolean the reset keeps bar the
+`LEDGER_FLAGS` (`firstConvenience`, a record)**, so the Shortcut flags
 (`instantOpen`, `decksUnlocked`, `storageUnlocked`, `bonusDeckSlot`) and this
-season's Premium Pass count unlisted. The gems that bought a Shortcut are spent,
-so on a save never synced the flag is the only sign, and a save whose only sign
-the test misses reads as fresh to rule 5 and is replaced by the account's. The
-key inventory in `cloudSave.test.js` sets each key `keptThroughReset` returns
-alone and fails on a key it was not told about or one answered differently from
-how it was filed (held, or a record), so a new key is decided on, not counted or
-missed by default; a paid item that is not a boolean needs its own threshold.
+season's Premium Pass count unlisted. A Shortcut's gems are spent, so on a save
+never synced its flag is the only sign, and a save whose only sign the test
+misses reads as fresh to rule 5 and is replaced by the account's. The key
+inventory in `cloudSave.test.js` sets each key `keptThroughReset` returns alone
+and fails on a key it was not told about or answered differently from how it was
+filed (held, or a record), so a new key is decided on, never defaulted; a paid
+item that is not a boolean needs its own threshold.
 
 App holds Daily Rewards and the first-run tutorial until the save is settled
 for this sign-in (`saveReady`: the first decision has settled —
@@ -850,11 +849,11 @@ the Approval and Denial addresses out of `docs/payments-ccbill.md`), or
   `settlePendingPurchase()` (`src/hooks/settlePendingPurchase.js`) settles on
   each return to the tab, so a buyer who left the screen early still gets the
   gems without a reload, or hears why not. With `VITE_SUPPORT_EMAIL` set, the
-  screen offers a mailto carrying the checkout reference. It holds the account
-  the save belongs to (`ownerUserId`) for the whole check and credits with
+  screen offers a mailto carrying the checkout reference. It holds the save's
+  owner (`ownerUserId`) for the whole check and credits with
   `reconcileServerGems(balance, forUserId)`, as `settlePendingPurchase` does, so
-  a sign-out and sign-in on a shared device inside the read cannot credit one
-  account's balance to the other (`PurchaseSuccess.test.jsx`).
+  a sign-out and sign-in inside the read cannot credit one account's balance to
+  the other (`PurchaseSuccess.test.jsx`).
 - A `paid` return has nothing to look up, so it gets a **watch**:
   `createPaymentWatch` re-reads the account's gem balance on the same schedule
   until the gems turn up or the checks run out, and says so in the House voice
@@ -1408,16 +1407,15 @@ the saver's tapes", "replay_unshare").
   `set_player_username` ("That name is spoken for"), `upsert_player_profile`
   (`Player_<uid8>` instead) and, from `20261212170000` (it needs `150100`
   first), `create_gang` (the same refusal, SQLSTATE 22023) and `publish_ghost`
-  (a reserved label becomes "Saved deck"). **Not covered:** the name a Pub Brawl
+  (a reserved label becomes "Saved deck"). **Not covered:** a gang's tag (3 or 4
+  letters, and every reserved word has five or more, so one of four letters or
+  fewer needs the check added to `create_gang`'s tag first; only the migration's
+  header holds this, no test or harness line asserts it); the name a Pub Brawl
   seat is opened under (`safeName` in `src/lib/social/ladder.js` checks
-  characters and length only) and a rename made offline, which reaches Pub
-  Brawl unchecked. Closing it means redefining `pvp_enqueue`,
+  characters and length only); and a rename made offline, which reaches Pub
+  Brawl unchecked. Closing the last two means redefining `pvp_enqueue`,
   `pvp_invite_create` and `pvp_open_direct` and re-checking what a stored
-  replay's hash covers (the header of `20261212170000` says why). A gang's tag
-  is not asked either: it is 3 or 4 letters and every reserved word has five or
-  more, so a reserved word of four letters or fewer needs the same check added
-  to `create_gang`'s tag first. Nothing but that header holds the gap: no test
-  or harness line asserts it.
+  replay's hash covers (the header of `20261212170000` says why).
 - **The rename has a contract.** `setPlayerUsername` (`src/utils/supabaseClient.js`)
   never throws and answers `{ ok: true, name }` or `{ ok: false, message,
   refused }`; `refused` is true only when a rule of `set_player_username` ruled
@@ -1426,11 +1424,10 @@ the saver's tapes", "replay_unshare").
   only while the store still holds the applied one); with no ruling the name
   stays on this device and the line says only that it has not reached the
   leaderboard (`NAME_NOT_SENT`). One rename is out at a time (a ref refuses a
-  second start and Save is disabled meanwhile): Save closes the field at once,
-  so a second save would take the first's unsettled name for "the name before"
-  and an older answer would land on a newer save. The pencil opens the field on
-  the name the store holds now, not the one it was last closed on.
-  `PlayerStats.test.jsx` pins both.
+  second start and Save is disabled meanwhile), or a second save would take the
+  first's unsettled name for "the name before" and an older answer would land on
+  a newer save. The pencil opens the field on the name the store holds now, not
+  the one it was last closed on; `PlayerStats.test.jsx` pins both.
 - **Lifting a block.** `list_blocked_players()` (`20261212180000`) is the only
   way a client lists who it can unblock (`player_blocks` has no client grant):
   the caller's own blocks with the id `unblock_player` takes, newest first, 200
@@ -1977,8 +1974,8 @@ the fixes of `20261205191000_atomic_rate_limits` and
 `20261205210000_server_reward_proof` and, for `publish_ghost`, the reserved-label
 rule of `20261212170000` (a deck can go on the bar as "Admin" again). `150000` is
 no safer: it puts back older `check_rate_limit`, `delete_my_account` and
-`export_my_data`. They change nothing only on a database holding nothing past
-the baseline (no `public.pack_catalog`).
+`export_my_data`. Only on a database holding nothing past the baseline (no
+`public.pack_catalog`) do these files change nothing.
 
 That list is a measurement, not a law: to redo it for a file, replay it over a
 fully migrated scratch database and compare `pg_get_functiondef` of every
@@ -1994,6 +1991,7 @@ it would put older function bodies back, and the script, which skips a name its
 history lists, would never put them right. Within the rule it is safe over an
 empty project, over one this file built (every statement is idempotent) and,
 measured, over one built from an older copy that lacked the four files above.
+
 Run it in the SQL editor, or with `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f
 supabase/bootstrap.sql` where the editor balks at its size (about 146 kB), as a
 role that owns `public` and can create a trigger on `auth.users`. Never also
@@ -2053,10 +2051,10 @@ a range in order, never that file by itself.
 
 **Eight of the 21 have more than one revision** (`git log --follow -- <file>`):
 seven were edited in place after their first commit (`110100`, `120200`,
-`120400`, `150000`, `150100`, `150200`, `160000`) and `170000` was renamed with a
-header comment changed and no function body, so a project that ran it under the
-old name has it applied again, harmlessly. The script matches names, so a
-project whose history lists an earlier text keeps it. Five of those behave
+`120400`, `150000`, `150100`, `150200`, `160000`) and `170000` was renamed (a
+header comment changed, no function body), so a project that ran it under the
+old name has the new one applied again, harmlessly. The script matches names, so
+a project whose history lists an earlier text keeps it. Five of the seven behave
 differently from the current text (`110100`, `120400`, `150000`, `150200`,
 `160000`; the rows below say what a player meets); `120200` differs in comments
 and `150100` in writing the same character sets as raw characters.
@@ -2073,7 +2071,7 @@ transaction wrapper and the recheck.
 | Change | Order | If it lands the other way |
 |---|---|---|
 | Money: `20261212110000` to `110200`, then the changed checkout and webhook functions | SQL first, in filename order. Run the duplicate-reference query under Monetization before `110000`: the file refuses to build over duplicate payment references and names them, and a refused file stops every file after it, so the functions job never starts (the web client ships anyway). With Actions working the merge is the deploy, so that query and `PAYMENT_PROVIDER` are settled before it. `110100` was edited in place (above): from its earlier text a dispute won on a sale whose owner is gone raises 23502, the webhook answers 500 and Stripe retries it. | Functions first leaves the new protections off until the SQL lands. If Stripe is the live till, set `PAYMENT_PROVIDER=stripe` **before** `create-checkout-session` deploys, or its Stripe till answers "Gem shop opening soon" the moment it does; `stripe-webhook` is not gated. |
-| Pub Brawl: `20261212120000` to `120400`, then `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout` | SQL first; all four functions bundle `_shared/pvp.ts` and one version should run. `pvp-queue` and `pvp-invite` are the two that call `fieldable`. A seasonal deck needs `20261110150000_card_seasons.sql` applied, or every join with a Naughty List card answers a retryable 500. `120200` and `120400` were edited in place (above): from the earlier `120400` the invite is spent without saying so, so every accepted invite is reported as `pvp-invite-fill` and players see nothing. | Not exercised out of order. Watch Sentry after deploy for errors starting `account age:`, `pvp_save_of:`, `pack_owned:` or `season snapshot unavailable` (retryable 500s: a read failed, nobody was refused). |
+| Pub Brawl: `20261212120000` to `120400`, then `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout` | SQL first; all four functions bundle `_shared/pvp.ts` and one version should run. `pvp-queue` and `pvp-invite` are the two that call `fieldable`. A seasonal deck needs `20261110150000_card_seasons.sql` applied, or every join with a Naughty List card answers a retryable 500. `120200` (a comment) and `120400` were edited in place (above): from the earlier `120400` the invite is spent without saying so, so every accepted invite is reported as `pvp-invite-fill` and players see nothing. | Not exercised out of order. Watch Sentry after deploy for errors starting `account age:`, `pvp_save_of:`, `pack_owned:` or `season snapshot unavailable` (retryable 500s: a read failed, nobody was refused). |
 | Replay: `20261212140000` to `140400`, then `replay` | SQL first, all five: the function asks `replay_throttle` before every save and calls `replay_unshare` for Stop sharing. | Function first: it answers the server error (a missing or unreachable throttle is "a server error, not a free pass"), so saves and Stop sharing fail until the SQL lands. |
 | Social identity and export: `20261212150000` to `150300`, `170000` and `180000` | SQL before the client or in the same step. `170000` needs `150100` first (its bodies call `social_name_reserved`), which filename order gives; `180000` is additive. `150000`, `150100` and `150200` were edited in place (above): a project whose history lists one keeps the earlier text, which from `150000` leaves a taken-down deck's dare-code follows and from `150200` seeds no `handles_for_pals` row. | The client degrades honestly against old SQL: the masked-handle sentences wait for the `handles_for_pals` row that `150200` seeds, and an old server hides the Blocked section. The data-export sentence describes the new `export_my_data` and is not true until `150300` is applied. |
 | Push: `20261212160000` and `send-push` | Either order. `160000` was edited in place (above): from its earlier text a sixth endpoint answers `capped`, and Settings shows the fallback line "The bar could not keep that subscription." | Safe both ways (the endpoint allow-list is enforced in the function and the SQL). |
