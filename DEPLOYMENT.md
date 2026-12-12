@@ -63,8 +63,11 @@ collide with the numbered sections below.
    they are what you expect, and look at the project's backups (part G). Those
    deletions cannot be undone.
 4. Set the secrets that must exist before the functions go out (part E):
-   `PAYMENT_PROVIDER=stripe` if Stripe is selling, `PVP_CRON_SECRET`,
-   `DENO_ENV`, `ALLOWED_ORIGIN`. Leave `CCBILL_SALT` unset until the go-live
+   `PAYMENT_PROVIDER=stripe` if Stripe is selling, `DENO_ENV` and
+   `ALLOWED_ORIGIN`. Add `PVP_CRON_SECRET` only if B7 showed no running clock
+   (part D, steps 1 and 2); if the clock runs and B8 lists the secret, leave it
+   exactly as it is, because the copy in Vault cannot be read back and a fresh
+   value would no longer match it. Leave `CCBILL_SALT` unset until the go-live
    gate in `docs/payments-ccbill.md` is met.
 5. From a checkout of the exact commit you are about to merge, run the dry-run
    (part C) and read it.
@@ -140,8 +143,9 @@ client with new everything, is the goal.
 ### B. Read-only probes of the live project
 
 Run these in the Supabase dashboard's SQL editor (it runs as the database
-owner) or with `psql`. Every query below only reads. "Relation does not exist"
-from any of them means a migration from before the wave is missing on the
+owner) or with `psql`. Every query below only reads. Run one query at a time: an
+editor run that holds several may show only the last result. "Relation does not
+exist" from any of them means a migration from before the wave is missing on the
 project: go to B2.
 
 **B1. What the project thinks it has.**
@@ -253,7 +257,9 @@ query.
 
 **B5. What the migrations will delete or rewrite.** Four migrations change
 existing rows, and none of the changes can be undone from SQL. Read the numbers
-first. They are the rows the migrations will touch, counted with the same rules.
+first. Each query applies the migration's own condition to the rows as they are
+now, so it counts what that migration will touch; run again after part C, every
+count but `rows_now` says 0. Run them one at a time.
 
 ```sql
 -- 20261212140000 deletes these follows (both directions of every block)
@@ -278,12 +284,24 @@ select (select count(*) from s where not on_list) as off_the_list,
        (select count(*) from r where place > 5)    as past_the_five_newest,
        (select count(*) from s)                    as rows_now;
 
--- 20261212150100 rewrites these linked display names
+-- 20261212150100 rewrites every linked display name that differs from what the
+-- new social_clean_name makes of it. The installed function is still the old
+-- one until the migration runs, so its new body is copied here: strip the
+-- characters it removes, cut to 32, trim, and answer 'Linked' when nothing
+-- visible is left
 select count(*) as handles_to_clean
-from public.linked_identities
-where display_name ~ '[[:cntrl:]<>\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB]'
-   or char_length(display_name) > 32
-   or display_name <> btrim(display_name);
+from public.linked_identities li
+cross join lateral (
+  select btrim(left(regexp_replace(li.display_name,
+           '[[:cntrl:]<>\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB]',
+           '', 'g'), 32)) as name
+) c
+where li.display_name is distinct from
+  case when c.name = ''
+         or regexp_replace(c.name,
+              '[[:space:]\u00A0\u034F\u115F\u1160\u1680\u2000-\u200A\u202F\u205F\u2800\u3000\u3164\uFFA0\uFE00-\uFE0F\U000E0000-\U000E007F]',
+              '', 'g') = ''
+       then 'Linked' else c.name end;
 
 -- 20261212120000 finishes these matches
 select count(*) as stranded_matches
@@ -295,8 +313,12 @@ where m.status = 'active'
 Each of the four was checked on a scratch database against what the migration
 then did: the follow count matched the rows deleted, the push counts matched the
 rows deleted, the handle count matched the rows updated and the stranded count
-went to zero. The last query is the condition `pvp_close_orphans` closes on: an
-active match with fewer than two seats.
+went to zero. The handle query is the exact condition, not an approximation:
+names made only of characters the new function keeps inside a name (no-break
+and typographic spaces, fillers, variation selectors, tag characters) are
+rewritten to `Linked`, and a test for stripped characters, length and outer
+spaces alone does not count them. The last query is the condition
+`pvp_close_orphans` closes on: an active match with fewer than two seats.
 
 **B6. Whether Stripe has ever sold, and whether CCBill has.**
 
@@ -323,8 +345,11 @@ select name from vault.secrets where name in ('tt_pvp_cron_secret', 'tt_function
 ```
 
 Two job rows (`pvp-timeout` and `replay-prune`) and both Vault names mean the
-clock was scheduled before. Nothing here needs changing then, except that the
-Vault value must equal the `PVP_CRON_SECRET` secret you will set in part E.
+clock was scheduled before, and nothing here needs changing. Do not set
+`PVP_CRON_SECRET` again if B8 lists it: the Vault value cannot be read back, so
+a fresh function secret would no longer match it and every scheduled call would
+answer 401. If the clock exists and B8 does not list `PVP_CRON_SECRET`, its
+calls are failing now; part D says how to put one new value in both places.
 
 **B8. The secrets that exist.** Names only; the values are never shown:
 
@@ -464,22 +489,42 @@ Part F stage 2 shows how to tell.
 **The Pub Brawl clock.** Without it, matches still end lazily on the next move
 or sync, but a seat where both players have gone quiet is only caught by the
 sweep, the matchmaker's safety net does not run, and the nightly replay
-retention does not run. Skip this if B7 showed the two jobs and both Vault names
-already there. Otherwise, once, after the functions are deployed:
+retention does not run. The database calls `pvp-timeout` every minute, and
+`replay-prune` at 03:17 UTC, with the value of its Vault secret
+`tt_pvp_cron_secret` as the header `x-pvp-cron-secret`; the function answers
+only if that equals its own `PVP_CRON_SECRET` secret. Neither value can be read
+back, so one value is made once and written to both places. What B7 and B8
+showed decides what to do:
+
+| B7 and B8 showed | What to do |
+| --- | --- |
+| Both jobs, both Vault names, and `PVP_CRON_SECRET` listed. | Nothing. Do not set `PVP_CRON_SECRET` again. Stage 3 of part F tells you whether the two still agree. |
+| Both jobs and both Vault names, but no `PVP_CRON_SECRET`. | The scheduled calls are failing with 401 now. Do steps 1 to 3, with the update form of step 3. Step 4 is not needed. |
+| Anything less: a job or a Vault name is missing. | Steps 1 and 2 before the functions go out (step 4 of the order), steps 3 and 4 once they are deployed. |
 
 1. Make a random value of at least 32 bytes, for example `openssl rand -base64 36`.
-   Do not paste it into chat, a document or a commit.
+   Do not paste it into chat, a document or a commit. Keep it in a password
+   manager until step 3 is done: nothing will show it to you again.
 2. Set it as the `PVP_CRON_SECRET` function secret (Dashboard, Edge Functions,
    Secrets; typing it there keeps it out of shell history).
-3. Store the same value, and the functions address, in Vault, in the SQL editor:
+3. Store the same value in Vault, in the SQL editor. Create the names B7 did not
+   list:
 
    ```sql
    select vault.create_secret('<the same value>', 'tt_pvp_cron_secret');
    select vault.create_secret('https://wqdrbywcktxgytkyqcco.supabase.co/functions/v1', 'tt_functions_url');
    ```
 
-   A secret that already exists under that name cannot be created again: change
-   that secret's value instead.
+   A secret that already exists under a name cannot be created again. To give an
+   existing `tt_pvp_cron_secret` the new value, look up its id (never select
+   `decrypted_secret`) and update it in place. `vault.update_secret` is Supabase
+   Vault's own function; if the project's Vault refuses this form, Supabase's
+   Vault documentation has the current one.
+
+   ```sql
+   select id, name from vault.secrets where name = 'tt_pvp_cron_secret';
+   select vault.update_secret('<that id>', '<the same value>');
+   ```
 4. Run `supabase/ops/pub_brawl_schedule.sql` in the SQL editor. It enables
    `pg_cron` and `pg_net`, creates `private.pvp_cron_call(text)` (which will
    call only `pvp-timeout` and `replay-prune`) and schedules `pvp-timeout`
@@ -487,15 +532,17 @@ already there. Otherwise, once, after the functions are deployed:
    is safe to run again.
 
 If the two values ever differ, every scheduled call answers 401 and the clock is
-silent; part H shows where that appears. If either Vault name is missing or
+silent; part H shows where that appears, and steps 1 to 3 with the update form
+of step 3 put one new value in both places. If either Vault name is missing or
 empty, `private.pvp_cron_call` raises the warning "pvp cron vault secrets
 missing" in the database logs and sends nothing.
 
 ### E. Secrets and variables
 
-Set everything in this part before the functions in part D, and the Vercel
-variables before the build that ships the client. A Supabase secret change takes
-effect on a function's next start; a Vercel variable only on the next build.
+Set everything in this part before the functions in part D (`PVP_CRON_SECRET`
+only where part D says so), and the Vercel variables before the build that ships
+the client. A Supabase secret change takes effect on a function's next start; a
+Vercel variable only on the next build.
 
 **Supabase secrets** (Dashboard, Edge Functions, Secrets, or
 `npx supabase secrets set NAME=value --project-ref wqdrbywcktxgytkyqcco`).
@@ -504,12 +551,12 @@ effect on a function's next start; a Vercel variable only on the next build.
 | --- | --- | --- | --- |
 | `PAYMENT_PROVIDER` | `create-checkout-session` | `stripe` (any case, spaces ignored) opens the Stripe checkout; anything else shuts it. | Unset, blank, `ccbill` and a typo all shut it: 503 `{"error":"Gem shop opening soon"}`, no session. If Stripe is selling, set `stripe` before deploying the function. `stripe-webhook` does not read it, so a payment already taken, and its refund or dispute, still settle. |
 | `DENO_ENV` | `create-checkout-session`, `ccbill-checkout`, `ccbill-webhook`, `replay`, the `pvp-*` functions | `production` drops the localhost origins from browser calls and makes `ccbill-webhook` require its address allowlist. | Unset: localhost origins are accepted, and the CCBill webhook may run on its digest alone. Set `production`. |
-| `ALLOWED_ORIGIN` | `create-checkout-session`, `ccbill-checkout`, `replay`, the `pvp-*` functions | The one site origin (scheme and host, no path) the functions answer to in a browser; the checkout functions also build their redirect addresses from it. | Unset, or not the site's exact origin: the browser blocks every call from the game to those functions as a cross-origin error, so Pub Brawl, replays and checkout stop working. |
-| `CCBILL_WEBHOOK_IPS` | `ccbill-webhook` | IPv4 addresses and IPv4 CIDR ranges, comma or whitespace separated, that may post. An IPv6 entry or caller never matches. | With `DENO_ENV=production`, every post answers 500 "Webhook not configured" before the body is read. A post from another address, or with none readable, answers 403. The ranges are in `docs/payments-ccbill.md`. |
+| `ALLOWED_ORIGIN` | `create-checkout-session`, `ccbill-checkout`, `replay`, the `pvp-*` functions | The one site origin the functions answer to in a browser, compared character for character with the `Origin` the browser sends: scheme and host (and the port, if it is not the default), no path and no trailing slash. This repository's own site is `https://terribleteddies.vercel.app`; use the custom domain instead if players load the game from one. The checkout functions also build their redirect addresses from it. | Unset, or not the site's exact origin (a second domain, a trailing slash, a path): the browser blocks every call from the game to those functions as a cross-origin error, so Pub Brawl, replays and checkout stop working. |
+| `CCBILL_WEBHOOK_IPS` | `ccbill-webhook` | IPv4 addresses and IPv4 CIDR ranges, comma or whitespace separated, that may post. An IPv6 entry or caller never matches. Never `0.0.0.0/0`: it matches every address. | With `DENO_ENV=production`, every post answers 500 "Webhook not configured" before the body is read. A post from another address, or with none readable, answers 403. The ranges are in `docs/payments-ccbill.md`. |
 | `CCBILL_WEBHOOK_IP_HEADER` | `ccbill-webhook` | The one request header the caller's address is read from. Default `cf-connecting-ip`. When it holds a chain only the right-most entry counts; `x-real-ip` and the left of `x-forwarded-for` are never read. | A header a caller can write turns the allowlist into decoration. Prove it first: `docs/payments-ccbill.md`, "Prove the address header". |
 | `CCBILL_SALT`, `CCBILL_ACCOUNT_NUMBER`, `CCBILL_SUBACCOUNT`, `CCBILL_FLEXFORM_ID` | CCBill functions | The CCBill account. | Do not set `CCBILL_SALT` until the go-live gate in `docs/payments-ccbill.md` is met. Without it the webhook answers 500, in any environment. |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Stripe functions | Section 2. | Stripe checkout and its webhook fail. |
-| `PVP_CRON_SECRET` | `pvp-timeout`, `replay-prune` | The value the scheduler sends as `x-pvp-cron-secret`; the same value as Vault's `tt_pvp_cron_secret`. | Unset or different: every call answers 401 `{"ok":false,"error":"auth"}`. Matches still end lazily; the sweep and the nightly replay retention do not run. |
+| `PVP_CRON_SECRET` | `pvp-timeout`, `replay-prune` | The value the scheduler sends as `x-pvp-cron-secret`; the same value as Vault's `tt_pvp_cron_secret`. Made once, with the clock (part D). | Unset or different: every call answers 401 `{"ok":false,"error":"auth"}`. Matches still end lazily; the sweep and the nightly replay retention do not run. Do not set it again while the clock runs and B8 lists it: Vault's copy cannot be read back, so a fresh value silences the clock. Part D has the one way to change both. |
 | `PVP_TURN_MS`, `PVP_MULLIGAN_MS` | the `pvp-*` functions | Optional overrides of the turn and mulligan clocks. Defaults are 90,000 and 45,000 ms (`src/lib/pvp/timing.js`). | Leave unset. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_SERVICE_ROLE_JWT` | `send-push` | Web Push signing. See `docs/PUSH_SETUP.md`. | Push is dormant. |
 | `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout`, `send-push` (the other functions report nothing) | Error reports from those five. Off unless `SENTRY_DSN` is set; the environment defaults to `production`. | No reports. Part H depends on this or on the function logs. |
@@ -519,8 +566,8 @@ Hosted functions are also given `SUPABASE_URL`, `SUPABASE_ANON_KEY` and
 missing secret; each function answers as the table says.
 
 **Vercel variables** (Project, Settings, Environment Variables, then redeploy).
-`.env.example` documents each. Never prefix a secret with `VITE_`: everything
-with that prefix is in the public bundle.
+`.env.example` documents each except the last two rows. Never prefix a secret
+with `VITE_`: everything with that prefix is in the public bundle.
 
 | Name | What it does | If missing or wrong |
 | --- | --- | --- |
@@ -531,6 +578,8 @@ with that prefix is in the public bundle.
 | `VITE_SUPPORT_EMAIL` | An address the purchase screens offer, with the checkout reference. | They offer none rather than an invented one. |
 | `VITE_SENTRY_DSN` and friends | Crash reports from the client, in production builds only. | No SDK is downloaded and nothing is sent. Details in "Platform, growth and reliability". |
 | `VITE_POSTHOG_KEY`, `VITE_PRODUCT_ANALYTICS` | Optional analytics, after the cookie notice. | Nothing is sent. |
+| `VITE_BOOTH_HEAT` | Optional. `nasty` picks the rougher pool of the booth's lines in the battle log (`src/lib/boothAi.js`, `docs/legacy-nsfw/README.md`). | Unset, or any other value, is the default pool. |
+| `VITE_GEMINI_API_KEY` | Leave unset. The optional booth commentator reads it (`src/lib/boothAi.js`), but the shipped game sends no request with it (`noteBooth` gives `boothRemark` no `fetch`, and the page's `connect-src` would block one), and a `VITE_` value is written into the public JavaScript, so a real key set here is published to every visitor. | Unset is the intended state: the booth uses its own lines. |
 
 ### F. Verification after each stage
 
@@ -550,7 +599,7 @@ Check each stage before starting the next. Nothing here changes data.
 | | With a signed-in player's token, POST the JSON body `null` to `replay`. | 400 `{"ok":false,"error":"bad"}`. |
 | 3. After the clock | `select jobname, schedule, active from cron.job order by jobname;` | `pvp-timeout` `* * * * *` `t`, `replay-prune` `17 3 * * *` `t`. |
 | | `select name from vault.secrets where name in ('tt_pvp_cron_secret','tt_functions_url') order by name;` | Both names. Never select `decrypted_secret`. |
-| | A minute later, the `pvp-timeout` logs in the dashboard, or the recent answers `pg_net` keeps: `select status_code, content from net._http_response order by created desc limit 5;` | HTTP 200 and `{"ok":true,"due":N,"finished":N,"errors":0,"paired":N,"orphans":N}`. 401 every minute means the Vault value and `PVP_CRON_SECRET` differ. |
+| | A minute later, the `pvp-timeout` logs in the dashboard, or the recent answers `pg_net` keeps: `select status_code, content from net._http_response order by created desc limit 5;` | HTTP 200 and `{"ok":true,"due":N,"finished":N,"errors":0,"paired":N,"orphans":N}`. 401 every minute means the Vault value and `PVP_CRON_SECRET` differ, or the secret is unset: part D puts one new value in both. |
 | 4. After the client | Vercel, Deployments: the deployment for the merge commit. | Ready, and Production. |
 | | A private window on the live address. | The game loads; section 4 passes. |
 
@@ -568,6 +617,16 @@ and loses nothing.
   `create-checkout-session` opens Stripe on the server whatever
   `PAYMENT_PROVIDER` says, and the old `ccbill-webhook` takes posts without an
   address allowlist. Do not roll those two back unless you mean to.
+  **A rollback does not stay put while GitHub Actions runs.** The Deploy Supabase
+  workflow redeploys all eleven functions from `main`, with no question asked, on
+  the next push to `main` that touches `supabase/migrations/`,
+  `supabase/functions/`, `supabase/config.toml`, `scripts/deploy-supabase.sh` or
+  the workflow file, and on any manual run, so it puts the wave's functions
+  back, the two gates included. Until `main` and the project agree, either revert
+  the wave's function changes on `main` too, or disable the workflow (the
+  repository's Actions tab, Deploy Supabase, its menu, Disable workflow) and
+  enable it again afterwards. The database side is not affected: the project's
+  history still lists the 19 files, so the workflow does not apply them again.
 - **Secrets.** Set or unset by hand: `npx supabase secrets unset NAME --project-ref wqdrbywcktxgytkyqcco`.
 - **The clock.** `select cron.unschedule('pvp-timeout'); select cron.unschedule('replay-prune');`
   stops both jobs (pg_cron's `cron.unschedule` takes a job's name). Running
@@ -666,7 +725,7 @@ For the first week, and especially the first real Pub Brawl queue join.
   `{"outbox_id":"<uuid>"}` to `send-push` with the service role key as the
   bearer; an already-sent row answers `{"ok":true,"sent":0,"reason":"sent"}`.
 - **The `pvp-timeout` logs**, once a minute: HTTP 200 with `errors` 0. A 401 each
-  minute is the secret mismatch described in part D.
+  minute is the secret mismatch, or the unset secret, described in part D.
 - **Realtime logs** after the first real friends-presence join: no
   "permission denied for function social_uuid" and no policy errors. The policy
   behind `100000` was exercised only against a stub.
@@ -693,7 +752,7 @@ For the first week, and especially the first real Pub Brawl queue join.
 - [ ] Actions, Stripe and the Vercel Git integration looked up (A)
 - [ ] B1 to B9 run; stop conditions clear
 - [ ] Backups looked at (G)
-- [ ] Secrets set (E): `PAYMENT_PROVIDER` if Stripe sells, `PVP_CRON_SECRET`, `DENO_ENV`, `ALLOWED_ORIGIN`
+- [ ] Secrets set (E): `PAYMENT_PROVIDER` if Stripe sells, `DENO_ENV`, `ALLOWED_ORIGIN`, and `PVP_CRON_SECRET` only if the clock does not run yet (D)
 - [ ] Dry-run read (C): 14 skips, 19 to apply
 - [ ] Migrations applied; stage 1 passes (F)
 - [ ] Functions deployed; stage 2 passes
@@ -723,7 +782,7 @@ and must not carry a value, a prefix or a fingerprint of any of them.
 | OpenAI secret keys (`OPENAI_API_KEY`, `VITE_OPENAI_API_KEY`) | The names are in 23 commits from 2024-08-10 (`da43bf88`) to 2024-09-27 (`fa05afa0`). A value shaped like an OpenAI secret key is in 18 of them, from `c2b706c7` (2024-08-14) to `f148c226` (2024-09-26). |
 | Keys for PicoApps (`PICOAPPS_API_KEY`, `VITE_PICO_API_KEY`), Midjourney (`MIDJOURNEY_API_KEY`, `MIDJOURNEY_ID`), Perplexity (`PERPLEXITYAI_API_KEY`, `VITE_PERPLEXITYAI_API_KEY`), Unsplash (`UNSPLASH_ACCESS_KEY`) and an AI image service (`VITE_AI_IMAGE_API_KEY`) | 21 commits, each holding a value, from 2024-08-10 (`79dbfe36`) to 2024-10-15 (`f07712c0`). |
 | A personal email address (`USER_EMAIL`) | `45037851`, the only version of `.env` that holds an email-shaped string. |
-| The retired project's anon keys (public by design) | 47 commits. Not a secret. |
+| The retired project's anon keys (public by design) | 51 of the 58 versions of `.env`, under three variable names (`VITE_SUPABASE_API_KEY`, `VITE_SUPABASE_ANON_KEY`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`). Not a secret. |
 
 The current `.env` holds only public keys. Scanning all 58 versions of `.env`
 for this document, by shape and by variable name, found no Stripe secret or
@@ -810,25 +869,27 @@ first merge after the lock lifts.
 None of these blocks the wave. Each is a decision about what the game should do,
 with what is true today.
 
-**The gem till.** The CCBill till has never been open. The digest the webhook
-checks covers the subscription id and nothing else, so until CCBill itself
-confirms the billed amount (option A in `docs/payments-ccbill.md`, a DataLink
-lookup, which is not built and needs a CCBill account to test), or the address
-allowlist and its header are proved on the real platform (option B), do not set
-`CCBILL_SALT` and do not build with `VITE_PAYMENT_PROVIDER=ccbill`. Decide who
-builds A, or accept B once proved.
+**The gem till.** Nothing in this repository shows the CCBill till open; B6
+tells you whether anything has ever been bought, and the CCBill and Stripe
+dashboards say through which processor. The digest the webhook checks covers the
+subscription id and nothing else, so until CCBill itself confirms the billed
+amount (option A in `docs/payments-ccbill.md`, a DataLink lookup, which is not
+built and needs a CCBill account to test), or the address allowlist and its
+header are proved on the real platform (option B), do not set `CCBILL_SALT` and
+do not build with `VITE_PAYMENT_PROVIDER=ccbill`. Decide who builds A, or accept
+B once proved.
 
 **Login by link (PKCE).** The client uses supabase-js's implicit flow, so a link
 that carries `#access_token=...&refresh_token=...` in its fragment signs the
 browser in as whoever the link names, replacing the player's own session
 (login CSRF). The player's own save is not lost (it is on their account, or
 parked on the device), but everything they do afterwards lands on the other
-account; it becomes money-relevant the day the till reopens. `flowType: 'pkce'`
+account; it becomes money-relevant the day the till opens. `flowType: 'pkce'`
 closes it. The cost: an emailed link (password reset, sign-up confirmation) must
 be opened in the same browser that asked for it, `e2e/password-reset.spec.js`
 and `src/lib/passwordRecovery.test.js` change, and the "Email template" step of
 section 1 changes.
-If you decline, record it as an accepted risk and, before the till reopens, make
+If you decline, record it as an accepted risk and, before the till opens, make
 the purchase confirmation name the signed-in account.
 
 **`?friend=` invite links befriend without asking.** A signed-in player who opens
@@ -894,7 +955,7 @@ a trap's damage to the attacker and then the face hit as well, where the board
 and Pub Brawl let the trap consume the swing. Nothing a player sees reads it;
 the harm is that simulated win rates undervalue traps. Fixing it moves the
 rates, and `src/data/quickieCards.test.js` then fails ("Quickie Quinn is outside
-45-56%"), so it is a balance decision: accept the new rates and re-seed the
+45–56%."), so it is a balance decision: accept the new rates and re-seed the
 corridors in `quickieCards.test.js`, `naughtyList.test.js` and
 `afterHoursCards.test.js`, or leave the simulator as it is.
 
@@ -990,7 +1051,23 @@ To rebuild a project from nothing, in this order: run `bootstrap.sql`; apply the
 rest with `npm run deploy:supabase -- --no-functions`; set the secrets (part E);
 deploy the functions (`npm run deploy:supabase -- --no-migrations`); run
 `supabase/ops/pub_brawl_schedule.sql` (part D); then set up auth (below) and the
-payment webhook.
+payment webhook, and point the client at the new project (`VITE_SUPABASE_URL` and
+`VITE_SUPABASE_ANON_KEY` in Vercel, then a build).
+
+Aim every one of those steps at the new project before the first. The script
+targets `SUPABASE_PROJECT_REF`, then `PROJECT_REF`, then
+`wqdrbywcktxgytkyqcco`, and an empty variable counts as unset, so a blank value
+quietly targets this project, not the new one; it never reads `supabase link` or
+the `[project] id` in `supabase/config.toml`. So export `SUPABASE_ACCESS_TOKEN`
+and `SUPABASE_PROJECT_REF=<the new project's ref>`, begin with
+`npm run deploy:supabase -- --dry-run` and check that its `Project:` line names
+the new project (a project built from `bootstrap.sql` has recorded no
+migrations, so every file after the baseline should show as `would apply`), and
+put the new ref in place of `wqdrbywcktxgytkyqcco` in every command you copy from
+this file: part D's per-function deploys, `secrets set`, the curl probes and the
+`tt_functions_url` in Vault. The Deploy Supabase workflow reads the repository
+secret `SUPABASE_PROJECT_REF`; change it too, or the next push to `main` deploys
+to the old project.
 
 ### Cloud saves and the server-side rank (`20261023000000_cloud_saves_and_rank.sql`)
 
@@ -1132,9 +1209,9 @@ Dashboard → Edge Functions → Secrets (or `npx supabase secrets set KEY=value
 | `SUPABASE_URL` | Settings → API (hosted functions get it by default) |
 | `SUPABASE_ANON_KEY` | Settings → API (hosted functions get it by default) |
 | `SUPABASE_SERVICE_ROLE_KEY` | Settings → API — **never** expose client-side |
-| `ALLOWED_ORIGIN` | your production domain, e.g. `https://terribleteddies.app` |
+| `ALLOWED_ORIGIN` | the exact origin players load the game from, with no path and no trailing slash, e.g. `https://terribleteddies.vercel.app`; part E says how it is compared |
 | `DENO_ENV` | `production` |
-| `PVP_CRON_SECRET` | a random value, also stored in Vault (part D) |
+| `PVP_CRON_SECRET` | a random value, made once and also stored in Vault; do not set it again while the clock runs (part D) |
 
 `SUPABASE_SERVICE_ROLE_KEY` is used by `create-checkout-session` as well as the
 webhook: it records each account's open Starter Gem Pack checkout in
@@ -1150,11 +1227,12 @@ allow-list; a link for any other address lands on the Site URL instead, and a
 site that is on neither never sees the link work. Dashboard → Authentication →
 URL Configuration:
 
-1. **Site URL**: the production origin, e.g. `https://terribleteddies.app`
-   (no path). Sign-up confirmation links use it too.
+1. **Site URL**: the production origin, e.g. `https://terribleteddies.vercel.app`
+   (no path), the same origin as `ALLOWED_ORIGIN`. Sign-up confirmation links
+   use it too.
 2. **Redirect URLs**: add every origin the game is served from, each with
    `/**` so the exact page does not matter: the production origin
-   (`https://terribleteddies.app/**`), any preview or staging domain (Vercel
+   (`https://terribleteddies.vercel.app/**`), any preview or staging domain (Vercel
    previews: `https://*-<your-team>.vercel.app/**`), and
    `http://localhost:8080/**` for `npm run dev`.
 3. **Email template** (Authentication's email templates, "Reset Password"):
@@ -1195,7 +1273,7 @@ settled whatever the shop is selling.
    `src/utils/purchaseAnalytics.js` (the revenue event's value);
    `src/utils/gemBundles.test.js` fails CI if they drift.
 3. Create the webhook endpoint: Stripe → Developers → Webhooks → Add endpoint
-   - URL: `https://<project-ref>.functions.supabase.co/stripe-webhook`
+   - URL: `https://<project-ref>.supabase.co/functions/v1/stripe-webhook`
    - Events:
      - `checkout.session.completed` — credits gems (fulfillment)
      - `charge.refunded` — claws gems back on a full refund
@@ -1230,8 +1308,9 @@ settled whatever the shop is selling.
 ## 3. Frontend (Vercel)
 
 Set environment variables (Project → Settings → Environment Variables). Part E
-of the wave runbook lists every one with what happens when it is missing; the
-core set:
+of the wave runbook lists the ones a deployment sets, with what happens when
+each is missing (the Sentry build settings are under "Platform, growth and
+reliability"); the core set:
 
 | Variable | Value |
 | --- | --- |
