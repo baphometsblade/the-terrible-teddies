@@ -23,6 +23,7 @@ import { useAnalyticsIdentity } from './hooks/useAnalyticsIdentity';
 import { bindSaveToUser } from './lib/saveBinding';
 import { fetchAndApplyServerGems, applyPartyDoor } from './lib/applyServerBalances';
 import { purchaseReturn, createPaymentWatch } from './lib/purchaseReturn';
+import { tapOpensRoom } from './lib/notificationTap';
 // The schedule, not the purchase screen it was written for: that is a lazy
 // chunk, and importing it from there would put the whole screen in the entry.
 import { pendingPollDelay } from './utils/pendingPurchase';
@@ -684,6 +685,14 @@ function AppScreens() {
     window.history.replaceState({}, '', window.location.pathname);
   }, [toast]);
 
+  // The room a notification points at (?social=room). A cold start gets there
+  // by the launch address below; a game window that is already open, by the
+  // service worker's message further down.
+  const openSocialRoom = useCallback(() => {
+    setSocialTab('room');
+    setShowSocial(true);
+  }, []);
+
   // Handle the manifest's app shortcuts (long-press the installed icon ->
   // Battle / Shop / Daily Rewards), which land here as ?action=<name>, and a
   // shared Nightly's link (?nightly), which opens tonight's briefing. The
@@ -704,12 +713,28 @@ function AppScreens() {
       setDuelCode(duel);
       setShowSocial(true);
     }
-    if (social === 'room') {
-      setSocialTab('room');
-      setShowSocial(true);
-    }
+    if (social === 'room') openSocialRoom();
     window.history.replaceState({}, '', window.location.pathname);
-  }, [session, navigateTo]);
+  }, [session, navigateTo, openSocialRoom]);
+
+  // A notification tapped while the game is open. The worker brings this
+  // window forward and says where the notification pointed (public/sw.js); it
+  // cannot take the window there itself, because navigating a window reloads
+  // it, and a reload in the middle of a battle books a loss. So the page opens
+  // the place, as the launch address above would have; what it will open, and
+  // when, is tapOpensRoom's to say.
+  useEffect(() => {
+    if (!signedIn || !('serviceWorker' in navigator)) return undefined;
+    const onMessage = (event) => {
+      const page = {
+        origin: window.location.origin,
+        screen: document.documentElement.dataset.screen,
+      };
+      if (tapOpensRoom(event.data, page)) openSocialRoom();
+    };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, [signedIn, openSocialRoom]);
 
   // An invite link auto-friends once the account exists. The code is captured
   // before any effect strips the address. A missing migration is a no-op.

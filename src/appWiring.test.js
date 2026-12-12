@@ -99,3 +99,38 @@ describe('a page older than the deploy reloads itself where that is safe', () =>
     }
   });
 });
+
+// A notification tapped while the game is open: the worker focuses the window
+// and posts it where the notification pointed (public/sw.js); the page opens
+// the room itself (src/lib/notificationTap.js decides what it may open).
+describe('a notification tapped in an open game opens the room without leaving the page', () => {
+  const source = read('./App.jsx');
+  const effect = /const onMessage = \(event\) => \{([\s\S]*?)return \(\) => navigator\.serviceWorker\.removeEventListener\('message', onMessage\);\n {2}\}, \[([^\]]*)\]\);/.exec(source);
+
+  it('listens to the service worker once signed in, and stops when it is not', () => {
+    expect(effect, 'the message effect').not.toBeNull();
+    expect(source).toMatch(/if \(!signedIn \|\| !\('serviceWorker' in navigator\)\) return undefined;\n {4}const onMessage/);
+    expect(source).toMatch(/navigator\.serviceWorker\.addEventListener\('message', onMessage\)/);
+    expect(effect[2]).toBe('signedIn, openSocialRoom');
+  });
+
+  it('asks tapOpensRoom with this page\'s origin and screen, and opens the room the launch address opens', () => {
+    expect(source).toMatch(/import \{ tapOpensRoom \} from '\.\/lib\/notificationTap'/);
+    expect(effect[1]).toMatch(/origin: window\.location\.origin/);
+    expect(effect[1]).toMatch(/screen: document\.documentElement\.dataset\.screen/);
+    expect(effect[1]).toMatch(/if \(tapOpensRoom\(event\.data, page\)\) openSocialRoom\(\);/);
+    // One way into the room, whether the player arrives by address or by tap.
+    expect(source).toMatch(/if \(social === 'room'\) openSocialRoom\(\);/);
+    expect(source).toMatch(/const openSocialRoom = useCallback\(\(\) => \{\n {4}setSocialTab\('room'\);\n {4}setShowSocial\(true\);\n {2}\}, \[\]\);/);
+  });
+
+  // A navigation reloads the page, and a reload in the middle of a battle
+  // books a loss: neither side of the message may take the window anywhere.
+  it('never navigates a window, from the worker or from the page', () => {
+    // The code, not its comments: sw.js says why it does not navigate.
+    const code = (rel) => read(rel).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
+    for (const rel of ['./App.jsx', './lib/notificationTap.js', '../public/sw.js']) {
+      expect(code(rel), rel).not.toMatch(/\.navigate\(|location\.(reload|assign|replace)\(|location\.href\s*=/);
+    }
+  });
+});
