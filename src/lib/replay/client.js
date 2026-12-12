@@ -26,6 +26,7 @@ export const feedReplays = () => post({ op: 'feed' });
 export const replayForMatch = (matchId) => post({ op: 'for-match', matchId });
 export const starReplay = (id, on) => post({ op: 'star', id, on });
 export const shareReplay = (id, privacy) => post({ op: 'share', id, privacy });
+export const unshareReplay = (id) => post({ op: 'unshare', id });
 
 let listener = null;
 

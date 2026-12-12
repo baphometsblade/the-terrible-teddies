@@ -3379,6 +3379,271 @@ BEGIN
 END $$;
 SQL
 
+echo "==> Asserting replay_unshare: a shared night is taken back, its link dies, its place is freed"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_o      UUID := 'b10c0000-0000-4000-8000-0000000000a2';
+  v_f      UUID := 'b10c0000-0000-4000-8000-0000000000a3';
+  v_x      UUID := 'b10c0000-0000-4000-8000-0000000000a4';
+  v_log    JSONB := '{"v":1,"kind":"house","names":["Ada","Bea"]}'::jsonb;
+  v_json   JSONB;
+  v_pub    UUID;
+  v_code   TEXT;
+  v_fr     UUID;
+  v_both   UUID;
+  v_ord1   UUID;
+  v_ord2   UUID;
+  v_theirs UUID;
+  v_n      INTEGER;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_o), (v_f), (v_x) ON CONFLICT DO NOTHING;
+
+  IF has_function_privilege('anon', 'public.replay_unshare(uuid)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'anon can take a share back';
+  END IF;
+  IF NOT has_function_privilege('authenticated', 'public.replay_unshare(uuid)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'a player cannot take a share back';
+  END IF;
+
+  -- Fifty nights kept, in every way a night can be: one public with a link,
+  -- one for followers, one both starred and shared, forty-seven more shared
+  -- with followers. Two ordinary nights are waiting for a place.
+  INSERT INTO public.match_replays (owner_id, kind, log, privacy, share_code, created_at)
+  VALUES (v_o, 'house', v_log, 'public', 'unsharepublic', pg_catalog.now() - interval '30 days')
+  RETURNING id INTO v_pub;
+  INSERT INTO public.match_replays (owner_id, kind, log, privacy, share_code, created_at)
+  VALUES (v_o, 'house', v_log, 'friends', 'unsharefriend', pg_catalog.now() - interval '31 days')
+  RETURNING id INTO v_fr;
+  INSERT INTO public.match_replays (owner_id, kind, log, privacy, share_code, starred, created_at)
+  VALUES (v_o, 'house', v_log, 'friends', 'unsharebothhh', TRUE, pg_catalog.now() - interval '32 days')
+  RETURNING id INTO v_both;
+  INSERT INTO public.match_replays (owner_id, kind, log, privacy, share_code, created_at)
+  SELECT v_o, 'house', v_log, 'friends', pg_catalog.substr(pg_catalog.md5('unshare' || g::text), 1, 12),
+         pg_catalog.now() - make_interval(days => 40 + g)
+  FROM generate_series(1, 47) g;
+  INSERT INTO public.match_replays (owner_id, kind, log) VALUES (v_o, 'house', v_log) RETURNING id INTO v_ord1;
+  INSERT INTO public.match_replays (owner_id, kind, log) VALUES (v_o, 'house', v_log) RETURNING id INTO v_ord2;
+  INSERT INTO public.match_replays (owner_id, kind, log, privacy, share_code)
+  VALUES (v_x, 'house', v_log, 'friends', 'unsharetheirs') RETURNING id INTO v_theirs;
+  INSERT INTO public.follows (follower, followee) VALUES (v_f, v_o) ON CONFLICT DO NOTHING;
+
+  -- The shelf is full, so a fifty-first is refused. This is the lock-out.
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_o::text, 'role', 'authenticated')::text, true);
+  IF public.replay_star(v_ord1, TRUE)->>'error' IS DISTINCT FROM 'full' THEN
+    RAISE EXCEPTION 'the shelf was not full, so nothing below proves a place was freed';
+  END IF;
+
+  -- Taking a share back: the night is participants-only, the link is gone,
+  -- and a follower who could watch it no longer can, in the feed or by id.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_f::text, 'role', 'authenticated')::text, true);
+  IF public.replay_open(v_fr, '')->>'ok' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'a follower could not watch a night shared with followers';
+  END IF;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_o::text, 'role', 'authenticated')::text, true);
+  v_json := public.replay_unshare(v_fr);
+  IF v_json IS DISTINCT FROM '{"ok": true}'::jsonb THEN
+    RAISE EXCEPTION 'a share was not taken back (%)', v_json;
+  END IF;
+  EXECUTE 'RESET ROLE';
+  IF NOT EXISTS (
+    SELECT 1 FROM public.match_replays
+    WHERE id = v_fr AND privacy = 'participants' AND share_code IS NULL AND NOT starred
+  ) THEN
+    RAISE EXCEPTION 'an unshared night kept its link, its privacy or a star it never had';
+  END IF;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_f::text, 'role', 'authenticated')::text, true);
+  IF public.replay_open(v_fr, '')->>'error' IS DISTINCT FROM 'private' THEN
+    RAISE EXCEPTION 'a follower still watched an unshared night';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM jsonb_array_elements(public.replay_feed()->'rows') r WHERE (r->>'id')::uuid = v_fr
+  ) THEN
+    RAISE EXCEPTION 'an unshared night was still in a follower''s feed';
+  END IF;
+
+  -- One share taken back is one place freed, and only one.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_o::text, 'role', 'authenticated')::text, true);
+  IF public.replay_star(v_ord1, TRUE)->>'ok' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'the place a share was taken back from was not given';
+  END IF;
+  IF public.replay_star(v_ord2, TRUE)->>'error' IS DISTINCT FROM 'full' THEN
+    RAISE EXCEPTION 'one freed place held two nights';
+  END IF;
+
+  -- A night that is starred and shared keeps its star, and so its place, when
+  -- the share goes: both have to go before it stops counting.
+  v_json := public.replay_unshare(v_both);
+  IF v_json->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'a starred share was not taken back (%)', v_json; END IF;
+  EXECUTE 'RESET ROLE';
+  IF NOT EXISTS (
+    SELECT 1 FROM public.match_replays
+    WHERE id = v_both AND starred AND share_code IS NULL AND privacy = 'participants'
+  ) THEN
+    RAISE EXCEPTION 'taking a share back touched the star';
+  END IF;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_o::text, 'role', 'authenticated')::text, true);
+  IF public.replay_star(v_ord2, TRUE)->>'error' IS DISTINCT FROM 'full' THEN
+    RAISE EXCEPTION 'a starred night gave up its place when only its share went';
+  END IF;
+  IF public.replay_star(v_both, FALSE)->>'ok' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'a star was not taken off';
+  END IF;
+  IF public.replay_star(v_ord2, TRUE)->>'ok' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'a night with neither star nor share did not free its place';
+  END IF;
+  EXECUTE 'RESET ROLE';
+  SELECT count(*) INTO v_n FROM public.match_replays WHERE owner_id = v_o AND (starred OR share_code IS NOT NULL);
+  IF v_n <> 50 THEN RAISE EXCEPTION 'a player keeps % nights', v_n; END IF;
+
+  -- The link dies with the share, and does not come back with a new one.
+  EXECUTE 'SET LOCAL ROLE anon';
+  PERFORM set_config('request.jwt.claims', '', true);
+  IF public.replay_open(NULL, 'unsharepublic')->>'ok' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'a public link did not open before it was taken back';
+  END IF;
+  EXECUTE 'RESET ROLE';
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_o::text, 'role', 'authenticated')::text, true);
+  IF public.replay_unshare(v_pub)->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'a public share was not taken back'; END IF;
+  EXECUTE 'RESET ROLE';
+  EXECUTE 'SET LOCAL ROLE anon';
+  PERFORM set_config('request.jwt.claims', '', true);
+  IF public.replay_open(NULL, 'unsharepublic')->>'error' IS DISTINCT FROM 'missing' THEN
+    RAISE EXCEPTION 'a link still opened a night after it was taken back';
+  END IF;
+  EXECUTE 'RESET ROLE';
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_o::text, 'role', 'authenticated')::text, true);
+  v_json := public.replay_share(v_pub, 'public');
+  v_code := v_json->>'code';
+  IF v_json->>'ok' IS DISTINCT FROM 'true' OR v_code IS NULL OR v_code = 'unsharepublic' THEN
+    RAISE EXCEPTION 'sharing again did not mint a new link (%)', v_json;
+  END IF;
+  EXECUTE 'RESET ROLE';
+  EXECUTE 'SET LOCAL ROLE anon';
+  PERFORM set_config('request.jwt.claims', '', true);
+  IF public.replay_open(NULL, 'unsharepublic')->>'error' IS DISTINCT FROM 'missing' THEN
+    RAISE EXCEPTION 'the old link came back to life';
+  END IF;
+  IF public.replay_open(NULL, v_code)->>'ok' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'the new link did not open';
+  END IF;
+  EXECUTE 'RESET ROLE';
+
+  -- Taking back a share that was never made changes nothing and is not an
+  -- error. Another player's night is missing, and stays shared.
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_o::text, 'role', 'authenticated')::text, true);
+  IF public.replay_unshare(v_ord1)->>'ok' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'a night that was never shared could not be unshared';
+  END IF;
+  IF public.replay_unshare(v_theirs)->>'error' IS DISTINCT FROM 'missing' THEN
+    RAISE EXCEPTION 'another player''s night was not missing';
+  END IF;
+  EXECUTE 'RESET ROLE';
+  IF NOT EXISTS (SELECT 1 FROM public.match_replays WHERE id = v_ord1 AND starred AND share_code IS NULL) THEN
+    RAISE EXCEPTION 'unsharing a night that was never shared changed it';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.match_replays WHERE id = v_theirs AND privacy = 'friends' AND share_code = 'unsharetheirs') THEN
+    RAISE EXCEPTION 'a player took back someone else''s share';
+  END IF;
+
+  -- Nobody signed in has no nights.
+  PERFORM set_config('request.jwt.claims', '', true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  IF public.replay_unshare(v_ord1)->>'error' IS DISTINCT FROM 'auth' THEN
+    RAISE EXCEPTION 'an unshare with no account was not refused';
+  END IF;
+  EXECUTE 'RESET ROLE';
+
+  DELETE FROM auth.users WHERE id IN (v_o, v_f, v_x);
+  RAISE NOTICE 'replay unshare assertions passed';
+END $$;
+SQL
+
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_p     UUID := 'b10c0000-0000-4000-8000-0000000000a5';
+  v_q     UUID := 'b10c0000-0000-4000-8000-0000000000a6';
+  v_log   JSONB := '{"v":1,"kind":"house","names":["Ada","Bea"]}'::jsonb;
+  v_night UUID;
+  v_old   UUID;
+  v_old2  UUID;
+  v_i     INTEGER;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_p), (v_q) ON CONFLICT DO NOTHING;
+
+  -- Taking a share back is a write, and spends the pace starring and sharing
+  -- do: thirty in ten minutes, then 'slow', whichever of the three is asked.
+  INSERT INTO public.match_replays (owner_id, kind, log, privacy, share_code)
+  VALUES (v_p, 'house', v_log, 'friends', 'unsharepacing') RETURNING id INTO v_night;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_p::text, 'role', 'authenticated')::text, true);
+  FOR v_i IN 1..30 LOOP
+    IF public.replay_unshare(v_night)->>'ok' IS DISTINCT FROM 'true' THEN
+      RAISE EXCEPTION 'unshare % of 30 was refused', v_i;
+    END IF;
+  END LOOP;
+  IF public.replay_unshare(v_night)->>'error' IS DISTINCT FROM 'slow' THEN
+    RAISE EXCEPTION 'the thirty-first unshare was not slow';
+  END IF;
+  IF public.replay_star(v_night, TRUE)->>'error' IS DISTINCT FROM 'slow' THEN
+    RAISE EXCEPTION 'a star did not meet the unshare''s pace';
+  END IF;
+  IF public.replay_share(v_night, 'friends')->>'error' IS DISTINCT FROM 'slow' THEN
+    RAISE EXCEPTION 'a share did not meet the unshare''s pace';
+  END IF;
+  EXECUTE 'RESET ROLE';
+  IF EXISTS (SELECT 1 FROM public.match_replays WHERE id = v_night AND (starred OR share_code IS NOT NULL)) THEN
+    RAISE EXCEPTION 'a slow request still changed the night';
+  END IF;
+
+  -- What frees a place is what the player is told: a night that is neither
+  -- starred nor shared is an ordinary one again, and goes with the fifty
+  -- newer ones; a starred one stays.
+  INSERT INTO public.match_replays (owner_id, kind, log, privacy, share_code, created_at)
+  VALUES (v_q, 'house', v_log, 'public', 'unshareageout', pg_catalog.now() - interval '10 days')
+  RETURNING id INTO v_old;
+  INSERT INTO public.match_replays (owner_id, kind, log, privacy, share_code, starred, created_at)
+  VALUES (v_q, 'house', v_log, 'friends', 'unshareagekep', TRUE, pg_catalog.now() - interval '11 days')
+  RETURNING id INTO v_old2;
+  INSERT INTO public.match_replays (owner_id, kind, log, created_at)
+  SELECT v_q, 'house', v_log, pg_catalog.now() - make_interval(mins => g) FROM generate_series(1, 50) g;
+  EXECUTE 'SET LOCAL ROLE service_role';
+  PERFORM public.replay_prune(v_q);
+  EXECUTE 'RESET ROLE';
+  IF (SELECT count(*) FROM public.match_replays WHERE id IN (v_old, v_old2)) <> 2 THEN
+    RAISE EXCEPTION 'a shared night was pruned';
+  END IF;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_q::text, 'role', 'authenticated')::text, true);
+  IF public.replay_unshare(v_old)->>'ok' IS DISTINCT FROM 'true' OR public.replay_unshare(v_old2)->>'ok' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'the old nights were not unshared';
+  END IF;
+  EXECUTE 'RESET ROLE';
+  EXECUTE 'SET LOCAL ROLE service_role';
+  PERFORM public.replay_prune(v_q);
+  EXECUTE 'RESET ROLE';
+  IF EXISTS (SELECT 1 FROM public.match_replays WHERE id = v_old) THEN
+    RAISE EXCEPTION 'an unshared, unstarred night outside the fifty newer ones was kept';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.match_replays WHERE id = v_old2) THEN
+    RAISE EXCEPTION 'an unshared night that was starred was pruned';
+  END IF;
+  IF (SELECT count(*) FROM public.match_replays WHERE owner_id = v_q AND NOT starred AND share_code IS NULL) <> 50 THEN
+    RAISE EXCEPTION 'the fifty newer nights did not all stay';
+  END IF;
+
+  DELETE FROM auth.users WHERE id IN (v_p, v_q);
+  RAISE NOTICE 'replay unshare pace and prune assertions passed';
+END $$;
+SQL
+
 echo "==> Asserting Pub Brawl and replay tables: RLS on, no client reads, own pvp_views row only, anon RPCs"
 "${PSQL[@]}" <<'SQL'
 DO $$

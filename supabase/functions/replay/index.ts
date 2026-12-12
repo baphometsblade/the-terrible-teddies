@@ -81,12 +81,14 @@ serve(async (req) => {
           : op === "for-match" ? "replay_for_match"
             : op === "star" ? "replay_star"
               : op === "share" ? "replay_share"
-                : "replay_open",
+                : op === "unshare" ? "replay_unshare"
+                  : "replay_open",
       op === "open" ? { p_id: body.id || null, p_code: body.code || "" }
         : op === "for-match" ? { p_match: body.matchId }
           : op === "star" ? { p_id: body.id, p_on: !!body.on }
             : op === "share" ? { p_id: body.id, p_privacy: privacyArg(body.privacy) }
-              : {},
+              : op === "unshare" ? { p_id: body.id }
+                : {},
     );
     if (error) return json({ ok: false, error: "server" }, 200, headers);
     return json(data, 200, headers);
