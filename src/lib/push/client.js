@@ -52,6 +52,65 @@ export const saveNotificationPrefs = async (prefs) => {
   return data && typeof data === 'object' ? data : { ok: false, reason: 'unavailable' };
 };
 
+// One marker per browser of what the account was last told about this
+// browser's push subscription: { uid, endpoint, at }, the account that was
+// signed in, the endpoint saved for it, and when. rearmPushSubscription reads
+// it to skip a save the account does not need; turning pings on writes it and
+// the sign-out release and turning them off remove it. It is a saving, not a
+// fact: storage can be blocked, full or cleared under it, so every touch of it
+// is allowed to fail, and no marker only ever means "save once more".
+export const PUSH_MARKER_KEY = 'terrible-teddies-push-registered';
+
+// How long a marker stands in for a save: twice a day keeps a browser far
+// inside the ten saves an hour the account allows, and heals a row the account
+// lost (a push service said the subscription was gone, so the row was pruned).
+export const REARM_EVERY_MS = 12 * 60 * 60 * 1000;
+
+const readMarker = () => {
+  try {
+    const raw = localStorage.getItem(PUSH_MARKER_KEY);
+    if (!raw) return null;
+    const marker = JSON.parse(raw);
+    const whole = typeof marker?.uid === 'string' && typeof marker.endpoint === 'string'
+      && Number.isFinite(marker.at);
+    return whole ? marker : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeMarker = (uid, endpoint) => {
+  try {
+    localStorage.setItem(PUSH_MARKER_KEY, JSON.stringify({ uid, endpoint, at: Date.now() }));
+  } catch { /* blocked or full: no marker, so the next call saves once more */ }
+};
+
+const clearMarker = () => {
+  try {
+    localStorage.removeItem(PUSH_MARKER_KEY);
+  } catch { /* nothing could have been kept, so nothing stays */ }
+};
+
+// Whether the account already holds this endpoint, as far as the marker can
+// say. A marker dated after now (the clock was set back) proves nothing.
+const markerCovers = (marker, userId, endpoint) => {
+  if (!marker || marker.uid !== userId || marker.endpoint !== endpoint) return false;
+  const age = Date.now() - marker.at;
+  return age >= 0 && age <= REARM_EVERY_MS;
+};
+
+// What enablePushSubscription leaves for the re-arm. The switch is not handed
+// the account, so it is read from the client's own session, which the save that
+// just answered used a moment ago. Not waited on and never failing: the marker
+// must not hold the switch or change what it answers.
+const markForSignedInAccount = async (endpoint) => {
+  try {
+    const { data } = await supabase.auth.getSession();
+    const uid = data?.session?.user?.id;
+    if (uid && endpoint) writeMarker(uid, endpoint);
+  } catch { /* no marker: the next sign-in saves once more */ }
+};
+
 export async function enablePushSubscription() {
   if (needsHomeScreen()) return { ok: false, reason: 'install' };
   if (!pushConfigured() || !browserCanPush()) return { ok: false, reason: 'unsupported' };
@@ -70,7 +129,141 @@ export async function enablePushSubscription() {
     p_auth: json.keys?.auth,
   });
   if (error) return { ok: false, reason: 'unavailable' };
+  if (data && data.ok) markForSignedInAccount(json.endpoint);
   return data && data.ok ? { ok: true, endpoint: json.endpoint } : (data || { ok: false });
+}
+
+// How long the re-arm may take before it gives up. Longer than the sign-out's
+// 3 s: nobody is standing at a button for this, and a first subscribe() can
+// take a push service a few seconds on a poor connection.
+export const REARM_TIMEOUT_MS = 10000;
+
+const TIMED_OUT = Object.freeze({ ok: false, rearmed: false, reason: 'timeout' });
+const LET_GO = Object.freeze({ ok: true, rearmed: false, reason: 'let-go' });
+
+// How many times push has been let go of since this page loaded (the sign-out
+// release, or Pings turned off). A call notes the count it began at.
+let letGoCount = 0;
+
+// A call is overtaken once its deadline has passed (its caller has been
+// answered already) or push has been let go of since it began. It then has
+// nothing more to start: the session or the switch it was for is over, and
+// the account signed in by the time a slow answer arrives may be another.
+const overtaken = (call) => call.over || call.began !== letGoCount;
+
+// Why a call has nothing to do, or '' when it has. Every answer here is read
+// from the page, so none of them can wait.
+const reasonToLeaveAlone = (userId) => {
+  if (typeof userId !== 'string' || userId === '') return 'no-user';
+  if (needsHomeScreen()) return 'install';
+  if (!pushConfigured() || !browserCanPush()) return 'unsupported';
+  // 'granted' only: 'default' would make subscribe() ask, and asking belongs to
+  // the switch in Settings, on a tap.
+  if (Notification.permission !== 'granted') return 'permission';
+  return '';
+};
+
+// What the re-arm does once it may. A browser refusing any of these calls
+// throws out of here, and rearmPushSubscription answers for it.
+//
+// Each step that would start something (a subscription, a save, a marker)
+// first asks whether the call has been overtaken. The sign-out release is the
+// other way about on purpose: its clean-up is wanted whenever it lands, while
+// a re-arm belongs to the session that asked, and one that went on to save
+// after the release would hand the browser back to the account that had just
+// let it go. What the browser itself was already doing finishes on its own,
+// and the next call finds it.
+async function putSubscriptionBack(userId, call) {
+  const workers = navigator.serviceWorker;
+  // The lookup answers undefined when no worker is registered (a dev build, a
+  // refused registration). `ready` would never answer at all.
+  const registration = typeof workers.getRegistration === 'function'
+    ? await workers.getRegistration()
+    : undefined;
+  if (!registration) return { ok: true, rearmed: false, reason: 'no-worker' };
+  const held = await registration.pushManager.getSubscription();
+  if (overtaken(call)) return LET_GO;
+  // The permission is granted, so subscribing cannot ask.
+  const subscription = held || await registration.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: urlBase64ToUint8Array(vapidPublicKey()),
+  });
+  if (overtaken(call)) return LET_GO;
+  const json = subscription.toJSON();
+  if (markerCovers(readMarker(), userId, json.endpoint)) {
+    return { ok: true, rearmed: false, reason: 'fresh' };
+  }
+  const { data, error } = await supabase.rpc('save_push_subscription', {
+    p_endpoint: json.endpoint,
+    p_p256dh: json.keys?.p256dh,
+    p_auth: json.keys?.auth,
+  });
+  if (overtaken(call)) return LET_GO;
+  if (error) return { ok: false, rearmed: false, reason: 'unavailable' };
+  if (data?.ok !== true) {
+    // The account's own words ('slow', 'missing', 'unsupported') when it gave
+    // one; a server this page has not met may give another.
+    return { ok: false, rearmed: false, reason: typeof data?.reason === 'string' ? data.reason : 'unavailable' };
+  }
+  writeMarker(userId, json.endpoint);
+  return { ok: true, rearmed: true };
+}
+
+/**
+ * Puts this browser's push subscription back on the account that has just
+ * signed in, for an account that already has pings switched on. Letting go at
+ * sign-out (releasePushForSignOut) leaves the account's own switch on, so
+ * without this a player who signs out and back in finds pings on in Settings
+ * while this browser holds no subscription and the account holds no row, and
+ * pings silently never arrive.
+ *
+ * It never asks: nothing here calls Notification.requestPermission, and with
+ * any permission but 'granted' there is nothing to do. It also does nothing
+ * where there is no push (no key, no browser support, an iPhone tab that is
+ * not on the Home Screen) or no registered worker. Otherwise it takes the
+ * subscription the browser holds, or subscribes (the permission is already
+ * given, so that is silent), and saves it, unless the marker says the account
+ * was told this very endpoint for this account within REARM_EVERY_MS, in which
+ * case there is no call at all. A save that does not land leaves no marker.
+ *
+ * Never throws, and bounded: past `timeoutMs` it says so and does nothing more.
+ * It also stops at its next step when push is let go of while it works (the
+ * sign-out release, Pings turned off), since saving after that would undo it.
+ *
+ *   ok       nothing went wrong (a call with nothing to do is ok)
+ *   rearmed  the account was sent the subscription in this call
+ *   reason   why not, for a test or a log: 'no-user', 'install', 'unsupported',
+ *            'permission', 'no-worker', 'fresh', 'let-go'; or, when ok is
+ *            false, 'timeout', 'failed', 'unavailable' or what the account
+ *            answered
+ *
+ * `userId` is the account that is signed in, from the session the caller
+ * already holds. It names whose marker this is and is never read from here.
+ *
+ * @param {{ userId: string, timeoutMs?: number }} options
+ * @returns {Promise<{ ok: boolean, rearmed: boolean, reason?: string }>}
+ */
+export async function rearmPushSubscription(options) {
+  try {
+    const { userId, timeoutMs = REARM_TIMEOUT_MS } = options || {};
+    const leaveAlone = reasonToLeaveAlone(userId);
+    if (leaveAlone) return { ok: true, rearmed: false, reason: leaveAlone };
+    const call = { over: false, began: letGoCount };
+    let timer;
+    const gaveUp = new Promise((resolve) => {
+      timer = setTimeout(() => {
+        call.over = true;
+        resolve(TIMED_OUT);
+      }, timeoutMs);
+    });
+    try {
+      return await Promise.race([putSubscriptionBack(userId, call), gaveUp]);
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return { ok: false, rearmed: false, reason: 'failed' };
+  }
 }
 
 // The registration this page's worker lives under, or undefined when none is
@@ -122,6 +315,15 @@ const dropAccountRow = async (endpoint) => {
  * @returns {Promise<{ ok: boolean, released: boolean }>}
  */
 async function letGoOfPush(progress) {
+  // Whatever the browser and the account go on to say, nothing is registered
+  // for this device after a release, so the marker goes first and
+  // unconditionally: a push service can hand the same endpoint back to the
+  // next subscribe(), and a marker that outlived the release would make the
+  // next re-arm take the account's deleted row for a fresh one. A re-arm that
+  // is still working is overtaken by the same count, so it cannot write the
+  // marker back, or the row.
+  letGoCount += 1;
+  clearMarker();
   try {
     if (!browserCanPush()) return { ok: true, released: false };
     const registration = await workerRegistration(navigator.serviceWorker);
