@@ -8,9 +8,11 @@
 // challengePlan('live') does not deal a fight. It names the row
 // challenge_friend inserts: public.friend_challenges, seam 'friend_challenges',
 // and the friend is pinged (push_on_friend_challenge) when they have pings on.
-// No room opens, and LIVE_DARE_NOTICE says so. When something fulfils those
-// rows, or the live branch of challenge_friend is replaced, the notice goes
-// with it. Ghost mode deals a ladder ticket now.
+// No room opens from the row: LIVE_DARE_NOTICE says that a dare is only a
+// message and sends the player to Pub Brawl, where a live fight does happen.
+// It must not say live play is closed, because Pub Brawl is on the menu. When
+// something fulfils those rows, or the live branch of challenge_friend is
+// replaced, the notice goes with it. Ghost mode deals a ladder ticket now.
 
 import { PUBLIC_ORIGIN } from './ladder.js';
 
@@ -20,11 +22,19 @@ export const DISCORD_SCOPES = 'identify guilds';
 // Display only. No follows scope, and the client never calls the X API.
 export const X_SCOPES = 'users.read tweet.read';
 export const LIVE_SEAM = 'friend_challenges';
+// The feature_flags row 20261212150200_handles_for_pals.sql seeds (enabled)
+// in the same migration that changes find_players. It is how the client knows
+// the server it is talking to keeps a handle from a stranger: see
+// handleVisibility.
+export const HANDLES_FLAG = 'handles_for_pals';
 // What the pals list says after a live dare is recorded. It promised a booked
 // room ("The room opens when the other bartender gets here") that nothing
-// could open, so it now says only what happened: the dare is on file, nothing
-// starts, and the friend hears of it only if their pings are on.
-export const LIVE_DARE_NOTICE = 'Dare sent. Live rooms are not open yet, so nothing starts. If their pings are on, they will hear about it.';
+// could open, so it now says only what happened: the dare is a message, nothing
+// starts by itself, a live fight is Pub Brawl's, and the friend hears of the
+// dare only if their pings are on. An earlier rewrite said "Live rooms are not
+// open yet", which read as live play being closed while Pub Brawl is a live
+// room on the menu.
+export const LIVE_DARE_NOTICE = 'Dare sent. A dare is only a message, so nothing starts by itself. Pub Brawl is where a live one happens. If their pings are on, they will hear about it.';
 export const GHOST_SEAM = 'ladder_matches';
 
 export const FRIEND_INVITE_KEY = 'terrible-teddies-friend-invite';
@@ -204,17 +214,28 @@ export const rankSearch = (query, rows) => {
  * into the search, and an X handle is a pal's alone. `offered` says which
  * logins the link flow is showing, so the line never names one it does not
  * have a button for.
- * @param {{ discord?: boolean, x?: boolean }} offered
+ *
+ * `masked` says the server already works that way: the migration seeds the
+ * `handles_for_pals` flag, and the caller passes what the flag says. The
+ * client deploys the moment it is merged and the migration only when the
+ * owner applies it, and until then the old find_players hands both handles to
+ * anyone who searches a game name. So without a `true` (the flag missing, off,
+ * or never loaded) the line says only what holds on both servers, that pals
+ * can see the handle, and nothing about what a stranger can or cannot find.
+ * @param {{ discord?: boolean, x?: boolean, masked?: boolean }} offered
  */
-export const handleVisibility = ({ discord, x } = {}) => {
+export const handleVisibility = ({ discord, x, masked } = {}) => {
+  if (!discord && !x) return '';
+  if (masked !== true) {
+    return discord && x ? 'Pals can see the handles you link.' : 'Pals can see the handle you link.';
+  }
   if (discord && x) {
     return 'Pals can see the handles you link. Anyone else finds your Discord handle only by typing all of it into the search. Your X handle is for pals only.';
   }
   if (discord) {
     return 'Pals can see the handle you link. Anyone else finds it only by typing all of it into the search.';
   }
-  if (x) return 'Pals can see the handle you link. Nobody else can.';
-  return '';
+  return 'Pals can see the handle you link. Nobody else can.';
 };
 
 /**

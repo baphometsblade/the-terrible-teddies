@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  DISCORD_SCOPES, LIVE_SEAM, X_SCOPES,
+  DISCORD_SCOPES, HANDLES_FLAG, LIVE_DARE_NOTICE, LIVE_SEAM, X_SCOPES,
   applyFriendAction, canSeePresence, challengePlan, cleanGuildIds, cleanInvite,
   enabledPlatforms, friendCodeFromHref, friendInviteUrl, guildIdsFromPayload, handleVisibility,
   presenceForScreen, presenceHidden, rankSearch, readPresence, setPresenceHidden,
@@ -65,25 +65,79 @@ describe('friend and suggestion rules', () => {
 
   // The line the link flow prints. The rule it states is find_players': a pal
   // sees both handles, a stranger finds a Discord handle only by typing all of
-  // it, an X handle is a pal's alone.
+  // it, an X handle is a pal's alone. That is the migrated server's rule, so
+  // the sentences about strangers are said only when the caller knows the
+  // server is migrated (`masked`, from the handles_for_pals flag).
   it('says who can see a linked handle, for the logins on offer and no others', () => {
-    const both = handleVisibility({ discord: true, x: true });
+    const both = handleVisibility({ discord: true, x: true, masked: true });
     expect(both).toMatch(/^Pals can see the handles you link\./);
     expect(both).toMatch(/Discord handle only by typing all of it into the search/);
     expect(both).toMatch(/X handle is for pals only/);
 
-    const discord = handleVisibility({ discord: true, x: false });
+    const discord = handleVisibility({ discord: true, x: false, masked: true });
     expect(discord).toMatch(/^Pals can see the handle you link\./);
     expect(discord).toMatch(/only by typing all of it into the search/);
     expect(discord).not.toMatch(/\bX\b/);
 
-    const x = handleVisibility({ discord: false, x: true });
+    const x = handleVisibility({ discord: false, x: true, masked: true });
     expect(x).toMatch(/^Pals can see the handle you link\./);
     expect(x).not.toMatch(/Discord|typing/);
 
-    expect(handleVisibility({ discord: false, x: false })).toBe('');
+    expect(handleVisibility({ discord: false, x: false, masked: true })).toBe('');
     expect(handleVisibility()).toBe('');
     expect([both, discord, x].some((line) => line.includes('!'))).toBe(false);
+  });
+
+  it('keeps the three masked sentences exactly as they were worded', () => {
+    expect(handleVisibility({ discord: true, x: true, masked: true })).toBe(
+      'Pals can see the handles you link. Anyone else finds your Discord handle only by typing all of it into the search. Your X handle is for pals only.',
+    );
+    expect(handleVisibility({ discord: true, x: false, masked: true })).toBe(
+      'Pals can see the handle you link. Anyone else finds it only by typing all of it into the search.',
+    );
+    expect(handleVisibility({ discord: false, x: true, masked: true })).toBe(
+      'Pals can see the handle you link. Nobody else can.',
+    );
+  });
+
+  // Until the migration is applied the old find_players answers every search
+  // with both handles, so a sentence about what a stranger can find is a false
+  // privacy promise. Anything but a true `masked` is the unmigrated case.
+  it('says only what holds on every server when the masking is not known to be live', () => {
+    for (const masked of [false, undefined, null, 0, 1, 'true', 'yes', {}]) {
+      const both = handleVisibility({ discord: true, x: true, masked });
+      const discord = handleVisibility({ discord: true, x: false, masked });
+      const x = handleVisibility({ discord: false, x: true, masked });
+      expect(both, String(masked)).toBe('Pals can see the handles you link.');
+      expect(discord, String(masked)).toBe('Pals can see the handle you link.');
+      expect(x, String(masked)).toBe('Pals can see the handle you link.');
+      expect(handleVisibility({ discord: false, x: false, masked }), String(masked)).toBe('');
+    }
+    expect(handleVisibility({ discord: true, x: true })).toBe('Pals can see the handles you link.');
+    expect(handleVisibility({ discord: true })).toBe('Pals can see the handle you link.');
+    expect(handleVisibility({ x: true })).toBe('Pals can see the handle you link.');
+  });
+
+  it('never tells a stranger-facing story on the unmasked line', () => {
+    const stranger = /only by typing|for pals only|Nobody else|nobody|never|cannot/i;
+    for (const masked of [false, undefined]) {
+      for (const offered of [{ discord: true, x: true }, { discord: true, x: false }, { discord: false, x: true }]) {
+        const line = handleVisibility({ ...offered, masked });
+        expect(line).not.toMatch(stranger);
+        expect(line).not.toMatch(/stranger|search|find|anyone/i);
+        expect(line).not.toContain('!');
+      }
+    }
+    // The masked line is where those claims live, so the pattern does bite.
+    expect(handleVisibility({ discord: true, x: true, masked: true })).toMatch(stranger);
+    expect(handleVisibility({ discord: false, x: true, masked: true })).toMatch(stranger);
+  });
+
+  // The server seeds this feature_flags row in the same migration that changes
+  // find_players. A different key reads as "not migrated" forever, which fails
+  // safe but says less than it could, so the key is pinned.
+  it('reads the flag the migration seeds', () => {
+    expect(HANDLES_FLAG).toBe('handles_for_pals');
   });
 
   it('moves a request the way the server does, and a block ends it', () => {
@@ -112,6 +166,19 @@ describe('friend and suggestion rules', () => {
     expect(challengePlan('ghost')).toEqual({ mode: 'ghost', playsNow: true, seam: 'ladder_matches' });
     expect(challengePlan('live')).toEqual({ mode: 'live', playsNow: false, seam: LIVE_SEAM });
     expect(challengePlan('ranked')).toBeNull();
+  });
+
+  // Pub Brawl is a live room on the menu. The notice used to say "Live rooms
+  // are not open yet", which read as live play being closed.
+  it('tells a live dare as a message, and points at the live room that does exist', () => {
+    expect(LIVE_DARE_NOTICE).toBe(
+      'Dare sent. A dare is only a message, so nothing starts by itself. Pub Brawl is where a live one happens. If their pings are on, they will hear about it.',
+    );
+    expect(LIVE_DARE_NOTICE).toMatch(/Pub Brawl/);
+    expect(LIVE_DARE_NOTICE).toMatch(/nothing starts/i);
+    expect(LIVE_DARE_NOTICE).toMatch(/pings are on/i);
+    expect(LIVE_DARE_NOTICE).not.toMatch(/not open|closed|booked|room opens|gets here/i);
+    expect(LIVE_DARE_NOTICE).not.toContain('!');
   });
 
   it('hides link buttons until the provider is actually on', () => {
