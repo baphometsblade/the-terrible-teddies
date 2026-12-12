@@ -7,7 +7,7 @@ import { REPORT_REASONS } from '@/lib/social/room';
 import { copyText } from '@/lib/social/victoryCard';
 import { encodeQr } from '@/lib/social/qr';
 import {
-  PRESENCE_EVENT, friendInviteUrl, presenceLabel, setPresenceHidden, xIntentUrl,
+  PRESENCE_EVENT, friendInviteUrl, handleVisibility, presenceLabel, setPresenceHidden, xIntentUrl,
 } from '@/lib/social/friends';
 import {
   blockPlayer, challengeFriend, createFriendInvite, findPlayers, loadFriendRequests,
@@ -226,6 +226,9 @@ const FriendsBar = ({ onStartBrawl }) => {
             </button>
           ))}
         </div>
+        {(showDiscord || showX) && (
+          <p className="mt-2 text-xs text-plush-300">{handleVisibility({ discord: showDiscord, x: showX })}</p>
+        )}
         {showDiscord && (
           <p className="mt-2 text-xs text-plush-300">We keep a hash of shared servers, not the gossip.</p>
         )}
@@ -259,7 +262,7 @@ const FriendsBar = ({ onStartBrawl }) => {
 
       <div>
         <label className="block text-sm text-plush-200" htmlFor="pal-search">
-          A name, or a Discord handle
+          A name, or a whole Discord handle
           <input
             id="pal-search"
             value={query}
@@ -267,7 +270,7 @@ const FriendsBar = ({ onStartBrawl }) => {
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
-            maxLength={24}
+            maxLength={32}
             className={field}
           />
         </label>

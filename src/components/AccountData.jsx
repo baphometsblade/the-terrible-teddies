@@ -88,7 +88,7 @@ const AccountData = () => {
       <h3 className="label-caps mb-2.5 text-plush-300">Your data</h3>
       <div className="panel-glass space-y-3 rounded-xl p-4">
         <p className="text-sm leading-relaxed text-plush-100">
-          Download what this account has stored, or delete the account. Deleting removes the profile and the cloud save. Payment records stay, with the account taken off them. The game on this device is cleared too.
+          Download what this account has stored: profile, save, gems and payments, pals, ladder and brawl history, packs, rewards and notification settings. Other players show by name only, and keys and codes are left out. You can also delete the account. Deleting removes the profile and the cloud save. Payment records stay, with the account taken off them. The game on this device is cleared too.
         </p>
         <div>
           <p className="text-sm font-semibold text-plush-100">Analytics</p>
