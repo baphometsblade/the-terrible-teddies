@@ -18,6 +18,7 @@ import { BalanceChip, DialogClose } from '@/components/ui/game-chrome';
 import { achievementIcon } from '@/lib/achievementIcons';
 import { houseRank, rankLevels } from '@/lib/houseRank';
 import { listReplays, openReplay } from '@/lib/replay/client';
+import { nightTitle } from '@/lib/replay/nightTitle';
 
 // An achievement's badge: brass once unlocked, a dimmed outline before.
 const AchievementBadge = ({ achievement, unlocked }) => {
@@ -373,7 +374,7 @@ const PlayerStats = ({ onClose }) => {
                     {nights.slice(0, 50).map((row) => (
                       <li key={row.id}>
                         <button type="button" onClick={() => openReplay({ id: row.id })} className={`flex min-h-11 w-full items-center justify-between rounded-xl px-3 btn-glass ${FOCUS_OUTLINE}`}>
-                          <span className="truncate text-sm text-plush-100">{(row.names || []).join(' · ') || 'A night'}</span>
+                          <span className="truncate text-sm text-plush-100">{nightTitle(row.names)}</span>
                           <span className="shrink-0 text-xs font-bold text-brass-200">Watch it back</span>
                         </button>
                       </li>

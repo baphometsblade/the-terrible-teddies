@@ -13,6 +13,7 @@ import { loadRoom, loadFollows, loadGangs, loadCup, followPlayer, unfollowPlayer
 } from '@/lib/social/client';
 import FriendsBar from './FriendsBar';
 import { feedReplays, openReplay } from '@/lib/replay/client';
+import { nightTitle } from '@/lib/replay/nightTitle';
 
 const btn = `inline-flex h-11 items-center justify-center gap-2 rounded-xl px-4 font-display font-bold ${FOCUS_OUTLINE}`;
 const field = `mt-1 h-11 w-full rounded-xl border border-white/10 bg-night-950/60 px-3 text-plush-100 ${FOCUS_OUTLINE}`;
@@ -247,7 +248,7 @@ const SocialRoom = ({ onStartBrawl }) => {
           {feed.map((row) => (
             <li key={row.id}>
               <button type="button" onClick={() => openReplay({ id: row.id })} className={`${btn} btn-glass w-full justify-between px-3`}>
-                <span className="truncate">{(row.names || []).join(' · ') || 'A night'}</span>
+                <span className="truncate">{nightTitle(row.names)}</span>
                 <span>Watch it back</span>
               </button>
             </li>
