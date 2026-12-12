@@ -515,7 +515,7 @@ important one: four of them delete or rewrite rows. Two files, `110100` and
 | `20261212150200_handles_for_pals` | A linked Discord handle is found only by a pal or by typing all of it, and the X handle only by a pal; suggestions and requests stop returning handles; the search takes 32 characters instead of 24. Drops and recreates `list_friend_requests`. Seeds the `handles_for_pals` flag row (`feature_flags`, on; `ON CONFLICT DO NOTHING`, so running the file again never switches back on a flag you turned off). | No. | Before or with the client. The client prints its sentences about who can find a handle only while that flag row reads on, so a new client over an old database promises nothing the old search does not do; switching the row off hides the sentences and does not undo the rule. Apply it in one transaction (the script sends it as one query; see below for the SQL editor). Edited after its first commit: an earlier draft in the history lacks the flag row (B3b). |
 | `20261212150300_export_my_data_complete` | `export_my_data` returns every table linked to the account. `scripts/check-migrations.sh` fails if a table that points at `auth.users` is neither exported nor deliberately left out. | No. | Before or with the client ("Download my data"). |
 | `20261212160000_push_endpoint_allowlist` | `save_push_subscription` accepts only the four push services' hosts and keeps a player's five newest subscriptions: a sixth new one pushes out the oldest, and answers ok. | Yes. Deletes subscriptions off the allowed hosts, then every one past a player's five newest (B5). `send-push` would not have contacted the first kind, and the five it keeps are the ones it would have used. | Nothing: `send-push` re-checks hosts itself, so migration and function go in either order. |
-| `20261212170000_reserved_names_gangs_and_decks` | `create_gang` refuses a gang name that passes for the house with "That name is spoken for" (the sentence and the SQLSTATE 22023 the username rule uses), and `publish_ghost` repairs a reserved deck label to "Saved deck" instead of refusing. It is the same ten names and folding as `150100`. It does not cover the name a Pub Brawl seat is opened under (see "Reserved names" under "Product decisions"). | No. A gang or deck that already carries a reserved name keeps it. | After `150100`, which creates `social_name_reserved`: applied first, this file goes in without complaint (a function body is not checked against what exists) and then every `create_gang` and every `publish_ghost` call fails with `function public.social_name_reserved(text) does not exist` until `150100` is in (measured). The script's filename order rules that out; by hand, keep the order. No client or function change: the shipped client always sends the label "Saved deck", and an old client shows the server's own sentence for a refused gang name. |
+| `20261212170000_reserved_names_gangs_and_decks` | `create_gang` refuses a gang name that passes for the house with "That name is spoken for" (the sentence and the SQLSTATE 22023 the username rule uses), and `publish_ghost` repairs a reserved deck label to "Saved deck" instead of refusing. It is the same ten names and folding as `150100`. It does not cover the name a Pub Brawl seat is opened under (see "Reserved names" under "Product decisions"). | No. A gang or deck that already carries a reserved name keeps it. | After `150100`, which creates `social_name_reserved`: applied first, this file goes in without complaint (a function body is not checked against what exists) and then every `create_gang` and every `publish_ghost` call fails with `function public.social_name_reserved(text) does not exist` until `150100` is in (checked on a scratch database). The script's filename order rules that out; by hand, keep the order. No client or function change: the shipped client always sends the label "Saved deck", and an old client shows the server's own sentence for a refused gang name. |
 | `20261212180000_list_blocked_players` | `list_blocked_players()`: the caller's own blocks, newest first, at most 200, with the name each player plays under; signed-in players only (anon is revoked). A player who has been blocked reads an empty list, as one who blocked nobody does. Blocks beyond the newest 200 stay in force and are not listed (a block is paced at ten a day, so that takes twenty days). | No. One new function and its grants. | Before or with the client. Until it is applied the client reads the missing function as "no list": no Blocked section and no line about lifting a block, and the panel looks as it did. Unblocking lifts only the player's own block, not the friendship and follows that blocking ended, and a pair who blocked each other stays shut until both lift. No edge function reads it. |
 
 **How to apply.** The script reads the files from your checkout and talks to the
@@ -552,8 +552,8 @@ out of order or twice by hand without checking. The 21 can be run again
 together, in filename order: run that way over a scratch database that already
 held them, they raised nothing and changed nothing in its catalogue. One file
 alone from the middle is not always harmless: `20261212140000` run alone puts
-its older `replay_share` back over the one `20261212140100` defines (measured;
-`140000` to `140400` run in order restore it), so repeat a range, not a single
+its older `replay_share` back over the one `20261212140100` defines (checked on a
+scratch database; `140000` to `140400` run in order restore it), so repeat a range, not a single
 file. Each of the other twenty, run alone over a project holding all 21,
 changed nothing. Older files cannot be run again at all (B2).
 
@@ -795,9 +795,10 @@ and loses nothing.
   Undo `120100` before `120000`, since `delete_my_account` calls
   `pvp_close_orphans`. Undo `170000` before dropping `social_name_reserved`:
   `create_gang` and `publish_ghost` call it, and with it gone every gang
-  creation and deck publish fails (measured). Put the old `pvp_rate` back (`120300`) only together with
-  the old `pvp-action`: the new function spends the `pvp_emote` bucket, which the
-  old `pvp_rate` does not know, and every emote then answers "slow".
+  creation and deck publish fails (checked on a scratch database). Put the old
+  `pvp_rate` back (`120300`) only together with the old `pvp-action`: the new
+  function spends the `pvp_emote` bucket, which the old `pvp_rate` does not
+  know, and every emote then answers "slow".
 
 **What cannot be undone.** Four migrations delete or rewrite rows. A migration
 cannot give them back, and none of them is worth undoing, but you should know:
@@ -1407,9 +1408,24 @@ functions needs what, and which take `--no-verify-jwt`. The standing rules:
   `grep -rnE "from ['\"](\.\./)+src/" supabase/functions --include=*.ts --include=*.js | grep -v '\.test\.js'`;
   each pulls in more (the engine reaches `src/components/GameBoard/turn.js`,
   `src/utils/battleUtils.js`, `src/lib/arrivals.js`, `src/lib/fatigue.js` and
-  others), and a change to any of those counts too. Deploy the functions with
-  the client, and bump `ENGINE_VERSION` (`src/lib/combat/engine.js`) if the rules
-  of play changed.
+  others), and a change to any of those counts too.
+- The workflow (part A) starts for exactly thirty of those `src/` files, the
+  whole of what the functions bundle, and `src/utils/deployScripts.test.js`
+  fails the unit run, naming the file, when a function starts importing a
+  `src/` file that list lacks. While Actions runs, a merge that changes one of
+  them therefore redeploys all eleven functions (after `migrate`, which has
+  nothing to apply). While Actions is locked, nothing does: run
+  `npm run deploy:supabase -- --no-migrations` by hand after such a merge, and
+  say so in the merge note, because the web client goes live from the same
+  merge and a player meets the new rules in the browser while the server still
+  runs the old ones: a night saved by the new client is walked again by the
+  server's old copy and refused with `hash` (or `incompatible` when the version
+  differs). A change to `src/` that the functions do not import, a card's art
+  or a screen, starts nothing and needs nothing.
+- Deploy the functions with the client, and bump `ENGINE_VERSION`
+  (`src/lib/combat/engine.js`) if the rules of play changed for an input that
+  an existing replay holds; an additive export needs no bump, and the SQL
+  `replay_put` checks the same literal version, so a bump takes a migration.
 
 The Stripe webhook needs seven Stripe events, not three — the full list, and why
 each one matters, is in step 3 of section 2.
@@ -1615,16 +1631,24 @@ Point `ALLOWED_ORIGIN` (Supabase secret) at the deployed domain.
 10. Replays, on an account that has just finished a Pub Brawl night: the night is
     saved and offered to Watch; star it, share it, press Stop sharing, and open
     the old link in a private window: it opens as missing. A 51st kept night on
-    an account that already holds 50 answers that the shelf is full. Do the save
+    an account that already holds 50 is refused with "The bar will not keep any
+    more nights for you." Do the save
     once from a tab that was open before the deploy, on an account whose nickname
     carries an accent (for example José): the night is saved, not refused, and
     the name on its shelf row has lost the accent (Jose), because the server cuts
     seat names down to what the bar prints and walks the night again under them
     (`supabase/functions/replay/guards.js`).
-11. Friends and handles, with two accounts that have linked Discord: a stranger
-    finds the other by typing the whole handle, and not by a part of it; a pal
-    sees both handles. "Take it off the bar" takes a deck down and the Download
-    sentence matches what the file holds.
+11. Friends, handles and names, with two accounts that have linked Discord: a
+    stranger finds the other by typing the whole handle, and not by a part of
+    it; a pal sees both handles. "Take it off the bar" takes a deck down and the
+    Download sentence matches what the file holds. Block a pal and the player is
+    listed under Blocked, further down; Unblock says the stool (the friendship)
+    and the follows do not come back (needs `20261212180000`; against a server
+    without it there is no Blocked section). Open an invite link a second time on the account
+    that already took it: the toast reads "Invite refused" and "You already
+    took that invite." Ask for a gang called House: the notice reads "That name
+    is spoken for" (needs `20261212170000`; a test account that is let in has
+    met a server without it, and leaves the gang again).
 12. Push, if `VITE_VAPID_PUBLIC_KEY` and the `VAPID_*` secrets are set: switch
     pings on in Settings on a real device, trigger a ping, and see it arrive
     (`docs/PUSH_SETUP.md`).
@@ -1695,8 +1719,13 @@ Point `ALLOWED_ORIGIN` (Supabase secret) at the deployed domain.
   server error, never a refusal.
 - Spending gems can't be undone by re-reading the server balance:
   `reconcileServerGems` credits only purchases above a high-water mark. A
-  server total that moves *down* is a refund or chargeback reversal, and is
-  applied to the spendable balance (floored at 0) so the clawback lands.
+  server total that moves *down* is a refund or chargeback reversal: it is
+  taken from the spendable balance (floored at 0) and what the balance cannot
+  cover is owed (`gemDebt`), so the clawback lands. The one fall it does not
+  treat so is one that matches Shortcut charges the page has already taken and
+  not yet had a receipt for. A balance read for another account than the save's
+  owner is dropped, so a shared device cannot carry one player's purchases into
+  the next player's save.
 - The leaderboard reads a view exposing only ranking columns; direct `players`
   reads are restricted to the owner's own row.
 
