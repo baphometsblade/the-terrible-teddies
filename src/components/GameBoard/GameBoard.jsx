@@ -2277,6 +2277,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         ownHp: waveOppHp,
         enemyHp: wavePlayerHp,
         maxHp: opponentMaxHealth,
+        // As on the player's own arrival: Chuck's nog does not wake a bear that
+        // was already sitting out.
         keepEarnedHangover: true,
       });
       waveOpp = arrival.ownField;
