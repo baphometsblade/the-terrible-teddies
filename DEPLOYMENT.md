@@ -66,9 +66,9 @@ collide with the numbered sections below.
    `PAYMENT_PROVIDER=stripe` if Stripe is selling, `DENO_ENV` and
    `ALLOWED_ORIGIN`. Add `PVP_CRON_SECRET` only if B7 showed no running clock
    (part D, steps 1 and 2); if the clock runs and B8 lists the secret, leave it
-   exactly as it is, because the copy in Vault cannot be read back and a fresh
-   value would no longer match it. Leave `CCBILL_SALT` unset until the go-live
-   gate in `docs/payments-ccbill.md` is met.
+   exactly as it is: a function secret cannot be read back, so a new value
+   would not match the copy in Vault, and a mismatch silences the clock. Leave
+   `CCBILL_SALT` unset until the go-live gate in `docs/payments-ccbill.md` is met.
 5. From a checkout of the exact commit you are about to merge, run the dry-run
    (part C) and read it.
 6. Apply the migrations (part C). Verify them (part F, stage 1).
@@ -346,10 +346,10 @@ select name from vault.secrets where name in ('tt_pvp_cron_secret', 'tt_function
 
 Two job rows (`pvp-timeout` and `replay-prune`) and both Vault names mean the
 clock was scheduled before, and nothing here needs changing. Do not set
-`PVP_CRON_SECRET` again if B8 lists it: the Vault value cannot be read back, so
-a fresh function secret would no longer match it and every scheduled call would
-answer 401. If the clock exists and B8 does not list `PVP_CRON_SECRET`, its
-calls are failing now; part D says how to put one new value in both places.
+`PVP_CRON_SECRET` again if B8 lists it: a new value would not match the one in
+Vault, and a mismatch makes every scheduled call answer 401. If the clock exists
+and B8 does not list `PVP_CRON_SECRET`, its calls are failing now; part D says
+how to put one new value in both places.
 
 **B8. The secrets that exist.** Names only; the values are never shown:
 
@@ -492,9 +492,10 @@ sweep, the matchmaker's safety net does not run, and the nightly replay
 retention does not run. The database calls `pvp-timeout` every minute, and
 `replay-prune` at 03:17 UTC, with the value of its Vault secret
 `tt_pvp_cron_secret` as the header `x-pvp-cron-secret`; the function answers
-only if that equals its own `PVP_CRON_SECRET` secret. Neither value can be read
-back, so one value is made once and written to both places. What B7 and B8
-showed decides what to do:
+only if that equals its own `PVP_CRON_SECRET` secret. A function secret cannot be
+read back, so once it is set there is no way to compare it with Vault's copy: one
+value is made once and written to both places. What B7 and B8 showed decides what
+to do:
 
 | B7 and B8 showed | What to do |
 | --- | --- |
@@ -504,7 +505,7 @@ showed decides what to do:
 
 1. Make a random value of at least 32 bytes, for example `openssl rand -base64 36`.
    Do not paste it into chat, a document or a commit. Keep it in a password
-   manager until step 3 is done: nothing will show it to you again.
+   manager until step 3 is done: a function secret cannot be shown again.
 2. Set it as the `PVP_CRON_SECRET` function secret (Dashboard, Edge Functions,
    Secrets; typing it there keeps it out of shell history).
 3. Store the same value in Vault, in the SQL editor. Create the names B7 did not
@@ -556,7 +557,7 @@ Vercel variable only on the next build.
 | `CCBILL_WEBHOOK_IP_HEADER` | `ccbill-webhook` | The one request header the caller's address is read from. Default `cf-connecting-ip`. When it holds a chain only the right-most entry counts; `x-real-ip` and the left of `x-forwarded-for` are never read. | A header a caller can write turns the allowlist into decoration. Prove it first: `docs/payments-ccbill.md`, "Prove the address header". |
 | `CCBILL_SALT`, `CCBILL_ACCOUNT_NUMBER`, `CCBILL_SUBACCOUNT`, `CCBILL_FLEXFORM_ID` | CCBill functions | The CCBill account. | Do not set `CCBILL_SALT` until the go-live gate in `docs/payments-ccbill.md` is met. Without it the webhook answers 500, in any environment. |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Stripe functions | Section 2. | Stripe checkout and its webhook fail. |
-| `PVP_CRON_SECRET` | `pvp-timeout`, `replay-prune` | The value the scheduler sends as `x-pvp-cron-secret`; the same value as Vault's `tt_pvp_cron_secret`. Made once, with the clock (part D). | Unset or different: every call answers 401 `{"ok":false,"error":"auth"}`. Matches still end lazily; the sweep and the nightly replay retention do not run. Do not set it again while the clock runs and B8 lists it: Vault's copy cannot be read back, so a fresh value silences the clock. Part D has the one way to change both. |
+| `PVP_CRON_SECRET` | `pvp-timeout`, `replay-prune` | The value the scheduler sends as `x-pvp-cron-secret`; the same value as Vault's `tt_pvp_cron_secret`. Made once, with the clock (part D). | Unset or different: every call answers 401 `{"ok":false,"error":"auth"}`. Matches still end lazily; the sweep and the nightly replay retention do not run. Do not set it again while the clock runs and B8 lists it: a new value would not match Vault's copy, and a mismatch silences the clock. Part D has the one way to change both. |
 | `PVP_TURN_MS`, `PVP_MULLIGAN_MS` | the `pvp-*` functions | Optional overrides of the turn and mulligan clocks. Defaults are 90,000 and 45,000 ms (`src/lib/pvp/timing.js`). | Leave unset. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_SERVICE_ROLE_JWT` | `send-push` | Web Push signing. See `docs/PUSH_SETUP.md`. | Push is dormant. |
 | `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout`, `send-push` (the other functions report nothing) | Error reports from those five. Off unless `SENTRY_DSN` is set; the environment defaults to `production`. | No reports. Part H depends on this or on the function logs. |
@@ -618,15 +619,15 @@ and loses nothing.
   `PAYMENT_PROVIDER` says, and the old `ccbill-webhook` takes posts without an
   address allowlist. Do not roll those two back unless you mean to.
   **A rollback does not stay put while GitHub Actions runs.** The Deploy Supabase
-  workflow redeploys all eleven functions from `main`, with no question asked, on
-  the next push to `main` that touches `supabase/migrations/`,
-  `supabase/functions/`, `supabase/config.toml`, `scripts/deploy-supabase.sh` or
-  the workflow file, and on any manual run, so it puts the wave's functions
-  back, the two gates included. Until `main` and the project agree, either revert
-  the wave's function changes on `main` too, or disable the workflow (the
-  repository's Actions tab, Deploy Supabase, its menu, Disable workflow) and
-  enable it again afterwards. The database side is not affected: the project's
-  history still lists the 19 files, so the workflow does not apply them again.
+  workflow redeploys all eleven functions from `main`, unattended, on the next
+  push to `main` that touches `supabase/migrations/`, `supabase/functions/`,
+  `supabase/config.toml`, `scripts/deploy-supabase.sh` or the workflow file, and
+  on any manual run, so it puts the wave's functions back, the two gates
+  included. Until `main` and the project agree, either revert the wave's function
+  changes on `main` too, or disable the workflow (the repository's Actions tab,
+  Deploy Supabase, its menu, Disable workflow) and enable it again afterwards.
+  The database side is not affected: the workflow applies only the files the
+  project's history does not list, and the 19 can be run twice (part C).
 - **Secrets.** Set or unset by hand: `npx supabase secrets unset NAME --project-ref wqdrbywcktxgytkyqcco`.
 - **The clock.** `select cron.unschedule('pvp-timeout'); select cron.unschedule('replay-prune');`
   stops both jobs (pg_cron's `cron.unschedule` takes a job's name). Running
@@ -1395,7 +1396,12 @@ Point `ALLOWED_ORIGIN` (Supabase secret) at the deployed domain.
 10. Replays, on an account that has just finished a Pub Brawl night: the night is
     saved and offered to Watch; star it, share it, press Stop sharing, and open
     the old link in a private window: it opens as missing. A 51st kept night on
-    an account that already holds 50 answers that the shelf is full.
+    an account that already holds 50 answers that the shelf is full. Do the save
+    once from a tab that was open before the deploy, on an account whose nickname
+    carries an accent (for example José): the night is saved, not refused, and
+    the name on its shelf row has lost the accent (Jose), because the server cuts
+    seat names down to what the bar prints and walks the night again under them
+    (`supabase/functions/replay/guards.js`).
 11. Friends and handles, with two accounts that have linked Discord: a stranger
     finds the other by typing the whole handle, and not by a part of it; a pal
     sees both handles. "Take it off the bar" takes a deck down and the Download
