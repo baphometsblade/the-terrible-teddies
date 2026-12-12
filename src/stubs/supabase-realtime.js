@@ -4,9 +4,10 @@
 // the SupabaseClient constructor, so the whole websocket/presence engine ships
 // in the entry chunk whether or not you use it. The entry client never opens a
 // channel — its only `unsubscribe()` calls are on the AUTH state listener — so that was
-// dead weight on every player's first paint. Aliased away in vite.config.js;
-// see src/stubs/supabase-stubs.test.js, which fails if supabase-js ever starts
-// importing something these stubs do not provide.
+// dead weight on every player's first paint. Swapped in by the realtime-split
+// plugin in vite.config.js for every importer but the three that open a
+// channel; see src/stubs/supabase-stubs.test.js, which fails if supabase-js
+// ever starts importing something these stubs do not provide.
 //
 // Constructing must stay silent (supabase-js does it eagerly), so only the
 // methods throw — and they throw loudly rather than no-op, because silently
@@ -14,9 +15,9 @@
 const unsupported = (method) => {
   throw new Error(
     `Supabase Realtime is not bundled in this app (RealtimeClient.${method}). ` +
-      `It is aliased to a stub in vite.config.js to keep ~85 kB of unused ` +
-      `websocket code out of the entry chunk. If you now need Realtime, remove ` +
-      `that alias and the guard in src/stubs/supabase-stubs.test.js.`
+      `The realtime-split plugin in vite.config.js swaps in this stub to keep ` +
+      `~85 kB of unused websocket code out of the entry chunk. If this module ` +
+      `now needs Realtime, add it to that plugin's list of importers.`
   );
 };
 

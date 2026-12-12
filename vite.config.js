@@ -69,11 +69,12 @@ export const preconnectSupabase = () => {
 // The link preview's absolute URLs (og:url, og:image and its size and alt,
 // twitter:image), injected into index.html from the site's address. Shared
 // links got no picture from a relative og:image. With no address configured
-// (VITE_SITE_URL, or Vercel's production domain) the tags are left out, not
-// guessed. A plugin rather than %VITE_SITE_URL% in index.html: Vite leaves an
-// undefined %VAR% in the page verbatim, which would ship a broken URL, and
-// it keeps index.html's inline script, whose hash vercel.json pins, as it is.
-// See src/lib/siteMeta.js.
+// (VITE_SITE_URL, or Vercel's production domain) the tags use the game's
+// public origin; an address that is set but is not an absolute http(s) URL
+// fails the build. A plugin rather than %VITE_SITE_URL% in index.html: Vite
+// leaves an undefined %VAR% in the page verbatim, which would ship a broken
+// URL, and it keeps index.html's inline script, whose hash vercel.json pins,
+// as it is. See src/lib/siteMeta.js.
 // Source maps are generated so a crash can be read, and then taken out of
 // dist/. Vite's `hidden` already omits the sourceMappingURL comment, so a
 // browser will not ask for them; moving the files is what stops the host
@@ -140,13 +141,9 @@ export const socialMeta = () => {
   return {
     name: "social-meta",
     configResolved(config) {
-      const site = siteUrlFrom({ ...process.env, ...config.env });
-      tags = site ? socialMetaTags(site) : [];
-      if (!site && config.command === "build") {
-        config.logger.warn(
-          "social-meta: no VITE_SITE_URL (or VERCEL_PROJECT_PRODUCTION_URL), so the build has no og:image; shared links will show no picture."
-        );
-      }
+      // Never empty: siteUrlFrom falls back to the public origin, and throws
+      // on an address that is set but unusable.
+      tags = socialMetaTags(siteUrlFrom({ ...process.env, ...config.env }));
     },
     transformIndexHtml: () => tags,
   };
@@ -267,22 +264,25 @@ export default defineConfig({
       // uses auth, .from() and .rpc() and nothing else — so both were dead
       // weight on every first paint. Measured: -84.66 kB raw / -22.88 kB gzip.
       //
-      // Aliased rather than replacing the supabase-js facade with hand-wired
+      // Stubbed rather than replacing the supabase-js facade with hand-wired
       // GoTrueClient + PostgrestClient: that rewrite would mean reimplementing
       // _handleTokenChanged, which swaps the PostgREST Authorization header on
       // every auth change. Get that subtly wrong and RPCs fall back to the anon
       // key, breaking every auth.uid()-guarded function — and the e2e suite
-      // stubs the network, so it would not catch it. Aliasing leaves all of
+      // stubs the network, so it would not catch it. Stubbing leaves all of
       // that machinery untouched.
       //
       // src/stubs/supabase-stubs.test.js fails the build if a supabase-js
       // upgrade starts importing a name the stubs do not export.
       //
-      // Realtime stays stubbed on the entry client. Friends presence is the
-      // one module allowed to load the real package: the `realtime-split`
-      // plugin above resolves `@supabase/realtime-js` to node_modules only
-      // when the importer is src/lib/social/presence.js, the push runtime, or
-      // Pub Brawl's src/lib/pvp/client.js.
+      // Realtime is not an alias at all: the `realtime-split` plugin above
+      // resolves `@supabase/realtime-js` to the stub for every importer
+      // except three, which get the real package from node_modules. Those are
+      // friends presence (src/lib/social/presence.js), the push runtime
+      // (src/lib/push/runtime.js) and Pub Brawl's src/lib/pvp/client.js, all
+      // loaded after sign-in. A fourth importer would get the stub, which
+      // throws on its first channel, with no build error: add it to that
+      // list, and check what the entry chunk gains.
       {
         find: "@supabase/storage-js",
         replacement: fileURLToPath(new URL("./src/stubs/supabase-storage.js", import.meta.url)),

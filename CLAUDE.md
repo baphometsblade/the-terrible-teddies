@@ -1934,9 +1934,10 @@ and `.env` is tracked with exactly four public values, held by `envGuard`):
 - `VITE_SITE_URL` (optional): the site's public address, from which the
   build's `social-meta` plugin (vite.config.js, `src/lib/siteMeta.js`) writes
   the absolute `og:url` / `og:image` / `twitter:image` tags a shared link
-  needs. Unset, it falls back to Vercel's `VERCEL_PROJECT_PRODUCTION_URL`;
-  with neither, the tags are left out with a build warning, not guessed. A
-  value that is not an absolute http(s) URL fails the build.
+  needs. Unset, it falls back to Vercel's `VERCEL_PROJECT_PRODUCTION_URL`,
+  and with neither to the game's public origin (`PUBLIC_SITE_ORIGIN`,
+  `src/lib/publicCopy.js`), so the tags are never left out. A value that is
+  set but is not an absolute http(s) URL fails the build.
 - `VITE_SUPPORT_EMAIL` (optional): set, the purchase screens offer a mailto
   carrying the checkout reference; unset, they offer no address rather than
   an invented one (`src/lib/support.js`).
