@@ -5,20 +5,39 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Build & Development Commands
 
 ```bash
-npm run dev          # Start dev server on port 8080
-npm run build        # Production build to dist/
-npm run preview      # Preview production build locally
-npm run lint         # ESLint check (js,jsx files)
-npm test             # Run the Vitest suite once
-npm run test:watch   # Vitest in watch mode
-npm run test:e2e     # Playwright end-to-end suite
-npm run art:generate # Regenerate card art (see public/cards/README.md)
-npm run art:monitor  # Live dashboard for an art-generation run
-npm run art:thumbs   # Rebuild the 192x256 card thumbnails
-npm run art:tokens   # Check every art prompt against CLIP's 77-token limit
-npm run art:og       # Render public/og-image.jpg, the link-preview picture
-npm run art:icons    # Render the favicons, app icons and apple-touch-icon
+npm run dev            # Start dev server on port 8080
+npm run build          # Production build to dist/
+npm run build:dev      # The same build in Vite's development mode
+npm run preview        # Preview production build locally
+npm run lint           # ESLint check (js,jsx files), zero warnings allowed
+npm run typecheck      # tsc over three files only (see below)
+npm test               # Run the Vitest suite once
+npm run test:watch     # Vitest in watch mode
+npm run test:e2e       # Playwright end-to-end suite
+npm run ci:local       # Every CI job on this machine (scripts/ci-local.sh)
+npm run deploy:supabase  # Apply pending migrations, then deploy the edge functions
+npm run art:generate   # Regenerate card art (see public/cards/README.md)
+npm run art:fooocus    # Render plates on a local Fooocus-API (docs/ART_DIRECTION.md)
+npm run art:inpaint    # Repaint part of an existing plate there
+npm run art:manifest   # Rebuild art/fooocus-manifest.json from the catalog
+npm run art:monitor    # Live dashboard for an art-generation run
+npm run art:thumbs     # Rebuild the card thumbnails and mid-size variants
+npm run art:quality    # Score those variants against their masters (SSIMULACRA2)
+npm run art:unique     # Check that every bear's art signature is distinct
+npm run art:tokens     # Check every art prompt against CLIP's 77-token limit
+npm run art:og         # Render public/og-image.jpg, the link-preview picture
+npm run art:icons      # Render the favicons, app icons and apple-touch-icon
+npm run sounds:battle  # Regenerate the battle clips (scripts/make-battle-sounds.py)
 ```
+
+`typecheck` is `tsc --noEmit -p tsconfig.json` with `checkJs` and `strict` on,
+but `tsconfig.json` lists three files in `include` (`src/lib/network.js`,
+`menuKeys.js`, `safeStorage.js`). A new file is not type-checked until it is
+added there. `ci:local` runs the CI steps in order (install, lint, typecheck,
+build, unit, e2e, e2e-prod, migrations; Lighthouse only with `--lighthouse`)
+and takes `--no-install`, `--quick`, `--skip-e2e` and `--step NAME`
+(`docs/LOCAL_CI.md`). `deploy:supabase` is described under Deploy and drift
+guards.
 
 `art:tokens` needs `pip install tokenizers` and is not in CI (it downloads a
 model). Run it after editing any `scene` in `src/data/cardArt.js`: CLIP
@@ -42,12 +61,14 @@ Tests use **Vitest** (jsdom) and live next to the code as `*.test.js`, or
 JSX). The suite focuses on the pure, high-stakes logic — the `gameStore`
 economy/money paths, `battleUtils` damage math, the opponent AI, the
 deck/season helpers, the cloud save's decision table, and a `gemBundles`
-guard that fails if the four gem price tables (Shop UI, checkout session,
-webhook, analytics) ever drift. Run a single file with
-`npx vitest run src/stores/gameStore.test.js`. A throwaway probe suite goes
-under a dunder directory (`src/__probe__/`): vitest.config.js excludes
-`src/__*__/**`, and anywhere else the include glob collects it into the real
-run.
+guard that fails if any of the six gem price tables (the checkout, Stripe
+webhook, CCBill checkout and CCBill webhook functions, the Shop UI and the
+analytics value) drift. The edge functions' pure decision modules
+(`supabase/functions/**/*.js`) are collected too, since there is no Deno in CI.
+Run a single file with `npx vitest run src/stores/gameStore.test.js`. A
+throwaway probe suite goes under a dunder directory (`src/__probe__/`):
+vitest.config.js excludes `src/__*__/**`, and anywhere else the include glob
+collects it into the real run.
 
 A second family of tests pins **claims against reality**, because prose and
 data drift apart silently while code keeps compiling. Each derives what it
@@ -65,15 +86,33 @@ class naming a shade the palette lacks generates no CSS and no error),
 `csp.test.js` (vercel.json's script-src hash must match index.html's one
 inline script, or the loader never leaves), `migrations.test.js` +
 `scripts/check-migrations.sh` (the SQL must apply to a real Postgres and the
-security properties must hold), and `stubs/supabase-stubs.test.js` (see Code
-Splitting).
+security properties must hold), `stubs/supabase-stubs.test.js` and
+`stubs/realtimeChunks.test.js` (see Code Splitting).
 
-End-to-end tests (`npm run test:e2e`, Playwright, `e2e/`) boot the real app
-hermetically (fake session seeded in localStorage, the fake Supabase project
-and PostHog stubbed or aborted; the shared boot lives in
-`e2e/helpers/session.js`, whose context fixture also seeds the age door's pass in
-every spec: the `doorPassed` option, default true, is turned off by
-`door.spec.js` and the door blocks of the others). Fifteen specs: `smoke` (boot, a full battle turn
+The newer ones guard what is easy to drift between two files that must agree;
+each is described where its subject is:
+`utils/bootstrapDrift.test.js`, `utils/deployScripts.test.js` and
+`utils/envGuard.test.js` (Deploy and drift guards); `appWiring.test.js` (what
+App is and is not allowed to call: the server-balance path, the reconcile
+count, the chunk-recovery and notification wiring); `purchaseReturn.test.js`
+(it parses the return addresses out of `docs/payments-ccbill.md`);
+`pvpOwnership.test.js`, `pvp/authority.test.js` and `pvp/decks.test.js` (Pub
+Brawl); `social/hiddenCharacters.test.js` and `AccountData.test.jsx`
+(Social identity and data export); `send-push/deliver.test.js` (Push);
+`shortcutReceipts.test.js` and `BarTab.test.jsx` (Store & progression);
+`sentry.test.js` and `sentry.sdk.allowed.test.js` / `sentry.sdk.refused.test.js`
+(the door and crash reporting). A test is the only gate for a claim a
+document makes: when a document and a table disagree, the fix goes in the same
+change as the test that would have caught it.
+
+End-to-end tests (`npm run test:e2e`, Playwright, `e2e/`; 33 specs, list them
+with `ls e2e/*.spec.js`) boot the real app hermetically (fake session seeded in
+localStorage, the fake Supabase project and PostHog stubbed or aborted; the
+shared boot lives in `e2e/helpers/session.js`, whose context fixture also seeds
+the age door's pass in every spec: the `doorPassed` option, default true, is
+turned off by `door.spec.js` and the door blocks of the others).
+
+The ones the rest of this file leans on: `smoke` (boot, a full battle turn
 including an attack/exhaustion cycle, game over → Play Again,
 shop/deck-builder/challenges, nested-dialog Escape, the cross-tab pickup),
 `a11y` (axe-core, WCAG 2.1 A/AA, against every screen and dialog; fails on any
@@ -86,7 +125,17 @@ installed iPhone's status bar), `targets` (every control a finger can meet is
 (BootScreen's escalation and recovery), `board`, `packs`, `battlepass`,
 `collection-deck`, `meta-screens`, `money`, `cloud-save`, `password-reset`,
 `door` (the first-launch age check, below) and `shell` (Back, titles, focus
-between screens, the loader hand-off).
+between screens, the loader hand-off). The rest are named for the feature they
+exercise (`social`, `friends`, `pub-brawl`, `replay`, `nightly`, `party-door`,
+`practice`, `retention`, `season-banner`, `season-live`, `back-room`,
+`combat-feel`, `card-art`, `house-rules`, `platform`, `polish`, `csp-worker`).
+
+Playwright runs them as the `chromium` project, except `house-preview.spec.js`:
+that one belongs to the `desktop` and `mobile` projects and runs against a
+`vite build` plus `vite preview` on port 8091 which Playwright starts itself,
+so a full `npm run test:e2e` also builds `dist/`. The dev-server specs use port
+8090 (`E2E_PORT`), and the config bakes in the fake Supabase project and blanks
+`VITE_SENTRY_DSN` and `VITE_POSTHOG_KEY`, so a key in `.env` cannot reach them.
 
 Two rules for writing them. **Motion is off by default**: playwright.config.js
 sets `contextOptions: { reducedMotion: 'reduce' }`. A bare
@@ -99,13 +148,26 @@ one, and an overlap check (a toast over a dialog's controls) is polled
 (`expect.poll`) until the entrance has settled, since on a loaded machine the
 first visible frame can still be moving. An overlap that persists still fails.
 
-CI (`.github/workflows/node.js.yml`) runs lint, build, unit and e2e on every
-PR to `main`, plus two jobs worth knowing about: `e2e-prod` reruns the smoke
-spec against a real `vite preview` of `dist/` (a prod-only break — chunking,
-minification, a stale CSP hash — is invisible to the dev-server run), and
-`migrations` replays every SQL file against a postgres:16 service container and
-asserts the resulting grants, because a migration Postgres refuses to apply is
-invisible to every other gate.
+CI (`.github/workflows/node.js.yml`, on every push to and pull request against
+`main`) calls `scripts/ci-local.sh --step <name>` once per job, so a laptop
+and GitHub run the same commands: `build` (Node 20 and 22: install, lint,
+typecheck, build, unit), `e2e`, `e2e-prod`, `migrations` and `lighthouse`.
+`e2e-prod` reruns the smoke spec against a real `vite preview` of `dist/` (a
+prod-only break — chunking, minification, a stale CSP hash — is invisible to
+the dev-server run).
+
+`migrations` replays every SQL file against a postgres:16
+service container and asserts the resulting grants, then runs
+`scripts/check-bootstrap.sh` against what they built, because a migration
+Postgres refuses to apply is invisible to every other gate. `lighthouse`
+audits the production page a crawler meets against `lighthouserc.json`.
+GitHub Actions on this account may be billing-locked (`docs/LOCAL_CI.md`
+records that it was; look at the repository's Actions tab for what is true
+now): when it is, `npm run ci:local` is the gate that has to pass before a
+merge. The script's steps are chained with `&&` and `|| return 1` rather than
+left to `set -e`, because bash ignores `set -e` for everything an `if`
+condition runs and every step runs inside one; `deployScripts.test.js` holds
+that.
 
 ## Architecture Overview
 
