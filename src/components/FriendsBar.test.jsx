@@ -29,8 +29,8 @@ vi.mock('@/lib/social/links', () => ({
 vi.mock('@/lib/social/presence', () => ({ subscribePresence: vi.fn(() => () => {}) }));
 
 import FriendsBar from './FriendsBar';
-import { handleVisibility } from '@/lib/social/friends';
-import { findPlayers } from '@/lib/social/client';
+import { LIVE_DARE_NOTICE, handleVisibility } from '@/lib/social/friends';
+import { challengeFriend, findPlayers, loadFriends } from '@/lib/social/client';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -161,5 +161,31 @@ describe('searching for a pal', () => {
     await flush();
     // The stand-in for reasonText answers 'unavailable' for everything.
     expect(host.querySelector('[role="status"]').textContent).toBe('unavailable');
+  });
+});
+
+// A live dare records a row and pings the friend. Nothing opens a room from it,
+// and the line under the button used to say a room was booked.
+describe('a live dare', () => {
+  it('says what happened: on file, nothing starts, pings only if they are on', async () => {
+    vi.mocked(loadFriends).mockImplementationOnce(() => Promise.resolve({
+      rows: [{ user_id: 'u1', username: 'Beatrix', tier: 'Regular' }],
+    }));
+    vi.mocked(challengeFriend).mockImplementationOnce(() => Promise.resolve({
+      ok: true, mode: 'live', challenge_id: 'c1', status: 'open', seam: 'friend_challenges',
+    }));
+    await open();
+    const row = [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Beatrix'));
+    await act(async () => { row.click(); });
+    const dare = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Say it to their face');
+    await act(async () => { dare.click(); });
+    await flush();
+    expect(challengeFriend).toHaveBeenCalledWith('u1', 'live');
+    const said = host.querySelector('[role="status"]').textContent;
+    expect(said).toBe(LIVE_DARE_NOTICE);
+    // It must not promise a room: nothing can open one.
+    expect(said).not.toMatch(/booked|room opens|gets here/i);
+    expect(said).toMatch(/nothing starts/i);
+    expect(said).toMatch(/pings are on/i);
   });
 });

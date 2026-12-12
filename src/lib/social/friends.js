@@ -3,11 +3,14 @@
 // supabase/migrations/20261110140000_social_links.sql is the authority at
 // runtime; these copies are what the screen and the unit tests share.
 //
-// Live PvP (migration 20261110130000_pvp_matches) is not on main.
+// Live PvP exists (Pub Brawl: the queue and invites, migration
+// 20261110130000_pvp_matches), but nothing fulfils public.friend_challenges.
 // challengePlan('live') does not deal a fight. It names the row
-// challenge_friend inserts: public.friend_challenges, seam 'friend_challenges'.
-// When that migration lands, it should fulfill those rows or replace the
-// live branch of challenge_friend. Ghost mode deals a ladder ticket now.
+// challenge_friend inserts: public.friend_challenges, seam 'friend_challenges',
+// and the friend is pinged (push_on_friend_challenge) when they have pings on.
+// No room opens, and LIVE_DARE_NOTICE says so. When something fulfils those
+// rows, or the live branch of challenge_friend is replaced, the notice goes
+// with it. Ghost mode deals a ladder ticket now.
 
 import { PUBLIC_ORIGIN } from './ladder.js';
 
@@ -17,6 +20,11 @@ export const DISCORD_SCOPES = 'identify guilds';
 // Display only. No follows scope, and the client never calls the X API.
 export const X_SCOPES = 'users.read tweet.read';
 export const LIVE_SEAM = 'friend_challenges';
+// What the pals list says after a live dare is recorded. It promised a booked
+// room ("The room opens when the other bartender gets here") that nothing
+// could open, so it now says only what happened: the dare is on file, nothing
+// starts, and the friend hears of it only if their pings are on.
+export const LIVE_DARE_NOTICE = 'Dare sent. Live rooms are not open yet, so nothing starts. If their pings are on, they will hear about it.';
 export const GHOST_SEAM = 'ladder_matches';
 
 export const FRIEND_INVITE_KEY = 'terrible-teddies-friend-invite';

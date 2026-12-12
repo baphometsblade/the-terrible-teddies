@@ -7,7 +7,7 @@ import { REPORT_REASONS } from '@/lib/social/room';
 import { copyText } from '@/lib/social/victoryCard';
 import { encodeQr } from '@/lib/social/qr';
 import {
-  PRESENCE_EVENT, friendInviteUrl, handleVisibility, presenceLabel, setPresenceHidden, xIntentUrl,
+  LIVE_DARE_NOTICE, PRESENCE_EVENT, friendInviteUrl, handleVisibility, presenceLabel, setPresenceHidden, xIntentUrl,
 } from '@/lib/social/friends';
 import {
   blockPlayer, challengeFriend, createFriendInvite, findPlayers, loadFriendRequests,
@@ -132,7 +132,7 @@ const FriendsBar = ({ onStartBrawl }) => {
       return;
     }
     if (result.ok === false) { setNotice(reasonText(result)); return; }
-    setNotice('Live brawl is booked. The room opens when the other bartender gets here.');
+    setNotice(LIVE_DARE_NOTICE);
   });
 
   const onSearch = () => run(async () => {
