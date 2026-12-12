@@ -2433,6 +2433,845 @@ BEGIN
 END $$;
 SQL
 
+echo "==> Asserting unpublish_ghost: own row only, the dare dies, a fight already begun still settles"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_a UUID := '5b0a0000-0000-4000-8000-000000000aa1';
+  v_b UUID := '5b0b0000-0000-4000-8000-000000000bb2';
+  v_c UUID := '5b0c0000-0000-4000-8000-000000000cc3';
+  v_json JSONB;
+  v_code_a TEXT;
+  v_code_b TEXT;
+  v_match UUID;
+  v_denied BOOLEAN;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_a), (v_b), (v_c);
+  INSERT INTO public.players (user_id, username) VALUES (v_a, 'Aldo'), (v_b, 'Brie'), (v_c, 'Cato')
+  ON CONFLICT (user_id) DO UPDATE SET username = EXCLUDED.username;
+
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  v_json := public.publish_ghost(ARRAY[1,2,3,4,5,6,7,8,9,10]::integer[], 'Saved deck');
+  v_code_a := v_json->>'code';
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_b::text, 'role', 'authenticated')::text, true);
+  v_json := public.publish_ghost(ARRAY[1,2,3,4,5,6,7,8,9,10]::integer[], 'Saved deck');
+  v_code_b := v_json->>'code';
+  IF v_code_a IS NULL OR v_code_b IS NULL THEN
+    RAISE EXCEPTION 'setup: both decks should be on the bar (% / %)', v_code_a, v_code_b;
+  END IF;
+
+  -- Not callable by anon, and not by a caller with no session.
+  v_denied := FALSE;
+  BEGIN
+    EXECUTE 'SET LOCAL ROLE anon';
+    PERFORM public.unpublish_ghost();
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_denied := TRUE;
+  END;
+  EXECUTE 'RESET ROLE';
+  IF NOT v_denied THEN RAISE EXCEPTION 'anon could call unpublish_ghost'; END IF;
+
+  PERFORM set_config('request.jwt.claims', '', true);
+  v_denied := FALSE;
+  BEGIN
+    PERFORM public.unpublish_ghost();
+  EXCEPTION WHEN OTHERS THEN
+    v_denied := SQLSTATE = 'PT401';
+  END;
+  IF NOT v_denied THEN RAISE EXCEPTION 'unpublish_ghost answered a caller with no session'; END IF;
+
+  -- A stranger opens a fight against A's deck before A takes it down.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_c::text, 'role', 'authenticated')::text, true);
+  v_json := public.open_challenge(v_code_a);
+  v_match := (v_json->>'match_id')::uuid;
+  IF v_match IS NULL THEN RAISE EXCEPTION 'setup: the challenge did not open: %', v_json; END IF;
+  UPDATE public.ladder_matches SET created_at = pg_catalog.now() - INTERVAL '1 minute' WHERE id = v_match;
+
+  -- A caller with nothing on the bar changes nothing, and nobody else's deck.
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_json := public.unpublish_ghost();
+  EXECUTE 'RESET ROLE';
+  IF v_json->>'ok' <> 'true' OR v_json->>'removed' <> 'false' THEN
+    RAISE EXCEPTION 'unpublish with nothing on the bar answered %', v_json;
+  END IF;
+  IF (SELECT count(*) FROM public.ghost_decks WHERE user_id IN (v_a, v_b)) <> 2 THEN
+    RAISE EXCEPTION 'a caller with no deck on the bar removed somebody else''s';
+  END IF;
+
+  -- A takes the deck down: that row, only that row.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_json := public.unpublish_ghost();
+  EXECUTE 'RESET ROLE';
+  IF v_json->>'ok' <> 'true' OR v_json->>'removed' <> 'true' THEN
+    RAISE EXCEPTION 'unpublish did not report the deck gone: %', v_json;
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.ghost_decks WHERE user_id = v_a) THEN
+    RAISE EXCEPTION 'the deck is still on the bar after unpublish_ghost';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.ghost_decks WHERE user_id = v_b AND code = v_code_b) THEN
+    RAISE EXCEPTION 'unpublish_ghost touched another player''s deck';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.ladder_players WHERE user_id = v_a) THEN
+    RAISE EXCEPTION 'unpublish_ghost removed the ladder row, which is the record of fights already played';
+  END IF;
+
+  -- Safe to repeat, so a retry after a dropped connection is not a failure.
+  v_json := public.unpublish_ghost();
+  IF v_json->>'ok' <> 'true' OR v_json->>'removed' <> 'false' THEN
+    RAISE EXCEPTION 'a repeated unpublish answered %', v_json;
+  END IF;
+
+  -- The dare is dead: no preview, no new fight, no card on the player's own page.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_b::text, 'role', 'authenticated')::text, true);
+  IF EXISTS (SELECT 1 FROM public.challenge_preview(v_code_a)) THEN
+    RAISE EXCEPTION 'the preview still answered for a dare that was taken down';
+  END IF;
+  v_json := public.open_challenge(v_code_a);
+  IF v_json->>'ok' <> 'false' OR v_json->>'match_id' IS NOT NULL THEN
+    RAISE EXCEPTION 'a new fight opened against a deck that is off the bar: %', v_json;
+  END IF;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  v_json := public.my_social();
+  IF v_json->>'code' IS NOT NULL THEN
+    RAISE EXCEPTION 'my_social still shows a dare after the deck came down: %', v_json;
+  END IF;
+
+  -- The fight already begun keeps its own copy of the deck and settles as before.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_c::text, 'role', 'authenticated')::text, true);
+  v_json := public.report_ladder_result(v_match, true, false);
+  IF v_json->>'ok' <> 'true' THEN
+    RAISE EXCEPTION 'a fight begun before the deck came down did not settle: %', v_json;
+  END IF;
+
+  -- Publishing again is a new deck with a new dare; the old link stays dead.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  v_json := public.publish_ghost(ARRAY[1,2,3,4,5,6,7,8,9,10]::integer[], 'Saved deck');
+  IF v_json->>'ok' <> 'true' OR v_json->>'code' = v_code_a THEN
+    RAISE EXCEPTION 'a republished deck came back under the dead dare: %', v_json;
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.challenge_preview(v_code_a)) THEN
+    RAISE EXCEPTION 'a dead dare answered again after a new publish';
+  END IF;
+
+  DELETE FROM public.rate_limits WHERE user_id IN (v_a, v_b, v_c);
+  DELETE FROM auth.users WHERE id IN (v_a, v_b, v_c);
+  RAISE NOTICE 'unpublish_ghost assertions passed';
+END $$;
+SQL
+
+echo "==> Asserting names: invisible characters never reach another player, and the house's own names are spoken for"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_a UUID := '5b0d0000-0000-4000-8000-0000000000d1';
+  v_b UUID := '5b0d0000-0000-4000-8000-0000000000d2';
+  v_c UUID := '5b0d0000-0000-4000-8000-0000000000d3';
+  v_d UUID := '5b0d0000-0000-4000-8000-0000000000d4';
+  v_utf8 BOOLEAN := current_setting('server_encoding') = 'UTF8';
+  v_name TEXT;
+  v_ok BOOLEAN;
+  n TEXT;
+BEGIN
+  -- What a login brings in. The ASCII rules are the ones that were always there.
+  IF public.social_clean_name('Bea Bear') <> 'Bea Bear' THEN RAISE EXCEPTION 'an ordinary name was altered'; END IF;
+  IF public.social_clean_name('  <b>Bea</b>  ') <> 'bBea/b' THEN RAISE EXCEPTION 'brackets or padding survived'; END IF;
+  IF public.social_clean_name(NULL) <> 'Linked' OR public.social_clean_name('') <> 'Linked'
+     OR public.social_clean_name('   ') <> 'Linked' OR public.social_clean_name(chr(7)) <> 'Linked' THEN
+    RAISE EXCEPTION 'an empty name did not fall back to Linked';
+  END IF;
+  IF pg_catalog.length(public.social_clean_name(repeat('x', 40))) <> 32 THEN RAISE EXCEPTION 'a long name was not cut to 32'; END IF;
+
+  IF v_utf8 THEN
+    -- Right-to-left override, zero-width space, byte order mark, soft hyphen,
+    -- line and paragraph separators, an isolate: none reach the reader.
+    IF public.social_clean_name('Ali' || chr(8238) || 'ce') <> 'Alice' THEN RAISE EXCEPTION 'U+202E survived'; END IF;
+    IF public.social_clean_name('a' || chr(8203) || 'b' || chr(65279) || 'c') <> 'abc' THEN RAISE EXCEPTION 'U+200B or U+FEFF survived'; END IF;
+    IF public.social_clean_name('a' || chr(173) || 'b' || chr(8232) || 'c' || chr(8233) || 'd' || chr(8294) || 'e') <> 'abcde' THEN
+      RAISE EXCEPTION 'a soft hyphen, separator or isolate survived';
+    END IF;
+    IF public.social_clean_name(chr(8238) || chr(8203) || chr(65279)) <> 'Linked' THEN
+      RAISE EXCEPTION 'a name of nothing but format characters did not become Linked';
+    END IF;
+    -- Invisible on their own, so refused when they are all there is...
+    IF public.social_clean_name(chr(160)) <> 'Linked' OR public.social_clean_name(chr(12288) || chr(160)) <> 'Linked'
+       OR public.social_clean_name(chr(10240)) <> 'Linked' OR public.social_clean_name(chr(12644)) <> 'Linked'
+       OR public.social_clean_name(chr(65039)) <> 'Linked' OR public.social_clean_name(chr(8203) || chr(160)) <> 'Linked' THEN
+      RAISE EXCEPTION 'a name of nothing visible did not become Linked';
+    END IF;
+    -- ...and kept inside real names: accents, emoji (with a variation selector), a no-break space.
+    FOREACH n IN ARRAY ARRAY[
+      'Zo' || chr(235) || ' Bear',
+      'Bear ' || chr(128059),
+      chr(10084) || chr(65039) || ' Teddy',
+      'Sam' || chr(160) || 'the Bear'
+    ] LOOP
+      IF public.social_clean_name(n) <> n THEN RAISE EXCEPTION 'a real name was damaged: %', n; END IF;
+    END LOOP;
+    -- The cut to 32 counts what is left, not what was sent.
+    IF public.social_clean_name(repeat(chr(8203), 3) || repeat('x', 40)) <> repeat('x', 32) THEN
+      RAISE EXCEPTION 'format characters ate into the 32 characters of a name';
+    END IF;
+  ELSE
+    RAISE NOTICE 'server_encoding is %, so the Unicode cases of social_clean_name were not run (CI is UTF8)', current_setting('server_encoding');
+  END IF;
+
+  -- Reserved names. A reserved name is refused as it is typed and in its
+  -- look-alike spellings, with or without "the", whatever the case or spacing.
+  INSERT INTO auth.users (id) VALUES (v_a), (v_b), (v_c), (v_d);
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  FOREACH n IN ARRAY ARRAY[
+    'House', 'house', 'HOUSE', 'The House', 'TheHouse', 'H0use', 'Ho.use', 'H o u s e', 'House!',
+    'Chuck', 'Ch.uck', 'CHUCK!', 'Ch0ck', 'Management', 'Support', 'Supp0rt', 'Support5',
+    'Admin', 'Admin2', '4dmin', 'Administrator', 'Staff', 'St4ff', 'Moderator', 'Bouncer', 'Bouncer Bruno'
+  ] LOOP
+    v_ok := FALSE;
+    BEGIN
+      PERFORM public.set_player_username(n);
+    EXCEPTION WHEN OTHERS THEN
+      v_ok := SQLERRM = 'That name is spoken for';
+    END;
+    -- 'Ch0ck' is not a look-alike of anything reserved (an o is not a u): it is allowed.
+    IF n = 'Ch0ck' THEN
+      IF v_ok THEN RAISE EXCEPTION 'Ch0ck is not Chuck and was refused'; END IF;
+    ELSIF NOT v_ok THEN
+      RAISE EXCEPTION 'the reserved name % was accepted', n;
+    END IF;
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM public.players WHERE user_id = v_a AND username IN ('House', 'The House', 'Chuck', 'Admin')) THEN
+    RAISE EXCEPTION 'a refused name was stored anyway';
+  END IF;
+
+  -- Ordinary names, including the one every new account starts as and names
+  -- that merely contain a reserved word, still go through; and two players
+  -- may share a name, because "Fresh Meat" is everyone's first.
+  FOREACH n IN ARRAY ARRAY[
+    'Fresh Meat', 'Grizzly Pete', 'Bruno', 'Houseguest', 'House of Pain', 'Chucky', 'Mod', 'Terrible Teddies', 'Alice'
+  ] LOOP
+    v_name := public.set_player_username(n);
+    IF v_name <> n THEN RAISE EXCEPTION 'an ordinary name came back as %, not %', v_name, n; END IF;
+  END LOOP;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_b::text, 'role', 'authenticated')::text, true);
+  PERFORM public.set_player_username('Fresh Meat');
+  PERFORM public.set_player_username('Fresh Meat');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  PERFORM public.set_player_username('Fresh Meat');
+  IF (SELECT count(*) FROM public.players WHERE user_id IN (v_a, v_b) AND username = 'Fresh Meat') <> 2 THEN
+    RAISE EXCEPTION 'two players could not both be Fresh Meat';
+  END IF;
+
+  -- A name stored before the rule is not evicted: it keeps showing, and the
+  -- profile call (which never overwrites a stored name) leaves it alone.
+  UPDATE public.players SET username = 'House' WHERE user_id = v_b;
+  IF public.ladder_display_name(v_b) <> 'House' THEN RAISE EXCEPTION 'an existing name stopped showing'; END IF;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_b::text, 'role', 'authenticated')::text, true);
+  PERFORM public.upsert_player_profile('Grizzly Pete');
+  IF (SELECT username FROM public.players WHERE user_id = v_b) <> 'House' THEN
+    RAISE EXCEPTION 'upsert_player_profile rewrote a name that was already stored';
+  END IF;
+
+  -- upsert_player_profile repairs, as it always has: a reserved name becomes
+  -- the generated one and anything else is kept.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_c::text, 'role', 'authenticated')::text, true);
+  PERFORM public.upsert_player_profile('The House');
+  IF (SELECT username FROM public.players WHERE user_id = v_c) <> 'Player_' || pg_catalog.left(v_c::text, 8) THEN
+    RAISE EXCEPTION 'a reserved name was stored by upsert_player_profile: %', (SELECT username FROM public.players WHERE user_id = v_c);
+  END IF;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_d::text, 'role', 'authenticated')::text, true);
+  PERFORM public.upsert_player_profile('Grizzly Pete');
+  IF (SELECT username FROM public.players WHERE user_id = v_d) <> 'Grizzly Pete' THEN
+    RAISE EXCEPTION 'upsert_player_profile damaged an ordinary name';
+  END IF;
+
+  -- The helper is the server's own: no client role may run it.
+  v_ok := FALSE;
+  BEGIN
+    EXECUTE 'SET LOCAL ROLE authenticated';
+    PERFORM public.social_name_reserved('House');
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_ok := TRUE;
+  END;
+  EXECUTE 'RESET ROLE';
+  IF NOT v_ok THEN RAISE EXCEPTION 'authenticated could call social_name_reserved'; END IF;
+
+  DELETE FROM public.rate_limits WHERE user_id IN (v_a, v_b, v_c, v_d);
+  DELETE FROM auth.users WHERE id IN (v_a, v_b, v_c, v_d);
+  RAISE NOTICE 'name assertions passed';
+END $$;
+SQL
+
+echo "==> Asserting a login's stored name is cleaned by the migration, and sync_links stores it clean"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_a UUID := '5b0e0000-0000-4000-8000-0000000000e1';
+  v_b UUID := '5b0e0000-0000-4000-8000-0000000000e2';
+  v_c UUID := '5b0e0000-0000-4000-8000-0000000000e3';
+  v_utf8 BOOLEAN := current_setting('server_encoding') = 'UTF8';
+  v_dirty TEXT := 'Dirty<b>' || chr(7) || 'Name';
+  v_json JSONB;
+  v_stored TEXT;
+BEGIN
+  CREATE TABLE IF NOT EXISTS auth.identities (
+    id UUID PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL,
+    provider_id TEXT,
+    identity_data JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT pg_catalog.now()
+  );
+  INSERT INTO auth.users (id) VALUES (v_a), (v_b), (v_c);
+  INSERT INTO public.players (user_id, username) VALUES (v_a, 'Eve'), (v_b, 'Finn'), (v_c, 'Gus')
+  ON CONFLICT (user_id) DO UPDATE SET username = EXCLUDED.username;
+
+  -- Rows a login stored under the old rule, written as superuser so no
+  -- function cleans them on the way in.
+  IF v_utf8 THEN v_dirty := v_dirty || chr(8238) || chr(8203); END IF;
+  INSERT INTO public.linked_identities (user_id, provider, provider_user_id, display_name) VALUES
+    (v_a, 'discord', '5b-dirty-discord', v_dirty),
+    (v_a, 'x', '5b-dirty-x', CASE WHEN v_utf8 THEN chr(8238) || chr(8203) || chr(65279) ELSE '<>' END),
+    (v_c, 'discord', '5b-clean-discord', 'gus.goat');
+
+  -- And a login's own sync stores what it is told clean.
+  INSERT INTO auth.identities (user_id, provider, provider_id, identity_data) VALUES
+    (v_b, 'twitter', '5b-sync-x', jsonb_build_object('user_name', v_dirty));
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_b::text, 'role', 'authenticated')::text, true);
+  v_json := public.sync_links();
+  SELECT display_name INTO v_stored FROM public.linked_identities WHERE user_id = v_b AND provider = 'x';
+  IF v_stored IS DISTINCT FROM 'DirtybName' THEN
+    RAISE EXCEPTION 'sync_links stored a handle unclean: % (%)', v_stored, v_json;
+  END IF;
+  RAISE NOTICE 'dirty rows seeded';
+END $$;
+SQL
+# The data step of the name migration, run on its own over rows stored before
+# the rule changed (the whole file is not run again: a later migration may
+# have redefined its functions since).
+CLEAN_NAMES_STEP="$(awk '/^UPDATE public.linked_identities/ { on = 1 } on { print } on && /;$/ { exit }' supabase/migrations/20261212150100_clean_names.sql)"
+test -n "$CLEAN_NAMES_STEP" || { echo "the name migration lost its data step" >&2; exit 1; }
+"${PSQL[@]}" -c "$CLEAN_NAMES_STEP"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_a UUID := '5b0e0000-0000-4000-8000-0000000000e1';
+  v_b UUID := '5b0e0000-0000-4000-8000-0000000000e2';
+  v_c UUID := '5b0e0000-0000-4000-8000-0000000000e3';
+  v_stored TEXT;
+BEGIN
+  -- The control character, the brackets and any format characters go; the
+  -- visible text stays.
+  SELECT display_name INTO v_stored FROM public.linked_identities WHERE user_id = v_a AND provider = 'discord';
+  IF v_stored IS DISTINCT FROM 'DirtybName' THEN
+    RAISE EXCEPTION 'a stored handle was not cleaned: %', v_stored;
+  END IF;
+  SELECT display_name INTO v_stored FROM public.linked_identities WHERE user_id = v_a AND provider = 'x';
+  IF v_stored IS DISTINCT FROM 'Linked' THEN
+    RAISE EXCEPTION 'a stored handle of nothing visible did not become Linked: %', v_stored;
+  END IF;
+  SELECT display_name INTO v_stored FROM public.linked_identities WHERE user_id = v_c AND provider = 'discord';
+  IF v_stored IS DISTINCT FROM 'gus.goat' THEN
+    RAISE EXCEPTION 'the cleanup rewrote a clean handle: %', v_stored;
+  END IF;
+  DELETE FROM public.rate_limits WHERE user_id IN (v_a, v_b, v_c);
+  DELETE FROM auth.users WHERE id IN (v_a, v_b, v_c);
+  RAISE NOTICE 'stored name cleanup assertions passed';
+END $$;
+SQL
+
+echo "==> Asserting handles: a pal sees both, a stranger sees a Discord handle only by typing all of it"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_a UUID := '5b0f0000-0000-4000-8000-0000000000f1';
+  v_b UUID := '5b0f0000-0000-4000-8000-0000000000f2';
+  v_d UUID := '5b0f0000-0000-4000-8000-0000000000f4';
+  v_hash TEXT := pg_catalog.repeat('5b', 32);
+  v_json JSONB;
+  v_row JSONB;
+  v_text TEXT;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_a), (v_b), (v_d);
+  INSERT INTO public.players (user_id, username) VALUES (v_a, 'Seeker'), (v_b, 'Beatrix'), (v_d, 'Dilys')
+  ON CONFLICT (user_id) DO UPDATE SET username = EXCLUDED.username;
+  INSERT INTO public.linked_identities (user_id, provider, provider_user_id, display_name) VALUES
+    (v_b, 'discord', '5b-handles-b', 'bea.rix.bear'),
+    (v_b, 'x', '5b-handles-bx', 'beatrix_x'),
+    (v_d, 'discord', '5b-handles-d', 'dilys.dog'),
+    (v_d, 'x', '5b-handles-dx', 'dilys_x');
+  -- Seeker and Dilys are pals; Seeker and Beatrix share a Discord server and
+  -- have a request open between them.
+  INSERT INTO public.friendships (user_low, user_high) VALUES (LEAST(v_a, v_d), GREATEST(v_a, v_d));
+  INSERT INTO public.discord_guilds (user_id, guild_hash) VALUES (v_a, v_hash), (v_b, v_hash);
+  INSERT INTO public.friend_requests (from_user, to_user, status) VALUES (v_a, v_b, 'pending');
+
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+
+  -- A stranger found by game name, whole or in part, gets the player and no handle.
+  v_json := public.find_players('Beatrix');
+  v_row := v_json->'rows'->0;
+  IF v_row->>'username' <> 'Beatrix' OR jsonb_typeof(v_row->'discord_name') <> 'null' OR jsonb_typeof(v_row->'x_name') <> 'null' THEN
+    RAISE EXCEPTION 'a name search showed a stranger''s handles: %', v_json;
+  END IF;
+  v_json := public.find_players('eatr');
+  v_row := v_json->'rows'->0;
+  IF v_row->>'username' <> 'Beatrix' OR jsonb_typeof(v_row->'discord_name') <> 'null' OR jsonb_typeof(v_row->'x_name') <> 'null' THEN
+    RAISE EXCEPTION 'a partial name search showed a stranger''s handles: %', v_json;
+  END IF;
+
+  -- By the whole handle, case folded, the Discord handle comes back (and
+  -- only that: the X handle is for pals).
+  FOREACH v_text IN ARRAY ARRAY['bea.rix.bear', 'BEA.RIX.BEAR', '  Bea.Rix.Bear '] LOOP
+    v_json := public.find_players(v_text);
+    v_row := v_json->'rows'->0;
+    IF jsonb_array_length(v_json->'rows') <> 1 OR v_row->>'username' <> 'Beatrix'
+       OR v_row->>'discord_name' <> 'bea.rix.bear' OR jsonb_typeof(v_row->'x_name') <> 'null' THEN
+      RAISE EXCEPTION 'the whole handle % did not find Beatrix with her Discord handle only: %', v_text, v_json;
+    END IF;
+    IF (v_row->>'rank')::int <> 2 THEN RAISE EXCEPTION 'an exact handle ranked %, not 2', v_row->>'rank'; END IF;
+  END LOOP;
+
+  -- Part of a handle finds nobody: a prefix or a substring would let the
+  -- order of the answers spell the handle out.
+  FOREACH v_text IN ARRAY ARRAY['bea.rix', 'rix.bear', 'bea.rix.bea', 'a.rix.bear'] LOOP
+    v_json := public.find_players(v_text);
+    IF jsonb_array_length(v_json->'rows') <> 0 THEN
+      RAISE EXCEPTION 'part of a handle (%) found a player: %', v_text, v_json;
+    END IF;
+  END LOOP;
+
+  -- The longest handle Discord allows (32) can be typed whole, and one
+  -- character more than the search takes finds nobody.
+  UPDATE public.linked_identities SET display_name = pg_catalog.repeat('b', 32)
+   WHERE user_id = v_b AND provider = 'discord';
+  v_json := public.find_players(pg_catalog.repeat('b', 32));
+  IF jsonb_array_length(v_json->'rows') <> 1 OR v_json->'rows'->0->>'username' <> 'Beatrix'
+     OR v_json->'rows'->0->>'discord_name' <> pg_catalog.repeat('b', 32) THEN
+    RAISE EXCEPTION 'a 32-character handle could not be found by typing all of it: %', v_json;
+  END IF;
+  v_json := public.find_players(pg_catalog.repeat('b', 33));
+  IF v_json->>'reason' <> 'missing' OR jsonb_array_length(v_json->'rows') <> 0 THEN
+    RAISE EXCEPTION 'a 33-character search was not refused: %', v_json;
+  END IF;
+  UPDATE public.linked_identities SET display_name = 'bea.rix.bear'
+   WHERE user_id = v_b AND provider = 'discord';
+
+  -- A pal carries both handles on every search that finds them.
+  v_json := public.find_players('Dilys');
+  v_row := v_json->'rows'->0;
+  IF v_row->>'relation' <> 'friend' OR v_row->>'discord_name' <> 'dilys.dog' OR v_row->>'x_name' <> 'dilys_x' THEN
+    RAISE EXCEPTION 'a pal''s handles were hidden from the pal: %', v_json;
+  END IF;
+  v_json := public.find_players('lys');
+  v_row := v_json->'rows'->0;
+  IF v_row->>'discord_name' <> 'dilys.dog' OR v_row->>'x_name' <> 'dilys_x' THEN
+    RAISE EXCEPTION 'a pal''s handles were hidden on a partial name: %', v_json;
+  END IF;
+  -- ...and the friends list still names them.
+  IF NOT EXISTS (
+    SELECT 1 FROM public.list_friends() f WHERE f.username = 'Dilys' AND f.discord_name = 'dilys.dog' AND f.x_name = 'dilys_x'
+  ) THEN
+    RAISE EXCEPTION 'list_friends lost a pal''s handles';
+  END IF;
+
+  -- The other two lists that used to carry a Discord handle no longer do.
+  v_json := public.suggest_friends();
+  IF jsonb_array_length(v_json->'rows') <> 1 OR v_json->'rows'->0->>'username' <> 'Beatrix' THEN
+    RAISE EXCEPTION 'the shared-server suggestion changed: %', v_json;
+  END IF;
+  IF (v_json->'rows'->0) ? 'discord_name' OR v_json::text LIKE '%bea.rix.bear%' THEN
+    RAISE EXCEPTION 'a suggestion carried a stranger''s Discord handle: %', v_json;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.list_friend_requests() r WHERE r.direction = 'out' AND r.username = 'Beatrix') THEN
+    RAISE EXCEPTION 'list_friend_requests lost the pending request';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.list_friend_requests() r WHERE (pg_catalog.to_jsonb(r)) ? 'discord_name')
+     OR (SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(r)) FROM public.list_friend_requests() r)::text LIKE '%bea.rix.bear%' THEN
+    RAISE EXCEPTION 'a pending request carried the other side''s Discord handle';
+  END IF;
+
+  -- Still a signed-in call, and still not an anon one.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE anon';
+  BEGIN
+    PERFORM public.find_players('Beatrix');
+    EXECUTE 'RESET ROLE';
+    RAISE EXCEPTION 'anon could call find_players';
+  EXCEPTION WHEN insufficient_privilege THEN
+    EXECUTE 'RESET ROLE';
+  END;
+  BEGIN
+    EXECUTE 'SET LOCAL ROLE anon';
+    PERFORM public.list_friend_requests();
+    EXECUTE 'RESET ROLE';
+    RAISE EXCEPTION 'anon could call list_friend_requests';
+  EXCEPTION WHEN insufficient_privilege THEN
+    EXECUTE 'RESET ROLE';
+  END;
+
+  DELETE FROM public.rate_limits WHERE user_id IN (v_a, v_b, v_d);
+  DELETE FROM auth.users WHERE id IN (v_a, v_b, v_d);
+  RAISE NOTICE 'handle visibility assertions passed';
+END $$;
+SQL
+
+echo "==> Asserting export_my_data: what the account holds, other people by name only, no secrets"
+"${PSQL[@]}" <<'SQL'
+CREATE FUNCTION pg_temp.expect(p_ok BOOLEAN, p_what TEXT) RETURNS VOID LANGUAGE plpgsql AS $f$
+BEGIN
+  IF p_ok IS NOT TRUE THEN RAISE EXCEPTION 'export_my_data: %', p_what; END IF;
+END
+$f$;
+
+DO $$
+DECLARE
+  v_ids UUID[] := ARRAY(
+    SELECT ('5b100000-0000-4000-8000-0000000000' || pg_catalog.lpad(g::text, 2, '0'))::uuid
+    FROM pg_catalog.generate_series(1, 19) g ORDER BY g
+  );
+  v_names TEXT[] := ARRAY[
+    'Exporter', 'Friendly', 'Rita', 'Dana', 'Quin', 'Toby', 'Uma', 'Wren', 'Zed', 'Kit',
+    'Yara', 'Sage', 'Vic', 'Moss', 'Nia', 'Orla', 'Pike', 'Cato', 'Empty'
+  ];
+  v_e UUID := v_ids[1];  v_f UUID := v_ids[2];  v_r UUID := v_ids[3];  v_d UUID := v_ids[4];
+  v_q UUID := v_ids[5];  v_t UUID := v_ids[6];  v_u UUID := v_ids[7];  v_w UUID := v_ids[8];
+  v_z UUID := v_ids[9];  v_k UUID := v_ids[10]; v_y UUID := v_ids[11]; v_s UUID := v_ids[12];
+  v_v UUID := v_ids[13]; v_m UUID := v_ids[14]; v_n UUID := v_ids[15]; v_o UUID := v_ids[16];
+  v_p UUID := v_ids[17]; v_c UUID := v_ids[18]; v_g UUID := v_ids[19];
+  v_gang UUID;
+  v_match UUID;
+  v_ticket UUID;
+  v_x JSONB;
+  v_text TEXT;
+  v_marker TEXT;
+  v_denied BOOLEAN;
+  v_keys TEXT[];
+BEGIN
+  INSERT INTO auth.users (id, email)
+  SELECT i, CASE WHEN i = v_e THEN 'exporter-5b@example.com' END FROM unnest(v_ids) i;
+  INSERT INTO public.players (user_id, username)
+  SELECT v_ids[g], v_names[g] FROM pg_catalog.generate_series(1, 19) g
+  ON CONFLICT (user_id) DO UPDATE SET username = EXCLUDED.username;
+  UPDATE public.players SET coins = 777, wins = 11, losses = 4, level = 9, xp = 4321 WHERE user_id = v_e;
+
+  -- The exporter has a row in every table the export is meant to cover, and
+  -- the other players have the rows that point at the exporter.
+  INSERT INTO public.user_gems (user_id, gems, total_purchased) VALUES (v_e, 321, 100)
+  ON CONFLICT (user_id) DO UPDATE SET gems = 321, total_purchased = 100;
+  INSERT INTO public.player_saves (user_id, save, rev) VALUES (v_e, '{"marker": "save-5b"}', 7);
+  INSERT INTO public.purchases (user_id, bundle_id, gems_granted, stripe_session_id, amount_paid, payment_intent)
+  VALUES (v_e, 'gems_small', 100, 'cs_secretsession_5b', 499, 'pi_secretintent_5b');
+  INSERT INTO public.player_activity (user_id) VALUES (v_e);
+  INSERT INTO public.admins (user_id) VALUES (v_e);
+  INSERT INTO public.checkout_holds (user_id, bundle_id, stripe_session_id, checkout_url, expires_at)
+  VALUES (v_e, 'gems_starter', 'cs_hold_secret_5b', 'https://checkout.example.test/pay/secret-5b', pg_catalog.now() + INTERVAL '20 minutes');
+
+  INSERT INTO public.friendships (user_low, user_high) VALUES (LEAST(v_e, v_f), GREATEST(v_e, v_f));
+  INSERT INTO public.friend_requests (from_user, to_user, status) VALUES
+    (v_e, v_r, 'pending'), (v_e, v_d, 'declined'), (v_q, v_e, 'pending');
+  INSERT INTO public.follows (follower, followee) VALUES (v_e, v_w), (v_z, v_e);
+  INSERT INTO public.player_blocks (blocker, blocked) VALUES (v_e, v_t), (v_u, v_e);
+  INSERT INTO public.player_reports (reporter, target, reason, day_key) VALUES
+    (v_e, v_k, 'spam', CURRENT_DATE), (v_y, v_e, 'name', CURRENT_DATE);
+  INSERT INTO public.linked_identities (user_id, provider, provider_user_id, display_name) VALUES
+    (v_e, 'discord', 'provider-secret-id-5b', 'dev.bear'), (v_e, 'x', 'x-secret-id-5b', 'dev_x');
+  INSERT INTO public.discord_guilds (user_id, guild_hash) VALUES (v_e, 'guildhash-5b-1'), (v_e, 'guildhash-5b-2');
+  INSERT INTO public.friend_invites (code, inviter, uses) VALUES ('5b5b5b5b5b01', v_e, 3), ('5b5b5b5b5b02', v_v, 1);
+  INSERT INTO public.friend_invite_redemptions (code, redeemer) VALUES ('5b5b5b5b5b01', v_s), ('5b5b5b5b5b02', v_e);
+  INSERT INTO public.friend_challenges (challenger_id, friend_id, mode) VALUES (v_e, v_m, 'ghost');
+  INSERT INTO public.gangs (name, tag, founder) VALUES ('Brass Ten', 'B5B', v_e) RETURNING id INTO v_gang;
+  INSERT INTO public.gang_members (user_id, gang_id) VALUES (v_e, v_gang);
+  INSERT INTO public.referrals (referee, referrer, season_id) VALUES (v_e, v_n, '2026-W50'), (v_o, v_e, '2026-W50');
+
+  INSERT INTO public.ladder_players (user_id, season_id, day_key, rating, peak_rating, wins, losses, referral_code, rival_id)
+  VALUES (v_e, '2026-W50', CURRENT_DATE, 1111, 1234, 5, 2, 'refcode5b', v_p);
+  INSERT INTO public.ghost_decks (user_id, code, deck, label) VALUES (v_e, 'ghostcode5b', ARRAY[1,2,3,4,5,6,7,8,9,10], 'Saved deck');
+  INSERT INTO public.ladder_matches (
+    challenger_id, ghost_id, kind, deck, rival_name, label, challenger_rating, ghost_rating, season_id, status, won, delta, reported_at
+  ) VALUES
+    (v_e, v_p, 'queue', ARRAY[5551234,5551235,5551236,5551237,5551238,5551239,5551240,5551241], 'Pike', 'Pike deck', 1000, 1010, '2026-W50', 'reported', true, 12, pg_catalog.now()),
+    (v_c, v_e, 'challenge', ARRAY[1,2,3,4,5,6,7,8], 'Exporter', 'Saved deck', 1005, 1111, '2026-W50', 'reported', true, 12, pg_catalog.now());
+  INSERT INTO public.cup_entries (season_id, user_id) VALUES ('2026-W50', v_e);
+
+  INSERT INTO public.pvp_matches (kind, seed, state, setup, rules, state_hash, status, winner_seat, finish_reason, finished_at)
+  VALUES ('friend', 5, '{"marker": "state-secret-5b"}', '{}', '{}', 'hash5b', 'finished', 'a', 'concede', pg_catalog.now())
+  RETURNING id INTO v_match;
+  INSERT INTO public.pvp_players (match_id, user_id, seat, rating, display_name) VALUES
+    (v_match, v_e, 'a', 1500, 'Exporter'), (v_match, v_p, 'b', 1480, 'Pike');
+  INSERT INTO public.pvp_queue (user_id, deck, rating, display_name, claim_token)
+  VALUES (v_e, ARRAY[1,2,3], 1500, 'Exporter', '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b');
+  INSERT INTO public.pvp_invites (code, host_id, deck, rating, display_name, kind, rules)
+  VALUES ('pvpinv5b', v_e, ARRAY[1,2,3], 1500, 'Exporter', 'friend', '{}');
+  INSERT INTO public.match_replays (match_id, owner_id, opponent_id, kind, privacy, share_code, log)
+  VALUES (v_match, v_e, v_p, 'pvp', 'friends', 'share5bcode', '{"marker": "logline5b"}');
+  INSERT INTO public.pvp_views (match_id, user_id, version, payload) VALUES (v_match, v_e, 1, '{"marker": "view-secret-5b"}');
+
+  INSERT INTO public.notification_prefs (user_id) VALUES (v_e);
+  INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth)
+  VALUES (v_e, 'https://push.example.test/send/secret-path-5b', 'p256dh-secret-5b', 'auth-secret-5b');
+  INSERT INTO public.push_inbox (user_id, kind, title, body, url)
+  VALUES (v_e, 'challenge', 'Inbox title 5b', 'Inbox body 5b', '/?secret=url-5b');
+  INSERT INTO public.push_outbox (user_id, kind, title, body, url, sent_at)
+  VALUES (v_e, 'friend', 'Outbox title 5b', 'Outbox body 5b', '/?secret=outurl-5b', pg_catalog.now());
+  INSERT INTO public.presence_prefs (user_id, appear_offline) VALUES (v_e, true);
+  INSERT INTO public.player_presence (user_id, status) VALUES (v_e, 'bar');
+  INSERT INTO public.player_focus (user_id, focused) VALUES (v_e, true);
+  INSERT INTO public.push_debounce (user_id, kind, actor) VALUES (v_e, 'friends_online', v_p);
+  INSERT INTO public.push_hourly (user_id, window_start, sent) VALUES (v_e, pg_catalog.now(), 1);
+
+  INSERT INTO public.pack_owned (user_id, card_id) VALUES (v_e, '1'), (v_e, '10');
+  INSERT INTO public.pack_wallet (user_id, pity, opens) VALUES (v_e, 4, 12);
+  INSERT INTO public.pack_receipts (user_id, nonce, coins) VALUES (v_e, 'nonce-secret-5b', 55);
+  INSERT INTO public.convenience_unlocks (user_id, instant_open) VALUES (v_e, true);
+  INSERT INTO public.convenience_uses (user_id, day, sku, used) VALUES (v_e, CURRENT_DATE, 'instant_open', 2);
+  INSERT INTO public.reward_tickets (user_id, kind) VALUES (v_e, 'house') RETURNING id INTO v_ticket;
+  INSERT INTO public.retention_marks (user_id, mark) VALUES (v_e, 'mark-5b');
+  INSERT INTO public.party_doors (user_id, season_id, door_date, coins) VALUES (v_e, 'naughty-list', CURRENT_DATE, 40);
+
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_e::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_x := public.export_my_data();
+  EXECUTE 'RESET ROLE';
+  v_text := v_x::text;
+
+  SELECT pg_catalog.array_agg(k ORDER BY k) INTO v_keys FROM pg_catalog.jsonb_object_keys(v_x) k;
+  PERFORM pg_temp.expect(v_keys = ARRAY[
+    'account', 'email', 'exported_at', 'gems', 'ladder', 'left_out', 'notifications', 'packs',
+    'player', 'purchases', 'pvp', 'replays', 'rewards', 'save', 'social'
+  ], 'the file has the wrong sections: ' || v_keys::text);
+
+  -- What the screen has always shown.
+  PERFORM pg_temp.expect(v_x->>'email' = 'exporter-5b@example.com', 'email');
+  PERFORM pg_temp.expect(v_x #>> '{player,username}' = 'Exporter' AND (v_x #>> '{player,coins}')::int = 777
+    AND (v_x #>> '{player,level}')::int = 9 AND v_x->'player' ? 'created_at' AND v_x->'player' ? 'house_title'
+    AND NOT (v_x->'player' ? 'user_id'), 'player');
+  PERFORM pg_temp.expect(v_x #>> '{save,marker}' = 'save-5b', 'save');
+  PERFORM pg_temp.expect((v_x #>> '{gems,gems}')::int = 321 AND (v_x #>> '{gems,total_purchased}')::int = 100
+    AND NOT (v_x->'gems' ? 'user_id'), 'gems');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x->'purchases') = 1
+    AND (SELECT pg_catalog.array_agg(k ORDER BY k) FROM pg_catalog.jsonb_object_keys(v_x #> '{purchases,0}') k)
+        = ARRAY['amount_paid', 'bundle_id', 'created_at', 'gems_granted', 'status'], 'purchases');
+
+  -- The account.
+  PERFORM pg_temp.expect(v_x #>> '{account,last_seen}' IS NOT NULL AND v_x #>> '{account,staff_since}' IS NOT NULL
+    AND (v_x #>> '{account,cloud_save,rev}')::int = 7, 'account');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{account,open_checkouts}') = 1
+    AND v_x #>> '{account,open_checkouts,0,bundle_id}' = 'gems_starter', 'open checkouts');
+
+  -- Social: names, never ids; what the player did, not what was done to them.
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{social,friends}') = 1 AND v_x #>> '{social,friends,0,name}' = 'Friendly', 'friends');
+  PERFORM pg_temp.expect((SELECT pg_catalog.array_agg(r->>'name' || ':' || (r->>'direction') || ':' || (r->>'status') ORDER BY r->>'name')
+      FROM jsonb_array_elements(v_x #> '{social,friend_requests}') r)
+    = ARRAY['Quin:received:pending', 'Rita:sent:pending'], 'friend requests: ' || (v_x #>> '{social,friend_requests}'));
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{social,following}') = 1 AND v_x #>> '{social,following,0,name}' = 'Wren'
+    AND (v_x #>> '{social,followers}')::int = 1, 'follows');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{social,blocked}') = 1 AND v_x #>> '{social,blocked,0,name}' = 'Toby', 'blocks I made');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{social,reports_filed}') = 1 AND v_x #>> '{social,reports_filed,0,name}' = 'Kit'
+    AND v_x #>> '{social,reports_filed,0,reason}' = 'spam', 'reports I filed');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{social,linked_logins}') = 2
+    AND (SELECT pg_catalog.array_agg(l->>'provider' || ':' || (l->>'display_name') ORDER BY l->>'provider')
+        FROM jsonb_array_elements(v_x #> '{social,linked_logins}') l) = ARRAY['discord:dev.bear', 'x:dev_x'], 'linked logins');
+  PERFORM pg_temp.expect((v_x #>> '{social,discord_servers}')::int = 2, 'discord servers are a count');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{social,invites_made}') = 1 AND (v_x #>> '{social,invites_made,0,times_used}')::int = 3, 'invites made');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{social,invites_taken}') = 1 AND v_x #>> '{social,invites_taken,0,from}' = 'Vic', 'invites taken');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{social,challenges}') = 1 AND v_x #>> '{social,challenges,0,direction}' = 'sent'
+    AND v_x #>> '{social,challenges,0,name}' = 'Moss', 'challenges');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{social,gangs}') = 1 AND v_x #>> '{social,gangs,0,name}' = 'Brass Ten'
+    AND (v_x #>> '{social,gangs,0,founded_by_you}')::boolean AND v_x #>> '{social,gangs,0,joined_at}' IS NOT NULL, 'gang');
+  PERFORM pg_temp.expect(v_x #>> '{social,referred_by,name}' = 'Nia' AND (v_x #>> '{social,referrals_made}')::int = 1, 'referrals');
+
+  -- The ladder.
+  PERFORM pg_temp.expect((v_x #>> '{ladder,rating,rating}')::int = 1111 AND (v_x #>> '{ladder,rating,peak_rating}')::int = 1234
+    AND v_x #>> '{ladder,rating,rival}' = 'Pike' AND NOT (v_x #> '{ladder,rating}' ? 'rival_id')
+    AND NOT (v_x #> '{ladder,rating}' ? 'user_id') AND NOT (v_x #> '{ladder,rating}' ? 'referral_code'), 'ladder rating');
+  PERFORM pg_temp.expect(v_x #>> '{ladder,deck_on_the_bar,label}' = 'Saved deck' AND jsonb_array_length(v_x #> '{ladder,deck_on_the_bar,deck}') = 10
+    AND NOT (v_x #> '{ladder,deck_on_the_bar}' ? 'code'), 'deck on the bar');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{ladder,fights}') = 1 AND v_x #>> '{ladder,fights,0,against}' = 'Pike'
+    AND (v_x #>> '{ladder,fights,0,won}')::boolean AND (v_x #>> '{ladder,fights,0,delta}')::int = 12
+    AND NOT (v_x #> '{ladder,fights,0}' ? 'deck'), 'fights I started');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{ladder,fights_against_your_deck}') = 1
+    AND NOT (v_x #>> '{ladder,fights_against_your_deck,0,you_won}')::boolean, 'fights against my deck');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{ladder,cup_entries}') = 1, 'cup entries');
+
+  -- Live matches and replays.
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{pvp,matches}') = 1 AND v_x #>> '{pvp,matches,0,against}' = 'Pike'
+    AND v_x #>> '{pvp,matches,0,result}' = 'won' AND v_x #>> '{pvp,matches,0,seat}' = 'a'
+    AND v_x #>> '{pvp,matches,0,finish_reason}' = 'concede', 'live matches');
+  PERFORM pg_temp.expect((v_x #>> '{pvp,queue,rating}')::int = 1500 AND NOT (v_x #> '{pvp,queue}' ? 'claim_token'), 'queue entry');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{pvp,invites_hosted}') = 1 AND NOT (v_x #> '{pvp,invites_hosted,0}' ? 'code'), 'invites hosted');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x->'replays') = 1 AND v_x #>> '{replays,0,against}' = 'Pike'
+    AND (v_x #>> '{replays,0,shared}')::boolean AND v_x #>> '{replays,0,privacy}' = 'friends'
+    AND NOT (v_x #> '{replays,0}' ? 'log') AND NOT (v_x #> '{replays,0}' ? 'share_code'), 'replays');
+
+  -- Alerts, presence, packs, rewards.
+  PERFORM pg_temp.expect((v_x #>> '{notifications,preferences,enabled}') IS NOT NULL AND NOT (v_x #> '{notifications,preferences}' ? 'user_id'), 'notification preferences');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{notifications,devices}') = 1
+    AND v_x #>> '{notifications,devices,0,service}' = 'push.example.test', 'push devices are a host');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{notifications,inbox}') = 1 AND v_x #>> '{notifications,inbox,0,title}' = 'Inbox title 5b'
+    AND jsonb_array_length(v_x #> '{notifications,sent}') = 1 AND v_x #>> '{notifications,sent,0,body}' = 'Outbox body 5b', 'inbox and sent');
+  PERFORM pg_temp.expect((v_x #>> '{notifications,presence,appear_offline}')::boolean AND v_x #>> '{notifications,presence,status}' = 'bar'
+    AND (v_x #>> '{notifications,presence,tab_in_view}')::boolean, 'presence');
+  PERFORM pg_temp.expect(v_x #> '{packs,owned}' = '["1", "10"]'::jsonb AND (v_x #>> '{packs,wallet,pity}')::int = 4
+    AND NOT (v_x #> '{packs,wallet}' ? 'user_id'), 'pack ledger');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{packs,receipts}') = 1 AND (v_x #>> '{packs,receipts,0,coins}')::int = 55
+    AND NOT (v_x #> '{packs,receipts,0}' ? 'nonce') AND NOT (v_x #> '{packs,receipts,0}' ? 'user_id'), 'pack receipts');
+  PERFORM pg_temp.expect((v_x #>> '{packs,conveniences,unlocked,instant_open}')::boolean
+    AND jsonb_array_length(v_x #> '{packs,conveniences,used}') = 1 AND (v_x #>> '{packs,conveniences,used,0,used}')::int = 2, 'conveniences');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{rewards,tickets}') = 1 AND NOT (v_x #> '{rewards,tickets,0}' ? 'id')
+    AND v_x #>> '{rewards,tickets,0,kind}' = 'house', 'reward tickets');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{rewards,retention_marks}') = 1 AND v_x #>> '{rewards,retention_marks,0,mark}' = 'mark-5b'
+    AND jsonb_array_length(v_x #> '{rewards,party_doors}') = 1 AND (v_x #>> '{rewards,party_doors,0,coins}')::int = 40, 'marks and party doors');
+
+  -- No secret, no capability, nobody else's identity or deck, whichever
+  -- section it might have slipped into.
+  FOREACH v_marker IN ARRAY ARRAY[
+    'cs_secretsession_5b', 'pi_secretintent_5b', 'cs_hold_secret_5b', 'checkout.example.test',
+    'provider-secret-id-5b', 'x-secret-id-5b', 'guildhash-5b',
+    '5b5b5b5b5b01', '5b5b5b5b5b02', 'refcode5b', 'ghostcode5b', '5551234', 'pvpinv5b',
+    '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'share5bcode', 'logline5b', 'state-secret-5b', 'view-secret-5b',
+    'secret-path-5b', 'p256dh-secret-5b', 'auth-secret-5b', 'url-5b', 'nonce-secret-5b', v_ticket::text,
+    '5b100000-0000-4000-8000'
+  ] LOOP
+    IF pg_catalog.strpos(v_text, v_marker) > 0 THEN
+      RAISE EXCEPTION 'export_my_data carried %', v_marker;
+    END IF;
+  END LOOP;
+  -- Who blocked, reported, followed or fought the player, and who the player
+  -- sent a request that was turned down, is theirs, not the player's.
+  FOREACH v_marker IN ARRAY ARRAY['Uma', 'Yara', 'Zed', 'Sage', 'Orla', 'Dana', 'Cato'] LOOP
+    IF pg_catalog.strpos(v_text, v_marker) > 0 THEN
+      RAISE EXCEPTION 'export_my_data named % (somebody who did something to the player, not the other way round)', v_marker;
+    END IF;
+  END LOOP;
+
+  -- A new account with nothing yet: every section is there, empty.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_g::text, 'role', 'authenticated')::text, true);
+  v_x := public.export_my_data();
+  PERFORM pg_temp.expect(v_x #>> '{player,username}' = 'Empty' AND v_x->'save' = 'null'::jsonb
+    AND v_x->'purchases' = '[]'::jsonb AND v_x->'replays' = '[]'::jsonb AND v_x #> '{social,friends}' = '[]'::jsonb
+    AND v_x #> '{ladder,fights}' = '[]'::jsonb AND v_x #> '{pvp,matches}' = '[]'::jsonb AND v_x #> '{packs,owned}' = '[]'::jsonb
+    AND v_x #> '{notifications,devices}' = '[]'::jsonb AND v_x #> '{rewards,tickets}' = '[]'::jsonb
+    AND v_x #> '{ladder,rating}' = 'null'::jsonb AND (v_x #>> '{social,followers}')::int = 0, 'an empty account exported oddly: ' || v_x::text);
+
+  -- Still three an hour, still not anon, still not without a session.
+  PERFORM public.export_my_data();
+  PERFORM public.export_my_data();
+  v_denied := FALSE;
+  BEGIN
+    PERFORM public.export_my_data();
+  EXCEPTION WHEN OTHERS THEN
+    v_denied := SQLSTATE = 'PT429';
+  END;
+  PERFORM pg_temp.expect(v_denied, 'a fourth export in the hour was not slowed down');
+  v_denied := FALSE;
+  BEGIN
+    EXECUTE 'SET LOCAL ROLE anon';
+    PERFORM public.export_my_data();
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_denied := TRUE;
+  END;
+  EXECUTE 'RESET ROLE';
+  PERFORM pg_temp.expect(v_denied, 'anon could call export_my_data');
+  PERFORM set_config('request.jwt.claims', '', true);
+  v_denied := FALSE;
+  BEGIN
+    PERFORM public.export_my_data();
+  EXCEPTION WHEN OTHERS THEN
+    v_denied := SQLSTATE = 'PT401';
+  END;
+  PERFORM pg_temp.expect(v_denied, 'export_my_data answered a caller with no session');
+
+  -- A sale outlives its account (user_id goes to NULL), and a match belongs to
+  -- no account: both are cleared by hand.
+  DELETE FROM public.purchases WHERE stripe_session_id = 'cs_secretsession_5b';
+  DELETE FROM public.rate_limits WHERE user_id = ANY (v_ids);
+  DELETE FROM auth.users WHERE id = ANY (v_ids);
+  DELETE FROM public.pvp_matches WHERE id = v_match;
+  RAISE NOTICE 'export content assertions passed';
+END $$;
+SQL
+
+echo "==> Asserting the export has a place for every table keyed to an account, or a reason why not"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  -- Tables with a foreign key to auth.users that export_my_data leaves out on
+  -- purpose. Adding a name here is a decision about someone's data, with a
+  -- reason, not a way to make this check pass:
+  --   push_debounce  throttle bookkeeping, keyed on the other players' ids
+  --   push_hourly    a per-hour send counter
+  --   pvp_views      a cache of the live match as the player sees it, rebuilt
+  --                  from the match (whose record is exported under pvp)
+  v_skipped TEXT[] := ARRAY['push_debounce', 'push_hourly', 'pvp_views'];
+  -- Tables keyed to a user by a plain user_id column and no foreign key, which
+  -- nothing cascades and no foreign-key check can see. Also left out on purpose:
+  --   pvp_actions    the idempotency log of moves submitted in a match (the
+  --                  match itself is exported); gone with the match
+  --   rate_limits    request bookkeeping; delete_my_account clears it itself
+  v_unkeyed TEXT[] := ARRAY['pvp_actions', 'rate_limits'];
+  v_def TEXT;
+  v_fk TEXT[];
+  v_nofk TEXT[];
+  t TEXT;
+  v_missing TEXT := '';
+  v_lying TEXT := '';
+  v_stale TEXT := '';
+BEGIN
+  -- The function as stored, less its comments, so a table named only in a
+  -- comment does not count as exported.
+  v_def := pg_catalog.regexp_replace(
+    pg_catalog.pg_get_functiondef('public.export_my_data()'::regprocedure), '--[^' || chr(10) || ']*', '', 'g'
+  );
+
+  SELECT pg_catalog.array_agg(DISTINCT c.relname::text) INTO v_fk
+  FROM pg_catalog.pg_constraint k
+  JOIN pg_catalog.pg_class c ON c.oid = k.conrelid
+  WHERE k.contype = 'f' AND k.confrelid = 'auth.users'::regclass AND k.connamespace = 'public'::regnamespace;
+
+  SELECT pg_catalog.array_agg(DISTINCT c.relname::text) INTO v_nofk
+  FROM pg_catalog.pg_attribute a
+  JOIN pg_catalog.pg_class c ON c.oid = a.attrelid AND c.relkind IN ('r', 'p')
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+  WHERE a.attname = 'user_id' AND a.atttypid = 'uuid'::regtype AND a.attnum > 0 AND NOT a.attisdropped
+    AND NOT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_constraint k
+      WHERE k.contype = 'f' AND k.conrelid = c.oid AND k.confrelid = 'auth.users'::regclass AND a.attnum = ANY (k.conkey)
+    );
+
+  FOREACH t IN ARRAY v_fk LOOP
+    IF v_def ~ ('public\.' || t || '\y') THEN
+      IF t = ANY (v_skipped) THEN v_lying := v_lying || '  ' || t || chr(10); END IF;
+    ELSIF NOT (t = ANY (v_skipped)) THEN
+      v_missing := v_missing || '  ' || t || chr(10);
+    END IF;
+  END LOOP;
+  FOREACH t IN ARRAY v_skipped LOOP
+    IF NOT (t = ANY (v_fk)) THEN v_stale := v_stale || '  ' || t || chr(10); END IF;
+  END LOOP;
+  IF v_missing <> '' THEN
+    RAISE EXCEPTION E'export_my_data does not read these tables, which have a foreign key to auth.users, so the account file leaves their rows out while delete_my_account removes them:\n%Add the caller''s own rows to the export (other players by display name only, no secrets or capabilities), or name the table in the skipped list of this check with the reason.', v_missing;
+  END IF;
+  IF v_lying <> '' THEN
+    RAISE EXCEPTION E'these tables are named as deliberately not exported but export_my_data reads them; update the list:\n%', v_lying;
+  END IF;
+  IF v_stale <> '' THEN
+    RAISE EXCEPTION E'these tables are named as deliberately not exported but no longer have a foreign key to auth.users; drop them from the list:\n%', v_stale;
+  END IF;
+
+  FOREACH t IN ARRAY v_nofk LOOP
+    IF NOT (t = ANY (v_unkeyed)) THEN
+      RAISE EXCEPTION 'public.% has a user_id column and no foreign key to auth.users, so neither delete_my_account nor this check can see it: give it the foreign key, or export it and say so here', t;
+    END IF;
+  END LOOP;
+  FOREACH t IN ARRAY v_unkeyed LOOP
+    IF NOT (t = ANY (v_nofk)) THEN
+      RAISE EXCEPTION 'public.% is named as a keyed table with no foreign key, but it is gone or has one now; update the list', t;
+    END IF;
+  END LOOP;
+
+  RAISE NOTICE 'export coverage assertions passed (% tables keyed to auth.users, % left out on purpose)', pg_catalog.cardinality(v_fk), pg_catalog.cardinality(v_skipped);
+END $$;
+SQL
+
 echo "==> Asserting push notifications: opt-in, debounce, quiet hours, focus, the turn hook"
 "${PSQL[@]}" <<'SQL'
 DO $$
