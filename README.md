@@ -60,7 +60,7 @@ npm test           # Vitest unit suite
 npm run test:e2e   # Playwright end-to-end suite (hermetic: no backend needed)
 npm run build      # production build to dist/
 npm run ci:local   # every CI check, in order (docs/LOCAL_CI.md)
-npm run deploy:supabase -- --dry-run   # what a Supabase deploy would apply
+npm run deploy:supabase -- --dry-run   # what a Supabase deploy would apply (needs SUPABASE_ACCESS_TOKEN)
 ```
 
 The first e2e run needs the browser: `npx playwright install chromium`.
