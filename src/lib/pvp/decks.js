@@ -2,7 +2,10 @@ import { COMBAT_CATALOG } from '../combat/catalog.js';
 import { deckKey } from '../deck.js';
 import { deckProblem } from '../social/ladder.js';
 
-const KNOWN = new Set(COMBAT_CATALOG.map((card) => card.id));
+// A deck is stored, queued and sent as integers (toGhostId), so the check has to
+// know the number a prefixed card files as (ma-1 files as 151) as well as the
+// id the player owns it by; listing only the ids refused every one of them.
+const KNOWN = new Set(COMBAT_CATALOG.flatMap((card) => (card.filed != null ? [card.id, card.filed] : [card.id])));
 const BY_ID = new Map(COMBAT_CATALOG.map((card) => [card.id, card]));
 const BY_FILED = new Map();
 for (const card of COMBAT_CATALOG) {

@@ -5,6 +5,7 @@ import {
   LIVE_POLL_MS, newActionId, pollDelay, pvpPost, watchViews,
 } from '@/lib/pvp/client';
 import { cardsFor, knownDeck } from '@/lib/pvp/decks';
+import { refusalNotice } from '@/lib/pvp/lines';
 import { isCardAvailable, refreshPackSeasons } from '@/lib/seasons';
 import { toGhostId } from '@/lib/social/ghostDeck';
 import { drawGhost, slipUrl, ticketFrom } from '@/lib/social/client';
@@ -221,8 +222,10 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       setNotice('');
       setView(result.view);
       setAttackerId(null);
-    } else if (result?.message) setNotice(result.message);
-    else if (result?.error) setNotice('The bar refused that.');
+    } else {
+      const line = refusalNotice(result);
+      if (line) setNotice(line);
+    }
   };
 
   const join = async () => {

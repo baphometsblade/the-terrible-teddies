@@ -4398,6 +4398,833 @@ BEGIN
 END $$;
 SQL
 
+echo "==> Asserting orphaned brawls: a deleted account never locks the survivor out"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_state   CONSTANT JSONB := '{"phase":"main","turn":"a","winner":null,"reason":null}'::jsonb;
+  -- Two matches that lose a seat (once from each side), one that stays whole
+  -- and one that never had anybody.
+  v_gone1   UUID := pg_catalog.gen_random_uuid();
+  v_stay1   UUID := pg_catalog.gen_random_uuid();
+  v_stay2   UUID := pg_catalog.gen_random_uuid();
+  v_gone2   UUID := pg_catalog.gen_random_uuid();
+  v_whole_a UUID := pg_catalog.gen_random_uuid();
+  v_whole_b UUID := pg_catalog.gen_random_uuid();
+  v_m1      UUID;
+  v_m2      UUID;
+  v_whole   UUID;
+  v_empty   UUID;
+  v_row     public.pvp_matches%ROWTYPE;
+  v_n       INTEGER;
+  v_role    TEXT;
+  v_raised  BOOLEAN;
+BEGIN
+  -- Catalog: the clock's service role may call it, no client may, and it is a
+  -- definer that rewrites matches, so its search path is pinned.
+  IF NOT has_function_privilege('service_role', 'public.pvp_close_orphans()', 'EXECUTE') THEN
+    RAISE EXCEPTION 'service_role cannot EXECUTE pvp_close_orphans';
+  END IF;
+  FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    IF has_function_privilege(v_role, 'public.pvp_close_orphans()', 'EXECUTE') THEN
+      RAISE EXCEPTION '% can EXECUTE pvp_close_orphans', v_role;
+    END IF;
+    v_raised := FALSE;
+    BEGIN
+      EXECUTE format('SET LOCAL ROLE %I', v_role);
+      PERFORM public.pvp_close_orphans();
+    EXCEPTION WHEN insufficient_privilege THEN
+      v_raised := TRUE;
+    END;
+    RESET ROLE;
+    IF NOT v_raised THEN
+      RAISE EXCEPTION '% could call pvp_close_orphans', v_role;
+    END IF;
+  END LOOP;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc
+    WHERE oid = 'public.pvp_close_orphans()'::regprocedure
+      AND prosecdef AND proconfig @> ARRAY['search_path=""']
+  ) THEN
+    RAISE EXCEPTION 'pvp_close_orphans must be SECURITY DEFINER with an empty search_path';
+  END IF;
+
+  -- Whatever earlier sections left behind closes here, so the count below is
+  -- this section's own.
+  PERFORM public.pvp_close_orphans();
+
+  INSERT INTO auth.users (id)
+  VALUES (v_gone1), (v_stay1), (v_stay2), (v_gone2), (v_whole_a), (v_whole_b);
+  INSERT INTO public.pvp_matches (kind, status, version, seed, state, setup, rules, state_hash, deadline)
+  VALUES ('friend', 'active', 4, 7, v_state, '{}'::jsonb, '{}'::jsonb, 'x', pg_catalog.now() - INTERVAL '2 minutes')
+  RETURNING id INTO v_m1;
+  INSERT INTO public.pvp_matches (kind, status, version, seed, state, setup, rules, state_hash, deadline)
+  VALUES ('friend', 'active', 4, 7, v_state, '{}'::jsonb, '{}'::jsonb, 'x', pg_catalog.now() - INTERVAL '2 minutes')
+  RETURNING id INTO v_m2;
+  INSERT INTO public.pvp_matches (kind, status, version, seed, state, setup, rules, state_hash, deadline)
+  VALUES ('friend', 'active', 4, 7, v_state, '{}'::jsonb, '{}'::jsonb, 'x', pg_catalog.now() - INTERVAL '2 minutes')
+  RETURNING id INTO v_whole;
+  INSERT INTO public.pvp_matches (kind, status, version, seed, state, setup, rules, state_hash, deadline)
+  VALUES ('friend', 'active', 4, 7, v_state, '{}'::jsonb, '{}'::jsonb, 'x', pg_catalog.now() - INTERVAL '2 minutes')
+  RETURNING id INTO v_empty;
+  INSERT INTO public.pvp_players (match_id, user_id, seat, rating, display_name) VALUES
+    (v_m1, v_gone1, 'a', 1000, 'Gone One'), (v_m1, v_stay1, 'b', 1000, 'Stay One'),
+    (v_m2, v_stay2, 'a', 1000, 'Stay Two'), (v_m2, v_gone2, 'b', 1000, 'Gone Two'),
+    (v_whole, v_whole_a, 'a', 1000, 'Whole A'), (v_whole, v_whole_b, 'b', 1000, 'Whole B');
+  INSERT INTO public.pvp_views (match_id, user_id, version, payload) VALUES
+    (v_m1, v_gone1, 4, '{"seat":"a"}'::jsonb), (v_m1, v_stay1, 4, '{"seat":"b"}'::jsonb),
+    (v_m2, v_stay2, 4, '{"seat":"a"}'::jsonb), (v_m2, v_gone2, 4, '{"seat":"b"}'::jsonb);
+
+  -- Two accounts go. The foreign keys take their seats and nothing else: the
+  -- survivors are left in matches that can never move again.
+  DELETE FROM auth.users WHERE id IN (v_gone1, v_gone2);
+  IF public.pvp_busy(v_stay1) IS DISTINCT FROM v_m1 OR public.pvp_busy(v_stay2) IS DISTINCT FROM v_m2 THEN
+    RAISE EXCEPTION 'the premise failed: a deleted account should leave its match active with the survivor in it';
+  END IF;
+
+  v_n := public.pvp_close_orphans();
+  IF v_n <> 3 THEN
+    RAISE EXCEPTION 'pvp_close_orphans closed % matches, want the two stranded ones and the empty one', v_n;
+  END IF;
+
+  -- The survivor wins as a forfeit, in whichever seat they hold.
+  SELECT * INTO v_row FROM public.pvp_matches WHERE id = v_m1;
+  IF v_row.status <> 'finished' OR v_row.winner_seat IS DISTINCT FROM 'b'
+     OR v_row.finish_reason IS DISTINCT FROM 'forfeit' OR v_row.deadline IS NOT NULL
+     OR v_row.finished_at IS NULL OR v_row.result IS NOT NULL
+     OR v_row.state->>'phase' IS DISTINCT FROM 'over'
+     OR v_row.state->'turn' IS DISTINCT FROM 'null'::jsonb
+     OR v_row.state->>'winner' IS DISTINCT FROM 'b'
+     OR v_row.state->>'reason' IS DISTINCT FROM 'forfeit' THEN
+    RAISE EXCEPTION 'the survivor in seat b did not win by forfeit: %', pg_catalog.to_jsonb(v_row);
+  END IF;
+  SELECT * INTO v_row FROM public.pvp_matches WHERE id = v_m2;
+  IF v_row.status <> 'finished' OR v_row.winner_seat IS DISTINCT FROM 'a'
+     OR v_row.finish_reason IS DISTINCT FROM 'forfeit' OR v_row.deadline IS NOT NULL
+     OR v_row.finished_at IS NULL OR v_row.result IS NOT NULL
+     OR v_row.state->>'phase' IS DISTINCT FROM 'over'
+     OR v_row.state->'turn' IS DISTINCT FROM 'null'::jsonb
+     OR v_row.state->>'winner' IS DISTINCT FROM 'a'
+     OR v_row.state->>'reason' IS DISTINCT FROM 'forfeit' THEN
+    RAISE EXCEPTION 'the survivor in seat a did not win by forfeit: %', pg_catalog.to_jsonb(v_row);
+  END IF;
+
+  -- Nobody left: abandoned, state as it was.
+  SELECT * INTO v_row FROM public.pvp_matches WHERE id = v_empty;
+  IF v_row.status <> 'finished' OR v_row.winner_seat IS NOT NULL
+     OR v_row.finish_reason IS DISTINCT FROM 'abandoned' OR v_row.deadline IS NOT NULL
+     OR v_row.state IS DISTINCT FROM v_state THEN
+    RAISE EXCEPTION 'a match nobody is in did not close as abandoned: %', pg_catalog.to_jsonb(v_row);
+  END IF;
+
+  -- The survivors are free again, and the clock has nothing of theirs to trip over.
+  IF public.pvp_busy(v_stay1) IS NOT NULL OR public.pvp_busy(v_stay2) IS NOT NULL THEN
+    RAISE EXCEPTION 'a survivor is still locked out of the bar after the sweep';
+  END IF;
+  IF v_m1 = ANY (public.pvp_due(200)) OR v_m2 = ANY (public.pvp_due(200)) OR v_empty = ANY (public.pvp_due(200)) THEN
+    RAISE EXCEPTION 'a closed orphan is still due';
+  END IF;
+
+  -- A match with both seats is left alone.
+  SELECT * INTO v_row FROM public.pvp_matches WHERE id = v_whole;
+  IF v_row.status <> 'active' OR v_row.winner_seat IS NOT NULL OR v_row.deadline IS NULL
+     OR v_row.state IS DISTINCT FROM v_state OR v_row.version <> 4
+     OR public.pvp_busy(v_whole_a) IS DISTINCT FROM v_whole THEN
+    RAISE EXCEPTION 'the sweep touched a match that still has both players: %', pg_catalog.to_jsonb(v_row);
+  END IF;
+
+  -- No rival is left to take rating from, so nothing was settled: no slip, no
+  -- result, and the survivors' views are exactly what they were.
+  IF EXISTS (SELECT 1 FROM public.pvp_slips WHERE match_id IN (v_m1, v_m2, v_empty)) THEN
+    RAISE EXCEPTION 'a slip was written for a match with a seat missing';
+  END IF;
+  SELECT count(*) INTO v_n FROM public.pvp_views
+  WHERE (match_id = v_m1 AND user_id = v_stay1 AND version = 4 AND payload = '{"seat":"b"}'::jsonb)
+     OR (match_id = v_m2 AND user_id = v_stay2 AND version = 4 AND payload = '{"seat":"a"}'::jsonb);
+  IF v_n <> 2 THEN
+    RAISE EXCEPTION 'a survivor''s view was rewritten (% of 2 left as they were)', v_n;
+  END IF;
+
+  -- A second sweep has nothing to do.
+  IF public.pvp_close_orphans() <> 0 THEN
+    RAISE EXCEPTION 'a second sweep closed something again';
+  END IF;
+
+  DELETE FROM public.pvp_matches WHERE id IN (v_m1, v_m2, v_whole, v_empty);
+  DELETE FROM auth.users WHERE id IN (v_stay1, v_stay2, v_whole_a, v_whole_b);
+  RAISE NOTICE 'orphaned brawl assertions passed';
+END $$;
+SQL
+
+echo "==> Asserting account deletion leaves no brawl residue and frees the opponent"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_gone    UUID := pg_catalog.gen_random_uuid();
+  v_loser   UUID := pg_catalog.gen_random_uuid();   -- lost to the one who goes
+  v_winner  UUID := pg_catalog.gen_random_uuid();   -- beat the one who goes
+  v_live    UUID := pg_catalog.gen_random_uuid();   -- mid-match with the one who goes
+  v_fan     UUID := pg_catalog.gen_random_uuid();   -- named the one who goes as a rival
+  v_m_won   UUID;
+  v_m_lost  UUID;
+  v_m_live  UUID;
+  v_row     public.pvp_matches%ROWTYPE;
+  v_n       INTEGER;
+  v_t       TEXT;
+  v_bad     TEXT := '';
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_gone), (v_loser), (v_winner), (v_live), (v_fan);
+
+  -- Won: the one who goes is seat a, the winner, and the slip carries their name first.
+  INSERT INTO public.pvp_matches (kind, status, version, seed, state, setup, rules, state_hash,
+                                  winner_seat, finish_reason, finished_at, result)
+  VALUES ('friend', 'finished', 9, 7, '{"phase":"over"}'::jsonb, '{}'::jsonb, '{}'::jsonb, 'x',
+          'a', 'ko', pg_catalog.now(),
+          pg_catalog.jsonb_build_object('ok', true, 'winner_delta', 12, 'loser_delta', -12,
+                                        'winner_id', v_gone, 'loser_id', v_loser))
+  RETURNING id INTO v_m_won;
+  INSERT INTO public.pvp_players (match_id, user_id, seat, rating, display_name) VALUES
+    (v_m_won, v_gone, 'a', 1000, 'Leaver Lou'), (v_m_won, v_loser, 'b', 1000, 'Loser Larry');
+  INSERT INTO public.pvp_slips (match_id, username, rival_name, won, tier, taunt)
+  VALUES (v_m_won, 'Leaver Lou', 'Loser Larry', TRUE, 'Regular', 3);
+
+  -- Lost: the one who goes is seat b, and the slip carries their name second.
+  INSERT INTO public.pvp_matches (kind, status, version, seed, state, setup, rules, state_hash,
+                                  winner_seat, finish_reason, finished_at, result)
+  VALUES ('friend', 'finished', 9, 7, '{"phase":"over"}'::jsonb, '{}'::jsonb, '{}'::jsonb, 'x',
+          'a', 'ko', pg_catalog.now(),
+          pg_catalog.jsonb_build_object('ok', true, 'winner_delta', 12, 'loser_delta', -12,
+                                        'winner_id', v_winner, 'loser_id', v_gone))
+  RETURNING id INTO v_m_lost;
+  INSERT INTO public.pvp_players (match_id, user_id, seat, rating, display_name) VALUES
+    (v_m_lost, v_winner, 'a', 1000, 'Winner Wendy'), (v_m_lost, v_gone, 'b', 1000, 'Leaver Lou');
+  INSERT INTO public.pvp_slips (match_id, username, rival_name, won, tier, taunt)
+  VALUES (v_m_lost, 'Winner Wendy', 'Leaver Lou', TRUE, 'Regular', 5);
+
+  -- Live: still being played when the account goes.
+  INSERT INTO public.pvp_matches (kind, status, version, seed, state, setup, rules, state_hash, deadline)
+  VALUES ('friend', 'active', 4, 7, '{"phase":"main","turn":"a","winner":null,"reason":null}'::jsonb,
+          '{}'::jsonb, '{}'::jsonb, 'x', pg_catalog.now() + INTERVAL '90 seconds')
+  RETURNING id INTO v_m_live;
+  INSERT INTO public.pvp_players (match_id, user_id, seat, rating, display_name) VALUES
+    (v_m_live, v_gone, 'a', 1000, 'Leaver Lou'), (v_m_live, v_live, 'b', 1000, 'Live Lee');
+  INSERT INTO public.pvp_views (match_id, user_id, version, payload) VALUES
+    (v_m_live, v_gone, 4, '{"seat":"a"}'::jsonb), (v_m_live, v_live, 4, '{"seat":"b"}'::jsonb);
+
+  -- Moves carry the player's id with no foreign key behind it. The opponents'
+  -- own moves are the opponents' and stay.
+  INSERT INTO public.pvp_actions (match_id, action_id, user_id, turn_number, version, intent) VALUES
+    (v_m_won, pg_catalog.gen_random_uuid(), v_gone, 1, 1, '{"type":"end"}'::jsonb),
+    (v_m_won, pg_catalog.gen_random_uuid(), v_loser, 2, 2, '{"type":"end"}'::jsonb),
+    (v_m_lost, pg_catalog.gen_random_uuid(), v_gone, 1, 1, '{"type":"end"}'::jsonb),
+    (v_m_lost, pg_catalog.gen_random_uuid(), v_winner, 2, 2, '{"type":"end"}'::jsonb),
+    (v_m_live, pg_catalog.gen_random_uuid(), v_gone, 1, 1, '{"type":"end"}'::jsonb),
+    (v_m_live, pg_catalog.gen_random_uuid(), v_live, 2, 2, '{"type":"end"}'::jsonb);
+
+  -- Somebody else's push debounce names the one who goes as the actor, and a
+  -- fan's ladder row names them as a rival; neither has a foreign key.
+  INSERT INTO public.push_debounce (user_id, kind, actor) VALUES
+    (v_fan, 'brawl_invite', v_gone), (v_loser, 'brawl_invite', v_winner);
+  INSERT INTO public.ladder_players (user_id, season_id, day_key, rival_id) VALUES
+    (v_fan, '2099-W01', CURRENT_DATE, v_gone),
+    (v_loser, '2099-W01', CURRENT_DATE, v_winner);
+
+  -- The account deletes itself, as a signed-in client calls it.
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_gone::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM public.delete_my_account();
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claims', '', true);
+
+  IF EXISTS (SELECT 1 FROM auth.users WHERE id = v_gone) THEN
+    RAISE EXCEPTION 'the account survived its own deletion';
+  END IF;
+
+  -- The slip is public by link. The one who left becomes nobody, on whichever
+  -- side of it they were; the other name is left alone.
+  IF NOT EXISTS (SELECT 1 FROM public.pvp_slips
+                 WHERE match_id = v_m_won AND username = 'A former regular' AND rival_name = 'Loser Larry') THEN
+    RAISE EXCEPTION 'the slip of a won match kept the leaver''s name: %',
+      (SELECT pg_catalog.to_jsonb(s) FROM public.pvp_slips s WHERE s.match_id = v_m_won);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.pvp_slips
+                 WHERE match_id = v_m_lost AND username = 'Winner Wendy' AND rival_name = 'A former regular') THEN
+    RAISE EXCEPTION 'the slip of a lost match kept the leaver''s name: %',
+      (SELECT pg_catalog.to_jsonb(s) FROM public.pvp_slips s WHERE s.match_id = v_m_lost);
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.slip_preview(v_m_won) p WHERE p.username LIKE '%Leaver%' OR p.rival_name LIKE '%Leaver%')
+     OR EXISTS (SELECT 1 FROM public.slip_preview(v_m_lost) p WHERE p.username LIKE '%Leaver%' OR p.rival_name LIKE '%Leaver%') THEN
+    RAISE EXCEPTION 'the public slip preview still names the leaver';
+  END IF;
+
+  -- Their moves are gone and the opponents' stay.
+  IF EXISTS (SELECT 1 FROM public.pvp_actions WHERE user_id = v_gone) THEN
+    RAISE EXCEPTION 'the leaver''s moves survived';
+  END IF;
+  SELECT count(*) INTO v_n FROM public.pvp_actions WHERE match_id IN (v_m_won, v_m_lost, v_m_live);
+  IF v_n <> 3 THEN
+    RAISE EXCEPTION 'the opponents'' moves were touched (% rows left, want 3)', v_n;
+  END IF;
+
+  -- The stored result forgets the id on the leaver's side only, and keeps the rest.
+  SELECT * INTO v_row FROM public.pvp_matches WHERE id = v_m_won;
+  IF v_row.result->'winner_id' IS DISTINCT FROM 'null'::jsonb
+     OR v_row.result->>'loser_id' IS DISTINCT FROM v_loser::text
+     OR (v_row.result->>'winner_delta')::integer IS DISTINCT FROM 12
+     OR (v_row.result->>'loser_delta')::integer IS DISTINCT FROM -12 THEN
+    RAISE EXCEPTION 'the won match''s result was not scrubbed on the leaver''s side only: %', v_row.result;
+  END IF;
+  SELECT * INTO v_row FROM public.pvp_matches WHERE id = v_m_lost;
+  IF v_row.result->>'winner_id' IS DISTINCT FROM v_winner::text
+     OR v_row.result->'loser_id' IS DISTINCT FROM 'null'::jsonb
+     OR (v_row.result->>'winner_delta')::integer IS DISTINCT FROM 12 THEN
+    RAISE EXCEPTION 'the lost match''s result was not scrubbed on the leaver''s side only: %', v_row.result;
+  END IF;
+
+  -- Push and ladder rows that named them forget them; nobody else's change.
+  IF EXISTS (SELECT 1 FROM public.push_debounce WHERE actor = v_gone) THEN
+    RAISE EXCEPTION 'a push debounce row still names the leaver as the actor';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.push_debounce WHERE user_id = v_loser AND actor = v_winner) THEN
+    RAISE EXCEPTION 'a push debounce row about someone else was removed';
+  END IF;
+  IF (SELECT rival_id FROM public.ladder_players WHERE user_id = v_fan) IS NOT NULL THEN
+    RAISE EXCEPTION 'a ladder row still names the leaver as a rival';
+  END IF;
+  IF (SELECT rival_id FROM public.ladder_players WHERE user_id = v_loser) IS DISTINCT FROM v_winner THEN
+    RAISE EXCEPTION 'a rival that is not the leaver was cleared';
+  END IF;
+
+  -- The match they were in finishes with the opponent as the winner, and the
+  -- opponent can queue again.
+  SELECT * INTO v_row FROM public.pvp_matches WHERE id = v_m_live;
+  IF v_row.status <> 'finished' OR v_row.winner_seat IS DISTINCT FROM 'b'
+     OR v_row.finish_reason IS DISTINCT FROM 'forfeit' OR v_row.deadline IS NOT NULL
+     OR v_row.state->>'phase' IS DISTINCT FROM 'over' THEN
+    RAISE EXCEPTION 'the match left behind did not close in the survivor''s favour: %', pg_catalog.to_jsonb(v_row);
+  END IF;
+  IF public.pvp_busy(v_live) IS NOT NULL THEN
+    RAISE EXCEPTION 'the opponent is still locked out of the bar';
+  END IF;
+  SELECT count(*) INTO v_n FROM public.pvp_views WHERE match_id = v_m_live AND user_id = v_live;
+  IF v_n <> 1 THEN
+    RAISE EXCEPTION 'the opponent lost their own view of the match (% rows)', v_n;
+  END IF;
+
+  -- No row of any table names the account by id.
+  FOR v_t IN
+    SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') ORDER BY 1
+  LOOP
+    EXECUTE format('SELECT count(*) FROM public.%I t WHERE pg_catalog.to_jsonb(t)::text LIKE %L',
+                   v_t, '%' || v_gone::text || '%') INTO v_n;
+    IF v_n > 0 THEN
+      v_bad := v_bad || format('  %s: %s rows%s', v_t, v_n, chr(10));
+    END IF;
+  END LOOP;
+  IF v_bad <> '' THEN
+    RAISE EXCEPTION 'rows still naming the deleted account:%', chr(10) || v_bad;
+  END IF;
+
+  -- One definition of the function, and it carries both what the account
+  -- deletion always did and what this adds: a later migration that redefines
+  -- it from an older body drops one of them and fails here.
+  IF (SELECT count(*) FROM pg_proc
+      WHERE pronamespace = 'public'::regnamespace AND proname = 'delete_my_account') <> 1 THEN
+    RAISE EXCEPTION 'delete_my_account must have exactly one definition';
+  END IF;
+  IF NOT (SELECT prosrc LIKE '%check_rate_limit%' AND prosrc LIKE '%rate_limits%'
+                 AND prosrc LIKE '%pvp_slips%' AND prosrc LIKE '%pvp_actions%'
+                 AND prosrc LIKE '%push_debounce%' AND prosrc LIKE '%ladder_players%'
+                 AND prosrc LIKE '%pvp_close_orphans%'
+          FROM pg_proc WHERE oid = 'public.delete_my_account()'::regprocedure) THEN
+    RAISE EXCEPTION 'delete_my_account lost a part of what it must clean';
+  END IF;
+  IF has_function_privilege('anon', 'public.delete_my_account()', 'EXECUTE')
+     OR NOT has_function_privilege('authenticated', 'public.delete_my_account()', 'EXECUTE') THEN
+    RAISE EXCEPTION 'delete_my_account grants drifted: it is for signed-in players only';
+  END IF;
+
+  DELETE FROM public.pvp_matches WHERE id IN (v_m_won, v_m_lost, v_m_live);
+  DELETE FROM auth.users WHERE id IN (v_loser, v_winner, v_live, v_fan);
+  RAISE NOTICE 'account deletion brawl residue assertions passed';
+END $$;
+SQL
+
+echo "==> Asserting a stored move is bounded and an emote has a budget of its own"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_a     UUID := pg_catalog.gen_random_uuid();
+  v_b     UUID := pg_catalog.gen_random_uuid();
+  v_m     UUID;
+  v_pad   INTEGER;
+  v_fit   JSONB;
+  v_over  JSONB;
+  v_con   TEXT;
+  v_rule  RECORD;
+  v_i     INTEGER;
+  v_role  TEXT;
+  v_raised BOOLEAN;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_a), (v_b);
+  INSERT INTO public.pvp_matches (kind, status, version, seed, state, setup, rules, state_hash)
+  VALUES ('friend', 'active', 1, 7, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, 'x')
+  RETURNING id INTO v_m;
+
+  -- pvp_actions keeps every move for the replay. An intent is a few ids and
+  -- numbers, and the server stores a cut-down copy; the table says so too, so
+  -- no caller can store a megabyte of padding. The line sits at 2048 bytes of
+  -- the stored text: that fits, one more does not.
+  v_pad := 2048 - pg_catalog.octet_length(pg_catalog.jsonb_build_object('type', 'x', 'pad', '')::text);
+  v_fit := pg_catalog.jsonb_build_object('type', 'x', 'pad', pg_catalog.repeat('y', v_pad));
+  v_over := pg_catalog.jsonb_build_object('type', 'x', 'pad', pg_catalog.repeat('y', v_pad + 1));
+  IF pg_catalog.octet_length(v_fit::text) <> 2048 OR pg_catalog.octet_length(v_over::text) <> 2049 THEN
+    RAISE EXCEPTION 'the test''s own intents are the wrong size (% and %)',
+      pg_catalog.octet_length(v_fit::text), pg_catalog.octet_length(v_over::text);
+  END IF;
+  INSERT INTO public.pvp_actions (match_id, action_id, user_id, turn_number, version, intent)
+  VALUES (v_m, pg_catalog.gen_random_uuid(), v_a, 1, 1, '{"type":"emote","tauntId":3}'::jsonb),
+         (v_m, pg_catalog.gen_random_uuid(), v_a, 1, 2, v_fit);
+  v_raised := FALSE;
+  BEGIN
+    INSERT INTO public.pvp_actions (match_id, action_id, user_id, turn_number, version, intent)
+    VALUES (v_m, pg_catalog.gen_random_uuid(), v_a, 1, 3, v_over);
+  EXCEPTION WHEN check_violation THEN
+    GET STACKED DIAGNOSTICS v_con = CONSTRAINT_NAME;
+    v_raised := v_con = 'pvp_actions_intent_size';
+  END;
+  IF NOT v_raised THEN
+    RAISE EXCEPTION 'an intent of 2049 bytes was stored';
+  END IF;
+  v_raised := FALSE;
+  BEGIN
+    INSERT INTO public.pvp_actions (match_id, action_id, user_id, turn_number, version, intent)
+    VALUES (v_m, pg_catalog.gen_random_uuid(), v_a, 1, 4,
+            pg_catalog.jsonb_build_object('type', 'emote', 'pad', pg_catalog.repeat('z', 100000)));
+  EXCEPTION WHEN check_violation THEN
+    v_raised := TRUE;
+  END;
+  IF NOT v_raised THEN
+    RAISE EXCEPTION 'a hundred kilobytes of padding was stored';
+  END IF;
+
+  -- The emote has its own bucket: six in a window, the seventh refused, one
+  -- account's budget never another's, and the window opens again.
+  FOR v_i IN 1..6 LOOP
+    IF NOT public.pvp_rate(v_a, 'pvp_emote') THEN
+      RAISE EXCEPTION 'emote % of 6 was refused', v_i;
+    END IF;
+  END LOOP;
+  IF public.pvp_rate(v_a, 'pvp_emote') THEN
+    RAISE EXCEPTION 'a seventh emote in the window was allowed';
+  END IF;
+  IF NOT public.pvp_rate(v_b, 'pvp_emote') THEN
+    RAISE EXCEPTION 'one account spent another account''s emote budget';
+  END IF;
+  IF NOT public.pvp_rate(v_a, 'pvp_action') THEN
+    RAISE EXCEPTION 'spending the emote budget closed the action budget';
+  END IF;
+  UPDATE public.rate_limits
+  SET window_start = pg_catalog.clock_timestamp() - INTERVAL '20 seconds'
+  WHERE user_id = v_a AND action_type = 'pvp_emote';
+  IF public.pvp_rate(v_a, 'pvp_emote') THEN
+    RAISE EXCEPTION 'the emote window reopened after 20 seconds, it is 30';
+  END IF;
+  UPDATE public.rate_limits
+  SET window_start = pg_catalog.clock_timestamp() - INTERVAL '31 seconds'
+  WHERE user_id = v_a AND action_type = 'pvp_emote';
+  IF NOT public.pvp_rate(v_a, 'pvp_emote') THEN
+    RAISE EXCEPTION 'the emote window never reopened';
+  END IF;
+
+  -- pvp_rate was redefined to add the bucket, so the others are held to the
+  -- numbers they had: the budget, then one more is refused, and an action it
+  -- does not know is refused outright.
+  FOR v_rule IN
+    SELECT * FROM (VALUES ('pvp_queue', 30), ('pvp_action', 600), ('pvp_invite', 20)) AS t(action, budget)
+  LOOP
+    FOR v_i IN 1..v_rule.budget LOOP
+      IF NOT public.pvp_rate(v_b, v_rule.action) THEN
+        RAISE EXCEPTION '% call % of % was refused', v_rule.action, v_i, v_rule.budget;
+      END IF;
+    END LOOP;
+    IF public.pvp_rate(v_b, v_rule.action) THEN
+      RAISE EXCEPTION '% allowed more than % calls in its window', v_rule.action, v_rule.budget;
+    END IF;
+  END LOOP;
+  IF public.pvp_rate(v_a, 'pvp_emotes') OR public.pvp_rate(NULL, 'pvp_emote') THEN
+    RAISE EXCEPTION 'pvp_rate allowed an unknown action or no account';
+  END IF;
+
+  -- Still the service role's alone.
+  IF NOT has_function_privilege('service_role', 'public.pvp_rate(uuid,text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'service_role lost EXECUTE on pvp_rate';
+  END IF;
+  FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    IF has_function_privilege(v_role, 'public.pvp_rate(uuid,text)', 'EXECUTE') THEN
+      RAISE EXCEPTION '% can EXECUTE pvp_rate', v_role;
+    END IF;
+  END LOOP;
+
+  DELETE FROM public.pvp_matches WHERE id = v_m;
+  DELETE FROM public.rate_limits WHERE user_id IN (v_a, v_b);
+  DELETE FROM auth.users WHERE id IN (v_a, v_b);
+  RAISE NOTICE 'stored move and emote budget assertions passed';
+END $$;
+SQL
+
+echo "==> Asserting brawl openings take turns per player and an invite is spent once"
+# The body pvp-invite and pvp-queue hand the opening functions, built here so
+# each caller differs only in who sits, which invite it spends and which queue
+# claim it holds. A session-local function: it is sent with each psql session
+# that needs it.
+BRAWL_BODY_FN=$(cat <<'FN'
+CREATE FUNCTION pg_temp.brawl_body(p_match UUID, p_a UUID, p_b UUID, p_code TEXT, p_token UUID DEFAULT NULL)
+RETURNS JSONB LANGUAGE sql AS $f$
+  SELECT jsonb_build_object(
+    'id', p_match, 'token', p_token, 'kind', 'friend', 'seed', 7,
+    'state', jsonb_build_object('version', 1, 'phase', 'main', 'turn', 'a', 'winner', NULL, 'reason', NULL),
+    'setup', '{}'::jsonb, 'rules', '{}'::jsonb, 'hash', 'x',
+    'deadline', now() + INTERVAL '1 hour', 'invite_code', p_code,
+    'players', jsonb_build_array(
+      jsonb_build_object('user_id', p_a, 'seat', 'a', 'rating', 1000, 'name', 'Seat A'),
+      jsonb_build_object('user_id', p_b, 'seat', 'b', 'rating', 1000, 'name', 'Seat B')),
+    'views', jsonb_build_array(
+      jsonb_build_object('user_id', p_a, 'payload', jsonb_build_object('seat', 'a')),
+      jsonb_build_object('user_id', p_b, 'payload', jsonb_build_object('seat', 'b'))))
+$f$;
+FN
+)
+{
+  printf '%s\n' "$BRAWL_BODY_FN"
+  cat <<'SQL'
+DO $$
+DECLARE
+  v_a UUID := pg_catalog.gen_random_uuid();
+  v_b UUID := pg_catalog.gen_random_uuid();
+  v_h UUID := pg_catalog.gen_random_uuid();
+  v_n INTEGER;
+BEGIN
+  -- The lock is one per player, taken in the same order whichever way round
+  -- the pair is named: the same two keys either way, and a third only for a
+  -- new player. That is what lets two openings that share one player wait on
+  -- each other, and never in a circle. It has a transaction to itself, since
+  -- the locks are held until the transaction ends.
+  PERFORM public.pvp_lock_players(v_a, v_b);
+  SELECT count(*) INTO v_n FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 1 AND pid = pg_backend_pid();
+  IF v_n <> 2 THEN
+    RAISE EXCEPTION 'pvp_lock_players took % locks for two players', v_n;
+  END IF;
+  PERFORM public.pvp_lock_players(v_b, v_a);
+  SELECT count(*) INTO v_n FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 1 AND pid = pg_backend_pid();
+  IF v_n <> 2 THEN
+    RAISE EXCEPTION 'naming the pair the other way round took other locks (% held)', v_n;
+  END IF;
+  PERFORM public.pvp_lock_players(v_a, v_h);
+  SELECT count(*) INTO v_n FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 1 AND pid = pg_backend_pid();
+  IF v_n <> 3 THEN
+    RAISE EXCEPTION 'a pair that shares one player took % locks, want 3', v_n;
+  END IF;
+  RAISE NOTICE 'brawl opening lock assertions passed';
+END $$;
+DO $$
+DECLARE
+  v_a      UUID := pg_catalog.gen_random_uuid();
+  v_b      UUID := pg_catalog.gen_random_uuid();
+  v_c      UUID := pg_catalog.gen_random_uuid();
+  v_d      UUID := pg_catalog.gen_random_uuid();
+  v_e      UUID := pg_catalog.gen_random_uuid();
+  v_f      UUID := pg_catalog.gen_random_uuid();
+  v_g      UUID := pg_catalog.gen_random_uuid();
+  v_h      UUID := pg_catalog.gen_random_uuid();
+  v_token  UUID := pg_catalog.gen_random_uuid();
+  v_m      UUID[] := ARRAY[]::UUID[];
+  v_i      INTEGER;
+  v_out    JSONB;
+  v_n      INTEGER;
+  v_role   TEXT;
+  v_deck   CONSTANT INTEGER[] := ARRAY[1,2,3,4,5,6,7,8,9,10];
+BEGIN
+  FOR v_i IN 1..7 LOOP
+    v_m := v_m || pg_catalog.gen_random_uuid();
+  END LOOP;
+  INSERT INTO auth.users (id) VALUES (v_a), (v_b), (v_c), (v_d), (v_e), (v_f), (v_g), (v_h);
+  INSERT INTO public.pvp_invites (code, host_id, deck, rating, display_name, kind, rules, status) VALUES
+    ('SEQINV1', v_a, v_deck, 1000, 'Host A', 'friend', '{}'::jsonb, 'open'),
+    ('SEQINV2', v_e, v_deck, 1000, 'Host E', 'friend', '{}'::jsonb, 'cancelled'),
+    ('SEQINV3', v_f, v_deck, 1000, 'Host F', 'friend', '{}'::jsonb, 'open');
+
+  -- An invite is spent by the opening itself: the match, its seats and the
+  -- invite's row change together or not at all.
+  v_out := public.pvp_open_direct(pg_temp.brawl_body(v_m[1], v_a, v_b, 'SEQINV1'));
+  IF v_out IS DISTINCT FROM pg_catalog.jsonb_build_object('ok', true, 'match_id', v_m[1], 'spent', true) THEN
+    RAISE EXCEPTION 'the first accept of an invite answered % (the edge function fills the invite itself when it is not told "spent")', v_out;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.pvp_invites
+                 WHERE code = 'SEQINV1' AND status = 'filled' AND match_id = v_m[1])
+     OR NOT EXISTS (SELECT 1 FROM public.pvp_matches WHERE id = v_m[1] AND invite_code = 'SEQINV1' AND status = 'active')
+     OR (SELECT count(*) FROM public.pvp_players WHERE match_id = v_m[1]) <> 2
+     OR (SELECT count(*) FROM public.pvp_views WHERE match_id = v_m[1]) <> 2 THEN
+    RAISE EXCEPTION 'the first accept did not spend the invite and seat both players';
+  END IF;
+
+  -- A second accepter while the host is in the match is turned away as busy,
+  -- and nothing of theirs is written.
+  v_out := public.pvp_open_direct(pg_temp.brawl_body(v_m[2], v_a, v_c, 'SEQINV1'));
+  IF v_out IS DISTINCT FROM '{"ok": false, "error": "busy"}'::jsonb THEN
+    RAISE EXCEPTION 'a second accepter of a host in a match answered %', v_out;
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.pvp_matches WHERE id = v_m[2]) OR public.pvp_busy(v_c) IS NOT NULL THEN
+    RAISE EXCEPTION 'a refused accepter was seated';
+  END IF;
+
+  -- Once that match is over the host is free, but the invite is spent: it
+  -- answers taken and writes nothing.
+  UPDATE public.pvp_matches SET status = 'finished' WHERE id = v_m[1];
+  v_out := public.pvp_open_direct(pg_temp.brawl_body(v_m[3], v_a, v_c, 'SEQINV1'));
+  IF v_out IS DISTINCT FROM '{"ok": false, "error": "taken"}'::jsonb THEN
+    RAISE EXCEPTION 'a spent invite answered %', v_out;
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.pvp_matches WHERE id = v_m[3])
+     OR EXISTS (SELECT 1 FROM public.pvp_players WHERE match_id = v_m[3])
+     OR EXISTS (SELECT 1 FROM public.pvp_views WHERE match_id = v_m[3])
+     OR public.pvp_busy(v_a) IS NOT NULL OR public.pvp_busy(v_c) IS NOT NULL THEN
+    RAISE EXCEPTION 'a spent invite still opened a match';
+  END IF;
+
+  -- An open invite can only be spent in a match that seats its host, and a
+  -- refused attempt leaves it open for the host's friend.
+  v_out := public.pvp_open_direct(pg_temp.brawl_body(v_m[4], v_c, v_d, 'SEQINV3'));
+  IF v_out IS DISTINCT FROM '{"ok": false, "error": "taken"}'::jsonb OR EXISTS (SELECT 1 FROM public.pvp_matches WHERE id = v_m[4]) THEN
+    RAISE EXCEPTION 'an invite was spent by two strangers: %', v_out;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.pvp_invites WHERE code = 'SEQINV3' AND status = 'open' AND match_id IS NULL) THEN
+    RAISE EXCEPTION 'a refused attempt changed an open invite';
+  END IF;
+  -- And not once its host has cancelled it.
+  v_out := public.pvp_open_direct(pg_temp.brawl_body(v_m[5], v_e, v_f, 'SEQINV2'));
+  IF v_out IS DISTINCT FROM '{"ok": false, "error": "taken"}'::jsonb OR EXISTS (SELECT 1 FROM public.pvp_matches WHERE id = v_m[5]) THEN
+    RAISE EXCEPTION 'a cancelled invite was spent: %', v_out;
+  END IF;
+
+  -- An opening that spends no invite still seats both, and a player cannot
+  -- sit across from themselves.
+  v_out := public.pvp_open_direct(pg_temp.brawl_body(v_m[6], v_g, v_h, NULL));
+  IF v_out IS DISTINCT FROM pg_catalog.jsonb_build_object('ok', true, 'match_id', v_m[6], 'spent', false) THEN
+    RAISE EXCEPTION 'an opening with no invite answered %', v_out;
+  END IF;
+  IF public.pvp_open_direct(pg_temp.brawl_body(v_m[7], v_c, v_c, NULL)) IS DISTINCT FROM '{"ok": false, "error": "bad"}'::jsonb
+     OR public.pvp_open_match(pg_temp.brawl_body(v_m[7], v_c, v_c, NULL, v_token)) IS DISTINCT FROM '{"ok": false, "error": "bad"}'::jsonb THEN
+    RAISE EXCEPTION 'an opening against oneself was not refused as bad';
+  END IF;
+
+  -- The queue's pairing still opens a match for two claimed players, and
+  -- marks them matched.
+  INSERT INTO public.pvp_queue (user_id, deck, rating, display_name, status, claim_token, claimed_at) VALUES
+    (v_c, v_deck, 1000, 'Queue C', 'claimed', v_token, pg_catalog.now()),
+    (v_d, v_deck, 1000, 'Queue D', 'claimed', v_token, pg_catalog.now());
+  v_out := public.pvp_open_match(pg_temp.brawl_body(v_m[7], v_c, v_d, NULL, v_token));
+  IF v_out IS DISTINCT FROM pg_catalog.jsonb_build_object('ok', true, 'match_id', v_m[7]) THEN
+    RAISE EXCEPTION 'a claimed pair opened a match and answered %', v_out;
+  END IF;
+  SELECT count(*) INTO v_n FROM public.pvp_queue
+  WHERE user_id IN (v_c, v_d) AND status = 'matched' AND match_id = v_m[7] AND claim_token IS NULL;
+  IF v_n <> 2 THEN
+    RAISE EXCEPTION 'the queue rows of a paired match were not marked matched (% of 2)', v_n;
+  END IF;
+
+  -- The lock helper and the openings are for the service role and nobody else.
+  FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP
+    IF has_function_privilege(v_role, 'public.pvp_lock_players(uuid,uuid)', 'EXECUTE') THEN
+      RAISE EXCEPTION '% can EXECUTE pvp_lock_players', v_role;
+    END IF;
+  END LOOP;
+  IF NOT has_function_privilege('service_role', 'public.pvp_open_match(jsonb)', 'EXECUTE')
+     OR NOT has_function_privilege('service_role', 'public.pvp_open_direct(jsonb)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'service_role lost EXECUTE on an opening function';
+  END IF;
+  FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    IF has_function_privilege(v_role, 'public.pvp_open_match(jsonb)', 'EXECUTE')
+       OR has_function_privilege(v_role, 'public.pvp_open_direct(jsonb)', 'EXECUTE') THEN
+      RAISE EXCEPTION '% can EXECUTE an opening function', v_role;
+    END IF;
+  END LOOP;
+
+  DELETE FROM public.pvp_matches WHERE id = ANY (v_m);
+  DELETE FROM auth.users WHERE id IN (v_a, v_b, v_c, v_d, v_e, v_f, v_g, v_h);
+  RAISE NOTICE 'brawl opening assertions passed';
+END $$;
+SQL
+} | "${PSQL[@]}"
+
+# The same, overlapped. The first opening holds its transaction open with the
+# match not yet visible; the second has to wait for it instead of reading
+# "free" and seating the same player in another match. Each scenario needs rows
+# both sessions can see, so they are committed here and removed below.
+BR_A='b7b70000-0000-4000-8000-00000000000a'
+BR_B='b7b70000-0000-4000-8000-00000000000b'
+BR_C='b7b70000-0000-4000-8000-00000000000c'
+BR_D='b7b70000-0000-4000-8000-00000000000d'
+BR_E='b7b70000-0000-4000-8000-00000000000e'
+BR_F='b7b70000-0000-4000-8000-00000000000f'
+BR_G='b7b70000-0000-4000-8000-000000000010'
+BR_TOKEN='b7b70000-0000-4000-8000-0000000000a0'
+BR_M1='b7b70000-0000-4000-8000-0000000000b1'
+BR_M2='b7b70000-0000-4000-8000-0000000000b2'
+BR_M3='b7b70000-0000-4000-8000-0000000000b3'
+BR_M4='b7b70000-0000-4000-8000-0000000000b4'
+BR_M5='b7b70000-0000-4000-8000-0000000000b5'
+"${PSQL[@]}" <<SQL
+INSERT INTO auth.users (id) VALUES ('$BR_A'), ('$BR_B'), ('$BR_C'), ('$BR_D'), ('$BR_E'), ('$BR_F'), ('$BR_G');
+INSERT INTO public.pvp_invites (code, host_id, deck, rating, display_name, kind, rules) VALUES
+  ('BRRACE1', '$BR_A', ARRAY[1,2,3,4,5,6,7,8,9,10], 1000, 'Host A', 'friend', '{}'::jsonb),
+  ('BRRACE2', '$BR_E', ARRAY[1,2,3,4,5,6,7,8,9,10], 1000, 'Host E', 'friend', '{}'::jsonb);
+INSERT INTO public.pvp_queue (user_id, deck, rating, display_name, status, claim_token, claimed_at) VALUES
+  ('$BR_E', ARRAY[1,2,3,4,5,6,7,8,9,10], 1000, 'Host E', 'claimed', '$BR_TOKEN', now()),
+  ('$BR_G', ARRAY[1,2,3,4,5,6,7,8,9,10], 1000, 'Queue G', 'claimed', '$BR_TOKEN', now());
+SQL
+
+# Runs the SQL it is given in a session of its own and prints
+# "<seconds it took>|<last line of output>".
+timed_psql() {
+  python3 -c '
+import subprocess, sys, time
+start = time.monotonic()
+run = subprocess.run(["psql", sys.argv[1], "-v", "ON_ERROR_STOP=1", "-q", "-t", "-A"],
+                     input=sys.argv[2], text=True, capture_output=True)
+elapsed = time.monotonic() - start
+if run.returncode != 0:
+    sys.stderr.write(run.stderr)
+    sys.exit(run.returncode)
+lines = run.stdout.strip().splitlines()
+print("%.3f|%s" % (elapsed, lines[-1] if lines else ""))
+' "$DB" "$1"
+}
+
+# Waits, up to five seconds, until the named background session is asleep
+# inside its open transaction.
+wait_for_holder() {
+  local held=""
+  for _ in $(seq 1 50); do
+    held=$("${PSQL[@]}" -tA -c "SELECT count(*) FROM pg_stat_activity WHERE application_name = '$1' AND query LIKE '%pg_sleep%';")
+    if [ "$held" = "1" ]; then return 0; fi
+    sleep 0.1
+  done
+  echo "    FAIL the $1 session never reached its sleep" >&2
+  return 1
+}
+
+# Two accepters of one invite. The host is in the first match, uncommitted.
+"${PSQL[@]}" >/dev/null <<SQL &
+SET application_name = 'brawl-accept-holder';
+$BRAWL_BODY_FN
+BEGIN;
+SELECT public.pvp_open_direct(pg_temp.brawl_body('$BR_M1', '$BR_A', '$BR_B', 'BRRACE1'));
+SELECT pg_sleep(4);
+COMMIT;
+SQL
+ACCEPT_HOLDER=$!
+wait_for_holder brawl-accept-holder || { wait "$ACCEPT_HOLDER" || true; exit 1; }
+ACCEPT_RACE=$(timed_psql "$BRAWL_BODY_FN
+SELECT public.pvp_open_direct(pg_temp.brawl_body('$BR_M2', '$BR_A', '$BR_C', 'BRRACE1'))::text;")
+wait "$ACCEPT_HOLDER"
+ACCEPT_WAIT=${ACCEPT_RACE%%|*}
+ACCEPT_ANSWER=${ACCEPT_RACE#*|}
+ACCEPT_STATE=$("${PSQL[@]}" -tA <<SQL
+SELECT concat_ws('|',
+  (SELECT count(*) FROM public.pvp_players pl JOIN public.pvp_matches m ON m.id = pl.match_id
+    WHERE pl.user_id = '$BR_A' AND m.status = 'active'),
+  (SELECT status || ':' || coalesce(match_id::text, '') FROM public.pvp_invites WHERE code = 'BRRACE1'),
+  (SELECT count(*) FROM public.pvp_matches WHERE id = '$BR_M2'),
+  coalesce(public.pvp_busy('$BR_C')::text, 'free'));
+SQL
+)
+if [ "$ACCEPT_ANSWER" != '{"ok": false, "error": "busy"}' ] \
+   || [ "$ACCEPT_STATE" != "1|filled:$BR_M1|0|free" ] \
+   || ! awk -v t="$ACCEPT_WAIT" 'BEGIN { exit !(t >= 1.5) }'; then
+  echo "    FAIL two accepters of one invite: answer=$ACCEPT_ANSWER waited=${ACCEPT_WAIT}s state=$ACCEPT_STATE" >&2
+  exit 1
+fi
+echo "    ok   the second accepter waited, was turned away, and the host sits in one match"
+
+# An invite accepted while its host is being paired from the queue.
+"${PSQL[@]}" >/dev/null <<SQL &
+SET application_name = 'brawl-cross-holder';
+$BRAWL_BODY_FN
+BEGIN;
+SELECT public.pvp_open_direct(pg_temp.brawl_body('$BR_M3', '$BR_E', '$BR_F', 'BRRACE2'));
+SELECT pg_sleep(4);
+COMMIT;
+SQL
+CROSS_HOLDER=$!
+wait_for_holder brawl-cross-holder || { wait "$CROSS_HOLDER" || true; exit 1; }
+CROSS_RACE=$(timed_psql "$BRAWL_BODY_FN
+SELECT public.pvp_open_match(pg_temp.brawl_body('$BR_M4', '$BR_E', '$BR_G', NULL, '$BR_TOKEN'))::text;")
+wait "$CROSS_HOLDER"
+CROSS_WAIT=${CROSS_RACE%%|*}
+CROSS_ANSWER=${CROSS_RACE#*|}
+CROSS_STATE=$("${PSQL[@]}" -tA <<SQL
+SELECT concat_ws('|',
+  (SELECT count(*) FROM public.pvp_players pl JOIN public.pvp_matches m ON m.id = pl.match_id
+    WHERE pl.user_id = '$BR_E' AND m.status = 'active'),
+  (SELECT count(*) FROM public.pvp_matches WHERE id = '$BR_M4'),
+  (SELECT string_agg(status || ':' || coalesce(claim_token::text, '-'), ',' ORDER BY user_id)
+    FROM public.pvp_queue WHERE user_id IN ('$BR_E', '$BR_G')),
+  coalesce(public.pvp_busy('$BR_G')::text, 'free'));
+SQL
+)
+if [ "$CROSS_ANSWER" != '{"ok": false, "error": "busy"}' ] \
+   || [ "$CROSS_STATE" != "1|0|waiting:-,waiting:-|free" ] \
+   || ! awk -v t="$CROSS_WAIT" 'BEGIN { exit !(t >= 1.5) }'; then
+  echo "    FAIL an invite and a queue pairing sharing a player: answer=$CROSS_ANSWER waited=${CROSS_WAIT}s state=$CROSS_STATE" >&2
+  exit 1
+fi
+echo "    ok   a pairing that shared the host waited, was refused, and gave its claim back"
+
+# The sweep for matches with a seat missing never waits on a match somebody
+# else is writing: it takes what is free and leaves the rest for the next
+# minute. A lock timeout turns a wait into a failure rather than a slow pass.
+"${PSQL[@]}" <<SQL
+INSERT INTO public.pvp_matches (id, kind, status, version, seed, state, setup, rules, state_hash, deadline)
+VALUES ('$BR_M5', 'friend', 'active', 2, 7, '{"phase":"main","turn":"a","winner":null,"reason":null}'::jsonb,
+        '{}'::jsonb, '{}'::jsonb, 'x', now() - INTERVAL '1 minute');
+INSERT INTO public.pvp_players (match_id, user_id, seat, rating, display_name)
+VALUES ('$BR_M5', '$BR_D', 'a', 1000, 'Left behind');
+SQL
+"${PSQL[@]}" >/dev/null <<SQL &
+SET application_name = 'brawl-sweep-holder';
+BEGIN;
+SELECT id FROM public.pvp_matches WHERE id = '$BR_M5' FOR UPDATE;
+SELECT pg_sleep(4);
+COMMIT;
+SQL
+SWEEP_HOLDER=$!
+wait_for_holder brawl-sweep-holder || { wait "$SWEEP_HOLDER" || true; exit 1; }
+SWEEP_SKIP=$("${PSQL[@]}" -tA <<SQL 2>&1 | paste -sd: - || true
+SET lock_timeout = '1500ms';
+SELECT public.pvp_close_orphans() >= 0;
+SELECT status FROM public.pvp_matches WHERE id = '$BR_M5';
+SQL
+)
+wait "$SWEEP_HOLDER"
+SWEEP_AFTER=$("${PSQL[@]}" -tA <<SQL | paste -sd: -
+SELECT public.pvp_close_orphans() >= 1;
+SELECT status || ':' || winner_seat || ':' || finish_reason FROM public.pvp_matches WHERE id = '$BR_M5';
+SQL
+)
+if [ "$SWEEP_SKIP" != "t:active" ] || [ "$SWEEP_AFTER" != "t:finished:a:forfeit" ]; then
+  echo "    FAIL the orphan sweep and a locked match: during=$SWEEP_SKIP after=$SWEEP_AFTER" >&2
+  exit 1
+fi
+echo "    ok   the orphan sweep skipped a locked match without waiting and closed it once free"
+
+"${PSQL[@]}" <<SQL
+DELETE FROM public.pvp_matches WHERE id IN ('$BR_M1', '$BR_M2', '$BR_M3', '$BR_M4', '$BR_M5');
+DELETE FROM auth.users WHERE id IN ('$BR_A', '$BR_B', '$BR_C', '$BR_D', '$BR_E', '$BR_F', '$BR_G');
+SQL
+
 echo "==> Asserting party doors: Brisbane day, one claim, fixed coins, no anon, no direct write"
 "${PSQL[@]}" <<'SQL'
 DO $$
