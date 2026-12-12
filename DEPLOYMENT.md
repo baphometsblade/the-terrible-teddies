@@ -22,7 +22,7 @@ is the Stripe setup, for as long as Stripe is selling.
 | --- | --- | --- | --- |
 | Web client | `src/`, `public/`, `api/`, `vercel.json` | A Vercel build of `main` | At the merge, if the Vercel project builds `main` by itself (`docs/LOCAL_CI.md` says it may not; then `npx vercel --prod`). Variables are read at build time. |
 | Database | `supabase/migrations/` | `npm run deploy:supabase`, the Deploy Supabase workflow, or the SQL editor | Only when one of those runs. |
-| Edge functions | `supabase/functions/` | The same script and workflow, or `npx supabase functions deploy <name>` | Same. The Pub Brawl and replay functions bundle files from `src/` (engine, deck rules, replay codec, season catalog), so a change there is a function change. |
+| Edge functions | `supabase/functions/` | The same script and workflow, or `npx supabase functions deploy <name>` | Same. The Pub Brawl and replay functions bundle files from `src/` (engine, deck rules, replay codec, season catalog), so a change there is a function change. The workflow starts for thirty of those `src/` files (part A); a script run by hand always deploys all eleven. |
 | Function secrets | none, never in git | Dashboard, Edge Functions, Secrets, or `npx supabase secrets set` | By hand. |
 | Pub Brawl clock | `supabase/ops/pub_brawl_schedule.sql` | The SQL editor, once per project | By hand. |
 
@@ -37,9 +37,11 @@ reliability.
 ## Taking the December 2026 hardening wave live
 
 The wave is every change after `e3045d55`, the commit `main` was on before it.
-It adds 19 migrations (`20261212100000` to `20261212160000`), changes eight of
-the eleven Edge Functions, adds secrets and variables, and ships a client
-written against the new database. Two facts shape the whole runbook. The client
+It adds 21 migrations (`20261212100000` to `20261212180000`; eight of them have
+an earlier text in git, and B3b checks that the project does not hold one of the
+five where it matters), changes eight of the eleven Edge Functions, adds secrets
+and variables, and ships a client written against the new database. Two facts
+shape the whole runbook. The client
 reaches players at the merge and the database and functions do not, and a
 browser keeps the bundle it already has for days. So an old client will meet the
 new server, and a new client can meet the old one. Part A says what each meeting
@@ -58,7 +60,12 @@ collide with the numbered sections below.
    `main` by itself.
 2. Run the probes (part B). They only read. Stop if the duplicate-reference
    query returns a row, if an older migration is missing from the project, or if
-   the dry-run lists files other than part C expects.
+   the dry-run lists files other than part C expects. B3b answers what the
+   dry-run cannot: whether the project already holds an earlier text of one of
+   the five files that were rewritten in place and whose earlier text does
+   something different. The script applies a file only when the project's
+   history does not list its name, so an earlier text stays for good unless you
+   replace it by hand before step 6 (B3b says how).
 3. Look at the counts the migrations will delete or rewrite (part B), decide
    they are what you expect, and look at the project's backups (part G). Those
    deletions cannot be undone.
@@ -68,7 +75,8 @@ collide with the numbered sections below.
    (part D, steps 1 and 2); if the clock runs and B8 lists the secret, leave it
    exactly as it is: a function secret cannot be read back, so a new value
    would not match the copy in Vault, and a mismatch silences the clock. Leave
-   `CCBILL_SALT` unset until the go-live gate in `docs/payments-ccbill.md` is met.
+   `CCBILL_SALT` out of this step: `docs/payments-ccbill.md` sets it once, in
+   one command with the address allowlist (part E, its row).
 5. From a checkout of the exact commit you are about to merge, run the dry-run
    (part C) and read it.
 6. Apply the migrations (part C). Verify them (part F, stage 1).
@@ -90,24 +98,48 @@ Merging to `main` is one event for the client and, depending on one setting you
 have to check, possibly two more for the database and the functions.
 
 **The deploy workflow can do the database and functions for you, whether you
-want it to or not.** `.github/workflows/deploy-supabase.yml` runs on every push
-to `main` that touches `supabase/migrations/`, `supabase/functions/`,
-`supabase/config.toml`, `scripts/deploy-supabase.sh` or the workflow itself, and
-this merge touches the migrations, the functions, the script and the workflow.
-It applies every migration the project has not recorded, in filename order (job
+want it to or not.** `.github/workflows/deploy-supabase.yml` runs on a push to
+`main` that changes `supabase/migrations/**`, `supabase/functions/**`,
+`supabase/config.toml`, `scripts/deploy-supabase.sh`, the workflow file itself or
+one of thirty files under `src/`, and from the Actions tab's "Run workflow"
+button. The thirty are the files the functions bundle when they deploy (the
+match engine and the card tables it deals from, the Pub Brawl views, lines and
+timing, the replay codec, the daily reward table, the login streak and the
+season catalogue); the list is the workflow's `on.push.paths`, and
+`src/utils/deployScripts.test.js` fails the unit run, naming the file, when a
+function imports a `src/` file that list lacks. A change to the interface alone
+starts nothing, and neither does anything under `supabase/ops/` or
+`supabase/bootstrap.sql`. This merge changes migrations, functions, the script,
+the workflow and some of those `src/` files, so it starts the workflow. The run
+applies every migration the project has not recorded, in filename order (job
 `migrate`), and then, only if that succeeded, redeploys all eleven functions
 (job `functions`), with whatever secrets exist at that moment. If one migration
 fails, the files before it stay applied, the functions job does not start, and
 the project is left on the old functions over a partly migrated database (row 4
 of the table below, less complete). Nothing tells you but the run, so read it.
 
+**A redeploy is a no-op only when the project already matches `main`.** The
+workflow compares nothing: the `functions` job deploys all eleven every time,
+and the `migrate` job applies every file the project's history does not list. A
+run started a week from now by a `src/` file is harmless only if the deployed
+functions already equal `main`. If any of this wave's function changes are
+still undeployed when it starts, that run deploys them unattended, with
+whatever secrets exist at that moment, and the one that hurts is
+`create-checkout-session`: its new version answers "Gem shop opening soon"
+unless `PAYMENT_PROVIDER` is `stripe`, so a Stripe till that was selling
+stops. Finish the wave by hand before the merge, or merge knowing the run will
+finish it.
+
 `docs/LOCAL_CI.md` records GitHub Actions as locked over a billing issue on this
 account. A locked account starts no run, and nothing reaches Supabase until you
 run the script yourself. Do not rely on that: if billing has been fixed since,
-the paragraph above is what happens at the merge. Either way, do parts B to F
+the paragraphs above are what happens at the merge. Either way, do parts B to F
 before merging. With Actions working, its run on the merge then finds every
 migration already recorded, skips them, and redeploys the functions you
-deployed a few minutes earlier.
+deployed a few minutes earlier. While it stays locked, a later change to one of
+the thirty `src/` files reaches the functions only when you run
+`npm run deploy:supabase -- --no-migrations` yourself (`docs/LOCAL_CI.md`, "Merge
+rule").
 
 Three things only you can see:
 
@@ -133,9 +165,9 @@ would lose the battle or the match) and never while the browser is offline
 
 | State, and how you get there | What a player sees | Verdict |
 | --- | --- | --- |
-| 1. New client, old database. You merged before part C. | Settings, "Take it off the bar": "This server cannot take a deck down yet. Yours is still on the bar." and nothing comes down (`150000`). Download my data: the sentence above the button promises the whole export, the old server returns only the profile, save, gems and payments, and the line after the download names what is missing (`150300`). Friends: a handle of 25 to 32 characters finds nobody, "Nobody by that name is in the bar." (`150200`). Replays: Stop sharing says "The bar could not stop that share." and the night stays shared (`140400`). Nothing crashes. | Avoid. Wrong copy is on screen for the length of the gap. Apply `150000` to `150300` before the client or in the same step. |
-| 2. Old client (cached bundle), new database and functions. The normal state for days after the client ships. | The Friends search label "A name, or a Discord handle" finds nobody for a partial handle, because a handle now matches only whole, or for a pal (`150200`); suggestion and request rows no longer carry a Discord name, which an old client copes with (no crash). Replay saves from an old client still land, with the nickname cleaned on the server. Pub Brawl moves are unchanged: old clients send intents the new functions accept. A deck the ownership check refuses shows the server's own refusal line; a retryable server error from that check shows the generic line "The queue did not take that." Notification taps from an old service worker only focus the window. | Expected. It fades as bundles refresh. |
-| 3. New functions, old database. You deployed part D before part C. | Pub Brawl: every emote answers "slow" (HTTP 429) until `120300`; an invite is filled by the function as before until `120400`; the sweep reports `orphans: 0` until `120000`. Replays: every save answers "server" and stores nothing, so the player is not offered Watch, until `140100`; Stop sharing answers "server" until `140400`. Push: either order is safe. Stripe checkout is shut unless `PAYMENT_PROVIDER` is `stripe`. | Avoid. Part C first. |
+| 1. New client, old database. You merged before part C. | Settings, "Take it off the bar": "This server cannot take a deck down yet. Yours is still on the bar." and nothing comes down (`150000`). Download my data: the sentence above the button promises the whole export, the old server returns only the profile, save, gems and payments, and the line after the download names what is missing (`150300`). Friends: a handle of 25 to 32 characters finds nobody, "Nobody by that name is in the bar." (`150200`). The line about linked handles says only "Pals can see the handle(s) you link.": the client prints its sentences about strangers and the X handle only when the database holds the `handles_for_pals` flag, which `150200` seeds, so it promises nothing the old `find_players` does not do. There is no Blocked list and no line about lifting a block: the client reads the missing `list_blocked_players` as "no list" and the panel looks as it did (`180000`). Replays: Stop sharing says "The bar could not stop that share." and the night stays shared (`140400`). Nothing crashes. | Avoid. Wrong copy is on screen for the length of the gap. Apply `140400` and `150000` to `150300` before the client or in the same step. `150200` is the one that guards privacy: until it is applied `find_players` still hands both linked handles to anyone who searches, as it did before the wave. |
+| 2. Old client (cached bundle), new database and functions. The normal state for days after the client ships. | The Friends search label "A name, or a Discord handle" finds nobody for a partial handle, because a handle now matches only whole, or for a pal (`150200`); suggestion and request rows no longer carry a Discord name, which an old client copes with (no crash). A gang named after the house (The House, Support, Admin) is refused with the server's own sentence, "That name is spoken for" (`170000`). Replay saves from an old client still land, with the nickname cleaned on the server. Pub Brawl moves are unchanged: old clients send intents the new functions accept. A deck the ownership check refuses shows the server's own refusal line; a retryable server error from that check shows the generic line "The queue did not take that." Notification taps from an old service worker only focus the window. | Expected. It fades as bundles refresh. |
+| 3. New functions, old database. You deployed part D before part C. | Pub Brawl: every emote answers "slow" (HTTP 429) until `120300`; an invite is filled by the function as before until `120400`; the sweep reports `orphans: 0` until `120000`. Replays: every save answers "server" and stores nothing, so the player is not offered Watch, until `140100` (the function's log then says `replay_throttle missing: apply 20261212140100 before deploying replay`); Stop sharing answers "server" until `140400`. Push: either order is safe. Stripe checkout is shut unless `PAYMENT_PROVIDER` is `stripe`. | Avoid. Part C first. |
 | 4. New database, old functions. Between part C and part D, and the one you want to sit in. | No visible change. The old Pub Brawl function's second call, to the invite fill, answers "missing" and is ignored; the old function stores each move's intent, which the new size check refuses only above 2048 bytes (ordinary moves are tens of bytes). The old `replay` function never asks for the save pace, so saves work, uncapped by the function but capped by the database's own star and share limits. | Safe for as long as you like. |
 
 Any other combination is the union of two rows. The unlisted fifth case, a new
@@ -160,11 +192,15 @@ file name after the 14-digit timestamp and looks for that exact name in this
 list. Files at or before the baseline `20261107160000` are never looked at.
 Compare with the files in `supabase/migrations/` after `20261107160000_retention_marks`.
 The 14 files from `20261110120000_pack_economy` to `20261205210000_server_reward_proof`
-should already be listed, and the 19 of part C should not be. The dry-run in
-part C prints this comparison as `skip` and `would apply` lines. One of the 14
-matters to the client: its refusal of Binder space bought with earned gems
-relies on `20261205191100_pack_spend_races`, and without that migration the
-client behaves as it did before.
+should already be listed, and the 21 of part C should not be. The dry-run in
+part C prints this comparison as `skip` and `would apply` lines. A name listed
+here is skipped whatever its text is. So if any of the 21 is listed, someone has
+applied it from another checkout or branch, and the script will not touch it
+again: for the five files whose earlier text does something different, B3b says
+whether the text in the project is the current one. One of the 14 matters to
+the client: its refusal of Binder space bought with earned gems relies on
+`20261205191100_pack_spend_races`, and without that migration the client
+behaves as it did before.
 
 **B2. The four older migrations the old `bootstrap.sql` lacked.** Before this
 wave `supabase/bootstrap.sql` was four migrations short of the baseline, and the
@@ -178,26 +214,53 @@ select
             and column_name = 'house_title')               as house_titles,
   to_regclass('public.ladder_players') is not null           as social_ladder,
   to_regclass('public.follows') is not null                  as social_room,
-  to_regclass('public.retention_marks') is not null          as retention_marks;
+  to_regclass('public.retention_marks') is not null          as retention_marks,
+  to_regclass('public.pvp_matches') is not null              as past_economy;
 ```
 
-All four must be `t`. If one is `f`, stop: the project was built from the old
-bootstrap file and part C cannot go in as it stands. The missing files are
-`20261107120000_retention_house_titles`, `20261107130000_social_ladder`,
-`20261107140000_social_room` and `20261107160000_retention_marks`, in that
-order. Running one by hand in the SQL editor is safe only while none of the 14
-files from `20261110120000` on is applied (B1 shows it), because an old file put
-back over a newer one replaces the newer function bodies; measured on a scratch
-database, `20261107140000_social_room.sql` stops with "cannot change return type
-of existing function" once a later migration has changed `gang_board()`. If some
-of the 14 are already applied and one of these four is missing, ask an engineer
-before running anything.
+The first four must be `t`. If one is `f`, part C cannot go in as it stands. The
+missing files are `20261107120000_retention_house_titles`,
+`20261107130000_social_ladder`, `20261107140000_social_room` and
+`20261107160000_retention_marks`, and what to do depends on the last column:
 
-**B3. Which of the 19 are already in.** Before part C every row should say
+- `past_economy` is `f` (`20261110130000_pvp_matches` is not applied): run the
+  missing files by hand in the SQL editor, in filename order, each with
+  `begin;` above and `commit;` below, then run part C. This is where the script
+  leaves such a project: it applies `20261110120000_pack_economy`, then stops at
+  `20261110130000_pvp_matches` with `relation "public.ladder_players" does not
+  exist`, and every file after it waits. Measured on a scratch database that
+  held the baseline-era files except these four: after `pack_economy`, the four
+  by hand and every later file, its functions with their grants, policies,
+  indexes and constraints matched a straight-through build (one column of
+  `players` sat one place further along).
+- `past_economy` is `t` with any of the four `f`: stop and ask an engineer
+  before running anything. An old file put back over a newer one replaces the
+  newer function bodies. Measured over a fully migrated scratch database,
+  `20261107140000_social_room.sql` stops with "cannot change return type of
+  existing function" once a later migration has changed `gang_board()`, and the
+  other three apply and put older bodies of six functions back
+  (`set_house_title`, `ladder_touch`, `report_ladder_result`,
+  `social_rate_limit`, `claim_retention_mark` and `publish_ghost`, which loses
+  the reserved-label rule of `20261212170000`).
+
+Running the current `supabase/bootstrap.sql` over such a project also fills the
+gap, as it does over any database built from that file (measured on the same
+scratch database: its functions with their grants, policies, indexes and
+constraints matched a fresh bootstrap build), but only while
+`public.pack_catalog` does not exist: it refuses otherwise and changes nothing
+(section 1, "Apply the schema"). The four files by hand work in both states.
+
+**B3. Which of the 21 are already in.** Before part C every row should say
 `f`. After part C every row should say `t`. A `t` before you start means
-someone applied that file, or an earlier draft of it. Re-run it by hand: each
-of the 19 was run a second time on a scratch PostgreSQL 16 database that already
-had it, without error.
+someone applied that file, or something with the same effect, with the script or
+by hand: leave it alone, and the dry-run will still list it as `would apply` if
+the project's history does not name it (part C says what applying it again
+does). Each row asks for something only the file's current text makes true. Five
+files (`110100`, `120400`, `150000`, `150200` and `160000`) have an earlier text
+that did something different; over it a row says `f`, and a `t` means the
+current text is in. B3b says what those earlier texts did, and **it is the check
+to run before anything is applied**, because the script never applies a name the
+project's history already lists.
 
 ```sql
 select m.file, m.applied
@@ -206,7 +269,7 @@ from (values
      coalesce(has_function_privilege('authenticated', to_regprocedure('public.social_uuid(text)'), 'execute'), false)),
   ('20261212110000_one_purchase_per_payment_reference', to_regclass('public.purchases_payment_intent_key') is not null),
   ('20261212110100_restore_what_was_reversed',
-     exists (select 1 from information_schema.columns where table_schema='public' and table_name='purchases' and column_name='gems_reversed')),
+     coalesce(pg_get_functiondef(to_regprocedure('public.restore_gem_purchase(text)')) like '%IF v_user_id IS NOT NULL THEN%', false)),
   ('20261212110200_battle_result_brakes',
      coalesce(pg_get_functiondef(to_regprocedure('public.sync_battle_result(boolean,integer,integer,integer)')) like '%battle_result_gap%', false)),
   ('20261212120000_pvp_orphan_matches', to_regprocedure('public.pvp_close_orphans()') is not null),
@@ -215,7 +278,8 @@ from (values
   ('20261212120200_pvp_actions_intent_cap', exists (select 1 from pg_constraint where conname = 'pvp_actions_intent_size')),
   ('20261212120300_pvp_emote_budget',
      coalesce(pg_get_functiondef(to_regprocedure('public.pvp_rate(uuid,text)')) like '%pvp_emote%', false)),
-  ('20261212120400_pvp_open_locks', to_regprocedure('public.pvp_lock_players(uuid,uuid)') is not null),
+  ('20261212120400_pvp_open_locks',
+     coalesce(pg_get_functiondef(to_regprocedure('public.pvp_open_direct(jsonb)')) like '%''spent''%', false)),
   ('20261212140000_block_closes_follow',
      coalesce(pg_get_functiondef(to_regprocedure('public.follow_player(text)')) like '%social_blocked%', false)),
   ('20261212140100_replay_caps', to_regprocedure('public.replay_throttle(uuid,text)') is not null),
@@ -224,16 +288,111 @@ from (values
   ('20261212140300_replay_summary_names',
      coalesce(pg_get_functiondef(to_regprocedure('public.replay_summary(public.match_replays)')) like '%jsonb_typeof%', false)),
   ('20261212140400_replay_unshare', to_regprocedure('public.replay_unshare(uuid)') is not null),
-  ('20261212150000_unpublish_ghost', to_regprocedure('public.unpublish_ghost()') is not null),
+  ('20261212150000_unpublish_ghost',
+     coalesce(pg_get_functiondef(to_regprocedure('public.unpublish_ghost()')) like '%DELETE FROM public.follows%', false)),
   ('20261212150100_clean_names', to_regprocedure('public.social_name_reserved(text)') is not null),
   ('20261212150200_handles_for_pals',
-     coalesce(pg_get_function_result(to_regprocedure('public.list_friend_requests()')) not like '%discord_name%', false)),
+     coalesce(pg_get_function_result(to_regprocedure('public.list_friend_requests()')) not like '%discord_name%', false)
+     and exists (select 1 from public.feature_flags where key = 'handles_for_pals')),
   ('20261212150300_export_my_data_complete',
      coalesce(pg_get_functiondef(to_regprocedure('public.export_my_data()')) like '%left_out%', false)),
-  ('20261212160000_push_endpoint_allowlist', to_regprocedure('public.push_endpoint_allowed(text)') is not null)
+  ('20261212160000_push_endpoint_allowlist',
+     coalesce(pg_get_functiondef(to_regprocedure('public.save_push_subscription(text,text,text)')) like '%OFFSET v_cap - 1%', false)),
+  ('20261212170000_reserved_names_gangs_and_decks',
+     coalesce(pg_get_functiondef(to_regprocedure('public.create_gang(text,text)')) like '%social_name_reserved%', false)
+     and coalesce(pg_get_functiondef(to_regprocedure('public.publish_ghost(integer[],text)')) like '%social_name_reserved%', false)),
+  ('20261212180000_list_blocked_players', to_regprocedure('public.list_blocked_players()') is not null)
 ) as m(file, applied)
 order by m.file;
 ```
+
+**B3b. The files that were rewritten in place.** Eight of the 21 have more than
+one revision in git. Seven were rewritten in place after they were first
+committed (`20261212110100`, `120200`, `120400`, `150000`, `150100`, `150200` and
+`160000`), and one was renamed (`170000`, first committed as
+`20261212170000_reserved_names_everywhere`). None of the earlier texts was ever
+on `main`, so a project holds one only if someone applied it from a branch or
+checkout taken while the wave was being built: by the script, by a
+`workflow_dispatch` run on another branch, or by hand in the SQL editor. The
+script matches by name, so such a project is skipped for good and keeps the
+earlier text. For five of the eight the earlier text does something different:
+
+| File | What the earlier text did | What it would look like |
+| --- | --- | --- |
+| `110100` | `restore_gem_purchase` raised 23502 for a won dispute on a sale whose account had been deleted. | The Stripe webhook answers 500 for that event and Stripe retries it. |
+| `120400` | `pvp_open_direct` spent the invite but did not say so in its answer. | With this wave's `pvp-invite` deployed, every accepted invite then calls the invite fill, which answers "missing", and each answer is reported as `pvp-invite-fill`. Players see nothing. |
+| `150000` | `unpublish_ghost` took the deck down and left the follows made through its dare code. | Those followers cannot drop them: they sit in "Who you follow" with no code, count against the follower's 40, and keep the deck owner's friends-only and public replays reaching their feed. |
+| `150200` | It did not seed the `handles_for_pals` flag. | The Friends panel keeps its short line about handles, although the server now keeps them from strangers. |
+| `160000` | `save_push_subscription` refused a sixth endpoint with the reason `capped`. | Settings says "The bar could not keep that subscription." and pings stay off on that browser; the current text makes room by deleting the player's oldest row. |
+
+The other three do the same as their current text, and need nothing. `120200`'s
+earlier text differs in its header comment only. `150100`'s wrote the
+characters `social_clean_name` strips as raw characters where the current text
+writes `\u` escapes; measured on a scratch UTF8 database, the two answer the same
+for every code point from U+0001 to U+10FFFF (the surrogates, which Postgres
+cannot hold, left out), alone, between two letters, before two and after two.
+`170000`'s rename changed a header comment and no function body: a project whose
+history lists the old name gets the new one applied by the script, which
+re-creates `create_gang` and `publish_ghost` with the same text.
+
+Run this before part C. It reads one history table and, for each of the five,
+one thing every text of the file makes true (`earlier_part_in`) and one thing
+only the current text makes true (`final_text_in`).
+
+```sql
+select m.file,
+       exists (select 1 from supabase_migrations.schema_migrations s where s.name = m.name) as in_history,
+       m.earlier_part_in,
+       m.final_text_in
+from (values
+  ('20261212110100_restore_what_was_reversed', 'restore_what_was_reversed',
+     exists (select 1 from information_schema.columns
+             where table_schema = 'public' and table_name = 'purchases' and column_name = 'gems_reversed'),
+     coalesce(pg_get_functiondef(to_regprocedure('public.restore_gem_purchase(text)')) like '%IF v_user_id IS NOT NULL THEN%', false)),
+  ('20261212120400_pvp_open_locks', 'pvp_open_locks',
+     to_regprocedure('public.pvp_lock_players(uuid,uuid)') is not null,
+     coalesce(pg_get_functiondef(to_regprocedure('public.pvp_open_direct(jsonb)')) like '%''spent''%', false)),
+  ('20261212150000_unpublish_ghost', 'unpublish_ghost',
+     to_regprocedure('public.unpublish_ghost()') is not null,
+     coalesce(pg_get_functiondef(to_regprocedure('public.unpublish_ghost()')) like '%DELETE FROM public.follows%', false)),
+  ('20261212150200_handles_for_pals', 'handles_for_pals',
+     coalesce(pg_get_function_result(to_regprocedure('public.list_friend_requests()')) not like '%discord_name%', false),
+     exists (select 1 from public.feature_flags where key = 'handles_for_pals')),
+  ('20261212160000_push_endpoint_allowlist', 'push_endpoint_allowlist',
+     to_regprocedure('public.push_endpoint_allowed(text)') is not null,
+     coalesce(pg_get_functiondef(to_regprocedure('public.save_push_subscription(text,text,text)')) like '%OFFSET v_cap - 1%', false))
+) as m(file, name, earlier_part_in, final_text_in)
+order by m.file;
+```
+
+| `in_history` | `earlier_part_in` | `final_text_in` | What it means | What to do |
+| --- | --- | --- | --- | --- |
+| `f` | `f` | `f` | Not applied. | Nothing special: part C applies the current text. |
+| `t` | `t` | `t` | Applied, current text. | Nothing. The dry-run prints `skip` for it. |
+| `t` | `t` | `f` | An earlier text is in, and the script will skip it for good. | Replace it by hand, below, before part C. |
+| `f` | `t` | `t` | The current text was run by hand and not recorded. | Nothing to fix. Part C applies it again, which changes nothing, and records it. |
+| `f` | `t` | `f` | An earlier text was run by hand and not recorded. | The script will apply the current text, so part C fixes it. Check B3b again afterwards. |
+| `t` | `f` | `f` | The history lists the file but the schema holds none of it, so the file never ran or was undone. The script will skip it for good. | Run the current file by hand, as below. Any other of the 21 that B1 lists and B3 reads `f` is in the same state. |
+
+To replace an earlier text by hand: for each file whose row asks for it, in
+filename order, open the current file from your checkout in the SQL editor, put
+`begin;` on the line above and `commit;` on the line below, run it, and run B3b
+again; `final_text_in` must now say `t`. Each of the five is written to run
+again (`CREATE OR REPLACE`, `DROP FUNCTION IF EXISTS` before a `CREATE
+FUNCTION`, `ADD COLUMN IF NOT EXISTS`, `INSERT ... ON CONFLICT DO NOTHING`, and
+for `160000` two `DELETE`s that find nothing a second time), and no later file
+in the wave defines what any of them defines, so nothing puts the earlier text
+back.
+
+Measured on a scratch database built with the earlier texts of all eight: each
+of the five current files run alone this way changed only its own objects; the
+five together left `social_clean_name` and a comment in `set_player_username` as
+the earlier `150100` wrote them, which behave the same; and all eight in
+filename order made the catalogue (functions with their grants, columns,
+indexes, constraints, policies, triggers, table grants and feature flags) equal
+to a clean build's, a second run changing nothing. If the project's history and
+schema match none of the rows above, stop and ask an engineer. A project that
+has applied none of the 21 needs nothing here.
 
 **B4. The duplicate-reference check.** `20261212110000` refuses to apply, and
 changes nothing, if two `purchases` rows share a payment reference (for a Stripe
@@ -372,36 +531,43 @@ where s.save ->> 'storageUnlocked' = 'true'
   and coalesce(u.storage, false) = false;
 ```
 
-**Stop conditions.** B4 returns a row. B2 shows an `f`. B1 shows fewer of the 14
-earlier migrations than expected. A count in B5 that you did not expect.
+**Stop conditions.** B4 returns a row. B2 shows an `f` among its first four
+columns and you have not yet filled the gap as B2 says (or `past_economy` is `t`
+beside one). B1 shows fewer of the 14 earlier migrations than expected. B3b
+shows a row that reads `t t f` or `t f f` and you have not yet run that file's
+current text by hand. A count in B5 that you did not expect.
 
 ### C. The migrations
 
-All 19 are in `supabase/migrations/`, apply in filename order, and are meant to
+All 21 are in `supabase/migrations/`, apply in filename order, and are meant to
 be applied once, together. None has a down script. The third column is the
-important one: four of them delete or rewrite rows.
+important one: four of them delete or rewrite rows. Eight of the 21 have an
+earlier text in git, and for five of them it does something different; the
+"Goes with" column says which, and B3b is the check.
 
 | File (`.sql`) | What it does | Deletes or rewrites rows at apply | Goes with |
 | --- | --- | --- | --- |
 | `20261212100000_presence_policy_grant` | Lets signed-in players run `social_uuid(text)`, which the friends-presence Realtime policy needs. Before it, joining presence failed with "permission denied for function social_uuid". | No. | Friends presence. Tested only against a Realtime stub; watch the Realtime logs after the first real join (part H). |
 | `20261212110000_one_purchase_per_payment_reference` | A unique index on `purchases.payment_intent`: one payment reference, one purchase. | No. Refuses, naming up to 20 groups, and changes nothing if duplicates exist (B4). Holds a lock that pauses writes to `purchases` while the index builds. | Before the CCBill till opens. A captured digest is then worth one credit instead of any number; the go-live gate in `docs/payments-ccbill.md` still stands. A second row for one reference fails 23505 and the webhook answers 500. |
-| `20261212110100_restore_what_was_reversed` | `purchases.gems_reversed` records what a refund or chargeback actually took, and a won dispute restores that, not the whole bundle. | No. Adds a nullable column; older reversed rows restore the whole bundle as before. | Before the next refund or dispute. The webhooks need no redeploy for it. |
+| `20261212110100_restore_what_was_reversed` | `purchases.gems_reversed` records what a refund or chargeback actually took, and a won dispute restores that, not the whole bundle. A won dispute on a sale whose account has been deleted (`purchases.user_id` is set to NULL then) is restored too: the sale is marked completed and no gems are credited, since there is no balance to credit. Before this text it raised 23502 and the webhook answered 500. | No. Adds a nullable column; older reversed rows restore the whole bundle as before. | Before the next refund or dispute. The webhooks need no redeploy for it. Rewritten in place: an earlier text in the project's history is skipped for good, and raises that 23502 (B3b). |
 | `20261212110200_battle_result_brakes` | `sync_battle_result` counts at most one result per 20 seconds, and 200 in a 24-hour window that opens at the first counted result (up to 400 can land across one boundary); a dropped call returns silently. | No. | The client is unchanged. The result is still the client's own word (see "Product decisions"). |
 | `20261212120000_pvp_orphan_matches` | `pvp_close_orphans()`, service role only: finishes active Pub Brawl matches left with fewer than two players. The survivor wins by forfeit, or the match is marked abandoned; no rating, slip or replay. | Yes. The file ends by running it once, which finishes every match counted by the last query of B5. | Before the four `pvp-*` functions, whose clock calls it. |
 | `20261212120100_delete_account_pvp_residue` | Account deletion also clears Pub Brawl leftovers (rate-limit rows, the move log, push debounce rows, ladder rival references), renames slip names to "A former regular", scrubs the id from match results, then closes orphans. | No. It changes what later deletions do. | After `120000`. Anyone redefining `pvp_rate`, `delete_my_account`, `pvp_open_match` or `pvp_open_direct` must start from the bodies in these files. |
-| `20261212120200_pvp_actions_intent_cap` | A check that a stored move's intent is at most 2048 bytes, added `NOT VALID`. | No. New rows are checked, existing rows are not scanned. | Optional follow-up below this table. |
+| `20261212120200_pvp_actions_intent_cap` | A check that a stored move's intent is at most 2048 bytes, added `NOT VALID`. | No. New rows are checked, existing rows are not scanned. | Optional follow-up below this table. Rewritten in place, in its header comment only. |
 | `20261212120300_pvp_emote_budget` | The `pvp_emote` bucket in `pvp_rate`: 6 emotes per 30 seconds. | No. | Before `pvp-action`. Until it is applied every emote answers "slow". |
-| `20261212120400_pvp_open_locks` | Both players are locked, lower id first, when a match opens, and an invite is spent in the same transaction as the seats (`pvp_open_match`, `pvp_open_direct`). | No. | Before `pvp-queue` and `pvp-invite`. Until then the function fills the invite as before and reports a lost fill as `pvp-invite-fill`. |
+| `20261212120400_pvp_open_locks` | Both players are locked, lower id first, when a match opens, and an invite is spent in the same transaction as the seats (`pvp_open_match`, `pvp_open_direct`). | No. | Before `pvp-queue` and `pvp-invite`. Until then the function fills the invite as before and reports a lost fill as `pvp-invite-fill`. Rewritten in place: an earlier text in the history answers without `spent`, and with the new function every accepted invite is then reported as `pvp-invite-fill` (B3b). |
 | `20261212140000_block_closes_follow` | A block now stays shut: `follow_player` refuses a blocked pair, friends-only replays stop reaching one (a public share link is unchanged), and `replay_share` refuses a privacy value it does not know (it used to read one as public and mint a link). | Yes. Deletes every follow across a block, both directions (B5). | Nothing. |
 | `20261212140100_replay_caps` | Replay limits: saves 60 an hour (`replay_throttle`); star, share and unshare share one pace of 30 per 10 minutes; at most 50 kept nights (starred or shared) per player, the 51st refused with "full". | No. Nights already over 50 are not touched. | Before the `replay` function: without `replay_throttle` every save answers "server". |
 | `20261212140200_replay_prune_owner_scope` | `replay_prune(p_owner)` ranks only that player's nights, so a save no longer scans every player's. The nightly sweep and what it deletes are unchanged. | No. Deletes nothing at apply. | Nothing. |
 | `20261212140300_replay_summary_names` | `replay_summary` returns at most two names of at most 24 characters. | No. | Nothing. |
 | `20261212140400_replay_unshare` | `replay_unshare(uuid)`: owner only, privacy back to participants, share code cleared, the old link dead for good; it spends the keep pace. | No. | Before the `replay` function's unshare operation and the client's Stop sharing. |
-| `20261212150000_unpublish_ghost` | `unpublish_ghost()`: takes the caller's deck off the bar, and ends follows onto them from everyone who is not a pal. | No. Deletes nothing at apply. | Before or with the client ("Take it off the bar"). |
-| `20261212150100_clean_names` | `social_clean_name` strips control, bidirectional and zero-width characters and angle brackets and cuts to 32. A new username that passes for the house is refused (House, Chuck, Management, Support, Admin, Administrator, Staff, Moderator, Bouncer, Bouncer Bruno, with or without a leading "the", folded for case, spacing, punctuation and look-alike digits); stored names are never evicted. A name with nothing visible left becomes "Linked". | Yes. Rewrites `linked_identities.display_name` where cleaning changes it (B5). | Before or with the client. |
-| `20261212150200_handles_for_pals` | A linked Discord handle is found only by a pal or by typing all of it; suggestions and requests stop returning handles; the search takes 32 characters instead of 24. Drops and recreates `list_friend_requests`. | No. | Before or with the client. Apply it in one transaction (the script sends it as one query; see below for the SQL editor). |
+| `20261212150000_unpublish_ghost` | `unpublish_ghost()`: takes the caller's deck off the bar, and ends follows onto them from everyone who is not a pal. | No. Deletes nothing at apply. | Before or with the client ("Take it off the bar"). Rewritten in place: an earlier text in the history leaves those follows standing (B3b). |
+| `20261212150100_clean_names` | `social_clean_name` strips control, bidirectional and zero-width characters and angle brackets and cuts to 32. A new username that passes for the house is refused (House, Chuck, Management, Support, Admin, Administrator, Staff, Moderator, Bouncer, Bouncer Bruno, with or without a leading "the", folded for case, spacing, punctuation and look-alike digits); stored names are never evicted. A name with nothing visible left becomes "Linked". | Yes. Rewrites `linked_identities.display_name` where cleaning changes it (B5). | Before or with the client. Before `170000`, which calls the `social_name_reserved` function this file creates. Rewritten in place with no change of behaviour (B3b). |
+| `20261212150200_handles_for_pals` | A linked Discord handle is found only by a pal or by typing all of it, and the X handle only by a pal; suggestions and requests stop returning handles; the search takes 32 characters instead of 24. Drops and recreates `list_friend_requests`. Seeds the `handles_for_pals` flag row (`feature_flags`, on; `ON CONFLICT DO NOTHING`, so running the file again never switches back on a flag you turned off). | No. | Before or with the client. The client prints its sentences about who can find a handle only while that flag row reads on, so a new client over an old database promises nothing the old search does not do; switching the row off hides the sentences and does not undo the rule. Apply it in one transaction (the script sends it as one query; see below for the SQL editor). Rewritten in place: an earlier text in the history lacks the flag row (B3b). |
 | `20261212150300_export_my_data_complete` | `export_my_data` returns every table linked to the account. `scripts/check-migrations.sh` fails if a table that points at `auth.users` is neither exported nor deliberately left out. | No. | Before or with the client ("Download my data"). |
-| `20261212160000_push_endpoint_allowlist` | `save_push_subscription` accepts only the four push services' hosts and keeps a player's five newest subscriptions: a sixth new one pushes out the oldest, and answers ok. | Yes. Deletes subscriptions off the allowed hosts, then every one past a player's five newest (B5). `send-push` would not have contacted the first kind, and the five it keeps are the ones it would have used. | Nothing: `send-push` re-checks hosts itself, so migration and function go in either order. |
+| `20261212160000_push_endpoint_allowlist` | `save_push_subscription` accepts only the four push services' hosts and keeps a player's five newest subscriptions: a sixth new one pushes out the oldest, and answers ok. | Yes. Deletes subscriptions off the allowed hosts, then every one past a player's five newest (B5). `send-push` would not have contacted the first kind, and the five it keeps are the ones it would have used. | Nothing: `send-push` re-checks hosts itself, so migration and function go in either order. Rewritten in place: an earlier text in the history refuses a sixth endpoint with `capped`, which Settings words as "The bar could not keep that subscription." (B3b). |
+| `20261212170000_reserved_names_gangs_and_decks` | `create_gang` refuses a gang name that passes for the house with "That name is spoken for" (the sentence and the SQLSTATE 22023 the username rule uses), and `publish_ghost` repairs a reserved deck label to "Saved deck" instead of refusing. It is the same ten names and folding as `150100`. It does not cover the name a Pub Brawl seat is opened under (see "Reserved names" under "Product decisions"). | No. A gang or deck that already carries a reserved name keeps it. | After `150100`, which creates `social_name_reserved`: applied first, this file goes in without complaint (a function body is not checked against what exists) and then every `create_gang` and every `publish_ghost` call fails with `function public.social_name_reserved(text) does not exist` until `150100` is in (checked on a scratch database). The script's filename order rules that out; by hand, keep the order. No client or function change: the shipped client always sends the label "Saved deck", and an old client shows the server's own sentence for a refused gang name. Renamed from `20261212170000_reserved_names_everywhere` with no change to a function body (B3b). |
+| `20261212180000_list_blocked_players` | `list_blocked_players()`: the caller's own blocks, newest first, at most 200, with the name each player plays under; signed-in players only (anon is revoked). A player who has been blocked reads an empty list, as one who blocked nobody does. Blocks beyond the newest 200 stay in force and are not listed (a block is paced at ten a day, so that takes twenty days). | No. One new function and its grants. | Before or with the client. Until it is applied the client reads the missing function as "no list": no Blocked section and no line about lifting a block, and the panel looks as it did. Unblocking lifts only the player's own block, not the friendship and follows that blocking ended, and a pair who blocked each other stays shut until both lift. No edge function reads it. |
 
 **How to apply.** The script reads the files from your checkout and talks to the
 Supabase Management API. It needs `curl` and `jq`, and an access token from the
@@ -419,27 +585,38 @@ npm run deploy:supabase -- --no-functions   # applies the migrations; stops at t
 The dry-run prints `Project:`, `Baseline:`, `Already recorded on the project: N
 migration name(s).`, one `skip <file> (already applied)` or `would apply <file>`
 per file after the baseline, and `Dry-run: N migration(s) would be applied. None
-were posted.` Expect 14 `skip` lines and 19 `would apply` lines. Anything else
-is a question to answer first (B1). The real run prints `apply <file>` per file
-and `Applied N migration(s).`. It stops at the first answer that is not a 2xx,
-so a failure leaves the earlier files applied and the later ones not; fix the
-cause and run it again, and it carries on from the first file the project has
-not recorded. Each file is sent as one query, which Postgres runs as a single
-transaction unless the file manages transactions itself (none of the 19 does), so
-a file that fails should leave nothing of itself behind; B3 shows which are in.
+were posted.` Expect 14 `skip` lines and 21 `would apply` lines; each of the 21
+that the project's history already lists (B1, B3b) is one more `skip` and one
+fewer `would apply`. Anything else is a question to answer first (B1). The real
+run prints `apply <file>` per file and `Applied N migration(s).`. It stops at
+the first answer that is not a 2xx, so a failure leaves the earlier files
+applied and the later ones not; fix the cause and run it again, and it carries
+on from the first file the project has not recorded. Each file is sent as one
+query, which Postgres runs as a single transaction unless the file manages
+transactions itself (none of the 21 does), so a file that fails should leave
+nothing of itself behind; B3 shows which are in.
 
 Two traps. Never edit a migration that has been applied anywhere: the script
-matches by name, so an edited file is not applied again. And never post a file
-out of order or twice by hand without checking: the 19 can all be run twice,
-but older files cannot always be (B2).
+matches by name, so an edited file is not applied again (seven files of this
+wave were rewritten in place while it was built, which is why B3b exists). And
+never post a file out of order or twice by hand without checking. The 21 can be
+run again together, in filename order: run that way over a scratch database that
+already held them, they raised nothing and changed nothing in its catalogue. One
+file alone from the middle is not always harmless: `20261212140000` run alone
+puts its older `replay_share` back over the one `20261212140100` defines
+(checked on a scratch database; `140000` to `140400` run in order restore it),
+so repeat a range, not a single file. Each of the other twenty, run alone over a
+project holding all 21, changed nothing. Older files cannot be run again at all
+(B2).
 
 **The SQL editor instead.** Open each file and paste it whole, in filename
 order, with `begin;` on the line above and `commit;` below, so that it lands as
 one transaction whatever the editor does (`20261212150200` drops and recreates a
 function and must). This does not record the file in the project's migration
 history, so a later run of the script will list it as `would apply` and post it
-again. The 19 tolerate that. `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f <file>`
-does the same from a terminal.
+again. The 21 tolerate that, as a range in order (the traps above).
+`psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f <file>` does the
+same from a terminal.
 
 **Optional, after `20261212120200`.** The size check was added `NOT VALID`, so it
 guards new rows only. When you want it to cover the old ones too:
@@ -451,18 +628,19 @@ alter table public.pvp_actions validate constraint pvp_actions_intent_size;
 
 ### D. Edge functions and the Pub Brawl clock
 
-Eight functions changed. All eleven are redeployed by the script, which is the
-simplest way; the table is for staging them or for finding what a function needs.
+Eight functions changed. All eleven are redeployed by the script, and by the
+workflow, which is the simplest way; the table is for staging them or for
+finding what a function needs.
 
 | Function | Changed | Gateway JWT | Needs first | Secrets it reads |
 | --- | --- | --- | --- | --- |
-| `pvp-queue`, `pvp-action`, `pvp-invite` | Yes: `_shared/pvp.ts`, the new `_shared/pvpOwnership.js` and shared engine, deck and view files. | On | Migrations `120000` to `120400`. Also needed, and expected on the project already (B1): `20261110120000_pack_economy` (the `pack_owned` ledger), `20261110130000_pvp_matches` (`pvp_save_of`) and `20261110150000_card_seasons` (`open_card_pack`), which the ownership check reads. | `ALLOWED_ORIGIN` and `DENO_ENV` (browser calls); optional `PVP_TURN_MS`, `PVP_MULLIGAN_MS`, `SENTRY_DSN`. |
+| `pvp-queue`, `pvp-action`, `pvp-invite` | Yes: `_shared/pvp.ts`, the new `_shared/pvpOwnership.js` and shared engine, deck and view files. | On | Migrations `120000` to `120400`, `120400` as its current text (B3b). Also needed, and expected on the project already (B1): `20261110120000_pack_economy` (the `pack_owned` ledger), `20261110130000_pvp_matches` (`pvp_save_of`) and `20261110150000_card_seasons` (`open_card_pack`), which the ownership check reads. | `ALLOWED_ORIGIN` and `DENO_ENV` (browser calls); optional `PVP_TURN_MS`, `PVP_MULLIGAN_MS`, `SENTRY_DSN`. |
 | `pvp-timeout` | Yes, same files. | Off. The scheduler sends `x-pvp-cron-secret`. | Same. | `PVP_CRON_SECRET`. |
-| `replay` | Yes: `index.ts`, the new `guards.js`, and the shared replay codec. | On | `140100` and `140400`. | `ALLOWED_ORIGIN` and `DENO_ENV` (browser calls). |
+| `replay` | Yes: `index.ts`, the new `guards.js`, and the shared replay codec. A save that fails because the pace cannot be asked, or because the engine throws on the log, is now logged and reported to Sentry as `replay-save` (part H). | On | `140100` and `140400`. | `ALLOWED_ORIGIN` and `DENO_ENV` (browser calls); optional `SENTRY_DSN`. |
 | `send-push` | Yes: `index.ts`, `deliver.js`. | On. It also compares the bearer to the service role key itself. | `20261110170000_push_notifications`; `160000` in either order. | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_SERVICE_ROLE_JWT` (`docs/PUSH_SETUP.md`). |
 | `create-checkout-session` | Yes: it answers 503 `{"error":"Gem shop opening soon"}` unless `PAYMENT_PROVIDER` is `stripe`. | On | The `PAYMENT_PROVIDER` secret, first, if Stripe is selling. | Stripe keys, `ALLOWED_ORIGIN`, `DENO_ENV`. |
-| `ccbill-webhook` | Yes: in production it refuses every post until `CCBILL_WEBHOOK_IPS` is set, and it reads the caller's address from one named header. | Off | `110000`, `110100`, before the till opens. | `CCBILL_*`, `DENO_ENV`. |
-| `stripe-webhook` | No. | Off | `110100` before the next refund or dispute. | Stripe keys. |
+| `ccbill-webhook` | Yes: in production it refuses every post until `CCBILL_WEBHOOK_IPS` is set, it reads the caller's address from one named header, and it refuses every post, in any environment, while an entry of `CCBILL_WEBHOOK_IPS` is not an IPv4 address or an IPv4 block (part E). | Off | `110000`, `110100`, before the till opens. | `CCBILL_*`, `DENO_ENV`. |
+| `stripe-webhook` | No. | Off | `110100` before the next refund or dispute, as its current text (B3b). | Stripe keys. |
 | `ccbill-checkout`, `replay-prune` | No. | `ccbill-checkout` on, `replay-prune` off (cron secret). | `replay-prune` needs the clock below. | `CCBILL_*`; `PVP_CRON_SECRET`. |
 
 The four `pvp-*` functions bundle the same file. Deploy them in one go, so no
@@ -554,14 +732,14 @@ Vercel variable only on the next build.
 | `PAYMENT_PROVIDER` | `create-checkout-session` | `stripe` (any case, spaces ignored) opens the Stripe checkout; anything else shuts it. | Unset, blank, `ccbill` and a typo all shut it: 503 `{"error":"Gem shop opening soon"}`, no session. If Stripe is selling, set `stripe` before deploying the function. `stripe-webhook` does not read it, so a payment already taken, and its refund or dispute, still settle. |
 | `DENO_ENV` | `create-checkout-session`, `ccbill-checkout`, `ccbill-webhook`, `replay`, the `pvp-*` functions | `production` drops the localhost origins from browser calls and makes `ccbill-webhook` require its address allowlist. | Unset: localhost origins are accepted, and the CCBill webhook may run on its digest alone. Set `production`. |
 | `ALLOWED_ORIGIN` | `create-checkout-session`, `ccbill-checkout`, `replay`, the `pvp-*` functions | The one site origin the functions answer to in a browser, compared character for character with the `Origin` the browser sends: scheme and host (and the port, if it is not the default), no path and no trailing slash. This repository's own site is `https://terribleteddies.vercel.app`; use the custom domain instead if players load the game from one. The checkout functions also build their redirect addresses from it. | Unset, or not the site's exact origin (a second domain, a trailing slash, a path): the browser blocks every call from the game to those functions as a cross-origin error, so Pub Brawl, replays and checkout stop working. |
-| `CCBILL_WEBHOOK_IPS` | `ccbill-webhook` | IPv4 addresses and IPv4 CIDR ranges, comma or whitespace separated, that may post. An IPv6 entry or caller never matches. Never `0.0.0.0/0`: it matches every address. | With `DENO_ENV=production`, every post answers 500 "Webhook not configured" before the body is read. A post from another address, or with none readable, answers 403. The ranges are in `docs/payments-ccbill.md`. |
+| `CCBILL_WEBHOOK_IPS` | `ccbill-webhook` | IPv4 addresses and IPv4 blocks written `address/bits` with bits from 1 to 32, comma or whitespace separated, that may post. Every entry is checked, in every environment: one that is neither (an IPv6 address, a trailing slash, `/0`, a typo) makes the function answer 500 "Webhook not configured" to every post and log `CCBILL_WEBHOOK_IPS entry "<the entry>" is not an IPv4 address or an IPv4 block written address/1-32`, rather than being skipped, because a list that quietly does less than was written is worse than a shut door. A caller whose address is IPv6 never matches. | With `DENO_ENV=production`, unset, every post answers 500 "Webhook not configured" before the body is read. A post from another address, or with none readable, answers 403. The ranges are in `docs/payments-ccbill.md`. |
 | `CCBILL_WEBHOOK_IP_HEADER` | `ccbill-webhook` | The one request header the caller's address is read from. Default `cf-connecting-ip`. When it holds a chain only the right-most entry counts; `x-real-ip` and the left of `x-forwarded-for` are never read. | A header a caller can write turns the allowlist into decoration. Prove it first: `docs/payments-ccbill.md`, "Prove the address header". |
-| `CCBILL_SALT`, `CCBILL_ACCOUNT_NUMBER`, `CCBILL_SUBACCOUNT`, `CCBILL_FLEXFORM_ID` | CCBill functions | The CCBill account. | Do not set `CCBILL_SALT` until the go-live gate in `docs/payments-ccbill.md` is met. Without it the webhook answers 500, in any environment. |
+| `CCBILL_SALT`, `CCBILL_ACCOUNT_NUMBER`, `CCBILL_SUBACCOUNT`, `CCBILL_FLEXFORM_ID` | CCBill functions | The CCBill account. `CCBILL_SALT` is the CCBill till's switch on the server: it signs the payment link and the webhook's digest. | Leave `CCBILL_SALT` out of this wave. `docs/payments-ccbill.md` sets it once, at step 7 of its own order, in the same command as `CCBILL_WEBHOOK_IPS` and `DENO_ENV=production`, because the proof of the address header needs a signed test post, and the till stays shut until the FlexForm is promoted and the web build says `ccbill`. Unset, the webhook answers 500 in any environment and `ccbill-checkout` answers 503 "You haven't been charged". If B8 already lists `CCBILL_SALT`, set `CCBILL_WEBHOOK_IPS` and `DENO_ENV=production` before the functions go out: the webhook the project runs today takes any post with a valid digest while the list is unset. |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Stripe functions | Section 2. | Stripe checkout and its webhook fail. |
 | `PVP_CRON_SECRET` | `pvp-timeout`, `replay-prune` | The value the scheduler sends as `x-pvp-cron-secret`; the same value as Vault's `tt_pvp_cron_secret`. Made once, with the clock (part D). | Unset or different: every call answers 401 `{"ok":false,"error":"auth"}`. Matches still end lazily; the sweep and the nightly replay retention do not run. Do not set it again while the clock runs and B8 lists it: a new value would not match Vault's copy, and a mismatch silences the clock. Part D has the one way to change both. |
 | `PVP_TURN_MS`, `PVP_MULLIGAN_MS` | the `pvp-*` functions | Optional overrides of the turn and mulligan clocks. Defaults are 90,000 and 45,000 ms (`src/lib/pvp/timing.js`). | Leave unset. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_SERVICE_ROLE_JWT` | `send-push` | Web Push signing. See `docs/PUSH_SETUP.md`. | Push is dormant. |
-| `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout`, `send-push` (the other functions report nothing) | Error reports from those five. Off unless `SENTRY_DSN` is set; the environment defaults to `production`. | No reports. Part H depends on this or on the function logs. |
+| `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout`, `send-push`, and `replay` for a save whose pace could not be asked or whose log made the engine throw (the other functions report nothing) | Error reports from those six. Off unless `SENTRY_DSN` is set; the environment defaults to `production`. | No reports. Part H depends on this or on the function logs. |
 
 Hosted functions are also given `SUPABASE_URL`, `SUPABASE_ANON_KEY` and
 `SUPABASE_SERVICE_ROLE_KEY` by the platform. Nothing refuses to boot for a
@@ -590,7 +768,8 @@ Check each stage before starting the next. Nothing here changes data.
 | Stage | Check | Expect |
 | --- | --- | --- |
 | 1. After the migrations | `npm run deploy:supabase -- --dry-run` | `Dry-run: 0 migration(s) would be applied. None were posted.` |
-| | The B3 query. | 19 rows, all `t`. |
+| | The B3 query. | 21 rows, all `t`. |
+| | B3b. | `final_text_in` `t` on all five rows (and `in_history` `t` once the script has recorded them). |
 | | The B5 queries again. | `follows_across_blocks` 0, `stranded_matches` 0, `off_the_list` 0, `past_the_five_newest` 0, `handles_to_clean` 0. |
 | | B4. | No rows. |
 | 2. After the functions | `curl -sS -X POST https://wqdrbywcktxgytkyqcco.supabase.co/functions/v1/pvp-timeout` | HTTP 401 `{"ok":false,"error":"auth"}`: the function itself, not the gateway. A 401 whose JSON has a `message` field is the gateway, which means the function was deployed with JWT on. A GET answers 405 `{"ok":false,"error":"method"}`. |
@@ -608,7 +787,7 @@ Check each stage before starting the next. Nothing here changes data.
 ### G. What can be undone
 
 Roll the code back, not the database. Every old function and every old client
-works against the new database (part A, row 4), so the usual remedy for a
+works against the new database (part A, rows 4 and 2), so the usual remedy for a
 problem found after the wave is to put the previous code back, which is quick
 and loses nothing.
 
@@ -621,14 +800,16 @@ and loses nothing.
   address allowlist. Do not roll those two back unless you mean to.
   **A rollback does not stay put while GitHub Actions runs.** The Deploy Supabase
   workflow redeploys all eleven functions from `main`, unattended, on the next
-  push to `main` that touches `supabase/migrations/`, `supabase/functions/`,
-  `supabase/config.toml`, `scripts/deploy-supabase.sh` or the workflow file, and
-  on any manual run, so it puts the wave's functions back, the two gates
-  included. Until `main` and the project agree, either revert the wave's function
-  changes on `main` too, or disable the workflow (the repository's Actions tab,
-  Deploy Supabase, its menu, Disable workflow) and enable it again afterwards.
-  The database side is not affected: the workflow applies only the files the
-  project's history does not list, and the 19 can be run twice (part C).
+  push to `main` that changes `supabase/migrations/**`, `supabase/functions/**`,
+  `supabase/config.toml`, `scripts/deploy-supabase.sh`, the workflow file or any
+  of the thirty `src/` files it lists (part A), and on any manual run, so it puts
+  the wave's functions back, the two gates included. A change to one of those
+  `src/` files is enough, with no change under `supabase/`. Until `main` and the
+  project agree, either revert the wave's function changes on `main` too, or
+  disable the workflow (the repository's Actions tab, Deploy Supabase, its menu,
+  Disable workflow) and enable it again afterwards. The database side is not
+  affected: the workflow applies only the files the project's history does not
+  list, and the 21 can be run again together in order (part C).
 - **Secrets.** Set or unset by hand: `npx supabase secrets unset NAME --project-ref wqdrbywcktxgytkyqcco`.
 - **The clock.** `select cron.unschedule('pvp-timeout'); select cron.unschedule('replay-prune');`
   stops both jobs (pg_cron's `cron.unschedule` takes a job's name). Running
@@ -654,17 +835,22 @@ and loses nothing.
   | `sync_battle_result`, `upsert_player_profile`, `set_player_username` | `20261107000000_security_hardening` |
   | `delete_my_account`, `export_my_data` | `20261107150000_platform_growth` |
   | `follow_player` | `20261107140000_social_room` |
+  | `create_gang` | `20261107140000_social_room` (the 170000 rule goes) |
+  | `publish_ghost` | `20261107130000_social_ladder` (the 170000 rule goes) |
   | `pvp_rate` | `20261205191000_atomic_rate_limits` |
   | `pvp_open_match`, `pvp_open_direct` | `20261110130000_pvp_matches` |
   | `replay_allowed`, `replay_feed`, `replay_star`, `replay_prune`, `replay_summary` | `20261110160000_match_replays` (`replay_share` was also replaced by `140000`, then by `140100`) |
   | `social_clean_name`, `find_players`, `suggest_friends`, `list_friend_requests` | `20261110140000_social_links` |
   | `save_push_subscription` | `20261110170000_push_notifications` |
-  | New: `pvp_close_orphans()`, `pvp_lock_players(uuid, uuid)`, `replay_throttle`, `replay_keep_full`, `replay_unshare(uuid)`, `unpublish_ghost()`, `social_name_reserved(text)`, `push_endpoint_allowed(text)` | none; `drop function` them, after the functions that call them are put back |
+  | New: `pvp_close_orphans()`, `pvp_lock_players(uuid, uuid)`, `replay_throttle`, `replay_keep_full`, `replay_unshare(uuid)`, `unpublish_ghost()`, `social_name_reserved(text)`, `push_endpoint_allowed(text)`, `list_blocked_players()` | none; `drop function` them, after the functions that call them are put back (the client reads a missing `list_blocked_players` as "no list") |
 
   Undo `120100` before `120000`, since `delete_my_account` calls
-  `pvp_close_orphans`. Put the old `pvp_rate` back (`120300`) only together with
-  the old `pvp-action`: the new function spends the `pvp_emote` bucket, which the
-  old `pvp_rate` does not know, and every emote then answers "slow".
+  `pvp_close_orphans`. Undo `170000` before dropping `social_name_reserved`:
+  `create_gang` and `publish_ghost` call it, and with it gone every gang
+  creation and deck publish fails (checked on a scratch database). Put the old
+  `pvp_rate` back (`120300`) only together with the old `pvp-action`: the new
+  function spends the `pvp_emote` bucket, which the old `pvp_rate` does not
+  know, and every emote then answers "slow".
 
 **What cannot be undone.** Four migrations delete or rewrite rows. A migration
 cannot give them back, and none of them is worth undoing, but you should know:
@@ -688,10 +874,11 @@ rows carry subscription keys.
 
 For the first week, and especially the first real Pub Brawl queue join.
 
-- **Sentry, if `SENTRY_DSN` is set on the functions** (only `pvp-queue`,
-  `pvp-action`, `pvp-invite`, `pvp-timeout` and `send-push` report; for
-  everything else, and without a DSN, read the function logs in the dashboard).
-  Events carry a `function` tag.
+- **Sentry, if `SENTRY_DSN` is set on the functions** (`pvp-queue`, `pvp-action`,
+  `pvp-invite`, `pvp-timeout` and `send-push` report what they throw, `replay`
+  reports only a save whose pace could not be asked or whose log made the
+  engine throw, and nothing else reports; for everything else, and without a
+  DSN, read the function logs in the dashboard). Events carry a `function` tag.
   - `pvp-rpc:<name>`: a database call from a Pub Brawl function failed, with the
     database's own words as the message. The first suspect is a migration of
     part C that is not on the project. `pvp-rpc:pvp_close_orphans` should not
@@ -699,8 +886,26 @@ For the first week, and especially the first real Pub Brawl queue join.
     close, quietly.
   - `pvp-timeout`: a match the clock could not end. The sweep carries on with the
     rest.
-  - `pvp-invite-fill`, message "pvp invite fill answered ...": an invite whose
-    fill was lost. It can only happen before `120400` is applied.
+  - `pvp-invite-fill`, message "pvp invite fill answered ...": the database's
+    `pvp_open_direct` did not say it had spent the invite, so the function filled
+    it itself, and the fill answered `missing`. Before `120400` is applied that
+    is a lost race for the invite, two players taking it at once. Once `120400`
+    is applied it should not appear: if it appears for every accepted invite, the
+    project holds the earlier text of `120400` (B3b). The caller is still shown
+    the match.
+  - `replay-save`: a save the player was answered "server" or "bad" for, and the
+    cause is on the function's side. Either the pace could not be asked
+    (`replay_throttle` failed: when the function is missing from the database
+    the log also says `replay_throttle missing: apply 20261212140100 before
+    deploying replay`, which means part C is not on the project) or the engine
+    threw while walking a log of the right shape and the wrong game. A burst of
+    the first kind right after a deploy is the order of parts C and D. The rest
+    of `replay` reports nothing: a failed store logs `replay put` and answers
+    "server"; star, share, stop sharing, my nights, the feed, a match's own
+    night (`for-match`) and open answer `{"ok":false,"error":"server"}` with HTTP
+    200 and no log at all, so a player's report of one of those leaves no trace
+    in the function's logs (look in the database's); an uncaught throw logs
+    `replay` and answers 500.
   - `pvp-queue` and `pvp-invite` events whose message begins `account age:`,
     `pvp_save_of:`, `pack_owned:` or `season snapshot unavailable`. These come
     from the ownership check on a join. The join fails with a retryable HTTP 500
@@ -737,8 +942,18 @@ For the first week, and especially the first real Pub Brawl queue join.
   answers 500 "Duplicate one-per-account sale was not credited; refund it in
   CCBill" and logs `Fulfillment failed: one_per_account_refund_required` with the
   transaction id, so the buyer's money has to be returned in CCBill's admin.
-- **Support mail** about names: `150100` rewrote some, and the reserved list now
-  refuses a few for new usernames.
+- **The `ccbill-webhook` logs**, whenever `CCBILL_WEBHOOK_IPS` or `CCBILL_SALT`
+  is set or changed: `Webhook not configured: <reason>` names what shut it
+  (`CCBILL_SALT is not set`, `CCBILL_WEBHOOK_IPS is not set` in production, or
+  `CCBILL_WEBHOOK_IPS entry "<entry>" is not an IPv4 address or an IPv4 block
+  written address/1-32`). Each of the three answers every post with 500 until it
+  is fixed (part E).
+- **Support mail** about names: `150100` rewrote some linked names and refuses a
+  few reserved ones for new usernames, and `170000` refuses the same names for
+  new gangs, so the first "That name is spoken for" from a gang's founder is that
+  rule working. A gang already called after the house keeps its name, and so does
+  a Pub Brawl seat's name (a product decision below). Mail from a player who
+  cannot find a way to unblock someone means the server has not had `180000`.
 - **1 January 2027, 00:00 UTC**: Battle Pass Season 3 ends and Season 4 starts
   (`src/utils/season.js`; its boundaries are UTC, whatever a player's clock
   says). A pass is settled on the player's own device the next time the menu
@@ -752,10 +967,10 @@ For the first week, and especially the first real Pub Brawl queue join.
 ### The same wave, as a checklist
 
 - [ ] Actions, Stripe and the Vercel Git integration looked up (A)
-- [ ] B1 to B9 run; stop conditions clear
+- [ ] B1 to B9 run; stop conditions clear; B3b shows no row `t t f` or `t f f` (or you ran those files' current text by hand)
 - [ ] Backups looked at (G)
 - [ ] Secrets set (E): `PAYMENT_PROVIDER` if Stripe sells, `DENO_ENV`, `ALLOWED_ORIGIN`, and `PVP_CRON_SECRET` only if the clock does not run yet (D)
-- [ ] Dry-run read (C): 14 skips, 19 to apply
+- [ ] Dry-run read (C): 14 skips, 21 to apply (one more skip and one fewer to apply for each of the 21 the history already lists)
 - [ ] Migrations applied; stage 1 passes (F)
 - [ ] Functions deployed; stage 2 passes
 - [ ] Clock scheduled, or already running (D); stage 3 passes
@@ -847,8 +1062,8 @@ CLI. That leaves three things only you can do:
    tags, which their owners can move, and the CLI is installed as `latest`. Pin
    both to full commit SHAs and give `setup-cli` an explicit CLI version. The
    engineers did not do this: finding a SHA needs the network.
-2. **Gate production.** The workflow runs on every push to `main` that touches
-   the paths in part A, and on `workflow_dispatch`, which anyone with write
+2. **Gate production.** The workflow runs on every push to `main` that changes
+   one of the paths in part A, and on `workflow_dispatch`, which anyone with write
    access can start. Create a protected `production` environment in the
    repository settings with required reviewers, move the two secrets into it and
    name it in both jobs, so that a push to `main` cannot reach production
@@ -863,8 +1078,9 @@ CLI. That leaves three things only you can do:
 is, a red or missing check on GitHub is not a code failure and not a reason to
 hold a merge: `npm run ci:local` is the gate. Fixing billing turns every
 workflow back on, including the one that deploys to Supabase on a push to
-`main`. Decide your answer to the item above first, and read part A before the
-first merge after the lock lifts.
+`main` that changes any of the paths in part A (one of the thirty `src/` files
+is enough). Decide your answer to the item above first, and read part A before
+the first merge after the lock lifts.
 
 ### 4. Product decisions waiting for the owner
 
@@ -877,9 +1093,11 @@ dashboards say through which processor. The digest the webhook checks covers the
 subscription id and nothing else, so until CCBill itself confirms the billed
 amount (option A in `docs/payments-ccbill.md`, a DataLink lookup, which is not
 built and needs a CCBill account to test), or the address allowlist and its
-header are proved on the real platform (option B), do not set `CCBILL_SALT` and
-do not build with `VITE_PAYMENT_PROVIDER=ccbill`. Decide who builds A, or accept
-B once proved.
+header are proved on the real platform (option B), do not promote the CCBill
+FlexForm to live and do not build with `VITE_PAYMENT_PROVIDER=ccbill`. The salt
+goes on before that gate, not after it, because proving B takes a signed test
+post (part E, its row; the order is in the guide). Decide who builds A, or
+accept B once proved.
 
 **Login by link (PKCE).** The client uses supabase-js's implicit flow, so a link
 that carries `#access_token=...&refresh_token=...` in its fragment signs the
@@ -895,12 +1113,20 @@ If you decline, record it as an accepted risk and, before the till opens, make
 the purchase confirmation name the signed-in account.
 
 **`?friend=` invite links befriend without asking.** A signed-in player who opens
-a `?friend=<code>` link is made the inviter's friend at once (`redeem_friend_invite`;
-a friendship writes a follow each way), and the only trace on screen is the
-toast "You are in". It is deliberate, and `App.jsx` says so. A block between the
-two stops it, a redeemer can use a code once, and a code works for 40
-redemptions. The alternative is a card that names the inviter and asks "Take it"
-or "Not now". That reverses documented behaviour, so it needs your agreement.
+a `?friend=<code>` link is made the inviter's friend at once, without being
+asked (`redeem_friend_invite`; a friendship writes a follow each way). The
+screen says "You are in" and "Their deck is one tap away." when it worked. When
+the server refuses, the toast says "Invite refused" with the reason: their own
+invite, one already taken, a code the bar has no record of, one used 40 times,
+a block between the two, or the ten tries a day (`src/lib/social/inviteNotice.js`).
+An answer that never came (offline, a server error, the migration missing) says
+nothing and keeps the code for the next start. `App.jsx` documents the
+befriending as the intended behaviour. A redeemer can use a code once, and a
+code works for 40 redemptions. The alternative is a card that names the inviter
+and asks "Take it" or "Not now". That reverses documented behaviour, so it needs
+your agreement. One open item beside it: the code is held in memory for the life
+of the page, so a different account that signs in on the same page load redeems
+the same code.
 
 **Discord guild lists are the caller's word.** `remember_guilds` stores whatever
 guild ids a signed-in player sends, never checking them with Discord, so
@@ -915,7 +1141,11 @@ challenger's word for who won. Part A of that finding is done:
 `unpublish_ghost()` lets a player take their deck off the bar. Part B is not.
 Unpublishing leaves the player on the weekly board (`ladder_players` has no
 opt-out), and a ticket already open, for up to 45 minutes, still settles. The
-saved greeting and taunt are lost when a deck is unpublished.
+saved greeting (the taunt a challenger hears when they sit down) is lost when a
+deck is unpublished, because it lives on the deck's row. `publish_ghost` also
+checks a deck's shape only (ten cards, ids 1 to 200, at most two of each), never
+that the player owns them: a ladder deck can be any list of that shape. Pub
+Brawl is the one place ownership is checked (below).
 
 **Battle results are the client's word.** `sync_battle_result` is now braked
 (`110200`), not attested: a script can still report up to 200 wins in each
@@ -928,9 +1158,13 @@ needs the client to carry the ticket from the start of a battle to its result.
 ledger for any signed-in caller, with a rate limit of 30 a minute and a storage
 cap, and checks no pack is held: the pack inventory is the client's. The Pub
 Brawl ownership check treats the ledger as strong evidence and the save as weak.
-The long-term fix is for the server to grant the daily-login and Battle Pass
-cards itself and write them to `pack_owned`, after which `PASS_CARD_IDS`, the
-age allowance and `src/lib/dailyRewardTable.js` can be deleted.
+Battle Pass cards are free to claim and count as owned for a rated deck, since no
+server fact says who bought the pass; the header of
+`supabase/functions/_shared/pvpOwnership.js` says several of them are among the
+strongest cards in the game. The long-term fix is for the server to grant the
+daily-login and Battle Pass cards itself and write them to `pack_owned`, after
+which `PASS_CARD_IDS`, the age allowance and `src/lib/dailyRewardTable.js` can be
+deleted.
 
 **Players who bought Binder space with earned gems before the fix.** The
 purchase now refuses unless bought gems cover the price, and refunds the gems
@@ -980,8 +1214,48 @@ that Sentry sees the visitor's IP address and browser type; you may also review
 the Sentry project's own IP-storage setting. The page invents no company name
 or contact; add yours.
 
-**Reserved names.** `150100` reserves ten names (listed in part C). Review the
-list; stored names are never evicted.
+**Reserved names.** `150100` reserves ten names (listed in part C) for game
+names, and `170000` applies the same list to new gang names (refused with "That
+name is spoken for") and to deck labels (repaired to "Saved deck", since
+`publish_ghost` never refused a label); stored names are never evicted. **Pub
+Brawl seat names are not covered.** `pvp-queue` and `pvp-invite` take a seat's
+name from the request and pass it through `safeName` (characters and length
+only) into `pvp_enqueue`, `pvp_invite_create` and `pvp_open_direct`, which store
+it as the seat's display name and in the match state, so a reserved name can
+reach a seat through a hand-made request, or through the shipped client when it
+sends a game name that never went through `set_player_username` (a rename made
+offline stays on the device). Closing it means redefining those three functions
+from the bodies `20261212120400` left and re-checking what a stored replay's
+hash covers (the names are in it), so it is a change of its own. Review the
+list and decide.
+
+**Small gaps, each with a choice in it.** Checked against the code on this tree:
+
+- `push_outbox`, `push_inbox` and `friend_challenges` have no retention job: no
+  migration or ops file deletes from them, so they only grow.
+- `push_your_turn` has no caller (the Pub Brawl functions never send a turn
+  ping), which is why Settings offers no "Your turn" switch. Wiring it in is a
+  product call, and the day a sender is wired the switch has to come back.
+- The Back Room's paid skip can never succeed on the server:
+  `buy_convenience('crawl_skip')` needs `pack_wallet.crawl_gate_until` to be set,
+  nothing in SQL ever sets it (only clears it), so the server answers PT403
+  "no walk to skip" and the client's charge waits for a reconcile. Either the
+  server starts the gate when a walk begins, or the skip goes.
+- A CCBill refund, chargeback or void whose first currency field is not USD
+  (`webhook.js` reads the billed currency, then the accounting one) is
+  acknowledged and reverses nothing: it answers 200 `{"received":true,"ignored":"currency_mismatch"}`.
+  A sale is only ever fulfilled in USD, so a reversal that names a different
+  accounting currency leaves the gems with the buyer until someone reverses by
+  hand.
+- `send-push` skips a row already sent only when it reads the row afresh, which
+  happens for a replay by `outbox_id`. A database webhook's own post carries the
+  row as inserted, so a webhook retry after a lost answer can ping a second
+  time.
+- The push runtime's `channel.subscribe()` has no status callback, so a failed
+  Realtime subscription for the in-app toast is silent.
+- `npm run art:generate` and `art:manifest` run `vite-node`, which is not a
+  dependency (no lockfile entry, nothing in `node_modules/.bin`): they fail until
+  it is installed. Declaring it adds a dependency.
 
 **Account deletion and match history.** Deleting an account clears its seats,
 queue row, invites, saves, move log, push debounce rows and ladder rival
@@ -1031,11 +1305,17 @@ create a trigger on `auth.users`. Its contract:
   script.
 - It is one transaction, so it lands whole or not at all, and every statement in
   it is idempotent, so running it again on a database built from it is safe.
-- It refuses a database that already holds a later migration (it looks for
-  `public.pack_catalog`, which the first migration after the baseline creates),
-  because replaying it there would put older function bodies and policies back
-  over newer ones, and the deploy script would never put them right. Do not run
-  it on production.
+- **When it may be run over a project that holds anything: only while
+  `public.pack_catalog` does not exist.** The file enforces that itself: the
+  first statement after its `BEGIN` raises an exception naming the table, and
+  being one transaction it then changes nothing; `scripts/check-bootstrap.sh`
+  checks that every definition is left as it was. `pack_catalog` is created by the first
+  migration after the baseline (`20261110120000_pack_economy`) and never by this
+  file, so finding it means later migrations are on the database, and replaying
+  the file there would put older function bodies and policies back over newer
+  ones, which the deploy script (it skips every name the history lists) would
+  never put right. Do not run it on production. The older four baseline files
+  are a different rule with a different sentinel (`public.pvp_matches`, B2).
 - Do not also `supabase db push` the migrations at or before the baseline onto a
   database it has built: the two describe the same objects, and an empty history
   table would make the CLI replay everything.
@@ -1068,8 +1348,8 @@ migrations, so every file after the baseline should show as `would apply`), and
 put the new ref in place of `wqdrbywcktxgytkyqcco` in every command you copy from
 this file: part D's per-function deploys, `secrets set`, the curl probes and the
 `tt_functions_url` in Vault. The Deploy Supabase workflow reads the repository
-secret `SUPABASE_PROJECT_REF`; change it too, or the next push to `main` deploys
-to the old project.
+secret `SUPABASE_PROJECT_REF`; change it too, or its next run (a push that
+changes one of the paths in part A, or a manual one) deploys to the old project.
 
 ### Cloud saves and the server-side rank (`20261023000000_cloud_saves_and_rank.sql`)
 
@@ -1189,9 +1469,24 @@ functions needs what, and which take `--no-verify-jwt`. The standing rules:
   `grep -rnE "from ['\"](\.\./)+src/" supabase/functions --include=*.ts --include=*.js | grep -v '\.test\.js'`;
   each pulls in more (the engine reaches `src/components/GameBoard/turn.js`,
   `src/utils/battleUtils.js`, `src/lib/arrivals.js`, `src/lib/fatigue.js` and
-  others), and a change to any of those counts too. Deploy the functions with
-  the client, and bump `ENGINE_VERSION` (`src/lib/combat/engine.js`) if the rules
-  of play changed.
+  others), and a change to any of those counts too.
+- The workflow (part A) starts for exactly thirty of those `src/` files, the
+  whole of what the functions bundle, and `src/utils/deployScripts.test.js`
+  fails the unit run, naming the file, when a function starts importing a
+  `src/` file that list lacks. While Actions runs, a merge that changes one of
+  them therefore redeploys all eleven functions (after `migrate`, which has
+  nothing to apply). While Actions is locked, nothing does: run
+  `npm run deploy:supabase -- --no-migrations` by hand after such a merge, and
+  say so in the merge note, because the web client goes live from the same
+  merge and a player meets the new rules in the browser while the server still
+  runs the old ones: a night saved by the new client is walked again by the
+  server's old copy and refused with `hash` (or `incompatible` when the version
+  differs). A change to `src/` that the functions do not import, a card's art
+  or a screen, starts nothing and needs nothing.
+- Deploy the functions with the client, and bump `ENGINE_VERSION`
+  (`src/lib/combat/engine.js`) if the rules of play changed for an input that
+  an existing replay holds; an additive export needs no bump, and the SQL
+  `replay_put` checks the same literal version, so a bump takes a migration.
 
 The Stripe webhook needs seven Stripe events, not three — the full list, and why
 each one matters, is in step 3 of section 2.
@@ -1397,16 +1692,24 @@ Point `ALLOWED_ORIGIN` (Supabase secret) at the deployed domain.
 10. Replays, on an account that has just finished a Pub Brawl night: the night is
     saved and offered to Watch; star it, share it, press Stop sharing, and open
     the old link in a private window: it opens as missing. A 51st kept night on
-    an account that already holds 50 answers that the shelf is full. Do the save
+    an account that already holds 50 is refused with "The bar will not keep any
+    more nights for you." Do the save
     once from a tab that was open before the deploy, on an account whose nickname
     carries an accent (for example José): the night is saved, not refused, and
     the name on its shelf row has lost the accent (Jose), because the server cuts
     seat names down to what the bar prints and walks the night again under them
     (`supabase/functions/replay/guards.js`).
-11. Friends and handles, with two accounts that have linked Discord: a stranger
-    finds the other by typing the whole handle, and not by a part of it; a pal
-    sees both handles. "Take it off the bar" takes a deck down and the Download
-    sentence matches what the file holds.
+11. Friends, handles and names, with two accounts that have linked Discord: a
+    stranger finds the other by typing the whole handle, and not by a part of
+    it; a pal sees both handles. "Take it off the bar" takes a deck down and the
+    Download sentence matches what the file holds. Block a pal and the player is
+    listed under Blocked, further down; Unblock says the stool (the friendship)
+    and the follows do not come back (needs `20261212180000`; against a server
+    without it there is no Blocked section). Open an invite link a second time on the account
+    that already took it: the toast reads "Invite refused" and "You already
+    took that invite." Ask for a gang called House: the notice reads "That name
+    is spoken for" (needs `20261212170000`; a test account that is let in has
+    met a server without it, and leaves the gang again).
 12. Push, if `VITE_VAPID_PUBLIC_KEY` and the `VAPID_*` secrets are set: switch
     pings on in Settings on a real device, trigger a ping, and see it arrive
     (`docs/PUSH_SETUP.md`).
@@ -1477,8 +1780,13 @@ Point `ALLOWED_ORIGIN` (Supabase secret) at the deployed domain.
   server error, never a refusal.
 - Spending gems can't be undone by re-reading the server balance:
   `reconcileServerGems` credits only purchases above a high-water mark. A
-  server total that moves *down* is a refund or chargeback reversal, and is
-  applied to the spendable balance (floored at 0) so the clawback lands.
+  server total that moves *down* is a refund or chargeback reversal: it is
+  taken from the spendable balance (floored at 0) and what the balance cannot
+  cover is owed (`gemDebt`), so the clawback lands. The one fall it does not
+  treat so is one that matches Shortcut charges the page has already taken and
+  not yet had a receipt for. A balance read for another account than the save's
+  owner is dropped, so a shared device cannot carry one player's purchases into
+  the next player's save.
 - The leaderboard reads a view exposing only ranking columns; direct `players`
   reads are restricted to the owner's own row.
 

@@ -17,7 +17,8 @@ not age verification.
 - **Pub Brawl**: live matches between two players with a ten-card deck, found
   by queue or by invitation. The server runs the rules and the clock; the
   browser only sends what the player wants to do. Finished nights can be kept as
-  replays, starred or shared with the players who follow you.
+  replays: starred, or shared with the other player, with the players who follow
+  you, or by a public link.
 - **Collection and decks**: more than a hundred cards across five rarities;
   duplicates convert to coins. A deck builder with copy limits and saved decks.
 - **Progression**: XP and levels, achievements, daily login rewards, daily and
@@ -92,6 +93,8 @@ security actions only the owner can take. Other documents:
 | `docs/SOCIAL_SETUP.md` | Linking Discord and X |
 | `docs/LOADTEST.md` | The Pub Brawl load test |
 | `public/cards/README.md` | Generating the card art |
+| `docs/ART_DIRECTION.md`, `docs/ART_STYLE.md` | How each bear's plate is briefed, and the look of the chrome and share images |
+| `docs/legacy-nsfw/README.md` | The adult prompts and lines kept from earlier repositories, and what the game uses of them |
 
 ## Error reporting
 
@@ -128,9 +131,13 @@ appear only in a build that reports: production, with a DSN.
 
 Source maps are `hidden` and are not served from `dist/`. The org is
 `matrix-monster` on `us.sentry.io`; the project itself is created separately.
-Five Edge Functions (`pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout` and
-`send-push`) send their own error reports when the `SENTRY_DSN` function secret
-is set (`supabase/functions/_shared/sentry.ts`). Details in `DEPLOYMENT.md`.
+Six Edge Functions send their own error reports when the `SENTRY_DSN` function
+secret is set (`supabase/functions/_shared/sentry.ts`): `pvp-queue`,
+`pvp-action`, `pvp-invite`, `pvp-timeout` and `send-push` report their
+failures, and `replay` reports only a save whose pace could not be asked or
+whose log made the engine throw. What each report is called, and what else to
+read in the function logs, is in `DEPLOYMENT.md` (part H of the December 2026
+wave).
 
 ## Testing
 
@@ -158,7 +165,8 @@ running (`docs/LOCAL_CI.md`).
 3. **Migrations**: every SQL file is applied to a real PostgreSQL 16 and the
    resulting grants and security properties are asserted
    (`scripts/check-migrations.sh`); then `supabase/bootstrap.sql` is applied to
-   an empty database, twice, and held to what the migrations build
+   an empty database, twice, and held to what the migrations up to the deploy
+   script's baseline build, and the later migrations are applied on top of it
    (`scripts/check-bootstrap.sh`).
 4. **Lint, typecheck and build** gates alongside them, and a Lighthouse run
    that the full local run leaves out unless you pass `--lighthouse`.

@@ -15,15 +15,26 @@ calls `scripts/deploy-supabase.sh` (`npm run deploy:supabase`): job `migrate`
 with `--no-functions`, then job `functions` (`needs: migrate`) with
 `--no-migrations`. **It starts by itself** on every push to `main` that
 touches `supabase/migrations/**`, `supabase/functions/**`,
-`supabase/config.toml`, `scripts/deploy-supabase.sh` or the workflow, and by
-hand from the Actions tab (`workflow_dispatch`). A run waits for the one in
+`supabase/config.toml`, `scripts/deploy-supabase.sh`, the workflow file or one
+of the thirty `src/` files listed under its `on.push.paths`, and by hand from
+the Actions tab (`workflow_dispatch`). Those thirty are the `src/` code the
+deployed functions bundle (the match engine and the card tables it deals from,
+the Pub Brawl views, lines and timing, the replay codec, the daily reward table,
+the login streak, the season catalogue): a function keeps running the copy it
+was deployed with, so a push that changes one of them redeploys all eleven
+functions although nothing under `supabase/` moved. The list is exact and is not
+`src/**`, so a change to the interface alone starts nothing, and neither does a
+change under `supabase/ops/` or to `supabase/bootstrap.sql`.
+`src/utils/deployScripts.test.js` (the unit suite) fails, naming the file, when
+a function imports a `src/` file the list lacks. A run waits for the one in
 progress instead of cancelling it, so two production deploys cannot overlap.
 The access token and the project ref are the secrets `SUPABASE_ACCESS_TOKEN`
 and `SUPABASE_PROJECT_REF`, handed to the two steps that run the script and to
 nothing else (a workflow-level `env:` would put them in the checkout's and the
 CLI action's environment, and `src/utils/deployScripts.test.js` fails if one
 returns). An empty `SUPABASE_PROJECT_REF` is not an error: the script falls
-back to its default ref.
+back to `PROJECT_REF` and then to its default ref, so read the `Project:` line
+a run prints before trusting a green one.
 
 **Is GitHub Actions running?** This file and `scripts/ci-local.sh` were written
 while Actions on this account was locked over a billing issue, which stops every
@@ -36,14 +47,21 @@ means locked. The two cases differ:
   machine before it is merged, and a missing or failed Actions run is not a
   merge blocker when the local script has passed. Nothing reaches Supabase from
   a merge: the database and the functions go out by hand, with
-  `npm run deploy:supabase` below.
+  `npm run deploy:supabase` below. That includes a merge that changes only one
+  of the thirty `src/` files and no migration (`npm run deploy:supabase --
+  --no-migrations`): the web client goes live from the same merge, so skipping
+  it leaves the new rules in the browser over the old ones on the server.
 - **Running.** The checks run on the pull request, and a merge that touches the
   paths above applies every migration the project has not recorded and redeploys
-  all the functions by itself, with whatever secrets exist at that moment. If
-  the change needs its steps in a particular order, take them yourself before
-  the merge (`DEPLOYMENT.md`, "Taking the December 2026 hardening wave live");
-  the workflow's run on the merge then finds every migration recorded and only
-  redeploys the functions.
+  all the functions by itself, with whatever secrets exist at that moment. It
+  compares nothing: a run started by a `src/` file also deploys any function
+  change that was still waiting, so it is a no-op only when the deployed
+  functions already equal `main`. If the change needs its steps in a particular
+  order, take them yourself before the merge (`DEPLOYMENT.md`, "Taking the
+  December 2026 hardening wave live"); the workflow's run on the merge then
+  finds every migration recorded and only redeploys the functions. Recorded
+  means applied through the script or `supabase db push`: a file pasted into the
+  SQL editor is recorded nowhere, and the run applies it again.
 
 Vercel builds run on Vercel's own infrastructure, not GitHub Actions, so the
 lock does not touch them. Whether Vercel builds `main` by itself depends on the
@@ -69,15 +87,23 @@ Equivalent to `./scripts/ci-local.sh`. Useful flags (pass them after `--`):
 | Flag | Effect |
 | --- | --- |
 | `--no-install` | Skip `npm ci` and use the existing `node_modules` |
-| `--quick` | Lint, typecheck, and unit tests only |
+| `--quick` | Install, lint, typecheck and unit tests only; build, e2e, e2e-prod, migrations and Lighthouse are listed as skipped |
 | `--skip-e2e` | Skip both Playwright suites (dev-server and production preview) |
 | `--lighthouse` | Include the Lighthouse job in a full run (skipped by default) |
-| `--step NAME` | Run a single step and exit, the same way a GitHub job does |
+| `--step NAME` (or `--step=NAME`) | Run a single step and exit, the same way a GitHub job does |
+| `-h`, `--help` | Print the usage text |
 
 `NAME` is one of: `install`, `lint`, `typecheck`, `build`, `unit`, `e2e`,
 `e2e-prod`, `migrations`, `lighthouse`. `--step` cannot be combined with
 `--quick`, and `--skip-e2e` cannot be combined with `--step e2e` or
-`--step e2e-prod`.
+`--step e2e-prod`. A node step run alone (`lint`, `typecheck`, `build`, `unit`,
+`e2e`, `e2e-prod`, `lighthouse`) finds `node_modules` missing and runs `npm ci`
+first, unless `--no-install` is given, which then fails the step instead.
+`--step install` is the `npm ci` itself, and `--step migrations` never looks at
+`node_modules`: it needs `psql` and a Postgres (below), not an install. The
+`build`, `e2e`, `e2e-prod` and `lighthouse` jobs on GitHub install once
+(`--step install`) and pass `--no-install` to the steps after it; the
+`migrations` job runs its step alone, with no install.
 
 ```sh
 npm run ci:local -- --quick
@@ -93,7 +119,8 @@ The steps, in the order a full run takes them:
 3. `npm run typecheck`
 4. `npm run build`
 5. `npm test` (Vitest unit suite)
-6. `npm run test:e2e` (Playwright), after installing the Chromium browser. One
+6. `npm run test:e2e` (Playwright), after installing the Chromium browser (with
+   its system libraries too, when the script runs as root, as on GitHub). One
    command, three Playwright projects: `chromium` runs every spec but
    `house-preview.spec.js` against the Vite dev server, and that spec runs
    against `dist/` served by `vite preview` (it builds first), once as the
@@ -104,7 +131,8 @@ The steps, in the order a full run takes them:
 8. The `migrations` step, against a throwaway PostgreSQL 16 (below)
 9. Lighthouse, only if you passed `--lighthouse` or `--step lighthouse`: it
    builds with the test credentials, serves `vite preview` on port 4173 and
-   runs `@lhci/cli` through `npx`, which downloads it, so it needs the network.
+   runs `@lhci/cli@0.14.0` through `npx`, which downloads it, so it needs the
+   network.
 
 The script exports `CI=true`, as GitHub does: Playwright then retries a failed
 test twice and refuses a leftover `test.only`, and it does not reuse a server
@@ -168,7 +196,12 @@ list, then deploys the Edge Functions.
 
 - Files at or before `BASELINE` are never touched: they were applied by hand
   before the workflow existed, partly through `supabase/bootstrap.sql`, which
-  equals the chain through `BASELINE` apart from one-time data backfills.
+  equals the chain through `BASELINE` apart from one-time data backfills. A
+  project built from an older `bootstrap.sql` can lack four of them
+  (`20261107120000`, `130000`, `140000` and `160000`), and then the script
+  applies `20261110120000` and stops at `20261110130000_pvp_matches`, which
+  needs them; the dry-run cannot see that. `DEPLOYMENT.md`, part B2, has the
+  read-only check to run first.
 - A file counts as recorded when its **name** (the part after the 14-digit
   timestamp) is in the history, not its version. A file applied some other way
   than through the Management API or `supabase db push` may have no history
@@ -180,9 +213,12 @@ list, then deploys the Edge Functions.
   applied, the functions deploy does not start, and a second run skips what is
   recorded.
 - The functions go out with `supabase functions deploy --project-ref <ref>
-  --use-api` (`npx supabase` if the CLI is not on your `PATH`), for every
-  function under `supabase/functions/`, with the secrets the project holds at
-  that moment.
+  --use-api` (`npx supabase` if the CLI is not on your `PATH`), given no names:
+  it deploys all eleven functions (each directory under `supabase/functions/`
+  that holds an `index.ts`; `_shared/` is modules several of them bundle, not a
+  function, although the dry-run's list names it too), with the secrets the
+  project holds at that moment. There is no way to deploy one function through
+  the script; deploy one by hand with `supabase functions deploy <name> --project-ref <ref>`.
 
 Requires `curl` and `jq`. The access token is never printed: it goes to the
 requests through a private header file, and Bearer strings in the API's answers
@@ -199,12 +235,15 @@ export SUPABASE_PROJECT_REF=wqdrbywcktxgytkyqcco
 npm run deploy:supabase -- --dry-run
 ```
 
-The dry-run prints `Already recorded on the project: N migration name(s).`, then
-`skip <file> (already applied)` or `would apply <file>` for each file after the
-baseline, then `Dry-run: N migration(s) would be applied. None were posted.`
-and ends with `Dry-run complete. Nothing was applied or deployed.` A real run
-prints `apply <file>` and the API's answer for each file, `Applied N
-migration(s).` and `Edge Functions deploy finished.`
+The dry-run prints `Project:` and `Baseline:` first (read the project line
+before anything else), then `Already recorded on the project: N migration
+name(s).`, then `skip <file> (already applied)` or `would apply <file>` for each
+file after the baseline, then `Dry-run: N migration(s) would be applied. None
+were posted.`, the functions command and list, and ends with `Dry-run complete.
+Nothing was applied or deployed.` A real run prints `apply <file>` and the API's
+answer for each file, `Applied N migration(s).` and `Edge Functions deploy
+finished.` It needs the access token even for a dry-run, since the history is
+read through it.
 
 Only after you have reviewed the dry-run list:
 
@@ -223,12 +262,16 @@ limit GitHub / team admin access accordingly.
 
 1. Run `npm run ci:local` and keep the pass summary. A `[skip] migrations` line
    is not a pass of that step.
-2. If the change includes new files under `supabase/migrations/` or
-   `supabase/functions/`, run `npm run deploy:supabase -- --dry-run` and read it,
-   then take the change live in the order its notes give: the database before the
-   functions that need it, and both before the client that needs them. Where the
-   change has a runbook (`DEPLOYMENT.md`), follow it. With Actions locked that
-   means running `npm run deploy:supabase` yourself; with Actions running, the
+2. If the change adds or edits a file under `supabase/migrations/` or
+   `supabase/functions/`, or edits one of the thirty `src/` files the deploy
+   workflow lists under `on.push.paths` (the code the functions bundle), run
+   `npm run deploy:supabase -- --dry-run` and read it (it lists migrations only,
+   so a change to `src/` alone shows nothing to apply and still needs the
+   functions redeployed), then take the change live in the order its notes give:
+   the database before the functions that need it, and both before the client
+   that needs them. Where the change has a runbook (`DEPLOYMENT.md`), follow it.
+   With Actions locked that means running `npm run deploy:supabase` yourself
+   (`-- --no-migrations` when no migration changed); with Actions running, the
    push to `main` does it, so do the steps you need to control first.
 3. Merge the pull request. Deploy the frontend on Vercel if the Git
    integration is not connected yet.
