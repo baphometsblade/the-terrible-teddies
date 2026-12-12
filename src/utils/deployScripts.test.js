@@ -709,12 +709,39 @@ describe('deploy-supabase.yml starts the deploy when a file the functions bundle
     });
     const added = ['src/lib/combat/newRule.js', 'src/lib/freshTable.js'];
     const walked = bundledFiles(root);
-    // The copy is walked as the real tree is, wherever it sits...
-    expect(walked.filter((file) => !added.includes(file))).toEqual(real);
-    // ...and what it gained is what the filter fails to cover, on top of
-    // whatever it already failed to.
-    const filter = readPushPaths(workflow());
-    expect(uncovered(filter, walked)).toEqual([...uncovered(filter, real), ...added].sort());
+    // The copy is walked as the real tree is, wherever it sits, and gains
+    // exactly the two files it was given...
+    expect(walked).toEqual([...real, ...added].sort());
+    // ...and a filter that names only the functions' own directory fails to
+    // cover both. The filter is made here, not read from the workflow, so this
+    // proves what the walk finds and does not pin the shape of the real list
+    // (exact files today; a directory glob would be as good).
+    expect(uncovered(['supabase/functions/**'], walked).filter((file) => added.includes(file))).toEqual(added);
+  });
+
+  // bundledFiles follows relative specifiers only. An import map that aliased a
+  // bare name to a file, or a static_files entry in a function's config, would
+  // have the functions bundle src files the walk cannot reach, and the guard
+  // above would stay green. None exists today; this fails the day one does, so
+  // the claim in bundledFiles' comment is a test and not only a sentence.
+  it('has no import map or static files, which the walk would not see', () => {
+    const isMap = (name) => /^(?:deno\.jsonc?|import_map[^/]*\.json)$/i.test(name);
+    const under = (dir) =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : under(path);
+        return isMap(entry.name) ? [relative(ROOT, path).split(sep).join('/')] : [];
+      });
+    const config = readFileSync(join(ROOT, 'supabase', 'config.toml'), 'utf8');
+    const found = [
+      ...under(join(ROOT, FUNCTIONS_DIR)),
+      ...(/^\s*(?:import_map|static_files)\s*=/m.test(config) ? ['supabase/config.toml (import_map or static_files)'] : []),
+    ];
+    expect(
+      found,
+      'the functions would bundle files through an import map or static files, which bundledFiles does not read: ' +
+        'teach it to read them, and add what they reach to on.push.paths, before removing this assertion',
+    ).toEqual([]);
   });
 
   describe('the walk', () => {
