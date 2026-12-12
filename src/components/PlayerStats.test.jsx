@@ -329,6 +329,66 @@ describe("Player Stats' rename", () => {
     expect(alert().textContent).toBe('That name is spoken for');
   });
 
+  // persist serialises the whole save on every write, so a tab whose memory is
+  // behind puts its older save over another tab's. The name's answer is a write
+  // after an await, which is the case CLAUDE.md names under "Two tabs": the
+  // save is re-read before the answer is written.
+  describe('while another tab plays on', () => {
+    const KEY = 'terrible-teddies-storage';
+    // What the tab in front saved while this one waited for the server.
+    const otherTabPlays = (changes) => {
+      const record = JSON.parse(localStorage.getItem(KEY));
+      Object.assign(record.state, changes);
+      localStorage.setItem(KEY, JSON.stringify(record));
+    };
+    const stored = () => JSON.parse(localStorage.getItem(KEY)).state;
+
+    it('keeps what the other tab earned when a refusal puts the old name back', async () => {
+      const answer = deferred();
+      vi.spyOn(supabase, 'rpc').mockReturnValue(answer.promise);
+      await rename('Support');
+      expect(gone()).toBe('Support');
+      const coins = useGameStore.getState().coins + 900;
+      // The other tab holds the optimistic name too: it picked it up from storage.
+      otherTabPlays({ coins, totalWins: 7 });
+      await act(async () => { answer.resolve({ data: null, error: { code: 'P0001', message: 'That name is spoken for' } }); });
+      await flush();
+      expect(gone()).toBe('Ada');
+      expect(alert().textContent).toBe('That name is spoken for');
+      expect(useGameStore.getState().coins).toBe(coins);
+      expect(stored().coins).toBe(coins);
+      expect(stored().totalWins).toBe(7);
+      expect(stored().playerName).toBe('Ada');
+    });
+
+    it('keeps what the other tab earned when the server hands back a tidier name', async () => {
+      const answer = deferred();
+      vi.spyOn(supabase, 'rpc').mockReturnValue(answer.promise);
+      await rename('zed');
+      const coins = useGameStore.getState().coins + 900;
+      otherTabPlays({ coins });
+      await act(async () => { answer.resolve({ data: 'Zed', error: null }); });
+      await flush();
+      expect(gone()).toBe('Zed');
+      expect(stored().coins).toBe(coins);
+      expect(stored().playerName).toBe('Zed');
+    });
+
+    it('leaves a name the other tab has since set where it is, and still says what the server said', async () => {
+      const answer = deferred();
+      vi.spyOn(supabase, 'rpc').mockReturnValue(answer.promise);
+      await rename('Support');
+      const coins = useGameStore.getState().coins + 900;
+      otherTabPlays({ coins, playerName: 'Cy' });
+      await act(async () => { answer.resolve({ data: null, error: { code: 'P0001', message: 'That name is spoken for' } }); });
+      await flush();
+      expect(gone()).toBe('Cy');
+      expect(stored().playerName).toBe('Cy');
+      expect(stored().coins).toBe(coins);
+      expect(alert().textContent).toBe('That name is spoken for');
+    });
+  });
+
   it('brings an open field into step when the name it holds is refused, and leaves one being typed in', async () => {
     const answer = deferred();
     vi.spyOn(supabase, 'rpc').mockReturnValue(answer.promise);

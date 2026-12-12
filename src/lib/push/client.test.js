@@ -10,7 +10,7 @@ import { supabase } from '../supabase.js';
 import { latestFunction } from '../migrationSql.js';
 import {
   PUSH_MARKER_KEY, REARM_EVERY_MS, REARM_TIMEOUT_MS,
-  disablePushSubscription, enablePushSubscription, rearmPushSubscription, releasePushForSignOut,
+  disablePushSubscription, enablePushSubscription, letGoMark, rearmPushSubscription, releasePushForSignOut,
   saveNotificationPrefs,
 } from './client.js';
 import { PUSH_NOTES } from './copy.js';
@@ -20,6 +20,12 @@ const ROW_GONE = { data: { ok: true }, error: null };
 // What PostgREST answers for a function the database does not have yet: the
 // page ships when the work is merged and the SQL when the owner applies it.
 const NO_SUCH_FUNCTION = { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } };
+// What supabase-js answers when the request never got there, and for a server
+// that failed or a session it refused: a call that did not work, as opposed to
+// a database that has not got the function.
+const FAILED_TO_FETCH = { data: null, error: { message: 'TypeError: Failed to fetch', code: '' }, status: 0 };
+const SERVER_ERROR = { data: null, error: { message: 'upstream request timeout', code: '' }, status: 504 };
+const REFUSED_SESSION = { data: null, error: { code: '42501', message: 'permission denied for function save_push_subscription' }, status: 403 };
 const NEVER = () => new Promise(() => {});
 
 // A subscription as the browser hands it over.
@@ -345,6 +351,63 @@ describe('saveNotificationPrefs', () => {
   });
 });
 
+// A function the database has not got is the bar not being open yet. Any other
+// failed call is worth another try, and the line for it must not say pings are
+// not open (the page used to call both 'unavailable').
+describe('a call that did not work, and a function that is not there', () => {
+  const MISSING = [
+    ['PostgREST has no such function', NO_SUCH_FUNCTION],
+    ['PostgREST has no such table', { data: null, error: { code: 'PGRST205', message: 'relation not found' } }],
+    ['Postgres has no such function', { data: null, error: { code: '42883', message: 'function does not exist' } }],
+    ['Postgres has no such relation', { data: null, error: { code: '42P01', message: 'relation does not exist' } }],
+    ['the gateway says 404', { data: null, error: { message: 'Not Found' }, status: 404 }],
+  ];
+  const FAILED = [
+    ['the request never got there', FAILED_TO_FETCH],
+    ['the server timed out', SERVER_ERROR],
+    ['the session was refused', REFUSED_SESSION],
+    ['an error with no code at all', { data: null, error: { message: 'boom' } }],
+  ];
+
+  describe('turning pings on', () => {
+    beforeEach(() => {
+      vi.stubEnv('VITE_VAPID_PUBLIC_KEY', 'A'.repeat(40));
+      pushingBrowser(registrationOf(vi.fn(async () => subscriptionOf())));
+      globalThis.Notification.requestPermission.mockResolvedValue('granted');
+    });
+
+    it.each(MISSING)('is unavailable when %s', async (_name, answer) => {
+      supabase.rpc.mockResolvedValue(answer);
+      await expect(enablePushSubscription()).resolves.toEqual({ ok: false, reason: 'unavailable' });
+    });
+
+    it.each(FAILED)('has failed, and is not said to be unavailable, when %s', async (_name, answer) => {
+      supabase.rpc.mockResolvedValue(answer);
+      await expect(enablePushSubscription()).resolves.toEqual({ ok: false, reason: 'failed' });
+    });
+  });
+
+  describe('saving the switches', () => {
+    it.each(MISSING)('is unavailable when %s', async (_name, answer) => {
+      supabase.rpc.mockResolvedValue(answer);
+      await expect(saveNotificationPrefs({ enabled: true })).resolves.toEqual({ ok: false, reason: 'unavailable' });
+    });
+
+    it.each(FAILED)('has failed, and is not said to be unavailable, when %s', async (_name, answer) => {
+      supabase.rpc.mockResolvedValue(answer);
+      await expect(saveNotificationPrefs({ enabled: true })).resolves.toEqual({ ok: false, reason: 'failed' });
+    });
+
+    it('is unavailable for an answer that is not an answer', async () => {
+      for (const data of [null, undefined, 'ok', 7]) {
+        supabase.rpc.mockResolvedValue({ data, error: null });
+        // eslint-disable-next-line no-await-in-loop
+        await expect(saveNotificationPrefs({ enabled: true }), String(data)).resolves.toEqual({ ok: false, reason: 'unavailable' });
+      }
+    });
+  });
+});
+
 // The Pings switch has one line for each reason a refusal arrives with
 // (copy.js). What arrives is derived here from the code that gives it and the
 // SQL that answers, so a reason added on either side without a line fails.
@@ -385,8 +448,12 @@ describe('the reasons a refusal arrives with', () => {
       globalThis.Notification.requestPermission.mockResolvedValue('granted');
       supabase.rpc.mockResolvedValue(NO_SUCH_FUNCTION);
     });
+    reasons.failed = await reasonFor(() => {
+      supabase.rpc.mockResolvedValue(FAILED_TO_FETCH);
+    });
     expect(reasons).toEqual({
       noKey: 'unsupported', noPush: 'unsupported', iosTab: 'install', denied: 'denied', unavailable: 'unavailable',
+      failed: 'failed',
     });
 
     const server = serverReasons();
@@ -660,6 +727,57 @@ describe('re-arming an account that has pings on', () => {
 
         await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: true });
         expect(supabase.rpc).toHaveBeenCalledWith(...saveCall());
+      });
+    });
+
+    describe('for a session that began before push was let go of', () => {
+      it('does nothing once the sign-out release has run, whenever its answer arrives', async () => {
+        const pushManager = armedBrowser({ held: null });
+        supabase.rpc.mockResolvedValue(ROW_GONE);
+        // The runtime takes the mark when the account signs in...
+        const since = letGoMark();
+        // ...and the player signs out before the account's prefs have answered.
+        await releasePushForSignOut();
+        supabase.rpc.mockReset().mockResolvedValue(SAVED);
+        // The release looked at what the browser held; nothing after it may.
+        const looked = pushManager.getSubscription.mock.calls.length;
+
+        // The late answer asks for the subscription back: refused, with nothing
+        // looked up, subscribed or saved.
+        await expect(rearmPushSubscription({ userId: USER, since })).resolves.toEqual({ ok: true, rearmed: false, reason: 'let-go' });
+        expect(pushManager.getSubscription).toHaveBeenCalledTimes(looked);
+        expect(pushManager.subscribe).not.toHaveBeenCalled();
+        expect(supabase.rpc).not.toHaveBeenCalled();
+        expect(localStorage.getItem(PUSH_MARKER_KEY)).toBeNull();
+      });
+
+      it('does nothing once Pings were turned off', async () => {
+        const pushManager = armedBrowser();
+        supabase.rpc.mockResolvedValue(ROW_GONE);
+        const since = letGoMark();
+        await disablePushSubscription();
+        supabase.rpc.mockReset().mockResolvedValue(SAVED);
+
+        await expect(rearmPushSubscription({ userId: USER, since })).resolves.toEqual({ ok: true, rearmed: false, reason: 'let-go' });
+        expect(pushManager.subscribe).not.toHaveBeenCalled();
+        expect(supabase.rpc).not.toHaveBeenCalled();
+      });
+
+      it('puts it back for a session that began after the release: that is what a sign-in is for', async () => {
+        armedBrowser();
+        supabase.rpc.mockResolvedValue(ROW_GONE);
+        await releasePushForSignOut();
+        supabase.rpc.mockReset().mockResolvedValue(SAVED);
+
+        const since = letGoMark();
+        await expect(rearmPushSubscription({ userId: USER, since })).resolves.toEqual({ ok: true, rearmed: true });
+        expect(supabase.rpc).toHaveBeenCalledWith(...saveCall());
+      });
+
+      it('is what it was when no mark is given: the call began just now', async () => {
+        armedBrowser();
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: true });
+        await expect(rearmPushSubscription({ userId: USER, since: 'yesterday' })).resolves.toMatchObject({ ok: true });
       });
     });
 

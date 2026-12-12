@@ -236,6 +236,7 @@ describe('the Pings switch, when turning pings on is refused', () => {
     denied: 'The browser said no. The toggle stays off.',
     unsupported: "This browser's push service is not one the bar can reach. The toggle stays off.",
     unavailable: 'Pings are not open on this server yet.',
+    failed: 'The bar could not keep that subscription. Try again in a moment.',
     slow: 'Too many tries this hour. Try again in an hour.',
     missing: 'The browser gave the bar a subscription it could not use. The toggle stays off.',
   };
@@ -327,6 +328,14 @@ describe('the Pings switch, when turning pings on is refused', () => {
     act(() => root.unmount());
     host.remove();
     saveNotificationPrefs.mockResolvedValue({ ok: false, reason: 'slow' });
+    await turnOn();
+    expect(noteText()).toEqual(['The bar could not save that.']);
+
+    // A call that did not work (no network, a server error) is not the bar
+    // being closed, and says the plain one.
+    act(() => root.unmount());
+    host.remove();
+    saveNotificationPrefs.mockResolvedValue({ ok: false, reason: 'failed' });
     await turnOn();
     expect(noteText()).toEqual(['The bar could not save that.']);
   });

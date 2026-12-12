@@ -1,11 +1,12 @@
 // What the Pings switch says when turning pings on does not take: one line for
 // each reason a refusal can arrive with. enablePushSubscription gives
-// 'install', 'denied', 'unsupported' (no key, or no push in this browser) and
-// 'unavailable' (the call failed, or the server has no such function), and
-// hands on what the account's save_push_subscription answers: 'slow' (more
-// than ten saves in an hour), 'missing' (no keys, or an address that is not
-// https) and 'unsupported' (https, but not one of the push services the bar
-// sends through).
+// 'install', 'denied', 'unsupported' (no key, or no push in this browser),
+// 'unavailable' (the server has no such function, or answered with something
+// that is not an answer) and 'failed' (the call did not work: no network, a
+// server error, a refused session), and hands on what the account's
+// save_push_subscription answers: 'slow' (more than ten saves in an hour),
+// 'missing' (no keys, or an address that is not https) and 'unsupported'
+// (https, but not one of the push services the bar sends through).
 //
 // The House is deadpan, and a limit or an error is plain: what happened, and
 // what is left to do about it. No exclamation marks, and nothing shouted:
@@ -16,6 +17,7 @@ export const PUSH_NOTES = Object.freeze({
   denied: 'The browser said no. The toggle stays off.',
   unsupported: "This browser's push service is not one the bar can reach. The toggle stays off.",
   unavailable: 'Pings are not open on this server yet.',
+  failed: 'The bar could not keep that subscription. Try again in a moment.',
   slow: 'Too many tries this hour. Try again in an hour.',
   missing: 'The browser gave the bar a subscription it could not use. The toggle stays off.',
 });

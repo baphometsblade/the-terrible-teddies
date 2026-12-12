@@ -55,9 +55,8 @@ import { tutorialDue } from './lib/firstNight';
 import { practiceGate } from './lib/practice';
 import { arrivalVia } from './lib/arrival';
 import BarMusic from './components/BarMusic';
-import {
-  captureFriendInvite, clearFriendInvite, presenceForScreen, readFriendInvite,
-} from './lib/social/friends';
+import { presenceForScreen } from './lib/social/friends';
+import { useFriendInvite } from './hooks/useFriendInvite';
 
 // GameBoard is lazy for the same reason the dialogs are: it is only reachable
 // after tapping Battle, but a static import put it — and its dependency tail,
@@ -318,10 +317,6 @@ function AppScreens() {
     return new URLSearchParams(window.location.search).has('duel');
   });
   const [socialTab, setSocialTab] = useState('');
-  const [pendingFriend] = useState(() => {
-    if (typeof window === 'undefined') return '';
-    return captureFriendInvite(window.location.href, window.sessionStorage);
-  });
   const [duelCode, setDuelCode] = useState(() => {
     if (typeof window === 'undefined') return '';
     return new URLSearchParams(window.location.search).get('duel') || '';
@@ -736,38 +731,9 @@ function AppScreens() {
     return () => navigator.serviceWorker.removeEventListener('message', onMessage);
   }, [signedIn, openSocialRoom]);
 
-  // An invite link auto-friends once the account exists. The code is captured
-  // before any effect strips the address. What the bar answers is said once
-  // (inviteNotice): a refusal is announced, and the link is spent, in storage
-  // and in the address, only when the server ruled on it. A call that got no
-  // answer (offline, a failing server, a missing migration) leaves it for the
-  // next start in this tab. That cannot loop: this runs once for each sign-in,
-  // and nothing it writes is one of its dependencies. redeemOnce keeps
-  // StrictMode's second pass in development from asking again.
-  useEffect(() => {
-    if (!session?.user?.id) return undefined;
-    const code = pendingFriend || readFriendInvite(window.sessionStorage);
-    if (!code) return undefined;
-    let dead = false;
-    Promise.all([import('./lib/social/client.js'), import('./lib/social/inviteNotice.js')])
-      .then(async ([{ redeemFriendInvite }, { inviteNotice, redeemOnce, withoutInvite }]) => {
-        const result = await redeemOnce(`${session.user.id}:${code}`, () => redeemFriendInvite(code));
-        if (dead) return;
-        const { clear, notice } = inviteNotice(result);
-        if (clear) clearFriendInvite(window.sessionStorage);
-        if (result?.ok === true) {
-          setSocialTab('room');
-          setShowSocial(true);
-        }
-        if (notice) toast({ queue: true, ...notice });
-        // Last, and cosmetic: a reload would take the same link again.
-        const address = clear ? withoutInvite(window.location.href) : null;
-        if (address) window.history.replaceState(window.history.state, '', address);
-      })
-      // Nothing was answered, so nothing was ruled: the code stays.
-      .catch(() => {});
-    return () => { dead = true; };
-  }, [session?.user?.id, pendingFriend, toast]);
+  // An invite link auto-friends once the account exists (src/hooks/useFriendInvite.js:
+  // what the bar answers, when the link is spent, and why it is spent in memory too).
+  useFriendInvite(session?.user?.id, { toast, onAccepted: openSocialRoom });
 
   // Presence is a separate chunk. It publishes only after the pals migration
   // answers, and only to friends.

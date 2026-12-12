@@ -242,59 +242,43 @@ describe('withoutInvite', () => {
   });
 });
 
-// App is not rendered by any test, so its half is read from the source, as
-// appWiring.test.js does for the rest of App: the effect asks the pure module
-// what to do and does only that, and neither module is on the boot path.
-describe('the effect in App that redeems the link', () => {
+// What the effect does with these answers is rendered in
+// src/hooks/useFriendInvite.test.jsx (the answer, the spending, the sign-out and
+// the next sign-in). What a render cannot see is read from the source here, as
+// appWiring.test.js does for the rest of App: who calls it, and that neither
+// module is on the boot path.
+describe('where the link is redeemed', () => {
   const app = sourceOf('src/App.jsx');
-  const start = app.indexOf('// An invite link auto-friends');
-  const end = app.indexOf('// Presence is a separate chunk');
-  const effect = app.slice(start, end);
+  const hook = sourceOf('src/hooks/useFriendInvite.js');
 
-  it('is where this test reads it: the comments either side of it have not moved', () => {
-    expect(start).toBeGreaterThan(-1);
-    expect(end).toBeGreaterThan(start);
+  it('is one hook, which App calls with the account, the toast and the Room', () => {
+    expect(app).toMatch(/useFriendInvite\(session\?\.user\?\.id, \{ toast, onAccepted: openSocialRoom \}\);/);
+    // The page's copy of the code lives in the hook, where it is spent: App
+    // keeping a second one is how a ruled link was taken again.
+    expect(app).not.toMatch(/pendingFriend|captureFriendInvite|readFriendInvite|clearFriendInvite/);
   });
 
-  it('is the one place the stored code is dropped, and only when the answer says so', () => {
-    expect(effect.match(/clearFriendInvite\(/g)).toHaveLength(1);
-    expect(effect).toMatch(/if \(clear\) clearFriendInvite\(window\.sessionStorage\);/);
-    expect(effect).toMatch(/const \{ clear, notice \} = inviteNotice\(result\);/);
+  it('drops the stored code in one place, and only when the answer says so, with the page\'s own copy', () => {
+    expect(hook.match(/clearFriendInvite\(/g)).toHaveLength(1);
+    expect(hook).toMatch(/if \(clear\) \{\s*spent\.current = true;\s*clearFriendInvite\(tabStorage\(\)\);\s*\}/);
+    expect(hook).toMatch(/const \{ clear, notice \} = inviteNotice\(result\);/);
   });
 
   it('asks once for each account and code, whatever runs the effect twice', () => {
-    expect(effect).toMatch(/await redeemOnce\(`\$\{session\.user\.id\}:\$\{code\}`, \(\) => redeemFriendInvite\(code\)\);/);
+    expect(hook).toMatch(/await redeemOnce\(`\$\{userId\}:\$\{code\}`, \(\) => redeemFriendInvite\(code\)\);/);
   });
 
-  it('takes a spent link out of the address too, last and only when the server ruled', () => {
-    expect(effect).toMatch(/const address = clear \? withoutInvite\(window\.location\.href\) : null;/);
-    expect(effect).toMatch(/if \(address\) window\.history\.replaceState\(window\.history\.state, '', address\);/);
-    // After the announcement: a failure of the rewrite must not cost the player
-    // the answer.
-    expect(effect.indexOf('replaceState')).toBeGreaterThan(effect.indexOf('toast('));
-    expect(effect.match(/replaceState\(/g)).toHaveLength(1);
-  });
-
-  it('announces what it is told to, queued behind whatever else the launch says', () => {
-    expect(effect).toMatch(/if \(notice\) toast\(\{ queue: true, \.\.\.notice \}\);/);
-    // The room opens for a success and for nothing else.
-    expect(effect).toMatch(/if \(result\?\.ok === true\) \{\s*setSocialTab\('room'\);\s*setShowSocial\(true\);\s*\}/);
+  it('takes a spent link out of the address too, last: a failure of the rewrite must not cost the player the answer', () => {
+    expect(hook).toMatch(/const address = clear \? withoutInvite\(window\.location\.href\) : null;/);
+    expect(hook.match(/replaceState\(/g)).toHaveLength(1);
+    expect(hook.indexOf('replaceState')).toBeGreaterThan(hook.indexOf('toast('));
   });
 
   it('loads the client and the notice on demand, never on the boot path', () => {
-    expect(effect).toMatch(/import\('\.\/lib\/social\/client\.js'\)/);
-    expect(effect).toMatch(/import\('\.\/lib\/social\/inviteNotice\.js'\)/);
-    expect(app).not.toMatch(/^import[^;]*from '\.\/lib\/social\/(?:client|inviteNotice)/m);
-  });
-
-  it('leaves the code in place when the call throws instead of answering', () => {
-    // The clear sits inside the `then`, after the answer, and the catch that
-    // follows it does nothing: a rejection (the chunk, the call) never gets to
-    // spend a code that nobody ruled on.
-    const chain = effect.slice(effect.indexOf('Promise.all('));
-    const clear = chain.indexOf('if (clear) clearFriendInvite');
-    const caught = chain.indexOf('.catch(() => {})');
-    expect(clear).toBeGreaterThan(-1);
-    expect(caught).toBeGreaterThan(clear);
+    expect(hook).toMatch(/import\('\.\.\/lib\/social\/client\.js'\)/);
+    expect(hook).toMatch(/import\('\.\.\/lib\/social\/inviteNotice\.js'\)/);
+    for (const source of [app, hook]) {
+      expect(source).not.toMatch(/^import[^;]*from '(?:\.\.?\/)+lib\/social\/(?:client|inviteNotice)/m);
+    }
   });
 });

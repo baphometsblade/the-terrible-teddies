@@ -31,6 +31,19 @@ export const needsHomeScreen = () => {
 
 const tzOffsetMinutes = () => -new Date().getTimezoneOffset();
 
+// A function the database has not got (its migration has not landed) is the
+// bar not being open yet, and nothing the player does changes that. Any other
+// failed call (no network, a server error, a refused session) is worth another
+// try, and the line for it must not say pings are not open: the page used to
+// call both 'unavailable'.
+const MISSING_FUNCTION = new Set(['PGRST202', 'PGRST205', '42883', '42P01']);
+const functionIsMissing = (error, status) =>
+  status === 404 || MISSING_FUNCTION.has(String(error?.code || ''));
+const failedCall = (error, status) => ({
+  ok: false,
+  reason: functionIsMissing(error, status) ? 'unavailable' : 'failed',
+});
+
 export const loadNotificationPrefs = async () => {
   const { data, error } = await supabase.rpc('my_notification_prefs');
   if (error || !data || data.ok === false) return { ok: false, reason: 'unavailable' };
@@ -38,7 +51,7 @@ export const loadNotificationPrefs = async () => {
 };
 
 export const saveNotificationPrefs = async (prefs) => {
-  const { data, error } = await supabase.rpc('set_notification_prefs', {
+  const { data, error, status } = await supabase.rpc('set_notification_prefs', {
     p_enabled: Boolean(prefs.enabled),
     p_friends: prefs.friendsOnline !== false,
     p_challenges: prefs.challenges !== false,
@@ -48,7 +61,7 @@ export const saveNotificationPrefs = async (prefs) => {
     p_end: Number.isInteger(prefs.quietEnd) ? prefs.quietEnd : 8,
     p_tz: tzOffsetMinutes(),
   });
-  if (error) return { ok: false, reason: 'unavailable' };
+  if (error) return failedCall(error, status);
   return data && typeof data === 'object' ? data : { ok: false, reason: 'unavailable' };
 };
 
@@ -123,12 +136,12 @@ export async function enablePushSubscription() {
     applicationServerKey: urlBase64ToUint8Array(vapidPublicKey()),
   });
   const json = subscription.toJSON();
-  const { data, error } = await supabase.rpc('save_push_subscription', {
+  const { data, error, status } = await supabase.rpc('save_push_subscription', {
     p_endpoint: json.endpoint,
     p_p256dh: json.keys?.p256dh,
     p_auth: json.keys?.auth,
   });
-  if (error) return { ok: false, reason: 'unavailable' };
+  if (error) return failedCall(error, status);
   if (data && data.ok) markForSignedInAccount(json.endpoint);
   return data && data.ok ? { ok: true, endpoint: json.endpoint } : (data || { ok: false });
 }
@@ -144,6 +157,17 @@ const LET_GO = Object.freeze({ ok: true, rearmed: false, reason: 'let-go' });
 // How many times push has been let go of since this page loaded (the sign-out
 // release, or Pings turned off). A call notes the count it began at.
 let letGoCount = 0;
+
+/**
+ * Where the let-go count stands now. Something that will want to put the
+ * subscription back later (the push runtime, started with a sign-in) takes the
+ * mark when it begins and hands it to rearmPushSubscription as `since`: push
+ * having been let go of in between (the sign-out release, Pings turned off)
+ * ends what that session may put back, however late its own answers arrive.
+ * The count a re-arm notes when it *starts* cannot say so, since a late answer
+ * starts it after the release.
+ */
+export const letGoMark = () => letGoCount;
 
 // A call is overtaken once its deadline has passed (its caller has been
 // answered already) or push has been let go of since it began. It then has
@@ -239,16 +263,25 @@ async function putSubscriptionBack(userId, call) {
  *
  * `userId` is the account that is signed in, from the session the caller
  * already holds. It names whose marker this is and is never read from here.
+ * `since`, when given, is letGoMark() as it stood when that session began: a
+ * re-arm asked for after push was let go of in between is refused ('let-go'),
+ * which is how a prefs answer that lands after the sign-out release cannot
+ * hand the browser back to the account that has just let it go.
  *
- * @param {{ userId: string, timeoutMs?: number }} options
+ * @param {{ userId: string, timeoutMs?: number, since?: number }} options
  * @returns {Promise<{ ok: boolean, rearmed: boolean, reason?: string }>}
  */
 export async function rearmPushSubscription(options) {
   try {
-    const { userId, timeoutMs = REARM_TIMEOUT_MS } = options || {};
+    const { userId, timeoutMs = REARM_TIMEOUT_MS, since } = options || {};
     const leaveAlone = reasonToLeaveAlone(userId);
     if (leaveAlone) return { ok: true, rearmed: false, reason: leaveAlone };
-    const call = { over: false, began: letGoCount };
+    // `since` is the mark (letGoMark) from when the caller's session began.
+    // Without one, the call is what it was: it began just now.
+    const call = { over: false, began: Number.isInteger(since) ? since : letGoCount };
+    // Let go of before this call was made: the session it is for is over, and
+    // there is nothing to look up first.
+    if (overtaken(call)) return LET_GO;
     let timer;
     const gaveUp = new Promise((resolve) => {
       timer = setTimeout(() => {

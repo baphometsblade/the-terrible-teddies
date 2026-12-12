@@ -9,7 +9,7 @@ vi.mock('../supabase.js', () => ({
   supabaseAnonKey: 'anon-key',
   supabaseUrl: 'https://project.supabase.co',
 }));
-vi.mock('./client.js', () => ({ rearmPushSubscription: vi.fn() }));
+vi.mock('./client.js', () => ({ rearmPushSubscription: vi.fn(), letGoMark: vi.fn(() => 0) }));
 vi.mock('@supabase/realtime-js', () => ({
   RealtimeClient: class RealtimeClient {
     constructor(url, options) {
@@ -25,7 +25,7 @@ vi.mock('@supabase/realtime-js', () => ({
 }));
 
 import { supabase } from '../supabase.js';
-import { rearmPushSubscription } from './client.js';
+import { letGoMark, rearmPushSubscription } from './client.js';
 import { startPushRuntime } from './runtime.js';
 
 const USER = '11111111-1111-4111-8111-111111111111';
@@ -68,6 +68,7 @@ beforeEach(() => {
   realtime.clients.length = 0;
   supabase.rpc.mockReset();
   rearmPushSubscription.mockReset().mockResolvedValue({ ok: true, rearmed: false });
+  letGoMark.mockReset().mockReturnValue(0);
 });
 
 afterEach(() => {
@@ -83,7 +84,7 @@ describe('startPushRuntime puts the subscription back for an account that has pi
     await settle();
 
     expect(rearmPushSubscription).toHaveBeenCalledTimes(1);
-    expect(rearmPushSubscription).toHaveBeenCalledWith({ userId: USER });
+    expect(rearmPushSubscription).toHaveBeenCalledWith({ userId: USER, since: 0 });
   });
 
   it('and the reports and the inbox go on as they did', async () => {
@@ -112,6 +113,42 @@ describe('startPushRuntime puts the subscription back for an account that has pi
     await settle();
 
     expect(rearmPushSubscription).toHaveBeenCalledTimes(2);
+  });
+});
+
+// The runtime is stopped only when the session has gone, which is after the
+// sign-out's release of the push subscription. An answer that was still out
+// when the player signed out therefore reaches a runtime that is not `stopped`
+// yet, and the mark it took when it began is what tells the re-arm that push
+// has been let go of since.
+describe('startPushRuntime hands the re-arm the mark it began with', () => {
+  it('and not the one that stands when the account answers', async () => {
+    letGoMark.mockReturnValue(4);
+    let answer;
+    supabase.rpc.mockImplementation((name) => (
+      name === 'my_notification_prefs'
+        ? new Promise((resolve) => { answer = resolve; })
+        : Promise.resolve({ data: null, error: null })
+    ));
+
+    start();
+    // The player signs out: push is let go of, and only then does the account answer.
+    letGoMark.mockReturnValue(5);
+    answer({ data: prefsRow({ enabled: true }), error: null });
+    await settle();
+
+    expect(rearmPushSubscription).toHaveBeenCalledTimes(1);
+    expect(rearmPushSubscription).toHaveBeenCalledWith({ userId: USER, since: 4 });
+  });
+
+  it('taking it once for each start, so a later sign-in has its own', async () => {
+    answerPrefs({ data: prefsRow({ enabled: true }), error: null });
+    letGoMark.mockReturnValue(1);
+    start();
+    letGoMark.mockReturnValue(2);
+    start();
+    await settle();
+    expect(rearmPushSubscription.mock.calls.map(([options]) => options.since).sort()).toEqual([1, 2]);
   });
 });
 

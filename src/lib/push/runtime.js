@@ -4,7 +4,7 @@
 
 import { RealtimeClient } from '@supabase/realtime-js';
 import { supabase, supabaseAnonKey, supabaseUrl } from '../supabase.js';
-import { rearmPushSubscription } from './client.js';
+import { letGoMark, rearmPushSubscription } from './client.js';
 
 const realtimeUrl = (base) => {
   const url = new URL('realtime/v1', base);
@@ -22,6 +22,12 @@ const focusedNow = () => {
  */
 export function startPushRuntime({ userId, accessToken, readStatus, onToast }) {
   let stopped = false;
+  // Push being let go of after this point (the sign-out release, Pings turned
+  // off) is the end of what this runtime may put back. It is stopped only when
+  // the session has gone, which is after the release, so a prefs answer that
+  // was still out when the player signed out arrives to a runtime that is not
+  // `stopped` yet and would otherwise re-subscribe the account that just let go.
+  const began = letGoMark();
   let client = null;
   let timer = 0;
   let lastStatus = '';
@@ -53,7 +59,7 @@ export function startPushRuntime({ userId, accessToken, readStatus, onToast }) {
   // finds. It never rejects or throws, and nothing here relies on that.
   const rearm = () => {
     try {
-      Promise.resolve(rearmPushSubscription({ userId })).catch(() => {});
+      Promise.resolve(rearmPushSubscription({ userId, since: began })).catch(() => {});
     } catch { /* see above */ }
   };
 

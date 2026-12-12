@@ -10,6 +10,7 @@ import { useGameStore, ACHIEVEMENTS, ALL_CARDS } from '../stores/gameStore';
 import { wardrobeItem } from '@/lib/wardrobe';
 import { useDialog } from '@/hooks/useDialog';
 import { setPlayerUsername, setHouseTitle } from '../utils/supabaseClient';
+import { rehydrateSave } from '@/lib/saveBinding';
 import { titleForAchievement } from '@/lib/titles';
 import { RARITY_METAL } from '@/lib/rarity';
 import { FOCUS_OUTLINE } from '@/lib/focus';
@@ -161,6 +162,13 @@ const PlayerStats = ({ onClose }) => {
       // it holds then is the trimmed name, never the raw text typed.)
       const mine = () => useGameStore.getState().playerName === trimmed;
       const result = await setPlayerUsername(trimmed);
+      // Every write below is a write after an await, and persist serialises this
+      // tab's whole save on each one: a reply that lands in a tab that was in
+      // the background while the request was out would put its older save over
+      // what the tab in front has earned since (see Two tabs in CLAUDE.md). So
+      // the save is re-read first, and `mine()` then asks about the name as the
+      // other tabs left it.
+      rehydrateSave();
       if (result.ok) {
         // The server trims and may return a normalised form; adopt it so local
         // and public names cannot drift apart.
