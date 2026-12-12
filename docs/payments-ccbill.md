@@ -242,10 +242,11 @@ refusal at `20261212110000` therefore leaves every later migration unapplied
 (`20261212110100` and `110200`, the Pub Brawl files `120000` to `120400`, the
 social series from `140000` and the push allowlist `160000`) and every
 function undeployed, `ccbill-webhook`, `replay` and `send-push` among them,
-while the new web bundle is already live. The files before it stay applied. After a fix, run the workflow again (it can be started
-by hand from the Actions tab) or `npm run deploy:supabase`: it skips what the
-project has recorded and carries on from the refused file.
-`docs/SOCIAL_SETUP.md` says what a player meets while the social files wait.
+while the new web bundle is already live. The files before it stay applied.
+After a fix, run the workflow again (it can be started by hand from the Actions
+tab) or `npm run deploy:supabase`: it skips what the project has recorded and
+carries on from the refused file. `docs/SOCIAL_SETUP.md` says what a player
+meets while the social files wait.
 
 To see what the live project already has, one read-only query. It returns one
 row with `1` in both columns once both migrations are in:
@@ -595,7 +596,11 @@ can be checked from the repository.
    means the header is not the one the platform sets.
 
 B is met only when steps 1 to 7 have all passed. Until then the form stays
-unpromoted and the web build stays off `ccbill`.
+unpromoted and the web build stays off `ccbill`. Whether CCBill runs a test
+transaction on a form that is not yet promoted is CCBill's rule, and nothing in
+this repository shows it. If it refuses, ask CCBill support how to run one
+before going live; promoting the form to get past step 7 would put a live form
+behind a link that any signed-in player can ask `ccbill-checkout` for.
 
 ## 8. Before applying the unique-reference migration
 
