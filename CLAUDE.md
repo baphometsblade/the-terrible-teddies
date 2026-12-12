@@ -372,7 +372,7 @@ ownership check takes the cards a save names as believable up to a number set by
 the account's age, never as proof of ownership (see Pub Brawl). Rule 5's "nothing
 paid for" test (`holdsPaidItems` in `cloudSave.js`) has to count everything
 `keptThroughReset` keeps that a player paid for, the Shortcut flags
-(`instantOpen`, `decksUnlocked`, `storageUnlocked`, `bonusDeckSlot`) among it:
+(`instantOpen`, `decksUnlocked`, `storageUnlocked`, `bonusDeckSlot`) among them:
 the gems that bought one are spent, so on a save never synced the flag is the
 only sign, and a save whose only sign is something the test does not count reads
 as fresh to rule 5 and is replaced by the account's. When `keptThroughReset`
@@ -1798,29 +1798,32 @@ the owner's to confirm).
 
 **Files at or before `BASELINE` are never applied by the script.** A project
 built from an older `supabase/bootstrap.sql` can lack `20261107120000`,
-`130000`, `140000` and `160000`, which that file once left out. On such a
-project the script applies `20261110120000` and stops at
+`130000`, `140000` and `160000`, which that file once left out. On a project
+lacking all four the script applies `20261110120000` and stops at
 `20261110130000_pvp_matches` (`relation "public.ladder_players" does not
 exist`), every file after it waits, and the web client is out regardless. Check
 before relying on the script, read-only (SQL editor or `psql`):
 
 ```sql
-select to_regclass('public.pvp_matches') is not null as past_economy,   -- 20261110130000 applied
+-- past_economy: 20261110130000 is applied. The four after it are, in order,
+-- what 20261107120000, 130000, 140000 and 160000 create.
+select to_regclass('public.pvp_matches') is not null as past_economy,
        exists (select 1 from information_schema.columns
                where table_schema = 'public' and table_name = 'players'
-                 and column_name = 'house_title') as house_title,       -- 20261107120000
-       to_regclass('public.ladder_players') is not null as ladder,      -- 20261107130000
-       to_regclass('public.follows') is not null as follows,            -- 20261107140000
-       to_regclass('public.retention_marks') is not null as marks;      -- 20261107160000
+                 and column_name = 'house_title') as house_title,
+       to_regclass('public.ladder_players') is not null as ladder,
+       to_regclass('public.follows') is not null as follows,
+       to_regclass('public.retention_marks') is not null as marks;
 ```
 
 The last four true: nothing to do. Any of them false with `past_economy` false:
 apply those files by hand, in filename order, then run the script. Measured on a
-scratch Postgres 16: a database built from the older bootstrap, given the four
-by hand and then every later file, matched a straight-through migration in its
-catalogue (functions with their grants, policies, indexes and constraints), and,
-while `public.pack_catalog` is absent, the current `bootstrap.sql` run over it
-matched a fresh bootstrap build.
+scratch Postgres 16: a database built from the older bootstrap and taken by the
+script as far as `20261110120000`, then given the four by hand and every later
+file, matched a straight-through migration in its catalogue (functions with
+their grants, policies, indexes and constraints); and, while `public.pack_catalog`
+is absent, the current `bootstrap.sql` run over such a database matched a fresh
+bootstrap build.
 
 Any false with `past_economy` true: stop and compare each file's objects with
 the live catalogue, because **a baseline-era file must never be run whole over
@@ -1844,13 +1847,14 @@ role that owns `public` and can create a trigger on `auth.users`. Never also
 built, and when `BASELINE` moves, bring the file up to it and move the sentinel
 to a table the new baseline's successor creates.
 
-Three gates hold it: `src/utils/bootstrapDrift.test.js` compares the names the
-file and the chain create; `scripts/check-bootstrap.sh` runs it on scratch
-databases beside `DATABASE_URL` (applies twice with the second run changing
-nothing, equals the chain through the baseline, the later migrations apply on
-top, and a database past it is refused untouched), reading its scaffold out of
-`check-migrations.sh` so the two cannot disagree about what Supabase provides;
-and both run in the `migrations` job.
+Two gates hold it: `src/utils/bootstrapDrift.test.js` compares the names the
+file and the chain create (in the unit suite, no database), and
+`scripts/check-bootstrap.sh` runs it on scratch databases beside `DATABASE_URL`
+(applies twice with the second run changing nothing, equals the chain through
+the baseline, the later migrations apply on top, and a database past it is
+refused untouched), reading its scaffold out of `check-migrations.sh` so the two
+cannot disagree about what Supabase provides. The `migrations` job runs the
+script right after `check-migrations.sh`.
 
 **A rebuild on a new project** points the script at it first
 (`SUPABASE_PROJECT_REF` in the shell, and as the repository's Actions secret of
@@ -1888,10 +1892,10 @@ these are the pairs that matter. A migration is applied once, by name: the
 script never runs one again, and running one a second time by hand is not
 harmless (the baseline files above). The 19 files of the `20261212` wave, run
 again together in filename order over a migrated, empty scratch Postgres 16,
-raised nothing and changed nothing, but one of them alone can put back what a
-later one changed (`20261212140000` alone puts its older `replay_share` back
-over the one `20261212140100` defines), so a re-run is a range in order, never
-a single file.
+raised nothing and changed nothing in the catalogue, but one of them alone can
+put back what a later one changed (`20261212140000` alone puts its older
+`replay_share` back over the one `20261212140100` defines), so a re-run is a
+range in order, never a single file.
 
 | Change | Order | If it lands the other way |
 |---|---|---|
