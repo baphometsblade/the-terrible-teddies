@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { trackProduct } from '@/lib/productEvents';
-import { shareReplay, starReplay } from '@/lib/replay/client';
+import { loadReplay, shareReplay, starReplay, unshareReplay } from '@/lib/replay/client';
 import { copyText, SHARE_NOTES } from '@/lib/social/victoryCard';
 import PullShare from './PullShare';
 import NightlyShare from './NightlyShare';
@@ -15,6 +15,7 @@ vi.mock('@/lib/replay/client', () => ({
   loadReplay: vi.fn(() => Promise.resolve({ id: 'r1', starred: false, log: { v: 1 } })),
   shareReplay: vi.fn(),
   starReplay: vi.fn(() => Promise.resolve({ ok: true })),
+  unshareReplay: vi.fn(),
 }));
 // A log that does not walk: the player still shows its share controls.
 vi.mock('@/lib/replay/codec', () => ({ playLog: () => ({ ok: false, error: 'walk' }) }));
@@ -96,6 +97,12 @@ describe('a Nightly share', () => {
   });
 });
 
+// A full shelf used to say only that the bar would keep no more. A player whose
+// fifty places are all shares had nothing to press to make one, so it says what
+// a place is: a night counts while it is starred or shared, and stops when it
+// is neither.
+const FULL_SHELF = 'The bar will not keep any more nights for you. A night stops counting once it is neither starred nor shared.';
+
 describe('a replay share', () => {
   const open = async () => {
     await render(<ReplayPlayer target={{ id: 'r1' }} onClose={() => {}} />);
@@ -139,11 +146,11 @@ describe('a replay share', () => {
     expect(notice).toContain('dropped you');
   });
 
-  it('tells the player when the bar will not keep another night, and when it needs a minute', async () => {
+  it('tells the player when the bar will not keep another night, and what makes a place, and when it needs a minute', async () => {
     await open();
     vi.mocked(shareReplay).mockResolvedValueOnce({ ok: false, error: 'full' });
     await press('Followers can watch');
-    expect(host.querySelector('[role="status"]').textContent).toBe('The bar will not keep any more nights for you.');
+    expect(host.querySelector('[role="status"]').textContent).toBe(FULL_SHELF);
     vi.mocked(shareReplay).mockResolvedValueOnce({ ok: false, error: 'slow' });
     await press('Share the night');
     expect(host.querySelector('[role="status"]').textContent).toBe('The bar needs a minute.');
@@ -166,11 +173,101 @@ describe('a replay share', () => {
     vi.mocked(starReplay).mockResolvedValueOnce({ ok: false, error: 'full' });
     await press('Star it');
     expect([...host.querySelectorAll('button')].map((b) => b.textContent.trim())).toContain('Star it');
-    expect(host.querySelector('[role="status"]').textContent).toBe('The bar will not keep any more nights for you.');
+    expect(host.querySelector('[role="status"]').textContent).toBe(FULL_SHELF);
     vi.mocked(starReplay).mockResolvedValueOnce({ ok: false, error: 'unreachable' });
     await press('Star it');
     expect([...host.querySelectorAll('button')].map((b) => b.textContent.trim())).toContain('Star it');
     await press('Star it');
     expect([...host.querySelectorAll('button')].map((b) => b.textContent.trim())).toContain('Starred');
+  });
+});
+
+// A night shared once used to be kept for good: nothing took the link back, and
+// a player whose fifty places were all shares could not star or share another.
+// Stop sharing is that way out, and is the owner's alone (the server tells only
+// the owner a night's link).
+describe('taking a share back', () => {
+  const buttons = () => [...host.querySelectorAll('button')].map((b) => b.textContent.trim());
+  const notice = () => host.querySelector('[role="status"]').textContent;
+  const shared = (over = {}) => ({
+    id: 'r1', starred: false, privacy: 'friends', share_code: 'abc12345', log: { v: 1 }, ...over,
+  });
+  const open = async (night = shared()) => {
+    vi.mocked(loadReplay).mockResolvedValueOnce(night);
+    await render(<ReplayPlayer target={{ id: 'r1' }} onClose={() => {}} />);
+    await act(async () => {});
+  };
+
+  it('is offered on a night the player has a link for, and on no other', async () => {
+    await open(shared());
+    expect(buttons()).toContain('Stop sharing');
+    act(() => root.unmount());
+    root = createRoot(host);
+    await open(shared({ share_code: null, privacy: 'participants' }));
+    expect(buttons()).not.toContain('Stop sharing');
+    expect(buttons()).toContain('Star it');
+  });
+
+  it('asks the bar to stop the share, says the link is dead, and takes the control away', async () => {
+    vi.mocked(unshareReplay).mockResolvedValueOnce({ ok: true });
+    await open(shared());
+    await press('Stop sharing');
+    expect(unshareReplay).toHaveBeenLastCalledWith('r1');
+    expect(notice()).toBe('Not shared any more. The old link is dead. The bar will let the night go once newer ones push it out. Star it to keep it.');
+    expect(buttons()).not.toContain('Stop sharing');
+    // The night can be shared again, and a new link brings the control back.
+    vi.mocked(shareReplay).mockResolvedValueOnce({ ok: true, code: 'fresh0000001', privacy: 'friends' });
+    await press('Followers can watch');
+    expect(buttons()).toContain('Stop sharing');
+  });
+
+  it('does not tell a starred night to be starred', async () => {
+    vi.mocked(unshareReplay).mockResolvedValueOnce({ ok: true });
+    await open(shared({ starred: true }));
+    await press('Stop sharing');
+    expect(notice()).toBe('Not shared any more. The old link is dead.');
+    expect(buttons()).toContain('Starred');
+  });
+
+  it('says so when the share was not stopped, and keeps the control for another try', async () => {
+    await open(shared());
+    for (const [answer, line] of [
+      [{ ok: false, error: 'slow' }, 'The bar needs a minute.'],
+      // What a server that has not had the migration yet answers, and what a bad connection does.
+      [{ ok: false, error: 'server' }, 'The bar could not stop that share.'],
+      [{ ok: false, error: 'unreachable' }, 'The bar could not stop that share.'],
+      [{ ok: false, error: 'missing' }, 'The bar could not stop that share.'],
+      [undefined, 'The bar could not stop that share.'],
+    ]) {
+      vi.mocked(unshareReplay).mockResolvedValueOnce(answer);
+      await press('Stop sharing');
+      expect(notice(), JSON.stringify(answer)).toBe(line);
+      expect(buttons(), JSON.stringify(answer)).toContain('Stop sharing');
+    }
+    expect(notice()).not.toContain('Not shared any more');
+  });
+
+  it('appears once a share has made a link, and not for a share the bar refused', async () => {
+    await open(shared({ share_code: null, privacy: 'participants' }));
+    vi.mocked(shareReplay).mockResolvedValueOnce({ ok: false, error: 'full' });
+    await press('Share the night');
+    expect(buttons()).not.toContain('Stop sharing');
+    vi.mocked(shareReplay).mockResolvedValueOnce({ ok: true, code: 'abc12345', privacy: 'public' });
+    await press('Share the night');
+    expect(buttons()).toContain('Stop sharing');
+  });
+
+  it('puts an answer on the night it was asked about, not on one opened since', async () => {
+    let answer;
+    vi.mocked(starReplay).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    await open(shared({ share_code: null, privacy: 'participants' }));
+    await press('Star it');
+    // The player is looking at another night by the time the bar answers.
+    vi.mocked(loadReplay).mockResolvedValueOnce(shared({ id: 'r2', share_code: null, privacy: 'participants' }));
+    await render(<ReplayPlayer target={{ id: 'r2' }} onClose={() => {}} />);
+    await act(async () => {});
+    await act(async () => { answer({ ok: true }); });
+    expect(buttons()).toContain('Star it');
+    expect(buttons()).not.toContain('Starred');
   });
 });

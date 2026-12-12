@@ -4,7 +4,7 @@ import { comboLine } from '@/lib/comboTalk';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { tauntLine } from '@/lib/social/taunts';
 import { playLog } from '@/lib/replay/codec';
-import { loadReplay, shareReplay, starReplay } from '@/lib/replay/client';
+import { loadReplay, shareReplay, starReplay, unshareReplay } from '@/lib/replay/client';
 import { PUBLIC_ORIGIN } from '@/lib/social/ladder';
 import { copyText } from '@/lib/social/victoryCard';
 import { trackProduct } from '@/lib/productEvents';
@@ -16,16 +16,26 @@ const btn = `inline-flex min-h-11 min-w-11 items-center justify-center rounded-x
 // so friends are in it, and a friend who has dropped you is not.
 const FOLLOWERS_CAN_WATCH = 'Anyone who follows you can watch this from their feed. Your friends follow you, unless they have dropped you.';
 
-// The two refusals the bar can now give a night worth keeping. Anything else
-// that goes wrong stays as quiet as it was.
+// The two refusals the bar can give a night worth keeping. A full shelf says
+// what makes a place, since the player who meets it has every place taken: a
+// night counts while it is starred or shared, and stops when it is neither.
+// Anything else that goes wrong while keeping stays as quiet as it was.
 const KEEP_REFUSALS = {
-  full: 'The bar will not keep any more nights for you.',
+  full: 'The bar will not keep any more nights for you. A night stops counting once it is neither starred nor shared.',
   slow: 'The bar needs a minute.',
 };
 
 const refusalLine = (result) => (
   result && !result.ok && (result.error === 'full' || result.error === 'slow') ? KEEP_REFUSALS[result.error] : ''
 );
+
+// Taking a share back is something the player asked for outright, and the
+// control is gone once it has worked, so it answers every refusal. The link is
+// dead for good (sharing again makes a new one). A night that is not starred
+// is an ordinary one again, which the bar lets go once newer ones push it out.
+const STOPPED = 'Not shared any more. The old link is dead.';
+const STOPPED_UNSTARRED = `${STOPPED} The bar will let the night go once newer ones push it out. Star it to keep it.`;
+const COULD_NOT_STOP = 'The bar could not stop that share.';
 
 function calloutFor(frames, index) {
   const frame = frames[index];
@@ -67,6 +77,11 @@ const ReplayPlayer = ({ target, onClose }) => {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [notice, setNotice] = useState('');
+
+  // An answer lands on the night it was asked about and on nothing else, and on
+  // what the view holds by the time it arrives: a star can come back while a
+  // share is still out.
+  const settleMeta = (id, patch) => setMeta((current) => (current?.id === id ? { ...current, ...patch } : current));
 
   useEffect(() => {
     let live = true;
@@ -187,20 +202,26 @@ const ReplayPlayer = ({ target, onClose }) => {
       </label>
       {meta?.id && (
         <div className="mt-3 flex flex-wrap gap-2">
-          <button type="button" className={`${btn} btn-glass`} onClick={() => starReplay(meta.id, !meta.starred).then((result) => {
-            // The star is only drawn once the bar has it: a refusal (the
-            // shelf is full, or the pace) leaves the night as it was.
-            if (result?.ok) setMeta({ ...meta, starred: !meta.starred });
-            else if (refusalLine(result)) setNotice(refusalLine(result));
-          })}>
+          <button type="button" className={`${btn} btn-glass`} onClick={() => {
+            const on = !meta.starred;
+            starReplay(meta.id, on).then((result) => {
+              // The star is only drawn once the bar has it: a refusal (the
+              // shelf is full, or the pace) leaves the night as it was.
+              if (result?.ok) settleMeta(meta.id, { starred: on });
+              else if (refusalLine(result)) setNotice(refusalLine(result));
+            });
+          }}>
             {meta.starred ? 'Starred' : 'Star it'}
           </button>
           <button type="button" className={`${btn} btn-glass`} onClick={() => shareReplay(meta.id, 'friends').then((result) => {
             // Counted (with consent), as every share control is: which one,
             // and what became of it. Never the replay or who is in it.
             trackProduct('share', { surface: 'replay', outcome: result?.ok ? 'friends' : 'failed' });
-            if (result?.ok) setNotice(FOLLOWERS_CAN_WATCH);
-            else if (refusalLine(result)) setNotice(refusalLine(result));
+            if (result?.ok) {
+              // The night now has a link, which is what Stop sharing is for.
+              settleMeta(meta.id, { privacy: 'friends', ...(result.code ? { share_code: result.code } : {}) });
+              setNotice(FOLLOWERS_CAN_WATCH);
+            } else if (refusalLine(result)) setNotice(refusalLine(result));
           })}>
             Followers can watch
           </button>
@@ -210,6 +231,7 @@ const ReplayPlayer = ({ target, onClose }) => {
               if (refusalLine(result)) setNotice(refusalLine(result));
               return;
             }
+            settleMeta(meta.id, { privacy: 'public', share_code: result.code });
             const url = `${PUBLIC_ORIGIN}/?replay=${result.code}`;
             const copied = await copyText(url);
             trackProduct('share', { surface: 'replay', outcome: copied ? 'copied' : 'shown' });
@@ -217,6 +239,17 @@ const ReplayPlayer = ({ target, onClose }) => {
           })}>
             Share the night
           </button>
+          {/* Only the owner is told a night's link, so this is theirs alone. */}
+          {meta.share_code && (
+            <button type="button" className={`${btn} btn-glass`} onClick={() => unshareReplay(meta.id).then((result) => {
+              if (result?.ok) {
+                settleMeta(meta.id, { privacy: 'participants', share_code: null });
+                setNotice(meta.starred ? STOPPED : STOPPED_UNSTARRED);
+              } else setNotice(result?.error === 'slow' ? KEEP_REFUSALS.slow : COULD_NOT_STOP);
+            })}>
+              Stop sharing
+            </button>
+          )}
         </div>
       )}
     </div>
