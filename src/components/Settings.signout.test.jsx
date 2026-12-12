@@ -120,6 +120,7 @@ describe('Sign Out and the push subscription', () => {
     const onClose = await open();
     await signOut();
 
+    expect(releasePushForSignOut).toHaveBeenCalledTimes(1);
     expect(supabase.auth.signOut).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(alertText()).toBeNull();
@@ -176,6 +177,7 @@ describe('a sign-out that fails', () => {
 
     // A player who never turned pings on must not be asked for the permission
     // by a sign-out that did not happen.
+    expect(releasePushForSignOut).toHaveBeenCalledTimes(1);
     expect(alertText()).toBe(STILL_IN);
     expect(enablePushSubscription).not.toHaveBeenCalled();
   });
@@ -185,6 +187,7 @@ describe('a sign-out that fails', () => {
     await open();
     await signOut();
 
+    expect(releasePushForSignOut).toHaveBeenCalledTimes(1);
     expect(alertText()).toBe(STILL_IN);
     expect(enablePushSubscription).not.toHaveBeenCalled();
   });
@@ -219,6 +222,7 @@ describe('a sign-out that fails', () => {
     await signOut();
 
     // The sign-out error is the only message: a refusal is not said beneath it.
+    expect(enablePushSubscription).toHaveBeenCalledTimes(1);
     expect(alertText()).toBe(STILL_IN);
     expect(noteText()).toEqual([]);
   });
