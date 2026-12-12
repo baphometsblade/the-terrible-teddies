@@ -55,7 +55,10 @@ Prices stay the server bundle table (USD cents) in
 > - The list understands IPv4 only. A caller whose address reads as IPv6
 >   matches nothing, so if CCBill's senders reach the function over IPv6 every
 >   real post is refused with 403. That locks the paying flow; it credits
->   nothing wrongly.
+>   nothing wrongly. An entry the list cannot read (an IPv6 address, a host
+>   name, a block whose length is not 1 to 32, a trailing slash) is not
+>   skipped: the function answers 500 to every post, in every environment,
+>   until the value is corrected. The secrets table has the log line.
 > - `purchases.payment_intent` is unique (migration
 >   `20261212110000_one_purchase_per_payment_reference.sql`), so one captured
 >   pair buys one credit, not as many as there are fresh transaction ids. That
@@ -110,9 +113,12 @@ order; each row names where the detail is.
 
 Steps 4 and 5 do not depend on the merge. If step 4 lists `CCBILL_SALT`
 already, the till's switch is on, and until the functions are deployed the
-project may still run the webhook from before this merge, which took any post
-with a valid digest when `CCBILL_WEBHOOK_IPS` was unset. Set
-`CCBILL_WEBHOOK_IPS` and `DENO_ENV=production` now rather than at step 7.
+project may still run an older `ccbill-webhook`: the first one took any post
+with a valid digest when `CCBILL_WEBHOOK_IPS` was unset, and the next, which
+made the list mandatory in production, read an entry such as `64.38.212.0/` as
+the whole internet (the paragraphs after the table in section 2 have the
+details). Set `CCBILL_WEBHOOK_IPS`, written as the secrets table says, and
+`DENO_ENV=production` now rather than at step 7.
 
 ## Stripe is shut on the server too
 
@@ -178,7 +184,7 @@ supabase secrets set --project-ref wqdrbywcktxgytkyqcco \
 | `CCBILL_SUBACCOUNT` | Subaccount the FlexForm belongs to, usually 4 digits (`0000`). |
 | `CCBILL_FLEXFORM_ID` | The FlexForm id in the form URL. |
 | `CCBILL_SALT` | The encryption/digest salt. Merchant Support issues it, or you choose one (up to 32 characters) and give them the same value. It signs both the payment link and the webhook. Set it only with the second command, immediately before step 6 of "Prove the address header"; with it unset the webhook answers 500 to every post. |
-| `CCBILL_WEBHOOK_IPS` | **Required in production.** With `DENO_ENV=production` the webhook answers 500 (`Webhook not configured`) until it is set, and it checks before it reads the post. Posts from any other address are rejected with 403, and so is a post with no address at all. **IPv4 only:** each entry is a dotted address (`64.38.212.9`) or an IPv4 range (`64.38.212.0/24`), separated by commas or spaces. An IPv6 entry, or any entry that does not parse, matches nothing and says nothing about it, and a caller whose address reads as IPv6 is refused whatever the list holds; a list of only such entries refuses every post. The value in the second command is the postback ranges the code carries as `CCBILL_PUBLISHED_WEBHOOK_RANGES` (`webhook.js`: Ashburn, Amsterdam and Phoenix); they cannot be checked from the repository, so confirm them against CCBill's current webhook documentation before the till opens. Never `0.0.0.0/0`, which allows everyone. Without `DENO_ENV=production` it may be left unset, and then the digest is the only check; that is for posting signed test events at a throwaway instance, not for real traffic. |
+| `CCBILL_WEBHOOK_IPS` | **Required in production.** With `DENO_ENV=production` the webhook answers 500 (`Webhook not configured`) until it is set (a blank value counts as unset), and it checks before it reads the post. Posts from any other address are rejected with 403, and so is a post with no address at all. **IPv4 only, and every entry has to parse.** An entry is a dotted address (`64.38.212.9`) or an IPv4 block written address/bits with bits from 1 to 32 (`64.38.212.0/24`). Entries are separated by commas or white space and by nothing else: a semicolon does not separate them, and a space inside a block cuts it in two (`64.38.212.0/ 24` reads as `64.38.212.0/` and `24`). Anything else (an IPv6 address, a host name, a block ending in `/0`, `/33` or a bare `/`, an octet above 255) is not skipped: in every environment, production or not, the webhook answers 500 `Webhook not configured` to every post before it reads the post, and logs `Webhook not configured: CCBILL_WEBHOOK_IPS entry "<the entry, cut to 64 characters>" is not an IPv4 address or an IPv4 block written address/1-32`. A caller whose address reads as IPv6 is refused with 403 whatever the list holds. `/0` is refused on purpose, since a list that lets every address in is not a list; the paragraphs after the table in section 2 say what an older deployment did with it. The value in the second command is the postback ranges the code carries as `CCBILL_PUBLISHED_WEBHOOK_RANGES` (`webhook.js`: Ashburn, Amsterdam and Phoenix); they cannot be checked from the repository, so confirm them against CCBill's current webhook documentation before the till opens. Without `DENO_ENV=production` it may be left unset, and then the digest is the only check; that is for posting signed test events at a throwaway instance, not for real traffic. |
 | `CCBILL_WEBHOOK_IP_HEADER` | Optional. The request header the caller's address is read from. Default `cf-connecting-ip`. It must be one the platform sets itself and overwrites on the way in, and it must be proved before use (see "Prove the address header"). It holds one address; if it holds a chain, only the right-most entry is read, because anything to its left was written by the caller. A name that is not a valid header name reads as no address at all, so a list denies every post; it does not crash the function. A rejected post logs `Webhook rejected: <reason> <address>`, and the address reads `no client address` when the header was missing, which is how a wrong header name shows up. |
 | `ALLOWED_ORIGIN` | The site origin allowed to call `ccbill-checkout`. |
 | `DENO_ENV` | `production` turns off the localhost origins, and makes `ccbill-webhook` refuse to run without `CCBILL_WEBHOOK_IPS`. The webhook reads it ignoring case and surrounding spaces; the checkout functions compare it exactly, so write it as `production`. |
@@ -210,8 +216,19 @@ project only when the Deploy Supabase workflow
 (`.github/workflows/deploy-supabase.yml`) runs: its first job applies the
 migration files newer than its baseline, its second (which needs the first)
 deploys every function, taking each one's `verify_jwt` from
-`supabase/config.toml`. That workflow may be billing-locked, so open the
-Actions tab rather than assuming it ran. From a laptop with
+`supabase/config.toml`. It starts on a push to `main` that touches
+`supabase/migrations/`, `supabase/functions/`, `supabase/config.toml`,
+`scripts/deploy-supabase.sh`, the workflow file or one of the thirty `src/`
+files the functions bundle (the match engine and the card tables it deals from,
+the Pub Brawl views and lines, the replay codec, the daily reward table and the
+login streak; `src/utils/deployScripts.test.js` walks the functions' imports
+and fails, naming the file, when one is missing from the workflow's list), and
+by hand from the Actions tab. A push that changes only `docs/`, or `src/` files
+outside that list, starts nothing. The two CCBill functions import nothing from
+`src/`, but a run deploys every function, so a change to one of those thirty
+files redeploys `ccbill-webhook` and `ccbill-checkout` unchanged, which changes
+nothing for a buyer. That workflow may be billing-locked, so open the Actions
+tab rather than assuming it ran. From a laptop with
 `SUPABASE_ACCESS_TOKEN` set, `npm run deploy:supabase -- --dry-run` lists what
 the same two jobs would do, and the command without `--dry-run` does it; it
 needs `curl` and `jq` on the machine. Secrets are set by hand and no deploy sets
@@ -224,8 +241,8 @@ What each piece does when it arrives alone, and what a player sees meanwhile:
 | --- | --- | --- | --- |
 | `PAYMENT_PROVIDER=stripe` secret, only if Stripe is selling | Before this version of `create-checkout-session`. Harmless at any time: a version that does not read it ignores it. | Without it that function is shut. | Every Stripe Buy fails with "Gem shop opening soon". Nothing is charged. Payments already taken still settle, since the Stripe webhook does not read it. |
 | Migration `20261212110000`, the unique payment reference | Run the read-only query in section 8 before the merge. The migration refuses to apply over duplicate references and changes nothing, but a refusal stops the whole deploy run at that file (below). Safe before or after either version of the webhook: both answer a refused row with 500. | Not applied: a repeated subscription id credits again. | Nothing. |
-| Migration `20261212110100`, `gems_reversed` | Safe before or after the functions: both reversal functions keep their signatures and grants. | Not applied: a won Stripe dispute restores the whole bundle even if the reversal took less. | Nothing, until a reversal. |
-| `ccbill-webhook`, and the second secrets command of section 1 (the salt, `CCBILL_WEBHOOK_IPS`, `DENO_ENV`) | The function arrives with the deploy, whatever the secrets are. The second command goes on at step 6 of section 7, in one command, so the function is never salted without its allowlist. | No salt: every post answers 500 `Webhook not configured`. Salt and `DENO_ENV=production` with no list: the same 500. A list, with a header the platform does not set: 403 on every post, and the log reads `no client address`. Salt set and neither the list nor `DENO_ENV=production`: the digest alone, as the version before this merge did. A refused post credits nothing; how CCBill redelivers one is its own rule and is not in this repository. | Nothing while the till is shut. With it open, a buyer who paid sees "Still waiting on CCBill" after about ten minutes, and the gems arrive at their next sign-in once a post has landed. |
+| Migration `20261212110100`, `gems_reversed` and the restore for a deleted account | Safe before or after the functions: both reversal functions keep their signatures and grants. The file was edited after it was first committed (the first text lacked the deleted-account branch of `restore_gem_purchase`), and the deploy script applies a name once and skips it after, so a project that applied the first text keeps it. Check with the read-only query further down this section; if its third column reads `false`, run the current file by hand in the SQL editor. It is one `ADD COLUMN IF NOT EXISTS`, two `CREATE OR REPLACE FUNCTION`s and the same grants, and no later migration defines either function, so running it alone puts nothing older back. | Not applied: a won Stripe dispute restores the whole bundle even if the reversal took less. First text only: a won dispute for a sale whose account was deleted raises 23502 inside `restore_gem_purchase`, `stripe-webhook` answers 500 "Restoration failed" and Stripe sends the event again, while the row stays `disputed`. | Nothing, until a reversal. Nobody is left to see a restore that failed for a deleted account. |
+| `ccbill-webhook`, and the second secrets command of section 1 (the salt, `CCBILL_WEBHOOK_IPS`, `DENO_ENV`) | The function arrives with the deploy, whatever the secrets are. The second command goes on at step 6 of section 7, in one command, so the function is never salted without its allowlist. Check the list's entries before the deploy that carries the entry rule (the paragraphs below this table). | No salt: every post answers 500 `Webhook not configured`. Salt and `DENO_ENV=production` with no list: the same 500. A list holding an entry that is not an IPv4 address or an IPv4 block written address/1-32, in any environment: the same 500, and the log names the entry. A list, with a header the platform does not set: 403 on every post, and the log reads `no client address`. Salt set and neither the list nor `DENO_ENV=production`: the digest alone, as the first version of the function did. A refused post credits nothing; how CCBill redelivers one is its own rule and is not in this repository. | Nothing while the till is shut. With it open, a buyer who paid sees "Still waiting on CCBill" after about ten minutes, and the gems arrive at their next sign-in once a post has landed. |
 | Web build with `VITE_PAYMENT_PROVIDER=ccbill`, and the FlexForm's promotion to live | Last, the form first: after the gate, the secrets and the functions. | Built before them, the Buy buttons show and `ccbill-checkout` cannot sign a link (503). Unset, the Shop says "Gem shop opening soon". | A "Checkout Failed" toast reading "Couldn't start checkout. You haven't been charged — please try again." Nothing is charged. |
 | The return watch (section 4), part of the web bundle | Needs nothing on the server. | A browser still on an older bundle says nothing on a return from CCBill: the gems arrive the same way and are read at its next sign-in. | Nothing, or the notices of section 4. |
 
@@ -234,22 +251,66 @@ keep: the unique index should be in place before the stricter webhook takes its
 first live post. No function needs either migration to run, and neither
 migration needs a function.
 
+**The list is read more strictly than it used to be, and that is a change a
+deploy can make under a secret that did not change.** A `ccbill-webhook`
+deployed before the entry rule read the length of a block with `Number()`, so
+`64.38.212.0/` (a trailing slash), `64.38.212.0/ 24` (a space after the slash,
+which makes two entries, the first of them the same trailing slash) and
+`0.0.0.0/0` each matched every address, and since the list admits a caller that
+matches any one entry, one such entry opened the whole list. Run against the
+code as it stood before the rule, an outsider's address passed all three. An
+entry that did not parse (an IPv6 address, a host name) matched nothing and said
+nothing. The current function refuses every one of them with 500 `Webhook not
+configured` and names the entry in its log (the secrets table has the wording).
+So the first deploy that carries the rule can turn a list that worked, by
+letting everyone in, into a webhook that takes no post at all, and a buyer then
+waits as the last column above says.
+
+`supabase secrets list` shows names only, so the value cannot be read back.
+Before that deploy, set `CCBILL_WEBHOOK_IPS` again, to the value in the second
+command of section 1 or to your own list written as the secrets table says: a
+secret set to what it already holds changes nothing, and every version reads a
+valid list the same way, so this is safe whichever is running. After the
+deploy, one empty post from your own machine tells the two states apart, since
+the configuration is checked before the address and the address before the
+digest:
+
+```bash
+curl -4 -sS -o /dev/null -w '%{http_code}\n' -X POST \
+  'https://wqdrbywcktxgytkyqcco.supabase.co/functions/v1/ccbill-webhook'
+```
+
+With `DENO_ENV=production` set, `403` means the salt and the list are there, the
+list parsed and your address is not on it (the log shows the address it read),
+which is what you want. `500` means the function is not configured: no salt, no
+list, or an entry it cannot read, and the function's log in the Supabase
+dashboard says which. Which version of `ccbill-webhook` the live project runs,
+and whether its secret holds a bad entry, are facts of the live project, not of
+this repository: `supabase functions list --project-ref wqdrbywcktxgytkyqcco`
+shows when the function was last updated, to compare with the commit dates from
+`git log -- supabase/functions/ccbill-webhook/webhook.js`.
+
 **A refusal stops the run.** `scripts/deploy-supabase.sh` sends every pending
 migration in filename order and exits at the first one the project refuses (the
 log prints the project's message, then `<file> failed with HTTP <code>`); the
 workflow's `functions` job needs its `migrate` job, so it does not start. A
 refusal at `20261212110000` therefore leaves every later migration unapplied
 (`20261212110100` and `110200`, the Pub Brawl files `120000` to `120400`, the
-social series from `140000` and the push allowlist `160000`) and every
-function undeployed, `ccbill-webhook`, `replay` and `send-push` among them,
-while the new web bundle is already live. The files before it stay applied.
+replay and social files `140000` to `150300`, the push allowlist `160000`, and
+the last two, `170000` and `180000`) and every function undeployed,
+`ccbill-webhook`, `replay` and `send-push` among them, while the new web bundle
+is already live. The files before it, `20261212100000` among them, stay
+applied.
 After a fix, run the workflow again (it can be started by hand from the Actions
 tab) or `npm run deploy:supabase`: it skips what the project has recorded and
 carries on from the refused file. `docs/SOCIAL_SETUP.md` says what a player
 meets while the social files wait.
 
-To see what the live project already has, one read-only query. It returns one
-row with `1` in both columns once both migrations are in:
+To see what the live project already has, one read-only query. Once both
+migrations are in, and in the current text of `20261212110100`, it returns one
+row reading `1`, `1` and `true`. The third column is `false` for the first text
+of that file (see its row in the table) and empty when `restore_gem_purchase`
+does not exist at all:
 
 ```sql
 SELECT
@@ -257,7 +318,9 @@ SELECT
     WHERE schemaname = 'public' AND indexname = 'purchases_payment_intent_key') AS unique_reference,
   (SELECT count(*) FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'purchases'
-      AND column_name = 'gems_reversed') AS gems_reversed;
+      AND column_name = 'gems_reversed') AS gems_reversed,
+  (strpos(pg_get_functiondef(to_regprocedure('public.restore_gem_purchase(text)')),
+          'v_user_id IS NOT NULL') > 0) AS restore_for_deleted_account;
 ```
 
 By hand, the functions are deployed with the CLI. `ccbill-webhook` takes
@@ -301,9 +364,11 @@ when both its amounts are present and equal: `billedAmount` against
 either figure (`refund_amount_unknown`). `Chargeback` and `Void` do not need
 the figures: they are ignored on the amounts only when both are present and the
 refunded one is smaller (`partial_refund`). A reversal whose purchase is not
-recorded yet is answered with HTTP 409, so that it is delivered again after the
-sale, while the event is under an hour old, and with 200 `not_found` after
-that. A second delivery of the same transaction id is a no-op.
+recorded yet is answered with HTTP 409, which asks the sender to deliver it
+again once the sale is recorded (whether CCBill does is its own rule, not shown
+here), while the event is under an hour old by its `timestamp` (a post with no
+readable `timestamp` counts as new), and with 200 `not_found` after that. A
+second delivery of the same transaction id is a no-op.
 
 The post must include `dynamicPricingValidationDigest` or `responseDigest`:
 
@@ -340,6 +405,18 @@ before the migration has no figure (`gems_reversed` is NULL) and restores as
 the whole bundle, which can be more than was taken; nothing records what those
 reversals took, so there is no figure to correct it with.
 
+A sale whose account has been deleted is the other edge. `purchases.user_id` is
+`ON DELETE SET NULL` and `delete_my_account` keeps the sale, so there is no
+balance to take from or give to. Its reversal takes nothing and records
+`gems_reversed = 0` (a zero, not NULL, since NULL reads as a row reversed
+before the column existed and restores as the whole bundle), and its restore
+credits nobody, still sets the row back to `completed` and answers `restored`;
+asking again answers `not_reversed`. The first text of
+`20261212110100` lacked that branch: its restore raised 23502 on the empty
+owner, and the row in the table in section 2 says what that does to a Stripe
+dispute. `scripts/check-migrations.sh` runs both orders, the account deleted
+after the reversal and before it, and checks that no gems move in either.
+
 The CCBill webhook has no restore route: nothing it receives reaches
 `restore_gem_purchase`, which only the Stripe webhook calls (on a won dispute).
 A CCBill chargeback that is later decided in your favour therefore stays
@@ -352,7 +429,8 @@ SELECT restore_gem_purchase('<subscriptionId>');  -- 'restored', 'not_found' or 
 ```
 
 The player's game reads the rise at its next sign-in and pays any gems owed
-from it first.
+from it first. For a sale whose account is gone the same call answers `restored`
+and credits nobody.
 
 ## 4. FlexForm
 
@@ -376,8 +454,11 @@ buyer lands on the menu. The game reads the address once, as the page loads
 (`purchaseReturn`, `src/lib/purchaseReturn.js`), cuts it back to `/`, and says
 what it can. `src/lib/purchaseReturn.test.js` reads the two addresses above out
 of this file and checks that the game recognises them, so keep each on one line
-as a full address ending `?purchase=success` or `?purchase=cancelled`. Whatever
-else CCBill adds to the address, only `purchase` is read.
+as a full address ending `?purchase=success` or `?purchase=cancelled`. The game
+reads two parameters of the address, `purchase` and `session_id`, which a Stripe
+return carries and which makes the return a Stripe one (the purchase screen).
+The addresses above carry no `session_id`, and whatever else CCBill appends is
+ignored.
 
 | Return | What the buyer sees |
 | --- | --- |
@@ -593,7 +674,11 @@ can be checked from the repository.
    your own session token as the bearer. The `url` in the answer is the link.
    `Webhook rejected: Forbidden <address>` with an IPv6 address in it means the
    list is shutting out the very caller it exists for; `no client address`
-   means the header is not the one the platform sets.
+   means the header is not the one the platform sets; `Webhook not configured:
+   CCBILL_WEBHOOK_IPS entry "..." is not an IPv4 address or an IPv4 block
+   written address/1-32` means an entry of the list cannot be read (a space
+   inside `address/32` is the usual cause), and then no post reaches the
+   address check at all.
 
 B is met only when steps 1 to 7 have all passed. Until then the form stays
 unpromoted and the web build stays off `ccbill`. Whether CCBill runs a test
