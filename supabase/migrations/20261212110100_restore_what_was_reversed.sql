@@ -21,7 +21,14 @@
 -- same moment cannot slip between the read and the debit: the reversal either
 -- takes the gems before the spend or finds them gone.
 --
--- Same grants and the same service-role guard as before; only the amount moves.
+-- A dispute can also be won for a sale whose account is gone: purchases.user_id
+-- is ON DELETE SET NULL, and delete_my_account keeps the sale. There is no
+-- balance to credit then, so the restore skips it, still marks the sale
+-- completed and answers 'restored'. (It used to raise 23502 on the NULL user,
+-- the webhook answered 500, and Stripe retried for days.)
+--
+-- Same grants and the same service-role guard as before; the amount moves, and
+-- a sale with no owner left is no longer an error.
 
 ALTER TABLE public.purchases
   ADD COLUMN IF NOT EXISTS gems_reversed INTEGER;
@@ -121,11 +128,19 @@ BEGIN
   -- existed) means the whole bundle, as before.
   v_gems := COALESCE(v_reversed, v_gems);
 
-  INSERT INTO user_gems (user_id, gems, total_purchased)
-  VALUES (v_user_id, v_gems, 0)
-  ON CONFLICT (user_id) DO UPDATE
-    SET gems       = user_gems.gems + v_gems,
-        updated_at = NOW();
+  -- The account may be gone: purchases.user_id is ON DELETE SET NULL and
+  -- delete_my_account keeps the sale, so a dispute can be won for a purchase
+  -- nobody owns any more. There is no balance to put the gems into, and an
+  -- INSERT with a NULL user raised 23502, which the webhook answers with a 500:
+  -- Stripe would retry a won dispute for days while the row kept saying the
+  -- money was lost. The sale still stands, so it is still marked completed.
+  IF v_user_id IS NOT NULL THEN
+    INSERT INTO user_gems (user_id, gems, total_purchased)
+    VALUES (v_user_id, v_gems, 0)
+    ON CONFLICT (user_id) DO UPDATE
+      SET gems       = user_gems.gems + v_gems,
+          updated_at = NOW();
+  END IF;
 
   UPDATE purchases
   SET status        = 'completed',

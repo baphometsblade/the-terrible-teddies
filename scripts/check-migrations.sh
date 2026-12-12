@@ -355,6 +355,61 @@ BEGIN
     RAISE EXCEPTION 'a REFUNDED purchase was restorable (out=%, gems=%)', v_out, v_gems;
   END IF;
 
+  -- A dispute won for a sale whose account is gone. purchases.user_id is ON
+  -- DELETE SET NULL and delete_my_account keeps the sale, so there is no
+  -- balance to put the gems back into. The restore used to INSERT into
+  -- user_gems with a NULL user (23502): the webhook answered 500, Stripe
+  -- retried a won dispute for days, and the row went on saying the money was
+  -- lost. It now has nothing to credit, and says the sale stands.
+  DECLARE
+    v_gone    UUID := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaa0002';
+    v_owner   UUID;
+    v_status  TEXT;
+    v_figure  INTEGER;
+    v_before  BIGINT;
+    v_after   BIGINT;
+  BEGIN
+    INSERT INTO auth.users(id) VALUES (v_gone) ON CONFLICT DO NOTHING;
+    SELECT fulfill_gem_purchase(v_gone, 'gems_medium', 160, 'cs_check_gone', 799, 'pi_check_gone') INTO v_out;
+    IF v_out <> 'credited' THEN RAISE EXCEPTION 'the sale of the leaving buyer was not credited (%)', v_out; END IF;
+    SELECT reverse_gem_purchase('pi_check_gone', 'disputed') INTO v_out;
+    IF v_out <> 'reversed' THEN RAISE EXCEPTION 'the leaving buyer''s dispute was not reversed (%)', v_out; END IF;
+
+    -- The buyer deletes the account, as themselves, then the server is the
+    -- caller again.
+    PERFORM set_config('request.jwt.claims',
+      json_build_object('sub', v_gone::text, 'role', 'authenticated')::text, true);
+    PERFORM public.delete_my_account();
+    PERFORM set_config('request.jwt.claims', '', true);
+    SELECT user_id, status, gems_reversed INTO v_owner, v_status, v_figure
+    FROM purchases WHERE stripe_session_id = 'cs_check_gone';
+    IF NOT FOUND OR v_owner IS NOT NULL OR v_status <> 'disputed' OR v_figure IS DISTINCT FROM 160 THEN
+      RAISE EXCEPTION 'setup: the sale should outlive its account as a disputed row with no owner (found=%, owner=%, status=%, gems_reversed=%)',
+        FOUND, v_owner, v_status, v_figure;
+    END IF;
+
+    SELECT COALESCE(sum(gems), 0) INTO v_before FROM user_gems;
+    SELECT restore_gem_purchase('pi_check_gone') INTO v_out;
+    SELECT COALESCE(sum(gems), 0) INTO v_after FROM user_gems;
+    SELECT user_id, status, gems_reversed INTO v_owner, v_status, v_figure
+    FROM purchases WHERE stripe_session_id = 'cs_check_gone';
+    IF v_out <> 'restored' THEN
+      RAISE EXCEPTION 'a won dispute for a deleted account was not restored (out=%)', v_out;
+    END IF;
+    IF v_status <> 'completed' OR v_figure IS NOT NULL OR v_owner IS NOT NULL THEN
+      RAISE EXCEPTION 'the restored sale was not reset (status=%, gems_reversed=%, owner=%)', v_status, v_figure, v_owner;
+    END IF;
+    IF v_after <> v_before THEN
+      RAISE EXCEPTION 'a restore with no account to credit moved gems anyway (% -> %)', v_before, v_after;
+    END IF;
+
+    -- A replay is a no-op, as for any other restore.
+    SELECT restore_gem_purchase('pi_check_gone') INTO v_out;
+    IF v_out <> 'not_reversed' THEN
+      RAISE EXCEPTION 'a replayed restore of a deleted account''s sale answered % (expected not_reversed)', v_out;
+    END IF;
+  END;
+
   -- The rate limiter must not be an unmetered INSERT primitive. action_type is
   -- half the primary key AND caller-supplied, so before this was closed to a
   -- known set, every fresh string minted a permanent row and returned TRUE —
@@ -2951,6 +3006,189 @@ BEGIN
 END $$;
 SQL
 
+echo "==> Asserting the reserved names reach gang names and ghost labels, and the migration changes nothing stored"
+# create_gang and publish_ghost took a name from a player and printed it to
+# everyone else without asking whether it passed for the house: a gang called
+# 'The House' sat on the board every signed-in player reads, and a deck
+# labelled 'Admin' met its rivals. 20261212170000 puts the question the game
+# name already meets in front of both. A gang name is refused, as a game name
+# is, with the same sentence and with the SQLSTATE (22023) of create_gang's own
+# name and tag guards, not the default one a game name's refusal carries; a
+# ghost label is repaired to 'Saved deck', as a label the server cannot print
+# always was, so no publish that worked yesterday fails today. A gang or a
+# label from before the rule is not evicted.
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_a     UUID := '5b0d1000-0000-4000-8000-0000000000a1';
+  v_b     UUID := '5b0d1000-0000-4000-8000-0000000000a2';
+  v_c     UUID := '5b0d1000-0000-4000-8000-0000000000a3';
+  v_deck  INTEGER[] := ARRAY[1,2,3,4,5,6,7,8,9,10];
+  v_json  JSONB;
+  v_state TEXT;
+  v_msg   TEXT;
+  n       TEXT;
+  t       TEXT;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_a), (v_b), (v_c);
+  -- A gang and a deck from before the rule, written as the owner because the
+  -- functions refuse them now. The second block, after the migration has been
+  -- run again, checks they are as they were.
+  INSERT INTO public.gangs (name, tag, founder) VALUES ('Support', 'OLDS', v_b);
+  INSERT INTO public.gang_members (user_id, gang_id) SELECT v_b, id FROM public.gangs WHERE tag = 'OLDS';
+  INSERT INTO public.ghost_decks (user_id, code, deck, label) VALUES (v_b, 'rsvdold001', v_deck, 'Admin');
+
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+
+  -- (1) A reserved gang name is refused, spelled as it is or by its look-alikes,
+  --     with or without "the", with the sentence a game name gets and the
+  --     SQLSTATE (22023) of the name and tag guards beside it, which is what
+  --     the client shows the player as the server wrote it.
+  FOR n, t IN SELECT * FROM (VALUES
+    ('Support', 'SUPP'), ('The House', 'HOUS'), ('House', 'HOUA'), ('Chuck', 'CHUK'), ('CHUCK!', 'CHUL'),
+    ('Admin', 'ADMN'), ('Supp0rt', 'SUPQ'), ('H.o.u.s.e', 'HOUB'), ('Staff', 'STAF'), ('Moderator', 'MODS'),
+    ('Management', 'MGMT'), ('Bouncer Bruno', 'BRUN')
+  ) AS r(name, tag) LOOP
+    v_state := NULL;
+    v_msg := NULL;
+    BEGIN
+      PERFORM public.create_gang(n, t);
+    EXCEPTION WHEN OTHERS THEN
+      GET STACKED DIAGNOSTICS v_state = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+    END;
+    IF v_state IS DISTINCT FROM '22023' OR v_msg IS DISTINCT FROM 'That name is spoken for' THEN
+      RAISE EXCEPTION 'the reserved gang name % was not refused as spoken for (SQLSTATE %, message %)', n, v_state, v_msg;
+    END IF;
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM public.gangs WHERE founder = v_a) OR EXISTS (SELECT 1 FROM public.gang_members WHERE user_id = v_a) THEN
+    RAISE EXCEPTION 'a refused gang name was stored anyway';
+  END IF;
+
+  -- (2) The character check is still first: a name it refuses is refused in
+  --     its own words, reserved or not.
+  v_msg := NULL;
+  BEGIN
+    PERFORM public.create_gang('Support<>', 'SUPA');
+  EXCEPTION WHEN SQLSTATE '22023' THEN
+    GET STACKED DIAGNOSTICS v_msg = MESSAGE_TEXT;
+  END;
+  IF v_msg IS DISTINCT FROM 'Gang name must be 3 to 20 ordinary characters' THEN
+    RAISE EXCEPTION 'a gang name the character check refuses was answered with: %', v_msg;
+  END IF;
+
+  -- (3) A name that merely holds a reserved word is a gang like any other.
+  FOR n, t IN SELECT * FROM (VALUES
+    ('Support Crew', 'SUPC'), ('House of Pain', 'HOPA'), ('Chucky', 'CHKY')
+  ) AS r(name, tag) LOOP
+    v_json := public.create_gang(n, t);
+    IF v_json->>'ok' <> 'true' OR v_json->>'name' <> n OR v_json->>'tag' <> t
+       OR NOT EXISTS (SELECT 1 FROM public.gangs WHERE name = n AND tag = t AND founder = v_a) THEN
+      RAISE EXCEPTION 'an ordinary gang name % was not founded: %', n, v_json;
+    END IF;
+    v_json := public.leave_gang();
+    IF v_json->>'ok' <> 'true' THEN RAISE EXCEPTION 'the founder of % could not leave it: %', n, v_json; END IF;
+  END LOOP;
+
+  -- (4) A reserved ghost label is repaired, as stored and as answered, and the
+  --     deck still goes on the bar. An ordinary label, one that merely holds a
+  --     reserved word included, is kept as it was typed.
+  FOREACH n IN ARRAY ARRAY['The House', 'Admin', 'Supp0rt'] LOOP
+    v_json := public.publish_ghost(v_deck, n);
+    IF v_json->>'ok' <> 'true' OR v_json->>'label' <> 'Saved deck'
+       OR (SELECT label FROM public.ghost_decks WHERE user_id = v_a) IS DISTINCT FROM 'Saved deck' THEN
+      RAISE EXCEPTION 'the reserved label % went on the bar as it stood: %', n, v_json;
+    END IF;
+  END LOOP;
+  FOREACH n IN ARRAY ARRAY['Ranked Ten', 'House Rules'] LOOP
+    v_json := public.publish_ghost(v_deck, n);
+    IF v_json->>'ok' <> 'true' OR v_json->>'label' <> n
+       OR (SELECT label FROM public.ghost_decks WHERE user_id = v_a) IS DISTINCT FROM n THEN
+      RAISE EXCEPTION 'the ordinary label % did not survive: %', n, v_json;
+    END IF;
+  END LOOP;
+
+  -- (5) The repairs that were already there are still there: too short, too
+  --     long, and characters the server will not print.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_c::text, 'role', 'authenticated')::text, true);
+  FOREACH n IN ARRAY ARRAY['x', pg_catalog.repeat('L', 25), 'Bad<label>'] LOOP
+    v_json := public.publish_ghost(v_deck, n);
+    IF v_json->>'ok' <> 'true' OR v_json->>'label' <> 'Saved deck' THEN
+      RAISE EXCEPTION 'a label the server cannot print was not repaired (%): %', n, v_json;
+    END IF;
+  END LOOP;
+
+  RAISE NOTICE 'reserved gang name and ghost label assertions passed';
+END $$;
+SQL
+
+# The migration run again, as it would be on a database that has it: nothing
+# about the two functions changes, whether they are still there or have to be
+# made afresh. Made afresh, a function is born with the direct EXECUTE grant to
+# anon that the scaffold (and Supabase's default privileges) give every new
+# one, so this is also what shows the migration's own REVOKE and GRANT lines
+# put the grants back where the final definitions of both had them.
+reserved_catalog() {
+  "${PSQL[@]}" -tA <<'SQL'
+SELECT pg_catalog.string_agg(
+  p.oid::regprocedure::text
+    || ' md5=' || pg_catalog.md5(p.prosrc)
+    || ' acl=' || COALESCE((SELECT pg_catalog.string_agg(a::text, ',' ORDER BY a::text) FROM pg_catalog.unnest(p.proacl) AS a), '')
+    || ' cfg=' || COALESCE(p.proconfig::text, '')
+    || ' definer=' || p.prosecdef::text
+    || ' volatility=' || p.provolatile::text
+    || ' returns=' || pg_catalog.pg_get_function_result(p.oid),
+  E'\n' ORDER BY p.oid::regprocedure::text)
+FROM pg_catalog.pg_proc p
+WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('create_gang', 'publish_ghost');
+SQL
+}
+RESERVED_BEFORE=$(reserved_catalog)
+psql "$DB" -v ON_ERROR_STOP=1 -q --single-transaction -f supabase/migrations/20261212170000_reserved_names_everywhere.sql
+psql "$DB" -v ON_ERROR_STOP=1 -q --single-transaction -f supabase/migrations/20261212170000_reserved_names_everywhere.sql
+RESERVED_TWICE=$(reserved_catalog)
+"${PSQL[@]}" -c "DROP FUNCTION public.create_gang(TEXT, TEXT); DROP FUNCTION public.publish_ghost(INTEGER[], TEXT);"
+psql "$DB" -v ON_ERROR_STOP=1 -q --single-transaction -f supabase/migrations/20261212170000_reserved_names_everywhere.sql
+RESERVED_FRESH=$(reserved_catalog)
+if [ "$(printf '%s\n' "$RESERVED_BEFORE" | wc -l | tr -d ' ')" != "2" ] \
+   || [ "$RESERVED_TWICE" != "$RESERVED_BEFORE" ] || [ "$RESERVED_FRESH" != "$RESERVED_BEFORE" ]; then
+  echo "    FAIL the reserved-names migration is not idempotent, or does not restore the grants of the functions it makes afresh:" >&2
+  printf '%s\n' "--- before" "$RESERVED_BEFORE" "--- run twice" "$RESERVED_TWICE" "--- made afresh" "$RESERVED_FRESH" | sed 's/^/         /' >&2
+  exit 1
+fi
+
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_a UUID := '5b0d1000-0000-4000-8000-0000000000a1';
+  v_b UUID := '5b0d1000-0000-4000-8000-0000000000a2';
+  v_c UUID := '5b0d1000-0000-4000-8000-0000000000a3';
+  v_fn TEXT;
+BEGIN
+  -- Nothing stored was touched, however often the migration ran.
+  IF (SELECT name FROM public.gangs WHERE tag = 'OLDS') IS DISTINCT FROM 'Support'
+     OR (SELECT count(*) FROM public.gang_members m JOIN public.gangs g ON g.id = m.gang_id
+         WHERE g.tag = 'OLDS' AND m.user_id = v_b) <> 1 THEN
+    RAISE EXCEPTION 'a gang called Support from before the rule did not keep its name';
+  END IF;
+  IF (SELECT label FROM public.ghost_decks WHERE user_id = v_b) IS DISTINCT FROM 'Admin' THEN
+    RAISE EXCEPTION 'a deck labelled Admin from before the rule did not keep its label';
+  END IF;
+
+  -- The grants: a signed-in player and nobody else.
+  FOREACH v_fn IN ARRAY ARRAY['public.create_gang(text, text)', 'public.publish_ghost(integer[], text)'] LOOP
+    IF has_function_privilege('anon', v_fn, 'EXECUTE') OR NOT has_function_privilege('authenticated', v_fn, 'EXECUTE') THEN
+      RAISE EXCEPTION '% lost its grants: anon=%, authenticated=%', v_fn,
+        has_function_privilege('anon', v_fn, 'EXECUTE'), has_function_privilege('authenticated', v_fn, 'EXECUTE');
+    END IF;
+  END LOOP;
+
+  DELETE FROM public.rate_limits WHERE user_id IN (v_a, v_b, v_c);
+  DELETE FROM auth.users WHERE id IN (v_a, v_b, v_c);
+  RAISE NOTICE 'reserved-names migration assertions passed';
+END $$;
+SQL
+echo "    ok   reserved gang names are refused, reserved labels repaired, stored ones kept, and a rerun of the migration changes nothing"
+
 echo "==> Asserting a login's stored name is cleaned by the migration, and sync_links stores it clean"
 "${PSQL[@]}" <<'SQL'
 DO $$
@@ -3164,6 +3402,85 @@ BEGIN
   RAISE NOTICE 'handle visibility assertions passed';
 END $$;
 SQL
+
+echo "==> Asserting the handles_for_pals capability flag: seeded on with the rule, readable by clients, written by none"
+# The client prints its sentences about linked handles only when this row says
+# the server keeps the rule, because the client deploys at once and the
+# migration that changes find_players may be applied days later. So the row has
+# to arrive with the rule, be readable by the two roles a client signs in as,
+# and be writable by neither: a client able to set it could print a promise the
+# server does not keep.
+HANDLES_FLAG_STEP="$(awk '/^INSERT INTO public.feature_flags/ { on = 1 } on { print } on && /;$/ { exit }' supabase/migrations/20261212150200_handles_for_pals.sql)"
+test -n "$HANDLES_FLAG_STEP" || { echo "the handles migration lost its capability flag" >&2; exit 1; }
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_on     BOOLEAN;
+  v_desc   TEXT;
+  v_seen   BOOLEAN;
+  v_role   TEXT;
+  v_stmt   TEXT;
+  v_denied BOOLEAN;
+BEGIN
+  -- (1) Seeded on, and the description says which file it vouches for.
+  SELECT enabled, description INTO v_on, v_desc FROM public.feature_flags WHERE key = 'handles_for_pals';
+  IF NOT FOUND THEN RAISE EXCEPTION 'the handles_for_pals flag was not seeded'; END IF;
+  IF v_on IS NOT TRUE THEN RAISE EXCEPTION 'the handles_for_pals flag was seeded off'; END IF;
+  IF v_desc NOT LIKE '%20261212150200%' THEN
+    RAISE EXCEPTION 'the handles_for_pals flag does not name the migration it vouches for (%)', v_desc;
+  END IF;
+
+  -- (2) The anon key and a signed-in player both read it, as the client does.
+  FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    EXECUTE format('SET LOCAL ROLE %I', v_role);
+    SELECT enabled INTO v_seen FROM public.feature_flags WHERE key = 'handles_for_pals';
+    RESET ROLE;
+    IF v_seen IS DISTINCT FROM TRUE THEN
+      RAISE EXCEPTION '% could not read the handles_for_pals flag (saw %)', v_role, v_seen;
+    END IF;
+  END LOOP;
+
+  -- (3) Neither writes it: not to switch it off, not to remove it, not to
+  --     forge it over the top of the real one.
+  FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    FOREACH v_stmt IN ARRAY ARRAY[
+      $s$UPDATE public.feature_flags SET enabled = FALSE WHERE key = 'handles_for_pals'$s$,
+      $s$DELETE FROM public.feature_flags WHERE key = 'handles_for_pals'$s$,
+      $s$INSERT INTO public.feature_flags (key, enabled) VALUES ('handles_for_pals', FALSE) ON CONFLICT (key) DO UPDATE SET enabled = FALSE$s$
+    ] LOOP
+      v_denied := FALSE;
+      BEGIN
+        EXECUTE format('SET LOCAL ROLE %I', v_role);
+        EXECUTE v_stmt;
+      EXCEPTION WHEN insufficient_privilege THEN
+        v_denied := TRUE;
+      END;
+      RESET ROLE;
+      IF NOT v_denied THEN RAISE EXCEPTION '% could write the handles_for_pals flag: %', v_role, v_stmt; END IF;
+    END LOOP;
+  END LOOP;
+  IF (SELECT enabled FROM public.feature_flags WHERE key = 'handles_for_pals') IS NOT TRUE THEN
+    RAISE EXCEPTION 'a refused write still changed the handles_for_pals flag';
+  END IF;
+
+  RAISE NOTICE 'handles_for_pals flag assertions passed';
+END $$;
+SQL
+# The seed is the migration's own statement, replayed: it puts a missing row
+# back on, and leaves a flag the owner switched off exactly as they left it.
+"${PSQL[@]}" -c "UPDATE public.feature_flags SET enabled = FALSE WHERE key = 'handles_for_pals';"
+"${PSQL[@]}" -c "$HANDLES_FLAG_STEP"
+HANDLES_FLAG_KEPT=$("${PSQL[@]}" -tA -c "SELECT enabled FROM public.feature_flags WHERE key = 'handles_for_pals';")
+"${PSQL[@]}" -c "DELETE FROM public.feature_flags WHERE key = 'handles_for_pals';"
+"${PSQL[@]}" -c "$HANDLES_FLAG_STEP"
+HANDLES_FLAG_BACK=$("${PSQL[@]}" -tA -c "SELECT enabled FROM public.feature_flags WHERE key = 'handles_for_pals';")
+"${PSQL[@]}" -c "$HANDLES_FLAG_STEP"
+HANDLES_FLAG_ONCE=$("${PSQL[@]}" -tA -c "SELECT count(*) FROM public.feature_flags WHERE key = 'handles_for_pals';")
+if [ "$HANDLES_FLAG_KEPT" != "f" ] || [ "$HANDLES_FLAG_BACK" != "t" ] || [ "$HANDLES_FLAG_ONCE" != "1" ]; then
+  echo "    FAIL replaying the capability flag's seed: after the owner switched it off enabled=$HANDLES_FLAG_KEPT (expected f), after its row was lost enabled=$HANDLES_FLAG_BACK (expected t), rows after a third run=$HANDLES_FLAG_ONCE (expected 1)" >&2
+  exit 1
+fi
+echo "    ok   the flag is seeded on, read by both client roles, written by neither, and its seed respects a flag switched off"
 
 echo "==> Asserting export_my_data: what the account holds, other people by name only, no secrets"
 "${PSQL[@]}" <<'SQL'
@@ -6886,6 +7203,110 @@ BEGIN
   RAISE NOTICE 'reversal-clamp assertions passed';
 END $$;
 SQL
+
+echo "==> Asserting overlapping reversals, restores and spends agree on one answer (the row locks)"
+# reverse_gem_purchase locks the purchase row and then the buyer's balance row,
+# restore_gem_purchase locks the purchase row, and those three FOR UPDATEs are
+# all that make two webhook deliveries, or a delivery and a shortcut bought in
+# the same instant, agree. Every test above runs one session at a time, so none
+# of them would notice a lock gone. These are three real overlaps: each holder
+# sits asleep inside its open transaction while a second session runs, and each
+# case asserts the OUTCOME the lock buys. That the second session waited proves
+# nothing: without the lock it still waits, on the UPDATE's own row lock.
+#   (a) A shortcut is bought (160 -> 20) while the dispute's reversal runs.
+#       Without the balance lock the reversal read 160, tried to take 160, and
+#       the balance refused it with 23514; with it the reversal waits, reads 20
+#       and takes 20.
+#   (b) dispute.closed and dispute.funds_reinstated both restore one purchase.
+#       Without the purchase lock both read 'disputed' and the balance is
+#       credited twice (320 for a 160-gem sale).
+#   (c) A refund and a dispute both reverse one purchase. Without the purchase
+#       lock both read 'completed', the balance is taken from twice (320 to 0),
+#       and the second reason overwrites the first.
+# Every fixture id carries a per-run suffix, so a rerun against the same
+# database cannot meet the last run's rows.
+LK_RUN=$(printf '%04x' "$RANDOM")
+LK_SPEND="f1100000-0000-4000-8000-000000a1$LK_RUN"
+LK_RESTORE="f1100000-0000-4000-8000-000000a2$LK_RUN"
+LK_TWICE="f1100000-0000-4000-8000-000000a3$LK_RUN"
+"${PSQL[@]}" >/dev/null <<SQL
+INSERT INTO auth.users(id) VALUES ('$LK_SPEND'), ('$LK_RESTORE'), ('$LK_TWICE');
+SELECT public.fulfill_gem_purchase('$LK_SPEND', 'gems_medium', 160, 'cs_lk_spend_$LK_RUN', 799, 'pi_lk_spend_$LK_RUN');
+SELECT public.fulfill_gem_purchase('$LK_RESTORE', 'gems_medium', 160, 'cs_lk_restore_$LK_RUN', 799, 'pi_lk_restore_$LK_RUN');
+SELECT public.reverse_gem_purchase('pi_lk_restore_$LK_RUN', 'disputed');
+SELECT public.fulfill_gem_purchase('$LK_TWICE', 'gems_medium', 160, 'cs_lk_twice_a_$LK_RUN', 799, 'pi_lk_twice_a_$LK_RUN');
+SELECT public.fulfill_gem_purchase('$LK_TWICE', 'gems_medium', 160, 'cs_lk_twice_b_$LK_RUN', 799, 'pi_lk_twice_b_$LK_RUN');
+SQL
+
+"${PSQL[@]}" >/dev/null <<SQL &
+SET application_name = 'lock-spend-holder';
+BEGIN;
+UPDATE public.user_gems SET gems = gems - 140, updated_at = now() WHERE user_id = '$LK_SPEND';
+SELECT pg_sleep(4);
+COMMIT;
+SQL
+LK_HOLD_SPEND=$!
+"${PSQL[@]}" >/dev/null <<SQL &
+SET application_name = 'lock-restore-holder';
+BEGIN;
+SELECT public.restore_gem_purchase('pi_lk_restore_$LK_RUN');
+SELECT pg_sleep(4);
+COMMIT;
+SQL
+LK_HOLD_RESTORE=$!
+"${PSQL[@]}" >/dev/null <<SQL &
+SET application_name = 'lock-reverse-holder';
+BEGIN;
+SELECT public.reverse_gem_purchase('pi_lk_twice_a_$LK_RUN', 'refunded');
+SELECT pg_sleep(4);
+COMMIT;
+SQL
+LK_HOLD_REVERSE=$!
+for LK_NAME in lock-spend-holder lock-restore-holder lock-reverse-holder; do
+  wait_for_holder "$LK_NAME" || { wait "$LK_HOLD_SPEND" "$LK_HOLD_RESTORE" "$LK_HOLD_REVERSE" || true; exit 1; }
+done
+
+# All three second sessions start together, each in a session of its own;
+# the sqlstate verbosity makes an error print as its bare code (23514).
+LK_TMP=$(mktemp -d)
+( psql "$DB" -q -t -A -v VERBOSITY=sqlstate -c "SELECT public.reverse_gem_purchase('pi_lk_spend_$LK_RUN', 'disputed');" >"$LK_TMP/spend" 2>&1 || true ) &
+LK_SECOND_SPEND=$!
+( psql "$DB" -q -t -A -v VERBOSITY=sqlstate -c "SELECT public.restore_gem_purchase('pi_lk_restore_$LK_RUN');" >"$LK_TMP/restore" 2>&1 || true ) &
+LK_SECOND_RESTORE=$!
+( psql "$DB" -q -t -A -v VERBOSITY=sqlstate -c "SELECT public.reverse_gem_purchase('pi_lk_twice_a_$LK_RUN', 'disputed');" >"$LK_TMP/reverse" 2>&1 || true ) &
+LK_SECOND_REVERSE=$!
+wait "$LK_SECOND_SPEND" "$LK_SECOND_RESTORE" "$LK_SECOND_REVERSE"
+for LK_PID in "$LK_HOLD_SPEND" "$LK_HOLD_RESTORE" "$LK_HOLD_REVERSE"; do
+  wait "$LK_PID" || { echo "    FAIL a lock holder did not finish its transaction" >&2; exit 1; }
+done
+
+LK_SPEND_SAID=$(tail -n 1 "$LK_TMP/spend")
+LK_RESTORE_SAID=$(tail -n 1 "$LK_TMP/restore")
+LK_REVERSE_SAID=$(tail -n 1 "$LK_TMP/reverse")
+rm -rf "$LK_TMP"
+LK_SPEND_NOW=$("${PSQL[@]}" -tA -c "SELECT g.gems || '/' || coalesce(p.gems_reversed::text, 'null') FROM public.user_gems g JOIN public.purchases p ON p.user_id = g.user_id AND p.stripe_session_id = 'cs_lk_spend_$LK_RUN' WHERE g.user_id = '$LK_SPEND';")
+LK_RESTORE_NOW=$("${PSQL[@]}" -tA -c "SELECT gems FROM public.user_gems WHERE user_id = '$LK_RESTORE';")
+LK_REVERSE_NOW=$("${PSQL[@]}" -tA -c "SELECT g.gems || '/' || p.status FROM public.user_gems g JOIN public.purchases p ON p.user_id = g.user_id AND p.stripe_session_id = 'cs_lk_twice_a_$LK_RUN' WHERE g.user_id = '$LK_TWICE';")
+"${PSQL[@]}" >/dev/null <<SQL
+DELETE FROM public.purchases WHERE user_id IN ('$LK_SPEND', '$LK_RESTORE', '$LK_TWICE');
+DELETE FROM auth.users WHERE id IN ('$LK_SPEND', '$LK_RESTORE', '$LK_TWICE');
+SQL
+
+LK_FAILED=0
+if [ "$LK_SPEND_SAID" != "reversed" ] || [ "$LK_SPEND_NOW" != "0/20" ]; then
+  echo "    FAIL a reversal overlapping a spend: said '$LK_SPEND_SAID', balance/gems_reversed $LK_SPEND_NOW (expected reversed, 0/20: the 20 left, not the 160 bought)" >&2
+  LK_FAILED=1
+fi
+if [ "$LK_RESTORE_SAID" != "not_reversed" ] || [ "$LK_RESTORE_NOW" != "160" ]; then
+  echo "    FAIL two restores of one won dispute: the second said '$LK_RESTORE_SAID', balance $LK_RESTORE_NOW (expected not_reversed, 160 credited once)" >&2
+  LK_FAILED=1
+fi
+if [ "$LK_REVERSE_SAID" != "already_reversed" ] || [ "$LK_REVERSE_NOW" != "160/refunded" ]; then
+  echo "    FAIL two reversals of one payment: the second said '$LK_REVERSE_SAID', balance/status $LK_REVERSE_NOW (expected already_reversed, 160/refunded: taken from once, the first reason kept)" >&2
+  LK_FAILED=1
+fi
+if [ "$LK_FAILED" != "0" ]; then exit 1; fi
+echo "    ok   a reversal behind a spend took what was left, and a second restore and a second reversal found the purchase already done"
 
 echo "==> Asserting battle results are spaced and capped per account"
 "${PSQL[@]}" <<'SQL'

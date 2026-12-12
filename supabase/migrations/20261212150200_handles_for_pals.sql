@@ -186,3 +186,18 @@ $$;
 
 REVOKE ALL ON FUNCTION public.list_friend_requests() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.list_friend_requests() TO authenticated;
+
+-- A capability flag, for a client that deploys before this file is applied.
+-- The web client ships the moment it is merged; this migration reaches the
+-- database whenever the owner applies it, and until then find_players is the
+-- old one, which hands both handles to every stranger who searches. The
+-- sentences the client prints about linked handles (anyone else finds your
+-- Discord handle only by typing all of it; your X handle is for pals only) are
+-- true only on a database that holds this row, so the client reads it
+-- (src/lib/featureFlags.js) and says nothing until it is there. It is seeded in
+-- the same transaction that changes the function, so the row never exists
+-- without the rule it vouches for. Switching it off by hand hides the
+-- sentences, and replaying this file does not switch it back on.
+INSERT INTO public.feature_flags (key, enabled, description) VALUES
+  ('handles_for_pals', TRUE, 'find_players keeps linked handles from strangers (20261212150200)')
+ON CONFLICT (key) DO NOTHING;
