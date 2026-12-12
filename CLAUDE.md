@@ -274,8 +274,11 @@ both that and the cross-tab pickup.
 A reply that lands in a background tab has no focus event behind it, so
 `rehydrateSave()` (`src/lib/saveBinding.js`, skipped on the same own-save test)
 is the same re-read for code that writes after an await: `bindSaveToUser` calls
-it first, and `src/lib/applyServerBalances.js` calls it before it applies a
-server balance (`applyServerGems`, `applyPartyDoor`; see Monetization). **Any
+it first, `src/lib/applyServerBalances.js` calls it before it applies a
+server balance (`applyServerGems`, `applyPartyDoor`; see Monetization), and
+Player Stats calls it between a rename's answer and the write that adopts the
+server's spelling or puts the old name back (`PlayerStats.test.jsx` plays
+another tab's earnings in while the call is out). **Any
 write a late reply makes to the store has this exposure** and goes through
 there or calls `rehydrateSave` first. Direct callers of the reconcile actions
 remain in `settlePendingPurchase.js`, `PurchaseSuccess.jsx` and
@@ -586,7 +589,8 @@ controls.
 The manifest's shortcuts arrive as `?action=battle|shop|rewards`, and a ping's
 tap as `?social=room` (App reads and strips both once signed in). A friend's
 invite arrives as `?friend=<code>`, read before any effect strips the address and
-redeemed once the account exists (see Social identity and data export).
+redeemed once the account exists (`useFriendInvite`, `src/hooks/useFriendInvite.js`;
+see Social identity and data export).
 
 **A deploy under an open tab.** Chunk names are hashed and the old ones are gone
 after a deploy, so a lazy import in a tab that predates it fails.
@@ -1427,7 +1431,9 @@ the saver's tapes", "replay_unshare").
   second start and Save is disabled meanwhile), or a second save would take the
   first's unsettled name for "the name before" and an older answer would land on
   a newer save. The pencil opens the field on the name the store holds now, not
-  the one it was last closed on; `PlayerStats.test.jsx` pins both.
+  the one it was last closed on; `PlayerStats.test.jsx` pins both. The answer
+  is a write after an await, so it re-reads the save (`rehydrateSave`, see Two
+  tabs) before it asks whether the store still holds the applied name.
 - **Lifting a block.** `list_blocked_players()` (`20261212180000`) is the only
   way a client lists who it can unblock (`player_blocks` has no client grant):
   the caller's own blocks with the id `unblock_player` takes, newest first, 200
@@ -1450,13 +1456,23 @@ the saver's tapes", "replay_unshare").
   `'export'`, `'delete'` or `'staff'`, and `accountData.test.js` fails a call
   naming none). The shared `slow` line ("The bar needs a minute.") is still
   wrong for an hour or day window outside the invite and account paths (open).
-- **Invites and dares.** `inviteNotice` (`src/lib/social/inviteNotice.js`, wired
-  from App's effect) decides a `?friend=` link: a refusal is a queued
-  announcement; an answer that never came (offline, a server error,
-  `unavailable`) says nothing and keeps the stored code; a ruling clears it;
-  `redeemOnce` keeps one redemption per account and code in flight. The code
-  lives in App's state for the page's life, so another account signing in on the
-  same load redeems it too (open). A dare to a pal is only a message
+- **Invites and dares.** `inviteNotice` (`src/lib/social/inviteNotice.js`)
+  decides a `?friend=` link and `useFriendInvite` (`src/hooks/useFriendInvite.js`,
+  called from App) redeems it: a refusal is a queued announcement; an answer that
+  never came (offline, a server error, `unavailable`) says nothing and keeps the
+  code; `redeemOnce` keeps one redemption per account and code in flight. **A
+  ruling spends the link in all three places it is remembered**: the tab's stored
+  code, the address, and the hook's own copy (kept because a browser that refuses
+  storage still has to redeem it), and does so even for an account that signed
+  out while the call was out. App stays mounted across a sign-out, so a copy kept
+  past the ruling was redeemed again at every later sign-in on that page load:
+  the same account was told "You already took that invite" for a link it had not
+  just opened, and a different account was made the inviter's pal.
+  `useFriendInvite.test.jsx` pins each case and `inviteNotice.test.js` reads App
+  and the hook for the wiring. What stays open: a link nobody has ruled on stays
+  for the next sign-in on that page load whoever it is (an unanswered call is
+  retried by design), and a second account that signs in while the first's call
+  is still out has no ruling to stop it. A dare to a pal is only a message
   (`LIVE_DARE_NOTICE`): nothing fulfils `friend_challenges`.
 - **The export** (`export_my_data`, `20261212150300`) returns every user-keyed
   table's own rows: never a secret or a capability (keys, codes, payment
@@ -1512,17 +1528,30 @@ answers 503 "unconfigured"; the browser's half is `VITE_VAPID_PUBLIC_KEY`
   rows with it. Treat a sign-out that leaves the subscription behind as a defect.
 - **Signing in puts the subscription back.** The account's switch outlives a
   release, so once `my_notification_prefs` answers `enabled: true` the push
-  runtime calls `rearmPushSubscription({ userId })` (not awaited): bounded
+  runtime calls `rearmPushSubscription({ userId, since })` (not awaited): bounded
   (`REARM_TIMEOUT_MS`, 10 s), it never prompts or throws and does nothing
   without a granted permission, and it saves again only when the marker
   `terrible-teddies-push-registered` (localStorage beside the save, outside
   `SAVE_FIELDS`, wiped by `clearLocalAccount`) is missing, names another account
   or endpoint, or is older than `REARM_EVERY_MS` (12 h); the release and
-  `disablePushSubscription` remove it first.
+  `disablePushSubscription` remove it first. **`since` is the release count the
+  runtime read when it started** (`letGoMark()`, bumped by every release and
+  every Pings-off): a re-arm counts from there, not from its own start, because
+  the preferences answer that triggers it can land after the sign-out's release
+  and before the runtime is stopped, and a count taken then would not know push
+  had been let go of, so the departing account's subscription went back on the
+  device. A session that began before the last release declines with
+  `{ ok: true, rearmed: false, reason: 'let-go' }`.
 - **What Settings says.** Each reason turning pings on can be refused with has
   its line (`PUSH_NOTES`, `PUSH_NOTE_FALLBACK` in `src/lib/push/copy.js`), which
   `push/client.test.js` holds to what `enablePushSubscription` and the newest
-  `save_push_subscription` can answer. Settings offers only the kinds something
+  `save_push_subscription` can answer. `unavailable` ("Pings are not open on this
+  server yet.") is said only when the function is missing (404, PGRST202/205,
+  42883, 42P01) or the answer is not an answer; a call that did not work (no
+  network, a 5xx, a refused session) is `failed` ("The bar could not keep that
+  subscription. Try again in a moment."), and `saveNotificationPrefs` sorts its
+  errors the same way (its `failed` is Settings' "The bar could not save that.").
+  Settings offers only the kinds something
   sends: no "Your turn" switch (nothing calls `push_your_turn`), and the Dares
   line promises a dare or an accepted friend request, not a dare picked up
   (`accept_friend_challenge` has no caller). `Settings.pings.test.jsx` fails the

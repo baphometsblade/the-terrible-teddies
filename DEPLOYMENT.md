@@ -1120,13 +1120,17 @@ the server refuses, the toast says "Invite refused" with the reason: their own
 invite, one already taken, a code the bar has no record of, one used 40 times,
 a block between the two, or the ten tries a day (`src/lib/social/inviteNotice.js`).
 An answer that never came (offline, a server error, the migration missing) says
-nothing and keeps the code for the next start. `App.jsx` documents the
-befriending as the intended behaviour. A redeemer can use a code once, and a
+nothing and keeps the code for the next start. `App.jsx` and
+`src/hooks/useFriendInvite.js` document the befriending as the intended
+behaviour. A redeemer can use a code once, and a
 code works for 40 redemptions. The alternative is a card that names the inviter
 and asks "Take it" or "Not now". That reverses documented behaviour, so it needs
-your agreement. One open item beside it: the code is held in memory for the life
-of the page, so a different account that signs in on the same page load redeems
-the same code.
+your agreement. What is left open beside it is narrow: a link the server has not
+ruled on (no answer, a server error, the migration missing) stays for the next
+sign-in on that page load, whoever signs in, because retrying is the point; a
+link the server *did* rule on is spent in the tab's storage, in the address and
+in the page's memory (`src/hooks/useFriendInvite.js`), so a later sign-in on the
+same page load, by the same account or another, does not redeem it again.
 
 **Discord guild lists are the caller's word.** `remember_guilds` stores whatever
 guild ids a signed-in player sends, never checking them with Discord, so

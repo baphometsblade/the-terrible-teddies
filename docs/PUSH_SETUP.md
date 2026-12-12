@@ -359,7 +359,8 @@ exists for it.
 | `install` | Add to Home Screen to get pings. Safari only rings an installed app. | iPhone or iPad in a Safari tab, not on the Home Screen; the same sentence also stands above the switches while that is so |
 | `denied` | The browser said no. The toggle stays off. | the permission prompt was refused or dismissed, or the browser's site settings already block notifications |
 | `unsupported` | This browser's push service is not one the bar can reach. The toggle stays off. | the browser has no push (the standing line below says so), or the account answered `unsupported`: a host off the list, see "Which push services are allowed" |
-| `unavailable` | Pings are not open on this server yet. | the save call failed or its function does not exist: the push migration is not applied, or the server could not be reached |
+| `unavailable` | Pings are not open on this server yet. | the save call's function does not exist (HTTP 404, or PostgREST `PGRST202`/`PGRST205`, or Postgres `42883`/`42P01`): the push migration is not applied; or the answer was not an answer (a body of the wrong shape) |
+| `failed` | The bar could not keep that subscription. Try again in a moment. | the save call did not work: no network, a server error (5xx), or a session the server refused (`42501`, 403). Nothing says the migration is missing, so the line does not say the server is not open |
 | `slow` | Too many tries this hour. Try again in an hour. | the account's ten saves an hour (`push_sub`) are used up |
 | `missing` | The browser gave the bar a subscription it could not use. The toggle stays off. | an endpoint that is not `https://` or is over 2000 characters, or a key outside 8 to 200 characters |
 | any other | The bar could not keep that subscription. | `PUSH_NOTE_FALLBACK`: a reason this bundle has no line for (a server newer than the browser's copy of the game), or a browser that threw instead of answering |
@@ -371,12 +372,14 @@ console and shows the fallback line, so the switch never snaps back in silence.
 
 When the subscription was saved and the preferences were not, the line says how
 the save failed. "Pings are not open on this server yet." is the `unavailable`
-line again: the `set_notification_prefs` call failed (the function is missing,
-the server could not be reached, or the session was refused) or answered
-something that is not an object, so it does not prove a migration is missing.
-"The bar could not save that." is the function's own refusal: `slow` (more than
+line again, and only for a `set_notification_prefs` that does not exist (the
+same codes as the table above) or that answered something that is not an
+object. "The bar could not save that." covers everything else: the function's
+own refusal, `slow` (more than
 30 preference saves an hour, `push_pref`) or `missing` (a quiet-hours bound
-outside 0 to 23, or a time-zone offset outside 840 minutes either way). The
+outside 0 to 23, or a time-zone offset outside 840 minutes either way), and a
+call that did not work (`failed`: no network, a server error, a refused
+session), since none of those proves a migration is missing. The
 switch stays off and the device's row stays on the account; with the account's
 switch off nothing is sent to it.
 
@@ -489,7 +492,8 @@ Signing back in: when the game starts its push runtime for a signed-in account
 (`startPushRuntime`, from an App effect keyed on the user id and the access
 token, so on a sign-in, on a page load with a stored session and on each token
 refresh) and `my_notification_prefs` answers `enabled: true`, it calls
-`rearmPushSubscription({ userId })` and does not wait for it. The release left
+`rearmPushSubscription({ userId, since })` and does not wait for it (`since` is
+explained below). The release left
 the account's switch on and the browser without a subscription, so without the
 re-arm a player who signs out and in finds Pings on in Settings and nothing
 arriving.
@@ -520,6 +524,21 @@ its next step if push is let go of while it works (the release, or Pings turned
 off), because saving after that would undo it. The runtime does not read its
 answer, so a re-arm that fails shows nothing to the player and writes nothing
 to the log.
+
+What "let go of while it works" is measured from: the client counts every
+release and every Pings-off (`letGoMark()` in `src/lib/push/client.js`), and the
+runtime reads that count **when it starts** and hands it to the re-arm as
+`since`. A re-arm that began counting at its own start would miss the case that
+matters: the preferences answer that triggers it can land after the sign-out's
+release and before the runtime has been stopped, and by then nothing has been
+let go of *since the re-arm began*, so the departing account's subscription went
+back on the device (and a row for it on the account). With `since` that session
+declines before it asks the browser anything and answers `{ ok: true, rearmed:
+false, reason: 'let-go' }`, with no lookup, no save and no marker. A session
+that starts after the release (the next sign-in) has the newer count and re-arms
+as before.
+`src/lib/push/runtime.test.js` pins that the mark is read at the start and
+passed on once; `client.test.js` pins the decline.
 
 In-between states. The release and the re-arm are client code and need no
 migration, function or secret: `delete_push_subscription` and
