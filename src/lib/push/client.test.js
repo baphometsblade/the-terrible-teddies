@@ -2,11 +2,14 @@ import { readdirSync, readFileSync } from 'fs';
 import { resolve } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../supabase.js', () => ({ supabase: { rpc: vi.fn() } }));
+// `auth.getSession` is what turning pings on reads to name the account in the
+// marker it leaves for the re-arm.
+vi.mock('../supabase.js', () => ({ supabase: { rpc: vi.fn(), auth: { getSession: vi.fn() } } }));
 
 import { supabase } from '../supabase.js';
 import {
-  disablePushSubscription, enablePushSubscription, releasePushForSignOut,
+  PUSH_MARKER_KEY, REARM_EVERY_MS, REARM_TIMEOUT_MS,
+  disablePushSubscription, enablePushSubscription, rearmPushSubscription, releasePushForSignOut,
 } from './client.js';
 import { PUSH_NOTES } from './copy.js';
 
@@ -372,5 +375,747 @@ describe('the reasons a refusal arrives with', () => {
     }
     supabase.rpc.mockResolvedValue({ data: { ok: true }, error: null });
     await expect(enablePushSubscription()).resolves.toEqual({ ok: true, endpoint: ENDPOINT });
+  });
+});
+
+// Signing out lets this browser's subscription go and leaves the account's own
+// pings switch on, so a sign-in that finds the switch on has to put the
+// subscription back: with no prompt, and no more often than the account's
+// pace allows. What it says it will not do is pinned here path by path, and
+// the marker that spares it the saves is pinned from both ends: written by
+// turning pings on and by the re-arm itself, removed by every release.
+const USER = '11111111-1111-4111-8111-111111111111';
+const OTHER_USER = '22222222-2222-4222-8222-222222222222';
+const OTHER_ENDPOINT = 'https://updates.push.services.mozilla.com/wpush/v2/device-two';
+const VAPID_KEY = 'A'.repeat(40);
+const KEYS = { p256dh: 'p256dh-key-0001', auth: 'auth-key-0001' };
+const SAVED = { data: { ok: true }, error: null };
+const SESSION = { data: { session: { user: { id: USER } } } };
+const NOW = new Date('2026-12-12T12:00:00.000Z');
+const IPHONE_TAB = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148';
+
+// A subscription whose endpoint is the one asked for, all the way through.
+const subscriptionAt = (endpoint) => subscriptionOf({ endpoint, toJSON: () => ({ endpoint, keys: KEYS }) });
+
+// A browser that has been given the permission, holding `held` (nothing, with
+// null) and handing out `given` when asked to subscribe. Returns its push
+// manager, whose calls are what the tests read.
+const armedBrowser = ({
+  held = subscriptionAt(ENDPOINT), given = subscriptionAt(ENDPOINT), workers, permission = 'granted',
+} = {}) => {
+  vi.stubEnv('VITE_VAPID_PUBLIC_KEY', VAPID_KEY);
+  const pushManager = {
+    getSubscription: vi.fn(async () => held),
+    subscribe: vi.fn(async () => given),
+  };
+  pushingBrowser({ pushManager }, workers);
+  globalThis.Notification.permission = permission;
+  return pushManager;
+};
+
+const stored = () => JSON.parse(localStorage.getItem(PUSH_MARKER_KEY));
+const keep = (over = {}) => localStorage.setItem(
+  PUSH_MARKER_KEY,
+  JSON.stringify({ uid: USER, endpoint: ENDPOINT, at: NOW.getTime(), ...over }),
+);
+const saveCall = (endpoint = ENDPOINT) => [
+  'save_push_subscription',
+  { p_endpoint: endpoint, p_p256dh: KEYS.p256dh, p_auth: KEYS.auth },
+];
+const refuseStorage = () => { throw new DOMException('denied', 'SecurityError'); };
+// jsdom queues its `storage` event on a zero-delay timer of its own for every
+// write to the storage, so the clock is moved by nothing before looking: what
+// is left after that is a timer someone set to wait longer, a deadline that was
+// not cleared.
+const timersLeft = async () => {
+  await vi.advanceTimersByTimeAsync(0);
+  return vi.getTimerCount();
+};
+
+const deferred = () => {
+  let answer;
+  const promise = new Promise((resolve) => { answer = resolve; });
+  return { promise, answer };
+};
+
+// A browser and an account in which one step is slow. A re-arm waits there
+// until `answer` hands it what it asked for; every other call, a release's own
+// included, is answered at once. `reached` says the slow step is in progress,
+// and `answer` is the one that comes after the player has moved on: nothing
+// held (so the next step would subscribe), a subscription (so it would save),
+// or a save that went through (so it would mark).
+const SLOW_STEPS = ['getSubscription', 'subscribe', 'the save'];
+const slowAt = (step) => {
+  const late = deferred();
+  if (step === 'getSubscription') {
+    const pushManager = armedBrowser({ held: null });
+    pushManager.getSubscription.mockReturnValueOnce(late.promise);
+    return {
+      pushManager,
+      reached: () => expect(pushManager.getSubscription).toHaveBeenCalledTimes(1),
+      answer: () => late.answer(null),
+    };
+  }
+  if (step === 'subscribe') {
+    const pushManager = armedBrowser({ held: null });
+    pushManager.subscribe.mockReturnValueOnce(late.promise);
+    return {
+      pushManager,
+      reached: () => expect(pushManager.subscribe).toHaveBeenCalledTimes(1),
+      answer: () => late.answer(subscriptionAt(OTHER_ENDPOINT)),
+    };
+  }
+  const pushManager = armedBrowser();
+  supabase.rpc.mockReturnValueOnce(late.promise);
+  return {
+    pushManager,
+    reached: () => expect(supabase.rpc).toHaveBeenCalledTimes(1),
+    answer: () => late.answer(SAVED),
+  };
+};
+
+describe('re-arming an account that has pings on', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    supabase.rpc.mockResolvedValue(SAVED);
+    supabase.auth.getSession.mockReset().mockResolvedValue(SESSION);
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('keeps one marker per browser, and saves no more than twice a day', () => {
+    expect(PUSH_MARKER_KEY).toBe('terrible-teddies-push-registered');
+    expect(REARM_EVERY_MS).toBe(12 * 60 * 60 * 1000);
+  });
+
+  describe('rearmPushSubscription', () => {
+    afterEach(() => {
+      // Whatever path a test took, the player was never asked for anything.
+      const asked = globalThis.Notification?.requestPermission;
+      if (asked) expect(asked).not.toHaveBeenCalled();
+    });
+
+    describe('leaves everything alone', () => {
+      // Nothing was looked up, subscribed or saved.
+      const untouched = async (pushManager) => {
+        expect(pushManager.getSubscription).not.toHaveBeenCalled();
+        expect(pushManager.subscribe).not.toHaveBeenCalled();
+        expect(supabase.rpc).not.toHaveBeenCalled();
+        expect(localStorage.getItem(PUSH_MARKER_KEY)).toBeNull();
+        expect(await timersLeft()).toBe(0);
+      };
+
+      it.each([
+        ['no options at all', undefined],
+        ['null', null],
+        ['no userId', {}],
+        ['an empty userId', { userId: '' }],
+        ['a userId that is not text', { userId: 42 }],
+      ])('with no account to put it on (%s)', async (_name, options) => {
+        const pushManager = armedBrowser();
+
+        await expect(rearmPushSubscription(options)).resolves.toEqual({ ok: true, rearmed: false, reason: 'no-user' });
+        expect(navigator.serviceWorker.getRegistration).not.toHaveBeenCalled();
+        await untouched(pushManager);
+      });
+
+      it('where pings are not switched on for the bar (no VAPID key)', async () => {
+        const pushManager = armedBrowser();
+        vi.stubEnv('VITE_VAPID_PUBLIC_KEY', '');
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: false, reason: 'unsupported' });
+        expect(navigator.serviceWorker.getRegistration).not.toHaveBeenCalled();
+        await untouched(pushManager);
+      });
+
+      it.each([
+        ['Notification', ['Notification']],
+        ['PushManager', ['PushManager']],
+        ['a service worker', ['serviceWorker']],
+      ])('in a browser with no %s', async (_name, lacks) => {
+        vi.stubEnv('VITE_VAPID_PUBLIC_KEY', VAPID_KEY);
+        const pushManager = { getSubscription: vi.fn(), subscribe: vi.fn() };
+        pushingBrowser({ pushManager }, {}, lacks);
+        if (globalThis.Notification) globalThis.Notification.permission = 'granted';
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: false, reason: 'unsupported' });
+        await untouched(pushManager);
+      });
+
+      it('in a browser with no push at all (jsdom)', async () => {
+        vi.stubEnv('VITE_VAPID_PUBLIC_KEY', VAPID_KEY);
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: false, reason: 'unsupported' });
+        expect(supabase.rpc).not.toHaveBeenCalled();
+      });
+
+      it('on an iPhone tab that is not on the Home Screen', async () => {
+        const pushManager = armedBrowser();
+        Object.defineProperty(navigator, 'userAgent', { value: IPHONE_TAB, configurable: true });
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: false, reason: 'install' });
+        await untouched(pushManager);
+      });
+
+      it.each(['default', 'denied'])('while the permission is %s, which subscribing would ask about', async (permission) => {
+        const pushManager = armedBrowser({ held: null, permission });
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: false, reason: 'permission' });
+        expect(navigator.serviceWorker.getRegistration).not.toHaveBeenCalled();
+        await untouched(pushManager);
+      });
+
+      it('when no worker is registered, without waiting for `ready`, which never settles then', async () => {
+        vi.stubEnv('VITE_VAPID_PUBLIC_KEY', VAPID_KEY);
+        pushingBrowser(undefined, { ready: NEVER() });
+        globalThis.Notification.permission = 'granted';
+
+        // No clock is moved: an answer that waited on `ready` would never come.
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: false, reason: 'no-worker' });
+        expect(supabase.rpc).not.toHaveBeenCalled();
+        expect(await timersLeft()).toBe(0);
+      });
+
+      it('when the browser has no lookup for the registration, and still does not wait for `ready`', async () => {
+        vi.stubEnv('VITE_VAPID_PUBLIC_KEY', VAPID_KEY);
+        pushingBrowser(undefined, { getRegistration: undefined, ready: NEVER() });
+        globalThis.Notification.permission = 'granted';
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: false, reason: 'no-worker' });
+        expect(supabase.rpc).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('puts the subscription back', () => {
+      it('by saving the one the browser holds, when nothing has been saved for the account', async () => {
+        const pushManager = armedBrowser();
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: true });
+        expect(pushManager.subscribe).not.toHaveBeenCalled();
+        expect(supabase.rpc).toHaveBeenCalledTimes(1);
+        expect(supabase.rpc).toHaveBeenCalledWith(...saveCall());
+        expect(stored()).toEqual({ uid: USER, endpoint: ENDPOINT, at: NOW.getTime() });
+        expect(await timersLeft()).toBe(0);
+      });
+
+      it('by subscribing, on the permission it already has, when the browser holds none, and saving that', async () => {
+        const pushManager = armedBrowser({ held: null, given: subscriptionAt(OTHER_ENDPOINT) });
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: true });
+        expect(pushManager.subscribe).toHaveBeenCalledTimes(1);
+        // 30 bytes: the 40 characters of the key, decoded.
+        expect(pushManager.subscribe).toHaveBeenCalledWith({ userVisibleOnly: true, applicationServerKey: new Uint8Array(30) });
+        expect(supabase.rpc).toHaveBeenCalledTimes(1);
+        expect(supabase.rpc).toHaveBeenCalledWith(...saveCall(OTHER_ENDPOINT));
+        expect(stored()).toEqual({ uid: USER, endpoint: OTHER_ENDPOINT, at: NOW.getTime() });
+      });
+
+      it('and a player who signs out and back in on the same push endpoint gets a save, not a skip', async () => {
+        // Sign-out removes the marker whatever the browser goes on to say, so a
+        // push service that hands the same endpoint back to the next subscribe
+        // cannot make the account's deleted row look fresh.
+        armedBrowser();
+        keep();
+        supabase.rpc.mockResolvedValue(ROW_GONE);
+        await releasePushForSignOut();
+        supabase.rpc.mockReset().mockResolvedValue(SAVED);
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: true });
+        expect(supabase.rpc).toHaveBeenCalledWith(...saveCall());
+      });
+    });
+
+    describe('keeps to the marker of the last save', () => {
+      it('and makes no call at all while it is for this account and this endpoint and is fresh', async () => {
+        const pushManager = armedBrowser();
+        keep({ at: NOW.getTime() - 60_000 });
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: false, reason: 'fresh' });
+        expect(supabase.rpc).not.toHaveBeenCalled();
+        expect(pushManager.subscribe).not.toHaveBeenCalled();
+        // A skip is not a save: the marker is as it was, so the day's clock runs on.
+        expect(stored().at).toBe(NOW.getTime() - 60_000);
+      });
+
+      it.each([
+        ['just made', 0, true],
+        ['a moment under the limit', REARM_EVERY_MS - 1, true],
+        ['exactly the limit', REARM_EVERY_MS, true],
+        ['a moment past the limit', REARM_EVERY_MS + 1, false],
+        ['days old', 3 * REARM_EVERY_MS, false],
+      ])('treats a marker %s as %s', async (_name, age, fresh) => {
+        armedBrowser();
+        keep({ at: NOW.getTime() - age });
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual(
+          fresh ? { ok: true, rearmed: false, reason: 'fresh' } : { ok: true, rearmed: true },
+        );
+        expect(supabase.rpc).toHaveBeenCalledTimes(fresh ? 0 : 1);
+        // A save renews the marker; a skip leaves it.
+        expect(stored().at).toBe(fresh ? NOW.getTime() - age : NOW.getTime());
+      });
+
+      it('and does not trust a marker dated after now, which a clock set back would leave', async () => {
+        armedBrowser();
+        keep({ at: NOW.getTime() + 1 });
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: true });
+        expect(stored().at).toBe(NOW.getTime());
+      });
+
+      it('saves again for another account, and the marker then names this one', async () => {
+        armedBrowser();
+        keep({ uid: OTHER_USER });
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: true });
+        expect(supabase.rpc).toHaveBeenCalledWith(...saveCall());
+        expect(stored()).toEqual({ uid: USER, endpoint: ENDPOINT, at: NOW.getTime() });
+      });
+
+      it('saves again when the push service has rotated the endpoint, and the marker then names the new one', async () => {
+        armedBrowser({ held: subscriptionAt(OTHER_ENDPOINT) });
+        keep({ endpoint: ENDPOINT });
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: true });
+        expect(supabase.rpc).toHaveBeenCalledWith(...saveCall(OTHER_ENDPOINT));
+        expect(stored()).toEqual({ uid: USER, endpoint: OTHER_ENDPOINT, at: NOW.getTime() });
+      });
+
+      it.each([
+        ['text that is not JSON', 'not json'],
+        ['JSON of the wrong kind', '[]'],
+        ['null', 'null'],
+        ['an empty object', '{}'],
+        ['no time', JSON.stringify({ uid: USER, endpoint: ENDPOINT })],
+        ['a time that is text', JSON.stringify({ uid: USER, endpoint: ENDPOINT, at: 'yesterday' })],
+        // Would pass for a number in the age arithmetic, so only the shape check stops it.
+        ['a time that is a number written as text', JSON.stringify({ uid: USER, endpoint: ENDPOINT, at: String(NOW.getTime()) })],
+        ['an account that is not text', JSON.stringify({ uid: 7, endpoint: ENDPOINT, at: NOW.getTime() })],
+        ['an endpoint that is not text', JSON.stringify({ uid: USER, endpoint: null, at: NOW.getTime() })],
+      ])('saves, and writes a marker that can be read, over %s', async (_name, raw) => {
+        armedBrowser();
+        localStorage.setItem(PUSH_MARKER_KEY, raw);
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: true });
+        expect(stored()).toEqual({ uid: USER, endpoint: ENDPOINT, at: NOW.getTime() });
+      });
+    });
+
+    describe('when the save does not land', () => {
+      const stale = () => NOW.getTime() - 2 * REARM_EVERY_MS;
+
+      it.each([
+        ['the database has not got the function', NO_SUCH_FUNCTION, 'unavailable'],
+        ['the account said it is too soon', { data: { ok: false, reason: 'slow' }, error: null }, 'slow'],
+        ['the account said the subscription is no use', { data: { ok: false, reason: 'missing' }, error: null }, 'missing'],
+        ['the account said the push service is not one it sends through', { data: { ok: false, reason: 'unsupported' }, error: null }, 'unsupported'],
+        ['the account gave a reason this page has not met', { data: { ok: false, reason: 'capped' }, error: null }, 'capped'],
+        ['the account said no without a reason', { data: { ok: false }, error: null }, 'unavailable'],
+        ['the account answered nothing', { data: null, error: null }, 'unavailable'],
+        ['the account answered something that is not an answer', { data: 'ok', error: null }, 'unavailable'],
+        ['the account said ok in a way that is not true', { data: { ok: 1 }, error: null }, 'unavailable'],
+      ])('says so, leaves no marker, and does not throw, when %s', async (_name, answer, reason) => {
+        armedBrowser();
+        supabase.rpc.mockResolvedValue(answer);
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: false, rearmed: false, reason });
+        expect(localStorage.getItem(PUSH_MARKER_KEY)).toBeNull();
+      });
+
+      it.each([
+        ['the request itself fails', () => supabase.rpc.mockRejectedValue(new Error('Failed to fetch'))],
+        ['the client answers nothing at all', () => supabase.rpc.mockReturnValue(undefined)],
+      ])('says so and does not throw when %s', async (_name, answer) => {
+        armedBrowser();
+        answer();
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: false, rearmed: false, reason: 'failed' });
+        expect(localStorage.getItem(PUSH_MARKER_KEY)).toBeNull();
+      });
+
+      it('does not renew an old marker, so the next call tries again', async () => {
+        armedBrowser();
+        keep({ at: stale() });
+        supabase.rpc.mockResolvedValue({ data: { ok: false, reason: 'slow' }, error: null });
+
+        await rearmPushSubscription({ userId: USER });
+
+        expect(stored().at).toBe(stale());
+        supabase.rpc.mockResolvedValue(SAVED);
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: true });
+        expect(supabase.rpc).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    describe('never throws', () => {
+      it.each([
+        ['the lookup of the registration rejects', () => {
+          vi.stubEnv('VITE_VAPID_PUBLIC_KEY', VAPID_KEY);
+          pushingBrowser(undefined, { getRegistration: vi.fn(async () => { throw new Error('SecurityError'); }) });
+          globalThis.Notification.permission = 'granted';
+        }],
+        ['getSubscription rejects', () => armedBrowser().getSubscription.mockRejectedValue(new Error('InvalidStateError'))],
+        ['getSubscription throws at once', () => armedBrowser().getSubscription.mockImplementation(() => { throw new Error('sync'); })],
+        ['subscribe rejects (a push service that is switched off)', () => {
+          armedBrowser({ held: null }).subscribe.mockRejectedValue(new Error('Registration failed - push service error'));
+        }],
+        ['the key the page was built with is not base64', () => {
+          armedBrowser({ held: null });
+          vi.stubEnv('VITE_VAPID_PUBLIC_KEY', '!'.repeat(40));
+        }],
+        ['the subscription cannot say what it is', () => {
+          armedBrowser({ held: subscriptionOf({ toJSON: () => { throw new Error('no json'); } }) });
+        }],
+      ])('and says so, with nothing saved, when %s', async (_name, install) => {
+        install();
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: false, rearmed: false, reason: 'failed' });
+        expect(supabase.rpc).not.toHaveBeenCalled();
+        expect(localStorage.getItem(PUSH_MARKER_KEY)).toBeNull();
+        expect(await timersLeft()).toBe(0);
+      });
+
+      it('when reading the service worker itself throws (a sandboxed frame)', async () => {
+        vi.stubEnv('VITE_VAPID_PUBLIC_KEY', VAPID_KEY);
+        vi.stubGlobal('Notification', Object.assign(function Notification() {}, { permission: 'granted' }));
+        vi.stubGlobal('PushManager', function PushManager() {});
+        Object.defineProperty(navigator, 'serviceWorker', {
+          get() { throw new DOMException('sandboxed', 'SecurityError'); },
+          configurable: true,
+        });
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: false, rearmed: false, reason: 'failed' });
+      });
+
+      it('when reading the permission throws', async () => {
+        armedBrowser();
+        Object.defineProperty(globalThis.Notification, 'permission', {
+          get() { throw new DOMException('denied', 'SecurityError'); },
+          configurable: true,
+        });
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: false, rearmed: false, reason: 'failed' });
+        expect(supabase.rpc).not.toHaveBeenCalled();
+      });
+
+      it('and saves on every call, with no marker to go by, when the storage refuses every touch', async () => {
+        armedBrowser();
+        ['getItem', 'setItem', 'removeItem'].forEach((name) => vi.spyOn(Storage.prototype, name).mockImplementation(refuseStorage));
+
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: true });
+        await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: true });
+
+        expect(supabase.rpc).toHaveBeenCalledTimes(2);
+      });
+
+      it('and saves, with no marker to go by, when the storage object itself cannot be reached', async () => {
+        armedBrowser();
+        const descriptor = Object.getOwnPropertyDescriptor(window, 'localStorage');
+        Object.defineProperty(window, 'localStorage', { configurable: true, get: refuseStorage });
+        try {
+          // Reaching it throws here too, which is the case being run.
+          expect(() => localStorage).toThrow();
+
+          await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: true });
+          await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: true });
+        } finally {
+          Object.defineProperty(window, 'localStorage', descriptor);
+        }
+        expect(supabase.rpc).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    describe('is bounded', () => {
+      // A call that waits on `hang` for good, given a deadline of `timeoutMs`.
+      const hangs = (name, hang) => ({ name, hang });
+      it.each([
+        hangs('the lookup of the registration', () => {
+          vi.stubEnv('VITE_VAPID_PUBLIC_KEY', VAPID_KEY);
+          pushingBrowser(undefined, { getRegistration: NEVER });
+          globalThis.Notification.permission = 'granted';
+        }),
+        hangs('getSubscription', () => armedBrowser().getSubscription.mockImplementation(NEVER)),
+        hangs('subscribe', () => armedBrowser({ held: null }).subscribe.mockImplementation(NEVER)),
+        hangs('the account', () => {
+          armedBrowser();
+          supabase.rpc.mockImplementation(NEVER);
+        }),
+      ])('and gives up at the deadline when $name never answers', async ({ hang }) => {
+        hang();
+
+        let settled = false;
+        const rearm = rearmPushSubscription({ userId: USER, timeoutMs: 3000 });
+        rearm.then(() => { settled = true; });
+        await vi.advanceTimersByTimeAsync(2999);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+
+        await expect(rearm).resolves.toEqual({ ok: false, rearmed: false, reason: 'timeout' });
+        // Nothing was saved, so no marker was written, and no timer outlives it.
+        expect(localStorage.getItem(PUSH_MARKER_KEY)).toBeNull();
+        expect(await timersLeft()).toBe(0);
+      });
+
+      it('and waits REARM_TIMEOUT_MS when it is not told otherwise', async () => {
+        armedBrowser().getSubscription.mockImplementation(NEVER);
+
+        let settled = false;
+        const rearm = rearmPushSubscription({ userId: USER });
+        rearm.then(() => { settled = true; });
+        await vi.advanceTimersByTimeAsync(REARM_TIMEOUT_MS - 1);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+
+        await expect(rearm).resolves.toEqual({ ok: false, rearmed: false, reason: 'timeout' });
+      });
+
+      it('and leaves no timer running once the work has answered first', async () => {
+        armedBrowser();
+
+        await rearmPushSubscription({ userId: USER });
+
+        expect(await timersLeft()).toBe(0);
+      });
+
+      // A call that has told its caller it timed out goes no further: the
+      // account signed in by the time a slow answer arrives may not be the one
+      // it began for, and the session that asked for it may be over.
+      it.each(SLOW_STEPS)('and does nothing more when %s answers after the deadline', async (step) => {
+        const { pushManager, reached, answer } = slowAt(step);
+        const rearm = rearmPushSubscription({ userId: USER, timeoutMs: 3000 });
+        await vi.advanceTimersByTimeAsync(0);
+        reached();
+        await vi.advanceTimersByTimeAsync(3000);
+        await expect(rearm).resolves.toEqual({ ok: false, rearmed: false, reason: 'timeout' });
+        const subscribed = pushManager.subscribe.mock.calls.length;
+        const saved = supabase.rpc.mock.calls.length;
+
+        answer();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(pushManager.subscribe).toHaveBeenCalledTimes(subscribed);
+        expect(supabase.rpc).toHaveBeenCalledTimes(saved);
+        expect(localStorage.getItem(PUSH_MARKER_KEY)).toBeNull();
+        expect(await timersLeft()).toBe(0);
+      });
+    });
+  });
+
+  describe('turning pings on', () => {
+    // The Settings switch asks for the permission, so this is the one place a
+    // request for it is expected.
+    const turnOn = () => enablePushSubscription();
+
+    it('leaves the marker for the account that is signed in, as the re-arm would', async () => {
+      armedBrowser();
+
+      await expect(turnOn()).resolves.toEqual({ ok: true, endpoint: ENDPOINT });
+
+      await vi.waitFor(() => expect(stored()).toEqual({ uid: USER, endpoint: ENDPOINT, at: NOW.getTime() }));
+    });
+
+    it('so that a sign-in right after has nothing to save', async () => {
+      armedBrowser();
+      await turnOn();
+      await vi.waitFor(() => expect(stored()).not.toBeNull());
+      supabase.rpc.mockClear();
+
+      await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: false, reason: 'fresh' });
+      expect(supabase.rpc).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['the database has not got the function', NO_SUCH_FUNCTION],
+      ['the account said it is too soon', { data: { ok: false, reason: 'slow' }, error: null }],
+      ['the account said the push service is not one it sends through', { data: { ok: false, reason: 'unsupported' }, error: null }],
+      ['the account answered nothing', { data: null, error: null }],
+    ])('leaves no marker when %s', async (_name, answer) => {
+      armedBrowser();
+      supabase.rpc.mockResolvedValue(answer);
+
+      await turnOn();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(localStorage.getItem(PUSH_MARKER_KEY)).toBeNull();
+      expect(supabase.auth.getSession).not.toHaveBeenCalled();
+    });
+
+    it('leaves no marker when the browser said no', async () => {
+      armedBrowser();
+      globalThis.Notification.requestPermission.mockResolvedValue('denied');
+
+      await expect(turnOn()).resolves.toEqual({ ok: false, reason: 'denied' });
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(localStorage.getItem(PUSH_MARKER_KEY)).toBeNull();
+    });
+
+    it.each([
+      ['there is no session', () => supabase.auth.getSession.mockResolvedValue({ data: { session: null } })],
+      ['the session has no account in it', () => supabase.auth.getSession.mockResolvedValue({ data: { session: {} } })],
+      ['the client answers nothing', () => supabase.auth.getSession.mockResolvedValue(undefined)],
+      ['the session cannot be read', () => supabase.auth.getSession.mockRejectedValue(new Error('storage'))],
+    ])('names no account it cannot name, and answers as before, when %s', async (_name, install) => {
+      armedBrowser();
+      install();
+
+      await expect(turnOn()).resolves.toEqual({ ok: true, endpoint: ENDPOINT });
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(localStorage.getItem(PUSH_MARKER_KEY)).toBeNull();
+    });
+
+    it('does not make the switch wait for the session', async () => {
+      armedBrowser();
+      supabase.auth.getSession.mockImplementation(NEVER);
+
+      // Awaited without moving a clock: a switch that waited would not answer.
+      await expect(turnOn()).resolves.toEqual({ ok: true, endpoint: ENDPOINT });
+    });
+
+    it('answers as before when the storage refuses the marker', async () => {
+      armedBrowser();
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(refuseStorage);
+
+      await expect(turnOn()).resolves.toEqual({ ok: true, endpoint: ENDPOINT });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  });
+
+  // Letting go of the subscription takes the marker with it, whichever way
+  // the rest of it goes: after a release nothing is registered for this device.
+  describe.each([
+    ['the sign-out release', () => releasePushForSignOut()],
+    ['turning pings off', () => disablePushSubscription()],
+  ])('%s', (_name, letGo) => {
+    const remains = () => localStorage.getItem(PUSH_MARKER_KEY);
+
+    it('removes the marker when it lets the subscription go', async () => {
+      pushingBrowser(registrationOf(vi.fn(async () => subscriptionAt(ENDPOINT))));
+      supabase.rpc.mockResolvedValue(ROW_GONE);
+      keep();
+
+      await letGo();
+
+      expect(remains()).toBeNull();
+    });
+
+    it('removes it when the account will not take the delete', async () => {
+      pushingBrowser(registrationOf(vi.fn(async () => subscriptionAt(ENDPOINT))));
+      supabase.rpc.mockResolvedValue(NO_SUCH_FUNCTION);
+      keep();
+
+      await letGo();
+
+      expect(remains()).toBeNull();
+    });
+
+    it('removes it when the browser will not say what it holds', async () => {
+      pushingBrowser(registrationOf(vi.fn(async () => { throw new Error('InvalidStateError'); })));
+      keep();
+
+      await letGo();
+
+      expect(remains()).toBeNull();
+    });
+
+    it('removes it when no worker is registered', async () => {
+      pushingBrowser(undefined, { ready: NEVER() });
+      keep();
+
+      await letGo();
+
+      expect(remains()).toBeNull();
+    });
+
+    it('removes it in a browser that cannot push', async () => {
+      keep();
+
+      await letGo();
+
+      expect(remains()).toBeNull();
+    });
+
+    it('removes it for any account, not only the one letting go', async () => {
+      keep({ uid: OTHER_USER });
+
+      await letGo();
+
+      expect(remains()).toBeNull();
+    });
+
+    it('leaves nothing to remove alone, and does not throw, when the storage refuses', async () => {
+      pushingBrowser(registrationOf(vi.fn(async () => subscriptionAt(ENDPOINT))));
+      supabase.rpc.mockResolvedValue(ROW_GONE);
+      vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(refuseStorage);
+
+      await expect(letGo()).resolves.toMatchObject({ ok: true });
+    });
+
+    // A re-arm that was still working when push was let go of belongs to what
+    // has just ended: saving after it would put back what it took away.
+    it.each(SLOW_STEPS)('stops a re-arm that is waiting on %s, which then subscribes, saves and marks nothing', async (step) => {
+      const { pushManager, reached, answer } = slowAt(step);
+      const rearm = rearmPushSubscription({ userId: USER });
+      await vi.advanceTimersByTimeAsync(0);
+      reached();
+
+      await letGo();
+      const subscribed = pushManager.subscribe.mock.calls.length;
+      const saved = supabase.rpc.mock.calls.length;
+      answer();
+
+      await expect(rearm).resolves.toEqual({ ok: true, rearmed: false, reason: 'let-go' });
+      expect(pushManager.subscribe).toHaveBeenCalledTimes(subscribed);
+      expect(supabase.rpc).toHaveBeenCalledTimes(saved);
+      expect(remains()).toBeNull();
+    });
+
+    it('does not hold back a re-arm that begins after it', async () => {
+      const pushManager = armedBrowser();
+      await letGo();
+      supabase.rpc.mockClear();
+
+      await expect(rearmPushSubscription({ userId: USER })).resolves.toEqual({ ok: true, rearmed: true });
+      expect(supabase.rpc).toHaveBeenCalledWith(...saveCall());
+      expect(pushManager.subscribe).not.toHaveBeenCalled();
+      expect(stored()).toEqual({ uid: USER, endpoint: ENDPOINT, at: NOW.getTime() });
+    });
+  });
+
+  it('removes the marker at once on a sign-out, not at its deadline, when the push service never answers', async () => {
+    pushingBrowser(registrationOf(vi.fn(async () => subscriptionOf({ unsubscribe: NEVER }))));
+    supabase.rpc.mockResolvedValue(ROW_GONE);
+    keep();
+
+    const release = releasePushForSignOut({ timeoutMs: 3000 });
+
+    // Before anything has had the chance to answer or to give up.
+    expect(localStorage.getItem(PUSH_MARKER_KEY)).toBeNull();
+    await vi.advanceTimersByTimeAsync(3000);
+    await release;
+  });
+
+  it('stops a re-arm at once on a sign-out, not at its deadline, when the push service never answers', async () => {
+    const { pushManager, reached, answer } = slowAt('the save');
+    const rearm = rearmPushSubscription({ userId: USER });
+    await vi.advanceTimersByTimeAsync(0);
+    reached();
+    // The release meets a subscription whose unsubscribe never comes back.
+    pushManager.getSubscription.mockResolvedValue(subscriptionOf({ unsubscribe: NEVER }));
+
+    const release = releasePushForSignOut({ timeoutMs: 3000 });
+    await vi.advanceTimersByTimeAsync(3000);
+    await expect(release).resolves.toMatchObject({ timedOut: true });
+    const saved = supabase.rpc.mock.calls.length;
+    answer();
+
+    await expect(rearm).resolves.toEqual({ ok: true, rearmed: false, reason: 'let-go' });
+    expect(supabase.rpc).toHaveBeenCalledTimes(saved);
+    expect(localStorage.getItem(PUSH_MARKER_KEY)).toBeNull();
   });
 });
