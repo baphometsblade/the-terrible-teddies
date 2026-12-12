@@ -22,8 +22,10 @@
 #   4. Run against a project that already holds a later migration, it refuses
 #      and leaves every definition as it was.
 #
-# Not compared: row counts. The chain's backfills run over the scaffold's
-# fixture players, which an empty project does not have. Compared after
+# Compared as rows: the feature flags the file seeds (the one statement-level
+# seed it carries). Not compared: the rest of the data. The chain's backfills
+# run over the scaffold's fixture players, which an empty project does not
+# have. Compared after
 # removing what only the scaffold's stand-in `players` table has or lacks (the
 # real one comes from bootstrap.sql): the NOT NULL flags of its columns, and a
 # `trophies` column the real table does not have (it keeps board_trophies);
@@ -178,6 +180,13 @@ SELECT l FROM (
   SELECT 'DESC '||d.classoid::regclass||' '||d.objsubid||' '||d.description
     FROM pg_description d WHERE d.classoid IN ('pg_class'::regclass,'pg_proc'::regclass)
       AND d.objoid IN (SELECT c.oid FROM pg_class c WHERE c.relnamespace='public'::regnamespace UNION SELECT p.oid FROM pg_proc p WHERE p.pronamespace='public'::regnamespace)
+  UNION ALL
+  -- The one statement-level seed bootstrap.sql carries (the feature flags the
+  -- age door and the consent banner read). Rows, not just definitions: a flag
+  -- flipped in the file would otherwise start a rebuilt project with the
+  -- landing page or the banner off while every migrated project has them on.
+  -- updated_at is left out, it differs from one run to the next.
+  SELECT 'ROW feature_flags '||key||' enabled='||enabled::text||' desc='||description FROM public.feature_flags
 ) x
 ORDER BY l;
 SQL

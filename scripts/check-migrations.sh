@@ -3456,7 +3456,8 @@ DECLARE
   -- Tables keyed to a user by a plain user_id column and no foreign key, which
   -- nothing cascades and no foreign-key check can see. Also left out on purpose:
   --   pvp_actions    the idempotency log of moves submitted in a match (the
-  --                  match itself is exported); gone with the match
+  --                  match itself is exported); delete_my_account removes the
+  --                  leaver's own rows, the opponent's moves live with the match
   --   rate_limits    request bookkeeping; delete_my_account clears it itself
   v_unkeyed TEXT[] := ARRAY['pvp_actions', 'rate_limits'];
   v_def TEXT;
