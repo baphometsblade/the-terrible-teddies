@@ -121,6 +121,54 @@ describe('planOpponentPlays', () => {
     });
     expect(mind.plays.map((c) => c.id)).toEqual([5]);
   });
+
+  // A bar special is settled before this turn's bodies land, so what it can do
+  // is what the table holds now. Hard scored a heal for "below 20 HP" without
+  // asking whether the bar could fill, and a buff against the creatures it had
+  // itself just chosen to play, which sit down only after the buff has gone.
+  describe('on hard, a special that cannot land is not planned around', () => {
+    const heal = { id: 75, name: 'Hair', type: 'special', cost: 1, effect: 'heal', amount: 5, attack: 0, defense: 0 };
+    const buff = { id: 80, name: 'Pump', type: 'special', cost: 1, effect: 'buff', amount: 2, attack: 0, defense: 0 };
+    const draw = { id: 41, name: 'Honey', type: 'special', cost: 1, effect: 'draw', amount: 2, attack: 0, defense: 0 };
+    const onTab = { id: 179, name: 'On the Tab', type: 'special', cost: 1, effect: 'onTab', amount: 2, attack: 0, defense: 0 };
+    const plan = (over) => planOpponentPlays({ difficulty: 'hard', field: [], energy: 4, ownHp: 30, maxHp: 30, ...over });
+
+    it('does not heal a face that is already as full as it gets, however low a ghost deck sets it', () => {
+      const body = card(5, 3, 1, 1);
+      const mind = plan({ deck: [heal, body], ownHp: 15, maxHp: 15 });
+      expect(mind.plays.map((c) => c.id)).toEqual([5]);
+      expect(mind.remainingDeck.map((c) => c.id)).toEqual([75]);
+    });
+
+    it('does not buff creatures it has only just chosen to play', () => {
+      const body = card(5, 2, 3, 3);
+      const mind = plan({ deck: [buff, body] });
+      expect(mind.plays.map((c) => c.id)).toEqual([5]);
+      expect(mind.remainingDeck.map((c) => c.id)).toEqual([80]);
+    });
+
+    it('never plays a draw, or On the Tab, because Chuck holds no hand to draw into', () => {
+      const body = card(5, 2, 2, 2);
+      const mind = plan({ deck: [draw, onTab, body] });
+      expect(mind.plays.map((c) => c.id)).toEqual([5]);
+      expect(mind.remainingDeck.map((c) => c.id)).toEqual([41, 179]);
+      expect(plan({ deck: [draw, onTab] }).plays).toEqual([]);
+    });
+
+    it('still heals a bar that is down, and still buffs a creature that is already on the table', () => {
+      expect(plan({ deck: [heal], ownHp: 10 }).plays.map((c) => c.id)).toEqual([75]);
+      expect(plan({ deck: [buff], field: [card(9, 1, 2, 2, { instanceId: 'm' })] }).plays.map((c) => c.id)).toEqual([80]);
+    });
+  });
+
+  it('on easy takes a body over On the Tab, which gives a handless Chuck nothing', () => {
+    const onTab = { id: 179, name: 'On the Tab', type: 'special', cost: 1, effect: 'onTab', amount: 2, attack: 0, defense: 0 };
+    const body = card(5, 2, 2, 2);
+    const mind = planOpponentPlays({
+      difficulty: 'easy', deck: [onTab, body], field: [], energy: 3, ownHp: 30, maxHp: 30,
+    });
+    expect(mind.plays.map((c) => c.id)).toEqual([5]);
+  });
 });
 
 describe('planAttackTarget', () => {
