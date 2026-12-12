@@ -11,6 +11,22 @@ import { trackProduct } from '@/lib/productEvents';
 
 const btn = `inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl px-3 font-display font-bold ${FOCUS_OUTLINE}`;
 
+// Who a shared night reaches is whoever follows its owner, which is what
+// replay_allowed reads. Befriending someone makes each of you follow the other,
+// so friends are in it, and a friend who has dropped you is not.
+const FOLLOWERS_CAN_WATCH = 'Anyone who follows you can watch this from their feed. Your friends follow you, unless they have dropped you.';
+
+// The two refusals the bar can now give a night worth keeping. Anything else
+// that goes wrong stays as quiet as it was.
+const KEEP_REFUSALS = {
+  full: 'The bar will not keep any more nights for you.',
+  slow: 'The bar needs a minute.',
+};
+
+const refusalLine = (result) => (
+  result && !result.ok && (result.error === 'full' || result.error === 'slow') ? KEEP_REFUSALS[result.error] : ''
+);
+
 function calloutFor(frames, index) {
   const frame = frames[index];
   if (!frame) return '';
@@ -171,20 +187,27 @@ const ReplayPlayer = ({ target, onClose }) => {
       </label>
       {meta?.id && (
         <div className="mt-3 flex flex-wrap gap-2">
-          <button type="button" className={`${btn} btn-glass`} onClick={() => starReplay(meta.id, !meta.starred).then(() => setMeta({ ...meta, starred: !meta.starred }))}>
+          <button type="button" className={`${btn} btn-glass`} onClick={() => starReplay(meta.id, !meta.starred).then((result) => {
+            // The star is only drawn once the bar has it: a refusal (the
+            // shelf is full, or the pace) leaves the night as it was.
+            if (result?.ok) setMeta({ ...meta, starred: !meta.starred });
+            else if (refusalLine(result)) setNotice(refusalLine(result));
+          })}>
             {meta.starred ? 'Starred' : 'Star it'}
           </button>
           <button type="button" className={`${btn} btn-glass`} onClick={() => shareReplay(meta.id, 'friends').then((result) => {
             // Counted (with consent), as every share control is: which one,
             // and what became of it. Never the replay or who is in it.
             trackProduct('share', { surface: 'replay', outcome: result?.ok ? 'friends' : 'failed' });
-            if (result?.ok) setNotice('Your friends can watch this from their feed.');
+            if (result?.ok) setNotice(FOLLOWERS_CAN_WATCH);
+            else if (refusalLine(result)) setNotice(refusalLine(result));
           })}>
-            Friends can watch
+            Followers can watch
           </button>
           <button type="button" className={`${btn} btn-glass`} onClick={() => shareReplay(meta.id, 'public').then(async (result) => {
             if (!result?.code) {
               trackProduct('share', { surface: 'replay', outcome: 'failed' });
+              if (refusalLine(result)) setNotice(refusalLine(result));
               return;
             }
             const url = `${PUBLIC_ORIGIN}/?replay=${result.code}`;

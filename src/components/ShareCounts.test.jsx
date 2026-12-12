@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { trackProduct } from '@/lib/productEvents';
-import { shareReplay } from '@/lib/replay/client';
+import { shareReplay, starReplay } from '@/lib/replay/client';
 import { copyText, SHARE_NOTES } from '@/lib/social/victoryCard';
 import PullShare from './PullShare';
 import NightlyShare from './NightlyShare';
@@ -112,16 +112,65 @@ describe('a replay share', () => {
     expect(trackProduct).toHaveBeenLastCalledWith('share', { surface: 'replay', outcome: 'shown' });
   });
 
-  it('counts the friends feed, and a refusal as failed', async () => {
+  // The control used to read "Friends can watch", and the notice said the
+  // same. Who a shared night reaches is whoever follows its owner (friends
+  // follow each other, but a friend who dropped you does not), so both say so.
+  it('counts the followers feed, and a refusal as failed', async () => {
     vi.mocked(shareReplay).mockResolvedValueOnce({ ok: true });
     await open();
-    await press('Friends can watch');
+    await press('Followers can watch');
     expect(trackProduct).toHaveBeenLastCalledWith('share', { surface: 'replay', outcome: 'friends' });
     vi.mocked(shareReplay).mockResolvedValueOnce({ ok: false, error: 'server' });
-    await press('Friends can watch');
+    await press('Followers can watch');
     expect(trackProduct).toHaveBeenLastCalledWith('share', { surface: 'replay', outcome: 'failed' });
     vi.mocked(shareReplay).mockResolvedValueOnce({ ok: false });
     await press('Share the night');
     expect(trackProduct).toHaveBeenLastCalledWith('share', { surface: 'replay', outcome: 'failed' });
+  });
+
+  it('says who can watch: whoever follows you, friends among them', async () => {
+    vi.mocked(shareReplay).mockResolvedValueOnce({ ok: true });
+    await open();
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Friends can watch')).toBe(false);
+    await press('Followers can watch');
+    const notice = host.querySelector('[role="status"]').textContent;
+    expect(notice).toContain('Anyone who follows you can watch');
+    expect(notice).toContain('friends');
+    expect(notice).toContain('dropped you');
+  });
+
+  it('tells the player when the bar will not keep another night, and when it needs a minute', async () => {
+    await open();
+    vi.mocked(shareReplay).mockResolvedValueOnce({ ok: false, error: 'full' });
+    await press('Followers can watch');
+    expect(host.querySelector('[role="status"]').textContent).toBe('The bar will not keep any more nights for you.');
+    vi.mocked(shareReplay).mockResolvedValueOnce({ ok: false, error: 'slow' });
+    await press('Share the night');
+    expect(host.querySelector('[role="status"]').textContent).toBe('The bar needs a minute.');
+    expect(trackProduct).toHaveBeenLastCalledWith('share', { surface: 'replay', outcome: 'failed' });
+  });
+
+  it('stays quiet about a failure it cannot help with', async () => {
+    await open();
+    vi.mocked(shareReplay).mockResolvedValueOnce({ ok: false, error: 'server' });
+    await press('Followers can watch');
+    vi.mocked(shareReplay).mockResolvedValueOnce({ ok: false, error: 'unreachable' });
+    await press('Share the night');
+    // The only status on screen is the walk's own: no notice was set.
+    expect(host.querySelector('[role="status"]').textContent).toBe('The log does not walk. Nothing was invented in its place.');
+  });
+
+  it('draws the star only once the bar has it', async () => {
+    await open();
+    expect([...host.querySelectorAll('button')].map((b) => b.textContent.trim())).toContain('Star it');
+    vi.mocked(starReplay).mockResolvedValueOnce({ ok: false, error: 'full' });
+    await press('Star it');
+    expect([...host.querySelectorAll('button')].map((b) => b.textContent.trim())).toContain('Star it');
+    expect(host.querySelector('[role="status"]').textContent).toBe('The bar will not keep any more nights for you.');
+    vi.mocked(starReplay).mockResolvedValueOnce({ ok: false, error: 'unreachable' });
+    await press('Star it');
+    expect([...host.querySelectorAll('button')].map((b) => b.textContent.trim())).toContain('Star it');
+    await press('Star it');
+    expect([...host.querySelectorAll('button')].map((b) => b.textContent.trim())).toContain('Starred');
   });
 });

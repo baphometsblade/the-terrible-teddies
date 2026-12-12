@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.104.1";
-import { playLog } from "../../../src/lib/replay/codec.js";
 import { userIdFromAuth } from "../_shared/jwt.ts";
+import { answerSave, isPlainObject, privacyArg } from "./guards.js";
 
 const url = Deno.env.get("SUPABASE_URL") ?? "";
 const anon = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -32,7 +32,9 @@ serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers });
   try {
     const user = await userId(req.headers.get("Authorization"));
-    const body = await req.json().catch(() => ({}));
+    const body = await req.json().catch(() => null);
+    // `null`, a list or a number is valid JSON and not a request.
+    if (!isPlainObject(body)) return json({ ok: false, error: "bad" }, 400, headers);
     const op = String(body.op || "open");
     const db = createClient(url, anon, {
       global: { headers: { Authorization: req.headers.get("Authorization") || "" } },
@@ -41,16 +43,35 @@ serve(async (req) => {
     if (op === "save") {
       if (!user) return json({ ok: false, error: "auth" }, 401, headers);
       const log = body.log;
-      const walked = playLog(log);
-      if (!walked.ok) return json({ ok: false, error: walked.error || "bad" }, 200, headers);
-      const { data, error } = await service.rpc("replay_put", {
-        p_owner: user,
-        p_opponent: null,
-        p_match: null,
-        p_log: log,
+      const answer = await answerSave(log, {
+        // Asked before the log is walked, so a flood of saves is a flood of
+        // counter updates and not of engine runs. A failure to ask (the
+        // function missing, the database away) is a server error, not a free
+        // pass.
+        throttle: async () => {
+          const { data, error } = await service.rpc("replay_throttle", {
+            p_uid: user,
+            p_action: "replay_save",
+          });
+          if (error) throw error;
+          return data === true;
+        },
+        put: async () => {
+          const { data, error } = await service.rpc("replay_put", {
+            p_owner: user,
+            p_opponent: null,
+            p_match: null,
+            p_log: log,
+          });
+          if (error) {
+            console.error("replay put", error);
+            return { ok: false, error: "server" };
+          }
+          return data;
+        },
+        report: (err: unknown) => console.error("replay save", err),
       });
-      if (error) return json({ ok: false, error: "server" }, 200, headers);
-      return json(data, 200, headers);
+      return json(answer, 200, headers);
     }
     const { data, error } = await db.rpc(
       op === "mine" ? "replay_mine"
@@ -62,7 +83,7 @@ serve(async (req) => {
       op === "open" ? { p_id: body.id || null, p_code: body.code || "" }
         : op === "for-match" ? { p_match: body.matchId }
           : op === "star" ? { p_id: body.id, p_on: !!body.on }
-            : op === "share" ? { p_id: body.id, p_privacy: body.privacy || "public" }
+            : op === "share" ? { p_id: body.id, p_privacy: privacyArg(body.privacy) }
               : {},
     );
     if (error) return json({ ok: false, error: "server" }, 200, headers);
