@@ -96,10 +96,14 @@ Equivalent to `./scripts/ci-local.sh`. Useful flags (pass them after `--`):
 `NAME` is one of: `install`, `lint`, `typecheck`, `build`, `unit`, `e2e`,
 `e2e-prod`, `migrations`, `lighthouse`. `--step` cannot be combined with
 `--quick`, and `--skip-e2e` cannot be combined with `--step e2e` or
-`--step e2e-prod`. A step run alone finds `node_modules` missing and runs
-`npm ci` first, unless `--no-install` is given, which then fails the step
-instead. The GitHub jobs install once (`--step install`) and pass
-`--no-install` to the steps after it.
+`--step e2e-prod`. A node step run alone (`lint`, `typecheck`, `build`, `unit`,
+`e2e`, `e2e-prod`, `lighthouse`) finds `node_modules` missing and runs `npm ci`
+first, unless `--no-install` is given, which then fails the step instead.
+`--step install` is the `npm ci` itself, and `--step migrations` never looks at
+`node_modules`: it needs `psql` and a Postgres (below), not an install. The
+`build`, `e2e`, `e2e-prod` and `lighthouse` jobs on GitHub install once
+(`--step install`) and pass `--no-install` to the steps after it; the
+`migrations` job runs its step alone, with no install.
 
 ```sh
 npm run ci:local -- --quick
