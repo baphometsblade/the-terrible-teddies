@@ -14,6 +14,7 @@ import {
   GHOST_OFFER_MS, MULLIGAN_MS, TURN_MS,
 } from "../../../src/lib/pvp/timing.js";
 import { intentForStore } from "../../../src/lib/pvp/authority.js";
+import { SERVER_LINE } from "../../../src/lib/pvp/lines.js";
 import { decorate, viewRows } from "../../../src/lib/pvp/views.js";
 import { eventAt } from "../../../src/lib/houseEvents.js";
 import { HOUSE_RULES } from "../../../src/lib/houseRules.js";
@@ -138,11 +139,14 @@ async function fieldable(user: string, deckIds: number[]) {
   return blocked ? "That deck has a card you cannot field." : null;
 }
 
+// A failed call tells the player SERVER_LINE and the reporter the database's
+// own words (a constraint, a function, a cast), which are not for a player. The
+// messages the server writes itself, a deck's problem, still reach them.
 async function rpc(name: string, args: Record<string, unknown>) {
   const { data, error } = await trip(() => service.rpc(name, args));
   if (error) {
     captureEdgeError(new Error(error.message), `pvp-rpc:${name}`);
-    return { ok: false, error: "server", message: SERVER_MESSAGE };
+    return { ok: false, error: "server", message: SERVER_LINE };
   }
   return data;
 }
@@ -156,11 +160,6 @@ function nightNow() {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-// What a player is told when a database call fails. The database's own words
-// (a constraint, a function, a cast) go to the error reporter and nowhere else.
-// The messages the server writes itself, a deck's problem, still reach the player.
-const SERVER_MESSAGE = "The bar hit a problem. Try again in a moment.";
 
 function newId() {
   return crypto.randomUUID();
