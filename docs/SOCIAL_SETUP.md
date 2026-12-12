@@ -34,18 +34,23 @@ Three things ship by three routes, and they do not arrive together.
 
 | Piece | Route | Reaches players |
 | --- | --- | --- |
-| The web client (`src/`, `api/`) | Vercel builds `main` | At the merge. An open tab keeps the bundle it loaded, so an old client meets the new database for as long as tabs stay open. |
+| The web client (`src/`, `api/`) | Vercel builds `main`, if the Vercel project is connected to the repository; otherwise `npx vercel --prod` (`docs/LOCAL_CI.md`) | At the merge. An open tab keeps the bundle it loaded, so an old client meets the new database for as long as tabs stay open. |
 | The SQL (`supabase/migrations/`) | The Deploy Supabase workflow (`.github/workflows/deploy-supabase.yml`), or the same script by hand | When someone runs it. |
 | The edge functions (`supabase/functions/`) | The same workflow and script, after the SQL | When someone runs it. |
 
 The workflow runs on a push to `main` that touches `supabase/migrations/**`,
-`supabase/functions/**`, `supabase/config.toml`, `scripts/deploy-supabase.sh`
-or the workflow file, and on a manual dispatch. Its `migrate` job runs first
-and its `functions` job waits for it, so a run that happens puts the SQL in
-before the functions. Its own header warns that GitHub Actions on this account
-may be billing-locked and says to run the script locally when it is. A merge to
-`main` is therefore also what applies this SQL when the workflow runs: read the
-SQL before the merge, not after it.
+`supabase/functions/**`, `supabase/config.toml`, `scripts/deploy-supabase.sh`,
+the workflow file or one of the thirty `src/` files the functions bundle (the
+match engine and what it imports, the replay codec, the reward table; the
+workflow lists them under `on.push.paths`, and `src/utils/deployScripts.test.js`
+fails, naming the file, when one the functions import is missing from the
+list), and on a manual dispatch. Its `migrate` job runs first and its
+`functions` job waits for it, so a run that happens puts the SQL in before the
+functions. Its own header warns that GitHub Actions on this account may be
+billing-locked and says to run the script locally when it is; the repository's
+Actions tab shows whether a merge's run happened. A merge to `main` is
+therefore also what applies this SQL when the workflow runs: read the SQL before
+the merge, not after it.
 
 By hand, with a personal access token from the Supabase dashboard (the script
 reads it from the environment and does not print it, and needs `curl` and `jq`
@@ -65,45 +70,52 @@ which is the order this series needs.
 **The functions half deploys every function**, not only the one you came for:
 the script runs `functions deploy` with no name, so every directory under
 `supabase/functions` goes out, the Stripe checkout and the CCBill functions
-among them. `create-checkout-session` answers 503 "Gem shop opening soon" to
-every Buy unless the project secret `PAYMENT_PROVIDER` is `stripe`, so if
-Stripe is selling today, set that secret before any run that deploys functions
-(`docs/payments-ccbill.md`, "Stripe is shut on the server too"; the same
-document covers the two CCBill functions). To put out one function alone, run
-the SQL half with `--no-functions` and deploy that function by hand:
+among them, and so does a run that one of those `src/` files started. `replay`
+is in every such run: it bundles the replay codec and, through it, the match
+engine, so the server walks a stored night with the engine of its last deploy,
+not with the one in a player's open tab. `create-checkout-session` answers 503
+"Gem shop opening soon" to every Buy unless the project secret
+`PAYMENT_PROVIDER` is `stripe`, so if Stripe is selling today, set that secret
+before any run that deploys functions (`docs/payments-ccbill.md`, "Stripe is
+shut on the server too"; the same document covers the two CCBill functions).
+To put out one function alone, run the SQL half with `--no-functions` and
+deploy that function by hand:
 `npx supabase functions deploy replay --project-ref <project-ref>`.
 
 The script sends each migration newer than its baseline (`20261107160000`) as
 one query, in filename order, and skips a file whose name (the part after the
 timestamp) the project has already recorded. The first file the project
 refuses stops the run: the files before it stay applied and the ones after it
-have not run. Every file in the series below can be run again, so the repair
-is to fix the cause and run the script again. SQL pasted into the dashboard's
-SQL editor is not recorded under the file's name, as far as this repo can
-tell, so the script sends that file again on its next run. That is safe for
-this series.
+have not run. A file of the series below can be sent again (Running a file
+again, below, has the one trap), so the repair is to fix the cause and run the
+script again. Whether the dashboard's SQL editor records pasted SQL in the
+migration history is Supabase's behaviour, not this repository's, and nothing
+here confirms it. `--dry-run` prints the names the script would send, and a file
+pasted by hand that it lists again goes out in filename order with the rest.
 
 ### The social series
 
-Ten files make up the series: `20261212100000`, then `20261212140000` to
-`20261212150300`. They are not sent on their own. The script sends every
-pending migration newer than the baseline, in filename order, so a run that
-reaches the series has first sent whatever else is pending before it. Among the
-files dated `20261212` that is, between and after the series, `110000` to
-`110200` (the unique payment reference, restoring exactly what a reversal took,
-the battle result brakes), `120000` to `120400` (Pub Brawl) and `160000` (the
-push allowlist). A project that has not run the script for longer has older
-files pending too: `--dry-run` lists exactly what a run would send.
+Twelve files make up the series: `20261212100000`, `20261212140000` to
+`20261212150300` (nine files), `20261212170000` and `20261212180000`. They are
+not sent on their own. The script sends every pending migration newer than the
+baseline, in filename order, so a run that reaches the series has first sent
+whatever else is pending before it. Among the files dated `20261212` that are
+not in the series, a run also sends `110000` to `110200` (the unique payment
+reference, restoring exactly what a reversal took, the battle result brakes),
+`120000` to `120400` (Pub Brawl) and `160000` (the push allowlist). A project
+that has not run the script for longer has older files pending too: `--dry-run`
+lists exactly what a run would send.
 
-One of them, `20261212110000`, can refuse on live data. It builds a unique index
-over `purchases.payment_intent` and stops if the table already repeats a
-reference; `docs/payments-ccbill.md` section 8 has the read-only query to run
-before the merge. The run stops at the first file the project refuses, and the
-`functions` job needs the `migrate` job, so a refusal there leaves
-`20261212140000` onwards unapplied and no function deployed, `replay` and
-`send-push` included, while the new client is already live. That is the
-"missing, new client live" column below, with nothing in the game to say why.
-The repair is to fix the cause and run the workflow or the script again: it
+One of the files outside the series, `20261212110000`, can refuse on live data.
+It builds a unique index over `purchases.payment_intent` and stops if the table
+already repeats a reference; `docs/payments-ccbill.md` section 8 has the
+read-only query to run before the merge. The run stops at the first file the
+project refuses, and the `functions` job needs the `migrate` job, so a refusal
+there leaves `20261212140000` onwards unapplied (`170000` and `180000` with it)
+and no function deployed, `replay` and `send-push` included, while the new
+client is already live; `20261212100000` sorts before it and has gone in. That
+is the "missing, new client live" column below, with nothing in the game to say
+why. The repair is to fix the cause and run the workflow or the script again: it
 carries on from the refused file.
 
 The table says what a player meets if a series file is missing while the new
@@ -119,9 +131,11 @@ does once a file is applied.
 | `20261212140300_replay_summary_names` | A stored night whose `names` entry is not a short list can break the feed for its owner's followers. | No change. |
 | `20261212140400_replay_unshare` | Stop sharing, shown on any shared night, answers "The bar could not stop that share." | The old tab has no Stop sharing. |
 | `20261212150000_unpublish_ghost` | Take it off the bar answers "This server cannot take a deck down yet. Yours is still on the bar." | The old tab has no such button. |
-| `20261212150100_clean_names` | Reserved names can be taken, and direction overrides and zero-width characters stay in a linked login's name, so one can read backwards or look blank. | No change. |
-| `20261212150200_handles_for_pals` | The search box takes 32 characters but the server still stops at 24, so a longer search answers "Nobody by that name is in the bar." The old search also hands both handles of any match to anyone, and suggestions and requests carry a Discord handle. | The old box says "A name, or a Discord handle" and stops at 24 characters, and a partial handle now finds nobody. |
+| `20261212150100_clean_names` | A game name that passes for the house can be taken, and direction overrides and zero-width characters stay in a linked login's name, so one can read backwards or look blank. | A name the server now refuses shows only "Couldn't save that name for the leaderboard", with no reason, and the new name stays on the device. |
+| `20261212150200_handles_for_pals` | The search box takes 32 characters but the server still stops at 24, so a longer search answers "Nobody by that name is in the bar." The old search also hands both handles of any match to anyone, and suggestions and requests carry a Discord handle. The line under the link buttons says only "Pals can see the handles you link.", because the `handles_for_pals` flag row, which this file seeds, is missing. | The old box says "A name, or a Discord handle" and stops at 24 characters, and a partial handle now finds nobody. |
 | `20261212150300_export_my_data_complete` | The sentence above Download my data lists every part, but the old server's file holds only the profile, save, gems and payments. After the download the page names the parts the copy does not hold. | The old sentence made no list. No change. |
+| `20261212170000_reserved_names_gangs_and_decks` | A gang can be called "The House" and a deck can be published under the label "Admin". Applied without `20261212150100`, which creates `social_name_reserved`, every gang creation and every deck publish fails, and the game words that as "The ladder is not open on this server yet." | No change: a refused gang name shows the server's own sentence, "That name is spoken for", as any other refused name does. |
+| `20261212180000_list_blocked_players` | The pals panel never shows a Blocked section, whoever is blocked: the client reads a missing function as no list. The first press on Block does not mention lifting the block later, and the notice after a block does not point at Blocked, because there is nothing to point at. | The old tab has no Blocked section and blocks on a single press, with no way back. |
 
 The `replay` function and the SQL have to arrive in that order. The function
 asks `replay_throttle` (`20261212140100`) before it stores a night and calls
@@ -132,27 +146,74 @@ asks `replay_throttle` (`20261212140100`) before it stores a night and calls
 | `replay` deployed before the SQL | Every save answers `server`, because the pace it asks for does not exist yet. No night is stored, the result slip has no "Watch it back", and the game says nothing: it ignores a failed save. Stop sharing answers `server` too. This is the one direction to avoid. |
 | The old `replay` function with the new SQL | Saves are not paced and a night's names are not cleaned. Stop sharing fails: the old function does not know the `unshare` operation and answers `server`. |
 
-Everything else in the table is a nuisance that ends when the SQL lands. So
-the safe order is all ten files in filename order, then the function, with the
-client at any point; a run that nothing before the series refuses does exactly
-that. After a partial run, the dry run lists the files still to send.
+Everything else in the table is a nuisance that ends when the SQL lands, with
+one dependency. `20261212170000` calls `social_name_reserved`, which
+`20261212150100` creates, so applied without it every gang creation and every
+deck publish fails; filename order puts them right. `20261212180000` adds one
+function and changes nothing else, so it is safe at any point: a client that
+calls it before it exists reads that as no list, and a client from before it
+never calls it. The safe order is therefore all twelve files in filename order,
+then the function, with the client at any point; a run that nothing before the
+series refuses does exactly that. After a partial run, the dry run lists the
+files still to send.
 
-### Two files were edited after they were first committed
+### Three files were edited after they were first committed
 
-`20261212150000_unpublish_ghost.sql` first removed the deck and left the
-follows made through its dare behind; it now removes them too (see Taking a
-deck off the bar). `20261212150100_clean_names.sql` first wrote its invisible
-characters as raw characters inside the pattern, and now writes them as
-escapes so that no editor or copy can change the set. Neither first text was
-on `main` before this merge, so only a database that ran this SQL from a
-branch can hold one. The script matches by name, so such a database is
-skipped. The checks below tell, and the repair is to run the current file once
-by hand.
+- `20261212150000_unpublish_ghost.sql` first removed the deck and left the
+  follows made through its dare behind; it now deletes them too (see Taking a
+  deck off the bar).
+- `20261212150100_clean_names.sql` first wrote its invisible characters as raw
+  characters inside the pattern; it now writes them as backslash-u escapes, so
+  that no editor or copy can change the set.
+- `20261212150200_handles_for_pals.sql` first carried the rule and not the
+  flag; it now also seeds the `handles_for_pals` row of `feature_flags`, which
+  the client reads before it prints the full sentence under the link buttons
+  (see Linked handles: who can see them).
+
+Nothing deploys a text that was not the tip of `main` at a push, so a project
+holds a first text only if someone ran the file from a branch or by hand, and
+the script, which applies a name once and skips it after, does not bring the
+edit. `git log` on each file shows both versions. The read-only checks below
+tell them apart (the columns `f150000_unpublish_ghost`, `f150100_clean_names`
+and `f150200_flag_row`), and the repair is the same for all three: run the
+current file once by hand. Run again over the current text each changes nothing
+(Running a file again, next), and the flag row is inserted only when it is
+missing, so it never turns on a flag someone switched off.
+
+`20261212170000` was committed once under the name `reserved_names_everywhere`
+and renamed `20261212170000_reserved_names_gangs_and_decks.sql`; only comments
+changed, and the functions are identical. The script matches the part after the
+timestamp, so a project that holds the first name sees the second as pending and
+sends it again, which changes nothing. Two more files of the wave were edited
+after their first commit and belong to other guides: `20261212110100`
+(`docs/payments-ccbill.md`, section 2) and `20261212160000`
+(`docs/PUSH_SETUP.md`, "The file was edited after its first commit").
+
+### Running a file again
+
+A person can send a file twice: the repair for a first text above is exactly
+that, and the script sends a pasted file again. Measured on a scratch
+Postgres 16 that held every migration, the twenty-one files dated `20261212`
+run again in filename order left the catalogue (every function body and its
+grants, every policy) as it was, and each of them run alone did the same with
+one exception. `20261212140000` puts its own `replay_share(uuid, text)` back
+over the one `20261212140100` defines, which is the same function without the
+50-night cap, the pace and the `auth` answer for a signed-out caller. So a file
+is run again together with the files after it, in filename order, and
+`140000` is never run on its own; if it was, run `140100` again.
+
+Rows are outside that measurement, and the files that write any are written to
+find nothing the second time: `20261212140000` says in its header that its one
+DELETE (the follows that cross a block) finds nothing the second time,
+`20261212150100` rewrites only the stored login names the cleaner would change,
+and `20261212150200` inserts its flag row with `ON CONFLICT (key) DO NOTHING`.
 
 ### Read-only checks
 
 One `SELECT` over the catalog, run in the dashboard's SQL editor. It changes
-nothing.
+nothing. It has one column for each file of the series (two for `150200`), and
+on a scratch database that had the 21 files dated `20261212` applied one at a
+time, each column turned `t` at its own file and at no other.
 
 ```sql
 SELECT
@@ -163,18 +224,32 @@ SELECT
   strpos(pg_get_functiondef(to_regprocedure('public.replay_summary(public.match_replays)')), 'jsonb_typeof') > 0 AS f140300_summary_names,
   to_regprocedure('public.replay_unshare(uuid)') IS NOT NULL AS f140400_replay_unshare,
   strpos(pg_get_functiondef(to_regprocedure('public.unpublish_ghost()')), 'public.follows') > 0 AS f150000_unpublish_ghost,
-  public.social_clean_name('a' || chr(173) || chr(1564) || chr(6158) || chr(8203) || chr(8207) || chr(8232) || chr(8238) || chr(8288) || chr(8303) || chr(65279) || chr(65529) || chr(65531) || 'b') = 'ab' AS f150100_clean_names,
+  strpos(pg_get_functiondef(to_regprocedure('public.social_clean_name(text)')), chr(92) || 'u00AD') > 0 AS f150100_clean_names,
   strpos(pg_get_function_result(to_regprocedure('public.list_friend_requests()')), 'discord_name') = 0 AS f150200_handles_for_pals,
-  strpos(pg_get_functiondef(to_regprocedure('public.export_my_data()')), 'left_out') > 0 AS f150300_export_complete;
+  (SELECT enabled FROM public.feature_flags WHERE key = 'handles_for_pals') AS f150200_flag_row,
+  strpos(pg_get_functiondef(to_regprocedure('public.export_my_data()')), 'left_out') > 0 AS f150300_export_complete,
+  strpos(pg_get_functiondef(to_regprocedure('public.create_gang(text,text)')), 'social_name_reserved') > 0
+    AND strpos(pg_get_functiondef(to_regprocedure('public.publish_ghost(integer[],text)')), 'social_name_reserved') > 0 AS f170000_reserved_names,
+  has_function_privilege('authenticated', to_regprocedure('public.list_blocked_players()'), 'EXECUTE') AS f180000_list_blocked_players;
 ```
 
 Every column reads `t` when that file's work is in place and `f` when it is
-not. An empty cell means a function the check reads is missing altogether.
-`f150000_unpublish_ghost` reads `f` for the first text described above, and is
-empty when the file is missing. `f150100_clean_names` tests behaviour: it hands
-the cleaner a name made of the characters it has to strip, so it also reads `f`
-if the characters were mangled on the way in. Either `f` is repaired the same
-way, by running that file.
+not. An empty cell means a function the check reads is missing altogether (for
+`f150200_flag_row`, the row), which for a column that reads a function is the
+file not applied at all. The flag column reads `public.feature_flags`, which
+the baseline creates; on a project without it the whole query stops with an
+error that names the table.
+
+Three columns also tell a first text from the current one (see above).
+`f150000_unpublish_ghost` reads `f` on the first text of that file.
+`f150100_clean_names` reads `t` only when the cleaner's pattern is spelled with
+backslash-u escapes, which is the current text: it looks at the text of the
+function, because a test name handed to the cleaner read `t` on an intact first
+text and so could not tell the two apart. `f150200_flag_row` is empty on the
+first text of its file, which never inserted the row, and reads `f` when someone
+switched the flag off by hand; running the current file again does not turn it
+back on. Every `f` or empty cell is repaired the same way, by running that
+file, and in filename order if there are several.
 
 The function itself has no catalog entry to read. Post it a body of `null`
 with the anon key the site is built with, which changes nothing:
@@ -224,7 +299,7 @@ Discord deletes the handle and those hashes.
 
 ## 2. X (Twitter) OAuth 2.0
 
-X is for a handle on the profile and for a "share invite" link
+X is for a handle on the profile and for the "Share the invite on X" link
 (`https://x.com/intent/post`, built by `xIntentUrl` in
 `src/lib/social/friends.js`). The app does not read followers.
 
@@ -312,10 +387,11 @@ at runtime with no build error, and nothing tests the list.
    Pub Brawl would fall back to its poll (every 750 ms in a match and every 3 s
    in the queue, against 5 s while the socket is up), which keeps it working and
    costs edge calls. So leave the setting as the project has it. If it is
-   already off (an earlier copy of this page said to turn it off), or you turn
-   it off, check the push toast straight away: with Pings on and a game open, a
-   ping from another account (a dare, or a pal coming online) raises a toast.
-   If it does not, turn the setting back on.
+   already off (earlier versions of this page told the owner to turn it off, so
+   a project set up from one may have it off), or you turn it off, check the
+   push toast straight away: with Pings on and a game open, a ping from another
+   account (a dare, or a pal coming online) raises a toast. If it does not, turn
+   the setting back on.
 2. Apply the SQL after Realtime is enabled. `20261110140000_social_links.sql`
    adds `social_presence_select` and `social_presence_insert` on
    `realtime.messages` only when that table and `realtime.topic()` already
@@ -345,17 +421,23 @@ at runtime with no build error, and nothing tests the list.
   carries a game name only.
 - Send, accept and decline friend requests. Accepting makes both players
   follow each other. "Stand up" ends the friendship and leaves the follows.
-  "Block" ends the friendship and the follows and closes the doors listed
-  under Blocking. Nothing in the game undoes a block.
-- Share an invite link or its QR code. Opening `/?friend=<code>` after sign-in
-  makes the two players friends, once. A refused redemption shows nothing; the
-  game only speaks when it worked.
+  "Block" asks twice (the first press arms it for six seconds), then ends the
+  friendship and the follows and closes the doors listed under Blocking. The
+  **Blocked** list under the pals gives each blocked player an "Unblock"
+  button, which ends the block and nothing else.
+- Bring someone: "Write an invite" makes a link and its QR code, which the
+  player can copy ("Copy the invite") or post to X ("Share the invite on X").
+  Opening `/?friend=<code>` after sign-in makes the two players friends, once,
+  and says "You are in". A refused link says "Invite refused" and the reason;
+  a link the server did not answer says nothing and is tried again at the next
+  start of the game in that tab (see Rate limits for the lines).
 - Dare a pal from the pals list: "Slide into their DMs. Well, their deck."
   deals a ghost brawl now, and "Say it to their face" records a live dare
   (see Dares).
 - Follow someone by their dare code (the Room has a field and a Follow
-  button). The nights they have left open to followers appear under "From the
-  stools you follow", and "Drop" ends the follow.
+  button). "Who you follow" lists them, each with a "Drop" button that ends the
+  follow, and the nights they have left open to followers appear under "From
+  the stools you follow".
 - Star, share and stop sharing a night, and take the deck off the bar (see
   Replays and Taking a deck off the bar).
 - Appear offline.
@@ -374,40 +456,76 @@ client entry. Do not add a second. It answers, in this order: signed out
 `slow` (12 an hour), `no` (not pals, or blocked either way).
 
 - `ghost` deals the pal's published deck as a ghost brawl now, through
-  `ladder_issue(p_friend, 'challenge')`, which spends its own pace (8 tickets
-  in 10 minutes). An open ticket is resumed rather than dealt again. The
-  answer carries `seam: 'ladder_matches'`.
+  `ladder_issue(p_friend, 'challenge')`. An open ticket is resumed rather than
+  dealt again. Otherwise `ladder_issue` answers `missing` when the pal has no
+  deck on the bar, `capped` when the two of you have had 8 dares in a rolling
+  day (the game says "You two have had 8 dares in a day, which is all the bar
+  allows. Try again later."), and then `slow` from its own pace, 8 tickets in 10
+  minutes. The cap is asked before the pace on purpose, so a pair that has dared
+  enough is not told to wait. The answer carries `seam: 'ladder_matches'`.
 - `live` inserts a `public.friend_challenges` row (`mode = 'live'`,
   `status = 'open'`) and answers with `seam: 'friend_challenges'`. It deals no
-  deck and opens no room. The pals list says so in words: "Dare sent. Live
-  rooms are not open yet, so nothing starts. If their pings are on, they will
-  hear about it." (`LIVE_DARE_NOTICE` in `src/lib/social/friends.js`).
+  deck and opens no room. The pals list says so in words: "Dare sent. A dare is
+  only a message, so nothing starts by itself. Pub Brawl is where a live one
+  happens. If their pings are on, they will hear about it."
+  (`LIVE_DARE_NOTICE` in `src/lib/social/friends.js`).
 
-A dare writes a `friend_challenges` row (a ghost dare that resumes an open
-ticket writes none), and the trigger `push_friend_challenge` queues a ping to
-the pal, one that opens the room, when their Pings and Dares switches are on.
-A pal with no saved notification settings gets nothing: the row is written and
-nobody is told. A ping that is not sent never stops the row.
-`docs/PUSH_SETUP.md` has the push side.
+A dare that is dealt or recorded writes a `friend_challenges` row (a ghost dare
+that is refused, or that resumes an open ticket, writes none), and the trigger
+`push_friend_challenge` queues a ping to the pal, one that opens the room, when
+their Pings and Dares switches are on. A pal with no saved notification
+settings gets nothing: the row is written and nobody is told. A ping that is
+not sent never stops the row. `docs/PUSH_SETUP.md` has the push side.
 
 Nothing fulfils, expires or deletes a live dare. A row is deleted only when
-either account is, and the client never calls `accept_friend_challenge`. Pub
-Brawl (the queue and invites, `20261110130000_pvp_matches.sql`) is on this tree
-with its own entry points, and it does not read these rows. When a live room
-can be opened from a dare, either fulfil the open rows or replace the live
-branch of `challenge_friend`, and take `LIVE_DARE_NOTICE` out with it.
+either account is. `accept_friend_challenge`
+(`20261110170000_push_notifications.sql`) is the only thing that turns a row
+`accepted`, and no client code calls it; `Settings.pings.test.jsx` fails the day
+something does, so that the Dares line in Settings is reworded. Pub Brawl (the
+queue and invites, `20261110130000_pvp_matches.sql`) has its own entry points
+and does not read these rows, so a live dare starts nothing in it. The notice
+says exactly that, and it must not say live play is closed, because Pub Brawl is
+on the menu. When a live room can be opened from a dare, either fulfil the open
+rows or replace the live branch of `challenge_friend`, and change the notice
+with it.
 
 ### Blocking
 
-`block_player` is paced at 10 a day (`slow`) and answers `no` for a player
+"Block" on a pal's profile asks twice. The first press arms the button for six
+seconds: it reads "Press again to block", and a screen reader hears "Press again
+to block <name>. The stool and the follows go with it." (when the server can list
+blocks it adds "Lifting the block later does not bring them back."). A blur,
+Escape or any other move disarms it, and a second press within 400 ms of the
+first, the tail of a double-tap, is ignored. The second press calls
+`block_player`, which is paced at 10 a day (`slow`; Block asks with no context,
+so the game words it "The bar needs a minute.") and answers `no` for a player
 that does not exist. In one transaction it records the block, ends the
 friendship, declines any request pending between the two and deletes the
-follows in both directions. `unblock_player` exists but only deletes the block:
-the friendship and the follows do not come back, and no screen calls it
-(`unblockPlayer` in `src/lib/social/client.js` has no caller), so a player
-cannot undo a block from the game.
+follows in both directions. The game then says "Blocked. They will not see you
+at the bar." and, when the block is on the list below, adds "You can undo that
+from Blocked, further down. The stool and the follows do not come back."
 
-A block works whichever of the two made it (`social_blocked` is symmetric):
+**Blocked** is the section of the pals panel that undoes one. It shows only when
+the player has blocked someone, and each row is the blocked player's game name
+(never a linked handle) with an "Unblock" button, under the line "Unblocking
+ends the block and nothing else. The stool and the follows do not come back."
+`list_blocked_players()` (`20261212180000`) feeds it: the caller's own blocks,
+newest first, at most 200 (older ones stay in force and come into the list as
+newer ones are lifted), for a signed-in player only (`PT401` otherwise). It
+never returns the rows where the caller is the one blocked, so a player who was
+blocked reads an empty list exactly as one who blocked nobody does, and a block
+is not announced. `unblock_player` deletes the block row and nothing else
+(`self` for the caller's own id, no pace), and the game says "Unblocked <name>.
+The stool and the follows do not come back." When the server cannot answer the
+list (the function is missing, or the call fails) the client shows no section
+and no complaint, and the first-press line and the notice after a block leave
+out the sentences that point at it.
+
+A block works whichever of the two made it: `social_blocked` is true while a row
+exists in either direction. If both players blocked each other, one lifting
+theirs leaves the pair closed until the other lifts theirs too, and the one who
+lifted is not told that the other's stands. The doors below stay shut to the pair
+for as long as either block does:
 
 | Door | What a blocked pair gets |
 | --- | --- |
@@ -558,6 +676,21 @@ within the pace. The pals screen says it in words: "Pals can see the handles
 you link. Anyone else finds your Discord handle only by typing all of it into
 the search. Your X handle is for pals only." (`handleVisibility`).
 
+That sentence is chosen by the client, from the link buttons shown (a provider
+that is enabled or already linked) and from the `handles_for_pals` row of
+`feature_flags`, which `20261212150200` seeds on. With the row on, the line for
+Discord alone is "Pals can see the handle you link. Anyone else finds it only by
+typing all of it into the search." and for X alone "Pals can see the handle you
+link. Nobody else can." With the row missing or off the line is only "Pals can
+see the handles you link." (or "...the handle you link."), because a server
+without the SQL still gives both handles of any match to anyone, and the screen
+must not promise otherwise. The flag is read through `flagEnabled` and cached on
+the device (`terrible-teddies-flags`), refreshed once for each page load, so a
+row seeded after a player's page loaded shows from their next load.
+`find_players` does not read the flag; the rule is in the function. The first
+text of `20261212150200` has the rule and no row, so a project holding it keeps
+the short line until the current file is run once by hand.
+
 ### Names
 
 `20261212150100_clean_names.sql` has two halves.
@@ -595,23 +728,63 @@ This is not a uniqueness rule: every new account is "Fresh Meat" until it
 picks a name, so uniqueness would refuse the first sign-in. Names already
 stored are not touched. Look-alike letters from other alphabets are refused by
 the game-name character set anyway. `set_player_username` has no pace: nothing
-in it, and nothing on `players`, counts renames. In the game, the rename shows
-at once on the player's own device and the server's answer comes after, so a
-name the server refuses (reserved, or the wrong length or characters), or a
-call that does not get through (signed out, offline, a server error), leaves
-the player seeing the new name while everyone else sees the old one, with
-"Couldn't save that name for the leaderboard — other players still see your old
-one." and no reason. The server's reason goes to the browser console ("Error
-setting username:") and nowhere else.
+in it, and nothing on `players`, counts renames.
+
+Two more places where a player types a name that others read take the same
+rule, from `20261212170000_reserved_names_gangs_and_decks.sql`. `create_gang`
+refuses a reserved gang name with "That name is spoken for" (SQLSTATE `22023`,
+after its own check of the characters and length; the tag, three or four
+letters, is not tested, since nothing on the list is that short), and the game
+shows the server's sentence. `publish_ghost` repairs a reserved deck label to
+"Saved deck", as it already repaired a label it could not print, so a publish a
+player could make yesterday is still a publish. The shipped client always
+publishes under "Saved deck" (`SocialHouse.jsx`), so only a hand-made request
+can carry a reserved label. A gang or a label already stored keeps its name.
+The file calls `social_name_reserved`, so `20261212150100` has to be there first
+(see The social series).
+
+The rule does not reach the name a Pub Brawl seat is opened under, on purpose
+and for now. `pvp-queue` and `pvp-invite` take that name from the request and
+pass it through `safeName` (`src/lib/social/ladder.js`: 2 to 24 characters from
+the game-name character set, nothing more) into `pvp_enqueue`,
+`pvp_invite_create` and `pvp_open_direct`, which store it as the seat's display
+name and in the match state. A reserved name can still get there from a
+hand-made request, or from the shipped client when it sends a game name that
+never reached the server (a rename made offline stays on the device). Closing it
+means redefining those three functions from the bodies `20261212120400` left
+(the locks, the spent invite) and checking what a stored replay's hash covers,
+because the hash covers the seat names; it is a change of its own.
+
+In the game (Player Stats), `setPlayerUsername` in
+`src/utils/supabaseClient.js` never throws and answers one of three things:
+`{ ok: true, name }`, with the name as the server stored it;
+`{ ok: false, message, refused: true }`, when a rule judged the name and said no
+(a raised rule or a constraint); and `{ ok: false, message, refused: false }`,
+when nothing judged it (signed out, offline, a missing function, a rejected
+token, a server error or a failed transport). The rename shows at once on the
+player's own device, one save at a time. On success the screen adopts the
+server's form of the name. On a refusal it puts the previous name back, in the
+field too, and shows the server's own line in an amber alert, for instance "That
+name is spoken for" or "Username must be 2 to 20 characters". When nothing
+judged the name it stays on the device and the screen says "Name saved on this
+device. It has not reached the leaderboard yet. Save it again in a moment to try
+once more." Saving again is the retry. When the server answers or the call
+throws, the browser console logs "Error setting username:" with the cause.
 
 ### The data download
 
 **Settings → Your data → Download my data** saves
 `terrible-teddies-account.json` and shows the same text on the page.
-`export_my_data()` needs a session
-(`PT401`, and `anon` is denied) and is paced at 3 an hour, answering `PT429`
-("slow down"); the game says "Give it a minute, then try again.", though the
-window is an hour.
+`export_my_data()` needs a session (`PT401`, and `anon` is denied; the game says
+"Sign in, then try again.") and is paced at 3 an hour, answering `PT429` ("slow
+down"). The game says "Downloads are limited to 3 an hour. Wait up to an hour,
+then try again." The figures are `ACCOUNT_LIMITS` in `src/lib/accountData.js`,
+and `src/lib/accountData.test.js` reads them out of the newest migration that
+defines `check_rate_limit`, so a retuned limit fails the build until the line is
+retuned. Deleting the account has its own line ("Deleting is limited to 2 tries
+a day. Wait up to a day, then try again.") and so do the staff counts ("Give it a
+minute, then try again."); any other action gets "Too many tries. Wait a while,
+then try again."
 
 The sections are `account`, `email`, `exported_at`, `player`, `save`, `gems`,
 `purchases`, `packs`, `rewards`, `notifications`, `social`, `ladder`, `pvp`,
@@ -662,14 +835,46 @@ the button (profile, save, gems and payments, pals, ladder and brawl history,
 packs, rewards and notification settings), so the promise cannot outgrow the
 file. A download from a server that lacks `20261212150300` says "Your copy is
 ready. A file download has started, and the same text is below. This copy does
-not hold" and names the missing parts.
+not hold <the missing parts>, which the server cannot hand over yet.", naming
+the parts of the sentence above the button that the file lacks (`shortOf` in
+`AccountData.jsx`).
 
 ### Rate limits
 
 Windows are fixed, per player and action. A window starts at the first counted
 call and a refused call does not move it, so a player who hits a limit waits
-for that window to end, not for a sliding hour. Every refusal reads "The bar
-needs a minute." (`slow`) whatever the window, except the data download.
+for that window to end, not for a sliding hour. A pace refusal is `slow`, and
+the game words it "The bar needs a minute." whatever the window, with two
+exceptions that name their own figure: redeeming an invite ("Only 10 tries a
+day. Open the link again later.") and the data download ("Downloads are limited
+to 3 an hour. Wait up to an hour, then try again."). A refused Block or search is
+worded with no context, so it gets the plain line.
+
+A cap (`capped`) is another refusal, and one code is answered in several
+places, so the game words it by where the player asked
+(`SOCIAL_CONTEXT_REASONS` in `src/lib/social/client.js`; `reasonText(result,
+context)` picks the line, and a message the server sent wins over all of
+them):
+
+| Where the player asked | The cap | What the game says |
+| --- | --- | --- |
+| Follow by code (`follow_player`) | 40 follows. Pals count, and a pal's follow is made without looking at the cap, so a player can hold more than 40 and still be refused at it. | "You follow 40 players or more, the most the bar allows. Drop some first." |
+| Join a gang (`join_gang`) | 12 members | "That gang is full. It holds 12." |
+| Draw in the cup (`draw_cup`) | 3 finished cup fights in the ISO week | "That is all 3 dances for this week." |
+| Draw a stranger's deck (`draw_ghost`) | 3 finished fights in the ISO week against the same player | "You two have fought 3 times this week. That is as many as the bar allows." |
+| Dare a pal or open a dare link (`challenge_friend`, `open_challenge`) | 8 dares in a rolling day between the same two players | "You two have had 8 dares in a day, which is all the bar allows. Try again later." |
+| Redeem an invite (`redeem_friend_invite`) | 40 uses of the code | "Used 40 times. Ask them for a new one." |
+| Anywhere else | | "That is as many as the bar allows." |
+
+`src/lib/social/refusalCopy.test.js` reads the newest definition of each of
+those functions and fails when a migration moves a figure, or when the server
+learns to refuse somewhere nobody has worded, so these lines are retuned with
+the cap. The other refusals of an invite redemption, shown under the title
+"Invite refused", are "The bar has no invite by that code.", "That is your own
+invite.", "That invite is not open to you." (a blocked pair), "You already took
+that invite." and, for the pace, the line above; a server newer than the client
+that answers a reason it has no line for gets "The bar would not take that
+invite."
 
 | Action | Limit | Function | Key |
 | --- | --- | --- | --- |
@@ -710,16 +915,22 @@ role only) holds the two replay keys and answers false for any other.
 | Pals never show as around | The presence grant is missing (`20261212100000`) or Realtime is not set up (section 5). A pal who chose Appear offline also shows as out. |
 | A search for a Discord handle finds nobody | A non-pal is found by the whole handle only, typed in full (case does not matter). A part of a handle never finds anyone, and an X handle is never searchable. A pal is found by game name. |
 | A search of 25 to 32 characters answers "Nobody by that name is in the bar." | The server is older than `20261212150200`. |
-| "Say it to their face" starts no fight | Expected. It records a dare (see Dares). |
+| The line under the link buttons says only "Pals can see the handles you link." | The `handles_for_pals` flag row is missing or off, or the flag could not be read and the device holds no cached answer. `20261212150200` seeds it (its first text did not); see Linked handles. |
+| "Say it to their face" starts no fight | Expected. It records a dare and shows "Dare sent. A dare is only a message, so nothing starts by itself. Pub Brawl is where a live one happens. If their pings are on, they will hear about it." (see Dares). |
 | A pal says a dare never reached them | Their Pings or Dares switch is off, or they have no saved notification settings. The row is written either way. |
 | Follow answers "That challenge is not on the bar." | The code is dead (mistyped, or the owner took the deck off the bar) or the two players are blocked. The answers are the same on purpose. |
-| Follow answers "You two have fought enough this week." | The player already follows 40. The wording belongs to the ladder's weekly cap and this screen borrows it. |
-| Opening `/?friend=<code>` does nothing | The redemption was refused (unknown or own code, a blocked pair, already used by this player, over its 40, or over the 10 a day), and the game does not say so. |
+| Follow answers "You follow 40 players or more, the most the bar allows. Drop some first." | The player holds 40 follows or more (pals count). Drop some from "Who you follow" in the Room. |
+| Opening `/?friend=<code>` says "Invite refused" and a reason | The server ruled on the link: "The bar has no invite by that code." (an unknown code), "That is your own invite.", "That invite is not open to you." (a blocked pair), "You already took that invite.", "Used 40 times. Ask them for a new one." or "Only 10 tries a day. Open the link again later." A link the server ruled on is spent: the code is cleared from the tab and from the address. |
+| Opening `/?friend=<code>` shows nothing | It worked (the toast "You are in" is brief and the Room opens), or the server gave no answer (a server error, the function missing, no network): then nothing is said and the code is kept for the next start of the game in that tab. An open tab that predates the notice says nothing for a refusal either. |
 | "Take it off the bar" answers "This server cannot take a deck down yet." | `20261212150000` is not applied. |
+| A gang called "The House", or a deck labelled "Admin", is accepted | `20261212170000` is not applied. |
+| Creating a gang or leaving a deck on the bar answers "The ladder is not open on this server yet." | `20261212170000` was applied without `20261212150100`: it calls `social_name_reserved`, which does not exist, and the client reads the missing function as an unready server. Apply `20261212150100` (a run of the script sends it first; a project that ran `170000` by hand ahead of it needs the earlier file by hand too). |
+| Creating a gang answers "That name is spoken for" | The name passes for the house (see Names). Expected. |
 | Stop sharing answers "The bar could not stop that share." | `20261212140400` is not applied, or the `replay` function is older than it. |
 | No "Watch it back" on the result slip | The night was not stored: the `replay` function is not deployed, was deployed before the SQL, or refused the save, and the game ignores that. |
 | A star or share answers "The bar will not keep any more nights for you." | The player already keeps 50 nights. Unstar a night that never had a code, or Stop sharing one that is not starred. |
-| "Couldn't save that name for the leaderboard" | The server refused the name (reserved, or the wrong length or characters) or the call did not get through (signed out, offline, a server error). The game does not say which; the browser console logs "Error setting username:" with the reason. Renames are not paced, so a wait does not help. |
+| The name field snaps back to the old name and an amber line gives a reason, for instance "That name is spoken for" or "Username must be 2 to 20 characters" | The server judged the name and refused it (reserved, or the wrong length or characters). The old name is back on the device too. Pick another. |
+| "Name saved on this device. It has not reached the leaderboard yet. Save it again in a moment to try once more." | Nothing judged the name: the player was signed out or offline, or the server answered with something that is not a rule (a missing function, a rejected token, a failure). The name stays on the device and the leaderboard keeps the old one. Saving again is the retry, and renames are not paced. The console logs "Error setting username:" with the cause. |
 | Download my data says "This copy does not hold" some parts | `20261212150300` is not applied. |
-| Download my data answers "Give it a minute, then try again." | Three downloads an hour. |
-| A player asks to undo a block | There is no screen for it. |
+| Download my data answers "Downloads are limited to 3 an hour. Wait up to an hour, then try again." | Three downloads an hour (`data_export`), counted from the first of them. |
+| A player asks to undo a block | **Blocked**, further down the pals panel: "Unblock" beside the name. It lifts the block and nothing else, and the stool and the follows do not come back. No Blocked section means the player has blocked nobody, or `20261212180000` is not applied, or the list could not be read. If both players blocked each other, the pair stays closed until the other lifts theirs too. |
