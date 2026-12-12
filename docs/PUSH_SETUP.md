@@ -108,13 +108,26 @@ npx supabase functions deploy send-push
 
 The Deploy Supabase workflow (`.github/workflows/deploy-supabase.yml`) does
 this, after the migrations, on a push to `main` that touches
-`supabase/migrations`, `supabase/functions` or `supabase/config.toml`, and on
-a manual run. `npm run deploy:supabase` does the same by hand; add
-`-- --dry-run` first to list what it would apply. The workflow's own header
-says Actions on this account may be billing-locked, in which case the script
-is the way. A project built from `supabase/bootstrap.sql` has none of the push
-SQL, because that file stops at the baseline (`20261107160000`) and the push
-migration comes after it.
+`supabase/migrations`, `supabase/functions`, `supabase/config.toml`,
+`scripts/deploy-supabase.sh` or the workflow file itself, and on a manual run.
+`npm run deploy:supabase` does the same by hand (it needs `curl`, `jq` and
+`SUPABASE_ACCESS_TOKEN`); add `-- --dry-run` first to list what it would
+apply. The workflow's own header says Actions on this account may be
+billing-locked, in which case the script is the way. A project built from
+`supabase/bootstrap.sql` has none of the push SQL, because that file stops at
+the baseline (`20261107160000`) and the push migration comes after it.
+
+The workflow and the script deploy every function, not only `send-push`: they
+run `functions deploy` with no name, so every directory under
+`supabase/functions` goes out, the Stripe checkout and the CCBill functions
+among them. `create-checkout-session` answers 503 to every Buy unless the
+project secret `PAYMENT_PROVIDER` is `stripe`, so if Stripe is selling today,
+set that secret before any run that deploys functions
+(`docs/payments-ccbill.md`, "Stripe is shut on the server too"). A migration
+the project refuses stops the run before any function is deployed, `send-push`
+included (`docs/SOCIAL_SETUP.md`, "Applying the SQL and the functions"). To
+put out `send-push` alone, apply the SQL with `--no-functions` and deploy it
+with the command above.
 
 ## The Database Webhook
 
@@ -140,7 +153,10 @@ The migrations that change push, in order: `20261110170000_push_notifications.sq
 current `push_enqueue`, the hourly cap and the push rate limits) and
 `20261212160000_push_endpoint_allowlist.sql` (the allowlist and the cap of
 five). `npm run deploy:supabase` applies every migration past the baseline in
-order, these included.
+order, these included, and with no flag then deploys every function: it does
+the deploy half of step 2 before the secrets exist. `send-push` then answers
+503 `unconfigured` to anything that posts to it, and nothing posts until step
+3, so a player sees nothing.
 
 | Step | Do | Until the next step, a player sees |
 | --- | --- | --- |
@@ -482,3 +498,11 @@ The subscription starts after sign-in, in the lazily loaded
 `ok: true`, so a database without the push migration shows no toast and no
 error. The toast needs Pings switched on, since `push_enqueue` writes the row
 only for a player who has them on.
+
+The channel is `inbox:<user id>`, a public one (the runtime does not ask for
+`private`) that carries Postgres Changes on `push_inbox`. Its `subscribe()`
+takes no status callback, so a join the server refuses raises no error and no
+toast. The project's Realtime setting **Allow public access** is a dashboard
+switch that nothing in this repository can read, and the repository cannot
+show whether a public channel still joins with it off. Leave it as the project
+has it; `docs/SOCIAL_SETUP.md`, section 5, says how to check the toast.
