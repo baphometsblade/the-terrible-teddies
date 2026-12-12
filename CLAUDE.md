@@ -1682,15 +1682,15 @@ config uses; Vite's own raw / gzip figures). What the page itself loads:
 `index-*.js` 57.65 / 20.52 kB, with `react` 142.41 / 45.83 and `supabase`
 128.73 / 32.98 on the modulepreload list, and `index.html` 18.22 / 6.06; CSS is
 157.43 / 27.40. What a returning player then fetches before the menu: `App`
-151.46 / 54.30 and what it imports statically (`gameStore` 112.79 / 36.96,
+151.57 / 54.31 and what it imports statically (`gameStore` 112.79 / 36.96,
 `animations` 114.76 / 37.92, `ui` 29.55 / 10.04, `seasons`, `AuthField`,
 `medallion`, `NeonSign`, `paymentProvider`, each under 8 kB).
 
 On demand: `GameBoard` (Howler inside) 170.88 / 58.81, `TheDoor` 5.67 / 2.47
 (only a device with no answer), `SocialHouse` 45.03 / 13.20, `Shop` 34.70 /
-11.17, `Settings` 30.93 / 10.18, `PubBrawl` 15.34 / 5.44, `PurchaseSuccess`
+11.17, `Settings` 31.01 / 10.20, `PubBrawl` 15.34 / 5.44, `PurchaseSuccess`
 12.82 / 4.46, `cloudSave` 12.69 / 4.93, `effects` 10.67 / 4.28, the push client
-4.92 / 2.04, `LegalPage` 6.04 / 2.59, `RealtimeClient` 57.29 / 16.89, `sentry`
+5.11 / 2.16, `LegalPage` 6.04 / 2.59, `RealtimeClient` 57.29 / 16.89, `sentry`
 144.84 / 50.05, `web-vitals` 8.92 / 3.36 and `posthogClient` 226.58 / 75.58 (the
 last three behind their gates). Building with the checked-in `.env` inlines a
 different Supabase URL and key and reads 0.41 kB bigger on the entry (58.06 /
