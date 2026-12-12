@@ -401,7 +401,6 @@ describe('a call that did not work, and a function that is not there', () => {
     it('is unavailable for an answer that is not an answer', async () => {
       for (const data of [null, undefined, 'ok', 7]) {
         supabase.rpc.mockResolvedValue({ data, error: null });
-        // eslint-disable-next-line no-await-in-loop
         await expect(saveNotificationPrefs({ enabled: true }), String(data)).resolves.toEqual({ ok: false, reason: 'unavailable' });
       }
     });
