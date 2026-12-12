@@ -149,8 +149,10 @@ export const socialMeta = () => {
   };
 };
 
-// The entry client never opens a socket. Presence does, and only from its
-// own module, so the ~85 kB engine stays out of first paint.
+// The entry client never opens a socket. Three modules do, and each gets the
+// real client in its own lazy chunk (presence, the push runtime, the Pub
+// Brawl client), so the ~85 kB engine stays out of first paint. A fourth
+// module that needs Realtime has to be added to the list below.
 const realtimeSplit = () => {
   const stub = fileURLToPath(new URL("./src/stubs/supabase-realtime.js", import.meta.url));
   return {
