@@ -120,10 +120,17 @@ export const manualChunks = (id) => {
   if (id.includes("@radix-ui")) return "ui";
   if (id.includes("zustand")) return "state";
   if (id.includes("canvas-confetti")) return "effects";
-  // The real Realtime client is only imported by src/lib/social/presence.js.
-  // Grouping every @supabase package would pull that engine into the
-  // preloaded supabase chunk. Leave it with the presence import.
-  if (id.includes("node_modules/@supabase/realtime-js")) return undefined;
+  // The real Realtime client is only imported by src/lib/social/presence.js
+  // (and the push runtime and Pub Brawl's client). Grouping every @supabase
+  // package would pull that engine into the preloaded supabase chunk. Leave it
+  // with the lazy import. realtime-js is built on @supabase/phoenix (the socket,
+  // channel and presence classes), which matches the catch-all below too: left
+  // out of this exemption it shipped ~26 kB (8 kB gzip) of websocket client on
+  // every first paint, behind a stub that was meant to keep it off.
+  if (
+    id.includes("node_modules/@supabase/realtime-js")
+    || id.includes("node_modules/@supabase/phoenix")
+  ) return undefined;
   if (id.includes("@supabase")) return "supabase";
   return undefined;
 };

@@ -32,16 +32,20 @@ concurrency:
   group: supabase-production
   cancel-in-progress: false
 
-env:
-  SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-  SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
-
+# The access token acts on the production database, so it is handed to the two
+# steps that run scripts/deploy-supabase.sh and to nothing else: not to the
+# checkout, and not to the third-party action that installs the CLI (which
+# would otherwise run with it in its environment). There is deliberately no
+# workflow-level `env:`; src/utils/deployScripts.test.js fails if one returns.
 jobs:
   migrate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Apply new migrations
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
         run: bash scripts/deploy-supabase.sh --no-functions
 
   functions:
@@ -53,4 +57,7 @@ jobs:
         with:
           version: latest
       - name: Deploy Edge Functions
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
         run: bash scripts/deploy-supabase.sh --no-migrations

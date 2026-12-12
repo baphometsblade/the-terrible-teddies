@@ -45,9 +45,10 @@ Options:
                    e2e-prod, migrations, lighthouse
   -h, --help       Show this help
 
-Migrations: uses DATABASE_URL if set, otherwise starts a throwaway
-postgres:16 container when Docker is available. If neither is available
-the migrations step is skipped with a loud warning.
+Migrations: replays every migration and then supabase/bootstrap.sql on
+DATABASE_URL if set, otherwise on a throwaway postgres:16 container when
+Docker is available. If neither is available the migrations step is skipped
+with a loud warning.
 
 On Windows, use Git Bash or WSL.
 USAGE
@@ -184,8 +185,9 @@ warn_migrations_skipped() {
 **************************************************************************
 WARNING: migrations check SKIPPED ($reason).
 The GitHub job replays every file in supabase/migrations against a real
-PostgreSQL 16 and asserts the resulting grants. Without that check, a
-migration Postgres would refuse can still look fine here.
+PostgreSQL 16, asserts the resulting grants, and applies supabase/bootstrap.sql
+beside them. Without that check, a migration Postgres would refuse (or a
+bootstrap that has drifted from them) can still look fine here.
 
 To run it:
   - Start a throwaway Postgres 16 and point DATABASE_URL at it, e.g.
@@ -221,11 +223,13 @@ start_throwaway_postgres() {
   PG_CID="$(docker run -d --rm \
     -e POSTGRES_PASSWORD=postgres \
     -p 127.0.0.1:0:5432 \
-    postgres:16)"
+    postgres:16)" || return 1
   local port=""
   local i=1
   while [ "$i" -le 30 ]; do
-    port="$(docker port "$PG_CID" 5432/tcp 2>/dev/null | head -n 1 | awk -F: '{print $NF}' | tr -d '\r')"
+    # `docker port` fails until the container has published its port, and
+    # pipefail would carry that into the assignment.
+    port="$(docker port "$PG_CID" 5432/tcp 2>/dev/null | head -n 1 | awk -F: '{print $NF}' | tr -d '\r')" || port=""
     if [ -n "$port" ]; then
       break
     fi
@@ -272,9 +276,9 @@ install_playwright_chromium() {
   # prompt for a non-root user, so only use it when we are already root
   # (GitHub's ubuntu-latest runners are root).
   if [ "$(id -u)" -eq 0 ]; then
-    npx playwright install --with-deps chromium
+    npx playwright install --with-deps chromium || return 1
   else
-    npx playwright install chromium
+    npx playwright install chromium || return 1
   fi
   BROWSERS_READY=1
 }
@@ -283,7 +287,7 @@ run_e2e_prod() {
   echo "Building production bundle with test Supabase credentials (same as the e2e-prod job)."
   VITE_SUPABASE_URL=https://testproject.supabase.co \
     VITE_SUPABASE_ANON_KEY=test-anon-key \
-    npm run build
+    npm run build || return 1
   echo "Running smoke.spec.js against vite preview (E2E_PREVIEW=1)."
   E2E_PREVIEW=1 npx playwright test smoke.spec.js
 }
@@ -303,16 +307,24 @@ run_lighthouse() {
   echo "Building production bundle with test Supabase credentials for Lighthouse."
   VITE_SUPABASE_URL=https://testproject.supabase.co \
     VITE_SUPABASE_ANON_KEY=test-anon-key \
-    npm run build
-  start_lighthouse_preview
-  npx --yes @lhci/cli@0.14.0 autorun
-  local status=$?
+    npm run build || return 1
+  local status=0
+  start_lighthouse_preview || status=$?
+  if [ "$status" -eq 0 ]; then
+    npx --yes @lhci/cli@0.14.0 autorun || status=$?
+  fi
   if [ -n "$PREVIEW_PID" ]; then
     kill "$PREVIEW_PID" >/dev/null 2>&1 || true
     wait "$PREVIEW_PID" >/dev/null 2>&1 || true
     PREVIEW_PID=""
   fi
-  return $status
+  return "$status"
+}
+
+# The two replays against one server: the migrations with their assertions, then
+# bootstrap.sql against what they build. Either failing fails the step.
+check_migrations_and_bootstrap() {
+  ./scripts/check-migrations.sh && ./scripts/check-bootstrap.sh
 }
 
 run_migrations_body() {
@@ -324,13 +336,13 @@ run_migrations_body() {
   fi
   if [ -n "${DATABASE_URL:-}" ]; then
     echo "Using DATABASE_URL from the environment."
-    ./scripts/check-migrations.sh
+    check_migrations_and_bootstrap
     return $?
   fi
   if docker_available; then
     echo "No DATABASE_URL set; starting a throwaway postgres:16 container."
-    start_throwaway_postgres
-    ./scripts/check-migrations.sh
+    start_throwaway_postgres || return 1
+    check_migrations_and_bootstrap
     return $?
   fi
   if command -v docker >/dev/null 2>&1; then
@@ -343,6 +355,15 @@ run_migrations_body() {
 }
 
 # The actual work for one named step. Callers handle logging and the summary.
+#
+# This runs as the condition of an `if` (run_step), and bash switches errexit
+# off for everything a condition runs, function bodies included: the
+# `set -e` at the top of this file protects nothing below. A command whose
+# failure has to end its step is therefore chained (`&&`, `|| return 1`),
+# never left to be caught. Left bare, a failed `npm run build` was followed by
+# the smoke spec, which passed against the dist/ of an earlier build, and the
+# step was recorded as passed. src/utils/deployScripts.test.js runs the steps
+# against stand-ins for npm, npx, docker and curl to keep it so.
 invoke_step() {
   local name="$1"
   case "$name" in
@@ -354,37 +375,28 @@ invoke_step() {
       npm ci
       ;;
     lint)
-      ensure_node_modules
-      npm run lint
+      ensure_node_modules && npm run lint
       ;;
     typecheck)
-      ensure_node_modules
-      npm run typecheck
+      ensure_node_modules && npm run typecheck
       ;;
     build)
-      ensure_node_modules
-      npm run build --if-present
+      ensure_node_modules && npm run build --if-present
       ;;
     unit)
-      ensure_node_modules
-      npm test
+      ensure_node_modules && npm test
       ;;
     e2e)
-      ensure_node_modules
-      install_playwright_chromium
-      npm run test:e2e
+      ensure_node_modules && install_playwright_chromium && npm run test:e2e
       ;;
     e2e-prod)
-      ensure_node_modules
-      install_playwright_chromium
-      run_e2e_prod
+      ensure_node_modules && install_playwright_chromium && run_e2e_prod
       ;;
     migrations)
       run_migrations_body
       ;;
     lighthouse)
-      ensure_node_modules
-      run_lighthouse
+      ensure_node_modules && run_lighthouse
       ;;
     *)
       echo "Unknown step: $name" >&2

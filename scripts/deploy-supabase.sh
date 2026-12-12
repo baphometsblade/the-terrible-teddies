@@ -101,7 +101,7 @@ API="https://api.supabase.com/v1/projects/${PROJECT_REF}/database/migrations"
 AUTH_HEADER="$(mktemp)"
 chmod 600 "$AUTH_HEADER"
 cleanup() {
-  rm -f "$AUTH_HEADER" applied.txt resp.json
+  rm -f "$AUTH_HEADER" applied.json applied.txt resp.json
 }
 trap cleanup EXIT INT TERM
 printf 'Authorization: Bearer %s\n' "$SUPABASE_ACCESS_TOKEN" > "$AUTH_HEADER"
@@ -118,13 +118,17 @@ applied_count=0
 if [ "$NO_MIGRATIONS" -eq 1 ]; then
   echo "Skipping migrations (--no-migrations)."
 else
-  # Fetch already-applied migration names. A non-2xx or a non-array body is fatal.
+  # Fetch already-applied migration names. Anything but a 2xx, or a body that is
+  # not an array, is fatal. curl prints 000 (and exits non-zero, which `|| true`
+  # swallows) when nothing came back, so the status is matched, not compared:
+  # 000 is below 300 and an empty one is no number at all.
+  rm -f applied.json
   http_code="$(curl -sS -o applied.json -w '%{http_code}' \
     -H @"$AUTH_HEADER" \
     "$API" || true)"
 
-  if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
-    echo "GET $API failed with HTTP $http_code" >&2
+  if ! [[ "$http_code" =~ ^2[0-9][0-9]$ ]]; then
+    echo "GET $API failed with HTTP ${http_code:-000}" >&2
     if [ -f applied.json ]; then
       # Show the API's error message without risking a token leak.
       jq -r 'if type == "object" then (.message // .error // .msg // tostring) else tostring end' applied.json 2>/dev/null \
@@ -172,6 +176,9 @@ else
 
     echo "apply $base"
     body="$(jq -n --rawfile q "$f" --arg n "$name" '{query:$q, name:$n}')"
+    # A body left by the previous file must never be shown as this one's answer:
+    # curl writes the file only when something came back.
+    rm -f resp.json
     code="$(curl -sS -o resp.json -w '%{http_code}' -X POST "$API" \
       -H @"$AUTH_HEADER" \
       -H "Content-Type: application/json" \
@@ -180,7 +187,11 @@ else
       sed -E 's/Bearer[[:space:]]+[A-Za-z0-9._\-]+/Bearer [redacted]/g' resp.json
       echo
     fi
-    if [ -z "$code" ] || [ "$code" -ge 300 ]; then
+    # Only a 2xx is an applied migration. A request that never connected (DNS,
+    # TLS, a timeout) leaves 000 behind, which is not "no error": counting it
+    # as applied let the run carry on to later files, finish green, and let the
+    # functions job deploy against a schema that was missing a file.
+    if ! [[ "$code" =~ ^2[0-9][0-9]$ ]]; then
       echo "$base failed with HTTP ${code:-000}" >&2
       exit 1
     fi
