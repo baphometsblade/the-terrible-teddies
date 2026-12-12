@@ -21,6 +21,7 @@ import { fetchServerGemBalance, ensurePlayerProfile, isSupabaseConfigured } from
 import { useRehydrateOnFocus } from './hooks/useRehydrateOnFocus';
 import { useAnalyticsIdentity } from './hooks/useAnalyticsIdentity';
 import { bindSaveToUser } from './lib/saveBinding';
+import { applyServerGems, applyPartyDoor } from './lib/applyServerBalances';
 
 // The cloud save's controller (the decision, the sending, Settings' status)
 // loads with the sign-in it serves rather than on first paint, as the dialogs
@@ -405,7 +406,7 @@ function AppScreens() {
   };
   const toGems = (closeFrom) => routeTo(closeFrom, () => openShop('gems'));
 
-  const { tutorialCompleted, totalBattles, setTutorialCompleted, lastLoginDate, pendingAchievements, reconcileServerGems, reconcilePartyDoor, dailyKey, dailyResult, dailyStreak, dailyBest } = useGameStore();
+  const { tutorialCompleted, totalBattles, setTutorialCompleted, lastLoginDate, pendingAchievements, dailyKey, dailyResult, dailyStreak, dailyBest } = useGameStore();
   const { toast } = useToast();
 
   // Show achievement unlock toasts — every queued achievement, one after another.
@@ -551,9 +552,14 @@ function AppScreens() {
       // account has changed while the request was in flight (sign out, sign
       // in as someone else on a shared device), the store drops it rather
       // than crediting the new player with the previous one's purchases.
+      //
+      // Both replies are applied through applyServerBalances, which re-reads
+      // the save before it writes: a reply can land in a tab that went to the
+      // background while the request was out, and that tab's store holds a
+      // snapshot older than what the tab in front has saved since.
       fetchServerGemBalance(uid)
         .then((serverBalance) => {
-          if (serverBalance !== null) reconcileServerGems(serverBalance, uid);
+          if (serverBalance !== null) applyServerGems(uid, serverBalance);
         })
         .catch((err) => console.error('Gem reconcile failed:', err));
       // The party-door purse, after the save that will be played is the one
@@ -561,7 +567,7 @@ function AppScreens() {
       // above this save's mark and nothing already counted.
       refreshPartyDoor(uid)
         .then((door) => {
-          if (door) reconcilePartyDoor(door.purse, uid);
+          if (door) applyPartyDoor(uid, door.purse);
         })
         .catch((err) => console.error('Party door reconcile failed:', err));
     };
@@ -613,7 +619,7 @@ function AppScreens() {
       clearTimeout(fallback);
       document.removeEventListener('visibilitychange', countWait);
     };
-  }, [session, reconcileServerGems, reconcilePartyDoor]);
+  }, [session]);
 
   // Detect Stripe Checkout return
   useEffect(() => {
