@@ -183,13 +183,16 @@ BEGIN
   END IF;
 
   -- (2) Rapid battle syncs must be rate-limited: with the server default of
-  --     5 per window, the 6th win in one window must not land.
-  PERFORM public.sync_battle_result(true, 0, 0, 0);
-  PERFORM public.sync_battle_result(true, 0, 0, 0);
-  PERFORM public.sync_battle_result(true, 0, 0, 0);
-  PERFORM public.sync_battle_result(true, 0, 0, 0);
-  PERFORM public.sync_battle_result(true, 0, 0, 0);
-  PERFORM public.sync_battle_result(true, 0, 0, 0);
+  --     5 per window, the 6th win in one window must not land. The 20-second
+  --     gap between counted results (20261212110200) would drop calls 2 to 6
+  --     before this limit is ever reached, so the gap's row is aged out between
+  --     the calls: what is asserted here is still the per-minute limit alone.
+  --     The gap and the daily ceiling have their own assertions further down.
+  FOR i IN 1..6 LOOP
+    PERFORM public.sync_battle_result(true, 0, 0, 0);
+    UPDATE public.rate_limits SET window_start = window_start - interval '1 minute'
+    WHERE user_id = uid AND action_type = 'battle_result_gap';
+  END LOOP;
   SELECT wins INTO v_wins FROM public.players WHERE user_id = uid;
   IF v_wins <> 5 THEN
     RAISE EXCEPTION 'sync_battle_result is NOT rate-limited: expected 5 wins, got %', v_wins;
@@ -3525,6 +3528,381 @@ if [ "$PACK_B" != "true" ] || [ "$PACK_OPENS" != "1" ] || [ "$PACK_RECEIPTS" != 
   exit 1
 fi
 echo "    ok   an overlapping pack nonce replayed the stored roll"
+
+echo "==> Asserting a payment reference can be credited only once (purchases_payment_intent_key)"
+"${PSQL[@]}" <<'SQL'
+-- The CCBill digest authenticates one field, the subscription id, and the
+-- webhook builds payment_intent from it. A forged post that pairs a real
+-- subscription id with a fresh transaction id has a fresh session id, so the
+-- session-id dedup alone (ON CONFLICT (stripe_session_id)) credits it again,
+-- once per transaction id, at any bundle and price the forger names. One
+-- payment reference now holds one purchase row, whatever the session id says.
+-- Stripe is untouched: a payment intent is unique per session there, and a
+-- redelivery of the same session still answers 'duplicate' before the index
+-- is ever consulted.
+DO $$
+DECLARE
+  v_buyer  UUID := 'f1100000-0000-4000-8000-000000000001';
+  v_other  UUID := 'f1100000-0000-4000-8000-000000000002';
+  v_out    TEXT;
+  v_gems   INTEGER;
+  v_rows   INTEGER;
+  v_def    TEXT;
+  v_error  TEXT;
+BEGIN
+  INSERT INTO auth.users(id) VALUES (v_buyer), (v_other) ON CONFLICT DO NOTHING;
+
+  -- (1) The index is there, unique, and partial: a purchase with no reference
+  --     at all (every row from before payment_intent was recorded) stays legal.
+  SELECT pg_get_indexdef(i.indexrelid) INTO v_def
+  FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+  WHERE i.indrelid = 'public.purchases'::regclass
+    AND c.relname = 'purchases_payment_intent_key';
+  IF v_def IS NULL
+     OR v_def NOT LIKE 'CREATE UNIQUE INDEX%'
+     OR v_def NOT LIKE '%(payment_intent)%'
+     OR v_def NOT LIKE '%WHERE (payment_intent IS NOT NULL)%' THEN
+    RAISE EXCEPTION 'purchases has no partial unique index on payment_intent (found: %)', v_def;
+  END IF;
+
+  -- (2) A sale credits once; its redelivery is a duplicate and nothing more.
+  SELECT fulfill_gem_purchase(v_buyer, 'gems_small', 50, 'cs_ref_first', 99, 'pi_ref_one') INTO v_out;
+  IF v_out <> 'credited' THEN RAISE EXCEPTION 'the first sale was not credited (%)', v_out; END IF;
+  SELECT fulfill_gem_purchase(v_buyer, 'gems_small', 50, 'cs_ref_first', 99, 'pi_ref_one') INTO v_out;
+  IF v_out <> 'duplicate' THEN RAISE EXCEPTION 'a redelivery of the same session was not a duplicate (%)', v_out; END IF;
+  SELECT gems INTO v_gems FROM user_gems WHERE user_id = v_buyer;
+  IF v_gems <> 50 THEN RAISE EXCEPTION 'a redelivery changed the balance (gems=%)', v_gems; END IF;
+
+  -- (3) The same reference under a fresh session id is refused, at a bigger
+  --     bundle and price than the real sale, and refused by the index.
+  v_error := NULL;
+  BEGIN
+    PERFORM fulfill_gem_purchase(v_buyer, 'gems_mega', 3750, 'cs_ref_forged', 4999, 'pi_ref_one');
+  EXCEPTION WHEN unique_violation THEN
+    v_error := SQLERRM;
+  END;
+  IF v_error IS NULL THEN
+    RAISE EXCEPTION 'a payment reference already credited was credited again under a fresh session id';
+  END IF;
+  IF v_error NOT LIKE '%purchases_payment_intent_key%' THEN
+    RAISE EXCEPTION 'the second credit was refused, but not by the payment-reference index (%)', v_error;
+  END IF;
+  SELECT gems INTO v_gems FROM user_gems WHERE user_id = v_buyer;
+  IF v_gems <> 50 THEN RAISE EXCEPTION 'the refused credit still moved the balance (gems=%)', v_gems; END IF;
+  IF EXISTS (SELECT 1 FROM purchases WHERE stripe_session_id = 'cs_ref_forged') THEN
+    RAISE EXCEPTION 'the refused credit left a purchases row behind';
+  END IF;
+
+  -- (4) Naming another account does not get round it: the reference belongs to
+  --     the payment, not to whoever the post says the buyer is.
+  v_error := NULL;
+  BEGIN
+    PERFORM fulfill_gem_purchase(v_other, 'gems_mega', 3750, 'cs_ref_forged_other', 4999, 'pi_ref_one');
+  EXCEPTION WHEN unique_violation THEN
+    v_error := SQLERRM;
+  END;
+  IF v_error IS NULL THEN
+    RAISE EXCEPTION 'a payment reference was credited to a second account';
+  END IF;
+  SELECT count(*) INTO v_rows FROM user_gems WHERE user_id = v_other;
+  IF v_rows <> 0 THEN RAISE EXCEPTION 'the refused credit still opened a balance for the second account'; END IF;
+
+  -- (5) A purchase with no reference is not constrained: rows from before the
+  --     column was filled, and any sale whose provider sent none, stay legal.
+  SELECT fulfill_gem_purchase(v_other, 'gems_small', 50, 'cs_ref_null_1', 99, NULL) INTO v_out;
+  IF v_out <> 'credited' THEN RAISE EXCEPTION 'a sale with no reference was refused (%)', v_out; END IF;
+  SELECT fulfill_gem_purchase(v_other, 'gems_small', 50, 'cs_ref_null_2', 99, NULL) INTO v_out;
+  IF v_out <> 'credited' THEN RAISE EXCEPTION 'a second sale with no reference was refused (%)', v_out; END IF;
+
+  -- (6) The reversal path is untouched: it finds the one row by its reference.
+  SELECT reverse_gem_purchase('pi_ref_one', 'refunded') INTO v_out;
+  IF v_out <> 'reversed' THEN RAISE EXCEPTION 'the one row for a reference was not reversible (%)', v_out; END IF;
+  SELECT gems INTO v_gems FROM user_gems WHERE user_id = v_buyer;
+  IF v_gems <> 0 THEN RAISE EXCEPTION 'the reversal did not take the sale back (gems=%)', v_gems; END IF;
+
+  RAISE NOTICE 'one-credit-per-payment-reference assertions passed';
+END $$;
+SQL
+
+echo "==> Asserting two overlapping credits for one payment reference cannot both land"
+# The forger does not post once: a burst of posts, each with a fresh
+# transaction id and the same subscription id, is in flight together, which is
+# what a read-then-insert check cannot stop and a unique index can. A credits
+# and holds its transaction open; B starts meanwhile with a fresh session id
+# and a bigger bundle. Without the index B credits too (verified: 3800 gems,
+# two rows); with it B waits for A and is refused.
+REF_USER='f1100000-0000-4000-8000-00000000000a'
+"${PSQL[@]}" -c "INSERT INTO auth.users(id) VALUES ('$REF_USER') ON CONFLICT DO NOTHING;"
+"${PSQL[@]}" -c "BEGIN; SELECT fulfill_gem_purchase('$REF_USER', 'gems_small', 50, 'cs_refrace_a', 99, 'pi_refrace'); SELECT pg_sleep(3); COMMIT;" >/dev/null &
+REF_A=$!
+sleep 1
+REF_B_OUT=$(psql "$DB" -q -t -A -c "SELECT fulfill_gem_purchase('$REF_USER', 'gems_mega', 3750, 'cs_refrace_b', 4999, 'pi_refrace');" 2>&1 || true)
+wait "$REF_A"
+REF_GEMS=$(psql "$DB" -q -t -A -c "SELECT gems FROM user_gems WHERE user_id = '$REF_USER';")
+if [ "$REF_GEMS" != "50" ] || ! grep -q purchases_payment_intent_key <<<"$REF_B_OUT"; then
+  echo "    FAIL overlapping credits for one payment reference: gems=$REF_GEMS, second said: $REF_B_OUT"
+  exit 1
+fi
+echo "    ok   the second waited for the first and was refused by the index"
+
+echo "==> Asserting the unique-index migration refuses to build over duplicates, names them, and changes nothing"
+# Replayed on a database that already holds two rows for one reference (the
+# index dropped inside the transaction to stand in for the database as it was
+# before the migration). It must stop with a message that names the reference,
+# not with Postgres's bare 'could not create unique index', and the whole
+# transaction must roll back: the index is still there afterwards and neither
+# fixture row survives.
+DUPREF_OUT=$(psql "$DB" -v ON_ERROR_STOP=1 -q --single-transaction 2>&1 <<'SQL' || true
+DROP INDEX public.purchases_payment_intent_key;
+INSERT INTO auth.users(id) VALUES ('f1100000-0000-4000-8000-000000000008') ON CONFLICT DO NOTHING;
+INSERT INTO public.purchases (user_id, bundle_id, gems_granted, stripe_session_id, amount_paid, payment_intent)
+VALUES ('f1100000-0000-4000-8000-000000000008', 'gems_small', 50, 'cs_dupref_a', 99, 'pi_dupref_twice'),
+       ('f1100000-0000-4000-8000-000000000008', 'gems_small', 50, 'cs_dupref_b', 99, 'pi_dupref_twice');
+\i supabase/migrations/20261212110000_one_purchase_per_payment_reference.sql
+SQL
+)
+DUPREF_INDEX=$(psql "$DB" -q -t -A -c "SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'purchases_payment_intent_key';")
+DUPREF_ROWS=$(psql "$DB" -q -t -A -c "SELECT count(*) FROM public.purchases WHERE stripe_session_id LIKE 'cs_dupref_%';")
+if ! grep -q 'pi_dupref_twice' <<<"$DUPREF_OUT" || ! grep -q 'payment reference' <<<"$DUPREF_OUT" \
+   || [ "$DUPREF_INDEX" != "1" ] || [ "$DUPREF_ROWS" != "0" ]; then
+  echo "    FAIL duplicate pre-check: index=$DUPREF_INDEX fixture rows=$DUPREF_ROWS, migration said:"
+  printf '%s\n' "$DUPREF_OUT" | sed 's/^/         /'
+  exit 1
+fi
+echo "    ok   the migration named pi_dupref_twice and rolled everything back"
+
+echo "==> Asserting a won dispute gives back what the reversal took, not the whole bundle"
+"${PSQL[@]}" <<'SQL'
+-- reverse_gem_purchase clamps at the buyer's balance, so gems already spent on
+-- server-recorded shortcuts are not there to take. restore_gem_purchase used
+-- to add the whole bundle back regardless: 160 bought, 140 spent, 20 taken,
+-- 160 returned. The reversal now writes down what it took
+-- (purchases.gems_reversed) and the restore returns exactly that.
+DO $$
+DECLARE
+  v_spender UUID := 'f1100000-0000-4000-8000-000000000003';
+  v_plain   UUID := 'f1100000-0000-4000-8000-000000000004';
+  v_legacy  UUID := 'f1100000-0000-4000-8000-000000000005';
+  v_broke   UUID := 'f1100000-0000-4000-8000-000000000009';
+  v_out     TEXT;
+  v_gems    INTEGER;
+  v_taken   INTEGER;
+  v_status  TEXT;
+BEGIN
+  INSERT INTO auth.users(id) VALUES (v_spender), (v_plain), (v_legacy), (v_broke) ON CONFLICT DO NOTHING;
+
+  -- (1) Buy 160, spend 140 on two server-recorded shortcuts.
+  SELECT fulfill_gem_purchase(v_spender, 'gems_medium', 160, 'cs_clamp_spender', 799, 'pi_clamp_spender') INTO v_out;
+  IF v_out <> 'credited' THEN RAISE EXCEPTION 'the 160-gem sale was not credited (%)', v_out; END IF;
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_spender::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM public.buy_convenience('clamp-instant-open', 'instant_open');
+  PERFORM public.buy_convenience('clamp-storage', 'storage');
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claims', '', true);
+  SELECT gems INTO v_gems FROM user_gems WHERE user_id = v_spender;
+  IF v_gems <> 20 THEN RAISE EXCEPTION 'setup: 160 less 80 and 60 should leave 20 (gems=%)', v_gems; END IF;
+
+  SELECT reverse_gem_purchase('pi_clamp_spender', 'disputed') INTO v_out;
+  SELECT gems INTO v_gems FROM user_gems WHERE user_id = v_spender;
+  SELECT gems_reversed INTO v_taken FROM purchases WHERE stripe_session_id = 'cs_clamp_spender';
+  IF v_out <> 'reversed' OR v_gems <> 0 OR v_taken IS DISTINCT FROM 20 THEN
+    RAISE EXCEPTION 'the reversal did not record the 20 it took (out=%, gems=%, gems_reversed=%)', v_out, v_gems, v_taken;
+  END IF;
+
+  SELECT restore_gem_purchase('pi_clamp_spender') INTO v_out;
+  SELECT gems INTO v_gems FROM user_gems WHERE user_id = v_spender;
+  SELECT status, gems_reversed INTO v_status, v_taken FROM purchases WHERE stripe_session_id = 'cs_clamp_spender';
+  IF v_out <> 'restored' OR v_gems <> 20 THEN
+    RAISE EXCEPTION 'a won dispute did not return exactly what was taken (out=%, gems=%, expected 20 not 160)', v_out, v_gems;
+  END IF;
+  IF v_status <> 'completed' OR v_taken IS NOT NULL THEN
+    RAISE EXCEPTION 'the restored purchase was not reset (status=%, gems_reversed=%)', v_status, v_taken;
+  END IF;
+  SELECT restore_gem_purchase('pi_clamp_spender') INTO v_out;
+  SELECT gems INTO v_gems FROM user_gems WHERE user_id = v_spender;
+  IF v_out <> 'not_reversed' OR v_gems <> 20 THEN
+    RAISE EXCEPTION 'a replayed restore credited again (out=%, gems=%)', v_out, v_gems;
+  END IF;
+
+  -- (2) Nothing spent: the whole bundle goes and the whole bundle comes back.
+  SELECT fulfill_gem_purchase(v_plain, 'gems_medium', 160, 'cs_clamp_plain', 799, 'pi_clamp_plain') INTO v_out;
+  SELECT reverse_gem_purchase('pi_clamp_plain', 'disputed') INTO v_out;
+  SELECT gems INTO v_gems FROM user_gems WHERE user_id = v_plain;
+  SELECT gems_reversed INTO v_taken FROM purchases WHERE stripe_session_id = 'cs_clamp_plain';
+  IF v_gems <> 0 OR v_taken IS DISTINCT FROM 160 THEN
+    RAISE EXCEPTION 'an unspent bundle was not taken whole (gems=%, gems_reversed=%)', v_gems, v_taken;
+  END IF;
+  SELECT restore_gem_purchase('pi_clamp_plain') INTO v_out;
+  SELECT gems INTO v_gems FROM user_gems WHERE user_id = v_plain;
+  IF v_out <> 'restored' OR v_gems <> 160 THEN
+    RAISE EXCEPTION 'the ordinary round trip changed (out=%, gems=%)', v_out, v_gems;
+  END IF;
+
+  -- (3) A reversal made before the column existed has no figure. It is
+  --     restored whole, as it always was: nothing in the row says otherwise.
+  SELECT fulfill_gem_purchase(v_legacy, 'gems_medium', 160, 'cs_clamp_legacy', 799, 'pi_clamp_legacy') INTO v_out;
+  UPDATE user_gems SET gems = 0 WHERE user_id = v_legacy;
+  UPDATE purchases SET status = 'disputed', gems_reversed = NULL WHERE stripe_session_id = 'cs_clamp_legacy';
+  SELECT restore_gem_purchase('pi_clamp_legacy') INTO v_out;
+  SELECT gems INTO v_gems FROM user_gems WHERE user_id = v_legacy;
+  IF v_out <> 'restored' OR v_gems <> 160 THEN
+    RAISE EXCEPTION 'a reversal with no recorded figure was not restored whole (out=%, gems=%)', v_out, v_gems;
+  END IF;
+
+  -- (4) Every gem already spent: the reversal takes nothing, and a won
+  --     dispute restores nothing rather than the bundle.
+  SELECT fulfill_gem_purchase(v_broke, 'gems_medium', 160, 'cs_clamp_broke', 799, 'pi_clamp_broke') INTO v_out;
+  UPDATE user_gems SET gems = 0 WHERE user_id = v_broke;
+  SELECT reverse_gem_purchase('pi_clamp_broke', 'disputed') INTO v_out;
+  SELECT gems_reversed INTO v_taken FROM purchases WHERE stripe_session_id = 'cs_clamp_broke';
+  IF v_out <> 'reversed' OR v_taken IS DISTINCT FROM 0 THEN
+    RAISE EXCEPTION 'a reversal against an empty balance recorded % (out=%)', v_taken, v_out;
+  END IF;
+  SELECT restore_gem_purchase('pi_clamp_broke') INTO v_out;
+  SELECT gems INTO v_gems FROM user_gems WHERE user_id = v_broke;
+  IF v_out <> 'restored' OR v_gems <> 0 THEN
+    RAISE EXCEPTION 'a won dispute over spent gems minted some (out=%, gems=%)', v_out, v_gems;
+  END IF;
+
+  -- (5) A refund is still never restorable, and still takes what is there.
+  SELECT fulfill_gem_purchase(v_spender, 'gems_medium', 160, 'cs_clamp_refund', 799, 'pi_clamp_refund') INTO v_out;
+  SELECT reverse_gem_purchase('pi_clamp_refund', 'refunded') INTO v_out;
+  SELECT restore_gem_purchase('pi_clamp_refund') INTO v_out;
+  IF v_out <> 'not_reversed' THEN RAISE EXCEPTION 'a refunded purchase was restorable (%)', v_out; END IF;
+
+  RAISE NOTICE 'reversal-clamp assertions passed';
+END $$;
+SQL
+
+echo "==> Asserting battle results are spaced and capped per account"
+"${PSQL[@]}" <<'SQL'
+-- sync_battle_result takes the client's word that it won, so its brakes bound
+-- what a forger can bank: five a minute was a rate, not a total, about 7,200
+-- wins a day. Now one counted result per 20 seconds and 200 per 24 hours, both
+-- through consume_rate_limit. A call either limit drops returns silently, like
+-- the minute limit already did.
+DO $$
+DECLARE
+  v_uid     UUID := 'f1100000-0000-4000-8000-000000000006';
+  v_battles INTEGER;
+  v_wins    INTEGER;
+  v_losses  INTEGER;
+  v_streak  INTEGER;
+  v_coins   INTEGER;
+  v_day     INTEGER;
+BEGIN
+  INSERT INTO auth.users(id) VALUES (v_uid) ON CONFLICT DO NOTHING;
+  INSERT INTO public.players(user_id) VALUES (v_uid) ON CONFLICT DO NOTHING;
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_uid::text, 'role', 'authenticated')::text, true);
+
+  -- (1) A burst counts once. Three calls is under the minute limit of five, so
+  --     the two that do not count are dropped by the gap, not by that.
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM public.sync_battle_result(true, 100, 0, 5);
+  PERFORM public.sync_battle_result(true, 100, 0, 5);
+  PERFORM public.sync_battle_result(true, 100, 0, 5);
+  RESET ROLE;
+  SELECT total_battles, wins, best_win_streak, coins INTO v_battles, v_wins, v_streak, v_coins
+  FROM public.players WHERE user_id = v_uid;
+  IF v_battles <> 1 OR v_wins <> 1 OR v_streak <> 1 OR v_coins <> 5 THEN
+    RAISE EXCEPTION 'a burst of three results did not count once (battles=%, wins=%, best streak=%, coins=%)',
+      v_battles, v_wins, v_streak, v_coins;
+  END IF;
+  -- A result the gap drops must not spend a place under the daily ceiling.
+  SELECT request_count INTO v_day FROM public.rate_limits
+  WHERE user_id = v_uid AND action_type = 'battle_result_day';
+  IF v_day IS DISTINCT FROM 1 THEN
+    RAISE EXCEPTION 'dropped results spent places under the daily ceiling (count=%)', v_day;
+  END IF;
+
+  -- (2) Twenty seconds is the gap: ten seconds on, the wait is not over and
+  --     the result is dropped; twenty-five on, it is, and the next one counts
+  --     (a loss this time: the brakes are on results, not on wins). The minute
+  --     row is left alone, with room for both calls.
+  UPDATE public.rate_limits SET window_start = window_start - interval '10 seconds'
+  WHERE user_id = v_uid AND action_type = 'battle_result_gap';
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM public.sync_battle_result(false, 100, 0, 5);
+  RESET ROLE;
+  SELECT total_battles, losses INTO v_battles, v_losses FROM public.players WHERE user_id = v_uid;
+  IF v_battles <> 1 OR v_losses <> 0 THEN
+    RAISE EXCEPTION 'a result ten seconds after the last counted one counted (battles=%, losses=%)', v_battles, v_losses;
+  END IF;
+  UPDATE public.rate_limits SET window_start = window_start - interval '15 seconds'
+  WHERE user_id = v_uid AND action_type = 'battle_result_gap';
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM public.sync_battle_result(false, 100, 0, 5);
+  RESET ROLE;
+  SELECT total_battles, losses INTO v_battles, v_losses FROM public.players WHERE user_id = v_uid;
+  IF v_battles <> 2 OR v_losses <> 1 THEN
+    RAISE EXCEPTION 'a result twenty-five seconds after the last counted one was dropped (battles=%, losses=%)', v_battles, v_losses;
+  END IF;
+
+  -- (3) The ceiling: 199 counted today, so one more counts and the next does
+  --     not. The short windows are aged out each time, so only the ceiling is
+  --     in play.
+  UPDATE public.rate_limits SET request_count = 199
+  WHERE user_id = v_uid AND action_type = 'battle_result_day';
+  UPDATE public.rate_limits SET window_start = window_start - interval '2 minutes'
+  WHERE user_id = v_uid AND action_type IN ('battle_result', 'battle_result_gap');
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM public.sync_battle_result(true, 100, 0, 5);
+  RESET ROLE;
+  SELECT total_battles INTO v_battles FROM public.players WHERE user_id = v_uid;
+  IF v_battles <> 3 THEN
+    RAISE EXCEPTION 'the 200th result of the day did not count (battles=%)', v_battles;
+  END IF;
+  UPDATE public.rate_limits SET window_start = window_start - interval '2 minutes'
+  WHERE user_id = v_uid AND action_type IN ('battle_result', 'battle_result_gap');
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM public.sync_battle_result(false, 100, 0, 5);
+  RESET ROLE;
+  SELECT total_battles, losses, coins INTO v_battles, v_losses, v_coins FROM public.players WHERE user_id = v_uid;
+  IF v_battles <> 3 OR v_losses <> 1 THEN
+    RAISE EXCEPTION 'a result past the daily ceiling counted (battles=%, losses=%)', v_battles, v_losses;
+  END IF;
+  IF v_coins <> 15 THEN
+    RAISE EXCEPTION 'dropped results paid coins (coins=%, expected 15)', v_coins;
+  END IF;
+
+  -- (4) The window is a day: once it has passed, results count again and the
+  --     count starts over.
+  UPDATE public.rate_limits SET window_start = window_start - interval '25 hours'
+  WHERE user_id = v_uid AND action_type = 'battle_result_day';
+  UPDATE public.rate_limits SET window_start = window_start - interval '2 minutes'
+  WHERE user_id = v_uid AND action_type IN ('battle_result', 'battle_result_gap');
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM public.sync_battle_result(true, 100, 0, 5);
+  RESET ROLE;
+  SELECT total_battles INTO v_battles FROM public.players WHERE user_id = v_uid;
+  SELECT request_count INTO v_day FROM public.rate_limits
+  WHERE user_id = v_uid AND action_type = 'battle_result_day';
+  IF v_battles <> 4 OR v_day IS DISTINCT FROM 1 THEN
+    RAISE EXCEPTION 'results did not count again after the day passed (battles=%, day count=%)', v_battles, v_day;
+  END IF;
+
+  -- (5) Still a signed-in call and nothing else: no session, no write, and
+  --     the grants the earlier migration set are as they were.
+  PERFORM set_config('request.jwt.claims', '', true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  BEGIN
+    PERFORM public.sync_battle_result(true, 100, 0, 5);
+    RAISE EXCEPTION 'a result with no session was accepted';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM NOT LIKE 'Unauthorized%' THEN RAISE; END IF;
+  END;
+  RESET ROLE;
+  IF has_function_privilege('anon', 'public.sync_battle_result(boolean,integer,integer,integer)', 'EXECUTE')
+     OR NOT has_function_privilege('authenticated', 'public.sync_battle_result(boolean,integer,integer,integer)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'sync_battle_result grants changed: anon must not, authenticated must, execute it';
+  END IF;
+
+  RAISE NOTICE 'battle-result brake assertions passed';
+END $$;
+SQL
 
 echo "==> Asserting reward tickets, retention evidence, and live brawl settlement"
 "${PSQL[@]}" <<'SQL'

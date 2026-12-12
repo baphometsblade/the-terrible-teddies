@@ -4,8 +4,9 @@ import { resolve } from 'path';
 import {
   resolveOrigin, lookupBundle, redirectUrls, onePerAccountRefusal, ONE_PER_ACCOUNT_BUNDLES,
   checkoutExpiry, ONE_PER_ACCOUNT_CHECKOUT_TTL_SECONDS, holdDecision, HOLD_ACTION,
-  isMissingStripeSession, claimOutcome,
+  isMissingStripeSession, claimOutcome, stripeCheckoutRefusal,
 } from './checkoutGuards.js';
+import { normalizePaymentProvider } from '@/lib/paymentProvider.js';
 
 const PROD = 'https://terribleteddies.example';
 const ALLOWED = [PROD, 'http://localhost:5173'];
@@ -265,5 +266,77 @@ describe('one open starter checkout per account', () => {
     expect(source).toMatch(/serviceClient\s*=\s*createClient\([\s\S]*?SUPABASE_SERVICE_ROLE_KEY/);
     expect(source).toMatch(/serviceClient\.rpc\("get_checkout_hold"/);
     expect(source).toMatch(/serviceClient\.rpc\("claim_checkout_hold"/);
+  });
+});
+
+// The browser's VITE_PAYMENT_PROVIDER picks which till a player is shown and
+// stops no one from calling this function directly with a session token, so
+// the function holds a switch of its own. Stripe is implemented and off while
+// the shop sells through CCBill or nothing.
+describe('the Stripe till is shut unless the project says Stripe', () => {
+  const SHUT = { status: 503, error: 'Gem shop opening soon' };
+
+  it('opens for "stripe" alone, trimmed and in any case', () => {
+    for (const value of ['stripe', 'Stripe', 'STRIPE', '  stripe  ', 'stripe\n']) {
+      expect(stripeCheckoutRefusal(value), JSON.stringify(value)).toBeNull();
+    }
+  });
+
+  // Shut by default: a project that never set the secret has not opened it,
+  // and neither has one that set it to another provider or to a near miss.
+  it('is shut for an unset secret, a blank one, another provider and a near miss', () => {
+    for (const value of [
+      undefined, null, '', '   ',
+      'ccbill', 'none', 'stripe2', 'stripes', 'stripe live', 'true', '1',
+      0, 1, true, {}, ['stripe'],
+    ]) {
+      expect(stripeCheckoutRefusal(value), String(JSON.stringify(value))).toEqual(SHUT);
+    }
+  });
+
+  // Two switches for one till must not drift: a value the browser reads as
+  // Stripe has to be one the function opens for, and the other way round.
+  it('reads the secret the way the browser reads its own flag', () => {
+    for (const value of [
+      'stripe', ' Stripe ', 'STRIPE', 'ccbill', 'CCBill', 'none', '', '  ', undefined, null,
+      'stripe2', 'strip', 'stripe,ccbill', 5,
+    ]) {
+      expect(stripeCheckoutRefusal(value) === null, String(JSON.stringify(value)))
+        .toBe(normalizePaymentProvider(value) === 'stripe');
+    }
+  });
+
+  // There is no Deno in CI, so pin the wiring in the source. The gate answers
+  // the preflight first (the shut answer still has to carry CORS headers for
+  // the browser to read it), then comes before anything that signs the buyer
+  // in, spends their rate limit, reads the account or touches Stripe.
+  it('is asked right after the preflight and before the function does anything else', () => {
+    const source = readFileSync(INDEX_TS, 'utf8');
+    const handler = source.slice(source.indexOf('serve(async (req)'));
+    const preflight = handler.indexOf('return new Response("ok", { headers: corsHeaders });');
+    const gate = handler.indexOf('stripeCheckoutRefusal(Deno.env.get("PAYMENT_PROVIDER"))');
+    expect(preflight).toBeGreaterThan(-1);
+    expect(gate).toBeGreaterThan(preflight);
+    for (const later of [
+      '"Authorization"', '.getUser(', '"check_rate_limit"', 'req.json()', 'serviceClient.', 'stripe.', 'expireUnsent(',
+    ]) {
+      const at = handler.indexOf(later);
+      expect(at, later).toBeGreaterThan(gate);
+    }
+    // The shut answer is the guard's own status and line, as JSON, with CORS.
+    const shutAnswer = handler.slice(gate, handler.indexOf('try {', gate));
+    expect(shutAnswer).toMatch(/status:\s*closed\.status/);
+    expect(shutAnswer).toMatch(/JSON\.stringify\(\{\s*error:\s*closed\.error\s*\}\)/);
+    expect(shutAnswer).toMatch(/\.\.\.corsHeaders,\s*"Content-Type":\s*"application\/json"/);
+  });
+
+  // Only the creating of sessions is gated. A payment already taken, and the
+  // refund or dispute that may follow it, must be settled whatever the shop is
+  // selling today.
+  it('leaves the webhook that credits and reverses payments unconditional', () => {
+    const webhook = readFileSync(
+      resolve(process.cwd(), 'supabase/functions/stripe-webhook/index.ts'), 'utf8',
+    );
+    expect(webhook).not.toMatch(/PAYMENT_PROVIDER|stripeCheckoutRefusal/);
   });
 });

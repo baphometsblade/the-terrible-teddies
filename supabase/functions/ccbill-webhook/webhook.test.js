@@ -10,6 +10,7 @@ import {
   fulfillmentSuccessResponse, fulfillmentErrorResponse, reversalResponse,
   parseWebhookIps, ipAllowed, clientIpFromHeaders, mergeWebhookPayload,
   CCBILL_PUBLISHED_WEBHOOK_RANGES, priceToCents,
+  DEFAULT_IP_HEADER, webhookConfigProblem,
 } from './webhook.js';
 
 const SALT = 'qwertyasdfgzxcvbnhyujm';
@@ -76,7 +77,12 @@ describe('response digest', () => {
 });
 
 describe('IP allowlist', () => {
-  it('is optional: an unset or blank list allows every source', () => {
+  // This used to read "is optional" and was the whole story. It is now only
+  // the helpers' own contract: with no list they let every source through,
+  // which is what a signed test post from a dev machine needs. The production
+  // rule lives one level up, in webhookConfigProblem ('production needs an
+  // allowlist', below), and index.ts refuses to run before it gets here.
+  it('an unset or blank list parses to no list, and no list allows every source (outside production)', () => {
     expect(parseWebhookIps(undefined)).toBeNull();
     expect(parseWebhookIps('')).toBeNull();
     expect(parseWebhookIps('  ')).toBeNull();
@@ -101,15 +107,107 @@ describe('IP allowlist', () => {
     expect(ipAllowed(null, list)).toBe(false);
     expect(ipAllowed('64.38.212.10', parseWebhookIps('64.38.212.10'))).toBe(true);
   });
+});
 
-  it('reads the proxy address, not a client-supplied earlier hop', () => {
-    const headers = new Headers({ 'x-forwarded-for': '1.2.3.4, 64.38.212.10' });
-    expect(clientIpFromHeaders(headers)).toBe('64.38.212.10');
-    expect(clientIpFromHeaders(new Headers({ 'x-real-ip': '64.38.215.8', 'x-forwarded-for': '1.1.1.1' }))).toBe('64.38.215.8');
+// The version this replaces took x-real-ip first and the last x-forwarded-for
+// hop second, and a test pinned x-real-ip winning. Both headers arrive exactly
+// as the caller wrote them unless a proxy overwrites them, and nothing proved
+// the platform's does, so an attacker presented an allowlisted address and
+// walked past the list. Only a header the platform sets from the connection
+// (Cloudflare's cf-connecting-ip, by default) is read now.
+describe('where the caller\'s address comes from', () => {
+  const CCBILL = '64.38.212.10';
+  const ATTACKER = '203.0.113.9';
+  const list = parseWebhookIps(CCBILL_PUBLISHED_WEBHOOK_RANGES.join(','));
+
+  it('reads cf-connecting-ip by default', () => {
+    expect(DEFAULT_IP_HEADER).toBe('cf-connecting-ip');
+    expect(clientIpFromHeaders(new Headers({ 'cf-connecting-ip': CCBILL }))).toBe(CCBILL);
+    expect(clientIpFromHeaders(new Headers({ 'CF-Connecting-IP': ` ${CCBILL} ` }))).toBe(CCBILL);
+  });
+
+  it('never reads x-real-ip, which the caller can write', () => {
+    const forged = new Headers({ 'x-real-ip': CCBILL });
+    expect(clientIpFromHeaders(forged)).toBeNull();
+    // ...and a forged one cannot shadow the real address either.
+    const both = new Headers({ 'x-real-ip': CCBILL, 'cf-connecting-ip': ATTACKER });
+    expect(clientIpFromHeaders(both)).toBe(ATTACKER);
+    expect(ipAllowed(clientIpFromHeaders(both), list)).toBe(false);
+  });
+
+  it('never reads x-forwarded-for, whether the caller wrote its first hop or its last', () => {
+    expect(clientIpFromHeaders(new Headers({ 'x-forwarded-for': `${CCBILL}, ${ATTACKER}` }))).toBeNull();
+    expect(clientIpFromHeaders(new Headers({ 'x-forwarded-for': `${ATTACKER}, ${CCBILL}` }))).toBeNull();
+    const both = new Headers({ 'x-forwarded-for': CCBILL, 'cf-connecting-ip': ATTACKER });
+    expect(ipAllowed(clientIpFromHeaders(both), list)).toBe(false);
+  });
+
+  it('is null, so the allowlist denies, when the header is missing or empty', () => {
+    expect(clientIpFromHeaders(new Headers())).toBeNull();
+    expect(clientIpFromHeaders(new Headers({ 'cf-connecting-ip': '  ' }))).toBeNull();
+    expect(clientIpFromHeaders(null)).toBeNull();
+    expect(clientIpFromHeaders(undefined)).toBeNull();
+    expect(ipAllowed(clientIpFromHeaders(new Headers({ 'x-real-ip': CCBILL })), list)).toBe(false);
+  });
+
+  it('reads the header the operator names instead, in any letter case', () => {
+    const headers = new Headers({ 'true-client-ip': CCBILL, 'cf-connecting-ip': ATTACKER });
+    expect(clientIpFromHeaders(headers, 'True-Client-IP')).toBe(CCBILL);
+    expect(clientIpFromHeaders(headers, '  true-client-ip ')).toBe(CCBILL);
+    // A named header that is not on the request is a denial, not a fall back to the default.
+    expect(clientIpFromHeaders(new Headers({ 'cf-connecting-ip': CCBILL }), 'true-client-ip')).toBeNull();
+    // Blank or unset means the default.
+    expect(clientIpFromHeaders(headers, '')).toBe(ATTACKER);
+    expect(clientIpFromHeaders(headers, '   ')).toBe(ATTACKER);
+    expect(clientIpFromHeaders(headers, undefined)).toBe(ATTACKER);
+  });
+
+  it('reads a chain from its right-hand end, the entry a proxy appended', () => {
+    const headers = new Headers({ 'x-forwarded-for': `${CCBILL}, ${ATTACKER}` });
+    expect(clientIpFromHeaders(headers, 'x-forwarded-for')).toBe(ATTACKER);
+    expect(ipAllowed(clientIpFromHeaders(headers, 'x-forwarded-for'), list)).toBe(false);
+  });
+
+  it('denies, rather than throws, on a header name that cannot be a header name', () => {
+    for (const bad of ['cf connecting ip', 'cf-connecting\nip', 'ip:', 'a/b', '(x)']) {
+      expect(clientIpFromHeaders(new Headers({ 'cf-connecting-ip': CCBILL }), bad), JSON.stringify(bad)).toBeNull();
+    }
+    // The stray newline a secret set from a file carries is just trimmed off.
+    expect(clientIpFromHeaders(new Headers({ 'cf-connecting-ip': CCBILL }), 'cf-connecting-ip\n')).toBe(CCBILL);
+  });
+});
+
+describe('production needs an allowlist', () => {
+  const list = parseWebhookIps(CCBILL_PUBLISHED_WEBHOOK_RANGES.join(','));
+
+  it('refuses to take a post in production without one, however good the salt', () => {
+    expect(webhookConfigProblem({ salt: SALT, allowlist: null, env: 'production' })).toMatch(/CCBILL_WEBHOOK_IPS/);
+    expect(webhookConfigProblem({ salt: SALT, allowlist: parseWebhookIps(''), env: 'production' })).toMatch(/CCBILL_WEBHOOK_IPS/);
+    expect(webhookConfigProblem({ salt: SALT, allowlist: parseWebhookIps('   '), env: ' Production ' })).toMatch(/CCBILL_WEBHOOK_IPS/);
+  });
+
+  it('is ready in production once a list is set', () => {
+    expect(webhookConfigProblem({ salt: SALT, allowlist: list, env: 'production' })).toBeNull();
+  });
+
+  it('leaves the list optional everywhere else, so a signed test post from a dev machine still works', () => {
+    expect(webhookConfigProblem({ salt: SALT, allowlist: null, env: undefined })).toBeNull();
+    expect(webhookConfigProblem({ salt: SALT, allowlist: null, env: null })).toBeNull();
+    expect(webhookConfigProblem({ salt: SALT, allowlist: null, env: 'development' })).toBeNull();
+  });
+
+  it('still needs the salt in every environment', () => {
+    for (const env of [undefined, 'development', 'production']) {
+      expect(webhookConfigProblem({ salt: '', allowlist: list, env }), String(env)).toMatch(/CCBILL_SALT/);
+      expect(webhookConfigProblem({ salt: undefined, allowlist: list, env }), String(env)).toMatch(/CCBILL_SALT/);
+    }
   });
 });
 
 describe('authenticateWebhook', () => {
+  // `allowlist: null` is accepted here on purpose and only here: this function
+  // does not know the environment. In production index.ts has already refused
+  // the post through webhookConfigProblem before it can reach this call.
   it('requires the digest, and the allowlist only when one is configured', () => {
     expect(authenticateWebhook(sale(), { salt: SALT, allowlist: null, ip: '8.8.8.8' }).ok).toBe(true);
     const list = parseWebhookIps(CCBILL_PUBLISHED_WEBHOOK_RANGES.join(','));
@@ -233,8 +331,60 @@ describe('payload shape', () => {
   });
 });
 
+// The digest is MD5(subscriptionId + "1" + salt), and the rest of the post (the
+// user, the bundle, the price, the transaction id) is unsigned. These pin that
+// as a fact about the decision layer, so the go-live gate below never reads as
+// pessimism: if one of them starts failing, the digest began to cover more, and
+// the gate in index.ts and docs/payments-ccbill.md has to be rewritten with it.
+describe('what the digest does not cover', () => {
+  // A valid (subscriptionId, digest) pair, however it was come by, with every
+  // other field chosen by whoever posts it.
+  const forged = (over = {}) => sale({
+    'X-userId': '22222222-2222-4222-8222-222222222222',
+    'X-bundleId': 'gems_large',
+    billedInitialPrice: '9.99',
+    transactionId: 'forged-txn-0001',
+    ...over,
+  });
+
+  it('passes the digest check for any user, bundle, price and transaction id', () => {
+    for (const post of [
+      forged(),
+      forged({ transactionId: 'forged-txn-0002' }),
+      forged({ 'X-userId': '33333333-3333-4333-8333-333333333333' }),
+      forged({ 'X-bundleId': 'starter_bundle', billedInitialPrice: '4.99' }),
+    ]) {
+      expect(verifyResponseDigest(post, SALT)).toBe(true);
+    }
+  });
+
+  it('credits the bundle the post names, at the price the post claims', () => {
+    const bundles = { ...BUNDLES, gems_mega: { gems: 3000, bonus: 750, price: 4999 } };
+    const credit = saleCredit(forged({ 'X-bundleId': 'gems_mega', billedInitialPrice: '49.99' }), bundles);
+    expect(credit.ok).toBe(true);
+    expect(credit.rpc).toMatchObject({
+      p_user_id: '22222222-2222-4222-8222-222222222222',
+      p_bundle_id: 'gems_mega',
+      p_gems: 3750,
+      p_payment_intent: SUB,
+    });
+  });
+
+  it('lets the same pair authenticate a clawback of someone else\'s purchase', () => {
+    for (const eventType of ['Refund', 'Chargeback', 'Void']) {
+      const post = { ...forged(), eventType };
+      expect(authenticateWebhook(post, { salt: SALT, allowlist: null, ip: null }).ok, eventType).toBe(true);
+    }
+  });
+});
+
 describe('the webhook function uses this decision layer', () => {
   const source = readFileSync(resolve(process.cwd(), 'supabase/functions/ccbill-webhook/index.ts'), 'utf8');
+  // The webhook module and the function, with their comments cut: a comment
+  // may name the headers this must never read; code may not.
+  const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  const code = stripComments(source);
+  const moduleCode = stripComments(readFileSync(resolve(process.cwd(), 'supabase/functions/ccbill-webhook/webhook.js'), 'utf8'));
 
   it('authenticates, then credits or claws back through the existing RPCs', () => {
     const auth = source.indexOf('authenticateWebhook(');
@@ -251,5 +401,43 @@ describe('the webhook function uses this decision layer', () => {
     expect(source).toMatch(/reversalResponse\(/);
     expect(source).toMatch(/SUPABASE_SERVICE_ROLE_KEY/);
     expect(source).not.toMatch(/record_refunded_duplicate/);
+  });
+
+  it('refuses an unconfigured deployment before it reads a single byte of the post', () => {
+    const ready = code.indexOf('webhookConfigProblem(');
+    const read = code.indexOf('req.text()');
+    expect(ready).toBeGreaterThan(-1);
+    expect(ready).toBeLessThan(read);
+    // Production is what DENO_ENV says, and the refusal is the same plain 500.
+    expect(code).toMatch(/env:\s*Deno\.env\.get\("DENO_ENV"\)/);
+    const refusal = code.slice(ready, read);
+    expect(refusal).toMatch(/"Webhook not configured",\s*\{\s*status:\s*500\s*\}/);
+    // The allowlist is parsed once and the same list is both required and applied.
+    expect(code.match(/parseWebhookIps\(/g)).toHaveLength(1);
+    expect(code).toMatch(/authenticateWebhook\(payload,\s*\{\s*salt,\s*allowlist,\s*ip\s*\}\)/);
+  });
+
+  it('takes the caller\'s address from the one configured header and nowhere else', () => {
+    expect(code).toMatch(/clientIpFromHeaders\(req\.headers,\s*Deno\.env\.get\("CCBILL_WEBHOOK_IP_HEADER"\)\)/);
+    for (const text of [code, moduleCode]) {
+      expect(text).not.toMatch(/['"`]x-real-ip['"`]/i);
+      expect(text).not.toMatch(/['"`]x-forwarded-for['"`]/i);
+    }
+  });
+
+  // Part 4 of the audit's fix (credit only once CCBill confirms the amount) is
+  // not built, so the till stays shut by a gate somebody has to read. It is
+  // pinned where they will read it: this function's first lines, and the doc.
+  it('states the go-live gate where the owner will meet it', () => {
+    const head = source.slice(0, source.indexOf('import '));
+    const doc = readFileSync(resolve(process.cwd(), 'docs/payments-ccbill.md'), 'utf8');
+    for (const text of [head, doc]) {
+      expect(text).toMatch(/GO-LIVE GATE/);
+      expect(text).toMatch(/DataLink/);
+      expect(text).toMatch(/CCBILL_WEBHOOK_IPS/);
+      expect(text).toMatch(/subscriptionId/);
+    }
+    // The doc's box comes before the first setup step, so it is read first.
+    expect(doc.indexOf('GO-LIVE GATE')).toBeLessThan(doc.indexOf('## 1. Supabase secrets'));
   });
 });
