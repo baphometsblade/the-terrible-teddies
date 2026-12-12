@@ -204,7 +204,9 @@ export function allowsClaims(ageMs, count) {
  * Whether a card can be fielded in the season the server reports: an
  * evergreen card always, a seasonal one only while its season is active. A
  * card is seasonal if this build bundles it or the snapshot lists it, so a
- * missing snapshot still keeps the bundled ones out.
+ * snapshot that lists no season still keeps the bundled ones out. A snapshot
+ * that could not be read is not answered here: judgeDeck fails the request
+ * for a deck that holds a bundled seasonal card, before it asks.
  * @param {string} id
  * @param {{ card_ids?: unknown[], status?: string }[]} seasons
  */
@@ -231,14 +233,19 @@ const refusal = (reason) => ({ ok: false, reason, message: DECK_REFUSALS[reason]
 
 /**
  * Decide a deck. Nothing here throws a refusal: a failure to learn the age
- * (the caller's `accountAgeMs` rejecting) rejects the whole call, so a read
- * that failed is a retryable error and never a "you do not own that".
+ * (the caller's `accountAgeMs` rejecting) rejects the whole call, and so does
+ * a season snapshot that could not be read when the deck holds a seasonal
+ * card, so a read that failed is a retryable error and never a "you do not
+ * own that" or an "out of season".
  *
  * @param {object} facts
  * @param {{ id: string | number, filed?: number | null }[]} facts.cards the deck, resolved from the catalog
  * @param {unknown} facts.claimed save.ownedCards, as the client wrote it
  * @param {unknown} facts.ledger the card ids pack_owned lists for the account
- * @param {{ card_ids?: unknown[], status?: string }[]} facts.seasons the server's season snapshot
+ * @param {{ card_ids?: unknown[], status?: string }[] | null} facts.seasons the
+ *   server's season snapshot (an empty list when no season is on the books),
+ *   or null when the read failed. Only a deck that holds one of this build's
+ *   seasonal cards needs it, so any other deck is decided without it
  * @param {() => Promise<number>} facts.accountAgeMs asked only when more of a
  *   deck's cards rest on the save alone than even a new account may hold, so
  *   a deck of starters, ledgered and pass cards costs no lookup
@@ -255,6 +262,12 @@ export async function judgeDeck({ cards, claimed, ledger, seasons, accountAgeMs 
     if (!keys.some((key) => claims.has(key))) return refusal("not-owned");
     if (keys.some((key) => pass.has(key))) continue;
     unverified.add(String(card.id));
+  }
+  // A snapshot that could not be read says nothing, and nothing is not "no
+  // season is on": a bundled seasonal card cannot be judged either way, so the
+  // request fails and is tried again. A deck without one never needed it.
+  if (seasons === null && cards.some((card) => BUNDLED_SEASON_IDS.has(String(card.id)))) {
+    throw new Error("season snapshot unavailable");
   }
   if (cards.some((card) => !inPool(String(card.id), seasons))) return refusal("out-of-season");
   // An account made this minute is already allowed some cards, so the age is

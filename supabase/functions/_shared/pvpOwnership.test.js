@@ -397,6 +397,52 @@ describe('judgeDeck', () => {
       const cards = deckOf([seasonal.id]);
       expect((await judge({ cards, claimed: [], seasons: [] })).reason).toBe('not-owned');
     });
+
+    // open_card_pack is the one read pvp.ts makes that some decks can do
+    // without: only a seasonal card needs to know whether its season is on.
+    // When it fails, `seasons` arrives as null, which is not an empty list: an
+    // empty list is the server saying no season is on the books, and that is a
+    // refusal; null is the server not saying, and that is a retry.
+    describe('when the season snapshot could not be read', () => {
+      const SEASONAL = COMBAT_CATALOG.filter((card) => BUNDLED_SEASON_IDS.has(card.id));
+      const holding = (cards) => ({ cards, ledger: cards.map(idOf), claimed: cards.map(idOf) });
+
+      it('fails the request instead of calling a seasonal card out of season', async () => {
+        expect(SEASONAL.length).toBeGreaterThan(0);
+        for (const card of SEASONAL) {
+          const facts = holding(deckOf([card.id]));
+          await expect(judge({ ...facts, seasons: null }), card.id).rejects.toThrow('season snapshot unavailable');
+          expect((await judge({ ...facts, seasons: [] })).reason, card.id).toBe('out-of-season');
+        }
+      });
+
+      it('fails it for one seasonal card among nine, held under the integer the ladder files it by', async () => {
+        const [first] = SEASONAL;
+        const cards = deckOf([first.filed, 1, 2, 3, 4, 5, 6, 30, 31, 40]);
+        expect(String(cards[0].id)).toBe(first.id);
+        await expect(judge({ ...holding(cards), seasons: null })).rejects.toThrow('season snapshot unavailable');
+      });
+
+      it('decides a deck with no seasonal card as it would with the snapshot, whichever way that goes', async () => {
+        const forged = unverifiedDeck(claimAllowance(0) + 1);
+        const decks = [
+          ['starters', { cards: deckOf(STARTER_IDS.slice(0, 10).map(Number)) }, { ok: true }],
+          ['ledgered', holding(unverifiedDeck(10)), { ok: true }],
+          ['forged', { cards: forged, claimed: forged.map(idOf) }, { ok: false, reason: 'unverified' }],
+          ['unowned', { cards: unverifiedDeck(3), claimed: [] }, { ok: false, reason: 'not-owned' }],
+        ];
+        for (const [name, facts, expected] of decks) {
+          for (const seasons of [null, []]) {
+            expect(await judge({ ...facts, seasons }), `${name}, seasons ${JSON.stringify(seasons)}`).toMatchObject(expected);
+          }
+        }
+      });
+
+      it('says a card is not owned before it says the snapshot is missing', async () => {
+        const cards = deckOf([seasonal.id]);
+        expect((await judge({ cards, claimed: [], seasons: null })).reason).toBe('not-owned');
+      });
+    });
   });
 
   describe('what a refused player is told', () => {

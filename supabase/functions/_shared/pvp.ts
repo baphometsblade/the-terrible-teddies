@@ -114,11 +114,19 @@ async function fieldable(user: string, deckIds: number[]) {
   ]);
   if (save.error) throw new Error(`pvp_save_of: ${save.error.message}`);
   if (packed.error) throw new Error(`pack_owned: ${packed.error.message}`);
+  // The snapshot matters only to a deck that holds a seasonal card, so one that
+  // cannot be read does not fail every join: it is handed on as null, and
+  // judgeDeck fails the request for a deck that needs it and decides the rest
+  // without it. It must not arrive as "no season is on", which would call an
+  // honest player's seasonal card out of season. open_card_pack answers
+  // `seasons` as an array whenever it answers at all (an empty one with no
+  // season on the books), so anything else is a read that failed.
+  const seasons = !snap.error && Array.isArray(snap.data?.seasons) ? snap.data.seasons : null;
   const verdict = await judgeDeck({
     cards,
     claimed: save.data?.ownedCards,
     ledger: (packed.data || []).map((row) => row.card_id),
-    seasons: snap.data?.seasons,
+    seasons,
     accountAgeMs: () => accountAgeMs(user),
   });
   return verdict.message;

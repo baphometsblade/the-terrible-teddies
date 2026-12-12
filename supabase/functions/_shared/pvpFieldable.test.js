@@ -1,5 +1,6 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { COMBAT_CATALOG } from '../../../src/lib/combat/catalog.js';
+import { BUNDLED_SEASON_IDS } from '../../../src/data/seasonsCatalog.js';
 import { DECK_REFUSALS, PASS_CARD_IDS, STARTER_IDS } from './pvpOwnership.js';
 
 // pvp.ts is Deno code with remote imports, so it never ran under a test, and
@@ -17,6 +18,8 @@ const world = vi.hoisted(() => ({
   down: new Set(),
   ageAsked: 0,
   calls: [],
+  signedIn: null,
+  captured: [],
 }));
 
 const service = vi.hoisted(() => ({
@@ -57,9 +60,24 @@ vi.hoisted(() => {
   globalThis.Deno = { env: { get: () => undefined } };
 });
 vi.mock('https://esm.sh/@supabase/supabase-js@2.104.1', () => ({ createClient: () => service }));
-vi.mock('./jwt.ts', () => ({ userIdFromAuth: async () => null, sameSecret: () => false }));
+vi.mock('./jwt.ts', () => ({ userIdFromAuth: async () => world.signedIn, sameSecret: () => false }));
+vi.mock('./sentry.ts', () => ({
+  captureEdgeError: (error, fn) => { world.captured.push({ error, fn }); },
+}));
+// decks.js lists a card by its catalog id only, but a deck travels as the
+// integers the ladder files its cards under, so a tree without the
+// filed-integer fix in knownDeck turns every prefixed card away (the Naughty
+// List among them) before ownership is asked. This lists both, as that fix
+// does, so a seasonal deck reaches the check here on either tree.
+vi.mock('../../../src/lib/pvp/decks.js', async (importOriginal) => {
+  const real = await importOriginal();
+  const { COMBAT_CATALOG: catalog } = await import('../../../src/lib/combat/catalog.js');
+  const { deckProblem } = await import('../../../src/lib/social/ladder.js');
+  const listed = new Set(catalog.flatMap((card) => (card.filed != null ? [card.id, card.filed] : [card.id])));
+  return { ...real, knownDeck: (ids) => deckProblem(ids, listed) };
+});
 
-const { handleQueue, handleInvite } = await import('./pvp.ts');
+const { handleQueue, handleInvite, servePvp } = await import('./pvp.ts');
 
 const DAY = 86_400_000;
 const USER = '00000000-0000-4000-8000-000000000001';
@@ -75,6 +93,13 @@ const STRANGERS = numeric.slice(0, 10);
 const ageOf = (ms) => new Date(Date.now() - ms).toISOString();
 const queue = (deck) => handleQueue(USER, { op: 'join', deck, name: 'Tester' });
 const invite = (deck) => handleInvite(USER, { op: 'create', kind: 'friend', rule: 'standard', deck, name: 'Tester' });
+// The same request through the function's own entry point, to see what the
+// player's client is answered.
+const serve = (body) => servePvp(new Request('http://localhost/pvp-queue', {
+  method: 'POST',
+  headers: { Authorization: 'Bearer test' },
+  body: JSON.stringify(body),
+}), 'queue');
 const refused = (message) => ({ ok: false, error: 'deck', message });
 const reached = { ok: false, error: 'reached-the-queue' };
 
@@ -86,6 +111,8 @@ beforeEach(() => {
   world.down.clear();
   world.ageAsked = 0;
   world.calls = [];
+  world.signedIn = null;
+  world.captured = [];
 });
 
 describe('a forged cloud save', () => {
@@ -200,5 +227,82 @@ describe('when a read the decision rests on fails', () => {
 
   it('answers the same deck once the reads come back', async () => {
     expect(await queue(deck())).toEqual(reached);
+  });
+});
+
+// The season snapshot is the one read the check can do without: only a
+// seasonal card needs to know whether its season is on. So a snapshot that
+// cannot be read must not stop every join, and must not be taken for "no
+// season is on" by a deck that holds one of the season's cards.
+describe('a seasonal card', () => {
+  // Three of the Naughty List's cards, sent as the integers the ladder files
+  // them under, with the ledger that says the account rolled them.
+  const NAUGHTY = COMBAT_CATALOG.filter((card) => BUNDLED_SEASON_IDS.has(card.id)).slice(0, 3);
+  const SEASONAL_DECK = [1, 2, 3, 4, 5, 6, 30, ...NAUGHTY.map((card) => card.filed)];
+  const season = (status) => [{ card_ids: NAUGHTY.map((card) => card.id), status }];
+  const reachedInvite = { ok: false, error: 'reached-the-invite' };
+
+  beforeEach(() => {
+    world.ledger = NAUGHTY.map((card) => card.id);
+  });
+
+  it('is fielded while the server says its season is on, with no lookup of the account', async () => {
+    world.seasons = season('active');
+    expect(await queue(SEASONAL_DECK)).toEqual(reached);
+    expect(await invite(SEASONAL_DECK)).toEqual(reachedInvite);
+    expect(world.ageAsked).toBe(0);
+  });
+
+  it('is refused as out of season once the server says the season is over', async () => {
+    for (const seasons of [season('ended'), season('upcoming'), []]) {
+      world.seasons = seasons;
+      expect(await queue(SEASONAL_DECK)).toEqual(refused(DECK_REFUSALS['out-of-season']));
+    }
+  });
+
+  describe('when the season snapshot cannot be read', () => {
+    beforeEach(() => {
+      world.down.add('open_card_pack');
+    });
+
+    it('fails the request instead of calling the card out of season', async () => {
+      await expect(queue(SEASONAL_DECK)).rejects.toThrow('season snapshot unavailable');
+      await expect(invite(SEASONAL_DECK)).rejects.toThrow('season snapshot unavailable');
+    });
+
+    it('answers a retryable server error and tells Sentry', async () => {
+      world.signedIn = USER;
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const response = await serve({ op: 'join', deck: SEASONAL_DECK, name: 'Tester' });
+      expect(response.status).toBe(500);
+      expect(await response.json()).toMatchObject({ ok: false, error: 'server' });
+      expect(world.captured.map(({ error, fn }) => [error.message, fn])).toEqual([
+        ['season snapshot unavailable', 'pvp-queue'],
+      ]);
+      expect(log).toHaveBeenCalled();
+    });
+
+    it('answers the same deck once the snapshot comes back', async () => {
+      await expect(queue(SEASONAL_DECK)).rejects.toThrow('season snapshot unavailable');
+      world.down.clear();
+      world.seasons = season('active');
+      expect(await queue(SEASONAL_DECK)).toEqual(reached);
+    });
+
+    it('still queues a deck with no seasonal card, as an invite too', async () => {
+      expect(await queue(STARTER_DECK)).toEqual(reached);
+      expect(await invite(STARTER_DECK)).toEqual(reachedInvite);
+      expect(world.captured).toEqual([]);
+    });
+
+    it('still refuses a forged deck with no seasonal card, as it would with the snapshot', async () => {
+      world.save = { ownedCards: Array.from({ length: 200 }, (_, i) => i + 1) };
+      expect(await queue(STRANGERS)).toEqual(refused(DECK_REFUSALS.unverified));
+    });
+
+    it('still says a card is not owned, rather than asking again later', async () => {
+      world.ledger = [];
+      expect(await queue(SEASONAL_DECK)).toEqual(refused(DECK_REFUSALS['not-owned']));
+    });
   });
 });
