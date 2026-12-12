@@ -184,6 +184,18 @@ export const SupabaseProvider = ({ children }) => {
   }, [recovery, loading, session]);
 
   const logout = async () => {
+    // Pings must not outlive the sign-out on a shared browser, and the
+    // account's row can only be deleted while the session is live, so the
+    // release comes first (as in Settings' Sign Out). Bounded and never
+    // throwing, and loaded on demand: this provider is on the boot path and
+    // the push client is not. A chunk that will not arrive is no reason to
+    // stay signed in.
+    try {
+      const { releasePushForSignOut } = await import('@/lib/push/client');
+      await releasePushForSignOut();
+    } catch (error) {
+      console.error('Letting go of pings failed:', error);
+    }
     await supabase.auth.signOut();
     setSession(null);
   };
