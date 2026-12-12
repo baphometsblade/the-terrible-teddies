@@ -24,20 +24,37 @@ describe('reloadForStaleChunk', () => {
   });
 
   it('reloads from the menu and from the screens that hold nothing a reload would lose', () => {
-    for (const screen of [undefined, '', 'pub']) {
+    for (const screen of [undefined, '', 'collection', 'shop']) {
       const p = page({ screen });
       expect(reloadForStaleChunk(p), String(screen)).toBe(true);
     }
   });
 
-  // A live battle books a loss when the page goes, and the Deck Builder may
-  // hold a deck that has not been saved.
-  it('does not reload over a live battle or the Deck Builder, and notes nothing', () => {
-    for (const screen of ['battle', 'deck']) {
+  // A live battle books a loss when the page goes, the Deck Builder may hold a
+  // deck that has not been saved, and a Pub Brawl match lives in the page's
+  // state and is not picked up again.
+  it('does not reload over a live battle, the Deck Builder or a Pub Brawl table, and notes nothing', () => {
+    for (const screen of ['battle', 'deck', 'pub']) {
       const p = page({ screen });
       expect(reloadForStaleChunk(p), screen).toBe(false);
       expect(p.reload, screen).not.toHaveBeenCalled();
       expect(p.storage.m.size, screen).toBe(0);
+    }
+  });
+
+  // The service worker answers a navigation it cannot make with its offline
+  // page, which would replace a game that still plays from the local save.
+  it('does not reload while the browser says it is offline, and notes nothing', () => {
+    const p = page({ online: false });
+    expect(reloadForStaleChunk(p)).toBe(false);
+    expect(p.reload).not.toHaveBeenCalled();
+    expect(p.storage.m.size).toBe(0);
+  });
+
+  it('reloads when the browser says it is online, and when it does not say', () => {
+    for (const online of [true, undefined]) {
+      const p = page({ online });
+      expect(reloadForStaleChunk(p), String(online)).toBe(true);
     }
   });
 
@@ -81,9 +98,14 @@ describe('watchForStaleChunks', () => {
   });
   afterEach(() => { vi.useRealTimers(); });
 
-  const fakeWindow = ({ screen, storage = memory() } = {}) => {
+  // `pubTable` stands for the wrapper Pub Brawl draws; <html> does not name it.
+  const fakeWindow = ({ screen, storage = memory(), online, pubTable = false } = {}) => {
     const win = new EventTarget();
-    win.document = { documentElement: { dataset: { screen } } };
+    win.document = {
+      documentElement: { dataset: { screen } },
+      querySelector: (selector) => (pubTable && selector === '[data-screen="pub"]' ? {} : null),
+    };
+    win.navigator = { onLine: online };
     win.sessionStorage = storage;
     win.location = { reload: vi.fn() };
     return win;
@@ -117,6 +139,36 @@ describe('watchForStaleChunks', () => {
     failToLoad(win);
     expect(win.location.reload).not.toHaveBeenCalled();
     delete win.document.documentElement.dataset.screen;
+    failToLoad(win);
+    expect(win.location.reload).toHaveBeenCalledTimes(1);
+  });
+
+  // Battle and the Deck Builder mark <html>; Pub Brawl marks its own wrapper,
+  // so the watcher has to look for it (ConsentNotice reads html[data-screen]).
+  it('does not reload over a Pub Brawl table, which marks its own wrapper rather than <html>', () => {
+    const win = fakeWindow({ pubTable: true });
+    watchForStaleChunks(win);
+    failToLoad(win);
+    expect(win.location.reload).not.toHaveBeenCalled();
+    expect(win.sessionStorage.m.size).toBe(0);
+  });
+
+  it('does not reload while offline, and reloads once the connection is back', () => {
+    const win = fakeWindow({ online: false });
+    watchForStaleChunks(win);
+    failToLoad(win);
+    expect(win.location.reload).not.toHaveBeenCalled();
+    expect(win.sessionStorage.m.size).toBe(0);
+    win.navigator.onLine = true;
+    failToLoad(win);
+    expect(win.location.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('reloads in a browser with no document.querySelector or navigator to ask', () => {
+    const win = fakeWindow();
+    delete win.document.querySelector;
+    delete win.navigator;
+    watchForStaleChunks(win);
     failToLoad(win);
     expect(win.location.reload).toHaveBeenCalledTimes(1);
   });
