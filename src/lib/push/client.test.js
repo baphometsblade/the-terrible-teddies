@@ -7,9 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../supabase.js', () => ({ supabase: { rpc: vi.fn(), auth: { getSession: vi.fn() } } }));
 
 import { supabase } from '../supabase.js';
+import { latestFunction } from '../migrationSql.js';
 import {
   PUSH_MARKER_KEY, REARM_EVERY_MS, REARM_TIMEOUT_MS,
   disablePushSubscription, enablePushSubscription, rearmPushSubscription, releasePushForSignOut,
+  saveNotificationPrefs,
 } from './client.js';
 import { PUSH_NOTES } from './copy.js';
 
@@ -308,6 +310,38 @@ describe('disablePushSubscription', () => {
   it('has nothing to do in a browser that cannot push', async () => {
     await expect(disablePushSubscription()).resolves.toEqual({ ok: true });
     expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+});
+
+// Settings no longer offers the "Your turn" switch (nothing sends that ping
+// yet), but the call still carries p_turn. PostgREST finds a function by the
+// names it is sent, so a client that dropped an argument set_notification_prefs
+// takes would be told the function does not exist, and every preference would
+// stop saving. What is sent is held to the newest definition of the function.
+describe('saveNotificationPrefs', () => {
+  const sent = async (prefs) => {
+    supabase.rpc.mockReset();
+    supabase.rpc.mockResolvedValue({ data: { ok: true }, error: null });
+    await saveNotificationPrefs(prefs);
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+    const [name, args] = supabase.rpc.mock.calls[0];
+    expect(name).toBe('set_notification_prefs');
+    return args;
+  };
+
+  it('sends exactly the arguments the newest set_notification_prefs takes', async () => {
+    const definition = latestFunction('set_notification_prefs');
+    expect(definition, 'no migration defines set_notification_prefs').not.toBeNull();
+    const params = [...definition.head.matchAll(/\b(p_\w+)\s+[A-Za-z]/g)].map((match) => match[1]);
+    expect(params, 'the parameters were not read out of the definition').toContain('p_turn');
+    expect(Object.keys(await sent({ enabled: true })).sort()).toEqual([...params].sort());
+  });
+
+  it('sends the "Your turn" ping as on, unless the player turned it off', async () => {
+    expect((await sent({ enabled: true, yourTurn: false })).p_turn).toBe(false);
+    expect((await sent({ enabled: true, yourTurn: true })).p_turn).toBe(true);
+    // A save that never had the switch in it does not turn the ping off.
+    expect((await sent({ enabled: true })).p_turn).toBe(true);
   });
 });
 

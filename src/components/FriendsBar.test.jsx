@@ -328,6 +328,31 @@ describe('a live dare', () => {
   });
 });
 
+// The server answers `capped` in a dozen places, and a dare's is a day's worth
+// of dares between two players: so a refused dare asks for the line of the
+// ladder's challenge cap, whichever way it was sent, and not the shared one
+// (which says "That is as many as the bar allows." and nothing of what).
+describe('a refused dare', () => {
+  it.each([
+    ['live', 'Say it to their face', { ok: false, reason: 'capped' }],
+    ['ghost', 'Slide into their DMs. Well, their deck.', { ok: false, reason: 'capped', ticket: null }],
+  ])('is worded for the ladder\'s challenge cap, sent as a %s dare', async (_mode, label, refusal) => {
+    vi.mocked(loadFriends).mockImplementationOnce(() => Promise.resolve({
+      rows: [{ user_id: 'u1', username: 'Beatrix', tier: 'Regular' }],
+    }));
+    vi.mocked(challengeFriend).mockImplementationOnce(() => Promise.resolve(refusal));
+    await open();
+    const row = [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Beatrix'));
+    await act(async () => { row.click(); });
+    const send = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === label);
+    await act(async () => { send.click(); });
+    await flush();
+    expect(reasonText).toHaveBeenCalledWith(refusal, 'ladder-challenge');
+    // The stand-in for reasonText answers 'unavailable' for everything.
+    expect(host.querySelector('[role="status"]').textContent).toBe('unavailable');
+  });
+});
+
 // A block ends the stool and both follows, and the game could never undo one:
 // unblock_player existed and nothing called it. The Blocked list is the way
 // back, and it only exists on a server that has list_blocked_players.

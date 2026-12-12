@@ -95,6 +95,19 @@ describe('the figures in the lines are the ones the SQL holds', () => {
     expect(said('invite', 'slow')).toContain(` ${sql.inviteTries} `);
   });
 
+  it('says "or more" of the follows, because a friend is made without counting them', () => {
+    // follow_player refuses at the cap, but accepting a friend request and
+    // befriending a login follow without looking at the count, so a player can
+    // hold more than the cap and be refused at it all the same: the line is
+    // true at any count from the cap up, and names no exact one.
+    for (const name of ['respond_friend', 'social_befriend']) {
+      const { body } = latestFunction(name);
+      expect(body, `${name} no longer follows`).toMatch(/INSERT\s+INTO\s+public\.follows/i);
+      expect(body, `${name} now counts follows: the follow line can name the number`).not.toMatch(/\bcount\s*\(/i);
+    }
+    expect(SOCIAL_CONTEXT_REASONS.follow.capped).toMatch(new RegExp(`\\b${SOCIAL_LIMITS.follows} players or more\\b`));
+  });
+
   it('says "this week" and "a day" only where the window is one', () => {
     // The ladder's season is the ISO week, in UTC.
     expect(latestFunction('ladder_season_id').body).toMatch(/'IYYY'[\s\S]*'-W'[\s\S]*'IW'/);
@@ -115,8 +128,8 @@ describe('the figures in the lines are the ones the SQL holds', () => {
   });
 
   it('names the controls the lines point at as the screen does', () => {
-    // "Drop one first" is the Room's own button, and the cup's unit is its dance.
-    expect(SOCIAL_CONTEXT_REASONS.follow.capped).toMatch(/\bDrop one first\b/);
+    // "Drop some first" is the Room's own button, and the cup's unit is its dance.
+    expect(SOCIAL_CONTEXT_REASONS.follow.capped).toMatch(/\bDrop some first\b/);
     expect(ROOM_SOURCE).toMatch(/>Drop<\/button>/);
     expect(SOCIAL_CONTEXT_REASONS.cup.capped).toMatch(/\bdances\b/);
     expect(ROOM_SOURCE).toMatch(/\bdances this week\b/);

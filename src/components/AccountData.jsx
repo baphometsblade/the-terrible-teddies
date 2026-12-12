@@ -89,7 +89,7 @@ const AccountData = () => {
     const result = await withRetry(() => supabase.rpc('export_my_data'));
     setBusy('');
     if (result?.error || !isExportPayload(result?.data)) {
-      setMessage(accountActionMessage(result?.error, 'The copy did not come back.'));
+      setMessage(accountActionMessage(result?.error, 'The copy did not come back.', 'export'));
       return;
     }
     const text = exportJson(result.data);
@@ -109,7 +109,7 @@ const AccountData = () => {
     const { error } = await supabase.rpc('delete_my_account');
     if (error) {
       setBusy('');
-      setMessage(accountActionMessage(error, 'The account was not deleted. Nothing was changed.'));
+      setMessage(accountActionMessage(error, 'The account was not deleted. Nothing was changed.', 'delete'));
       return;
     }
     try { await supabase.auth.signOut(); } catch { /* the session is already gone */ }

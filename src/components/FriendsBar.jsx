@@ -207,11 +207,11 @@ const FriendsBar = ({ onStartBrawl }) => {
   const onChallenge = (row, mode) => run(async () => {
     const result = await challengeFriend(row.user_id, mode);
     if (mode === 'ghost') {
-      if (!result.ticket) { setNotice(reasonText(result)); return; }
+      if (!result.ticket) { setNotice(reasonText(result, 'ladder-challenge')); return; }
       startGhost(result.ticket, onStartBrawl, setNotice);
       return;
     }
-    if (result.ok === false) { setNotice(reasonText(result)); return; }
+    if (result.ok === false) { setNotice(reasonText(result, 'ladder-challenge')); return; }
     setNotice(LIVE_DARE_NOTICE);
   });
 

@@ -268,7 +268,10 @@ const LIMITS = SOCIAL_LIMITS;
 // reason, then the line. Only a code that means something else (or something
 // narrower) in that place has an entry; any other code in that place is still
 // SOCIAL_REASONS' line. Every figure is a SOCIAL_LIMITS one.
-//   follow            follow_player
+//   follow            follow_player; its line says "or more" because
+//                     respond_friend and social_befriend follow without
+//                     looking at the cap, so a player can hold more than the
+//                     cap and still be refused at it
 //   gang              join_gang
 //   cup               draw_cup
 //   forfeit           forfeit_open_match
@@ -278,7 +281,7 @@ const LIMITS = SOCIAL_LIMITS;
 //                     lines over a dialog, 48 characters (inviteNotice.js)
 export const SOCIAL_CONTEXT_REASONS = Object.freeze({
   follow: Object.freeze({
-    capped: `You follow ${LIMITS.follows} players, the most the bar allows. Drop one first.`,
+    capped: `You follow ${LIMITS.follows} players or more, the most the bar allows. Drop some first.`,
   }),
   gang: Object.freeze({
     capped: `That gang is full. It holds ${LIMITS.gangMembers}.`,

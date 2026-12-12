@@ -1,8 +1,55 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { latestFunction } from './migrationSql.js';
 import {
   ACCOUNT_LIMITS, SLOW_DOWN_ANY, SLOW_DOWN_LINES, accountActionMessage,
 } from './accountData.js';
+
+// Where the game's own code is. __dirname, not import.meta.url: the tests run
+// in jsdom, where that is an http address (migrationSql.js says the same).
+const SRC = join(__dirname, '..');
+
+// Every source file under src that is not a test or a probe, as a path.
+const sourceFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+  const path = join(dir, entry.name);
+  if (entry.isDirectory()) {
+    return entry.name === 'node_modules' || /^__.*__$/.test(entry.name) ? [] : sourceFiles(path);
+  }
+  return /\.(?:js|jsx|ts|tsx)$/.test(entry.name) && !/\.(?:test|spec)\./.test(entry.name) ? [path] : [];
+});
+
+// The arguments of the call whose "(" stands at `open`, split at the commas
+// that sit outside a string and a bracket. Whatever it cannot close comes back
+// short, which the caller reads as a call that did not say what it asked.
+const argumentsOf = (text, open) => {
+  const args = [];
+  let depth = 0;
+  let quote = '';
+  let from = open + 1;
+  for (let at = open; at < text.length; at += 1) {
+    const ch = text[at];
+    if (quote) {
+      if (ch === '\\') at += 1;
+      else if (ch === quote) quote = '';
+    } else if (ch === '\'' || ch === '"' || ch === '`') {
+      quote = ch;
+    } else if ('([{'.includes(ch)) {
+      depth += 1;
+    } else if (')]}'.includes(ch)) {
+      depth -= 1;
+      if (depth === 0) {
+        const last = text.slice(from, at).trim();
+        if (last) args.push(last);
+        return args;
+      }
+    } else if (ch === ',' && depth === 1) {
+      args.push(text.slice(from, at).trim());
+      from = at + 1;
+    }
+  }
+  return args;
+};
 
 // "slow down" is one answer for three different limits, and the screen used to
 // say "Give it a minute" to all of them: a player who had downloaded their data
@@ -107,5 +154,31 @@ describe('accountActionMessage', () => {
       expect(line).toMatch(/\.$/);
       expect(line).not.toMatch(/!|\b[A-Z]{2,}\b/);
     }
+  });
+
+  it('is told what was asked at every place the game calls it', () => {
+    // A caller that says nothing gets the line that is true of every limit
+    // (SLOW_DOWN_ANY), which is the wrong one for a download or a deletion: the
+    // screen would say "wait a while" about a wait of an hour or a day. So every
+    // call names its action, and every action's line has a caller.
+    const asked = [];
+    for (const path of sourceFiles(SRC)) {
+      const text = readFileSync(path, 'utf8');
+      for (const call of text.matchAll(/(?<!function\s)\baccountActionMessage\(/g)) {
+        const args = argumentsOf(text, call.index + call[0].length - 1);
+        const line = text.slice(0, call.index).split('\n').length;
+        asked.push({
+          where: `${relative(SRC, path)}:${line}`,
+          action: (args[2] || '').replace(/^(['"`])(.*)\1$/, '$2'),
+        });
+      }
+    }
+    expect(asked.length, 'no call of accountActionMessage was found').toBeGreaterThan(0);
+    const actions = Object.keys(SLOW_DOWN_LINES);
+    for (const { where, action } of asked) {
+      expect(actions, `${where} does not say what it asked ('${action}')`).toContain(action);
+    }
+    expect(new Set(asked.map(({ action }) => action)), 'a line nothing asks for')
+      .toEqual(new Set(actions));
   });
 });
