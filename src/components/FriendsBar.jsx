@@ -590,7 +590,9 @@ const FriendsBar = ({ onStartBrawl }) => {
           <ul className="mt-2 space-y-2">
             {blocked.map((row) => (
               <li key={row.user_id} className="flex min-h-11 flex-wrap items-center gap-2 rounded-xl btn-glass px-3 py-2">
-                <span className="min-w-0 flex-1 truncate font-display font-bold text-white">{nameOf(row)}</span>
+                {/* Wraps rather than cutting the name short: this is the list a
+                    player reads to decide whom to let back in. */}
+                <span className="min-w-0 flex-1 break-words font-display font-bold text-white">{nameOf(row)}</span>
                 <button
                   type="button"
                   aria-label={`Unblock ${nameOf(row)}`}
