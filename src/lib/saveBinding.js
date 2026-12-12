@@ -1,4 +1,5 @@
 import { useGameStore, SAVE_FIELDS, normalizeSave } from '@/stores/gameStore';
+import { browserLocalStorage } from '@/lib/safeStorage';
 
 /**
  * The part of the cloud save (src/lib/cloudSave.js) that has to run the moment
@@ -137,14 +138,73 @@ export const newLineage = (uid, from = []) => writeSeen(uid, from);
 // time its own account signs in here.
 const parkedKey = (uid) => `terrible-teddies-parked:${uid}`;
 
+// ---------------------------------------------------------------------------
+// Reading what the other tabs wrote
+// ---------------------------------------------------------------------------
+
+// Whether the save in storage is the one this tab would write now: the same
+// string persist itself writes on every `set` ({ state: partialize(state),
+// version }, through JSON.stringify), read through the storage the store
+// writes to (so a browser that refuses localStorage, and plays from memory,
+// compares against that). Unreadable storage, or any doubt, answers no, and
+// the re-read runs.
+const holdsOwnSave = () => {
+  try {
+    const { name, partialize, version } = useGameStore.persist.getOptions();
+    const raw = browserLocalStorage().getItem(name);
+    if (raw === null) return false;
+    const own = partialize ? partialize({ ...useGameStore.getState() }) : useGameStore.getState();
+    return raw === JSON.stringify({ state: own, version });
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Re-read the device's save from storage, so that what this tab is about to
+ * write or decide on is what the other tabs last wrote.
+ *
+ * The store persists to one device-wide key and serialises the whole save on
+ * every `set`, so a tab holding an older snapshot overwrites everything
+ * another tab did the moment it writes anything. useRehydrateOnFocus closes
+ * the writes a player starts (an interaction needs focus first). This is for
+ * the writes nobody started: a network reply landing in a tab that went to
+ * the background while it was out (src/lib/applyServerBalances.js), and the
+ * bind below, which every tab runs when the account changes.
+ *
+ * Synchronous with localStorage, so a caller that must stay synchronous
+ * (bindSaveToUser) can use it. Skipped when storage holds exactly this tab's
+ * save: persist's rehydrate replaces every array and object in the state with
+ * a freshly parsed copy, so as a "no-op" it would re-render every subscriber
+ * and change every array's identity, and this runs on every token refresh.
+ */
+export function rehydrateSave() {
+  if (holdsOwnSave()) return;
+  try {
+    useGameStore.persist.rehydrate();
+  } catch (err) {
+    // Storage that cannot be read leaves the save in memory as it was: the
+    // caller's write is then no worse than it was before this re-read existed.
+    console.error('Save re-read failed:', err);
+  }
+}
+
 /**
  * Bind the store to `uid` (gameStore's bindToUser), without losing the save
  * it replaces: a save that belongs to another account and has changes its
  * account has not got is parked first, and if `uid` has a parked save here
  * it comes back in place of the wiped one.
+ *
+ * Every tab runs this when the account changes (supabase-js broadcasts the
+ * switch), so it starts from what storage holds, not from this tab's memory:
+ * a second tab whose memory still held the previous account's save wiped the
+ * store for the newcomer over the save the first tab had just restored, and
+ * would have parked its own older copy of an account's save in place of the
+ * newer one another tab had written.
  */
 export function bindSaveToUser(uid) {
   if (!uid) return;
+  rehydrateSave();
   const state = useGameStore.getState();
   const owner = state.ownerUserId;
   if (owner && owner !== uid && hasUnsyncedChanges(state)) {
