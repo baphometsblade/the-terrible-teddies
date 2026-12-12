@@ -2627,9 +2627,13 @@ DECLARE
   v_host   UUID := 'd3a10000-0000-4000-8000-00000000a111';
   v_cap    UUID := 'd3b10000-0000-4000-8000-00000000b222';
   v_other  UUID := 'd3c10000-0000-4000-8000-00000000c333';
+  v_over   UUID := 'd3d10000-0000-4000-8000-00000000d444';
   v_json   JSONB;
   v_e      TEXT;
   v_n      INTEGER;
+  v_id     UUID;
+  v_at     TIMESTAMPTZ;
+  v_kept   TEXT;
   i        INTEGER;
   -- What each browser family registers.
   v_ok TEXT[] := ARRAY[
@@ -2684,7 +2688,7 @@ DECLARE
     ''
   ];
 BEGIN
-  INSERT INTO auth.users (id) VALUES (v_host), (v_cap), (v_other) ON CONFLICT DO NOTHING;
+  INSERT INTO auth.users (id) VALUES (v_host), (v_cap), (v_other), (v_over) ON CONFLICT DO NOTHING;
 
   -- The host check is the definers' own helper, not a client RPC; the save
   -- function keeps its grants and its pinned search_path.
@@ -2740,53 +2744,110 @@ BEGIN
   SELECT count(*) INTO v_n FROM public.push_subscriptions WHERE user_id = v_host;
   IF v_n <> 0 THEN RAISE EXCEPTION 'a refused endpoint was stored (% rows)', v_n; END IF;
 
-  -- Five, and the sixth is refused. Saving one the player already holds still
-  -- works at the cap, and refreshes its keys.
+  -- Five to a player, the five newest. A sixth endpoint is not refused: it
+  -- takes the oldest row's place, and only the player's own rows are ever
+  -- cleared (v_other's one row has to be there at the end).
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_other::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_json := public.save_push_subscription('https://web.push.apple.com/other-1', 'abcdefghij', 'klmnopqrst');
+  IF v_json->>'ok' <> 'true' THEN RAISE EXCEPTION 'a first endpoint was refused: %', v_json; END IF;
+  EXECUTE 'RESET ROLE';
+
   PERFORM set_config('request.jwt.claims', json_build_object('sub', v_cap::text, 'role', 'authenticated')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
   FOR i IN 1..5 LOOP
     v_json := public.save_push_subscription('https://fcm.googleapis.com/fcm/send/cap-' || i, 'abcdefghij', 'klmnopqrst');
     IF v_json->>'ok' <> 'true' THEN RAISE EXCEPTION 'endpoint % of 5 was refused: %', i, v_json; END IF;
   END LOOP;
-  v_json := public.save_push_subscription('https://updates.push.services.mozilla.com/wpush/v2/cap-6', 'abcdefghij', 'klmnopqrst');
-  IF v_json IS DISTINCT FROM '{"ok": false, "reason": "capped"}'::jsonb THEN
-    RAISE EXCEPTION 'a sixth endpoint was not refused: %', v_json;
-  END IF;
-  v_json := public.save_push_subscription('https://fcm.googleapis.com/fcm/send/cap-3', 'ZZZZZZZZZZ', 'klmnopqrst');
-  IF v_json->>'ok' <> 'true' THEN RAISE EXCEPTION 'a known endpoint was refused at the cap: %', v_json; END IF;
   EXECUTE 'RESET ROLE';
   SELECT count(*) INTO v_n FROM public.push_subscriptions WHERE user_id = v_cap;
-  IF v_n <> 5 THEN RAISE EXCEPTION 'a player holds % subscriptions, not 5', v_n; END IF;
-  IF (SELECT p256dh FROM public.push_subscriptions WHERE user_id = v_cap AND endpoint LIKE '%cap-3') <> 'ZZZZZZZZZZ' THEN
-    RAISE EXCEPTION 'a re-saved endpoint kept its old keys';
-  END IF;
-  IF EXISTS (SELECT 1 FROM public.push_subscriptions WHERE endpoint LIKE '%cap-6') THEN
-    RAISE EXCEPTION 'the refused sixth endpoint was stored';
-  END IF;
+  IF v_n <> 5 THEN RAISE EXCEPTION 'five saves, with room for all of them, left a player with % rows', v_n; END IF;
+  -- Dated by hand: every row a DO block writes gets the same now(), and
+  -- "oldest" has to mean something. cap-1 is nine days old, cap-5 five.
+  UPDATE public.push_subscriptions
+  SET created_at = pg_catalog.now() - pg_catalog.make_interval(days => 10 - pg_catalog.right(endpoint, 1)::INTEGER)
+  WHERE user_id = v_cap;
+  SELECT id, created_at INTO v_id, v_at FROM public.push_subscriptions WHERE user_id = v_cap AND endpoint LIKE '%cap-2';
 
-  -- The cap is the player's own: someone at five does not shut anyone else out.
-  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_other::text, 'role', 'authenticated')::text, true);
-  EXECUTE 'SET LOCAL ROLE authenticated';
-  v_json := public.save_push_subscription('https://web.push.apple.com/other-1', 'abcdefghij', 'klmnopqrst');
-  IF v_json->>'ok' <> 'true' THEN RAISE EXCEPTION 'one player''s cap shut out another: %', v_json; END IF;
-  EXECUTE 'RESET ROLE';
-
-  -- Deleting one frees a place.
+  -- The sixth is accepted, and the oldest (cap-1) is the one that goes.
   PERFORM set_config('request.jwt.claims', json_build_object('sub', v_cap::text, 'role', 'authenticated')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM public.delete_push_subscription('https://fcm.googleapis.com/fcm/send/cap-1');
   v_json := public.save_push_subscription('https://updates.push.services.mozilla.com/wpush/v2/cap-6', 'abcdefghij', 'klmnopqrst');
+  IF v_json IS DISTINCT FROM '{"ok": true}'::jsonb THEN
+    RAISE EXCEPTION 'a sixth endpoint was not accepted: %', v_json;
+  END IF;
+  EXECUTE 'RESET ROLE';
+  SELECT pg_catalog.string_agg(pg_catalog.right(endpoint, 5), ',' ORDER BY pg_catalog.right(endpoint, 5)) INTO v_kept
+  FROM public.push_subscriptions WHERE user_id = v_cap;
+  IF v_kept IS DISTINCT FROM 'cap-2,cap-3,cap-4,cap-5,cap-6' THEN
+    RAISE EXCEPTION 'a sixth endpoint did not take the oldest one''s place: kept %', v_kept;
+  END IF;
+
+  -- Saving one the player already holds is a refresh in place, at the cap and
+  -- for the oldest of the five too (cap-2 now): new keys, the same row at the
+  -- same age, and nothing cleared to make room for it.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_cap::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_json := public.save_push_subscription('https://fcm.googleapis.com/fcm/send/cap-2', 'ZZZZZZZZZZ', 'klmnopqrst');
+  IF v_json->>'ok' <> 'true' THEN RAISE EXCEPTION 'a known endpoint was refused at the cap: %', v_json; END IF;
+  EXECUTE 'RESET ROLE';
+  SELECT pg_catalog.string_agg(pg_catalog.right(endpoint, 5), ',' ORDER BY pg_catalog.right(endpoint, 5)) INTO v_kept
+  FROM public.push_subscriptions WHERE user_id = v_cap;
+  IF v_kept IS DISTINCT FROM 'cap-2,cap-3,cap-4,cap-5,cap-6' THEN
+    RAISE EXCEPTION 'a refresh at the cap cleared a row: kept %', v_kept;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.push_subscriptions
+    WHERE id = v_id AND p256dh = 'ZZZZZZZZZZ' AND created_at = v_at
+  ) THEN
+    RAISE EXCEPTION 'a refreshed endpoint did not keep its row and its place in the order, or did not take the new keys';
+  END IF;
+
+  -- With a free place nothing is cleared: delete one, save one, and the
+  -- oldest (cap-2) is still there.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_cap::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM public.delete_push_subscription('https://fcm.googleapis.com/fcm/send/cap-3');
+  v_json := public.save_push_subscription('https://updates.push.services.mozilla.com/wpush/v2/cap-7', 'abcdefghij', 'klmnopqrst');
   IF v_json->>'ok' <> 'true' THEN RAISE EXCEPTION 'a freed place was not usable: %', v_json; END IF;
   EXECUTE 'RESET ROLE';
-  SELECT count(*) INTO v_n FROM public.push_subscriptions WHERE user_id = v_cap;
-  IF v_n <> 5 THEN RAISE EXCEPTION 'after a delete and a save a player holds % subscriptions', v_n; END IF;
+  SELECT pg_catalog.string_agg(pg_catalog.right(endpoint, 5), ',' ORDER BY pg_catalog.right(endpoint, 5)) INTO v_kept
+  FROM public.push_subscriptions WHERE user_id = v_cap;
+  IF v_kept IS DISTINCT FROM 'cap-2,cap-4,cap-5,cap-6,cap-7' THEN
+    RAISE EXCEPTION 'a save with a free place cleared a row, or did not land: kept %', v_kept;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.push_subscriptions
+    WHERE user_id = v_other AND endpoint = 'https://web.push.apple.com/other-1'
+  ) OR (SELECT count(*) FROM public.push_subscriptions WHERE user_id = v_other) <> 1 THEN
+    RAISE EXCEPTION 'one player''s new endpoint cleared another player''s row';
+  END IF;
+
+  -- A player already over the cap (a row from before it, or put there by
+  -- another role) comes back to it with the next new endpoint: the newest
+  -- four stay, the new one is the fifth, and the three oldest go.
+  INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth, created_at)
+  SELECT v_over, 'https://fcm.googleapis.com/fcm/send/over-' || d, 'abcdefghij', 'klmnopqrst',
+         pg_catalog.now() - pg_catalog.make_interval(days => d)
+  FROM generate_series(1, 7) AS d;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_over::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_json := public.save_push_subscription('https://web.push.apple.com/over-new', 'abcdefghij', 'klmnopqrst');
+  IF v_json->>'ok' <> 'true' THEN RAISE EXCEPTION 'a player over the cap could not save: %', v_json; END IF;
+  EXECUTE 'RESET ROLE';
+  SELECT pg_catalog.string_agg(pg_catalog.substring(endpoint, '[^/]+$'), ',' ORDER BY created_at DESC, id DESC) INTO v_kept
+  FROM public.push_subscriptions WHERE user_id = v_over;
+  IF v_kept IS DISTINCT FROM 'over-new,over-1,over-2,over-3,over-4' THEN
+    RAISE EXCEPTION 'a player over the cap was not brought back to the newest five: kept %', v_kept;
+  END IF;
 
   RAISE NOTICE 'push endpoint assertions passed';
 END $$;
 SQL
 
-# The count is read under a lock of the push function's own, not only the rate
-# limiter's: hold that exact key and a save has to wait for it.
+# The places are counted and cleared under a lock of the push function's own,
+# not only the rate limiter's: hold that exact key and a save has to wait for it.
 PUSH_LOCK_USER='d3c10000-0000-4000-8000-00000000c333'
 "${PSQL[@]}" >/dev/null <<SQL &
 SET application_name = 'push-sub-holder';

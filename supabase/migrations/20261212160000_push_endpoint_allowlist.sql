@@ -26,17 +26,25 @@
 --
 -- save_push_subscription now also
 --   * refuses a host off the list, reason 'unsupported';
---   * refuses a sixth endpoint, reason 'capped'. A save of an endpoint the
---     player already holds still goes through at the cap (it refreshes the
---     keys); delete_push_subscription frees a place. One player's saves
---     queue on an advisory lock, so two at once cannot both count four.
+--   * keeps a player to the newest five. A sixth NEW endpoint makes its place
+--     by deleting the player's oldest rows instead of being refused. A refusal
+--     had no way out from the client: it cannot list its rows,
+--     delete_push_subscription wants the exact endpoint of a device the player
+--     may no longer have, and send-push drops a dead row only when it tries to
+--     push, which it never does while pings are off. Five dead rows would
+--     have shut every new device out for good. The oldest are the likeliest
+--     to be dead, and the last ones send-push would try.
+--     A save of an endpoint the player already holds is a refresh in place
+--     (new keys, same row, nothing cleared). delete_push_subscription still
+--     frees a place. One player's saves queue on an advisory lock, so two at
+--     once cannot both count four.
 -- It keeps its signature, its grants and its other answers ('slow' and
--- 'missing').
+-- 'missing'), and answers {ok: true} however many rows it cleared.
 --
 -- The two DELETEs at the end bring existing rows into line: an endpoint the
--- list would refuse is never contacted by send-push either way, and counts
--- against the cap for nothing; a player over the cap keeps the five newest
--- (the ones send-push would have used).
+-- list would refuse is never contacted by send-push either way, and takes a
+-- place for nothing; a player over five keeps the five newest (the ones
+-- send-push would have used).
 --
 -- Idempotent: CREATE OR REPLACE, and a second run finds nothing to delete.
 -- Safe on a live database: no column changes, and the DELETEs touch only the
@@ -92,19 +100,29 @@ BEGIN
 
   -- Held to the end of the transaction. The rate limit above takes a lock of
   -- its own that already queues one player's saves; this one says so here,
-  -- where the count is read, rather than relying on that.
+  -- where the places are counted, rather than relying on that.
   PERFORM pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtext('push-sub'),
     pg_catalog.hashtext(v_uid::text)
   );
+
+  -- A new endpoint takes the place of the oldest: keep the newest v_cap - 1
+  -- (all of them, when there is room) and the INSERT below makes the v_cap-th.
+  -- Every row past that goes, which also brings a player already over the cap
+  -- back to it. A refresh of an endpoint already held skips this, so it can
+  -- never clear the row it is refreshing. Oldest is by created_at, the order
+  -- send-push reads them in and the clean-up below ranks them by.
   IF NOT EXISTS (
        SELECT 1 FROM public.push_subscriptions
        WHERE user_id = v_uid AND endpoint = v_endpoint
-     )
-     AND (
-       SELECT pg_catalog.count(*) FROM public.push_subscriptions WHERE user_id = v_uid
-     ) >= v_cap THEN
-    RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'capped');
+     ) THEN
+    DELETE FROM public.push_subscriptions
+    WHERE id IN (
+      SELECT id FROM public.push_subscriptions
+      WHERE user_id = v_uid
+      ORDER BY created_at DESC, id DESC
+      OFFSET v_cap - 1
+    );
   END IF;
 
   INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth)

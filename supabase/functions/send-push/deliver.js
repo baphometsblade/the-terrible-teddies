@@ -12,9 +12,10 @@
 //    marking it would lose the notification, and a replay with {outbox_id}
 //    would be refused as already sent.
 
-// Five to a player. save_push_subscription refuses a sixth (v_cap in
-// 20261212160000_push_endpoint_allowlist.sql); here it bounds what one
-// notification fans out to, whatever the table holds.
+// Five to a player, the five newest: save_push_subscription clears a player's
+// oldest rows to make room for a sixth new endpoint (v_cap in
+// 20261212160000_push_endpoint_allowlist.sql), and never refuses one. Here it
+// bounds what one notification fans out to, whatever the table holds.
 export const MAX_SUBSCRIPTIONS = 5;
 
 // Handed to web-push on every send. `timeout` is the socket's idle time in
