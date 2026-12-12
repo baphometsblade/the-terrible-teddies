@@ -634,19 +634,90 @@ lg.
 
 ### Monetization
 
-**Stripe Checkout** (real payments, not simulation):
-- `supabase/functions/create-checkout-session/` — creates Stripe session, verifies JWT, validates origin
+**Two tills behind one switch.** Gems are sold through Stripe Checkout or
+CCBill FlexForms, and the shop sells through neither until the build and the
+server both say so:
+- **Browser:** `VITE_PAYMENT_PROVIDER`, read by `paymentProvider()`
+  (`src/lib/paymentProvider.js`): `ccbill`, `stripe`, or anything else, which
+  is `'none'` and is the default. `'none'` shows "Gem shop opening soon" and
+  never a button that cannot take payment. `checkoutFunctionName()` maps the
+  provider to the edge function (`ccbill-checkout` or `create-checkout-session`)
+  and `redirectToCheckout(bundleId, functionName)` in `src/utils/stripe.js`
+  calls it with the player's JWT (`redirectToStripeCheckout` is the old name,
+  kept as a wrapper). `PAYMENT_PROCESSOR_LABEL` is the one place a processor is
+  named in copy, and the Privacy page takes its processor from it, so it cannot
+  name one while the shop sells through the other. The closed shop's
+  "tell me when it opens" record is `src/lib/tillWatch.js`: one localStorage
+  key beside the save, never in it. `.env.example` records why production is
+  meant to use CCBill: Stripe's rules ban this game's explicit content.
+- **Server:** the secret `PAYMENT_PROVIDER`. `create-checkout-session` answers
+  503 `{"error":"Gem shop opening soon"}` unless it is exactly `stripe`
+  (trimmed, any case; `stripeCheckoutRefusal` in `checkoutGuards.js`), and the
+  gate runs before auth and the rate limit. `stripe-webhook` is deliberately
+  not gated, so a payment taken before the switch is still fulfilled or
+  reversed; a test pins that. The two flags are independent: a build can show
+  the till while the server refuses, and the Shop and `StarterOffer` then toast
+  "Checkout Failed". Deploying this version of `create-checkout-session`
+  closes the Stripe till until the secret says `stripe`, so if Stripe is
+  taking payments, set the secret first.
+
+**CCBill** (`supabase/functions/ccbill-checkout/` builds the FlexForms address
+from the server's price table through `flexforms.js`, pure and tested, so the
+browser never sends a price; `ccbill-webhook/index.ts` with its decisions in
+`webhook.js`; the setup is `docs/payments-ccbill.md`):
+- **The go-live gate** is boxed at the top of `ccbill-webhook/index.ts` and
+  must not be argued around. The digest CCBill sends is
+  `MD5(subscriptionId + "1" + salt)`: it covers the subscription id and
+  nothing else, so a buyer holding one approval digest could post a sale for
+  any account and any bundle. Do not set `CCBILL_SALT` or build with
+  `VITE_PAYMENT_PROVIDER=ccbill` until either (A) CCBill's own DataLink
+  lookup confirms the billed amount (**not built**), or (B) `CCBILL_WEBHOOK_IPS`
+  is set and the address header has been proved against the real platform end
+  to end (a forged request refused, a CCBill test post accepted; "Prove the
+  address header" in the doc).
+- `webhookConfigProblem({ salt, allowlist, env })` makes the function answer
+  500 "Webhook not configured" without `CCBILL_SALT`, and, when `DENO_ENV` is
+  `production`, without `CCBILL_WEBHOOK_IPS` (IPv4 addresses and IPv4 CIDRs
+  only). The caller's address is read from one header, named by
+  `CCBILL_WEBHOOK_IP_HEADER` (default `cf-connecting-ip`), taking the
+  right-most hop (`clientIpFromHeaders`): never `x-real-ip` and never the left
+  end of `x-forwarded-for`, which the caller writes. Which header the host
+  overwrites is a fact to measure, not assume.
+- A sale is fulfilled on `NewSaleSuccess` after the amount and currency match
+  the server's table; `Refund` (full amount only), `Chargeback` and `Void`
+  reverse through `reverse_gem_purchase`. CCBill has no restore path: unlike
+  Stripe, a reversal there stays until someone restores it by hand.
+- `20261212110000_one_purchase_per_payment_reference.sql` makes
+  `purchases.payment_intent` unique (a partial index, NULLs excluded). For
+  CCBill that column holds the subscription id and `stripe_session_id` the
+  transaction id, so one captured digest used to mint a credit per fresh
+  transaction id; now a second row for one reference fails 23505 and the
+  webhook answers 500. It does not make a forged post safe (one credit at any
+  bundle the forger names is still one credit), which is what the gate is for.
+  The migration refuses to apply over existing duplicates and names up to
+  twenty; look first with
+  `SELECT payment_intent, count(*) FROM purchases WHERE payment_intent IS NOT NULL GROUP BY 1 HAVING count(*) > 1;`
+  (it must return no rows).
+
+**Stripe** (`create-checkout-session/` and `stripe-webhook/`), off unless both
+flags above say otherwise:
+- `supabase/functions/create-checkout-session/` — creates the Stripe session,
+  verifies the JWT, validates the origin
 - `supabase/functions/create-checkout-session/checkoutGuards.js` — its
   security decisions, pure and tested: origin allowlisting (exact match only —
   `success_url` is built from it, so a prefix comparison would turn a completed
   checkout into an open redirect), own-property bundle lookup (a bare
   `TABLE[id]` returns a truthy function for `constructor`/`toString`, sails past
-  the `!bundle` check and prices the session from `undefined`), and the
-  one-per-account refusal. The gem table itself deliberately stays in
-  `index.ts`, because `gemBundles.test.js` regex-parses it from there to guard
-  price drift across all four tables: both edge functions' `GEM_BUNDLES`,
-  `src/components/Shop.jsx`'s `GEM_BUNDLES` and `src/utils/purchaseAnalytics.js`'s
-  `BUNDLE_PRICES` (the revenue event's value).
+  the `!bundle` check and prices the session from `undefined`), the
+  one-per-account refusal and the provider gate. The gem table itself
+  deliberately stays in `index.ts`, because `gemBundles.test.js` regex-parses
+  it from there to guard price drift across all **six** tables: the
+  `GEM_BUNDLES` of `create-checkout-session`, `stripe-webhook`,
+  `ccbill-checkout` and `ccbill-webhook` (all four must be identical),
+  `src/components/Shop.jsx`'s tiles and offers, and
+  `src/utils/purchaseAnalytics.js`'s `BUNDLE_PRICES` (the revenue event's value).
+  The server tables are the only prices; `GEM_BUNDLES` includes
+  `starter_bundle` (one per account, below).
 - `supabase/functions/stripe-webhook/` — handles `checkout.session.completed`
   and credits gems via `fulfill_gem_purchase()`, which records the purchase
   and credits it in one transaction (a failed credit rolls the row back, so
@@ -666,6 +737,14 @@ lg.
   and `charge.dispute.funds_reinstated` put the gems back via
   `restore_gem_purchase()`; without them a reversal is permanent, since
   fulfillment is idempotent on `stripe_session_id` and cannot re-credit.
+- **A reversal and its restore are symmetric.** `reverse_gem_purchase` clamps at
+  the buyer's balance (gems already spent on server-recorded Shortcuts are not
+  there to take) and writes what it actually took to `purchases.gems_reversed`;
+  `restore_gem_purchase` gives back exactly that
+  (`20261212110100_restore_what_was_reversed.sql`). A NULL figure, a purchase
+  reversed before the column existed, restores the whole bundle as it always
+  did. The balance row is locked before it is read, so a Shortcut bought at
+  the same moment cannot slip between the read and the debit.
 - `supabase/functions/stripe-webhook/eventRouting.js` — the decision layer
   (which event means fulfil / reverse / restore / ignore), extracted as pure JS
   with no Deno or network imports so Vitest can reach it. `vitest.config.js`
@@ -713,19 +792,38 @@ lg.
   lookups fail closed (503, "you haven't been charged") for the starter until
   the SQL exists. It also needs `SUPABASE_SERVICE_ROLE_KEY`, which hosted edge
   functions get by default.
-- `src/utils/stripe.js` — `redirectToStripeCheckout(bundleId)` gets user's JWT and calls edge function
-- `src/components/PurchaseSuccess.jsx` — after the return from Stripe, checks
-  for the webhook's row, backing off while it is pending (`pendingPollDelay`:
-  4 s, then 15 s, then 30 s, about ten minutes in all) and saying what is true
-  in each phase (pending, refunded, refunded as a duplicate, disputed). On
-  landing it leaves a per-tab marker (`src/utils/pendingPurchase.js`,
-  sessionStorage, a day's life) that `settlePendingPurchase()`
-  (`src/hooks/settlePendingPurchase.js`) settles on each return to the tab, so
-  a buyer who left the screen early still gets the gems without a reload — or
-  hears why not. With `VITE_SUPPORT_EMAIL` set, the screen offers a mailto
-  carrying the checkout reference.
 
-Gem bundles are defined server-side in the edge function (prices cannot be tampered client-side).
+**Coming back from a checkout.** `src/lib/purchaseReturn.js` reads the address
+before any effect strips it: `purchaseReturn(search)` is `{ kind: 'stripe',
+sessionId }` (Stripe's `success_url` names the session), `{ kind: 'paid' }`
+(CCBill's Approval URL is one fixed address, so the buyer lands on a bare
+`/?purchase=success` and no payment is named; `purchaseReturn.test.js` parses
+the Approval and Denial addresses out of `docs/payments-ccbill.md`), or
+`{ kind: 'cancelled' }`.
+- A Stripe return opens `src/components/PurchaseSuccess.jsx`, which checks for
+  the webhook's row, backing off while it is pending (`pendingPollDelay` in
+  `src/utils/pendingPurchase.js`, on the boot path, which the screen
+  re-exports: six checks 4 s apart, four 15 s apart, then every 30 s, about ten
+  minutes in all) and says what is true in each phase (pending, refunded,
+  refunded as a duplicate, disputed). On landing it leaves a per-tab marker
+  (`pendingPurchase.js`, sessionStorage, a day's life) that
+  `settlePendingPurchase()` (`src/hooks/settlePendingPurchase.js`) settles on
+  each return to the tab, so a buyer who left the screen early still gets the
+  gems without a reload, or hears why not. With `VITE_SUPPORT_EMAIL` set, the
+  screen offers a mailto carrying the checkout reference.
+- A `paid` return has nothing to look up, so it gets a **watch**:
+  `createPaymentWatch` re-reads the account's gem balance on the same schedule
+  until the gems turn up or the checks run out, and says so in the House voice
+  (`PAYMENT_NOTICE`: "Checking your payment" once, a stalled notice at the end,
+  `confirmedNotice` when the gems land; announcements, plain, naming the
+  processor and promising no time). It starts only from the sign-in's
+  `reconcile()` (after the cloud save has decided), polls only while the tab
+  is in view and resumes on `visibilitychange`, ends silently on sign-out or
+  another account, and App cleans the address for every kind of return.
+  `appWiring.test.js` pins those starting points.
+
+Gem bundles are defined server-side in the edge functions (prices cannot be
+tampered client-side).
 
 Rules on the client side of the money:
 - **Gems come in through `creditGems`, always.** A reversal whose gems were
@@ -739,16 +837,34 @@ Rules on the client side of the money:
   `lastSyncedServerGems` (spent gems are never restored by re-reading the
   server), applies a fall as a reversal, and drops a balance read for an
   account the save no longer belongs to (sign-out and sign-in mid-request on
-  a shared device).
+  a shared device). App never calls it, or `reconcilePartyDoor`, directly: the
+  sign-in goes through `src/lib/applyServerBalances.js` (`fetchAndApplyServerGems`,
+  `applyPartyDoor`), which re-reads the save first (see Two tabs). A balance is
+  read with the save's mark taken beforehand and dropped when the mark has
+  moved since, so a reply that landed after another tab's credit or a Shortcut's
+  spend is read afresh rather than taken for a refund or a purchase.
 - **The revenue event fires once per checkout session**
   (`trackPurchaseOnce`, a localStorage mark per session id), whichever of the
   purchase screen and `settlePendingPurchase` sees it complete first.
 - **Reset All Progress keeps what was paid for** (`keptThroughReset`: gems,
   gems owed, Premium and Legendary packs, a running Coin Doubler, cosmetics,
-  this season's Premium Pass) and the claim ledgers that would otherwise let
-  the same tiers and challenges be claimed again. Settings words its
-  confirmation from the same object (`src/lib/resetSummary.js`), so the copy
+  the Shortcut flags (`instantOpen`, `decksUnlocked`, `storageUnlocked`,
+  `bonusDeckSlot`, and the `firstConvenience` ledger), this season's Premium
+  Pass) and the claim ledgers that would otherwise let the same tiers and
+  challenges be claimed again. The Shortcut flags are kept because the
+  account's own record of the purchase (`convenience_unlocks`) is untouched by
+  a reset: a cleared flag sold the same thing twice, charging gems here and
+  nothing there. Streak shields, rerolls and walk skips are used up, not
+  kept. Settings words its confirmation from the same object
+  (`src/lib/resetSummary.js`, which lists the kept Shortcuts), so the copy
   cannot promise more or less than the reset does.
+- **Battle results are the client's word.** `sync_battle_result` takes
+  `won` from the browser, so it is braked, not proved: five results a minute,
+  one counted result per 20 seconds and 200 per 24 hours
+  (`20261212110200_battle_result_brakes.sql`, through `consume_rate_limit`).
+  Nothing money-bearing reads those columns, only the ranking. The remaining
+  fix is a reward ticket issued when the battle begins, as `record_pack_win`
+  does (`20261205210000`); it needs the client to carry the ticket to the result.
 
 ### Store & progression
 
@@ -768,10 +884,52 @@ Rules on the client side of the money:
   `REPEAT_BUY_MS` in `src/components/StoreTile.jsx`. The confirm and its
   guards are one hook, `useGemConfirm` (same file), which `useStoreBuy` is
   built on and which every other gem spend uses too: the Shop's Shortcuts
-  (`BarTab.jsx`), a paid quest reroll (`Challenges.jsx`) and the Back Room's
-  skip. A new gem spend goes through it; none spends on a single press.
-  When the server charges other than the quote, `adoptConvenienceReceipt`
-  takes the difference by the debt rules (a refund through `creditGems`).
+  (`src/components/BarTab.jsx`), a paid quest reroll (`Challenges.jsx`) and
+  the Back Room's skip. A new gem spend goes through it; none spends on a
+  single press.
+- **Shortcuts are charged on the page and settled by the account.**
+  `buyConvenience` (like the Back Room's `skipCrawlTimer` and a paid quest
+  reroll) takes the gems and sets the effect at once, then `sendShortcut`
+  asks the server (`buy_convenience`, a nonce per purchase, prices and daily
+  caps in SQL, mirrored by `src/lib/convenience.js`) and
+  `adoptConvenienceReceipt(data, quoted, forUserId, sku)` reads the answer for
+  the account that made the charge, by the debt rules: a charge other than the
+  quote moves the balance by the difference (a refund through `creditGems`),
+  `owned` refunds the quote, and `short` (the account's purchased pool could
+  not cover it) drops the pending charge and, for Binder space alone, also
+  refunds the quote, takes `storageUnlocked` back and announces
+  `BINDER_REFUSED_NOTICE`. `packSync.convenienceRefusal` tells those two
+  refusals apart by their PT403 message; any other error leaves the charge to
+  the next reconcile, and a change to those messages has to change it and
+  `packSync.test.js` together. Refusals need `20261205191100_pack_spend_races.sql`.
+- **Binder space is priced from the purchased pool, not the wallet.**
+  `settle_pack_open` caps the binder from the account's unlock, and
+  `buy_convenience` records the unlock only when it can debit `user_gems`
+  (bought gems; `lastSyncedServerGems` is the pool as the save last read it),
+  so a Binder space paid with earned gems was a charge for a flag the server
+  never honoured. `POOL_PRICED_SHORTCUTS` names the shortcuts like that, and
+  `boughtGemsShort(state, item)` is true when the mark less this page's
+  unanswered charges (`inFlightCharges`, in memory; never the persisted
+  `pendingGemCharges`, which can outlive their receipts and would refuse a
+  purchase the pool covers) is under the price. `buyConvenience` answers in
+  this order: unknown, short, owned, pool, before any gem moves; the Shop's
+  tile draws from the same answer (`BINDER_POOL_LINE`, and
+  `BINDER_POOL_LINE_TILL_CLOSED` while `paymentProvider()` is `'none'`), so the
+  two cannot disagree. Deliberate for now: earned gems cannot buy Binder
+  space, and letting them is a product decision that also needs a server
+  change.
+- **The in-flight record, and what the Back Room's skip cannot do.**
+  `inFlightCharges` is module state beside the store, in no `SAVE_FIELDS`,
+  `partialize` or cloud payload; a request releases its entry when it settles
+  (before its answer is read), and a reset, a sign-out and another account's
+  sign-in forget the lot. The Back Room's skip is not covered by the pool
+  rule: nothing in SQL ever sets `pack_wallet.crawl_gate_until`, so the server
+  answers `no walk to skip`, its receipt is always empty, and its charge waits
+  for a reconcile. Tests: `shortcutReceipts.test.js` (each way of buying
+  through to the server's answer, `syncConvenience` mocked), `BarTab.test.jsx`
+  (the tile, its two plain lines, the refusals) and `gameStore.test.js`; a
+  file that touches the record calls `get().resetProgress()` in `beforeEach`
+  before putting the state back, because the record is not part of the state.
 - **Quest rerolls stack.** The free swap and each paid one are kept in order
   per period (`questRerolls`: `dailySwap` plus `dailyPaid`, the same weekly;
   `src/lib/questReroll.js`) and applied in order wherever a board is shown,
@@ -811,12 +969,19 @@ Rules on the client side of the money:
   attack with ready creatures in any order. End Turn is the one turn control,
   glass while a move is left and brass once none is (`hasMoveLeft` in
   `GameBoard/turn.js`, which also owns `energyForTurn`)
+- Energy has one source: `playerEnergyForTurn(turn, { modifier, rule })` in
+  `turn.js` (the curve, the night's `openingBonus`, which is turn 1 only, and
+  the house rule's energy, capped at 10) serves the deal, each later grant and
+  the rail's maximum, visible and sr-only; the rail once read "4/3" on a turn
+  that had dealt 4. Chuck's opening budget reads the same `openingBonus`
 - Card abilities: taunt, piercing, shield, stealth, protect, fury, swarm,
   royal; their rules text lives in `src/lib/abilities.js`
 - `battleStatsRef` accumulates damage/healing/cardsPlayed/damageTaken per game for challenge tracking
 - On game end, calls `recordBattleResult(won, damageDealt, healingDone, finalHP, cardsPlayed, damageTaken)`,
   which returns `{ xpGain, coinsGain, progress }` (`progress` is `addXP`'s
-  account of the level, bar and bonus coins, which the result panel draws)
+  account of the level, bar and bonus coins, which the result panel draws), and
+  `syncBattleResult` reports it to the account for the ranking: the server takes
+  the browser's word, so it is braked, not proved (see Monetization)
 
 **A game is dealt from a snapshot.** The deck and the difficulty are read from
 the store once, at the deal, keyed on `gameId` (Play Again bumps it). The deal
@@ -835,6 +1000,56 @@ its first turn. Two traps to know about: the opponent-turn write-back must
 re-ready its stale copy of the player's field or surviving creatures brick
 permanently, and the opponent's field is readied *after* its attack wave, so
 cards it played that turn still sit out the turn they arrived.
+`describeCantAttack(card)` (`src/utils/battleUtils.js`) is the one place that
+words a refusal and is null exactly when `canAttack` is true; `selectCardForAttack`,
+`attackTarget` and `attackOpponentDirectly` all ask it, so a tap, the keyboard
+and a stale selection get the same answer ("Let it come to you", "Still
+finding the floor", "Needs a minute", "Still blushing", "Sleeping it off",
+"Nothing to swing").
+
+**Chuck's table holds only creatures and traps.** His plain specials (heal,
+buff, draw, On the Tab) settle through `playPlainSpecial` in
+`src/lib/barService.js`, pure and with `commitBarSpecial`'s result shape;
+`executeOpponentTurn` runs `playPlainSpecial(...) || commitBarSpecial(...)`,
+and a special nothing resolves is spent with a log line, so none can sit among
+his creatures as a target with no health. His opener is `openerFirst(deck)`
+(`GameBoard/turn.js`): the first non-special card of his deck, or an empty table
+for a deck of specials. On the Tab costs him no bill, because nothing is dealt
+to a side with no hand (`chuckCrew.test.js` still greps for `commitBarSpecial`).
+
+**The board and Pub Brawl share modules, and a stored replay is the reason to
+be careful.** The PvP edge functions import `src/lib/combat/engine.js` and,
+through it, `arrivals.js`, `barService.js`, `battleUtils.js`, `GameBoard/turn.js`
+and the replay codec, and walk a stored match again against the hashes it
+recorded for as long as the replay is kept. A change to what those compute for
+an existing input needs an `ENGINE_VERSION` decision (the SQL `replay_put`
+checks the literal version too) or an option whose default keeps the old result;
+an additive export (`describeCantAttack`, `playPlainSpecial`, `openerFirst`,
+`playerEnergyForTurn`) is safe.
+
+**The live example is Eggnog.** `resolveArrival({ keepEarnedHangover })` makes
+its Nice coin hand back only the sitting its own pour added, not a hangover the
+target had earned by swinging. It is off by default, and only GameBoard's two
+arrival calls (the player's play and Chuck's wave) pass true, because a stored
+replay's hash was taken with a Nice coin that woke a bear already sitting out.
+So a Pub Brawl match and a single-player game differ in that one rare case,
+**on purpose, until the owner decides to move the engine over**: a bump makes
+every stored replay answer `incompatible`, and it takes a new migration for
+`replay_put`'s literal, the option passed in `engine.js` and the "in a PvP
+replay" block of `arrivals.test.js` rewritten. That file pins both modes and a
+real engine-and-codec walk (state hash `ce84f265`), and `GameBoard.test.jsx`
+pins the board's two sites.
+
+**The balance sim has the old opener.** `src/utils/battleSim.js` (`makeSide`)
+seats `deck[0]` of any type, a special included, and settles On the Tab
+through `commitBarSpecial` with no hand, so it does not play the board's rules
+yet; `getValidTargets` still treats any non-trap card as a target for the same
+reason. The seeded corridors that read it (every new card between 45% and 58%
+in `src/data/naughtyList.test.js` and `src/data/afterHoursCards.test.js`) are
+sensitive to that filter, so whoever brings the sim in line (seat
+`openerFirst(deck).opener`, settle specials with `playPlainSpecial(...) ||
+commitBarSpecial(...)`, then tighten the filter) must re-measure and re-seed
+them in the same change.
 
 **Cards on the board.** `TeddyCard variant="board"` is the table layout: the
 rows are zoomed to fit the felt (0.64 on a 320px phone), so the cost (paid)
