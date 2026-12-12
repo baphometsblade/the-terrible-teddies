@@ -2589,11 +2589,13 @@ BEGIN
   EXECUTE 'REVOKE SELECT ON public.push_outbox FROM authenticated';
 
   -- Subscriptions stay on their owner even if SELECT is granted later.
+  -- (These two used to be https://push.example/...; save_push_subscription now
+  -- refuses a host that is not a push service, so they use a real one.)
   PERFORM set_config('request.jwt.claims', json_build_object('sub', v_b::text, 'role', 'authenticated')::text, true);
-  v_json := public.save_push_subscription('https://push.example/bea', 'abcdefghij', 'klmnopqrst');
+  v_json := public.save_push_subscription('https://fcm.googleapis.com/fcm/send/bea', 'abcdefghij', 'klmnopqrst');
   IF v_json->>'ok' <> 'true' THEN RAISE EXCEPTION 'could not save a subscription: %', v_json; END IF;
   PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
-  PERFORM public.save_push_subscription('https://push.example/ada', 'abcdefghij', 'klmnopqrst');
+  PERFORM public.save_push_subscription('https://fcm.googleapis.com/fcm/send/ada', 'abcdefghij', 'klmnopqrst');
   EXECUTE 'GRANT SELECT ON public.push_subscriptions TO authenticated';
   PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
@@ -2607,7 +2609,7 @@ BEGIN
   v_denied := FALSE;
   BEGIN
     EXECUTE 'SET LOCAL ROLE authenticated';
-    PERFORM public.drop_push_endpoint('https://push.example/bea');
+    PERFORM public.drop_push_endpoint('https://fcm.googleapis.com/fcm/send/bea');
   EXCEPTION WHEN insufficient_privilege THEN
     v_denied := TRUE;
   END;
@@ -2616,6 +2618,258 @@ BEGIN
 
   RAISE NOTICE 'push notification assertions passed';
 END $$;
+SQL
+
+echo "==> Asserting push endpoints: only the push services, five to a player, nothing refused left behind"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_host   UUID := 'd3a10000-0000-4000-8000-00000000a111';
+  v_cap    UUID := 'd3b10000-0000-4000-8000-00000000b222';
+  v_other  UUID := 'd3c10000-0000-4000-8000-00000000c333';
+  v_json   JSONB;
+  v_e      TEXT;
+  v_n      INTEGER;
+  i        INTEGER;
+  -- What each browser family registers.
+  v_ok TEXT[] := ARRAY[
+    'https://fcm.googleapis.com/fcm/send/dQw4w9WgXcQ:APA91bGexampleexampleexample',
+    'https://fcm.googleapis.com/wp/ExampleToken_-1',
+    'https://updates.push.services.mozilla.com/wpush/v2/gAAAAABexample',
+    'https://web.push.apple.com/QExample_token-1',
+    'https://wns2-par02p.notify.windows.com/w/?token=BQYAAAB%2fexample%3d',
+    'https://db5p.notify.windows.com/w/?token=BQYAAAB'
+  ];
+  -- What the old check (^https://) let through, and ways to dress a bad host
+  -- as a good one.
+  v_bad TEXT[] := ARRAY[
+    'https://127.0.0.1:9/x',
+    'https://169.254.169.254/latest/meta-data/?a=1',
+    'https://kong:8000/rest/v1/',
+    'https://localhost/x',
+    'https://[::1]/x',
+    'https://2130706433/x',
+    'https://example.com/push',
+    'http://fcm.googleapis.com/fcm/send/x',
+    'https://fcm.googleapis.com@evil.example/x',
+    'https://evil.example\@fcm.googleapis.com/x',
+    'https://fcm.googleapis.com.evil.example/x',
+    'https://evilfcm.googleapis.com/x',
+    'https://sub.fcm.googleapis.com/x',
+    'https://evil.example/fcm.googleapis.com/',
+    'https://evil.example/?u=https://fcm.googleapis.com/',
+    'https://push.apple.com/x',
+    'https://evil-push.apple.com/x',
+    'https://web.push.apple.com.evil.example/x',
+    'https://push.services.mozilla.com/x',
+    'https://notify.windows.com/x',
+    'https://fcm.googleapis.com:443/x',
+    'https://fcm.googleapis.com:8443/x',
+    'https://FCM.googleapis.com/x',
+    'https://fcm.googleapis.com',
+    ''
+  ];
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_host), (v_cap), (v_other) ON CONFLICT DO NOTHING;
+
+  -- The host check is the definers' own helper, not a client RPC; the save
+  -- function keeps its grants and its pinned search_path.
+  IF has_function_privilege('anon', 'public.push_endpoint_allowed(text)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.push_endpoint_allowed(text)', 'EXECUTE')
+     OR has_function_privilege('service_role', 'public.push_endpoint_allowed(text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'a client role can EXECUTE the push host check';
+  END IF;
+  IF has_function_privilege('anon', 'public.save_push_subscription(text,text,text)', 'EXECUTE')
+     OR NOT has_function_privilege('authenticated', 'public.save_push_subscription(text,text,text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'save_push_subscription lost its grants';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc
+    WHERE oid = 'public.save_push_subscription(text,text,text)'::regprocedure
+      AND prosecdef AND proconfig @> ARRAY['search_path=""']
+  ) OR NOT EXISTS (
+    SELECT 1 FROM pg_proc
+    WHERE oid = 'public.push_endpoint_allowed(text)'::regprocedure
+      AND proconfig @> ARRAY['search_path=""']
+  ) THEN
+    RAISE EXCEPTION 'the push endpoint functions do not pin their search_path';
+  END IF;
+
+  FOREACH v_e IN ARRAY v_ok LOOP
+    IF NOT public.push_endpoint_allowed(v_e) THEN
+      RAISE EXCEPTION 'a real push endpoint was refused: %', v_e;
+    END IF;
+  END LOOP;
+  FOREACH v_e IN ARRAY v_bad LOOP
+    IF public.push_endpoint_allowed(v_e) THEN
+      RAISE EXCEPTION 'an endpoint that is not a push service was allowed: %', v_e;
+    END IF;
+  END LOOP;
+  IF public.push_endpoint_allowed(NULL) THEN RAISE EXCEPTION 'NULL was allowed as an endpoint'; END IF;
+
+  -- Through the function, as a signed-in player: a refused host is refused and
+  -- writes nothing, and the older checks still answer first for what they
+  -- always caught.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_host::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  FOREACH v_e IN ARRAY ARRAY['https://127.0.0.1:9/x', 'https://169.254.169.254/latest/meta-data/?a=1', 'https://fcm.googleapis.com@evil.example/x'] LOOP
+    v_json := public.save_push_subscription(v_e, 'abcdefghij', 'klmnopqrst');
+    IF v_json IS DISTINCT FROM '{"ok": false, "reason": "unsupported"}'::jsonb THEN
+      RAISE EXCEPTION 'a refused host was not refused (%): %', v_e, v_json;
+    END IF;
+  END LOOP;
+  v_json := public.save_push_subscription('http://fcm.googleapis.com/fcm/send/plain', 'abcdefghij', 'klmnopqrst');
+  IF v_json IS DISTINCT FROM '{"ok": false, "reason": "missing"}'::jsonb THEN
+    RAISE EXCEPTION 'plain http was not refused as before: %', v_json;
+  END IF;
+  EXECUTE 'RESET ROLE';
+  SELECT count(*) INTO v_n FROM public.push_subscriptions WHERE user_id = v_host;
+  IF v_n <> 0 THEN RAISE EXCEPTION 'a refused endpoint was stored (% rows)', v_n; END IF;
+
+  -- Five, and the sixth is refused. Saving one the player already holds still
+  -- works at the cap, and refreshes its keys.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_cap::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  FOR i IN 1..5 LOOP
+    v_json := public.save_push_subscription('https://fcm.googleapis.com/fcm/send/cap-' || i, 'abcdefghij', 'klmnopqrst');
+    IF v_json->>'ok' <> 'true' THEN RAISE EXCEPTION 'endpoint % of 5 was refused: %', i, v_json; END IF;
+  END LOOP;
+  v_json := public.save_push_subscription('https://updates.push.services.mozilla.com/wpush/v2/cap-6', 'abcdefghij', 'klmnopqrst');
+  IF v_json IS DISTINCT FROM '{"ok": false, "reason": "capped"}'::jsonb THEN
+    RAISE EXCEPTION 'a sixth endpoint was not refused: %', v_json;
+  END IF;
+  v_json := public.save_push_subscription('https://fcm.googleapis.com/fcm/send/cap-3', 'ZZZZZZZZZZ', 'klmnopqrst');
+  IF v_json->>'ok' <> 'true' THEN RAISE EXCEPTION 'a known endpoint was refused at the cap: %', v_json; END IF;
+  EXECUTE 'RESET ROLE';
+  SELECT count(*) INTO v_n FROM public.push_subscriptions WHERE user_id = v_cap;
+  IF v_n <> 5 THEN RAISE EXCEPTION 'a player holds % subscriptions, not 5', v_n; END IF;
+  IF (SELECT p256dh FROM public.push_subscriptions WHERE user_id = v_cap AND endpoint LIKE '%cap-3') <> 'ZZZZZZZZZZ' THEN
+    RAISE EXCEPTION 'a re-saved endpoint kept its old keys';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.push_subscriptions WHERE endpoint LIKE '%cap-6') THEN
+    RAISE EXCEPTION 'the refused sixth endpoint was stored';
+  END IF;
+
+  -- The cap is the player's own: someone at five does not shut anyone else out.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_other::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_json := public.save_push_subscription('https://web.push.apple.com/other-1', 'abcdefghij', 'klmnopqrst');
+  IF v_json->>'ok' <> 'true' THEN RAISE EXCEPTION 'one player''s cap shut out another: %', v_json; END IF;
+  EXECUTE 'RESET ROLE';
+
+  -- Deleting one frees a place.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_cap::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM public.delete_push_subscription('https://fcm.googleapis.com/fcm/send/cap-1');
+  v_json := public.save_push_subscription('https://updates.push.services.mozilla.com/wpush/v2/cap-6', 'abcdefghij', 'klmnopqrst');
+  IF v_json->>'ok' <> 'true' THEN RAISE EXCEPTION 'a freed place was not usable: %', v_json; END IF;
+  EXECUTE 'RESET ROLE';
+  SELECT count(*) INTO v_n FROM public.push_subscriptions WHERE user_id = v_cap;
+  IF v_n <> 5 THEN RAISE EXCEPTION 'after a delete and a save a player holds % subscriptions', v_n; END IF;
+
+  RAISE NOTICE 'push endpoint assertions passed';
+END $$;
+SQL
+
+# The count is read under a lock of the push function's own, not only the rate
+# limiter's: hold that exact key and a save has to wait for it.
+PUSH_LOCK_USER='d3c10000-0000-4000-8000-00000000c333'
+"${PSQL[@]}" >/dev/null <<SQL &
+SET application_name = 'push-sub-holder';
+BEGIN;
+SELECT pg_catalog.pg_advisory_xact_lock(
+  pg_catalog.hashtext('push-sub'),
+  pg_catalog.hashtext('$PUSH_LOCK_USER')
+);
+SELECT pg_sleep(3);
+COMMIT;
+SQL
+PUSH_HOLDER=$!
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  locked=$("${PSQL[@]}" -tA -c "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'push-sub-holder' AND query LIKE '%pg_sleep%';")
+  if [ "$locked" = "1" ]; then break; fi
+  sleep 0.1
+done
+if [ "$locked" != "1" ]; then
+  echo "    FAIL the push subscription lock holder never reached its sleep" >&2
+  wait "$PUSH_HOLDER" || true
+  exit 1
+fi
+PUSH_MS=$(python3 - <<PY
+import subprocess, time
+sql = """
+BEGIN;
+SELECT set_config('request.jwt.claims', json_build_object('sub','$PUSH_LOCK_USER','role','authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+SELECT public.save_push_subscription('https://fcm.googleapis.com/fcm/send/lock-1', 'abcdefghij', 'klmnopqrst');
+COMMIT;
+"""
+start = time.monotonic()
+run = subprocess.run(["psql", "$DB", "-v", "ON_ERROR_STOP=1", "-q", "-t", "-A"], input=sql, text=True, capture_output=True)
+elapsed = time.monotonic() - start
+print(f"{elapsed:.3f}")
+if run.returncode != 0:
+    raise SystemExit(run.stderr)
+PY
+)
+python3 - <<PY
+elapsed = float("$PUSH_MS")
+if elapsed < 1.5:
+    raise SystemExit(f"a push subscription save did not wait on the player's lock ({elapsed:.3f}s)")
+PY
+wait "$PUSH_HOLDER"
+echo "    ok   a save waited for the player's lock, then went through"
+
+# The migration's own clean-up, against rows it has to deal with. Two the list
+# refuses sit on top of seven good ones, newest first, so counting the places
+# before throwing the refused rows out would delete a good row. Applied a
+# second time it must find nothing more.
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_old UUID := 'd3e10000-0000-4000-8000-00000000e555';
+  v_one UUID := 'd3f10000-0000-4000-8000-00000000f666';
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_old), (v_one) ON CONFLICT DO NOTHING;
+  INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth, created_at)
+  SELECT v_old, 'https://fcm.googleapis.com/fcm/send/old-' || d, 'abcdefghij', 'klmnopqrst',
+         pg_catalog.now() - pg_catalog.make_interval(days => d)
+  FROM generate_series(1, 7) AS d;
+  INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth) VALUES
+    (v_old, 'https://push.example/stale', 'abcdefghij', 'klmnopqrst'),
+    (v_old, 'https://169.254.169.254/latest/meta-data/', 'abcdefghij', 'klmnopqrst'),
+    (v_one, 'https://web.push.apple.com/one', 'abcdefghij', 'klmnopqrst'),
+    (v_one, 'https://evil.example/fcm.googleapis.com/', 'abcdefghij', 'klmnopqrst');
+END $$;
+SQL
+psql "$DB" -v ON_ERROR_STOP=1 -q --single-transaction -f supabase/migrations/20261212160000_push_endpoint_allowlist.sql
+PUSH_ROWS_ONCE=$("${PSQL[@]}" -tA -c "SELECT count(*) FROM public.push_subscriptions;")
+psql "$DB" -v ON_ERROR_STOP=1 -q --single-transaction -f supabase/migrations/20261212160000_push_endpoint_allowlist.sql
+"${PSQL[@]}" <<SQL
+DO \$\$
+DECLARE
+  v_old UUID := 'd3e10000-0000-4000-8000-00000000e555';
+  v_one UUID := 'd3f10000-0000-4000-8000-00000000f666';
+  v_kept TEXT;
+BEGIN
+  SELECT pg_catalog.string_agg(pg_catalog.right(endpoint, 5), ',' ORDER BY endpoint) INTO v_kept
+  FROM public.push_subscriptions WHERE user_id = v_old;
+  IF v_kept IS DISTINCT FROM 'old-1,old-2,old-3,old-4,old-5' THEN
+    RAISE EXCEPTION 'the clean-up kept the wrong rows for a player over the cap: %', v_kept;
+  END IF;
+  IF (SELECT endpoint FROM public.push_subscriptions WHERE user_id = v_one) IS DISTINCT FROM 'https://web.push.apple.com/one'
+     OR (SELECT count(*) FROM public.push_subscriptions WHERE user_id = v_one) <> 1 THEN
+    RAISE EXCEPTION 'the clean-up did not keep exactly the good row';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.push_subscriptions WHERE NOT public.push_endpoint_allowed(endpoint)) THEN
+    RAISE EXCEPTION 'a refused endpoint survived the clean-up';
+  END IF;
+  IF (SELECT count(*) FROM public.push_subscriptions) <> $PUSH_ROWS_ONCE THEN
+    RAISE EXCEPTION 'a second run of the migration changed the table';
+  END IF;
+  DELETE FROM public.push_subscriptions WHERE user_id IN (v_old, v_one);
+  RAISE NOTICE 'push endpoint clean-up assertions passed';
+END \$\$;
 SQL
 
 echo "==> Asserting match replays: hidden until finished, participants friends or a public link, last 50"
