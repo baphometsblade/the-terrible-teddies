@@ -67,10 +67,13 @@ describe('the tables the check reads (claims against reality)', () => {
     expect(cardsFor([...PASS_CARD_IDS].map(Number))).not.toBeNull();
   });
 
-  // The server cannot import the store, so it reads a copy of the table. Until
-  // gameStore.js re-exports that copy, this is what keeps the two one table.
-  it('reads the same seven-day table the daily claim pays from', () => {
-    expect(DAILY_REWARDS).toEqual(STORE_DAILY_REWARDS);
+  // The server cannot import the store, so the seven-day table lives in a
+  // module of its own, which the store imports and re-exports. This is what
+  // keeps it one table: the store's export is that module's array. A copy that
+  // matched it today would pass a toEqual and drift the first time either was
+  // retuned, with the allowance counting cards the claim no longer pays.
+  it('reads the very table the daily claim pays from: the store re-exports it, not a copy', () => {
+    expect(STORE_DAILY_REWARDS).toBe(DAILY_REWARDS);
   });
 
   // The allowance counts cards that arrive with no ledger row. If a new way to
