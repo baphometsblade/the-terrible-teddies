@@ -355,6 +355,61 @@ BEGIN
     RAISE EXCEPTION 'a REFUNDED purchase was restorable (out=%, gems=%)', v_out, v_gems;
   END IF;
 
+  -- A dispute won for a sale whose account is gone. purchases.user_id is ON
+  -- DELETE SET NULL and delete_my_account keeps the sale, so there is no
+  -- balance to put the gems back into. The restore used to INSERT into
+  -- user_gems with a NULL user (23502): the webhook answered 500, Stripe
+  -- retried a won dispute for days, and the row went on saying the money was
+  -- lost. It now has nothing to credit, and says the sale stands.
+  DECLARE
+    v_gone    UUID := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaa0002';
+    v_owner   UUID;
+    v_status  TEXT;
+    v_figure  INTEGER;
+    v_before  BIGINT;
+    v_after   BIGINT;
+  BEGIN
+    INSERT INTO auth.users(id) VALUES (v_gone) ON CONFLICT DO NOTHING;
+    SELECT fulfill_gem_purchase(v_gone, 'gems_medium', 160, 'cs_check_gone', 799, 'pi_check_gone') INTO v_out;
+    IF v_out <> 'credited' THEN RAISE EXCEPTION 'the sale of the leaving buyer was not credited (%)', v_out; END IF;
+    SELECT reverse_gem_purchase('pi_check_gone', 'disputed') INTO v_out;
+    IF v_out <> 'reversed' THEN RAISE EXCEPTION 'the leaving buyer''s dispute was not reversed (%)', v_out; END IF;
+
+    -- The buyer deletes the account, as themselves, then the server is the
+    -- caller again.
+    PERFORM set_config('request.jwt.claims',
+      json_build_object('sub', v_gone::text, 'role', 'authenticated')::text, true);
+    PERFORM public.delete_my_account();
+    PERFORM set_config('request.jwt.claims', '', true);
+    SELECT user_id, status, gems_reversed INTO v_owner, v_status, v_figure
+    FROM purchases WHERE stripe_session_id = 'cs_check_gone';
+    IF NOT FOUND OR v_owner IS NOT NULL OR v_status <> 'disputed' OR v_figure IS DISTINCT FROM 160 THEN
+      RAISE EXCEPTION 'setup: the sale should outlive its account as a disputed row with no owner (found=%, owner=%, status=%, gems_reversed=%)',
+        FOUND, v_owner, v_status, v_figure;
+    END IF;
+
+    SELECT COALESCE(sum(gems), 0) INTO v_before FROM user_gems;
+    SELECT restore_gem_purchase('pi_check_gone') INTO v_out;
+    SELECT COALESCE(sum(gems), 0) INTO v_after FROM user_gems;
+    SELECT user_id, status, gems_reversed INTO v_owner, v_status, v_figure
+    FROM purchases WHERE stripe_session_id = 'cs_check_gone';
+    IF v_out <> 'restored' THEN
+      RAISE EXCEPTION 'a won dispute for a deleted account was not restored (out=%)', v_out;
+    END IF;
+    IF v_status <> 'completed' OR v_figure IS NOT NULL OR v_owner IS NOT NULL THEN
+      RAISE EXCEPTION 'the restored sale was not reset (status=%, gems_reversed=%, owner=%)', v_status, v_figure, v_owner;
+    END IF;
+    IF v_after <> v_before THEN
+      RAISE EXCEPTION 'a restore with no account to credit moved gems anyway (% -> %)', v_before, v_after;
+    END IF;
+
+    -- A replay is a no-op, as for any other restore.
+    SELECT restore_gem_purchase('pi_check_gone') INTO v_out;
+    IF v_out <> 'not_reversed' THEN
+      RAISE EXCEPTION 'a replayed restore of a deleted account''s sale answered % (expected not_reversed)', v_out;
+    END IF;
+  END;
+
   -- The rate limiter must not be an unmetered INSERT primitive. action_type is
   -- half the primary key AND caller-supplied, so before this was closed to a
   -- known set, every fresh string minted a permanent row and returned TRUE —
@@ -6886,6 +6941,110 @@ BEGIN
   RAISE NOTICE 'reversal-clamp assertions passed';
 END $$;
 SQL
+
+echo "==> Asserting overlapping reversals, restores and spends agree on one answer (the row locks)"
+# reverse_gem_purchase locks the purchase row and then the buyer's balance row,
+# restore_gem_purchase locks the purchase row, and those three FOR UPDATEs are
+# all that make two webhook deliveries, or a delivery and a shortcut bought in
+# the same instant, agree. Every test above runs one session at a time, so none
+# of them would notice a lock gone. These are three real overlaps: each holder
+# sits asleep inside its open transaction while a second session runs, and each
+# case asserts the OUTCOME the lock buys. That the second session waited proves
+# nothing: without the lock it still waits, on the UPDATE's own row lock.
+#   (a) A shortcut is bought (160 -> 20) while the dispute's reversal runs.
+#       Without the balance lock the reversal read 160, tried to take 160, and
+#       the balance refused it with 23514; with it the reversal waits, reads 20
+#       and takes 20.
+#   (b) dispute.closed and dispute.funds_reinstated both restore one purchase.
+#       Without the purchase lock both read 'disputed' and the balance is
+#       credited twice (320 for a 160-gem sale).
+#   (c) A refund and a dispute both reverse one purchase. Without the purchase
+#       lock both read 'completed', the balance is taken from twice (320 to 0),
+#       and the second reason overwrites the first.
+# Every fixture id carries a per-run suffix, so a rerun against the same
+# database cannot meet the last run's rows.
+LK_RUN=$(printf '%04x' "$RANDOM")
+LK_SPEND="f1100000-0000-4000-8000-000000a1$LK_RUN"
+LK_RESTORE="f1100000-0000-4000-8000-000000a2$LK_RUN"
+LK_TWICE="f1100000-0000-4000-8000-000000a3$LK_RUN"
+"${PSQL[@]}" >/dev/null <<SQL
+INSERT INTO auth.users(id) VALUES ('$LK_SPEND'), ('$LK_RESTORE'), ('$LK_TWICE');
+SELECT public.fulfill_gem_purchase('$LK_SPEND', 'gems_medium', 160, 'cs_lk_spend_$LK_RUN', 799, 'pi_lk_spend_$LK_RUN');
+SELECT public.fulfill_gem_purchase('$LK_RESTORE', 'gems_medium', 160, 'cs_lk_restore_$LK_RUN', 799, 'pi_lk_restore_$LK_RUN');
+SELECT public.reverse_gem_purchase('pi_lk_restore_$LK_RUN', 'disputed');
+SELECT public.fulfill_gem_purchase('$LK_TWICE', 'gems_medium', 160, 'cs_lk_twice_a_$LK_RUN', 799, 'pi_lk_twice_a_$LK_RUN');
+SELECT public.fulfill_gem_purchase('$LK_TWICE', 'gems_medium', 160, 'cs_lk_twice_b_$LK_RUN', 799, 'pi_lk_twice_b_$LK_RUN');
+SQL
+
+"${PSQL[@]}" >/dev/null <<SQL &
+SET application_name = 'lock-spend-holder';
+BEGIN;
+UPDATE public.user_gems SET gems = gems - 140, updated_at = now() WHERE user_id = '$LK_SPEND';
+SELECT pg_sleep(4);
+COMMIT;
+SQL
+LK_HOLD_SPEND=$!
+"${PSQL[@]}" >/dev/null <<SQL &
+SET application_name = 'lock-restore-holder';
+BEGIN;
+SELECT public.restore_gem_purchase('pi_lk_restore_$LK_RUN');
+SELECT pg_sleep(4);
+COMMIT;
+SQL
+LK_HOLD_RESTORE=$!
+"${PSQL[@]}" >/dev/null <<SQL &
+SET application_name = 'lock-reverse-holder';
+BEGIN;
+SELECT public.reverse_gem_purchase('pi_lk_twice_a_$LK_RUN', 'refunded');
+SELECT pg_sleep(4);
+COMMIT;
+SQL
+LK_HOLD_REVERSE=$!
+for LK_NAME in lock-spend-holder lock-restore-holder lock-reverse-holder; do
+  wait_for_holder "$LK_NAME" || { wait "$LK_HOLD_SPEND" "$LK_HOLD_RESTORE" "$LK_HOLD_REVERSE" || true; exit 1; }
+done
+
+# All three second sessions start together, each in a session of its own;
+# the sqlstate verbosity makes an error print as its bare code (23514).
+LK_TMP=$(mktemp -d)
+( psql "$DB" -q -t -A -v VERBOSITY=sqlstate -c "SELECT public.reverse_gem_purchase('pi_lk_spend_$LK_RUN', 'disputed');" >"$LK_TMP/spend" 2>&1 || true ) &
+LK_SECOND_SPEND=$!
+( psql "$DB" -q -t -A -v VERBOSITY=sqlstate -c "SELECT public.restore_gem_purchase('pi_lk_restore_$LK_RUN');" >"$LK_TMP/restore" 2>&1 || true ) &
+LK_SECOND_RESTORE=$!
+( psql "$DB" -q -t -A -v VERBOSITY=sqlstate -c "SELECT public.reverse_gem_purchase('pi_lk_twice_a_$LK_RUN', 'disputed');" >"$LK_TMP/reverse" 2>&1 || true ) &
+LK_SECOND_REVERSE=$!
+wait "$LK_SECOND_SPEND" "$LK_SECOND_RESTORE" "$LK_SECOND_REVERSE"
+for LK_PID in "$LK_HOLD_SPEND" "$LK_HOLD_RESTORE" "$LK_HOLD_REVERSE"; do
+  wait "$LK_PID" || { echo "    FAIL a lock holder did not finish its transaction" >&2; exit 1; }
+done
+
+LK_SPEND_SAID=$(tail -n 1 "$LK_TMP/spend")
+LK_RESTORE_SAID=$(tail -n 1 "$LK_TMP/restore")
+LK_REVERSE_SAID=$(tail -n 1 "$LK_TMP/reverse")
+rm -rf "$LK_TMP"
+LK_SPEND_NOW=$("${PSQL[@]}" -tA -c "SELECT g.gems || '/' || coalesce(p.gems_reversed::text, 'null') FROM public.user_gems g JOIN public.purchases p ON p.user_id = g.user_id AND p.stripe_session_id = 'cs_lk_spend_$LK_RUN' WHERE g.user_id = '$LK_SPEND';")
+LK_RESTORE_NOW=$("${PSQL[@]}" -tA -c "SELECT gems FROM public.user_gems WHERE user_id = '$LK_RESTORE';")
+LK_REVERSE_NOW=$("${PSQL[@]}" -tA -c "SELECT g.gems || '/' || p.status FROM public.user_gems g JOIN public.purchases p ON p.user_id = g.user_id AND p.stripe_session_id = 'cs_lk_twice_a_$LK_RUN' WHERE g.user_id = '$LK_TWICE';")
+"${PSQL[@]}" >/dev/null <<SQL
+DELETE FROM public.purchases WHERE user_id IN ('$LK_SPEND', '$LK_RESTORE', '$LK_TWICE');
+DELETE FROM auth.users WHERE id IN ('$LK_SPEND', '$LK_RESTORE', '$LK_TWICE');
+SQL
+
+LK_FAILED=0
+if [ "$LK_SPEND_SAID" != "reversed" ] || [ "$LK_SPEND_NOW" != "0/20" ]; then
+  echo "    FAIL a reversal overlapping a spend: said '$LK_SPEND_SAID', balance/gems_reversed $LK_SPEND_NOW (expected reversed, 0/20: the 20 left, not the 160 bought)" >&2
+  LK_FAILED=1
+fi
+if [ "$LK_RESTORE_SAID" != "not_reversed" ] || [ "$LK_RESTORE_NOW" != "160" ]; then
+  echo "    FAIL two restores of one won dispute: the second said '$LK_RESTORE_SAID', balance $LK_RESTORE_NOW (expected not_reversed, 160 credited once)" >&2
+  LK_FAILED=1
+fi
+if [ "$LK_REVERSE_SAID" != "already_reversed" ] || [ "$LK_REVERSE_NOW" != "160/refunded" ]; then
+  echo "    FAIL two reversals of one payment: the second said '$LK_REVERSE_SAID', balance/status $LK_REVERSE_NOW (expected already_reversed, 160/refunded: taken from once, the first reason kept)" >&2
+  LK_FAILED=1
+fi
+if [ "$LK_FAILED" != "0" ]; then exit 1; fi
+echo "    ok   a reversal behind a spend took what was left, and a second restore and a second reversal found the purchase already done"
 
 echo "==> Asserting battle results are spaced and capped per account"
 "${PSQL[@]}" <<'SQL'
