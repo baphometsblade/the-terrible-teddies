@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "path";
 import { fileURLToPath, URL } from "url";
 import { defineConfig } from "vite";
+import { ENTRY_GZIP_BUDGET, entryOverBudget, gzipLength } from "./src/lib/entryBudget.js";
 
 const require = createRequire(import.meta.url);
 import react from "@vitejs/plugin-react";
@@ -30,6 +31,10 @@ export const preloadDisplayFont = () => ({
             type: "font/woff2",
             href: `/${file.fileName}`,
             crossorigin: "anonymous",
+            // The wordmark (800) is the landing's largest text. 600 is the
+            // lede. High on the one that can be LCP, low on the other, so
+            // they do not share the first packets equally.
+            fetchpriority: file.fileName.includes("-800-") ? "high" : "low",
           },
         }));
     },
@@ -99,9 +104,38 @@ export const hideSourceMaps = () => ({
   },
 });
 
-// The error monitor and the vitals reporter are dynamic imports. Naming their
-// chunks and keeping them out of the entry's modulepreload list means a
-// visitor does not download either until the code actually asks.
+// The error monitor, the vitals reporter and the game shell are dynamic
+// imports. Naming their chunks and keeping them out of the entry's
+// modulepreload list means the public landing does not download them.
+// A chunk's own static imports (the shell's Supabase client) stay
+// preloaded from that chunk, so they still start with it.
+
+export function modulePreloadDeps(_filename, deps, context) {
+  const dropMonitors = (dep) => !/\/(sentry|web-vitals|webVitals)-/.test(dep);
+  if (context?.hostType === "html") {
+    return deps.filter((dep) => /\/react-[^/]+\.js$/.test(dep));
+  }
+  return deps.filter(dropMonitors);
+}
+
+export const entryBudgetPlugin = () => ({
+  name: "entry-budget",
+  apply: "build",
+  generateBundle(_options, bundle) {
+    const entries = Object.values(bundle).filter((file) => file.type === "chunk" && file.isEntry);
+    const entry = entries.find((file) => /\/index-[^/]+\.js$/.test(file.fileName)
+      || String(file.facadeModuleId || "").endsWith("main.jsx")) || entries[0];
+    if (!entry?.code) {
+      this.error("entry budget: no entry chunk in the build");
+      return;
+    }
+    const size = gzipLength(entry.code);
+    if (entryOverBudget(size)) {
+      this.error(`Entry chunk ${entry.fileName} is ${size} bytes gzip; the budget is ${ENTRY_GZIP_BUDGET}.`);
+    }
+  },
+});
+
 // Howler is deliberately not grouped: its only importer is sounds.js, which
 // only GameBoard imports, so it stays in that chunk.
 export const manualChunks = (id) => {
@@ -247,7 +281,7 @@ export default defineConfig({
   },
   // The Sentry plugin is last on purpose: it stages source maps in
   // generateBundle and uploads them in writeBundle, after hideSourceMaps.
-  plugins: [react(), socialMeta(), preloadDisplayFont(), preconnectSupabase(), hideSourceMaps(), realtimeSplit(), ...loadSentryUploader()],
+  plugins: [react(), socialMeta(), preloadDisplayFont(), preconnectSupabase(), hideSourceMaps(), realtimeSplit(), entryBudgetPlugin(), ...loadSentryUploader()],
   resolve: {
     alias: [
       {
@@ -292,9 +326,7 @@ export default defineConfig({
     cssTarget: 'safari15',
     sourcemap: "hidden",
     modulePreload: {
-      resolveDependencies(_filename, deps) {
-        return deps.filter((dep) => !/\/(sentry|web-vitals)-/.test(dep));
-      },
+      resolveDependencies: modulePreloadDeps,
     },
     rollupOptions: {
       output: {

@@ -87,4 +87,18 @@ describe('card art formats', () => {
     expect(cardArtSources(0)).toBeNull();
     expect(ART_WIDTHS).toEqual({ thumb: 192, mid: 480, full: 768 });
   });
+
+  it('offers an AVIF thumb and the file’s own pixels for a small grid', async () => {
+    const { responsiveThumb, THUMB_HEIGHT } = await import('./preloadArt');
+    const art = responsiveThumb('lo-velvet', '/cards/thumbs/lo-velvet.webp');
+    expect(art).toMatchObject({
+      src: '/cards/thumbs/lo-velvet.webp',
+      width: 192,
+      height: THUMB_HEIGHT,
+    });
+    expect(art.avifSrcSet).toContain('/cards/thumbs/lo-velvet.avif 192w');
+    expect(art.webpSrcSet).toContain('/cards/mid/lo-velvet.webp 480w');
+    expect(responsiveThumb('lo-velvet', '/seasons/x/thumb.webp').avifSrcSet).toBeNull();
+    expect(responsiveThumb('../etc')).toBeNull();
+  });
 });

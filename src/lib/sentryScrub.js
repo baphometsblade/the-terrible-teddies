@@ -133,6 +133,20 @@ function scrubSpanAttributes(attributes) {
   return next;
 }
 
+/**
+ * A metrics sample. Same attribute rules as a span: identity and secrets
+ * go, the number stays. Returning null would drop the sample.
+ */
+export function scrubSentryMetric(metric) {
+  if (!metric || typeof metric !== 'object') return metric;
+  const next = { ...metric };
+  if (typeof next.name === 'string') next.name = redactText(next.name);
+  if (next.attributes && typeof next.attributes === 'object') {
+    next.attributes = scrubSpanAttributes(next.attributes);
+  }
+  return next;
+}
+
 /** Same privacy scrub as a transaction event, on the span stream mode actually sends. */
 export function scrubSentrySpan(span) {
   if (!span || typeof span !== 'object') return span;

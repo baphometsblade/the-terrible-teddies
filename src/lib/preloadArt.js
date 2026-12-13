@@ -77,6 +77,30 @@ export const cardArtSources = (id) => {
 
 // The pixel widths of each size, for srcset.
 export const ART_WIDTHS = { thumb: 192, mid: 480, full: 768 };
+export const THUMB_HEIGHT = 256;
+
+/**
+ * The thumb a small grid should offer: AVIF where the house files exist,
+ * WebP as the fallback, with the file's own pixel size so the slot does not
+ * jump. A card that names some other thumb keeps that file and no srcset.
+ */
+export function responsiveThumb(id, artThumb, sizes = '(min-width: 640px) 140px, 45vw') {
+  const house = cardArtSources(id);
+  const houseThumb = house?.thumb.webp;
+  const useHouse = Boolean(house) && (!artThumb || artThumb === houseThumb);
+  const src = useHouse ? houseThumb : (artThumb || houseThumb);
+  if (!src) return null;
+  return {
+    src,
+    avifSrcSet: useHouse ? `${house.thumb.avif} ${ART_WIDTHS.thumb}w` : null,
+    webpSrcSet: useHouse
+      ? `${house.thumb.webp} ${ART_WIDTHS.thumb}w, ${house.mid.webp} ${ART_WIDTHS.mid}w`
+      : null,
+    sizes,
+    width: ART_WIDTHS.thumb,
+    height: THUMB_HEIGHT,
+  };
+}
 
 /** The full-plate URL for a card id, or null when the id is not a card id. */
 export const fullArtUrl = (id) => {

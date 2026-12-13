@@ -66,4 +66,11 @@ describe('other static files are cached, and not as if they were hashed', () => 
     expect(Number(value.match(/max-age=(\d+)/)?.[1])).toBeLessThanOrEqual(3600);
     expect(value).not.toMatch(/immutable/);
   });
+
+  it('does not cache the document or the service worker', () => {
+    expect(cacheControlFor('/')).toBe('no-cache');
+    expect(cacheControlFor('/index.html')).toBe('no-cache');
+    expect(cacheControlFor('/sw.js')).toBe('no-cache');
+    expect(cacheControlFor('/(.*)')).toBeUndefined();
+  });
 });

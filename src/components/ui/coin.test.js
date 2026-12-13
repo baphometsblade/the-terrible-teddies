@@ -56,6 +56,9 @@ describe('the boot path', () => {
     expect(files).not.toContain(path.join('stores', 'gameStore.js'));
     expect(files).not.toContain(path.join('components', 'MainMenu.jsx'));
     expect(files).not.toContain(path.join('lib', 'productEvents.js'));
+    expect(files).not.toContain(path.join('utils', 'supabaseClient.js'));
+    expect(files).not.toContain(path.join('integrations', 'supabase', 'auth.jsx'));
+    expect(files).not.toContain(path.join('components', 'GameShell.jsx'));
   });
 
   it('finds the menu and the coin once the game chunk is the root', () => {

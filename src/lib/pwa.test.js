@@ -74,6 +74,9 @@ describe('the installable shell', () => {
     expect(sw).toContain("addEventListener('push'");
     expect(sw).toContain('showNotification');
     expect(sw).toContain("addEventListener('notificationclick'");
+    expect(sw).not.toMatch(/cache\.addAll|precache|workbox/i);
+    expect(sw).not.toMatch(/\/cards\/|\/assets\//);
+    expect(Buffer.byteLength(sw)).toBeLessThan(8 * 1024);
     const manifest = JSON.parse(read('public/manifest.json'));
     expect(manifest.display).toBe('standalone');
     expect(manifest.icons.map((icon) => icon.sizes)).toEqual(

@@ -14,6 +14,7 @@ import PartyDoor from './PartyDoor';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { Progress } from '@/components/ui/progress';
+import { responsiveThumb } from '@/lib/preloadArt';
 
 const rewardWords = (reward) => {
   const parts = [];
@@ -133,14 +134,28 @@ const SeasonFloor = ({ season, comingSoon }) => {
             const card = ALL_CARDS.find((row) => row.id === id);
             if (!card) return null;
             const mine = ownedOf([id], ownedCards) > 0;
+            const art = responsiveThumb(card.id, card.artThumb);
             return (
               <li key={id} className="overflow-hidden rounded-xl bg-night-950/50 ring-1 ring-inset ring-white/10">
                 <div className="relative aspect-[3/4] bg-night-950">
-                  <img
-                    src={card.artThumb || `/cards/thumbs/${card.id}.webp`}
-                    alt=""
-                    className={`h-full w-full object-cover ${mine ? '' : 'opacity-45 grayscale'}`}
-                  />
+                  {art && (
+                    <picture className="contents">
+                      {art.avifSrcSet && (
+                        <source type="image/avif" srcSet={art.avifSrcSet} sizes={art.sizes} />
+                      )}
+                      <img
+                        src={art.src}
+                        srcSet={art.webpSrcSet || undefined}
+                        sizes={art.webpSrcSet ? art.sizes : undefined}
+                        alt=""
+                        width={art.width}
+                        height={art.height}
+                        loading="lazy"
+                        decoding="async"
+                        className={`h-full w-full object-cover ${mine ? '' : 'opacity-45 grayscale'}`}
+                      />
+                    </picture>
+                  )}
                 </div>
                 <p className="px-2 pt-1.5 text-xs font-semibold leading-tight text-white">{card.name}</p>
                 <p className="px-2 pb-2 text-[11px] leading-snug text-plush-200">
