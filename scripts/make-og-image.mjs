@@ -1,31 +1,47 @@
 /**
- * Renders public/og-image.jpg, the picture a shared link shows (1200x630).
+ * Renders the pictures a shared link and the install dialog show.
  *
- * It used to be a purple gradient with system-sans type and emoji bears,
- * from before the redesign, so every link preview contradicted the game it
- * linked to. This draws it from the game itself: index.css's bar backdrop
- * and grain, the Baloo 2 brass wordmark, and the menu's card fan with three
- * shipped card arts (scripts/brand/brand.jsx), photographed in Chromium.
+ * public/og-image.jpg is 1200x630. public/screenshot-wide.jpg is 1280x720
+ * and public/screenshot-narrow.jpg is 720x1280. They are drawn from the game
+ * itself: index.css's bar backdrop and grain, the Baloo 2 brass wordmark,
+ * and three shipped card arts with the name plate left off, so a preview
+ * that arrives before the age door does not print the joke
+ * (scripts/brand/brand.jsx), photographed in Chromium.
  *
  * Usage:
  *   npm run art:og
  *
  * Re-run it when the wordmark, the backdrop or those cards' art change. The
- * file stays under 200 kB, which every unfurler accepts; the script fails if
- * it does not. The alt text the build writes for it is in src/lib/siteMeta.js.
+ * link preview stays under 200 kB, which every unfurler accepts; the script
+ * fails if it does not. The alt text the build writes for it is in
+ * src/lib/siteMeta.js.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
 import { withBrandPage, ROOT } from './brand/render.mjs';
 
-const OUT = path.join(ROOT, 'public', 'og-image.jpg');
 const MAX_BYTES = 200 * 1024;
 
-const png = await withBrandPage((shoot) => shoot('kind=og', { width: 1200, height: 630 }, { wordmark: true }));
-const jpeg = await sharp(png).jpeg({ quality: 84, progressive: true, mozjpeg: true }).toBuffer();
-const { width, height } = await sharp(jpeg).metadata();
-if (width !== 1200 || height !== 630) throw new Error(`og-image is ${width}x${height}, not 1200x630`);
-if (jpeg.length > MAX_BYTES) throw new Error(`og-image is ${Math.round(jpeg.length / 1024)} kB, over the 200 kB budget`);
-fs.writeFileSync(OUT, jpeg);
-console.log(`wrote ${path.relative(ROOT, OUT)} (${width}x${height}, ${Math.round(jpeg.length / 1024)} kB)`);
+const FRAMES = [
+  { query: 'kind=og', viewport: { width: 1200, height: 630 }, file: 'public/og-image.jpg', width: 1200, height: 630, max: MAX_BYTES },
+  { query: 'kind=shot-wide', viewport: { width: 1280, height: 720 }, file: 'public/screenshot-wide.jpg', width: 1280, height: 720, max: 280 * 1024 },
+  { query: 'kind=shot-narrow', viewport: { width: 720, height: 1280 }, file: 'public/screenshot-narrow.jpg', width: 720, height: 1280, max: 280 * 1024 },
+];
+
+await withBrandPage(async (shoot) => {
+  for (const frame of FRAMES) {
+    const png = await shoot(frame.query, frame.viewport, { wordmark: true });
+    const jpeg = await sharp(png).jpeg({ quality: 82, progressive: true, mozjpeg: true }).toBuffer();
+    const { width, height } = await sharp(jpeg).metadata();
+    if (width !== frame.width || height !== frame.height) {
+      throw new Error(`${frame.file} is ${width}x${height}, not ${frame.width}x${frame.height}`);
+    }
+    if (jpeg.length > frame.max) {
+      throw new Error(`${frame.file} is ${Math.round(jpeg.length / 1024)} kB, over ${Math.round(frame.max / 1024)} kB`);
+    }
+    const out = path.join(ROOT, frame.file);
+    fs.writeFileSync(out, jpeg);
+    console.log(`wrote ${frame.file} (${width}x${height}, ${Math.round(jpeg.length / 1024)} kB)`);
+  }
+});

@@ -9,7 +9,24 @@
   "orientation": "portrait-primary",
   "background_color": "#100e0c",
   "theme_color": "#1a1410",
+  "lang": "en",
   "categories": ["games", "entertainment"],
+  "screenshots": [
+    {
+      "src": "/screenshot-wide.jpg",
+      "sizes": "1280x720",
+      "type": "image/jpeg",
+      "form_factor": "wide",
+      "label": "Terrible Teddies, an 18+ card battler"
+    },
+    {
+      "src": "/screenshot-narrow.jpg",
+      "sizes": "720x1280",
+      "type": "image/jpeg",
+      "form_factor": "narrow",
+      "label": "Terrible Teddies on a phone"
+    }
+  ],
   "icons": [
     {
       "src": "/icon-192.png",

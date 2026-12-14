@@ -79,9 +79,16 @@ describe('the installable shell', () => {
     expect(Buffer.byteLength(sw)).toBeLessThan(8 * 1024);
     const manifest = JSON.parse(read('public/manifest.json'));
     expect(manifest.display).toBe('standalone');
+    expect(manifest.lang).toBe('en');
+    expect(manifest.theme_color).toBe('#1a1410');
+    expect(manifest.background_color).toBe('#100e0c');
+    expect(manifest.categories).toEqual(expect.arrayContaining(['games']));
     expect(manifest.icons.map((icon) => icon.sizes)).toEqual(
       expect.arrayContaining(['192x192', '512x512']),
     );
+    expect(manifest.icons.some((icon) => icon.purpose === 'maskable' && icon.sizes === '512x512')).toBe(true);
+    const shots = manifest.screenshots.map((shot) => `${shot.form_factor}:${shot.sizes}`);
+    expect(shots).toEqual(expect.arrayContaining(['wide:1280x720', 'narrow:720x1280']));
     const html = read('index.html');
     expect(html).toContain('rel="manifest"');
     expect(html).toContain('apple-mobile-web-app-title');
