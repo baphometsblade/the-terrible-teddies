@@ -22,6 +22,9 @@ describe('the display font preload', () => {
       });
       expect(tag.attrs.href).toMatch(/^\/assets\/baloo-2-latin-(600|800)-normal-[\w-]+\.woff2$/);
     }
+    const weight = (n) => tags.find((tag) => tag.attrs.href.includes(`-${n}-`));
+    expect(weight(800).attrs.fetchpriority).toBe('high');
+    expect(weight(600).attrs.fetchpriority).toBe('low');
   });
 
   it('adds nothing in dev, where there is no bundle yet', () => {

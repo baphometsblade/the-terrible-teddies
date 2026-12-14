@@ -29,22 +29,31 @@ import DoorDeclined from './DoorDeclined';
 // way past it.
 //
 // Nothing of the game mounts until the pass is in: no Daily Rewards, no
-// tutorial, no sign-in screen and no analytics (below). The game's modules
-// still load and run, in the entry chunk as they always did (a returning
-// player must not wait on a second request), so the store hydrates from
-// localStorage and supabase-js still restores, and refreshes, a stored
-// session at import; none of it reaches the player. The recovery landing
-// needs nothing from the provider while the door is up: authLanding.js and
-// supabase-js read the address when they load, and auth.jsx notes the reset
-// at module load, so the link is still there to be acted on once the door
-// has opened, even after a reload at the door (e2e/password-reset.spec.js).
-// The query string is never touched, so ?action= is still in the address for
-// App to find once the game is up.
+// tutorial, no sign-in screen and no analytics (below). The game shell
+// (the account client, the store, the menu) is its own chunk. It is not on
+// the public landing: that screen does not need it, and downloading it
+// there delayed first paint. It starts when the door is on screen, or
+// immediately when this device has already passed, so a returning player
+// fetches it as the entry evaluates rather than after a click. Evaluating
+// it is what notes a recovery link: auth.jsx reads the address at module
+// load, before supabase-js consumes the tokens, and writes the resume
+// marker, so a reload at the door still offers the set-password panel
+// (e2e/password-reset.spec.js). The query string is never touched, so
+// ?action= is still in the address for App to find once the game is up.
 const loadDoor = () => import('./TheDoor');
 const TheDoor = lazy(loadDoor);
 
 // One door for the page: it holds the answer a blocked localStorage cannot.
 const door = createDoor();
+
+// The account client and the game. Not a static import: that put supabase-js
+// on the landing's critical path. A stored pass starts the download as this
+// module evaluates. The ask effect starts it once the door is up. Tests do
+// not follow it.
+const loadGameShell = () => import('./GameShell');
+if (import.meta.env.MODE !== 'test' && door.read() === 'pass') {
+  loadGameShell().catch(() => {});
+}
 
 // Starts the chunk and the art on their way together, instead of the art
 // waiting for the scene to render before it is asked for. Only for a device
@@ -90,7 +99,7 @@ const DoorGate = ({ children }) => {
     // landing does not reach this: the door is not mounted until they ask
     // to come in, so the first paint does not share its connection.
     warmTheDoor();
-    if (import.meta.env.MODE !== 'test') import('../App.jsx').catch(() => {});
+    if (import.meta.env.MODE !== 'test') loadGameShell().catch(() => {});
   }, [state]);
 
   // Two tabs can both be showing the door. When one declines, the other must

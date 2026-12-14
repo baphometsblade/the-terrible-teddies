@@ -123,6 +123,9 @@ describe('Netlify headers match Vercel', () => {
     expect(headerFor('/sounds/*')['Cache-Control']).toBe(vercelHeader('/sounds/(.*)', 'Cache-Control'));
     expect(headerFor('/manifest.json')['Cache-Control']).toBe(vercelHeader('/manifest.json', 'Cache-Control'));
     expect(headerFor('/sw.js')['Cache-Control']).toBe(vercelHeader('/sw.js', 'Cache-Control'));
+    expect(headerFor('/')['Cache-Control']).toBe(vercelHeader('/', 'Cache-Control'));
+    expect(headerFor('/index.html')['Cache-Control']).toBe(vercelHeader('/index.html', 'Cache-Control'));
+    expect(headerFor('/')['Cache-Control']).toBe('no-cache');
     const iconSource = vercel.headers.find((block) => block.source.startsWith('/(favicon'))?.source;
     const iconCache = vercelHeader(iconSource, 'Cache-Control');
     const names = [...iconSource.matchAll(/[a-z0-9.-]+\.[a-z]+/gi)].map((match) => match[0]);

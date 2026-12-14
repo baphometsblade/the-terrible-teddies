@@ -98,6 +98,7 @@ export function initializeSentry(env = import.meta.env, load = () => import('./s
         // beforeSend.
         beforeSend: Sentry.scrubSentryEvent,
         beforeSendSpan: Sentry.scrubSentrySpan,
+        beforeSendMetric: Sentry.scrubSentryMetric,
         beforeBreadcrumb: Sentry.scrubCrumb,
         ignoreErrors: [
           // Browser noise with no stack and nothing to fix.
@@ -108,6 +109,11 @@ export function initializeSentry(env = import.meta.env, load = () => import('./s
       client = Sentry;
       flush();
       reportTestErrorOnce(Sentry);
+      if (typeof Sentry.reportWebVital === 'function') {
+        import('./webVitals.js')
+          .then(({ observeWebVitals }) => observeWebVitals(Sentry.reportWebVital))
+          .catch(() => {});
+      }
     })
     .catch((error) => {
       starting = false;
