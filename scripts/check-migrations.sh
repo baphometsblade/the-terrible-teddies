@@ -3662,6 +3662,140 @@ BEGIN
 END $$;
 SQL
 
+echo "==> pvp-timeout returns before vault and net when nothing is due"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_future UUID := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+  v_due    UUID := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
+  v_fn     TEXT;
+  v_err    TEXT;
+  v_line   TEXT;
+  v_plan   TEXT := '';
+BEGIN
+  FOREACH v_fn IN ARRAY ARRAY[
+    'private.pvp_timeout_due()',
+    'private.pvp_cron_call(text)',
+    'private.prune_cron_run_details()'
+  ] LOOP
+    IF (SELECT prosecdef FROM pg_proc WHERE oid = v_fn::regprocedure) IS NOT TRUE THEN
+      RAISE EXCEPTION '% must be SECURITY DEFINER', v_fn;
+    END IF;
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_proc
+      WHERE oid = v_fn::regprocedure
+        AND proconfig @> ARRAY['search_path=""']
+    ) THEN
+      RAISE EXCEPTION '% must pin an empty search_path', v_fn;
+    END IF;
+    IF has_function_privilege('anon', v_fn::regprocedure, 'EXECUTE')
+       OR has_function_privilege('authenticated', v_fn::regprocedure, 'EXECUTE') THEN
+      RAISE EXCEPTION '% is executable by a client role', v_fn;
+    END IF;
+  END LOOP;
+
+  -- The early-return path. Vault and pg_net are not installed here, so any
+  -- call that gets past the EXISTS raises invalid_schema_name.
+  IF private.pvp_timeout_due() THEN
+    RAISE EXCEPTION 'the scratch database already had an overdue match';
+  END IF;
+  BEGIN
+    PERFORM private.pvp_cron_call('pvp-timeout');
+  EXCEPTION WHEN OTHERS THEN
+    RAISE EXCEPTION 'idle pvp-timeout reached vault or net: % %', SQLSTATE, SQLERRM;
+  END;
+
+  INSERT INTO public.pvp_matches (
+    id, kind, status, seed, state, setup, rules, state_hash, deadline
+  ) VALUES (
+    v_future, 'ladder', 'active', 1, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, 'future',
+    pg_catalog.now() + INTERVAL '1 hour'
+  );
+  IF private.pvp_timeout_due() THEN
+    RAISE EXCEPTION 'a live match still inside its clock looked due';
+  END IF;
+  BEGIN
+    PERFORM private.pvp_cron_call('pvp-timeout');
+  EXCEPTION WHEN OTHERS THEN
+    RAISE EXCEPTION 'a future deadline still posted: % %', SQLSTATE, SQLERRM;
+  END;
+
+  INSERT INTO public.pvp_matches (
+    id, kind, status, seed, state, setup, rules, state_hash, deadline
+  ) VALUES (
+    v_due, 'ladder', 'active', 1, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, 'due',
+    pg_catalog.now() - INTERVAL '1 minute'
+  );
+  IF NOT private.pvp_timeout_due() THEN
+    RAISE EXCEPTION 'an overdue live match was not due';
+  END IF;
+
+  v_err := NULL;
+  BEGIN
+    PERFORM private.pvp_cron_call('pvp-timeout');
+  EXCEPTION WHEN OTHERS THEN
+    v_err := SQLSTATE || ' ' || SQLERRM;
+  END;
+  IF v_err IS NULL THEN
+    RAISE EXCEPTION 'an overdue match returned without vault or net';
+  END IF;
+  IF v_err NOT LIKE '3F000%' AND v_err NOT LIKE '42P01%' AND v_err NOT LIKE '42883%' THEN
+    RAISE EXCEPTION 'overdue pvp-timeout failed unexpectedly: %', v_err;
+  END IF;
+
+  UPDATE public.pvp_matches SET status = 'finished' WHERE id = v_due;
+  IF private.pvp_timeout_due() THEN
+    RAISE EXCEPTION 'a finished match still looked due';
+  END IF;
+  BEGIN
+    PERFORM private.pvp_cron_call('pvp-timeout');
+  EXCEPTION WHEN OTHERS THEN
+    RAISE EXCEPTION 'a finished match still posted: % %', SQLSTATE, SQLERRM;
+  END;
+
+  v_err := NULL;
+  BEGIN
+    PERFORM private.pvp_cron_call('replay-prune');
+  EXCEPTION WHEN OTHERS THEN
+    v_err := SQLSTATE || ' ' || SQLERRM;
+  END;
+  IF v_err IS NULL OR (v_err NOT LIKE '3F000%' AND v_err NOT LIKE '42P01%' AND v_err NOT LIKE '42883%') THEN
+    RAISE EXCEPTION 'replay-prune should still reach vault or net, got %', COALESCE(v_err, 'no error');
+  END IF;
+
+  BEGIN
+    PERFORM private.pvp_cron_call('not-a-job');
+    RAISE EXCEPTION 'probe: an unknown cron function was accepted';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE 'pvp_cron_call:%' THEN
+      RAISE;
+    END IF;
+  END;
+
+  UPDATE public.pvp_matches
+  SET status = 'active', deadline = pg_catalog.now() - INTERVAL '1 minute'
+  WHERE id = v_due;
+  PERFORM set_config('enable_seqscan', 'off', true);
+  FOR v_line IN EXECUTE $explain$
+    EXPLAIN SELECT EXISTS (
+      SELECT 1
+      FROM public.pvp_matches
+      WHERE status = 'active'
+        AND deadline IS NOT NULL
+        AND deadline <= pg_catalog.now()
+    )
+  $explain$
+  LOOP
+    v_plan := v_plan || v_line || E'\n';
+  END LOOP;
+  IF v_plan NOT LIKE '%pvp_matches_due_idx%' THEN
+    RAISE EXCEPTION 'the due check did not use pvp_matches_due_idx: %', v_plan;
+  END IF;
+
+  DELETE FROM public.pvp_matches WHERE id IN (v_future, v_due);
+END $$;
+SQL
+
 echo "==> Migrations apply cleanly and the security properties hold"
 
 # Every card the client can roll has a catalog row. A future set that is

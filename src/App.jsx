@@ -1040,7 +1040,7 @@ function AppScreens() {
                     onNightly={() => routeTo(setShowCardPacks, () => setShowDaily(true))}
                   />
                 )}
-                {showPlayerStats && <PlayerStats key="player-stats" onClose={() => setShowPlayerStats(false)} />}
+                {showPlayerStats && <PlayerStats key="player-stats" session={session} onClose={() => setShowPlayerStats(false)} />}
                 {showSettings && <Settings key="settings" onClose={() => setShowSettings(false)} />}
                 {showWardrobe && <Wardrobe key="wardrobe" onClose={() => setShowWardrobe(false)} />}
                 {showDailyRewards && <DailyRewards key="daily-rewards" onClose={() => setShowDailyRewards(false)} />}

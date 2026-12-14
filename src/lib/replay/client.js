@@ -2,14 +2,18 @@ import { supabase, supabaseAnonKey, supabaseUrl } from '../../utils/supabaseClie
 
 async function post(body) {
   const { data } = await supabase.auth.getSession();
-  const token = data.session?.access_token || supabaseAnonKey;
+  const token = data.session?.access_token;
+  // replay_mine is granted to authenticated only. An anon bearer is a 401
+  // from PostgREST, which is what a stats open before sign-in used to do.
+  // A public tape (op open) still goes out with the anon key.
+  if (body?.op === 'mine' && !token) return { ok: false, rows: [] };
   try {
     const response = await fetch(`${supabaseUrl}/functions/v1/replay`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         apikey: supabaseAnonKey,
-        authorization: `Bearer ${token}`,
+        authorization: `Bearer ${token || supabaseAnonKey}`,
       },
       body: JSON.stringify(body),
     });
