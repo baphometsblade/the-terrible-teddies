@@ -24,10 +24,11 @@ export function armRewardTicket(slot, kind, issue) {
     try {
       const issued = await issue(kind);
       id = issued?.ticket_id ?? null;
+      return issued ?? null;
     } catch {
       id = null;
     }
-    return id;
+    return null;
   })();
   const fight = { ready, takeId: () => id, settled: null };
   slot.current = fight;

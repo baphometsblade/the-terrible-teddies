@@ -1,7 +1,7 @@
 // Pure decision logic for the AI opponent — extracted from GameBoard so the
 // behavior is unit-testable and difficulty actually changes how the opponent
 // plays (not just its stat mods).
-import { damageToCreatureHp, effectiveCost } from './battleUtils';
+import { damageToCreatureHp, effectiveCost } from './battleUtils.js';
 
 // Per-turn energy budget by difficulty: the behavioral half of the difficulty
 // setting. Hard can afford its most expensive cards; easy is limited to cheap

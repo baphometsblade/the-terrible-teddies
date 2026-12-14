@@ -5,6 +5,8 @@ import { MODIFIERS, NIGHTLY_PARAM, nightlyReturn, nightlyMilestone } from '@/lib
 import { shareLink } from '@/lib/arrival';
 import { SHARE_NOTES } from '@/lib/social/victoryCard';
 import { ALL_CARDS } from '@/stores/gameStore';
+import { OPPONENT_GOONS } from '@/data/opponentRoster';
+import { replayHouseFight } from '@/lib/houseBattle';
 
 // The board's sound and server sync are side effects this test has no use
 // for (jsdom has no audio, and there is no backend). What it would have sent
@@ -26,6 +28,17 @@ import { trackProduct } from '@/lib/productEvents';
 vi.mock('@/lib/replay/client', () => ({
   saveReplay: () => Promise.resolve(null),
   openReplay: () => {},
+}));
+// Null until a test locks a seed. The other fights stay on the legacy deal.
+const houseDeal = vi.hoisted(() => ({ current: null, verified: [] }));
+vi.mock('@/lib/houseClient', () => ({
+  requestVerifiedHouseDeal: () => Promise.resolve(houseDeal.current),
+  consumeHouseDeal: () => {},
+  verifyHouseResult: (...args) => {
+    houseDeal.verified.push(args);
+    return Promise.resolve({ ok: true, replay: false });
+  },
+  flushHouseRewards: () => Promise.resolve(),
 }));
 // Chuck's crew is random every fight. A test that needs his damage to be
 // countable sets `fixedCrew.cards` to the crew it wants, and gets exactly
@@ -96,6 +109,8 @@ const keepHand = async () => {
 beforeEach(() => {
   localStorage.clear();
   serverSyncs.length = 0;
+  houseDeal.current = null;
+  houseDeal.verified.length = 0;
   const fresh = useGameStore.getInitialState();
   useGameStore.setState({
     difficulty: 'easy',
@@ -1473,5 +1488,60 @@ describe('GameBoard practice hand', () => {
     expect(container.querySelector('[role="dialog"][aria-label="Defeat"]')).not.toBeNull();
     expect(useGameStore.getState().totalLosses).toBe(1);
     expect(serverSyncs).toEqual([]);
+  });
+});
+
+describe('seeded house fight', () => {
+  const meter = (label) => Number(
+    container.querySelector(`[aria-label^="${label}"]`)?.getAttribute('aria-label')?.match(/: (\d+) of/)?.[1],
+  );
+
+  it('plays the same seeded game the server replays', async () => {
+    const playerIds = [80, 80, 80, 80, 80, 80, 80, 80, 80, 80];
+    const opponentIds = [101, 102, 103, 104, 105, 106, 108, 101];
+    houseDeal.current = {
+      ticket_id: 'parity-ticket',
+      seed: 11,
+      deal: {
+        player_ids: playerIds,
+        opponent_ids: opponentIds,
+        difficulty: 'easy',
+        rule: 'standard',
+        crew: 'the Proof Crew',
+      },
+    };
+    useGameStore.setState({ firstFightSeen: true, difficulty: 'easy' });
+    await renderBoard({ onBackToMenu: () => {} });
+    expect(container.querySelector('[role="log"]')?.textContent).toMatch(/the Proof Crew/);
+    await act(() => new Promise((resolve) => { setTimeout(resolve, 700); }));
+
+    const play = container.querySelector('[aria-label="Play Nightcap Ned"]');
+    expect(play).not.toBeNull();
+    await act(async () => { play.click(); });
+    await act(async () => { button('End Turn').click(); });
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 1700); }); });
+
+    const yours = meter('Your health');
+    const chuck = meter('Chuck health');
+    expect(yours).toBeGreaterThan(0);
+    expect(chuck).toBeGreaterThan(0);
+
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+
+    const actions = houseDeal.verified.at(-1)?.[1];
+    expect(actions?.some((action) => action.t === 'end')).toBe(true);
+    const known = new Map([...ALL_CARDS, ...OPPONENT_GOONS].map((card) => [String(card.id), card]));
+    const replay = replayHouseFight({
+      seed: 11,
+      playerCards: playerIds.map((id) => known.get(String(id))),
+      opponentCards: opponentIds.map((id) => known.get(String(id))),
+      difficulty: 'easy',
+      ruleId: 'standard',
+    }, actions);
+    expect(replay.ok).toBe(true);
+    expect(replay.winner).toBe('opponent');
+    expect(replay.state.player.hp).toBe(yours);
+    expect(replay.state.opponent.hp).toBe(chuck);
   });
 });

@@ -26,10 +26,13 @@ import { PRACTICE, practiceResult } from '@/lib/practice';
 import { fatigueForEmptyDraw, fatigueLine } from '@/lib/fatigue';
 import { applyMulligan, mulliganKeptLine, mulliganOpponentDeck, mulliganOpponentLine, mulliganSwapLine } from '@/lib/mulligan';
 import { anchorCoachTarget } from '@/lib/coachAnchor';
-import { liveNightlyStreak, nightlyReturn, shouldFatigue } from '@/lib/dailyFight';
+import { MODIFIERS, liveNightlyStreak, nightlyReturn, shouldFatigue } from '@/lib/dailyFight';
 import { syncBattleResult, syncPlayerLevel } from '../../utils/supabaseClient';
-import { closeRewardTicket, issueRewardTicket, syncPackWin } from '@/lib/packSync';
+import { closeRewardTicket } from '@/lib/packSync';
 import { armRewardTicket, createRewardSlot, settleRewardTicket } from '@/lib/rewardTicket';
+import { applyHouseIntent, createHouseFight } from '@/lib/houseBattle';
+import { consumeHouseDeal, requestVerifiedHouseDeal, verifyHouseResult } from '@/lib/houseClient';
+import { OPPONENT_GOONS } from '@/data/opponentRoster';
 import { OPPONENT_ENERGY_BY_DIFFICULTY } from '../../utils/opponentAI';
 import { planOpponentPlays, planAttackTarget, orderAttackers, mindLine, holdLine } from '../../utils/opponentMind';
 import { attackLabel, blockedAttackLabel, faceAside, previewStrike, strikeBadge, strikePrompt } from '@/lib/combatPreview';
@@ -44,7 +47,7 @@ import { useDialog } from '@/hooks/useDialog';
 import { bestOwnedBorder, ownedEmotes, cosmeticLong } from '@/lib/cosmetics';
 import { abilityRules, arrivalChip, describeCard } from '@/lib/abilities';
 import { MAX_HAND_SIZE, MAX_FIELD_SIZE, MOMENTUM_MAX, MAX_ENERGY, canRally, energyForTurn, hasMoveLeft, isUsefulPlay } from './turn';
-import { BOSS_CARD, BOSS_HEAL, STANDARD_RULE, bossMends, readHouseRule } from '@/lib/houseRules';
+import { BOSS_CARD, BOSS_HEAL, STANDARD_RULE, bossMends, houseRuleById, readHouseRule } from '@/lib/houseRules';
 import { COMBO_PLAY, COMBO_SWING } from '@/lib/comboTalk';
 import { crewTaunt } from '@/lib/crewVoice';
 import { pickMvp, pushRecap, tallyMvp } from '@/lib/matchNight';
@@ -65,6 +68,22 @@ import { SCRIM_PAD } from '@/lib/safeArea';
 // the HP pool in the creature-HP combat model; `currentHp` tracks the remaining
 // pool as it takes hits (see resolveCreatureHit).
 const withHp = (card) => ({ ...card, currentHp: card.defense });
+
+const STARTER_NAMES = [
+  "Shitstarter Ted", "Shit-Talk Sally", "Honey Trap", "Emergency Fluff Job",
+  "Shiv-in-a-Pillow", "Chokehold Cuddles", "Peeping Pete", "Honey on the Rocks",
+  "The F-Bomb", "Restraining-Order Randy",
+];
+
+function cardsForDeck(ids) {
+  const picked = (ids || [])
+    .map((id) => ALL_CARDS.find((card) => card.id === id))
+    .filter(Boolean);
+  if (picked.length >= 5) return picked;
+  return STARTER_NAMES
+    .map((name) => ALL_CARDS.find((card) => card.name === name))
+    .filter(Boolean);
+}
 
 const PLAYER_MAX_HEALTH = 30;
 
@@ -638,6 +657,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // The server ticket for this house or practice fight. A ladder brawl has
   // its own ticket and does not open one of these.
   const rewardRef = useRef(createRewardSlot());
+  // Set only when the server locked a seed. The legacy deal leaves it null.
+  const fightRef = useRef(null);
   const brawlSettledRef = useRef(false);
   const tauntRef = useRef(null);
   const [tauntPick, setTauntPick] = useState(null);
@@ -901,7 +922,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       if (settleBrawl(false)) return;
       abandonHandledRef.current = true;
       if (!rewardRef.current.settled) {
-        settleRewardTicket(rewardRef.current, false, syncPackWin, closeRewardTicket).catch(() => {});
+        settleRewardTicket(rewardRef.current, false, (id) => verifyHouseResult(id, []), closeRewardTicket).catch(() => {});
       }
       // A hidden tab's copy of the save can be older than the save: another
       // tab may have played on meanwhile, sat tonight's Nightly and been paid
@@ -1301,16 +1322,90 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // hand, a new crew for Chuck at full HP and the log restarted, while the
   // table and the turn stayed as they were.
   useEffect(() => {
+    let cancel = false;
+    (async () => {
     barRef.current = { playerCut: 0, opponentCut: 0, playerTab: 0, opponentTab: 0 };
+    fightRef.current = null;
     const { currentDeck, difficulty: aiDifficulty } = useGameStore.getState();
     const brawlSpec = brawlRef.current;
+    const ruleNow = (dailyRef.current || brawlSpec) ? STANDARD_RULE : readHouseRule();
+    let issued = null;
     if (!brawlSpec) {
-      armRewardTicket(
+      const committed = cardsForDeck(currentDeck);
+      issued = await armRewardTicket(
         rewardRef.current,
         practiceRef.current ? 'practice' : 'house',
-        issueRewardTicket,
-      ).catch(() => {});
+        () => requestVerifiedHouseDeal({
+          kind: practiceRef.current ? 'practice' : 'house',
+          player_ids: committed.map((card) => card.id),
+          difficulty: aiDifficulty,
+          rule: ruleNow.id,
+          nightly: dailyRef.current?.key || null,
+        }),
+      );
     }
+    if (cancel) return;
+    if (issued?.seed != null && issued?.deal?.opponent_ids && issued?.deal?.player_ids) {
+      const known = new Map([...ALL_CARDS, ...OPPONENT_GOONS, BOSS_CARD].map((card) => [String(card.id), card]));
+      const playerCards = issued.deal.player_ids.map((id) => known.get(String(id))).filter(Boolean);
+      const opponentCards = issued.deal.opponent_ids.map((id) => known.get(String(id))).filter(Boolean);
+      if (playerCards.length === issued.deal.player_ids.length && opponentCards.length === issued.deal.opponent_ids.length) {
+        const nightly = issued.deal.modifier ? MODIFIERS.find((row) => row.id === issued.deal.modifier) || null : null;
+        const fight = createHouseFight({
+          seed: issued.seed,
+          playerCards,
+          opponentCards,
+          difficulty: issued.deal.difficulty,
+          ruleId: issued.deal.rule,
+          nightly,
+        });
+        fight.ticketId = issued.ticket_id;
+        fightRef.current = fight;
+        consumeHouseDeal();
+        mvpRef.current = {};
+        setMvp(null);
+        setRecap([]);
+        recapRef.current = [];
+        setPlayerMomentum(0);
+        const coach = useGameStore.getState();
+        if (coach.coachNextFight) useGameStore.setState({ coachNextFight: false });
+        setCoachArmed(!dailyRef.current && ((issued.deal.difficulty === 'easy' && !coach.firstFightSeen) || coach.coachNextFight === true));
+        dealtDifficultyRef.current = issued.deal.difficulty || aiDifficulty;
+        const crewName = issued.deal.crew || 'the crew';
+        setHouseRule(nightly ? STANDARD_RULE : houseRuleById(issued.deal.rule));
+        setPlayerHealth(fight.player.hp);
+        setOpponentHealth(fight.opponent.hp);
+        setOpponentMaxHealth(fight.opponent.maxHp);
+        setPlayerEnergy(fight.player.energy);
+        setPlayerHand(fight.player.hand);
+        setPlayerDeck(fight.player.deck);
+        setPlayerField(fight.player.field);
+        setOpponentField(fight.opponent.field);
+        setOpponentDeck(fight.opponent.deck);
+        playerFatigueRef.current = 0;
+        opponentFatigueRef.current = 0;
+        setPlayerFatigue(0);
+        setOpponentFatigue(0);
+        setMulliganPicks(new Set());
+        setMulliganOpen(true);
+        setDeckReady(false);
+        setTurnSlip(emptySlip());
+        setFoeNote('');
+        const intro = [`${OPPONENT_NAME} slams his deck on the table with ${crewName} at his back. Difficulty: ${(issued.deal.difficulty || aiDifficulty).toUpperCase()} ${crewTaunt(crewName)}`];
+        if (!nightly) intro.push(mindLine(issued.deal.difficulty || aiDifficulty));
+        if (issued.deal.rule && issued.deal.rule !== 'standard') {
+          const rule = houseRuleById(issued.deal.rule);
+          if (rule.blurb) intro.push(rule.blurb);
+        }
+        if (nightly) intro.push(`${nightly.name}. ${nightly.rules}`);
+        startBattleLog(intro);
+        speak(startPoolFor(new Date()));
+        addToBattleLog('Your turn. Make it hurt.');
+        return;
+      }
+      closeRewardTicket(issued.ticket_id).catch(() => {});
+    }
+    if (cancel) return;
     // A saved deck is piloted at normal, whatever the player has Chuck set to.
     dealtDifficultyRef.current = brawlSpec ? 'normal' : aiDifficulty;
     // Build player deck from store's currentDeck (card IDs mapped to ALL_CARDS)
@@ -1449,6 +1544,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     addToBattleLog('Your turn. Make it hurt.');
     noteBooth(addToBattleLog, lastBoothRef);
     // The draw waits on the mulligan. deckReady is set when they keep or swap.
+    })();
+    return () => { cancel = true; };
   }, [startBattleLog, addToBattleLog, gameId, speak]);
 
   // Check for game over. Opponent death is checked first so that a simultaneous
@@ -1488,7 +1585,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           battleStatsRef.current.cardsPlayed,
           battleStatsRef.current.damageTaken
         );
-        settleRewardTicket(rewardRef.current, true, syncPackWin, closeRewardTicket).catch(() => {});
+        settleRewardTicket(rewardRef.current, true, (id) => verifyHouseResult(id, fightRef.current?.actions || []), closeRewardTicket).catch(() => {});
         settleOneMore(true);
         const { coinsGain } = result;
         setBattleRewards(rewardsFrom(result, battleStatsRef.current));
@@ -1543,7 +1640,12 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           playerHealth,
           battleStatsRef.current.cardsPlayed
         );
-        settleRewardTicket(rewardRef.current, false, syncPackWin, closeRewardTicket).catch(() => {});
+        settleRewardTicket(
+          rewardRef.current,
+          Boolean(fightRef.current?.ticketId),
+          (id) => verifyHouseResult(id, fightRef.current?.actions || []),
+          closeRewardTicket,
+        ).catch(() => {});
         settleOneMore(false);
         const { coinsGain } = result;
         setBattleRewards(rewardsFrom(result, battleStatsRef.current));
@@ -1640,7 +1742,60 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
 
   // Play a card from hand. Says whether it did, for a caller that acts on a
   // play (pressHandCard's keyboard focus).
+  const publishFight = (fight) => {
+    setPlayerHealth(fight.player.hp);
+    setOpponentHealth(fight.opponent.hp);
+    setOpponentMaxHealth(fight.opponent.maxHp);
+    setPlayerEnergy(fight.player.energy);
+    setPlayerMomentum(fight.player.momentum);
+    setPlayerHand(fight.player.hand);
+    setPlayerDeck(fight.player.deck);
+    setPlayerField(fight.player.field);
+    setOpponentField(fight.opponent.field);
+    setOpponentDeck(fight.opponent.deck);
+    setPlayerFatigue(fight.player.fatigue);
+    setOpponentFatigue(fight.opponent.fatigue);
+    playerFatigueRef.current = fight.player.fatigue;
+    opponentFatigueRef.current = fight.opponent.fatigue;
+    barRef.current = {
+      playerCut: fight.player.cut,
+      opponentCut: fight.opponent.cut,
+      playerTab: fight.player.tab,
+      opponentTab: fight.opponent.tab,
+    };
+    battleStatsRef.current = { ...fight.stats };
+  };
+
   const playCard = (card) => {
+    if (fightRef.current) {
+      if (currentTurn !== 'player' || phase !== 'main' || gameOver) return;
+      const step = applyHouseIntent(fightRef.current, { t: 'play', i: card.instanceId });
+      if (!step.ok) {
+        if (step.reason === 'energy') {
+          toast({ title: 'Tapped out', description: `${card.name} costs ${effectiveCost(card, playerField)} energy`, variant: 'destructive' });
+        } else if (step.reason === 'full') {
+          toast({
+            title: 'Standing room only',
+            description: `${MAX_FIELD_SIZE} teddies is the limit. One has to go down before ${card.name} can join.`,
+            variant: 'destructive',
+          });
+        }
+        return;
+      }
+      fightRef.current = step.state;
+      publishFight(step.state);
+      noteHouse('a', { t: 'play', c: card.id });
+      playSound('cardPlay');
+      addToBattleLog(`Played ${card.name}${card.ability && card.ability !== 'none' ? ` (${card.ability})` : ''}`);
+      recapRef.current = pushRecap(recapRef.current, `Played ${card.name}`);
+      if (card.ability && card.ability !== 'none') {
+        dismissToasts();
+        setShowAbilityPopup({ name: card.name, ability: card.ability });
+        clearTimeout(abilityTimerRef.current);
+        abilityTimerRef.current = safeTimeout(() => setShowAbilityPopup(null), 1500);
+      }
+      return true;
+    }
     if (currentTurn !== 'player' || phase !== 'main' || gameOver) return;
     if (!handRef.current.some((c) => c.instanceId === card.instanceId)) return;
 
@@ -1895,6 +2050,28 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // Attack a target. `e` is the activation, so a keyboard attack can put the
   // focus somewhere once the target stops being a control (see refocusRef).
   const attackTarget = (target, e) => {
+    if (fightRef.current) {
+      if (!selectedCard || !targetingMode) return;
+      const attacker = playerField.find((row) => row.instanceId === selectedCard.instanceId) || selectedCard;
+      const step = applyHouseIntent(fightRef.current, {
+        t: 'attack',
+        a: attacker.instanceId,
+        g: attacker.ability === 'blackout' ? undefined : target.instanceId,
+      });
+      if (!step.ok) {
+        const blocked = describeBlockedTarget(target, opponentField);
+        if (blocked) toast({ ...blocked, variant: 'destructive' });
+        return;
+      }
+      fightRef.current = step.state;
+      publishFight(step.state);
+      playSound('attack');
+      noteHouse('a', { t: 'hit', c: attacker.id, g: target.id });
+      cancelTargeting();
+      finishFirstFight();
+      if (viaKeys(e)) refocusRef.current = { kind: 'attack' };
+      return;
+    }
     if (!selectedCard || !targetingMode) return;
 
     // Only creatures are valid targets (traps spring on their own and are
@@ -1986,6 +2163,27 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
 
   // Attack opponent directly
   const attackOpponentDirectly = (e) => {
+    if (fightRef.current) {
+      if (!selectedCard || !targetingMode) return;
+      const attacker = playerField.find((row) => row.instanceId === selectedCard.instanceId) || selectedCard;
+      const step = applyHouseIntent(fightRef.current, { t: 'attack', a: attacker.instanceId, g: 'face' });
+      if (!step.ok) {
+        if (step.reason === 'blocked') {
+          toast({ title: 'Goons first', description: `${OPPONENT_NAME}'s goons are in the way. Deal with them first.`, variant: 'destructive' });
+        } else if (step.reason === 'rush') {
+          toast({ title: 'Not on the first date', description: `${attacker.name} only takes the other bears this turn. ${OPPONENT_NAME} can wait.`, variant: 'destructive' });
+        }
+        return;
+      }
+      fightRef.current = step.state;
+      publishFight(step.state);
+      playSound('attack');
+      noteHouse('a', { t: 'face', c: attacker.id });
+      cancelTargeting();
+      finishFirstFight();
+      if (viaKeys(e)) refocusRef.current = { kind: 'attack' };
+      return;
+    }
     if (!selectedCard || !targetingMode) return;
 
     const validTargets = getValidTargets(playerField, opponentField);
@@ -2075,6 +2273,27 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
 
   // End turn
   const endTurn = (e) => {
+    if (fightRef.current) {
+      if (currentTurn !== 'player' || phase !== 'main' || gameOver) return;
+      if (viaKeys(e)) refocusRef.current = { kind: 'turn' };
+      const step = applyHouseIntent(fightRef.current, { t: 'end' });
+      if (!step.ok) return;
+      fightRef.current = step.state;
+      setCurrentTurn('opponent');
+      setPhase('end');
+      noteHouse('a', { t: 'end' });
+      const dealtId = gameId;
+      safeTimeout(() => {
+        publishFight(step.state);
+        if (step.state.phase === 'over') return;
+        setCurrentTurn('player');
+        setTurnCount(step.state.turn);
+        lastDrawRef.current = `${dealtId}-${step.state.turn}`;
+        setPhase('draw');
+        safeTimeout(() => setPhase('main'), 500);
+      }, 1000);
+      return;
+    }
     // Guard like every sibling handler: only the player, on their own turn, ends
     // it — so a stray call during the opponent's turn can't queue a second
     // executeOpponentTurn.
@@ -2105,6 +2324,16 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // teddy gets +1 attack and heals to full HP (the only way to heal wounded
   // creatures under the HP model). Usable any time on the player's turn.
   const rally = () => {
+    if (fightRef.current) {
+      if (currentTurn !== 'player' || gameOver) return;
+      const step = applyHouseIntent(fightRef.current, { t: 'rally' });
+      if (!step.ok) return;
+      fightRef.current = step.state;
+      publishFight(step.state);
+      playSound('heal');
+      addToBattleLog('RALLY! Your teddies scream something unprintable — +1 attack, fully restuffed!');
+      return;
+    }
     if (currentTurn !== 'player' || gameOver || !canRally({ momentum: playerMomentum, field: playerField })) return;
     // Creatures only, as rallyField: traps are untouched.
     pushFx(playerField.filter((c) => c.type === 'action').map((c) => ({ card: c.instanceId, tone: 'buff', text: '+1' })));
@@ -2508,6 +2737,15 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     if (liveRef.current.gameOver) return;
     clearAllTimeouts(); // cancel any in-flight opponent-turn steps
     addToBattleLog(boardLine('conceded'));
+    if (fightRef.current && fightRef.current.phase !== 'over') {
+      let state = fightRef.current;
+      if (state.phase === 'mulligan') {
+        const kept = applyHouseIntent(state, { t: 'mulligan', toss: [] });
+        if (kept.ok) state = kept.state;
+      }
+      const step = applyHouseIntent(state, { t: 'concede' });
+      if (step.ok) fightRef.current = step.state;
+    }
     setPlayerHealth(0); // routes through the existing defeat flow
   };
 
@@ -2516,6 +2754,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // Cancel any queued opponent-turn steps from the finished game so they can't
     // fire and mutate the fresh board.
     clearAllTimeouts();
+    fightRef.current = null;
 
     // Reset battle stats ref
     battleStatsRef.current = {
@@ -3008,6 +3247,25 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // the 1-second window this once had played a card held down to be read.
   const finishMulligan = (ids) => {
     if (!mulliganOpen) return;
+    if (fightRef.current) {
+      const before = fightRef.current.player.hand.length;
+      const step = applyHouseIntent(fightRef.current, { t: 'mulligan', toss: [...ids] });
+      if (!step.ok) return;
+      fightRef.current = step.state;
+      publishFight(step.state);
+      lastDrawRef.current = `${gameId}-${step.state.turn}`;
+      setMulliganOpen(false);
+      setMulliganPicks(new Set());
+      addToBattleLog(ids.size ? mulliganSwapLine(ids.size) : mulliganKeptLine());
+      if (step.state.player.hand.length > before) {
+        const drawn = step.state.player.hand[step.state.player.hand.length - 1];
+        addToBattleLog(`Drew ${drawn.name}`);
+      }
+      setDeckReady(true);
+      setPhase('draw');
+      safeTimeout(() => setPhase('main'), 500);
+      return;
+    }
     const next = applyMulligan(playerHand, playerDeck, ids);
     setPlayerHand(next.hand);
     setPlayerDeck(next.deck);
