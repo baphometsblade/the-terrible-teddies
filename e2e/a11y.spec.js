@@ -632,6 +632,14 @@ test('a finished pack with its share control has no WCAG 2.1 A/AA violations', a
 // The install offer only exists once the browser asks. Dispatch that event
 // and audit the menu with the two new controls on it.
 test('the home-screen offer has no WCAG 2.1 A/AA violations', async ({ page }) => {
+  // The offer waits for a fight. A first visit stays quiet.
+  await page.addInitScript(() => {
+    const saved = JSON.parse(localStorage.getItem('terrible-teddies-storage') || '{"state":{}}');
+    saved.state.totalBattles = 1;
+    localStorage.setItem('terrible-teddies-storage', JSON.stringify(saved));
+  });
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible(SLOW);
   await page.evaluate(() => {
     const event = new Event('beforeinstallprompt', { cancelable: true });
     event.prompt = () => {};

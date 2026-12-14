@@ -1,30 +1,29 @@
 // What the brand image scripts photograph (see brand.html). `?kind=` picks
 // the image: the link preview (og), or an app icon at one of its framings.
 // Everything here is the game's own: index.css's materials, the Baloo 2
-// wordmark, the menu's card fan with the shipped card art, and the brass
-// medallion with the bear that the loader, BootScreen and sign-in share.
+// wordmark, shipped card art with the name plate left off (a preview is
+// seen before the age door), and the brass medallion the loader shares.
 import { createRoot } from 'react-dom/client';
-import { MotionGlobalConfig } from 'framer-motion';
 import '@fontsource/baloo-2/latin-600.css';
 import '@fontsource/baloo-2/latin-800.css';
 import '@/index.css';
-import CardFan from '@/components/CardFan';
-import { ALL_CARDS } from '@/stores/gameStore';
 import { RARITY_METAL } from '@/lib/rarity';
 
-// Drawn at rest: no entrance springs, and the foil's sweep (a light that
-// moves) held off the cards, as the Animations switch holds it.
-MotionGlobalConfig.skipAnimations = true;
 document.documentElement.dataset.motion = 'off';
 
 const params = new URLSearchParams(window.location.search);
 const kind = params.get('kind') || 'og';
 const size = Number(params.get('size') || 1024);
 
-// The sign-in screen's key art: the legendary in the centre.
-const KEY_ART = ['Mama Mauls', 'The Godfluffer', 'Duke of Dumpsterfire']
-  .map((name) => ALL_CARDS.find((c) => c.name === name))
-  .filter(Boolean);
+// Art only, never the card face: a shared link and an install screenshot
+// are seen before the age door, and the face prints the name and the joke.
+// Bouncer Bruno (the door), Mama Mauls and the gold bear are clothed pictures.
+const PREVIEW_ART = [66, 56, 20];
+const FAN = [
+  { rotate: -10, x: -132, y: 16, z: 1 },
+  { rotate: 0, x: 0, y: -8, z: 3 },
+  { rotate: 10, x: 132, y: 16, z: 2 },
+];
 
 // The brand mark: a brass ring (the legendary metal) round a night disc with
 // the bear on it, lamplight behind. `d` is its diameter; `ring` the ring's
@@ -73,38 +72,90 @@ const Icon = ({ spec }) => (
   </div>
 );
 
-// The link preview, 1200x630: the bar backdrop and its grain, the menu's fan
-// of three cards, and the wordmark with the sign-in screen's line.
-const OpenGraph = () => (
-  <div id="stage" className="bar-backdrop relative overflow-hidden" style={{ width: 1200, height: 630 }}>
+// A portrait crop of shipped card art. object-position keeps the face, and
+// there is no name plate: the joke on the card is not for a link preview.
+const ArtStill = ({ id, frame, w, h }) => (
+  <img
+    src={`/cards/${id}.webp`}
+    alt=""
+    width={w}
+    height={h}
+    decoding="sync"
+    style={{
+      position: 'absolute',
+      left: '50%',
+      top: '50%',
+      width: w,
+      height: h,
+      objectFit: 'cover',
+      objectPosition: 'center 22%',
+      borderRadius: 18,
+      border: '3px solid rgba(253, 230, 138, 0.9)',
+      boxShadow: '0 22px 36px rgba(0, 0, 0, 0.55)',
+      transform: `translate(-50%, -50%) translate(${frame.x}px, ${frame.y}px) rotate(${frame.rotate}deg)`,
+      zIndex: frame.z,
+    }}
+  />
+);
+
+const Wordmark = ({ title, line, caps }) => (
+  <div className="flex flex-col items-start">
+    <Mark d={88} />
+    <h1
+      className="mt-6 font-display font-extrabold leading-none tracking-tight text-brass-gradient"
+      style={{ fontSize: title, whiteSpace: 'nowrap' }}
+    >
+      Terrible Teddies
+    </h1>
+    <p className="mt-4 font-display font-semibold leading-snug text-plush-200" style={{ fontSize: line }}>
+      Stuffed animals. Unstuffed grudges.
+    </p>
+    <p className="label-caps mt-5 text-plush-300" style={{ fontSize: caps }}>18+ · Bad bears · Worse decisions</p>
+  </div>
+);
+
+// Horizontal link preview and the wide install screenshot. Same poster, two
+// frames, so Discord, X and the install dialog show one picture.
+const Horizontal = ({ width, height }) => (
+  <div id="stage" className="bar-backdrop relative overflow-hidden" style={{ width, height }}>
     <div className="absolute inset-0 grain pointer-events-none" />
-    <div className="relative flex h-full items-center justify-center gap-12 px-20">
-      {/* The menu's own fan, enlarged whole so its geometry scales with it. */}
-      <div className="grid shrink-0 place-items-center" style={{ width: 440, height: 520 }}>
-        <div style={{ transform: 'scale(1.66)' }}>
-          <CardFan
-            cards={KEY_ART}
-            className="w-[230px] h-[200px]"
-            cardClassName="scale-[1.3]"
-            artVariant="full"
-            artLoading="eager"
-          />
-        </div>
+    <div className="relative flex h-full items-center justify-between px-14">
+      <div className="relative shrink-0" style={{ width: 460, height: height - 48 }}>
+        {PREVIEW_ART.map((id, i) => (
+          <ArtStill key={id} id={id} frame={FAN[i]} w={228} h={320} />
+        ))}
       </div>
-      <div className="flex flex-col items-start">
-        <Mark d={88} />
-        <h1 className="mt-7 whitespace-nowrap font-display text-[84px] font-extrabold leading-none tracking-tight text-brass-gradient">
-          Terrible Teddies
-        </h1>
-        <p className="mt-5 font-display text-[32px] font-semibold leading-snug text-plush-200">
-          Stuffed animals. Unstuffed grudges.
-        </p>
-        <p className="label-caps mt-6 !text-[16px] text-plush-300">18+ · Bad bears · Worse decisions</p>
-      </div>
+      <Wordmark title={width >= 1280 ? 72 : 64} line={28} caps={15} />
     </div>
   </div>
 );
 
-createRoot(document.getElementById('root')).render(
-  kind === 'og' ? <OpenGraph /> : <Icon spec={ICONS[kind] ?? ICONS.any} />
+// The phone install screenshot: the mark, the wordmark, one still, the rating.
+const Narrow = () => (
+  <div id="stage" className="bar-backdrop relative overflow-hidden" style={{ width: 720, height: 1280 }}>
+    <div className="absolute inset-0 grain pointer-events-none" />
+    <div className="relative flex h-full flex-col items-center px-8 pt-20">
+      <Mark d={112} />
+      <h1 className="mt-8 text-center font-display text-[60px] font-extrabold leading-none tracking-tight text-brass-gradient">
+        Terrible Teddies
+      </h1>
+      <p className="mt-4 text-center font-display text-[26px] font-semibold leading-snug text-plush-200">
+        Stuffed animals. Unstuffed grudges.
+      </p>
+      <div className="relative mt-12" style={{ width: 420, height: 560 }}>
+        <ArtStill id={56} frame={{ rotate: 0, x: 0, y: 0, z: 1 }} w={360} h={500} />
+      </div>
+      <p className="label-caps mt-10 text-plush-300" style={{ fontSize: 16 }}>18+ · Bad bears · Worse decisions</p>
+    </div>
+  </div>
 );
+
+const stage = kind === 'og'
+  ? <Horizontal width={1200} height={630} />
+  : kind === 'shot-wide'
+    ? <Horizontal width={1280} height={720} />
+    : kind === 'shot-narrow'
+      ? <Narrow />
+      : <Icon spec={ICONS[kind] ?? ICONS.any} />;
+
+createRoot(document.getElementById('root')).render(stage);

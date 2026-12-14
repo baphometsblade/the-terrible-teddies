@@ -14,8 +14,16 @@ export function structuredData(origin = PUBLIC_SITE_ORIGIN) {
     image: `${site}/og-image.jpg`,
     description: PUBLIC_DESCRIPTION,
     contentRating: '18+',
+    genre: ['Card game', 'Strategy'],
+    playMode: 'SinglePlayer',
+    gamePlatform: 'Web browser',
+    inLanguage: 'en',
     applicationCategory: 'Game',
     operatingSystem: 'Web',
+    audience: {
+      '@type': 'PeopleAudience',
+      requiredMinAge: 18,
+    },
     offers: {
       '@type': 'Offer',
       price: '0',
