@@ -64,6 +64,11 @@ verify_jwt = false
 [functions.replay]
 verify_jwt = true
 
+# House, practice, and nightly rewards. The caller is the signed-in player.
+# The function replays the fight and pays through the service role.
+[functions.verify-house-reward]
+verify_jwt = true
+
 # Retention. Same cron secret as the Pub Brawl clock.
 [functions.replay-prune]
 verify_jwt = false

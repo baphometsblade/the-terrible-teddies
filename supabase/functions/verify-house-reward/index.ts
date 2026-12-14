@@ -1,0 +1,184 @@
+// Replays a house, practice, or nightly fight and pays the receipt.
+// Deploy with `supabase functions deploy verify-house-reward`.
+// verify_jwt is on. The function checks the caller again.
+
+import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.104.1";
+import { userIdFromAuth } from "../_shared/jwt.ts";
+import { HOUSE_STARTER_IDS, lookupCards, prepareHouseDeal } from "../../../src/lib/houseDeal.js";
+import { rewardCatalog } from "../../../src/lib/houseCards.js";
+import { actionProofHash, replayHouseFight } from "../../../src/lib/houseBattle.js";
+import { MODIFIERS } from "../../../src/lib/dailyFight.js";
+
+const url = Deno.env.get("SUPABASE_URL") ?? "";
+const anon = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const service = createClient(url, serviceKey, { auth: { persistSession: false } });
+
+function allow() {
+  const list = [
+    Deno.env.get("ALLOWED_ORIGIN"),
+    ...(Deno.env.get("DENO_ENV") !== "production"
+      ? ["http://localhost:8080", "http://localhost:5173", "http://127.0.0.1:8090"]
+      : []),
+  ].filter(Boolean) as string[];
+  return list;
+}
+
+function cors(origin: string | null) {
+  const list = allow();
+  const ok = origin && list.includes(origin) ? origin : (list[0] || "");
+  return {
+    "Access-Control-Allow-Origin": ok,
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+  };
+}
+
+function json(body: unknown, status: number, headers: Record<string, string>) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...headers, "Content-Type": "application/json" },
+  });
+}
+
+function asUser(authHeader: string) {
+  return createClient(url, anon, {
+    auth: { persistSession: false },
+    global: { headers: { Authorization: authHeader } },
+  });
+}
+
+async function seasons() {
+  const { data, error } = await service.from("card_seasons").select("starts_at, ends_at, card_ids");
+  if (error) return [];
+  const now = Date.now();
+  return (data || []).map((row: { starts_at: string; ends_at: string; card_ids: string[] }) => ({
+    status: Date.parse(row.starts_at) <= now && now < Date.parse(row.ends_at) ? "active" : "ended",
+    card_ids: row.card_ids || [],
+  }));
+}
+
+async function ownedIds(user: string) {
+  const { data, error } = await service.from("player_saves").select("save").eq("user_id", user).maybeSingle();
+  if (error || !data?.save) return { hasSave: false, owned: new Set<string>() };
+  const list = Array.isArray(data.save.ownedCards) ? data.save.ownedCards : [];
+  return { hasSave: true, owned: new Set(list.map((id: unknown) => String(id))) };
+}
+
+function deckAllowed(ids: unknown[], owned: { hasSave: boolean; owned: Set<string> }) {
+  const starters = new Set(HOUSE_STARTER_IDS.map((id) => String(id)));
+  return (ids || []).every((id) => {
+    const key = String(id);
+    if (starters.has(key)) return true;
+    return owned.hasSave && owned.owned.has(key);
+  });
+}
+
+function nightlyOf(deal: { modifier?: string | null }) {
+  if (!deal?.modifier) return null;
+  return MODIFIERS.find((row: { id: string }) => row.id === deal.modifier) || null;
+}
+
+serve(async (req) => {
+  const headers = cors(req.headers.get("origin"));
+  if (req.method === "OPTIONS") return new Response("ok", { headers });
+  if (req.method !== "POST") return json({ ok: false, reason: "method" }, 405, headers);
+
+  const user = await userIdFromAuth(req.headers.get("authorization"), anon, url);
+  if (!user) return json({ ok: false, reason: "auth" }, 401, headers);
+
+  let body: Record<string, unknown> = {};
+  try {
+    body = await req.json();
+  } catch {
+    return json({ ok: false, reason: "body" }, 400, headers);
+  }
+
+  const catalog = rewardCatalog();
+  const authHeader = req.headers.get("authorization") || "";
+
+  if (body.op === "issue") {
+    const playerIds = Array.isArray(body.player_ids) ? body.player_ids : [];
+    const difficulty = typeof body.difficulty === "string" ? body.difficulty : "normal";
+    const rule = typeof body.rule === "string" ? body.rule : "standard";
+    const nightlyKey = typeof body.nightly === "string" ? body.nightly : null;
+    const kind = body.kind === "practice" ? "practice" : "house";
+    const rows = await seasons();
+    const probe = prepareHouseDeal({
+      seed: 1,
+      playerIds,
+      difficulty,
+      rule,
+      nightlyKey,
+      catalog,
+      seasons: rows,
+    });
+    if (!probe.ok) return json(probe, 200, headers);
+    const owned = await ownedIds(user);
+    if (!deckAllowed(playerIds, owned)) return json({ ok: false, reason: "deck" }, 200, headers);
+
+    const userClient = asUser(authHeader);
+    const issued = await userClient.rpc("issue_reward_ticket", { p_kind: kind });
+    if (issued.error || !issued.data?.ticket_id) {
+      return json({ ok: false, reason: "issue" }, 200, headers);
+    }
+    if (issued.data.deal?.opponent_ids) return json(issued.data, 200, headers);
+
+    const prepared = prepareHouseDeal({
+      seed: issued.data.seed,
+      playerIds,
+      difficulty,
+      rule,
+      nightlyKey,
+      catalog,
+      seasons: rows,
+    });
+    if (!prepared.ok) return json(prepared, 200, headers);
+    const locked = await service.rpc("lock_reward_deal", {
+      p_user: user,
+      p_ticket: issued.data.ticket_id,
+      p_deal: prepared.deal,
+    });
+    if (locked.error || !locked.data?.ok) return json({ ok: false, reason: "lock" }, 200, headers);
+    return json(locked.data, 200, headers);
+  }
+
+  if (body.op === "verify") {
+    const ticketId = typeof body.ticket_id === "string" ? body.ticket_id : "";
+    const actions = Array.isArray(body.actions) ? body.actions : null;
+    if (!ticketId || !actions || actions.length > 400) {
+      return json({ ok: false, reason: "body" }, 200, headers);
+    }
+    const loaded = await service.from("reward_tickets").select("*").eq("id", ticketId).eq("user_id", user).maybeSingle();
+    if (loaded.error || !loaded.data) return json({ ok: false, reason: "missing" }, 200, headers);
+    const ticket = loaded.data;
+    const deal = ticket.deal;
+    if (!deal?.opponent_ids || !deal?.player_ids) return json({ ok: false, reason: "unlocked" }, 200, headers);
+    const playerCards = lookupCards(catalog, deal.player_ids);
+    const opponentCards = lookupCards(catalog, deal.opponent_ids);
+    if (!playerCards || !opponentCards) return json({ ok: false, reason: "deck" }, 200, headers);
+    const played = replayHouseFight({
+      seed: ticket.seed,
+      playerCards,
+      opponentCards,
+      difficulty: deal.difficulty,
+      ruleId: deal.rule,
+      nightly: nightlyOf(deal),
+    }, actions);
+    if (!played.ok) return json({ ok: false, reason: played.reason || "illegal" }, 200, headers);
+    if (played.state.phase !== "over") return json({ ok: false, reason: "unfinished" }, 200, headers);
+    const applied = await service.rpc("apply_verified_house_reward", {
+      p_user: user,
+      p_ticket: ticketId,
+      p_hash: actionProofHash(played.state.actions),
+      p_won: played.won === true,
+      p_damage: played.state.stats.damageDealt,
+      p_healing: played.state.stats.healingDone,
+    });
+    if (applied.error) return json({ ok: false, reason: "pay" }, 200, headers);
+    return json(applied.data, 200, headers);
+  }
+
+  return json({ ok: false, reason: "op" }, 200, headers);
+});
