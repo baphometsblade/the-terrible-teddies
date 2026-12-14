@@ -4,10 +4,10 @@
 --
 -- This does not create a user and does not pay anyone. It checks that the
 -- pay and lock functions are not executable by anon or authenticated, that
--- a player can still ask for a ticket, and that record_pack_win no longer
--- grants a win by itself. A forged record_pack_win is rejected in the
--- function body (proof_hash IS NULL -> unverified); exercising that branch
--- needs a signed-in user, which the migration's own SQL tests cover.
+-- a player can still ask for a ticket, and that a locked deal is not also
+-- paid by the old client-attested functions. A ticket with no locked deal
+-- still takes that old path. Exercising either branch needs a signed-in
+-- user, which the migration's own SQL tests cover.
 
 DO $$
 BEGIN
@@ -60,10 +60,20 @@ BEGIN
   END IF;
 
   IF position('unverified' in pg_get_functiondef('public.record_pack_win(uuid)'::regprocedure)) = 0 THEN
-    RAISE EXCEPTION 'record_pack_win still counts a ticket the server did not replay';
+    RAISE EXCEPTION 'record_pack_win counts a locked ticket the server did not replay';
   END IF;
 
-  IF position('coins = coins +' in pg_get_functiondef('public.sync_battle_result(boolean, integer, integer, integer)'::regprocedure)) > 0 THEN
-    RAISE EXCEPTION 'sync_battle_result still credits the client coin figure';
+  IF position('unverified' in pg_get_functiondef('public.record_pack_win(uuid)'::regprocedure))
+     > position('wins = wins + 1' in pg_get_functiondef('public.record_pack_win(uuid)'::regprocedure)) THEN
+    RAISE EXCEPTION 'a locked deal can still increment pack wins';
+  END IF;
+
+  IF position('opponent_ids' in pg_get_functiondef('public.sync_battle_result(boolean, integer, integer, integer)'::regprocedure))
+     > position('coins = coins +' in pg_get_functiondef('public.sync_battle_result(boolean, integer, integer, integer)'::regprocedure)) THEN
+    RAISE EXCEPTION 'a locked deal can still be paid by the client coin figure';
+  END IF;
+
+  IF position('coins = COALESCE(coins, 0) + v_coins' in pg_get_functiondef('public.apply_verified_house_reward(uuid, uuid, text, boolean, integer, integer)'::regprocedure)) = 0 THEN
+    RAISE EXCEPTION 'a verified house result does not pay coins';
   END IF;
 END $$;

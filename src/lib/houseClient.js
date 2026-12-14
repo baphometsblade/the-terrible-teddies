@@ -78,9 +78,21 @@ export async function verifyHouseResult(ticketId, actions) {
   return data;
 }
 
-export async function flushHouseRewards() {
-  const due = readQueue().filter((row) => Date.now() - row.at >= REWARD_RETRY_MS);
+export async function flushHouseRewards({ force = false } = {}) {
+  const due = readQueue().filter((row) => force || Date.now() - row.at >= REWARD_RETRY_MS);
   for (const row of due) {
     await verifyHouseResult(row.ticketId, row.actions);
   }
 }
+
+function bindHideFlush() {
+  if (typeof window === 'undefined' || bindHideFlush.done) return;
+  bindHideFlush.done = true;
+  const kick = () => { flushHouseRewards({ force: true }).catch(() => {}); };
+  window.addEventListener('pagehide', kick);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') kick();
+  });
+}
+bindHideFlush.done = false;
+bindHideFlush();

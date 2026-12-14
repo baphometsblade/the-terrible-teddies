@@ -5,26 +5,26 @@
 //
 // No Math.random, no clock, no gems. Random calls go through the seed.
 
-import { nextRandom, hashString } from '@/lib/combat/rng';
-import { shuffleWith, applyMulligan, mulliganOpponentDeck } from '@/lib/mulligan';
+import { nextRandom, hashString } from './combat/rng.js';
+import { shuffleWith, applyMulligan, mulliganOpponentDeck } from './mulligan.js';
 import {
   canAttack, canSwingFace, effectiveAttack, effectiveCost, getValidTargets,
   pickBlackoutTarget, rallyField, readyCreatures, resolveCreatureHit, stampSwing,
-} from '@/utils/battleUtils';
-import { resolveArrival } from '@/lib/arrivals';
+} from '../utils/battleUtils.js';
+import { resolveArrival } from './arrivals.js';
 import {
   applyInterest, commitBarSpecial, energyAfterCut, payTab, pourExtra, tabTip,
-} from '@/lib/barService';
-import { shouldFatigue } from '@/lib/dailyFight';
-import { fatigueForEmptyDraw } from '@/lib/fatigue';
-import { bossMends, houseRuleById, BOSS_CARD, BOSS_HEAL } from '@/lib/houseRules';
-import { battleCoins } from '@/lib/battleCoins';
-import { DIFFICULTY_CONFIG } from '@/data/opponentRoster';
-import { planAttackTarget, planOpponentPlays, orderAttackers } from '@/utils/opponentMind';
+} from './barService.js';
+import { shouldFatigue } from './dailyFight.js';
+import { fatigueForEmptyDraw } from './fatigue.js';
+import { bossMends, houseRuleById, BOSS_CARD, BOSS_HEAL } from './houseRules.js';
+import { battleCoins } from './battleCoins.js';
+import { DIFFICULTY_CONFIG } from '../data/opponentRoster.js';
+import { planAttackTarget, planOpponentPlays, orderAttackers } from '../utils/opponentMind.js';
 import {
   MAX_ENERGY, MAX_FIELD_SIZE, MAX_HAND_SIZE, MOMENTUM_MAX, energyForTurn,
-} from '@/components/GameBoard/turn';
-import { OPPONENT_ENERGY_BY_DIFFICULTY } from '@/utils/opponentAI';
+} from '../components/GameBoard/turn.js';
+import { OPPONENT_ENERGY_BY_DIFFICULTY } from '../utils/opponentAI.js';
 
 export const HOUSE_BATTLE_XP = Object.freeze({ win: 50, loss: 20 });
 export const HOUSE_MAX_TURNS = 80;

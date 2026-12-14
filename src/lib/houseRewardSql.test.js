@@ -26,15 +26,21 @@ describe('house reward replay migration', () => {
     expect(pay.body).toMatch(/v_xp := 50/);
     expect(pay.body).toMatch(/v_coins := 5/);
     expect(pay.body).toMatch(/v_xp := 20/);
+    expect(pay.body).toMatch(/coins = COALESCE\(coins, 0\) \+ v_coins/);
     expect(battleCoins(true, 1)).toBe(30);
     expect(battleCoins(false, 9)).toBe(5);
     expect(HOUSE_BATTLE_XP).toEqual({ win: 50, loss: 20 });
   });
 
-  it('does not let the client count a win or write the deal', () => {
+  it('pays a locked deal only from the replay, and keeps the old win for a ticket with none', () => {
     const win = bodyOf('record_pack_win');
+    expect(win.body).toMatch(/TODO\(house-reward\)/);
     expect(win.body).toMatch(/unverified/);
-    expect(win.body).not.toMatch(/wins = wins \+ 1/);
+    const unverified = win.body.indexOf("'unverified'");
+    const increment = win.body.indexOf('wins = wins + 1');
+    expect(unverified).toBeGreaterThan(-1);
+    expect(increment).toBeGreaterThan(unverified);
+    expect(win.body).toMatch(/opponent_ids/);
     const lock = bodyOf('lock_reward_deal');
     expect(lock.params).toMatch(/p_user UUID/);
     expect(sql).toMatch(/REVOKE ALL ON FUNCTION public\.lock_reward_deal\(UUID, UUID, JSONB\) FROM PUBLIC, anon, authenticated/);
@@ -53,7 +59,12 @@ describe('house reward replay migration', () => {
     expect(sql).toMatch(/SET search_path = ''/);
     const sync = bodyOf('sync_battle_result');
     expect(sync.body).toMatch(/check_rate_limit\('battle_result'\)/);
-    expect(sync.body).not.toMatch(/coins = coins \+/);
+    expect(sync.body).toMatch(/TODO\(house-reward\)/);
+    expect(sync.body).toMatch(/coins = coins \+ v_coins/);
+    const hold = sync.body.indexOf("t.deal ? 'opponent_ids'");
+    const credit = sync.body.indexOf('coins = coins + v_coins');
+    expect(hold).toBeGreaterThan(-1);
+    expect(credit).toBeGreaterThan(hold);
     expect(sync.params).not.toMatch(/p_user_id/);
   });
 

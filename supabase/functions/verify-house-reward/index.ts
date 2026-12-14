@@ -49,21 +49,30 @@ function asUser(authHeader: string) {
   });
 }
 
-async function seasons() {
+type SeasonSnap = { status: string; card_ids: string[] };
+
+async function seasons(): Promise<SeasonSnap[]> {
   const { data, error } = await service.from("card_seasons").select("starts_at, ends_at, card_ids");
-  if (error) return [];
+  if (error || !Array.isArray(data)) return [];
   const now = Date.now();
-  return (data || []).map((row: { starts_at: string; ends_at: string; card_ids: string[] }) => ({
-    status: Date.parse(row.starts_at) <= now && now < Date.parse(row.ends_at) ? "active" : "ended",
-    card_ids: row.card_ids || [],
-  }));
+  const rows: SeasonSnap[] = [];
+  for (const row of data as { starts_at: string; ends_at: string; card_ids?: string[] }[]) {
+    rows.push({
+      status: Date.parse(row.starts_at) <= now && now < Date.parse(row.ends_at) ? "active" : "ended",
+      card_ids: Array.isArray(row.card_ids) ? row.card_ids.map((id) => String(id)) : [],
+    });
+  }
+  return rows;
 }
 
-async function ownedIds(user: string) {
+async function ownedIds(user: string): Promise<{ hasSave: boolean; owned: Set<string> }> {
   const { data, error } = await service.from("player_saves").select("save").eq("user_id", user).maybeSingle();
-  if (error || !data?.save) return { hasSave: false, owned: new Set<string>() };
-  const list = Array.isArray(data.save.ownedCards) ? data.save.ownedCards : [];
-  return { hasSave: true, owned: new Set(list.map((id: unknown) => String(id))) };
+  const save = data?.save as { ownedCards?: unknown } | null | undefined;
+  if (error || !save) return { hasSave: false, owned: new Set<string>() };
+  const list = Array.isArray(save.ownedCards) ? save.ownedCards : [];
+  const owned = new Set<string>();
+  for (const id of list) owned.add(String(id));
+  return { hasSave: true, owned };
 }
 
 function deckAllowed(ids: unknown[], owned: { hasSave: boolean; owned: Set<string> }) {
@@ -102,7 +111,7 @@ serve(async (req) => {
     const playerIds = Array.isArray(body.player_ids) ? body.player_ids : [];
     const difficulty = typeof body.difficulty === "string" ? body.difficulty : "normal";
     const rule = typeof body.rule === "string" ? body.rule : "standard";
-    const nightlyKey = typeof body.nightly === "string" ? body.nightly : null;
+    const nightlyKey: string | null = typeof body.nightly === "string" ? body.nightly : null;
     const kind = body.kind === "practice" ? "practice" : "house";
     const rows = await seasons();
     const probe = prepareHouseDeal({

@@ -4,13 +4,13 @@
 // The set is the cards, not the order. createHouseFight shuffles it with
 // the fight seed. Both sides then share one order.
 
-import { BUNDLED_SEASON_IDS } from '@/data/seasonsCatalog';
+import { BUNDLED_SEASON_IDS } from '../data/seasonsCatalog.js';
 import {
   CREW_NAMES, DIFFICULTY_CONFIG, OPPONENT_DECK_SIZE, OPPONENT_GOONS,
-} from '@/data/opponentRoster';
-import { CREWS, MODIFIERS, dailyFightFor } from '@/lib/dailyFight';
-import { NAUGHTY_CREW } from '@/data/naughtyList';
-import { HOUSE_RULES } from '@/lib/houseRules';
+} from '../data/opponentRoster.js';
+import { CREWS, MODIFIERS, dailyFightFor } from './dailyFight.js';
+import { NAUGHTY_CREW } from '../data/naughtyList.js';
+import { HOUSE_RULES } from './houseRules.js';
 
 export const HOUSE_STARTER_IDS = Object.freeze([1, 6, 30, 40, 9, 8, 7, 41, 13, 11]);
 const HOUSE_ONLY = new Set([101, 102, 103, 104, 105, 106, 108, 109]);
@@ -94,6 +94,17 @@ function asId(value) {
  * The deal the server locks onto a ticket. `seed` is the fight seed the
  * SQL function drew. The opponent set uses a different stream so shuffling
  * the fight does not depend on how the set was sampled.
+ * @param {{
+ *   seed: number,
+ *   playerIds?: unknown[],
+ *   difficulty?: string,
+ *   rule?: string,
+ *   nightlyKey?: string | null,
+ *   catalog?: object[],
+ *   seasons?: { status?: string, card_ids?: string[] }[],
+ *   now?: Date,
+ * }} args
+ * @returns {{ ok: true, deal: object, nightly: object | null } | { ok: false, reason: string }}
  */
 export function prepareHouseDeal({
   seed,

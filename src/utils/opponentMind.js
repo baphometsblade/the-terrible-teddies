@@ -6,10 +6,10 @@
 // greedy player (chooseOpponentPlays / chooseAttackTarget) so a card's win
 // rate is about the card, not about which stool Chuck is on.
 
-import { damageToCreatureHp, effectiveAttack, effectiveCost, getValidTargets } from './battleUtils';
-import { chooseAttackTarget, chooseOpponentPlays } from './opponentAI';
-import { OPPONENT_NAME } from './teddyTalk';
-import { cardWouldDoSomething } from '../components/GameBoard/turn';
+import { damageToCreatureHp, effectiveAttack, effectiveCost, getValidTargets } from './battleUtils.js';
+import { chooseAttackTarget, chooseOpponentPlays } from './opponentAI.js';
+import { OPPONENT_NAME } from './teddyTalk.js';
+import { cardWouldDoSomething } from '../components/GameBoard/turn.js';
 
 export const MIND_LINES = {
   easy: `${OPPONENT_NAME} is swinging wild. Aim was never his strong suit.`,
