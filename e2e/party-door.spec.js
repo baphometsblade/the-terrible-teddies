@@ -2,12 +2,11 @@
 // it: the stub is the server. A second claim is the same purse, so the
 // coins move once.
 import AxeBuilder from '@axe-core/playwright';
-import { mkdirSync } from 'node:fs';
 import { test, expect, stubSupabase, seedSignedIn, SLOW } from './helpers/session.js';
+import { artifactPath } from './helpers/artifacts.js';
 import { NAUGHTY_LIST_SEASON } from '../src/data/naughtyList.js';
 import { PARTY_BUTTON, PARTY_DOOR_COINS, PARTY_DONE, PARTY_SEE, partyShut } from '../src/lib/partyDoor.js';
 
-const ART = '/opt/cursor/artifacts/party-door';
 const OPEN = {
   ok: true,
   open: true,
@@ -41,10 +40,6 @@ const axe = async (page) => {
   expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
 };
 
-test.beforeAll(() => {
-  mkdirSync(ART, { recursive: true });
-});
-
 test.beforeEach(async ({ page }) => {
   await stubSupabase(page);
   await page.route('**/rest/v1/rpc/open_card_pack**', (route) => route.fulfill({
@@ -58,7 +53,7 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible(SLOW);
 });
 
-test('a signed-in player opens tonight once, on every phone', async ({ page }) => {
+test('a signed-in player opens tonight once, on every phone', async ({ page }, testInfo) => {
   test.setTimeout(180_000);
   let claimed = false;
   await page.route('**/rest/v1/rpc/party_door_view**', (route) => route.fulfill({
@@ -91,7 +86,7 @@ test('a signed-in player opens tonight once, on every phone', async ({ page }) =
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, `menu runs off at ${viewport.width}`).toBeLessThanOrEqual(1);
     await axe(page);
-    await page.screenshot({ path: `${ART}/menu-${viewport.name}.png`, fullPage: true });
+    await page.screenshot({ path: artifactPath(testInfo, 'party-door', `menu-${viewport.name}.png`), fullPage: true });
 
     await see.click();
     const shop = page.getByRole('dialog', { name: 'Shop' });
@@ -107,7 +102,7 @@ test('a signed-in player opens tonight once, on every phone', async ({ page }) =
     const shopOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(shopOverflow, `shop runs off at ${viewport.width}`).toBeLessThanOrEqual(1);
     await axe(page);
-    await door.screenshot({ path: `${ART}/door-${viewport.name}.png` });
+    await door.screenshot({ path: artifactPath(testInfo, 'party-door', `door-${viewport.name}.png`) });
 
     if (viewport.name === 'desktop') {
       await open.click();
@@ -117,7 +112,7 @@ test('a signed-in player opens tonight once, on every phone', async ({ page }) =
       await expect(page.getByText('1,314')).toHaveCount(0);
       await settle(page);
       await axe(page);
-      await door.screenshot({ path: `${ART}/door-claimed-desktop.png` });
+      await door.screenshot({ path: artifactPath(testInfo, 'party-door', 'door-claimed-desktop.png') });
     }
     await page.getByRole('button', { name: 'Close shop' }).click();
     await expect(shop).toBeHidden();

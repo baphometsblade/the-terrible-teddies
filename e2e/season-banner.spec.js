@@ -4,6 +4,7 @@
 // set past 1 Dec on purpose.
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, stubSupabase, seedSignedIn, SLOW } from './helpers/session.js';
+import { artifactPath } from './helpers/artifacts.js';
 import { NAUGHTY_LIST_SEASON } from '../src/data/naughtyList.js';
 import { DOOR_BUTTON, DOOR_ODDS, DOOR_WAIT, peekLine } from '../src/lib/seasonDoorCopy.js';
 
@@ -47,14 +48,14 @@ test('counts down from the server and does not say the packs are open', async ({
   await expect(page.getByRole('button', { name: DOOR_BUTTON })).toBeVisible();
 });
 
-test('fits the desk and the phone without covering Battle or running off the screen', async ({ page }) => {
+test('fits the desk and the phone without covering Battle or running off the screen', async ({ page }, testInfo) => {
   const banner = page.getByRole('region', { name: 'The Naughty List' });
   await expect(banner).toBeVisible(SLOW);
 
   for (const viewport of [
-    { width: 1280, height: 800, shot: 'test-results/season-banner-desktop.png' },
-    { width: 390, height: 844, shot: 'test-results/season-banner-phone.png' },
-    { width: 320, height: 568, shot: 'test-results/season-banner-narrow.png' },
+    { width: 1280, height: 800, name: 'desktop' },
+    { width: 390, height: 844, name: 'phone' },
+    { width: 320, height: 568, name: 'narrow' },
   ]) {
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
     await page.reload();
@@ -74,12 +75,12 @@ test('fits the desk and the phone without covering Battle or running off the scr
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, `sideways scroll at ${viewport.width}`).toBeLessThanOrEqual(1);
     await banner.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: viewport.shot.replace('.png', '-view.png') });
-    await banner.screenshot({ path: viewport.shot });
+    await page.screenshot({ path: artifactPath(testInfo, 'season-banner', `${viewport.name}-view.png`) });
+    await banner.screenshot({ path: artifactPath(testInfo, 'season-banner', `${viewport.name}.png`) });
   }
 });
 
-test('the peek names the ten and sells none of them', async ({ page }) => {
+test('the peek names the ten and sells none of them', async ({ page }, testInfo) => {
   await page.getByRole('button', { name: DOOR_BUTTON }).click();
   const shop = page.getByRole('dialog', { name: 'Shop' });
   await expect(shop).toBeVisible(SLOW);
@@ -97,9 +98,9 @@ test('the peek names the ten and sells none of them', async ({ page }) => {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, 'the peek runs off a 320px screen').toBeLessThanOrEqual(1);
   await page.setViewportSize({ width: 390, height: 844 });
-  await shop.screenshot({ path: 'test-results/season-peek-phone.png' });
+  await shop.screenshot({ path: artifactPath(testInfo, 'season-banner', 'peek-phone.png') });
   await page.setViewportSize({ width: 1280, height: 800 });
-  await shop.screenshot({ path: 'test-results/season-peek-desktop.png' });
+  await shop.screenshot({ path: artifactPath(testInfo, 'season-banner', 'peek-desktop.png') });
 });
 
 test('the menu with the door up has no WCAG 2.1 A/AA violations', async ({ page }) => {

@@ -4,15 +4,14 @@
 // asks for the sign-up that keeps the tab, which then leads the screen, with
 // another hand beside it.
 import AxeBuilder from '@axe-core/playwright';
-import { mkdirSync } from 'node:fs';
 import { test, expect, stubSupabase, SLOW } from './helpers/session.js';
+import { artifactPath } from './helpers/artifacts.js';
 import { NAUGHTY_LIST_SEASON } from '../src/data/naughtyList.js';
 import { PRACTICE, practiceResult } from '../src/lib/practice.js';
 import { PUBLIC_TITLE } from '../src/lib/publicCopy.js';
 import { SCREEN_TITLES } from '../src/lib/pageTitle.js';
 import { floorClock } from '../src/lib/seasonFloorCopy.js';
 
-const ART = '/opt/cursor/artifacts/practice-hand';
 const SERVER_NOW = '2026-12-03T00:00:00.000Z';
 const ACTIVE = {
   server_now: SERVER_NOW,
@@ -38,10 +37,6 @@ const axe = async (page) => {
   expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
 };
 
-test.beforeAll(() => {
-  mkdirSync(ART, { recursive: true });
-});
-
 test.beforeEach(async ({ page }) => {
   await stubSupabase(page);
   await page.route('**/rest/v1/rpc/open_card_pack**', (route) => route.fulfill({
@@ -51,7 +46,7 @@ test.beforeEach(async ({ page }) => {
   }));
 });
 
-test('a fresh device can sit one hand, then is asked to keep the tab', async ({ page, pageErrors }) => {
+test('a fresh device can sit one hand, then is asked to keep the tab', async ({ page, pageErrors }, testInfo) => {
   test.setTimeout(180_000);
   await page.setViewportSize(VIEWPORTS[0]);
   await page.goto('/');
@@ -100,7 +95,7 @@ test('a fresh device can sit one hand, then is asked to keep the tab', async ({ 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, `sideways scroll at ${viewport.width}`).toBeLessThanOrEqual(1);
     await axe(page);
-    await page.screenshot({ path: `${ART}/signin-${viewport.name}.png`, fullPage: true });
+    await page.screenshot({ path: artifactPath(testInfo, 'practice-hand', `signin-${viewport.name}.png`), fullPage: true });
   }
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -146,8 +141,8 @@ test('a fresh device can sit one hand, then is asked to keep the tab', async ({ 
     });
     expect(covered, `the coach covers cards at ${viewport.width}x${viewport.height}`).toBe(0);
     await axe(page);
-    await page.screenshot({ path: `${ART}/table-${viewport.name}.png` });
-    if (viewport.name === 'phone') await page.screenshot({ path: `${ART}/coach-phone.png` });
+    await page.screenshot({ path: artifactPath(testInfo, 'practice-hand', `table-${viewport.name}.png`) });
+    if (viewport.name === 'phone') await page.screenshot({ path: artifactPath(testInfo, 'practice-hand', 'coach-phone.png') });
   }
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -171,7 +166,7 @@ test('a fresh device can sit one hand, then is asked to keep the tab', async ({ 
     expect(keepBox.y, `the sign-up is above the screen at ${viewport.width}`).toBeGreaterThanOrEqual(0);
     expect(keepBox.y + keepBox.height, `the sign-up is below the fold at ${viewport.width}`).toBeLessThanOrEqual(viewport.height);
     await axe(page);
-    await page.screenshot({ path: `${ART}/result-${viewport.name}.png` });
+    await page.screenshot({ path: artifactPath(testInfo, 'practice-hand', `result-${viewport.name}.png`) });
   }
 
   await result.getByRole('button', { name: PRACTICE.keep }).click();
