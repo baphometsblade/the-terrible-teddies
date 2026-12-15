@@ -1,6 +1,8 @@
-// Issue and redeem a house/practice/nightly reward without blocking the
-// table. A missing session, a down function, or a ticket that is still
-// inside the floor queues one retry. The server pays once.
+// Issue and redeem a house, practice, nightly, or ladder reward without
+// blocking the table. A missing session, a down function, or a ticket that
+// is still inside the floor queues one retry. The server pays once. A
+// ladder fight that never locked a deal does not come through here: the
+// board falls back to the attested report.
 
 import { supabase } from '@/utils/supabaseClient';
 import { REWARD_RETRY_MS } from '@/lib/rewardTicket';

@@ -7,6 +7,7 @@ import { SHARE_NOTES } from '@/lib/social/victoryCard';
 import { ALL_CARDS } from '@/stores/gameStore';
 import { OPPONENT_GOONS } from '@/data/opponentRoster';
 import { replayHouseFight } from '@/lib/houseBattle';
+import { engineFromDeal, HOUSE_ENGINE_VERSION, LEGACY_HOUSE_ENGINE } from '@/lib/houseEngine';
 
 // The board's sound and server sync are side effects this test has no use
 // for (jsdom has no audio, and there is no backend). What it would have sent
@@ -1622,5 +1623,97 @@ describe('seeded house fight from a deal with no engine field', () => {
       || tuned.state.opponent.field.length !== legacy.state.opponent.field.length;
     expect(tuned.state.opponent.field.length).not.toBe(legacy.state.opponent.field.length);
     expect(differs, 'engine 1 and engine 2 must diverge on this log for the test to discriminate').toBe(true);
+  });
+});
+
+describe('seeded ladder ghost', () => {
+  const meter = (label) => Number(
+    container.querySelector(`[aria-label^="${label}"]`)?.getAttribute('aria-label')?.match(/: (\d+) of/)?.[1],
+  );
+  const maxOf = (label) => Number(
+    container.querySelector(`[aria-label^="${label}"]`)?.getAttribute('aria-label')?.match(/of (\d+)/)?.[1],
+  );
+
+  // A new ladder deal is stamped engine 2 and dealt at normal. The board
+  // and the verifier both read that stamp through engineFromDeal.
+  it('plays the locked ghost on engine 2, the version the server replays, and does not also attest the result', async () => {
+    const onSettled = vi.fn();
+    const onVerified = vi.fn();
+    const playerIds = [80, 80, 80, 80, 80, 80, 80, 80, 80, 80];
+    const opponentIds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    houseDeal.current = {
+      ticket_id: 'ladder-ticket',
+      seed: 11,
+      kind: 'ladder',
+      deal: {
+        player_ids: playerIds,
+        opponent_ids: opponentIds,
+        match_id: '11111111-1111-4111-8111-111111111111',
+        difficulty: 'normal',
+        rule: 'standard',
+        ghost_deck: opponentIds,
+        engine: HOUSE_ENGINE_VERSION,
+      },
+    };
+    useGameStore.setState({ firstFightSeen: true, difficulty: 'hard', currentWinStreak: 4 });
+    await renderBoard({
+      onBackToMenu: () => {},
+      brawl: {
+        matchId: '11111111-1111-4111-8111-111111111111',
+        rivalName: 'Ada',
+        label: 'Saved deck',
+        cards: opponentIds.map((id) => ALL_CARDS.find((card) => card.id === id)).filter(Boolean),
+        onSettled,
+        onVerified,
+      },
+    });
+    expect(container.querySelector('[role="log"]')?.textContent).toMatch(/Ada/);
+    expect(container.querySelector('[role="log"]')?.textContent).not.toMatch(/HARD/);
+    await act(() => new Promise((resolve) => { setTimeout(resolve, 700); }));
+
+    const play = container.querySelector('[aria-label="Play Nightcap Ned"]');
+    expect(play).not.toBeNull();
+    await act(async () => { play.click(); });
+    await act(async () => { button('End Turn').click(); });
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 1700); }); });
+
+    const yours = meter('Your health');
+    const chuck = meter('Chuck health');
+    const chuckMax = maxOf('Chuck health');
+    expect(yours).toBeGreaterThan(0);
+    expect(chuck).toBeGreaterThan(0);
+
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+
+    expect(onSettled).not.toHaveBeenCalled();
+    expect(useGameStore.getState().currentWinStreak).toBe(4);
+    const actions = houseDeal.verified.at(-1)?.[1];
+    expect(actions?.some((action) => action.t === 'end')).toBe(true);
+    expect(actions?.some((action) => action.t === 'concede')).toBe(true);
+    const known = new Map(ALL_CARDS.map((card) => [String(card.id), card]));
+    const setup = (engine) => ({
+      seed: 11,
+      playerCards: playerIds.map((id) => known.get(String(id))),
+      opponentCards: opponentIds.map((id) => known.get(String(id))),
+      difficulty: 'normal',
+      ruleId: 'standard',
+      engine,
+    });
+    const tuned = replayHouseFight(setup(engineFromDeal(HOUSE_ENGINE_VERSION)), actions);
+    const legacy = replayHouseFight(setup(engineFromDeal(undefined)), actions);
+    expect(tuned.ok).toBe(true);
+    expect(tuned.state.engine).toBe(HOUSE_ENGINE_VERSION);
+    expect(tuned.winner).toBe('opponent');
+    expect(tuned.state.player.hp).toBe(yours);
+    expect(tuned.state.opponent.hp).toBe(chuck);
+    expect(tuned.state.opponent.maxHp).toBe(chuckMax);
+    expect(legacy.ok).toBe(true);
+    expect(legacy.state.engine).toBe(LEGACY_HOUSE_ENGINE);
+    expect(legacy.state.opponent.maxHp).not.toBe(tuned.state.opponent.maxHp);
+    expect(chuckMax).not.toBe(legacy.state.opponent.maxHp);
+    await act(async () => { await Promise.resolve(); });
+    expect(onVerified).toHaveBeenCalled();
+    expect(serverSyncs).toEqual([]);
   });
 });

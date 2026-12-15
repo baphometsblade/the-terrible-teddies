@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '../supabase.js';
-import { challengeFriend, reportLadderResult, ticketFrom, reasonText, isMissingRpc, loadWeekly } from './client.js';
+import { challengeFriend, finishVerifiedLadder, reportLadderResult, ticketFrom, reasonText, isMissingRpc, loadWeekly } from './client.js';
 import { LADDER_RETRY_MS } from '../rewardTicket.js';
 
 vi.mock('../supabase.js', () => ({ supabase: { rpc: vi.fn() } }));
@@ -23,6 +23,15 @@ describe('ladder client', () => {
       p_match_id: 'match-1', p_won: true,
     });
     expect(supabase.rpc).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a verified receipt without reporting the win again', async () => {
+    supabase.rpc.mockResolvedValueOnce({ data: { ok: true }, error: null });
+    const receipt = await finishVerifiedLadder('match-9', { ok: true, won: true, delta: 12, rating: 1012 }, 3);
+    expect(receipt).toMatchObject({ ok: true, delta: 12, match_id: 'match-9' });
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+    expect(supabase.rpc).toHaveBeenCalledWith('set_match_taunt', { p_match_id: 'match-9', p_taunt: 3 });
+    expect(supabase.rpc).not.toHaveBeenCalledWith('report_ladder_result', expect.anything());
   });
 
   it('treats a missing function as the ladder being closed', async () => {
