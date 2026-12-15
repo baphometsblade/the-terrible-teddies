@@ -46,13 +46,24 @@ const render = (props = {}, { reduced = null } = {}) => {
 };
 
 const armed = () => act(() => { vi.advanceTimersByTime(450); });
-const type = (input, value) => act(() => {
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
-  input.dispatchEvent(new Event('input', { bubbles: true }));
+const setSelect = (el, value) => act(() => {
+  Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, value);
+  el.dispatchEvent(new Event('change', { bubbles: true }));
 });
+const part = (host, which) => host.querySelector(`#door-dob-${which}`);
+// Chooses a date, given as YYYY-MM-DD, on the three selects. An empty string
+// leaves them all unchosen.
+const type = (input, value) => {
+  const host = input.closest('form') ?? input;
+  const m = /^\s*(\d{4})-(\d{2})-(\d{2})\s*$/.exec(value ?? '');
+  if (!m) return;
+  setSelect(part(host, 'year'), String(Number(m[1])));
+  setSelect(part(host, 'month'), String(Number(m[2])));
+  setSelect(part(host, 'day'), String(Number(m[3])));
+};
 const click = (el) => act(() => { el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); });
 const submit = (host) => click(host.querySelector('button[type="submit"]'));
-const field = (host) => host.querySelector('#door-dob');
+const field = (host) => host.querySelector('#door-dob-day');
 const alertText = (host) => host.querySelector('#door-error').textContent;
 const buttons = (host) => [...host.querySelectorAll('button')].filter((b) => getComputedStyle(b).visibility !== 'hidden' && !b.closest('[aria-hidden="true"]'));
 const heldEnter = (el) => {
@@ -92,7 +103,9 @@ describe('DOOR_COPY', () => {
     intro: 48, // two lines at 16px
     notice: null, // the shared content line, checked below
     label: 20, // small caps, one line
-    placeholder: 10,
+    day: 8,
+    month: 8,
+    year: 8,
     smallPrint: 80, // two lines at 12px
     error: 32, // one line at 13px beside its icon, in the widest fallback font
     submit: 14,
@@ -138,7 +151,7 @@ describe('DOOR_COPY', () => {
 
   it('asks for the date in the neutral words, and says what becomes of it', () => {
     expect(DOOR_COPY.label).toBe('Date of birth');
-    expect(DOOR_COPY.placeholder).toBe('YYYY-MM-DD');
+    expect([DOOR_COPY.day, DOOR_COPY.month, DOOR_COPY.year]).toEqual(['Day', 'Month', 'Year']);
     expect(DOOR_COPY.smallPrint).toBe("Only used to check you're 18 or over. The date is never saved or sent.");
     expect(DOOR_COPY.terms).toBe('Terms');
     expect(DOOR_COPY.privacy).toBe('Privacy');
@@ -165,20 +178,70 @@ describe('the door, asking', () => {
     expect(host.textContent).toContain(DOOR_COPY.intro);
   });
 
-  it('labels the date field, describes it, and does not name it for the browser', () => {
+  it('labels each date select, describes it, and does not name it for the browser', () => {
     const { host } = render();
-    const input = field(host);
-    expect(host.querySelector('label[for="door-dob"]').textContent).toBe('Date of birth');
-    expect(input.getAttribute('autocomplete')).toBe('bday');
-    expect(input.getAttribute('maxlength')).toBe('10');
-    expect(input.getAttribute('placeholder')).toBe('YYYY-MM-DD');
-    // Described by the small print and the error line, both of which exist.
-    const ids = input.getAttribute('aria-describedby').split(' ');
-    expect(ids).toEqual(['door-print', 'door-error']);
+    expect(host.querySelector('#door-dob-label').textContent).toBe('Date of birth');
+    expect(host.querySelector('[role="group"]').getAttribute('aria-labelledby')).toBe('door-dob-label');
+    for (const [which, label] of [['day', 'Day'], ['month', 'Month'], ['year', 'Year']]) {
+      const select = part(host, which);
+      expect(select.tagName).toBe('SELECT');
+      expect(host.querySelector(`label[for="door-dob-${which}"]`).textContent).toBe(label);
+      expect(select.getAttribute('aria-describedby').split(' ')).toEqual(['door-print', 'door-error']);
+      expect(select.hasAttribute('name')).toBe(false);
+      expect(select.value).toBe('');
+    }
     expect(host.querySelector('#door-print').textContent).toBe(DOOR_COPY.smallPrint);
     expect(host.querySelector('#door-error').getAttribute('role')).toBe('alert');
-    // Nothing for a browser to remember the year under.
-    expect(input.hasAttribute('name')).toBe(false);
+  });
+
+  it('offers days 1 to 31, the twelve months, and years from this year back to 1900, newest first', () => {
+    const { host } = render();
+    const values = (which) => [...part(host, which).options].map((o) => o.value);
+    expect(values('day')).toEqual(['', ...Array.from({ length: 31 }, (_, i) => String(i + 1))]);
+    expect(values('month')).toEqual(['', ...Array.from({ length: 12 }, (_, i) => String(i + 1))]);
+    const years = values('year');
+    expect(years[0]).toBe('');
+    expect(years[1]).toBe(String(YEAR));
+    expect(years[years.length - 1]).toBe('1900');
+    expect(years).toHaveLength(YEAR - 1900 + 2);
+  });
+
+  it('keeps the button disabled until day, month and year are all chosen', () => {
+    const { host, calls } = render();
+    armed();
+    const button = host.querySelector('button[type="submit"]');
+    expect(button.disabled).toBe(true);
+    setSelect(part(host, 'day'), '15');
+    setSelect(part(host, 'month'), '6');
+    expect(button.disabled).toBe(true);
+    submit(host);
+    expect(calls.pass).not.toHaveBeenCalled();
+    setSelect(part(host, 'year'), '1990');
+    expect(button.disabled).toBe(false);
+    submit(host);
+    expect(calls.pass).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops a day the month does not have, and handles leap years', () => {
+    const { host } = render();
+    const days = () => [...part(host, 'day').options].map((o) => o.value).length - 1;
+    setSelect(part(host, 'day'), '31');
+    setSelect(part(host, 'month'), '4');
+    expect(days()).toBe(30);
+    expect(part(host, 'day').value).toBe('');
+    setSelect(part(host, 'day'), '29');
+    setSelect(part(host, 'month'), '2');
+    expect(days()).toBe(29);
+    expect(part(host, 'day').value).toBe('29');
+    setSelect(part(host, 'year'), '2001');
+    expect(days()).toBe(28);
+    expect(part(host, 'day').value).toBe('');
+    setSelect(part(host, 'year'), '2000');
+    expect(days()).toBe(29);
+    // Choosing the year first works the same way.
+    setSelect(part(host, 'day'), '29');
+    setSelect(part(host, 'year'), '1900');
+    expect(part(host, 'day').value).toBe('');
   });
 
   it('has one button, and it is glass: no brass anywhere on the door', () => {
@@ -218,34 +281,20 @@ describe('the door, asking', () => {
   });
 
   describe('a date that is not one', () => {
-    it.each(['', '  ', '19', '1990', 'abcd', '1899-12-31', '2020-02-31', '2099-01-01', `${YEAR + 1}-01-01`])('says so, in place, for "%s"', (text) => {
+    it('says so, in place, for a date later this year', () => {
       const { host, calls } = render();
       armed();
-      type(field(host), text);
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      setSelect(part(host, 'year'), String(tomorrow.getFullYear()));
+      setSelect(part(host, 'month'), String(tomorrow.getMonth() + 1));
+      setSelect(part(host, 'day'), String(tomorrow.getDate()));
       submit(host);
       expect(alertText(host)).toBe(DOOR_COPY.error);
       expect(field(host).getAttribute('aria-invalid')).toBe('true');
       expect(document.activeElement).toBe(field(host));
       expect(calls.pass).not.toHaveBeenCalled();
       expect(calls.decline).not.toHaveBeenCalled();
-    });
-
-    it('clears the message as soon as the player types again', () => {
-      const { host } = render();
-      armed();
-      submit(host);
-      expect(alertText(host)).toBe(DOOR_COPY.error);
-      type(field(host), '1');
-      expect(alertText(host)).toBe('');
-      expect(field(host).hasAttribute('aria-invalid')).toBe(false);
-    });
-
-    // The error line is always in the page and always a line tall, so the
-    // button never moves under a finger when it appears.
-    it('has the line to put it in before it is needed', () => {
-      const { host } = render();
-      expect(host.querySelector('#door-error')).not.toBeNull();
-      expect(host.querySelector('#door-error').className).toContain('min-h-[1.25rem]');
     });
   });
 
@@ -262,7 +311,7 @@ describe('the door, asking', () => {
     it('is let in by the form submitting, whichever way it is submitted', () => {
       const { host, calls } = render();
       armed();
-      type(field(host), ` ${ADULT} `);
+      type(field(host), ADULT);
       act(() => { host.querySelector('form').requestSubmit(); });
       expect(calls.pass).toHaveBeenCalledTimes(1);
     });

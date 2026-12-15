@@ -165,11 +165,13 @@ describe('the text on the door\'s steel', () => {
   });
 
   // The field's placeholder is on the well it is set in, not on the plate.
-  it('keeps the placeholder 4.5:1 or better on the field\'s well', () => {
-    const alpha = Number(/bg-night-950\/(\d+)/.exec(door)[1]) / 100;
+  // The date selects' text, chosen or the "Day" prompt, is on the well it is set in.
+  it('keeps the date selects\' text 4.5:1 or better on their well', () => {
+    const select = /const SELECT =([\s\S]*?);\n/.exec(door)[1];
+    const alpha = Number(/bg-night-950\/(\d+)/.exec(select)[1]) / 100;
     const well = over(NIGHT_950, STEEL, alpha);
-    const placeholder = /placeholder:text-(plush-\d+)/.exec(door)[1];
-    expect(ratio(rgb(named(placeholder)), well)).toBeGreaterThanOrEqual(4.5);
+    const text = /[^-]text-(plush-\d+)/.exec(select)[1];
+    expect(ratio(rgb(named(text)), well)).toBeGreaterThanOrEqual(4.5);
   });
 });
 
