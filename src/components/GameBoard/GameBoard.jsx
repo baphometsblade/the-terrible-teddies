@@ -31,7 +31,7 @@ import { syncBattleResult, syncPlayerLevel } from '../../utils/supabaseClient';
 import { closeRewardTicket } from '@/lib/packSync';
 import { armRewardTicket, createRewardSlot, settleRewardTicket } from '@/lib/rewardTicket';
 import { applyHouseIntent, createHouseFight } from '@/lib/houseBattle';
-import { capSwings, difficultyProfile, fatigueDue, HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
+import { capSwings, difficultyProfile, engineFromDeal, fatigueDue, HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
 import { consumeHouseDeal, requestVerifiedHouseDeal, verifyHouseResult } from '@/lib/houseClient';
 import { OPPONENT_GOONS } from '@/data/opponentRoster';
 import { OPPONENT_ENERGY_BY_DIFFICULTY } from '../../utils/opponentAI';
@@ -1359,7 +1359,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           difficulty: issued.deal.difficulty,
           ruleId: issued.deal.rule,
           nightly,
-          engine: issued.deal.engine,
+          // A deal locked by the function before engine versions has no
+          // engine field. That fight was dealt on the old table, so it plays
+          // engine 1, the same version the verifier replays it on.
+          engine: engineFromDeal(issued.deal.engine),
         });
         fight.ticketId = issued.ticket_id;
         fightRef.current = fight;

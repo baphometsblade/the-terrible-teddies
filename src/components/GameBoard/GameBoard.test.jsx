@@ -1545,3 +1545,82 @@ describe('seeded house fight', () => {
     expect(replay.state.opponent.hp).toBe(chuck);
   });
 });
+
+describe('seeded house fight from a deal with no engine field', () => {
+  const meter = (label) => Number(
+    container.querySelector(`[aria-label^="${label}"]`)?.getAttribute('aria-label')?.match(/: (\d+) of/)?.[1],
+  );
+  const pause = (ms) => act(() => new Promise((resolve) => { setTimeout(resolve, ms); }));
+
+  // A function deployed before engine versions locks the deal without an
+  // `engine` field. That fight was dealt on the old table, so the board must
+  // play engine 1, which is what the verifier replays it on.
+  it('plays engine 1, the version the old function replays', async () => {
+    const playerIds = [80, 80, 80, 80, 80, 80, 80, 80, 80, 80];
+    const opponentIds = [101, 102, 103, 104, 105, 106, 108, 101];
+    houseDeal.current = {
+      ticket_id: 'legacy-ticket',
+      seed: 11,
+      deal: {
+        player_ids: playerIds,
+        opponent_ids: opponentIds,
+        difficulty: 'easy',
+        rule: 'standard',
+        crew: 'the Proof Crew',
+      },
+    };
+    useGameStore.setState({ firstFightSeen: true, difficulty: 'easy' });
+    await renderBoard({ onBackToMenu: () => {} });
+    expect(container.querySelector('[role="log"]')?.textContent).toMatch(/the Proof Crew/);
+    await pause(700);
+
+    const play = container.querySelector('[aria-label="Play Nightcap Ned"]');
+    expect(play).not.toBeNull();
+    await act(async () => { play.click(); });
+    await act(async () => { button('End Turn').click(); });
+    await pause(1700);
+
+    const yours = meter('Your health');
+    const chuck = meter('Chuck health');
+    expect(yours).toBeGreaterThan(0);
+    expect(chuck).toBeGreaterThan(0);
+    // Chuck's board after his turn is what tells the engines apart:
+    // on easy the old table fields more goons than the tuned one.
+    const chuckField = [...container.querySelectorAll('[data-field="opponent"]')];
+    expect(chuckField.length).toBeGreaterThan(0);
+
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+
+    const actions = houseDeal.verified.at(-1)?.[1];
+    expect(actions?.some((action) => action.t === 'end')).toBe(true);
+    const known = new Map([...ALL_CARDS, ...OPPONENT_GOONS].map((card) => [String(card.id), card]));
+    const setup = (engine) => ({
+      seed: 11,
+      playerCards: playerIds.map((id) => known.get(String(id))),
+      opponentCards: opponentIds.map((id) => known.get(String(id))),
+      difficulty: 'easy',
+      ruleId: 'standard',
+      engine,
+    });
+    const legacy = replayHouseFight(setup(1), actions);
+    const tuned = replayHouseFight(setup(2), actions);
+    expect(legacy.ok).toBe(true);
+    expect(legacy.state.engine).toBe(1);
+
+    // Chuck's bar on easy: 25 on engine 1, and engine 2 leaves it at 25 too,
+    // so tell the versions apart by the energy Chuck gets and his swing cap.
+    expect(chuck).toBe(legacy.state.opponent.hp);
+    expect(yours).toBe(legacy.state.player.hp);
+    expect(chuckField.length).toBe(legacy.state.opponent.field.length);
+
+    // The tuned table gives Chuck 1 energy and one swing on easy, so his
+    // replies differ from the old table over the same log.
+    const differs = !tuned.ok
+      || tuned.state.opponent.hp !== legacy.state.opponent.hp
+      || tuned.state.player.hp !== legacy.state.player.hp
+      || tuned.state.opponent.field.length !== legacy.state.opponent.field.length;
+    expect(tuned.state.opponent.field.length).not.toBe(legacy.state.opponent.field.length);
+    expect(differs, 'engine 1 and engine 2 must diverge on this log for the test to discriminate').toBe(true);
+  });
+});
