@@ -11,8 +11,9 @@ import { FOCUS_OUTLINE } from '@/lib/focus';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { Medallion, DialogClose } from '@/components/ui/game-chrome';
 import { getTimeUntilReset } from '@/lib/resetTimer';
-import { pickKicker, pickPaidSub, dayReadyTitle, CARD_DAY_LEAD_IN } from '@/lib/dailyLines';
-import { DAILY_CARD_SUBSTITUTE, tomorrowLine } from '@/lib/nextStool';
+import { pickKicker, pickPaidSub, dayReadyTitle, CARD_DAY_LEAD_IN, DAILY_CLAIM_REFUSED } from '@/lib/dailyLines';
+import { DAILY_CARD_SUBSTITUTE, effectiveDailyGrant, tomorrowLine } from '@/lib/nextStool';
+import { comebackFor } from '@/lib/comeback';
 import { hasAuthSession, parseCoinGrant } from '@/lib/coinGrants';
 import { collectiblePool } from '@/lib/seasons';
 import { plaqueBonus } from '@/lib/plaques';
@@ -44,6 +45,45 @@ const inWords = (reward) => {
   // parts.at is Safari 15.4. Indexing works on every iOS 15.
   const last = parts[parts.length - 1];
   return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${last}` : parts[0] ?? '';
+};
+
+// What the panel can draw the moment Claim is pressed, before the server has
+// named the coins. The save is not touched: a refusal throws this picture
+// away. The coin figure is the local table, held in the chip so the confirmed
+// number replaces it without moving the box.
+const previewDailyClaim = (state, now) => {
+  const resolution = resolveLogin(state, now, DAILY_REWARDS.length);
+  const reward = DAILY_REWARDS[resolution.day - 1];
+  const comeback = resolution.usedShield ? null : comebackFor(resolution.gap);
+  const plaqueCoins = plaqueBonus(state.claimedPlaques);
+  const available = reward.cards > 0
+    ? collectiblePool(ALL_CARDS).filter((card) => !state.ownedCards.includes(card.id))
+    : [];
+  const grant = effectiveDailyGrant({
+    reward,
+    streak: resolution.streak,
+    availableCards: reward.cards > 0 ? available.length : Infinity,
+    plaqueCoins,
+    comebackCoins: comeback?.coins || 0,
+    comebackPacks: comeback?.packs || 0,
+  });
+  return {
+    ...reward,
+    cards: grant.cards,
+    cardIds: [],
+    coins: grant.coins,
+    gems: grant.gems,
+    packs: grant.packs,
+    substitutedCards: grant.substitutedCards,
+    day: resolution.day,
+    consecutive: resolution.streak,
+    bonusCoins: grant.bonusCoins,
+    plaqueCoins,
+    comeback,
+    usedShield: resolution.usedShield,
+    shieldRefilled: resolution.shieldRefilled,
+    coinsPending: true,
+  };
 };
 
 // The card reveal honours the Animations switch and the OS preference, as the
@@ -194,9 +234,10 @@ const GrantedCard = ({ card, index, dealt, turned, settled }) => (
   </div>
 );
 
-const NextReward = ({ now, currentDay }) => {
+const NextReward = ({ now, currentDay, streak: streakShown }) => {
   const ownedCards = useGameStore((s) => s.ownedCards);
-  const streak = useGameStore((s) => s.consecutiveLogins);
+  const storedStreak = useGameStore((s) => s.consecutiveLogins);
+  const streak = streakShown ?? storedStreak;
   const plaques = useGameStore((s) => s.claimedPlaques);
   const available = collectiblePool(ALL_CARDS).filter((card) => !ownedCards.includes(card.id)).length;
   // Tomorrow's claim records one more night, if they come back.
@@ -236,15 +277,20 @@ const DailyRewards = ({ onClose }) => {
   // the kicker when the dialog opens, the line under "claimed" when the tap lands.
   const [kicker] = useState(() => pickKicker());
   const [paidSub, setPaidSub] = useState(null);
+  // A signed-in claim the server refused, after the optimistic picture is gone.
+  const [notice, setNotice] = useState(null);
 
   const claimedToday = lastLoginDate === now.toDateString();
-  // ready: today's reward waits for the tap. paid: the tap just collected it.
-  // done: it was collected earlier today (a reopen).
-  const phase = !claimedToday ? 'ready' : reward ? 'paid' : 'done';
+  // ready: today's reward waits for the tap. paid: the tap just collected it,
+  // including the moment before the server has named the coins. done: it was
+  // collected earlier today (a reopen).
+  const phase = reward ? 'paid' : !claimedToday ? 'ready' : 'done';
 
   // Today's place in the seven: the day a claim would pay, or the one it did.
+  // A pending picture carries its own day, before the save has moved.
   const pending = dailyClaimDay({ lastLoginDate, consecutiveLogins, streakShields }, now);
-  const currentDay = phase === 'ready' ? pending.day : ((Math.max(consecutiveLogins, 1) - 1) % DAILY_REWARDS.length) + 1;
+  const currentDay = reward?.day
+    ?? (phase === 'ready' ? pending.day : ((Math.max(consecutiveLogins, 1) - 1) % DAILY_REWARDS.length) + 1);
   // What this claim adds past the day's row. An ordinary night is an empty
   // list, so the panel the measurements were taken on does not grow.
   const readyResolution = resolveLogin({ lastLoginDate, consecutiveLogins, streakShields }, now, DAILY_REWARDS.length);
@@ -264,7 +310,11 @@ const DailyRewards = ({ onClose }) => {
   const notes = phase === 'ready' ? readyNotes : paidNotes;
   // The streak as it stands right now: before today's claim it is the one a
   // claim would extend (0 once it has lapsed), after it the recorded one.
-  const streak = phase === 'ready' ? pending.streak - 1 : consecutiveLogins;
+  // The pending picture uses the streak a claim would record, so the chip
+  // does not change again when the server answers with the same night.
+  const streak = phase === 'ready'
+    ? pending.streak - 1
+    : (reward?.consecutive ?? consecutiveLogins);
 
   // A card day fetches the reveal while the player is still reading the
   // panel, so the cards are ready to deal by the time the tap lands.
@@ -281,42 +331,76 @@ const DailyRewards = ({ onClose }) => {
   // lastLoginDate is not today.
   const celebrateTimer = useRef(null);
   const holdTimer = useRef(null);
+  const claimFlight = useRef(0);
   const [holding, setHolding] = useState(false);
-  const settleClaim = (paid) => {
+  const settleClaim = (paid, { keepLine = false } = {}) => {
     setNow(new Date());
     // Null: already claimed (in another tab since this one opened), which
-    // the panel now shows as done.
-    if (!paid) return;
+    // the panel now shows as done. A pending picture of that claim comes down.
+    if (!paid) {
+      setReward(null);
+      setHolding(false);
+      return;
+    }
     setReward(paid);
-    setPaidSub(pickPaidSub());
+    if (!keepLine) setPaidSub(pickPaidSub());
     setHolding(true);
+    clearTimeout(holdTimer.current);
     holdTimer.current = setTimeout(() => setHolding(false), holdFor(paid.cardIds?.length ?? 0));
     // A beat after the stamp starts to land.
+    clearTimeout(celebrateTimer.current);
     celebrateTimer.current = setTimeout(() => {
       celebrate({ particleCount: 100, spread: 70, origin: { y: 0.6 } });
     }, 250);
   };
-  // No session: the local table, as before. A session asks the server, which
-  // names the coins. A missing function, or a stub that answers null, falls
-  // back to the local table. A server that accepted the claim is not followed
-  // by a second, client-chosen pile of the same coins.
+  // The optimistic picture comes down, and the day is waiting again. Nothing
+  // in the save moved: the tap had not written it yet.
+  const refuseClaim = () => {
+    clearTimeout(holdTimer.current);
+    clearTimeout(celebrateTimer.current);
+    setReward(null);
+    setPaidSub(null);
+    setHolding(false);
+    setNotice(DAILY_CLAIM_REFUSED);
+  };
+  // No session: the local table, as before. A session shows the claimed panel
+  // at the tap, then asks the server to name the coins. A missing function,
+  // or a stub that answers null, falls back to the local table. A server that
+  // accepted the claim is not followed by a second, client-chosen pile of the
+  // same coins. An explicit refusal takes the picture back.
   const claim = () => {
+    setNotice(null);
     if (!hasAuthSession()) {
       settleClaim(checkDailyLogin());
       return;
     }
+    const flight = claimFlight.current + 1;
+    claimFlight.current = flight;
+    const preview = previewDailyClaim(useGameStore.getState(), new Date());
+    setReward(preview);
+    setPaidSub(pickPaidSub());
+    setHolding(true);
+    const still = () => claimFlight.current === flight;
     import('@/lib/coinGrantClient').then((m) => m.claimDailyBonus()).then((server) => {
+      if (!still()) return;
+      if (server && server.ok === false) {
+        refuseClaim();
+        return;
+      }
       const parsed = parseCoinGrant(server, 'daily');
       if (server?.ok === true && !parsed) {
-        settleClaim(checkDailyLogin({ skipCoins: true }));
+        settleClaim(checkDailyLogin({ skipCoins: true }), { keepLine: true });
         return;
       }
       if (!parsed || parsed.due === false) {
-        settleClaim(checkDailyLogin());
+        settleClaim(checkDailyLogin(), { keepLine: true });
         return;
       }
       const paid = checkDailyLogin({ skipCoins: true });
-      if (!paid) return;
+      if (!paid) {
+        settleClaim(null);
+        return;
+      }
       const extra = (paid.plaqueCoins || 0) + (paid.substitutedCards || 0) * DAILY_CARD_SUBSTITUTE;
       if (extra > 0) useGameStore.getState().addCoins(extra);
       useGameStore.getState().reconcileCoinGrants(parsed.purse);
@@ -324,10 +408,15 @@ const DailyRewards = ({ onClose }) => {
         ...paid,
         coins: parsed.coins + extra,
         consecutive: parsed.streak ?? paid.consecutive,
-      });
+      }, { keepLine: true });
     }).catch(() => {
-      if (useGameStore.getState().lastLoginDate === new Date().toDateString()) return;
-      settleClaim(checkDailyLogin());
+      if (!still()) return;
+      if (useGameStore.getState().lastLoginDate === new Date().toDateString()) {
+        setReward((current) => (current?.coinsPending ? null : current));
+        setHolding(false);
+        return;
+      }
+      settleClaim(checkDailyLogin(), { keepLine: true });
     });
   };
   // Cleared on unmount so a quick close doesn't burst confetti over the next screen.
@@ -458,9 +547,10 @@ const DailyRewards = ({ onClose }) => {
               into Continue). Only the claim is in it: the countdown below
               ticks, and inside a live region every tick would be read out. */}
           <div role="status" className="sr-only">
-            {phase === 'paid' && `Day ${reward.day} claimed: ${inWords(reward)}.${
+            {phase === 'paid' && !reward.coinsPending && `Day ${reward.day} claimed: ${inWords(reward)}.${
               cardNames.length > 0 ? ` New card${cardNames.length > 1 ? 's' : ''}: ${cardNames.join(', ')}.` : ''}${
               paidNotes.length ? ` ${paidNotes.join(' ')}` : ''}`}
+            {phase === 'ready' && notice}
           </div>
           <div className="mt-5 rounded-xl bg-black/25 px-4 py-5 text-center ring-1 ring-white/5">
             {phase === 'ready' && (
@@ -477,6 +567,7 @@ const DailyRewards = ({ onClose }) => {
                 {notes.map((note) => (
                   <p key={note} data-login-note="" className="mt-2 text-sm text-plush-100">{note}</p>
                 ))}
+                {notice && <p data-claim-refused="" className="mt-2 text-sm text-plush-100">{notice}</p>}
               </>
             )}
 
@@ -494,7 +585,7 @@ const DailyRewards = ({ onClose }) => {
                   <p key={note} data-login-note="" className="mt-2 text-sm text-plush-100">{note}</p>
                 ))}
                 <div aria-hidden="true" className="mt-4 flex flex-wrap items-center justify-center gap-2 min-[360px]:gap-3">
-                  {PRIZES.filter((p) => reward[p.key] > 0 && !(p.key === 'cards' && cards.length > 0)).map(({ key, Icon, tone }, i) => (
+                  {PRIZES.filter((p) => reward[p.key] > 0 && !(p.key === 'cards' && (cards.length > 0 || reward.coinsPending))).map(({ key, Icon, tone }, i) => (
                     <motion.div
                       key={key}
                       initial={{ scale: 0 }}
@@ -503,12 +594,33 @@ const DailyRewards = ({ onClose }) => {
                       className="panel-glass flex items-center gap-2 rounded-xl px-4 py-2.5"
                     >
                       <Icon className={`h-5 w-5 ${tone}`} strokeWidth={2.2} />
-                      <span className="font-display text-lg font-extrabold tabular-nums text-white">+{reward[key]}</span>
+                      {key === 'coins' ? (
+                        // 6ch covers the largest grant the chip can show, so the
+                        // confirmed figure replaces the held one in the same box.
+                        <span data-coin-slot="" className="relative inline-block min-w-[6ch] text-center font-display text-lg font-extrabold tabular-nums text-white">
+                          <span
+                            className={reward.coinsPending ? 'invisible' : undefined}
+                            data-confirmed-coins={reward.coinsPending ? undefined : String(reward.coins)}
+                          >
+                            +{reward.coins}
+                          </span>
+                          {reward.coinsPending && (
+                            <span className="absolute inset-0 text-center" aria-hidden="true">···</span>
+                          )}
+                        </span>
+                      ) : (
+                        <span className="font-display text-lg font-extrabold tabular-nums text-white">+{reward[key]}</span>
+                      )}
                     </motion.div>
                   ))}
-                  {cards.length > 0 && (
+                  {(cards.length > 0 || (reward.coinsPending && reward.cards > 0)) && (
                     <p data-card-lead-in="" className="w-full text-sm text-plush-300">{CARD_DAY_LEAD_IN}</p>
                   )}
+                  {reward.coinsPending && cards.length === 0 && reward.cards > 0 && Array.from({ length: reward.cards }, (_, i) => (
+                    <div key={`hold-${i}`} className="[zoom:0.7] min-[360px]:[zoom:0.85] sm:[zoom:1]">
+                      <div className="h-[162px] w-24" />
+                    </div>
+                  ))}
                   {cards.map((card, i) => (
                     <GrantedCard key={card.id} card={card} index={i} dealt={dealt} turned={i < turned} settled={settled} />
                   ))}
@@ -518,7 +630,7 @@ const DailyRewards = ({ onClose }) => {
                     You already own every card, so {reward.substitutedCards === 1 ? 'the card was' : 'the cards were'} paid in coins. Nobody likes a completionist.
                   </p>
                 )}
-                <div><NextReward now={now} currentDay={reward.day} /></div>
+                <div><NextReward now={now} currentDay={reward.day} streak={reward.consecutive} /></div>
               </>
             )}
 
