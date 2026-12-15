@@ -361,6 +361,28 @@ AS $$
   )
 $$;
 
+
+-- A card id as the save stores it: a number from 1 to 512, or a set card's
+-- slug such as 'ck-top-up'. Anything else is not a card id.
+CREATE OR REPLACE FUNCTION public.economy_card_key(p_val JSONB)
+RETURNS TEXT
+LANGUAGE sql
+IMMUTABLE
+SET search_path = ''
+AS $$
+  SELECT CASE
+    WHEN p_val IS NULL THEN NULL
+    WHEN pg_catalog.jsonb_typeof(p_val) = 'number'
+      AND (p_val #>> '{}') ~ '^[0-9]+$'
+      AND (p_val #>> '{}')::bigint BETWEEN 1 AND 512
+      THEN ((p_val #>> '{}')::bigint)::text
+    WHEN pg_catalog.jsonb_typeof(p_val) = 'string'
+      AND (p_val #>> '{}') ~ '^[a-z][a-z0-9-]{1,39}$'
+      THEN p_val #>> '{}'
+    ELSE NULL
+  END
+$$;
+
 -- Copy a first save's amounts. Stamps that are already in the future are
 -- dropped. Ledger cursors are the caller's job.
 CREATE OR REPLACE FUNCTION public.economy_slice(p_save JSONB, p_now TIMESTAMPTZ)
@@ -570,11 +592,13 @@ DECLARE
   v_card_packs INTEGER;
   v_pack_room  INTEGER;
   v_slots      INTEGER;
-  v_owned      INTEGER[];
-  v_allowed    INTEGER[];
-  v_incoming   INTEGER[];
-  v_kept       INTEGER[] := ARRAY[]::INTEGER[];
+  v_owned      TEXT[];
+  v_allowed    TEXT[];
+  v_incoming   TEXT[];
+  v_kept       TEXT[] := ARRAY[]::TEXT[];
+  v_kept_json  JSONB;
   v_id         INTEGER;
+  v_key_id     TEXT;
   v_dropped    BOOLEAN := false;
   v_economy    BOOLEAN := false;
   v_timestamp  BOOLEAN := false;
@@ -823,42 +847,52 @@ BEGIN
   END IF;
   v_wallet.pack_bank := GREATEST(0, v_pack_bank - GREATEST(0, v_card_packs - COALESCE(public.economy_int(v_acc, 'cardPacks', 0, 100000), 0)::integer));
 
-  SELECT COALESCE(array_agg(DISTINCT n), ARRAY[]::INTEGER[]) INTO v_owned
+  SELECT COALESCE(array_agg(DISTINCT k), ARRAY[]::TEXT[]) INTO v_owned
   FROM (
-    SELECT public.economy_int(pg_catalog.jsonb_build_object('n', value), 'n', 1, 512)::integer AS n
-    FROM pg_catalog.jsonb_array_elements(COALESCE(v_acc->'ownedCards', '[]'::jsonb))
-  ) s WHERE n IS NOT NULL;
+    SELECT public.economy_card_key(value) AS k
+    FROM pg_catalog.jsonb_array_elements(
+      CASE WHEN pg_catalog.jsonb_typeof(v_acc->'ownedCards') = 'array' THEN v_acc->'ownedCards' ELSE '[]'::jsonb END
+    )
+  ) s WHERE k IS NOT NULL;
 
-  SELECT COALESCE(array_agg(DISTINCT x::integer), ARRAY[]::INTEGER[]) INTO v_allowed
-  FROM public.pack_receipts r
-  CROSS JOIN LATERAL pg_catalog.unnest(COALESCE(r.card_ids, ARRAY[]::text[])) AS x
-  WHERE r.user_id = p_uid AND x ~ '^[0-9]+$' AND x::integer BETWEEN 1 AND 512;
+  SELECT COALESCE(array_agg(DISTINCT k), ARRAY[]::TEXT[]) INTO v_allowed
+  FROM (
+    SELECT public.economy_card_key(pg_catalog.to_jsonb(x)) AS k
+    FROM public.pack_receipts r
+    CROSS JOIN LATERAL pg_catalog.unnest(COALESCE(r.card_ids, ARRAY[]::text[]) || COALESCE(r.kept_ids, ARRAY[]::text[])) AS x
+    WHERE r.user_id = p_uid
+  ) s WHERE k IS NOT NULL;
 
   v_slots := v_wallet.card_slots;
   IF p_save ? 'ownedCards' AND pg_catalog.jsonb_typeof(p_save->'ownedCards') = 'array' THEN
-    SELECT COALESCE(array_agg(n), ARRAY[]::INTEGER[]) INTO v_incoming
+    SELECT COALESCE(array_agg(k ORDER BY ord), ARRAY[]::TEXT[]) INTO v_incoming
     FROM (
-      SELECT public.economy_int(pg_catalog.jsonb_build_object('n', value), 'n', 1, 512)::integer AS n
-      FROM pg_catalog.jsonb_array_elements(p_save->'ownedCards')
-    ) s WHERE n IS NOT NULL;
+      SELECT public.economy_card_key(value) AS k, ord
+      FROM pg_catalog.jsonb_array_elements(p_save->'ownedCards') WITH ORDINALITY AS e(value, ord)
+    ) s WHERE k IS NOT NULL;
   ELSE
     v_incoming := v_owned;
   END IF;
 
-  IF v_incoming IS NULL THEN v_incoming := ARRAY[]::INTEGER[]; END IF;
-  IF v_owned IS NULL THEN v_owned := ARRAY[]::INTEGER[]; END IF;
-  IF v_allowed IS NULL THEN v_allowed := ARRAY[]::INTEGER[]; END IF;
-  FOREACH v_id IN ARRAY v_incoming LOOP
-    IF v_id = ANY (v_kept) THEN CONTINUE; END IF;
-    IF v_id = ANY (v_owned) OR v_id = ANY (v_allowed) THEN
-      v_kept := v_kept || v_id;
+  IF v_incoming IS NULL THEN v_incoming := ARRAY[]::TEXT[]; END IF;
+  IF v_owned IS NULL THEN v_owned := ARRAY[]::TEXT[]; END IF;
+  IF v_allowed IS NULL THEN v_allowed := ARRAY[]::TEXT[]; END IF;
+  FOREACH v_key_id IN ARRAY v_incoming LOOP
+    IF v_key_id = ANY (v_kept) THEN CONTINUE; END IF;
+    IF v_key_id = ANY (v_owned) OR v_key_id = ANY (v_allowed) THEN
+      v_kept := v_kept || v_key_id;
     ELSIF v_slots > 0 THEN
       v_slots := v_slots - 1;
-      v_kept := v_kept || v_id;
+      v_kept := v_kept || v_key_id;
     ELSE
       v_dropped := true;
     END IF;
   END LOOP;
+  -- Write numbers back as numbers and slugs back as strings.
+  SELECT COALESCE(pg_catalog.jsonb_agg(
+    CASE WHEN k ~ '^[0-9]+$' THEN pg_catalog.to_jsonb(k::integer) ELSE pg_catalog.to_jsonb(k) END
+    ORDER BY ord), '[]'::jsonb) INTO v_kept_json
+  FROM pg_catalog.unnest(v_kept) WITH ORDINALITY AS u(k, ord);
   IF v_dropped THEN v_economy := true; END IF;
   v_wallet.card_slots := v_slots;
 
@@ -945,7 +979,7 @@ BEGIN
   v_acc := pg_catalog.jsonb_set(v_acc, '{level}', pg_catalog.to_jsonb(v_level));
   v_acc := pg_catalog.jsonb_set(v_acc, '{xp}', pg_catalog.to_jsonb(v_xp));
   v_acc := pg_catalog.jsonb_set(v_acc, '{cardPacks}', pg_catalog.to_jsonb(v_card_packs));
-  v_acc := pg_catalog.jsonb_set(v_acc, '{ownedCards}', pg_catalog.to_jsonb(v_kept));
+  v_acc := pg_catalog.jsonb_set(v_acc, '{ownedCards}', v_kept_json);
 
   IF v_level <> v_base_level OR v_xp <> v_base_xp OR v_coins <> v_base_coins OR v_gems <> v_base_gems OR v_dropped THEN
     v_wallet.economy_rev := v_wallet.economy_rev + 1;
@@ -1225,6 +1259,7 @@ ON CONFLICT (user_id) DO NOTHING;
 
 ALTER FUNCTION public.economy_hmac(TEXT) OWNER TO postgres;
 ALTER FUNCTION public.economy_int(JSONB, TEXT, BIGINT, BIGINT) OWNER TO postgres;
+ALTER FUNCTION public.economy_card_key(JSONB) OWNER TO postgres;
 ALTER FUNCTION public.economy_lifetime(INTEGER, INTEGER) OWNER TO postgres;
 ALTER FUNCTION public.economy_progress(BIGINT) OWNER TO postgres;
 ALTER FUNCTION public.economy_level_bonus(INTEGER, INTEGER) OWNER TO postgres;
@@ -1243,6 +1278,7 @@ ALTER FUNCTION public.economy_credit_timed_grant() OWNER TO postgres;
 
 REVOKE ALL ON FUNCTION public.economy_hmac(TEXT) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.economy_int(JSONB, TEXT, BIGINT, BIGINT) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.economy_card_key(JSONB) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.economy_lifetime(INTEGER, INTEGER) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.economy_progress(BIGINT) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.economy_level_bonus(INTEGER, INTEGER) FROM PUBLIC, anon, authenticated;
