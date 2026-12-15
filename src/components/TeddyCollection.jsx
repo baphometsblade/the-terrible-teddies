@@ -42,17 +42,15 @@ const SEG =
 const seg = (on) => `${SEG} ${on ? `seg-on ${FOCUS_OUTLINE}` : `seg-off ${FOCUS_RING}`}`;
 
 // A filter group: a small caption beside its keys, which also names the group
-// for a screen reader. Beside rather than above, so each row of the strip is
-// one key high; and it is shown on phones too, where the row has two "All"
-// keys and the caption is what tells them apart. From xl the three groups fit
-// one line only with the captions above them, so there they go above. On a
-// phone a group keeps its width (the row scrolls); from sm it may shrink to
-// the strip, so a well too wide for it wraps inside it instead of running
-// past the strip's edges (the six rarity keys did, from 640 to 649px).
+// for a screen reader. On a phone each group takes the strip's full width and
+// its keys wrap, so nothing is cut off the right edge. From sm the groups
+// share rows and a well too wide for the strip wraps inside it (the six
+// rarity keys did, from 640 to 649px). From xl the captions go above, the
+// only way the groups fit one line.
 const FilterGroup = ({ id, label, className = '', children }) => (
   <div className="flex shrink-0 items-center gap-2 sm:min-w-0 sm:max-w-full sm:shrink xl:flex-col xl:gap-1.5">
     <span id={id} className="label-caps shrink-0 text-[10px] text-plush-300">{label}</span>
-    <div role="group" aria-labelledby={id} className={`seg-well flex gap-1 sm:min-w-0 ${className}`}>
+    <div role="group" aria-labelledby={id} className={`seg-well flex gap-1 sm:min-w-0 sm:flex-wrap ${className}`}>
       {children}
     </div>
   </div>
@@ -330,6 +328,14 @@ const TeddyCollection = () => {
   // grid put the focused card behind the strip). See src/lib/keepClear.js for
   // why this is a focus handler rather than scroll-padding on the page.
   const filtersRef = useRef(null);
+  const filterRowRef = useRef(null);
+  const [filterOverflow, setFilterOverflow] = useState(false);
+  const scrollFilters = () => {
+    const el = filterRowRef.current;
+    if (!el) return;
+    const atEnd = el.scrollLeft + el.clientWidth >= el.scrollWidth - 8;
+    el.scrollTo({ left: atEnd ? 0 : el.scrollLeft + Math.max(120, el.clientWidth * 0.75), behavior: 'smooth' });
+  };
   const keepCardClear = (e) => {
     const strip = filtersRef.current;
     if (!strip || !isKeyboardFocus(e.target)) return;
@@ -342,7 +348,13 @@ const TeddyCollection = () => {
   // key that scrolled the row between press and release would land on its
   // neighbour, or on nothing.
   const revealFilterKey = (e) => {
-    if (isKeyboardFocus(e.target)) e.target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (!isKeyboardFocus(e.target)) return;
+    const row = e.target.closest('[data-filter-row]');
+    if (!row) return;
+    const rowBox = row.getBoundingClientRect();
+    const box = e.target.getBoundingClientRect();
+    if (box.left < rowBox.left + 1) row.scrollLeft -= rowBox.left - box.left + 8;
+    else if (box.right > rowBox.right - 1) row.scrollLeft += box.right - rowBox.right + 8;
   };
 
   const seasons = useVisibleSeasons();
@@ -366,6 +378,16 @@ const TeddyCollection = () => {
       .map((card) => card.id),
   );
   const partyOn = partyIds.size > 0;
+  useEffect(() => {
+    const el = filterRowRef.current;
+    if (!el) return undefined;
+    const measure = () => setFilterOverflow(el.scrollWidth > el.clientWidth + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [partyOn, showOwned]);
 
   const matchesFilters = (card) => {
     if (!showInAlbum(card.id, card.owned, seasons, BUNDLED_SEASON_IDS)) return false;
@@ -412,7 +434,7 @@ const TeddyCollection = () => {
           phone it used to hold the filters too, three rows of them under a
           row of medallions, and at 320x640 it ran to the bottom of the screen
           so the collection opened on no card at all. Below sm the tiers are
-          one line of dots and the filters one scrolling row (below). */}
+          one line of dots, and the filters wrap under them (below). */}
       <div className="panel-glass mb-3 rounded-2xl p-4 sm:mb-4 sm:p-5">
         {/* From md the tally and the medallions share a row. Between md and
             lg the tally is narrower and the gaps tighter, or the medallion
@@ -497,16 +519,20 @@ const TeddyCollection = () => {
           they are in reach from anywhere in a 64-card album instead of only
           from its top. Opaque (dialog-panel), because cards scroll under it
           and there is no blur to separate them (see .dialog-scrim). On a
-          phone the three groups are one row that scrolls sideways; from sm
-          they wrap and centre. The right-hand fade below sm says there is
-          more of the row, and the padding behind it lets the last key scroll
-          clear of the fade. */}
+          phone the groups are one row that scrolls, with a More control when
+          a chip would otherwise be cut off the edge. */}
       <div
         ref={filtersRef}
         data-collection-filters=""
         className="dialog-panel sticky top-[env(safe-area-inset-top)] z-20 mb-4 rounded-2xl px-2 py-2 sm:mb-6 sm:px-4 sm:py-3"
       >
-        <div onFocus={revealFilterKey} className="flex scroll-px-6 gap-4 overflow-x-auto pr-6 [mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)] [scrollbar-color:rgba(255,255,255,0.18)_transparent] [scrollbar-width:thin] sm:flex-wrap sm:justify-center sm:gap-x-6 sm:gap-y-2 sm:overflow-visible sm:pr-0 sm:[mask-image:none]">
+        <div className="flex items-center gap-1">
+        <div
+          ref={filterRowRef}
+          data-filter-row=""
+          onFocus={revealFilterKey}
+          className="flex min-w-0 flex-1 scroll-px-6 gap-4 overflow-x-auto [scrollbar-color:rgba(251,191,36,0.9)_transparent] [scrollbar-width:thin] sm:flex-wrap sm:justify-center sm:gap-x-6 sm:gap-y-2 sm:overflow-visible"
+        >
           <input
             type="search"
             value={query}
@@ -587,6 +613,17 @@ const TeddyCollection = () => {
               </button>
             ))}
           </FilterGroup>
+        </div>
+        {filterOverflow && (
+          <button
+            type="button"
+            aria-label="More filters"
+            onClick={scrollFilters}
+            className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl text-brass-200 sm:hidden ${FOCUS_RING}`}
+          >
+            <ChevronRight className="h-5 w-5" aria-hidden="true" />
+          </button>
+        )}
         </div>
       </div>
 

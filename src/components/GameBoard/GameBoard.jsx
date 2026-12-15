@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, createContext, useContext, forwardRef, useImperativeHandle } from 'react';
 import {
-  Crosshair, Flag, Ghost, Hand, Heart, HeartCrack, Layers, ScrollText, Smartphone, Trophy, Volume2, VolumeX, Zap,
+  Crosshair, Flag, Ghost, Hand, Heart, HeartCrack, Layers, ScrollText, Smartphone, Trophy, Volume2, VolumeX, X, Zap,
 } from 'lucide-react';
 import TeddyCard, { CardBack, legibleSize } from '../TeddyCard';
 import { Progress } from "@/components/ui/progress";
@@ -379,19 +379,17 @@ const Kbd = ({ children }) => (
  * closing (`onKeep`), and leaving it or clicking it closes it (`onDismiss`).
  */
 const CardPreview = ({
-  card, placement, rules, flavor = '', keys, hoverable, onKeep, onDismiss, costDelta = 0, attackDelta = 0, raisedNote = 'a Royal ally', cosmeticBorder = null,
+  card, placement, rules, flavor = '', keys, hoverable, dismissible, onKeep, onDismiss, costDelta = 0, attackDelta = 0, raisedNote = 'a Royal ally', cosmeticBorder = null,
 }) => {
   const { place, x, y, w, h, zoom, layout } = placement;
   const beside = layout === 'row';
   return (
     <div
-      aria-hidden="true"
       data-card-preview={place}
-      className="pointer-events-none absolute z-40 flex items-center justify-center"
+      className="pointer-events-none absolute z-30 flex items-center justify-center"
       style={{ left: x, top: y, width: w, height: h }}
     >
-      <div
-        className={`flex items-center gap-2 ${beside ? 'flex-row' : 'flex-col'} ${hoverable ? 'pointer-events-auto' : ''}`}
+      <div aria-hidden="true" className={`flex items-center gap-2 ${beside ? 'flex-row' : 'flex-col'} ${hoverable ? 'pointer-events-auto' : ''}`}
         onPointerEnter={hoverable ? onKeep : undefined}
         onPointerLeave={hoverable ? onDismiss : undefined}
         onClick={hoverable ? onDismiss : undefined}
@@ -402,7 +400,7 @@ const CardPreview = ({
         {(rules || flavor || keys) && (
           <div
             className="rounded-lg bg-night-950/95 px-3 py-2 text-center ring-1 ring-white/10 shadow-[0_10px_24px_-8px_rgba(0,0,0,0.8)]"
-            style={{ width: beside ? CAPTION_ROW_W : Math.max(CAPTION_W, Math.round(CARD_W * zoom)) }}
+            style={{ width: beside ? (placement.captionW || CAPTION_ROW_W) : Math.max(CAPTION_W, Math.round(CARD_W * zoom)) }}
           >
             {rules && (
               <>
@@ -438,6 +436,19 @@ const CardPreview = ({
           </div>
         )}
       </div>
+      {/* A finger has no Escape key. The card stays aria-hidden (its slot
+          already says it); this control is the way to put it down. */}
+      {dismissible && (
+        <button
+          type="button"
+          aria-label="Close card preview"
+          onClick={onDismiss}
+          onPointerEnter={hoverable ? onKeep : undefined}
+          className={`pointer-events-auto absolute right-0 top-0 z-10 grid h-11 w-11 place-items-center rounded-full bg-night-950/95 text-plush-100 ring-1 ring-white/20 ${FOCUS_RING}`}
+        >
+          <X className="h-5 w-5" aria-hidden="true" />
+        </button>
+      )}
     </div>
   );
 };
@@ -3201,16 +3212,23 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   }, []);
   const keepPreview = useCallback(() => clearTimeout(hideTimerRef.current), []);
   // Any tap outside the raised card lowers it (a tap on another hand card
-  // then raises that one).
+  // then raises that one). A preview pinned by a long-press (the opening
+  // hand, where a tap throws a card back) goes the same way, unless the tap
+  // is the close control or the card it is about.
   useEffect(() => {
-    if (!raisedId) return undefined;
+    const pinned = preview?.via === 'pin' ? preview.id : null;
+    if (!raisedId && !pinned) return undefined;
     const onDown = (e) => {
-      if (e.target instanceof Element && e.target.closest(`[data-hand-id="${raisedId}"]`)) return;
+      if (!(e.target instanceof Element)) return;
+      if (e.target.closest('[data-card-preview]')) return;
+      if (raisedId && e.target.closest(`[data-hand-id="${raisedId}"]`)) return;
+      if (pinned && e.target.closest(`[data-hand-id="${pinned}"]`)) return;
       setRaisedId(null);
+      if (pinned) setPreview(null);
     };
     document.addEventListener('pointerdown', onDown, true);
     return () => document.removeEventListener('pointerdown', onDown, true);
-  }, [raisedId]);
+  }, [raisedId, preview]);
   useEffect(() => {
     if (gameOver || leaveMode) {
       clearTimeout(previewTimerRef.current);
@@ -3222,10 +3240,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // The pointer and focus handlers that open a card's preview. `hold` is
   // what holding a finger on the card does: 'preview' (a table card) opens
   // the preview for as long as the finger stays, 'raise' (a hand card) raises
-  // the card, as a first tap does, and it stays raised. Either way the click
-  // that ends the hold is swallowed, so reading Chuck's card mid-targeting
-  // does not also attack it, and reading a hand card never plays it.
-  const inspectHandlers = (p, { hold = null } = {}) => {
+  // the card, as a first tap does, and it stays raised, 'pin' (the opening
+  // hand, where a tap throws a card back) leaves the preview up until it is
+  // closed. Either way the click that ends the hold is swallowed, so reading
+  // Chuck's card mid-targeting does not also attack it, and reading a hand
+  // card never plays it. `hover` is off for the opening hand: a pointer
+  // resting on the card it was dealt under is not a request to read it.
+  const inspectHandlers = (p, { hold = null, hover = true } = {}) => {
     const endHold = () => {
       const lp = longPressRef.current;
       clearTimeout(lp.timer);
@@ -3247,6 +3268,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           if (hold === 'raise') {
             hidePreview();
             setRaisedId(p.id);
+          } else if (hold === 'pin') {
+            setRaisedId(null);
+            showPreview({ ...p, via: 'pin', anchor: p.from });
           } else {
             showPreview({ ...p, via: 'hold', anchor: p.from });
           }
@@ -3278,7 +3302,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       // The first card a mouse rests on waits PREVIEW_HOVER_MS; moving on to
       // the next while one is open swaps at once, as a row of tooltips does.
       onPointerEnter: (e) => {
-        if (e.pointerType !== 'mouse') return;
+        if (!hover || e.pointerType !== 'mouse') return;
         // While an attacker is picked, a card on your own side opens no hover
         // preview: below ~900px it would open over Chuck's row, on the very
         // targets, and swallow the click meant for one.
@@ -3317,6 +3341,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       lastDrawRef.current = `${gameId}-${step.state.turn}`;
       setMulliganOpen(false);
       setMulliganPicks(new Set());
+      setRaisedId(null);
+      setPreview(null);
       addToBattleLog(ids.size ? mulliganSwapLine(ids.size) : mulliganKeptLine());
       if (step.state.player.hand.length > before) {
         const drawn = step.state.player.hand[step.state.player.hand.length - 1];
@@ -3332,6 +3358,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     setPlayerDeck(next.deck);
     setMulliganOpen(false);
     setMulliganPicks(new Set());
+    setRaisedId(null);
+    setPreview(null);
     addToBattleLog(next.drawn ? mulliganSwapLine(next.drawn) : mulliganKeptLine());
     setDeckReady(true);
   };
@@ -3949,7 +3977,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   <span className="h-px flex-1 bg-gradient-to-r from-transparent to-brass-300/45" aria-hidden="true" />
                   <div
                     data-turn-plaque=""
-                    className={`shrink-0 rounded-lg px-3 sm:px-4 py-1 font-display font-extrabold text-sm sm:text-base whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_14px_-6px_rgba(0,0,0,0.8)] ${playerTurn ? 'text-night-950' : 'text-white'} ${banner ? 'invisible' : ''}`}
+                    className={`relative z-50 shrink-0 rounded-lg px-3 sm:px-4 py-1 font-display font-extrabold text-sm sm:text-base whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_14px_-6px_rgba(0,0,0,0.8)] ${playerTurn ? 'text-night-950' : 'text-white'} ${banner ? 'invisible' : ''}`}
                     style={{ background: playerTurn ? PLAQUE_BRASS : PLAQUE_CRIMSON }}
                   >
                     Turn {turnCount}
@@ -4116,7 +4144,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   boundary. Last call's is plain cold white: no colour of
                   the board's (brass for you, red for Chuck) is its. */}
               {banner && (
-                <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 z-30 flex -translate-y-1/2 justify-center">
+                <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 z-50 flex -translate-y-1/2 justify-center">
                   <div
                     key={banner.id}
                     data-banner={banner.lastCall ? 'last-call' : 'turn'}
@@ -4201,8 +4229,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   flavor={previewPlacement.kept.flavor ? previewCaption.flavor : ''}
                   keys={previewPlacement.kept.keys && previewKeys}
                   hoverable={previewTarget.via === 'hover'}
+                  dismissible
                   onKeep={keepPreview}
-                  onDismiss={() => hidePreview()}
+                  onDismiss={() => { hidePreview(); setRaisedId(null); }}
                   costDelta={previewTarget.from === 'hand' ? effectiveCost(previewCard, playerField) - previewCard.cost : 0}
                   // A hand card is not on the table yet, so no aura reaches it.
                   attackDelta={previewTarget.from === 'hand'
@@ -4498,13 +4527,32 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     className={`relative shrink-0 rounded-[10px] ${FOCUS_OUTLINE} ${playable || mulliganOpen ? 'cursor-pointer' : ''} ${picked ? 'ring-2 ring-brass-300' : ''} ${!mulliganOpen && !affordable
                       ? 'opacity-50 saturate-50'
                       : lit ? 'shadow-[0_0_16px_1px_rgba(251,191,36,0.4)]' : ''}`}
-                    {...inspectHandlers({ id: card.instanceId, from: 'hand' }, mulliganOpen ? {} : { hold: 'raise' })}
+                    {...inspectHandlers(
+                      { id: card.instanceId, from: 'hand' },
+                      mulliganOpen ? { hold: 'pin', hover: false } : { hold: 'raise' },
+                    )}
                     press={press}
                   >
                     {/* The face is said in words (CardWords). */}
                     <div aria-hidden="true">
-                      <TeddyCard teddy={card} cosmeticBorder={cosmeticBorder} lift={false} costDelta={cost - card.cost} />
+                      <TeddyCard
+                        teddy={card}
+                        cosmeticBorder={cosmeticBorder}
+                        lift={false}
+                        costDelta={cost - card.cost}
+                        hideName={index < playerHand.length - 1 && handFit.step < 88}
+                      />
                     </div>
+                    {index < playerHand.length - 1 && handFit.step < 88 && (
+                      <span
+                        data-hand-name=""
+                        aria-hidden="true"
+                        className="pointer-events-none absolute left-0.5 top-[22px] z-30 overflow-hidden rounded bg-night-950/90 px-0.5 py-0.5 font-display text-[10px] font-extrabold leading-[12px] text-white break-words"
+                        style={{ width: Math.max(40, handFit.step - 8), maxHeight: 96 }}
+                      >
+                        {card.name}
+                      </span>
+                    )}
                     {/* What the dimming says, too: pressed now, it is refused. */}
                     <CardWords id={`desc-hand-${card.instanceId}`} card={card} press={press}>
                       {`${describeCard(card, { cost })}${playable && !affordable ? ' Not enough energy.' : ''}`}

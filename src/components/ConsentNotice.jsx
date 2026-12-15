@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { readConsent, writeConsent } from '@/lib/consent';
 import { flagEnabled, loadFeatureFlags } from '@/lib/featureFlags';
@@ -40,6 +40,26 @@ const ConsentNotice = () => {
   }, []);
 
   const visible = choice === 'unknown' && bannerOn && !inBattle;
+  const barRef = useRef(null);
+
+  // The sign-in card pads itself by this, so its buttons sit above the bar
+  // instead of under it. Measured, because the note wraps differently at
+  // 320 and at 1280.
+  useLayoutEffect(() => {
+    const el = barRef.current;
+    if (!visible || !el) return undefined;
+    const write = () => {
+      document.documentElement.style.setProperty('--consent-bar', `${Math.ceil(el.getBoundingClientRect().height)}px`);
+    };
+    write();
+    if (typeof ResizeObserver === 'undefined') return () => document.documentElement.style.removeProperty('--consent-bar');
+    const ro = new ResizeObserver(write);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      document.documentElement.style.removeProperty('--consent-bar');
+    };
+  }, [visible]);
 
   useEffect(() => {
     if (visible) document.documentElement.dataset.consent = 'open';
@@ -70,7 +90,7 @@ const ConsentNotice = () => {
   };
 
   return (
-    <div className="fixed inset-x-0 bottom-0 z-40 border-t border-white/15 bg-night-950 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+    <div ref={barRef} className="fixed inset-x-0 bottom-0 z-40 border-t border-white/15 bg-night-950 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
       <div className="mx-auto flex w-full max-w-xl flex-col gap-3 sm:flex-row sm:items-center">
         <p id="consent-note" className="text-sm leading-snug text-plush-100">
           This game keeps its save on this device. If you allow it, we also count which parts of the bar get used — a match, the shop, a pack — with no name and no email. Refusing changes nothing you can play.

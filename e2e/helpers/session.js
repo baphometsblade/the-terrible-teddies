@@ -63,6 +63,9 @@ export const test = base.extend({
   // The cookie bar covers the bottom of the menu. Specs that are not about
   // the choice start with it already made, the way the door is seeded.
   consentGranted: [true, { option: true }],
+  // Specs that start a fight wait for End Turn. This one leaves the opening
+  // hand up, for a spec that is about that hand.
+  keepHand: [true, { option: true }],
   context: async ({ context, doorPassed, consentGranted }, use) => {
     if (doorPassed) {
       await context.addInitScript(([key, value]) => {
@@ -99,10 +102,10 @@ export const test = base.extend({
   // under it. A dispatched click runs the same onClick and touches neither.
   // One press at a time: two overlapping ticks both saw the button and both
   // pressed.
-  page: async ({ page }, use) => {
+  page: async ({ page, keepHand }, use) => {
     let stopped = false;
     let busy = false;
-    const timer = setInterval(() => {
+    const timer = keepHand ? setInterval(() => {
       if (stopped || busy) return;
       busy = true;
       const keep = page.getByRole('button', { name: 'Keep hand' });
@@ -110,7 +113,7 @@ export const test = base.extend({
         .then((visible) => (visible && !stopped ? keep.dispatchEvent('click', undefined, { timeout: 1000 }) : undefined))
         .catch(() => {})
         .finally(() => { busy = false; });
-    }, 150);
+    }, 150) : null;
     await use(page);
     stopped = true;
     clearInterval(timer);

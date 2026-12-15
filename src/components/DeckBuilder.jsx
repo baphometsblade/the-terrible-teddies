@@ -56,7 +56,7 @@ const COMPACT_ACTION =
 // the Collection's filters, with the same focus split: an outline on the
 // raised key (a ring would replace its shadow), the ring on the others.
 const SEG =
-  'inline-flex h-11 items-center justify-center rounded-lg px-3 text-[13px] font-semibold whitespace-nowrap ' +
+  'inline-flex h-11 min-w-11 items-center justify-center rounded-lg px-3 text-[13px] font-semibold whitespace-nowrap ' +
   'transition-colors';
 const seg = (on) => `${SEG} ${on ? `seg-on ${FOCUS_OUTLINE}` : `seg-off ${FOCUS_RING}`}`;
 

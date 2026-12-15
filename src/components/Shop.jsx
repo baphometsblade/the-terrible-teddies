@@ -569,7 +569,7 @@ const Shop = ({ onClose, initialTab = 'packs', onChallenges, onDailyRewards, onB
                   // claiming the tab role would also require tablist/tabpanel
                   // wiring and arrow-key navigation that is not implemented here.
                   aria-pressed={active}
-                  className={`flex-1 min-w-0 flex flex-col sm:flex-row items-center justify-start sm:justify-center gap-1 sm:gap-2 rounded-lg px-1 py-2 sm:py-2.5
+                  className={`flex-1 min-h-11 min-w-0 flex flex-col sm:flex-row items-center justify-start sm:justify-center gap-1 sm:gap-2 rounded-lg px-1 py-2 sm:py-2.5
                     font-display font-bold text-[13px] sm:text-[15px] leading-tight ${FOCUS_OUTLINE}
                     ${active ? 'seg-on' : 'seg-off'}`}
                 >
@@ -770,7 +770,7 @@ const Shop = ({ onClose, initialTab = 'packs', onChallenges, onDailyRewards, onB
                         type="button"
                         onClick={() => handleGemPurchase({ id: 'weekly_gem_pass', gems: 350, bonus: 0, price: 5.99 })}
                         disabled={processing}
-                        className={`${ACTION} btn-glass h-10 px-4 text-[15px] tabular-nums`}
+                        className={`${ACTION} btn-glass min-h-11 min-w-11 px-4 text-[15px] tabular-nums`}
                       >
                         $5.99
                       </button>
@@ -818,7 +818,7 @@ const Shop = ({ onClose, initialTab = 'packs', onChallenges, onDailyRewards, onB
                         // still says "Buy", and a screen reader announcing
                         // "Buy" hides that this extends a running booster.
                         aria-label={`${doublerActive ? 'Extend' : 'Buy'} Coin Doubler for ${doubler.price} gems`}
-                        className={`${ACTION} btn-glass h-10 px-4 text-[15px] tabular-nums`}
+                        className={`${ACTION} btn-glass min-h-11 min-w-11 px-4 text-[15px] tabular-nums`}
                       >
                         <Gem aria-hidden="true" className="w-4 h-4 text-fuchsia-300" strokeWidth={2.4} />
                         {doubler.price}{doublerActive ? ' · Extend' : ''}

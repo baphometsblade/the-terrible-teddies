@@ -48,41 +48,46 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }
       expect(first.y + first.height, 'first row of cards ends below the fold').toBeLessThanOrEqual(viewport.height);
     });
 
-    test('puts every filter on one row that scrolls sideways, all of it keyboard reachable', async ({ page }) => {
+    test('shows every filter chip whole once the row is scrolled, and says that it scrolls', async ({ page }) => {
       await openCollection(page);
       const strip = page.locator('[data-collection-filters]');
-      const keys = strip.getByRole('button');
+      const row = strip.locator('[data-filter-row]');
+      const keys = row.getByRole('button');
       const count = await keys.count();
       expect(count).toBe(2 + 4 + 6); // Show, Type, Rarity
-      const tops = await keys.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
-      expect(new Set(tops).size, `filter keys on ${new Set(tops).size} rows`).toBe(1);
+      const clipped = await row.evaluate((el) => {
+        const s = el.getBoundingClientRect();
+        return [...el.querySelectorAll('button')].filter((button) => {
+          const r = button.getBoundingClientRect();
+          return r.width < 44 || r.height < 44 || r.left < s.left - 1 || r.right > s.right + 1;
+        }).map((button) => button.textContent.trim());
+      });
+      if (clipped.length) await expect(strip.getByRole('button', { name: 'More filters' })).toBeVisible();
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, 'the filters push the page sideways').toBeLessThanOrEqual(1);
 
       // Tab from the first key to the last and back: each one takes the focus
-      // in turn, and the row scrolls it wholly into view, clear of the fade
-      // over the row's right-hand end. Every key, not just the last: snapping
-      // the row to its groups once left keys such as Special and Epic mostly
-      // off the strip with the focus on them.
-      const row = strip.locator('> div');
-      const offRow = async () => row.evaluate((el, fade) => {
+      // and the row scrolls it wholly into view.
+      const offStrip = async () => row.evaluate((el) => {
         const r = el.getBoundingClientRect();
         const k = document.activeElement.getBoundingClientRect();
-        return k.left < r.left - 0.5 || k.right > r.right - fade + 0.5 ? document.activeElement.textContent : null;
-      }, 24);
+        return k.left < r.left - 1 || k.right > r.right + 1 ? document.activeElement.textContent : null;
+      });
       await keys.first().focus();
       const missed = [];
       for (let i = 1; i < count; i++) {
         await page.keyboard.press('Tab');
         await expect(keys.nth(i)).toBeFocused();
-        const off = await offRow();
+        const off = await offStrip();
         if (off) missed.push(off);
       }
       for (let i = count - 2; i >= 0; i--) {
         await page.keyboard.press('Shift+Tab');
         await expect(keys.nth(i)).toBeFocused();
-        const off = await offRow();
+        const off = await offStrip();
         if (off) missed.push(off);
       }
-      expect(missed, 'focused filter keys not wholly shown in the row').toEqual([]);
+      expect(missed, 'focused filter keys not wholly shown').toEqual([]);
       const last = keys.nth(count - 1);
       await expect(last).toHaveText(/common/i);
       await last.focus();
@@ -152,7 +157,7 @@ test.describe('collection filters at the narrowest tablet width', () => {
     const s = await strip.boundingBox();
     // From sm the groups wrap instead of scrolling; the six rarity keys were
     // wider than the strip from 640 to 649px and ran out past both its edges.
-    const groups = await strip.locator('> div > div').evaluateAll((els) =>
+    const groups = await strip.locator('[data-filter-row] > div').evaluateAll((els) =>
       els.map((el) => { const r = el.getBoundingClientRect(); return [r.left, r.right]; }));
     expect(groups.length).toBe(3);
     for (const [left, right] of groups) {
