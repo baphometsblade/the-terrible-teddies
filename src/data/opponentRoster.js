@@ -2,6 +2,8 @@
 // reward verifier and the board both read this, and the verifier must not
 // pull the game store (or the Supabase client) into the edge function.
 
+import { liveDifficultyConfig } from '../lib/houseEngine.js';
+
 export const OPPONENT_GOONS = [
   { id: 101, name: "Repo Ted", attack: 3, defense: 2, type: 'action', cost: 2, ability: 'none', rarity: 'common', description: "Repossesses cars, couches and, once, a wedding cake. Mid-reception." },
   { id: 102, name: "Loan-Shark Larry", attack: 2, defense: 3, type: 'action', cost: 2, ability: 'taunt', rarity: 'common', description: "Four percent a week. The gold tooth is also collateral." },
@@ -17,12 +19,11 @@ export const OPPONENT_DECK_SIZE = 8;
 // Difficulty shapes the draw, not just the stat mods.
 // goonCount: how many named regulars make the cut.
 // rarities: the band the catalog fill is drawn from.
-// attackMod/defenseMod/healthMod: the original per-difficulty deltas.
-export const DIFFICULTY_CONFIG = Object.freeze({
-  easy: Object.freeze({ goonCount: 5, rarities: Object.freeze(['common', 'uncommon']), attackMod: -1, defenseMod: -1, healthMod: -5 }),
-  normal: Object.freeze({ goonCount: 4, rarities: Object.freeze(['common', 'uncommon', 'rare']), attackMod: 0, defenseMod: 0, healthMod: 0 }),
-  hard: Object.freeze({ goonCount: 2, rarities: Object.freeze(['rare', 'epic', 'legendary']), attackMod: 1, defenseMod: 1, healthMod: 5 }),
-});
+// attackMod/defenseMod/healthMod: the per-difficulty deltas.
+// The live table is house engine version 2. Version 1 (the numbers a ticket
+// with no engine field was dealt under) stays in houseEngine.js.
+
+export const DIFFICULTY_CONFIG = liveDifficultyConfig();
 
 export const OPPONENT_HEALTH_MOD_BY_DIFFICULTY = Object.fromEntries(
   Object.entries(DIFFICULTY_CONFIG).map(([k, v]) => [k, v.healthMod]),

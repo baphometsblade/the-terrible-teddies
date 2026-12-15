@@ -64,13 +64,13 @@ describe('the tutorial teaches the engine that actually ships', () => {
   });
 
   it('does not state a fixed HP for Chuck, whose health scales with difficulty', () => {
-    // Opponent health is 30 + healthMod (-5 easy / 0 normal / +5 hard), so any
+    // Opponent health is 30 + healthMod (-5 easy / +6 normal / +10 hard), so any
     // concrete "his NN HP" is wrong on two of the three difficulties.
     const claims = [...tutorialSrc.matchAll(/his\s+(\d+)\s*HP/gi)].map((m) => m[0]);
     expect(
       claims,
       `The tutorial states a fixed HP for Chuck (${claims.join(', ')}), but his ` +
-        `health is difficulty-scaled to 25 / 30 / 35.`
+        `health is difficulty-scaled to 25 / 36 / 40.`
     ).toEqual([]);
   });
 });
