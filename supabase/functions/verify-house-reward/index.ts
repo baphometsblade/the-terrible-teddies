@@ -1,4 +1,4 @@
-// Replays a house, practice, or nightly fight and pays the receipt.
+// Replays a house, practice, nightly, or ladder ghost fight and pays the receipt.
 // Deploy with `supabase functions deploy verify-house-reward`.
 // verify_jwt is on. The function checks the caller again.
 
@@ -10,6 +10,7 @@ import { rewardCatalog } from "../../../src/lib/houseCards.js";
 import { actionProofHash, replayHouseFight } from "../../../src/lib/houseBattle.js";
 import { engineFromDeal } from "../../../src/lib/houseEngine.js";
 import { MODIFIERS } from "../../../src/lib/dailyFight.js";
+import { prepareLadderDeal } from "../../../src/lib/ladderDeal.js";
 
 const url = Deno.env.get("SUPABASE_URL") ?? "";
 const anon = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -113,7 +114,47 @@ serve(async (req) => {
     const difficulty = typeof body.difficulty === "string" ? body.difficulty : "normal";
     const rule = typeof body.rule === "string" ? body.rule : "standard";
     const nightlyKey: string | null = typeof body.nightly === "string" ? body.nightly : null;
-    const kind = body.kind === "practice" ? "practice" : "house";
+    const kind = body.kind === "practice" ? "practice" : body.kind === "ladder" ? "ladder" : "house";
+    if (kind === "ladder") {
+      const matchId = typeof body.match_id === "string" ? body.match_id : "";
+      const loaded = await service.from("ladder_matches").select("id, deck, status").eq("id", matchId).eq("challenger_id", user).maybeSingle();
+      const match = loaded.data as { id?: string; deck?: unknown; status?: string } | null;
+      if (loaded.error || !match || match.status !== "open" || !Array.isArray(match.deck)) {
+        return json({ ok: false, reason: "match" }, 200, headers);
+      }
+      const probe = prepareLadderDeal({
+        matchId,
+        playerIds,
+        ghostDeck: match.deck as unknown[],
+        catalog,
+      });
+      if (!probe.ok) return json(probe, 200, headers);
+      const owned = await ownedIds(user);
+      if (!deckAllowed(playerIds, owned)) return json({ ok: false, reason: "deck" }, 200, headers);
+      const userClient = asUser(authHeader);
+      const issued = await userClient.rpc("issue_reward_ticket", { p_kind: "ladder" });
+      if (issued.error || !issued.data?.ticket_id) {
+        return json({ ok: false, reason: "issue" }, 200, headers);
+      }
+      if (issued.data.kind && issued.data.kind !== "ladder") {
+        return json({ ok: false, reason: "kind" }, 200, headers);
+      }
+      if (issued.data.deal?.opponent_ids) return json(issued.data, 200, headers);
+      const prepared = prepareLadderDeal({
+        matchId,
+        playerIds,
+        ghostDeck: match.deck as unknown[],
+        catalog,
+      });
+      if (!prepared.ok) return json(prepared, 200, headers);
+      const locked = await service.rpc("lock_reward_deal", {
+        p_user: user,
+        p_ticket: issued.data.ticket_id,
+        p_deal: prepared.deal,
+      });
+      if (locked.error || !locked.data?.ok) return json({ ok: false, reason: "lock" }, 200, headers);
+      return json(locked.data, 200, headers);
+    }
     const rows = await seasons();
     const probe = prepareHouseDeal({
       seed: 1,
@@ -165,8 +206,19 @@ serve(async (req) => {
     const ticket = loaded.data;
     const deal = ticket.deal;
     if (!deal?.opponent_ids || !deal?.player_ids) return json({ ok: false, reason: "unlocked" }, 200, headers);
+    let opponentIds = deal.opponent_ids;
+    if (ticket.kind === "ladder") {
+      const again = prepareLadderDeal({
+        matchId: deal.match_id,
+        playerIds: deal.player_ids,
+        ghostDeck: deal.ghost_deck,
+        catalog,
+      });
+      if (!again.ok || !again.deal) return json(again.ok ? { ok: false, reason: "deck" } : again, 200, headers);
+      opponentIds = again.deal.opponent_ids;
+    }
     const playerCards = lookupCards(catalog, deal.player_ids);
-    const opponentCards = lookupCards(catalog, deal.opponent_ids);
+    const opponentCards = lookupCards(catalog, opponentIds);
     if (!playerCards || !opponentCards) return json({ ok: false, reason: "deck" }, 200, headers);
     let played;
     try {
@@ -178,8 +230,9 @@ serve(async (req) => {
         ruleId: deal.rule,
         nightly: nightlyOf(deal),
         // A ticket locked before engine versions, or stamped with a version
-        // this deploy does not know, replays on the legacy table. A throw
-        // is a refused receipt, not a 500, and nothing is paid.
+        // this deploy does not know, replays on the legacy table. House and
+        // ladder tickets share that rule: a missing engine is 1. A throw is
+        // a refused receipt, not a 500, and nothing is paid.
         engine: engineFromDeal(deal.engine),
       }, actions);
     } catch {
