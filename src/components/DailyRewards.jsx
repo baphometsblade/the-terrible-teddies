@@ -12,7 +12,8 @@ import { SCRIM_PAD } from '@/lib/safeArea';
 import { Medallion, DialogClose } from '@/components/ui/game-chrome';
 import { getTimeUntilReset } from '@/lib/resetTimer';
 import { pickKicker, pickPaidSub, dayReadyTitle, CARD_DAY_LEAD_IN } from '@/lib/dailyLines';
-import { tomorrowLine } from '@/lib/nextStool';
+import { DAILY_CARD_SUBSTITUTE, tomorrowLine } from '@/lib/nextStool';
+import { hasAuthSession, parseCoinGrant } from '@/lib/coinGrants';
 import { collectiblePool } from '@/lib/seasons';
 import { plaqueBonus } from '@/lib/plaques';
 
@@ -281,8 +282,7 @@ const DailyRewards = ({ onClose }) => {
   const celebrateTimer = useRef(null);
   const holdTimer = useRef(null);
   const [holding, setHolding] = useState(false);
-  const claim = () => {
-    const paid = checkDailyLogin();
+  const settleClaim = (paid) => {
     setNow(new Date());
     // Null: already claimed (in another tab since this one opened), which
     // the panel now shows as done.
@@ -295,6 +295,40 @@ const DailyRewards = ({ onClose }) => {
     celebrateTimer.current = setTimeout(() => {
       celebrate({ particleCount: 100, spread: 70, origin: { y: 0.6 } });
     }, 250);
+  };
+  // No session: the local table, as before. A session asks the server, which
+  // names the coins. A missing function, or a stub that answers null, falls
+  // back to the local table. A server that accepted the claim is not followed
+  // by a second, client-chosen pile of the same coins.
+  const claim = () => {
+    if (!hasAuthSession()) {
+      settleClaim(checkDailyLogin());
+      return;
+    }
+    import('@/lib/coinGrantClient').then((m) => m.claimDailyBonus()).then((server) => {
+      const parsed = parseCoinGrant(server, 'daily');
+      if (server?.ok === true && !parsed) {
+        settleClaim(checkDailyLogin({ skipCoins: true }));
+        return;
+      }
+      if (!parsed || parsed.due === false) {
+        settleClaim(checkDailyLogin());
+        return;
+      }
+      const paid = checkDailyLogin({ skipCoins: true });
+      if (!paid) return;
+      const extra = (paid.plaqueCoins || 0) + (paid.substitutedCards || 0) * DAILY_CARD_SUBSTITUTE;
+      if (extra > 0) useGameStore.getState().addCoins(extra);
+      useGameStore.getState().reconcileCoinGrants(parsed.purse);
+      settleClaim({
+        ...paid,
+        coins: parsed.coins + extra,
+        consecutive: parsed.streak ?? paid.consecutive,
+      });
+    }).catch(() => {
+      if (useGameStore.getState().lastLoginDate === new Date().toDateString()) return;
+      settleClaim(checkDailyLogin());
+    });
   };
   // Cleared on unmount so a quick close doesn't burst confetti over the next screen.
   useEffect(() => () => {
@@ -521,8 +555,26 @@ const DailyRewards = ({ onClose }) => {
             <button
               type="button"
               onClick={() => {
-                const paid = claimMorningAfter();
-                if (paid) setPaidSub(paid.line);
+                const finish = (paid) => { if (paid) setPaidSub(paid.line); };
+                if (!hasAuthSession()) {
+                  finish(claimMorningAfter());
+                  return;
+                }
+                import('@/lib/coinGrantClient').then((m) => m.claimMorningBonus()).then((server) => {
+                  if (server?.ok === true && server.due === false) return;
+                  const parsed = parseCoinGrant(server, 'morning');
+                  if (!parsed || parsed.due === false) {
+                    finish(claimMorningAfter());
+                    return;
+                  }
+                  const paid = claimMorningAfter({ skipCoins: true });
+                  if (!paid) return;
+                  useGameStore.getState().reconcileCoinGrants(parsed.purse);
+                  finish(paid);
+                }).catch(() => {
+                  if (useGameStore.getState().morningAfterDate === new Date().toDateString()) return;
+                  finish(claimMorningAfter());
+                });
               }}
               className={`btn-glass mt-3 inline-flex h-11 w-full items-center justify-center rounded-xl font-display text-sm font-bold ${FOCUS_OUTLINE}`}
             >

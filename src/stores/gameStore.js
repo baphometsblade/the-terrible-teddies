@@ -52,6 +52,7 @@ import { weightedPick, weightedRows } from '@/lib/packRoll';
 import { BUNDLED_SEASON_IDS, evergreenCards } from '@/data/seasonsCatalog';
 import { bumpSeasonQuest, normalizeSeasonQuest, questReady, questsFor } from '@/lib/seasonQuests';
 import { PARTY_DOOR_COINS, PARTY_PURSE_CAP } from '@/lib/partyDoor';
+import { GRANT_PURSE_CAP, grantPurseDelta } from '@/lib/coinGrants';
 
 export const ALL_CARDS = [
   // Common (Starter Cards)
@@ -305,6 +306,9 @@ const initialState = {
   // credit only the rise above this, so a door taken on another device
   // lands once and a re-read cannot pay it again. Reset keeps the mark.
   lastSyncedPartyCoins: 0,
+  // Coins already credited from claim_daily_bonus / claim_morning_bonus.
+  // Only the rise above this is added, so a repeated receipt cannot pay twice.
+  lastSyncedGrantCoins: 0,
   // Which account this save belongs to. The persisted store is one device-wide
   // localStorage key, so without an owner stamp a second account signing in on
   // the same device inherits the first player's coins, cards, level AND their
@@ -665,7 +669,7 @@ export const normalizeSave = (persisted) => {
   for (const k of ['coins', 'gems', 'xp', 'level', 'cardPacks', 'premiumPacks',
     'legendaryPacks', 'weekWins', 'weekCoinsEarned', 'weekStreak', 'weekBestStreak', 'weekNewCards',
     'consecutiveLogins', 'totalWins', 'totalLosses', 'currentWinStreak', 'bestWinStreak',
-    'lastSyncedServerGems', 'lastSyncedPartyCoins', 'cloudRev', 'gemDebt', 'dailyStreak', 'dailyBest',
+    'lastSyncedServerGems', 'lastSyncedPartyCoins', 'lastSyncedGrantCoins', 'cloudRev', 'gemDebt', 'dailyStreak', 'dailyBest',
     'comebackWins', 'streakShields', 'weekBattles', 'weekDamage', 'weekCards',
     'packPity', 'packOpens', 'packCoinSpent', 'packCoinBack', 'sellbackToday',
     'earnedOpensToday', 'skipsToday', 'paidRerollsToday', 'crawlGateUntil', 'weekPvpWins']) {
@@ -697,6 +701,10 @@ export const normalizeSave = (persisted) => {
     const whole = Number.isInteger(s.lastSyncedPartyCoins) ? s.lastSyncedPartyCoins : 0;
     const stepped = whole - (whole % PARTY_DOOR_COINS);
     s.lastSyncedPartyCoins = Math.min(PARTY_PURSE_CAP, Math.max(0, stepped));
+  }
+  {
+    const whole = Number.isInteger(s.lastSyncedGrantCoins) ? s.lastSyncedGrantCoins : 0;
+    s.lastSyncedGrantCoins = Math.min(GRANT_PURSE_CAP, Math.max(0, whole));
   }
   s.pendingGemCharges = Array.isArray(persisted?.pendingGemCharges)
     ? persisted.pendingGemCharges.filter((n) => typeof n === 'number' && n > 0 && n < 100000).slice(0, 20)
@@ -999,6 +1007,17 @@ export const useGameStore = create(
         if (forUserId && state.ownerUserId && state.ownerUserId !== forUserId) return;
         const delta = purse - state.lastSyncedPartyCoins;
         if (delta > 0) set({ coins: state.coins + delta, lastSyncedPartyCoins: purse });
+      },
+
+      // Daily and morning coins the server computed. A purse that is not a
+      // whole number inside the cap, or that does not rise, adds nothing.
+      reconcileCoinGrants: (purse, forUserId = null) => {
+        const state = get();
+        if (forUserId && state.ownerUserId && state.ownerUserId !== forUserId) return 0;
+        const delta = grantPurseDelta(purse, state.lastSyncedGrantCoins);
+        if (delta <= 0) return 0;
+        set({ coins: state.coins + delta, lastSyncedGrantCoins: purse });
+        return delta;
       },
       spendGems: (amount) => {
         const state = get();
@@ -1584,7 +1603,7 @@ export const useGameStore = create(
         set({ ...patch, claimedChallenges: claimed });
       },
 
-      checkDailyLogin: () => {
+      checkDailyLogin: ({ skipCoins = false } = {}) => {
         const state = get();
         const now = new Date();
         const today = now.toDateString();
@@ -1617,7 +1636,9 @@ export const useGameStore = create(
           lastLoginDate: today,
           consecutiveLogins: newConsecutive,
           streakShields: resolution.shields,
-          coins: state.coins + grant.coins,
+          // The server receipt is the coin grant when the caller asks to skip.
+          // Gems, cards and packs still come from this claim.
+          coins: state.coins + (skipCoins ? 0 : grant.coins),
           ...creditGems(state, grant.gems),
           cardPacks: state.cardPacks + grant.packs,
           ...(state.firstSeenDate ? {} : { firstSeenDate: today }),
@@ -1842,11 +1863,14 @@ export const useGameStore = create(
         return reward;
       },
 
-      claimMorningAfter: () => {
+      claimMorningAfter: ({ skipCoins = false } = {}) => {
         const now = new Date();
         const state = get();
         if (!morningAfterDue(state, now)) return null;
-        set({ morningAfterDate: now.toDateString(), coins: state.coins + MORNING_AFTER.coins });
+        set({
+          morningAfterDate: now.toDateString(),
+          coins: state.coins + (skipCoins ? 0 : MORNING_AFTER.coins),
+        });
         return { coins: MORNING_AFTER.coins, name: MORNING_AFTER.name, line: MORNING_AFTER.line };
       },
 
@@ -2196,6 +2220,28 @@ export const useGameStore = create(
           const current = typeof state.coinDoublerExpiresAt === 'number' ? state.coinDoublerExpiresAt : 0;
           const from = Math.max(Date.now(), current);
           set({ coinDoublerExpiresAt: from + item.durationHours * 60 * 60 * 1000 });
+          // The server span is what the leaderboard doubles from. It charges
+          // user_gems and names the end. A refusal leaves the local window,
+          // which does not move the leaderboard. Vitest does not place the call.
+          if (import.meta.env.MODE !== 'test') {
+            const nonce = `doubler-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+            const price = item.price;
+            set((s) => ({ pendingGemCharges: [...(s.pendingGemCharges || []), price].slice(-20) }));
+            import('@/lib/coinGrantClient').then((m) => m.extendCoinDoubler(nonce)).then((data) => {
+              if (data?.ok && typeof data.balance === 'number') {
+                get().adoptConvenienceReceipt(data, price);
+                const ends = Date.parse(data.ends_at);
+                if (Number.isFinite(ends)) set({ coinDoublerExpiresAt: ends });
+              } else {
+                set((s) => {
+                  const pending = [...(s.pendingGemCharges || [])];
+                  const at = pending.lastIndexOf(price);
+                  if (at >= 0) pending.splice(at, 1);
+                  return { pendingGemCharges: pending };
+                });
+              }
+            }).catch(() => {});
+          }
           return { success: true, message: `${item.name} active for ${item.durationHours}h.`, type: item.type };
         }
 
@@ -2275,6 +2321,9 @@ export const useGameStore = create(
         // Same rule as the gem mark: wiping it would pay every door again
         // on the next reconcile, after the reset had already taken the coins.
         lastSyncedPartyCoins: get().lastSyncedPartyCoins,
+        // Same rule: wiping the grant mark would pay every server daily and
+        // morning bonus again on the next receipt.
+        lastSyncedGrantCoins: get().lastSyncedGrantCoins,
         // And the cloud save's bookkeeping, so the reset reaches the account
         // as an ordinary change from the rev this device was in step with.
         // Zeroed, the reset save would read as one this device never synced,
@@ -2296,7 +2345,8 @@ export const useGameStore = create(
       storage: createJSONStorage(() => browserLocalStorage()),
       // 6 is the polish wardrobe. 7 runs normalizeSave for the back room.
       // 8 records the party-door purse mark.
-      version: 8,
+      // 9 records the server daily/morning coin purse.
+      version: 9,
       // Don't persist in-flight UI state
       partialize: (state) => {
         const {

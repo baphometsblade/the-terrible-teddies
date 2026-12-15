@@ -948,12 +948,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       // closes the streak exploit even mid-unload. The server syncs are best-effort.
       abandonRewardsRef.current = useGameStore.getState()
         .recordBattleResult(false, stats.damageDealt, stats.healingDone, hp, stats.cardsPlayed);
-      // The coins actually granted, not a hardcoded 5. recordBattleResult
-      // returns what it credited, which is 10 rather than 5 while the Coin
-      // Doubler is active — and sync_battle_result does
-      // `coins = coins + GREATEST(p_coins_earned, 0)`, so passing the literal
-      // drifted the server total 5 low on every abandoned battle. Both
-      // non-abandon call sites already pass their real coinsGain.
+      // The coins the local save granted. sync_battle_result still takes
+      // p_coins_earned so a server that has not applied the grant migration
+      // keeps the old credit. Once that migration is on, the argument is
+      // discarded and the formula (and a server doubler span) is the grant.
       const abandonCoins = abandonRewardsRef.current?.coinsGain ?? 5;
       // A practice hand is a guest's and stays on this device. It never
       // reaches an account's row, not even one whose session has turned up
