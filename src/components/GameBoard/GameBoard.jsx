@@ -26,11 +26,12 @@ import { PRACTICE, practiceResult } from '@/lib/practice';
 import { fatigueForEmptyDraw, fatigueLine } from '@/lib/fatigue';
 import { applyMulligan, mulliganKeptLine, mulliganOpponentDeck, mulliganOpponentLine, mulliganSwapLine } from '@/lib/mulligan';
 import { anchorCoachTarget } from '@/lib/coachAnchor';
-import { MODIFIERS, liveNightlyStreak, nightlyReturn, shouldFatigue } from '@/lib/dailyFight';
+import { MODIFIERS, liveNightlyStreak, nightlyReturn } from '@/lib/dailyFight';
 import { syncBattleResult, syncPlayerLevel } from '../../utils/supabaseClient';
 import { closeRewardTicket } from '@/lib/packSync';
 import { armRewardTicket, createRewardSlot, settleRewardTicket } from '@/lib/rewardTicket';
 import { applyHouseIntent, createHouseFight } from '@/lib/houseBattle';
+import { capSwings, difficultyProfile, fatigueDue, HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
 import { consumeHouseDeal, requestVerifiedHouseDeal, verifyHouseResult } from '@/lib/houseClient';
 import { OPPONENT_GOONS } from '@/data/opponentRoster';
 import { OPPONENT_ENERGY_BY_DIFFICULTY } from '../../utils/opponentAI';
@@ -1358,6 +1359,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           difficulty: issued.deal.difficulty,
           ruleId: issued.deal.rule,
           nightly,
+          engine: issued.deal.engine,
         });
         fight.ticketId = issued.ticket_id;
         fightRef.current = fight;
@@ -1697,10 +1699,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     lastDrawRef.current = drawKey;
 
     const spec = dailyRef.current;
-    const clock = shouldFatigue({
+    const clock = fatigueDue({
       deckEmpty: playerDeck.length === 0,
       turn: turnCount,
-      fatigueFromTurn: spec?.modifier.fatigueFromTurn,
+      nightlyFrom: spec?.modifier.fatigueFromTurn,
+      profileFrom: difficultyProfile(HOUSE_ENGINE_VERSION, dealtDifficultyRef.current).fatigueFromTurn,
     });
     if (clock) {
       const amount = fatigueForEmptyDraw(playerFatigueRef.current);
@@ -2357,10 +2360,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // An empty deck is a draw he cannot make. Fatigue lands before he plays
     // or swings, and a lethal one ends the turn so the corpse does not also attack.
     const spec = dailyRef.current;
-    const clock = shouldFatigue({
+    const clock = fatigueDue({
       deckEmpty: opponentDeck.length === 0,
       turn: turnCount,
-      fatigueFromTurn: spec?.modifier.fatigueFromTurn,
+      nightlyFrom: spec?.modifier.fatigueFromTurn,
+      profileFrom: difficultyProfile(HOUSE_ENGINE_VERSION, dealtDifficultyRef.current).fatigueFromTurn,
     });
     if (clock) {
       const amount = fatigueForEmptyDraw(opponentFatigueRef.current);
@@ -2531,7 +2535,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       // so a royal the opponent dropped this turn buffs its other attackers.
       // Quickies played this turn join the wave; other arrivals stay sick.
       const auraField = waveOpp;
-      const swingers = orderAttackers({
+      const swingCap = difficultyProfile(HOUSE_ENGINE_VERSION, dealtDifficultyRef.current).swings;
+      const ordered = orderAttackers({
         difficulty: dealtDifficultyRef.current,
         attackers: waveOpp.filter(canAttack),
         attackerField: auraField,
@@ -2539,6 +2544,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         health: opponentSide.health,
         bonus: houseRule.damage || 0,
       });
+      const swingers = capSwings(ordered, swingCap);
 
       swingers.forEach((card, index) => {
         // Creature blockers (taunt/protect/normal) must be dealt with first.

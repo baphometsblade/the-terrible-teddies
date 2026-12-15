@@ -8,6 +8,7 @@ import { userIdFromAuth } from "../_shared/jwt.ts";
 import { HOUSE_STARTER_IDS, lookupCards, prepareHouseDeal } from "../../../src/lib/houseDeal.js";
 import { rewardCatalog } from "../../../src/lib/houseCards.js";
 import { actionProofHash, replayHouseFight } from "../../../src/lib/houseBattle.js";
+import { engineFromDeal } from "../../../src/lib/houseEngine.js";
 import { MODIFIERS } from "../../../src/lib/dailyFight.js";
 
 const url = Deno.env.get("SUPABASE_URL") ?? "";
@@ -167,14 +168,23 @@ serve(async (req) => {
     const playerCards = lookupCards(catalog, deal.player_ids);
     const opponentCards = lookupCards(catalog, deal.opponent_ids);
     if (!playerCards || !opponentCards) return json({ ok: false, reason: "deck" }, 200, headers);
-    const played = replayHouseFight({
-      seed: ticket.seed,
-      playerCards,
-      opponentCards,
-      difficulty: deal.difficulty,
-      ruleId: deal.rule,
-      nightly: nightlyOf(deal),
-    }, actions);
+    let played;
+    try {
+      played = replayHouseFight({
+        seed: ticket.seed,
+        playerCards,
+        opponentCards,
+        difficulty: deal.difficulty,
+        ruleId: deal.rule,
+        nightly: nightlyOf(deal),
+        // A ticket locked before engine versions, or stamped with a version
+        // this deploy does not know, replays on the legacy table. A throw
+        // is a refused receipt, not a 500, and nothing is paid.
+        engine: engineFromDeal(deal.engine),
+      }, actions);
+    } catch {
+      return json({ ok: false, reason: "legacy" }, 200, headers);
+    }
     if (!played.ok) return json({ ok: false, reason: played.reason || "illegal" }, 200, headers);
     if (played.state.phase !== "over") return json({ ok: false, reason: "unfinished" }, 200, headers);
     const applied = await service.rpc("apply_verified_house_reward", {

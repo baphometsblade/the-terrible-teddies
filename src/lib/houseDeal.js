@@ -11,6 +11,7 @@ import {
 import { CREWS, MODIFIERS, dailyFightFor } from './dailyFight.js';
 import { NAUGHTY_CREW } from '../data/naughtyList.js';
 import { HOUSE_RULES } from './houseRules.js';
+import { difficultyProfile, engineVersion, HOUSE_ENGINE_VERSION } from './houseEngine.js';
 
 export const HOUSE_STARTER_IDS = Object.freeze([1, 6, 30, 40, 9, 8, 7, 41, 13, 11]);
 const HOUSE_ONLY = new Set([101, 102, 103, 104, 105, 106, 108, 109]);
@@ -56,8 +57,8 @@ export function fightPool(catalog, seasons = []) {
  * Eight ids and a crew name. `rng` is `() => number` in [0, 1). The ids are
  * the pre-shuffle set: named regulars first, then the catalog fill.
  */
-export function rollOpponentIds(catalog, difficulty, rng) {
-  const config = DIFFICULTY_CONFIG[difficulty] || DIFFICULTY_CONFIG.normal;
+export function rollOpponentIds(catalog, difficulty, rng, engine = HOUSE_ENGINE_VERSION) {
+  const config = difficultyProfile(engineVersion(engine), difficulty) || difficultyProfile(engineVersion(engine), 'normal');
   const goonPool = sample(OPPONENT_GOONS, Math.min(config.goonCount, OPPONENT_GOONS.length), rng);
   const live = (catalog || []).filter((card) => card && card.type === 'action');
   let band = live.filter((card) => config.rarities.includes(card.rarity));
@@ -103,6 +104,7 @@ function asId(value) {
  *   catalog?: object[],
  *   seasons?: { status?: string, card_ids?: string[] }[],
  *   now?: Date,
+ *   engine?: number,
  * }} args
  * @returns {{ ok: true, deal: object, nightly: object | null } | { ok: false, reason: string }}
  */
@@ -115,7 +117,9 @@ export function prepareHouseDeal({
   catalog,
   seasons = [],
   now = new Date(),
+  engine = HOUSE_ENGINE_VERSION,
 }) {
+  const version = engineVersion(engine);
   const diff = DIFFICULTY_CONFIG[difficulty] ? difficulty : null;
   if (!diff) return { ok: false, reason: 'difficulty' };
   if (!RULES.has(rule)) return { ok: false, reason: 'rule' };
@@ -148,7 +152,7 @@ export function prepareHouseDeal({
     nightly = fight.modifier;
     if (opponentIds.some((id) => !known.has(String(id)))) return { ok: false, reason: 'crew' };
   } else {
-    const set = rollOpponentIds(fightPool(catalog, seasons), diff, mulberry((seed >>> 0) ^ 0x9E3779B9));
+    const set = rollOpponentIds(fightPool(catalog, seasons), diff, mulberry((seed >>> 0) ^ 0x9E3779B9), version);
     opponentIds = set.ids;
     crewName = set.crewName;
   }
@@ -163,6 +167,7 @@ export function prepareHouseDeal({
       nightly: nightly ? nightlyKey : null,
       modifier: nightly ? nightly.id : null,
       crew: crewName,
+      engine: version,
     },
     nightly,
   };
