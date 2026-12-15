@@ -364,10 +364,18 @@ function AppScreens() {
   const openShop = (tab = 'packs') => { setShopTab(tab); setShowShop(true); };
 
   // A ladder result is attested once. The import stays off the boot path.
+  // A locked deal is already paid by the replay; that receipt is shown here
+  // and is not reported again.
   const reportBrawl = useCallback((matchId, won, taunt) => {
     import('./lib/social/client')
       .then(({ reportLadderResult }) => reportLadderResult(matchId, won, undefined, taunt))
       .then((receipt) => { if (receipt) setSocialReceipt(receipt); })
+      .catch(() => setSocialReceipt({ ok: false, reason: 'unreachable' }));
+  }, []);
+  const noteVerifiedBrawl = useCallback((matchId, receipt, taunt) => {
+    import('./lib/social/client')
+      .then(({ finishVerifiedLadder }) => finishVerifiedLadder(matchId, receipt, taunt))
+      .then((row) => { if (row) setSocialReceipt(row); })
       .catch(() => setSocialReceipt({ ok: false, reason: 'unreachable' }));
   }, []);
   const startBrawl = useCallback((spec) => {
@@ -375,9 +383,13 @@ function AppScreens() {
     setShowSocial(false);
     setShowLeaderboard(false);
     setDailySpec(null);
-    setBrawl({ ...spec, onSettled: (won, taunt) => reportBrawl(spec.matchId, won, taunt) });
+    setBrawl({
+      ...spec,
+      onSettled: (won, taunt) => reportBrawl(spec.matchId, won, taunt),
+      onVerified: (receipt, taunt) => noteVerifiedBrawl(spec.matchId, receipt, taunt),
+    });
     navigateTo('game');
-  }, [navigateTo, reportBrawl]);
+  }, [navigateTo, reportBrawl, noteVerifiedBrawl]);
   const leaveBrawl = useCallback(() => {
     const wasBrawl = Boolean(brawl);
     setBrawl(null);

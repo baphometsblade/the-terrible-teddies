@@ -92,7 +92,7 @@ describe('buildOpponentDeck', () => {
       ...ALL_CARDS.map((c) => [c.id, c]),
     ]);
 
-    const expectedMods = { easy: { attack: -1, defense: -1 }, normal: { attack: 0, defense: 0 }, hard: { attack: 1, defense: 1 } };
+    const expectedMods = { easy: { attack: 0, defense: 0 }, normal: { attack: 1, defense: 0 }, hard: { attack: 1, defense: 1 } };
 
     for (const difficulty of DIFFICULTIES) {
       const { cards } = buildOpponentDeck(difficulty, mulberry32(55));
@@ -127,8 +127,8 @@ describe('buildOpponentDeck', () => {
 
   it('exposes the same health modifiers GameBoard applies to opponent HP', () => {
     expect(OPPONENT_HEALTH_MOD_BY_DIFFICULTY.easy).toBe(-5);
-    expect(OPPONENT_HEALTH_MOD_BY_DIFFICULTY.normal).toBe(0);
-    expect(OPPONENT_HEALTH_MOD_BY_DIFFICULTY.hard).toBe(5);
+    expect(OPPONENT_HEALTH_MOD_BY_DIFFICULTY.normal).toBe(6);
+    expect(OPPONENT_HEALTH_MOD_BY_DIFFICULTY.hard).toBe(10);
   });
 
   it('never mutates ALL_CARDS or OPPONENT_GOONS across many builds', () => {

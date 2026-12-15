@@ -26,12 +26,14 @@ import { PRACTICE, practiceResult } from '@/lib/practice';
 import { fatigueForEmptyDraw, fatigueLine } from '@/lib/fatigue';
 import { applyMulligan, mulliganKeptLine, mulliganOpponentDeck, mulliganOpponentLine, mulliganSwapLine } from '@/lib/mulligan';
 import { anchorCoachTarget } from '@/lib/coachAnchor';
-import { MODIFIERS, liveNightlyStreak, nightlyReturn, shouldFatigue } from '@/lib/dailyFight';
+import { MODIFIERS, liveNightlyStreak, nightlyReturn } from '@/lib/dailyFight';
 import { syncBattleResult, syncPlayerLevel } from '../../utils/supabaseClient';
 import { closeRewardTicket } from '@/lib/packSync';
 import { armRewardTicket, createRewardSlot, settleRewardTicket } from '@/lib/rewardTicket';
 import { applyHouseIntent, createHouseFight } from '@/lib/houseBattle';
+import { capSwings, difficultyProfile, engineFromDeal, fatigueDue, HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
 import { consumeHouseDeal, requestVerifiedHouseDeal, verifyHouseResult } from '@/lib/houseClient';
+import { ladderResultPath } from '@/lib/ladderDeal';
 import { OPPONENT_GOONS } from '@/data/opponentRoster';
 import { OPPONENT_ENERGY_BY_DIFFICULTY } from '../../utils/opponentAI';
 import { planOpponentPlays, planAttackTarget, orderAttackers, mindLine, holdLine } from '../../utils/opponentMind';
@@ -654,8 +656,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   brawlRef.current = brawl;
   const practiceRef = useRef(practice);
   practiceRef.current = practice;
-  // The server ticket for this house or practice fight. A ladder brawl has
-  // its own ticket and does not open one of these.
+  // The server ticket for this fight. A ladder brawl uses the same ticket
+  // when the server locked the ghost deck. With no lock, the old report
+  // still attests the result.
   const rewardRef = useRef(createRewardSlot());
   // Set only when the server locked a seed. The legacy deal leaves it null.
   const fightRef = useRef(null);
@@ -669,6 +672,30 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     if (!spec || brawlSettledRef.current) return false;
     brawlSettledRef.current = true;
     abandonHandledRef.current = true;
+    const fight = fightRef.current;
+    // A locked ghost deal is paid by the replay. The attested report would
+    // be a second writer, and the server refuses it.
+    if (fight?.verifiedLadder && fight.ticketId) {
+      let actions = fight.actions || [];
+      if (fight.phase !== 'over') {
+        let state = fight;
+        if (state.phase === 'mulligan') {
+          const kept = applyHouseIntent(state, { t: 'mulligan', toss: [] });
+          if (kept.ok) state = kept.state;
+        }
+        const step = applyHouseIntent(state, { t: 'concede' });
+        if (step.ok) {
+          fightRef.current = step.state;
+          actions = step.state.actions;
+        }
+      }
+      const taunt = tauntRef.current;
+      verifyHouseResult(fight.ticketId, actions).then((receipt) => {
+        if (!receipt || receipt.reason === 'early' || receipt.reason === 'slow') return;
+        if (typeof spec.onVerified === 'function') spec.onVerified(receipt, taunt);
+      }).catch(() => {});
+      return true;
+    }
     if (typeof spec.onSettled === 'function') spec.onSettled(won, tauntRef.current);
     return true;
   };
@@ -918,7 +945,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       const { gameOver: over, deckReady: ready, playerHealth: hp } = liveRef.current;
       if (over || !ready || abandonHandledRef.current) return;
       // A ladder ticket books the walk-away itself and does not pay the till,
-      // the streak or the challenges. One result, attested to the server.
+      // the streak or the challenges. A locked deal is replayed; an old
+      // client still attests. Either way it is one result.
       if (settleBrawl(false)) return;
       abandonHandledRef.current = true;
       if (!rewardRef.current.settled) {
@@ -1328,8 +1356,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     const brawlSpec = brawlRef.current;
     const ruleNow = (dailyRef.current || brawlSpec) ? STANDARD_RULE : readHouseRule();
     let issued = null;
+    const committed = cardsForDeck(currentDeck);
     if (!brawlSpec) {
-      const committed = cardsForDeck(currentDeck);
       issued = await armRewardTicket(
         rewardRef.current,
         practiceRef.current ? 'practice' : 'house',
@@ -1339,6 +1367,16 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           difficulty: aiDifficulty,
           rule: ruleNow.id,
           nightly: dailyRef.current?.key || null,
+        }),
+      );
+    } else if (brawlSpec.matchId) {
+      issued = await armRewardTicket(
+        rewardRef.current,
+        'ladder',
+        () => requestVerifiedHouseDeal({
+          kind: 'ladder',
+          match_id: brawlSpec.matchId,
+          player_ids: committed.map((card) => card.id),
         }),
       );
     }
@@ -1356,8 +1394,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           difficulty: issued.deal.difficulty,
           ruleId: issued.deal.rule,
           nightly,
+          // A deal locked by the function before engine versions has no
+          // engine field. That fight was dealt on the old table, so it plays
+          // engine 1, the same version the verifier replays it on.
+          engine: engineFromDeal(issued.deal.engine),
         });
         fight.ticketId = issued.ticket_id;
+        fight.verifiedLadder = Boolean(brawlSpec) && ladderResultPath(issued.deal) === 'verify';
         fightRef.current = fight;
         consumeHouseDeal();
         mvpRef.current = {};
@@ -1367,9 +1410,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         setPlayerMomentum(0);
         const coach = useGameStore.getState();
         if (coach.coachNextFight) useGameStore.setState({ coachNextFight: false });
-        setCoachArmed(!dailyRef.current && ((issued.deal.difficulty === 'easy' && !coach.firstFightSeen) || coach.coachNextFight === true));
-        dealtDifficultyRef.current = issued.deal.difficulty || aiDifficulty;
-        const crewName = issued.deal.crew || 'the crew';
+        const ghost = Boolean(brawlSpec);
+        setCoachArmed(!ghost && !dailyRef.current && ((issued.deal.difficulty === 'easy' && !coach.firstFightSeen) || coach.coachNextFight === true));
+        dealtDifficultyRef.current = ghost ? 'normal' : (issued.deal.difficulty || aiDifficulty);
+        const crewName = ghost ? (brawlSpec.label || 'a saved deck') : (issued.deal.crew || 'the crew');
         setHouseRule(nightly ? STANDARD_RULE : houseRuleById(issued.deal.rule));
         setPlayerHealth(fight.player.hp);
         setOpponentHealth(fight.opponent.hp);
@@ -1389,11 +1433,17 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         setDeckReady(false);
         setTurnSlip(emptySlip());
         setFoeNote('');
-        const intro = [`${OPPONENT_NAME} slams his deck on the table with ${crewName} at his back. Difficulty: ${(issued.deal.difficulty || aiDifficulty).toUpperCase()} ${crewTaunt(crewName)}`];
-        if (!nightly) intro.push(mindLine(issued.deal.difficulty || aiDifficulty));
-        if (issued.deal.rule && issued.deal.rule !== 'standard') {
+        const intro = [ghost
+          ? `${brawlSpec.rivalName || 'A rival'} stepped out. The deck stayed. Still warm.`
+          : `${OPPONENT_NAME} slams his deck on the table with ${crewName} at his back. Difficulty: ${(issued.deal.difficulty || aiDifficulty).toUpperCase()} ${crewTaunt(crewName)}`];
+        if (!ghost && !nightly) intro.push(mindLine(issued.deal.difficulty || aiDifficulty));
+        if (!ghost && issued.deal.rule && issued.deal.rule !== 'standard') {
           const rule = houseRuleById(issued.deal.rule);
           if (rule.blurb) intro.push(rule.blurb);
+        }
+        if (ghost) {
+          const greeting = tauntLine(brawlSpec.greeting);
+          if (greeting) intro.push(greeting);
         }
         if (nightly) intro.push(`${nightly.name}. ${nightly.rules}`);
         startBattleLog(intro);
@@ -1401,10 +1451,19 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         addToBattleLog('Your turn. Make it hurt.');
         return;
       }
+      if (brawlSpec && ladderResultPath(issued.deal) === 'verify') {
+        verifyHouseResult(issued.ticket_id, [{ t: 'mulligan', toss: [] }, { t: 'concede' }]).catch(() => {});
+        brawlSettledRef.current = true;
+        abandonHandledRef.current = true;
+        startBattleLog(['The deck would not lock. The fight is a loss.']);
+        return;
+      }
       closeRewardTicket(issued.ticket_id).catch(() => {});
     }
     if (cancel) return;
-    // A saved deck is piloted at normal, whatever the player has Chuck set to.
+    // No locked deal. A saved deck is piloted at normal on the live engine
+    // (version 2: energy, fatigue onset, and the swing cap below), whatever
+    // the player has Chuck set to. A locked ticket never reaches here.
     dealtDifficultyRef.current = brawlSpec ? 'normal' : aiDifficulty;
     // Build player deck from store's currentDeck (card IDs mapped to ALL_CARDS)
     const playerDeckCards = currentDeck
@@ -1569,8 +1628,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       settleResultCopy(true);
       playSound('victory');
 
-      // A ladder ticket attests the result and stops there: no coins, no XP,
-      // no challenge credit. Chuck's fights still pay the till.
+      // The ladder takes the finish. A locked deal is replayed; an old client
+      // still attests. Neither pays the till, the streak or the challenges.
       if (settleBrawl(true)) {
         setBattleRewards(rewardsFrom(null, battleStatsRef.current));
       } else {
@@ -1695,10 +1754,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     lastDrawRef.current = drawKey;
 
     const spec = dailyRef.current;
-    const clock = shouldFatigue({
+    const clock = fatigueDue({
       deckEmpty: playerDeck.length === 0,
       turn: turnCount,
-      fatigueFromTurn: spec?.modifier.fatigueFromTurn,
+      nightlyFrom: spec?.modifier.fatigueFromTurn,
+      profileFrom: difficultyProfile(HOUSE_ENGINE_VERSION, dealtDifficultyRef.current).fatigueFromTurn,
     });
     if (clock) {
       const amount = fatigueForEmptyDraw(playerFatigueRef.current);
@@ -2355,10 +2415,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // An empty deck is a draw he cannot make. Fatigue lands before he plays
     // or swings, and a lethal one ends the turn so the corpse does not also attack.
     const spec = dailyRef.current;
-    const clock = shouldFatigue({
+    const clock = fatigueDue({
       deckEmpty: opponentDeck.length === 0,
       turn: turnCount,
-      fatigueFromTurn: spec?.modifier.fatigueFromTurn,
+      nightlyFrom: spec?.modifier.fatigueFromTurn,
+      profileFrom: difficultyProfile(HOUSE_ENGINE_VERSION, dealtDifficultyRef.current).fatigueFromTurn,
     });
     if (clock) {
       const amount = fatigueForEmptyDraw(opponentFatigueRef.current);
@@ -2529,7 +2590,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       // so a royal the opponent dropped this turn buffs its other attackers.
       // Quickies played this turn join the wave; other arrivals stay sick.
       const auraField = waveOpp;
-      const swingers = orderAttackers({
+      const swingCap = difficultyProfile(HOUSE_ENGINE_VERSION, dealtDifficultyRef.current).swings;
+      const ordered = orderAttackers({
         difficulty: dealtDifficultyRef.current,
         attackers: waveOpp.filter(canAttack),
         attackerField: auraField,
@@ -2537,6 +2599,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         health: opponentSide.health,
         bonus: houseRule.damage || 0,
       });
+      const swingers = capSwings(ordered, swingCap);
 
       swingers.forEach((card, index) => {
         // Creature blockers (taunt/protect/normal) must be dealt with first.

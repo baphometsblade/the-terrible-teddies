@@ -15,16 +15,14 @@ import { resolveArrival } from './arrivals.js';
 import {
   applyInterest, commitBarSpecial, energyAfterCut, payTab, pourExtra, tabTip,
 } from './barService.js';
-import { shouldFatigue } from './dailyFight.js';
 import { fatigueForEmptyDraw } from './fatigue.js';
 import { bossMends, houseRuleById, BOSS_CARD, BOSS_HEAL } from './houseRules.js';
 import { battleCoins } from './battleCoins.js';
-import { DIFFICULTY_CONFIG } from '../data/opponentRoster.js';
 import { planAttackTarget, planOpponentPlays, orderAttackers } from '../utils/opponentMind.js';
 import {
   MAX_ENERGY, MAX_FIELD_SIZE, MAX_HAND_SIZE, MOMENTUM_MAX, energyForTurn,
 } from '../components/GameBoard/turn.js';
-import { OPPONENT_ENERGY_BY_DIFFICULTY } from '../utils/opponentAI.js';
+import { capSwings, difficultyProfile, engineVersion, fatigueDue, HOUSE_ENGINE_VERSION } from './houseEngine.js';
 
 export const HOUSE_BATTLE_XP = Object.freeze({ win: 50, loss: 20 });
 export const HOUSE_MAX_TURNS = 80;
@@ -118,16 +116,21 @@ export function createHouseFight({
   difficulty = 'normal',
   ruleId = 'standard',
   nightly = null,
+  engine = HOUSE_ENGINE_VERSION,
 }) {
   const rule = houseRuleById(ruleId);
-  const config = DIFFICULTY_CONFIG[difficulty] || DIFFICULTY_CONFIG.normal;
+  const version = engineVersion(engine);
+  const named = difficulty === 'easy' || difficulty === 'normal' || difficulty === 'hard';
+  const diffName = named ? difficulty : 'normal';
+  const config = difficultyProfile(version, diffName);
   const state = {
     rng: seed >>> 0,
     seed: seed >>> 0,
     turn: 1,
     phase: 'mulligan',
     winner: null,
-    difficulty: DIFFICULTY_CONFIG[difficulty] ? difficulty : 'normal',
+    engine: version,
+    difficulty: diffName,
     rule: {
       id: rule.id, hp: rule.hp || 0, energy: rule.energy || 0, damage: rule.damage || 0,
       boss: rule.boss === true, chuckHp: rule.chuckHp || 0,
@@ -139,6 +142,7 @@ export function createHouseFight({
       startingHealth: nightly.startingHealth || null,
       opponentAttack: nightly.opponentAttack || 0,
     } : null,
+    fatigueFromTurn: config.fatigueFromTurn,
     actions: [],
     player: {
       hp: 30, maxHp: PLAYER_MAX, energy: 0, momentum: 0, fatigue: 0,
@@ -189,10 +193,11 @@ export function createHouseFight({
 
 function drawFor(state, side) {
   const seat = state[side];
-  const clock = shouldFatigue({
+  const clock = fatigueDue({
     deckEmpty: seat.deck.length === 0,
     turn: state.turn,
-    fatigueFromTurn: state.nightly?.fatigueFromTurn,
+    nightlyFrom: state.nightly?.fatigueFromTurn,
+    profileFrom: state.fatigueFromTurn,
   });
   if (clock) {
     const amount = fatigueForEmptyDraw(seat.fatigue);
@@ -238,7 +243,7 @@ function beginPlayerTurn(state) {
 }
 
 function opponentEnergy(state) {
-  const base = OPPONENT_ENERGY_BY_DIFFICULTY[state.difficulty] ?? OPPONENT_ENERGY_BY_DIFFICULTY.normal;
+  const base = difficultyProfile(state.engine, state.difficulty).energy;
   const night = state.turn === 1 ? (state.nightly?.extraEnergy || 0) : 0;
   return energyAfterCut(base + state.rule.energy + night, state.opponent.cut);
 }
@@ -329,7 +334,8 @@ function runOpponent(state) {
   if (dead(state)) return;
 
   const aura = waveOpp;
-  const swingers = orderAttackers({
+  const swingCap = difficultyProfile(state.engine, state.difficulty).swings;
+  const ordered = orderAttackers({
     difficulty: state.difficulty,
     attackers: waveOpp.filter(canAttack),
     attackerField: aura,
@@ -337,6 +343,7 @@ function runOpponent(state) {
     health: foe.hp,
     bonus: state.rule.damage || 0,
   });
+  const swingers = capSwings(ordered, swingCap);
   let faceDamage = 0;
   let trapDamage = 0;
   const interestHits = new Map();
