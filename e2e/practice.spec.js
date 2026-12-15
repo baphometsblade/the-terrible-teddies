@@ -238,24 +238,14 @@ test.describe('with the cookie bar up', () => {
       await expect(bar).toBeVisible(SLOW);
       await expect(page.locator('html')).toHaveAttribute('data-consent', 'open');
       await settle(page);
-      const coveredBy = async () => page.evaluate((names) => names.map((name) => {
-        const button = [...document.querySelectorAll('main button')].find((b) => b.textContent.trim() === name);
-        if (!button) return `${name}: missing`;
-        const r = button.getBoundingClientRect();
-        const bar = document.getElementById('consent-note')?.closest('div.fixed');
-        const barTop = bar ? bar.getBoundingClientRect().top : window.innerHeight;
-        if (r.bottom > barTop + 1) return `${name}: under the cookie bar`;
-        const hit = document.elementFromPoint(r.left + r.width / 2, Math.min(r.top + r.height / 2, barTop - 2));
-        return hit && (hit === button || button.contains(hit)) ? `${name}: clear` : `${name}: covered by ${hit?.outerHTML.slice(0, 80) ?? 'nothing'}`;
-      }), [PRACTICE.offer, 'Sign Up', 'Sign In']);
       // A button still under the bar has to be reachable: the page scrolls,
       // and the frame's padding lets that scroll lift it clear (below).
-      const covered = (await coveredBy()).filter((line) => line.includes('under'));
-      if (covered.length) {
-        const scrolls = await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight + 8);
-        expect(scrolls, covered.join(', ')).toBe(true);
-      }
-      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      // The frame ends where the bar starts and scrolls inside itself, so a
+      // button whose box runs past the frame is clipped, not under the bar.
+      const frame = page.locator('.auth-frame');
+      const reach = await frame.evaluate((f) => ({ bottom: Math.round(f.getBoundingClientRect().bottom), barTop: Math.round(document.getElementById('consent-note').closest('div.fixed').getBoundingClientRect().top) }));
+      expect(reach.bottom, 'the frame runs under the bar').toBeLessThanOrEqual(reach.barTop + 1);
+      await frame.evaluate((f) => f.scrollTo(0, f.scrollHeight));
       await settle(page);
       const hits = await page.evaluate((names) => names.map((name) => {
         const button = [...document.querySelectorAll('main button')].find((b) => b.textContent.trim() === name);
@@ -266,6 +256,64 @@ test.describe('with the cookie bar up', () => {
       }), [PRACTICE.offer, 'Sign Up']);
       expect(hits).toEqual([`${PRACTICE.offer}: clear`, 'Sign Up: clear']);
       await axe(page);
+    });
+  }
+});
+
+// On a short phone the card is taller than the room above the bar. The
+// frame now ends where the bar starts and scrolls inside itself, so no
+// input or button is painted under the bar, on the first view or after.
+test.describe('with the cookie bar up on a short phone', () => {
+  test.use({ consentGranted: false });
+  for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 664 }, { width: 390, height: 844 }]) {
+    test(`no sign-in control is painted under the bar at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await page.goto('/');
+      await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible(SLOW);
+      await expect(page.locator('html')).toHaveAttribute('data-consent', 'open');
+      await settle(page);
+      const frame = page.locator('.auth-frame');
+      const check = async () => page.evaluate(() => {
+        const bar = document.getElementById('consent-note')?.closest('div.fixed');
+        const barTop = bar.getBoundingClientRect().top;
+        const f = document.querySelector('.auth-frame');
+        const fr = f.getBoundingClientRect();
+        const bad = [];
+        for (const el of f.querySelectorAll('input, button, a[href], select')) {
+          const r = el.getBoundingClientRect();
+          if (!r.height) continue;
+          // Visible part of the control, clipped by the scrolling frame.
+          const top = Math.max(r.top, fr.top);
+          const bottom = Math.min(r.bottom, fr.bottom);
+          if (bottom - top > 0.5 && bottom > barTop + 1) bad.push((el.innerText || el.getAttribute('placeholder') || el.tagName).trim());
+        }
+        return { bad, frameBottom: Math.round(fr.bottom), barTop: Math.round(barTop), docScroll: document.documentElement.scrollHeight - window.innerHeight };
+      });
+      const first = await check();
+      expect(first.frameBottom, 'the frame runs under the bar').toBeLessThanOrEqual(first.barTop + 1);
+      expect(first.bad, 'controls painted under the cookie bar').toEqual([]);
+      // The frame's bottom edge does not cut a control in half on the first
+      // view: every control is wholly inside the frame or wholly below it.
+      const sliced = await page.evaluate(() => {
+        const f = document.querySelector('.auth-frame');
+        const edge = f.getBoundingClientRect().bottom;
+        return [...f.querySelectorAll('input, button, a[href], select')].filter((el) => {
+          const r = el.getBoundingClientRect();
+          return r.height && r.top < edge - 1 && r.bottom > edge + 1;
+        }).map((el) => (el.innerText || el.getAttribute('placeholder') || el.tagName).trim());
+      });
+      expect(sliced, 'controls cut in half by the frame edge').toEqual([]);
+      // Scrolled to the end, the last controls are reachable above the bar.
+      await frame.evaluate((f) => f.scrollTo(0, f.scrollHeight));
+      await settle(page);
+      const end = await check();
+      expect(end.bad).toEqual([]);
+      const practice = page.getByRole('button', { name: PRACTICE.offer });
+      const pb = await practice.boundingBox();
+      expect(pb.y + pb.height).toBeLessThanOrEqual(end.barTop + 1);
+      // The bar still works: Allow closes it and the frame gets its room back.
+      await page.getByRole('button', { name: 'Allow', exact: true }).click();
+      await expect(page.locator('html')).not.toHaveAttribute('data-consent', 'open');
     });
   }
 });

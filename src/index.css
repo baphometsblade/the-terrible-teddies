@@ -1530,7 +1530,18 @@ html[data-consent="open"] .auth-frame {
   /* Start at the top. A centred card was half under the bar and half off the
      top, and the first view looked like the buttons were simply gone. */
   justify-content: flex-start;
-  padding-bottom: calc(var(--consent-bar, 11rem) + env(safe-area-inset-bottom));
+  /* The frame ends where the bar starts, and scrolls inside itself, so on a
+     short phone (320x568, 390x664) no input or button is ever painted under
+     the bar: whatever does not fit is reached by scrolling above it. */
+  min-height: 0;
+  height: calc(100vh - var(--consent-bar, 11rem));
+  height: calc(100dvh - var(--consent-bar, 11rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 1rem;
+  /* Set by ConsentNotice when the frame's bottom edge would cut a control. */
+  height: var(--auth-fit, calc(100vh - var(--consent-bar, 11rem)));
+  height: var(--auth-fit, calc(100dvh - var(--consent-bar, 11rem)));
 }
 
 /* Text size. Only the root font size moves, and only when the player asks:
@@ -1746,3 +1757,4 @@ html[data-cb="safe"] [data-rarity-gem="legendary"] {
 @media (prefers-reduced-motion: reduce) {
   .collection-tile { animation: none; }
 }
+

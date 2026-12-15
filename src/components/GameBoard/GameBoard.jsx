@@ -48,6 +48,7 @@ import { pressable } from '@/lib/a11y';
 import { useDialog } from '@/hooks/useDialog';
 import { bestOwnedBorder, ownedEmotes, cosmeticLong } from '@/lib/cosmetics';
 import { abilityRules, arrivalChip, describeCard } from '@/lib/abilities';
+import { handNameStripStyle } from '../../lib/handNameStrip';
 import { MAX_HAND_SIZE, MAX_FIELD_SIZE, MOMENTUM_MAX, MAX_ENERGY, canRally, energyForTurn, hasMoveLeft, isUsefulPlay } from './turn';
 import { BOSS_CARD, BOSS_HEAL, STANDARD_RULE, bossMends, houseRuleById, readHouseRule } from '@/lib/houseRules';
 import { COMBO_PLAY, COMBO_SWING } from '@/lib/comboTalk';
@@ -4547,8 +4548,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                       <span
                         data-hand-name=""
                         aria-hidden="true"
-                        className="pointer-events-none absolute left-0.5 top-[22px] z-30 overflow-hidden rounded bg-night-950/90 px-0.5 py-0.5 font-display text-[10px] font-extrabold leading-[12px] text-white break-words"
-                        style={{ width: Math.max(40, handFit.step - 8), maxHeight: 96 }}
+                        className="hand-name pointer-events-none absolute left-0 top-[22px] z-30 line-clamp-4 overflow-hidden rounded-r-md bg-night-950/90 px-0.5 py-1 text-center font-display font-extrabold text-white [overflow-wrap:break-word] [word-break:normal] [hyphens:manual]"
+                        // A word still too long for the strip (Fluffpocalypse)
+                        // breaks rather than being cut off.
+                        style={handNameStripStyle(handFit.step)}
                       >
                         {card.name}
                       </span>
