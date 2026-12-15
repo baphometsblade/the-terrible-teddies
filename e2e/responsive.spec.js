@@ -477,7 +477,9 @@ test.describe('the door', () => {
     const today = new Date();
     const day = String(Math.min(today.getDate(), 28)).padStart(2, '0');
     const month = String(today.getMonth() + 1).padStart(2, '0');
-    await page.getByLabel('Date of birth').fill(`${YEAR - 12}-${month}-${day}`);
+    await page.locator('#door-dob-year').selectOption(String(YEAR - 12));
+    await page.locator('#door-dob-month').selectOption(String(Number(month)));
+    await page.locator('#door-dob-day').selectOption(String(Number(day)));
     await page.getByRole('button', { name: 'Check my age' }).click();
     await expect(page.getByRole('status')).toBeVisible();
     await expectNoHorizontalOverflow(page, 'the turning away');

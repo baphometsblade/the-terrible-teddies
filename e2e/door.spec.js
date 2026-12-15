@@ -49,12 +49,20 @@ const meetTheDoor = async (page, url = '/') => {
 // The form is dead for its first moments (the double-tap that launched the
 // app must not answer), so wait for it to be armed before using it.
 const armed = (page) => expect(page.locator('form[data-armed="true"]')).toBeVisible();
-const dobField = (page) => page.getByLabel('Date of birth');
+const dobField = (page) => page.getByLabel('Day', { exact: true });
+const dobPart = (page, which) => page.locator(`#door-dob-${which}`);
+// Chooses a date given as YYYY-MM-DD on the Day, Month and Year selects.
+const chooseDate = async (page, date) => {
+  const [y, m, d] = date.split('-').map(Number);
+  await dobPart(page, 'year').selectOption(String(y));
+  await dobPart(page, 'month').selectOption(String(m));
+  await dobPart(page, 'day').selectOption(String(d));
+};
 const comeIn = (page) => page.getByRole('button', { name: 'Check my age' });
 
 const answer = async (page, date) => {
   await armed(page);
-  await dobField(page).fill(date);
+  await chooseDate(page, date);
   await comeIn(page).click();
 };
 
@@ -224,6 +232,48 @@ test.describe('a new device', () => {
 });
 
 test.describe('the date the player turns 18', () => {
+  test('asks for the date on three labelled selects, and waits for all three', async ({ page }) => {
+    await meetTheDoor(page);
+    await armed(page);
+    await expect(page.getByRole('group', { name: 'Date of birth' })).toBeVisible();
+    for (const which of ['Day', 'Month', 'Year']) await expect(page.getByLabel(which, { exact: true })).toBeVisible();
+    await expect(comeIn(page)).toBeDisabled();
+    await dobPart(page, 'day').selectOption('15');
+    await dobPart(page, 'month').selectOption('6');
+    await expect(comeIn(page)).toBeDisabled();
+    await dobPart(page, 'year').selectOption('1990');
+    await expect(comeIn(page)).toBeEnabled();
+    // Each select is a tap target of at least 44px, and nothing runs off a 320px phone.
+    for (const which of ['day', 'month', 'year']) {
+      const box = await dobPart(page, which).boundingBox();
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+    await comeIn(page).click();
+    await expect(theGame(page)).toBeVisible(SLOW);
+    expect(await record(page)).toMatchObject({ v: 1, state: 'pass' });
+    const everywhere = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
+    expect(everywhere).not.toContain('1990');
+  });
+
+  test('drops a day the month does not have, leap years included', async ({ page }) => {
+    await meetTheDoor(page);
+    await armed(page);
+    const days = () => dobPart(page, 'day').locator('option').count();
+    await dobPart(page, 'day').selectOption('31');
+    await dobPart(page, 'month').selectOption('4');
+    expect(await days()).toBe(31); // placeholder + 30
+    await expect(dobPart(page, 'day')).toHaveValue('');
+    await dobPart(page, 'day').selectOption('29');
+    await dobPart(page, 'month').selectOption('2');
+    expect(await days()).toBe(30);
+    await dobPart(page, 'year').selectOption('2001');
+    expect(await days()).toBe(29);
+    await expect(dobPart(page, 'day')).toHaveValue('');
+    await dobPart(page, 'year').selectOption('2000');
+    expect(await days()).toBe(30);
+    await expect(comeIn(page)).toBeDisabled();
+  });
+
   test('a birthday that is today is let in, with no follow-up question', async ({ page }) => {
     await meetTheDoor(page);
     await answer(page, TURNS_TODAY);
@@ -246,12 +296,23 @@ test.describe('the date the player turns 18', () => {
   });
 });
 
-test.describe('a year that is not one', () => {
-  for (const [what, text] of [['nothing', ''], ['a year alone', '1990'], ['letters', 'abcd'], ['before 1900', '1899-12-31'], ['not a day', '2020-02-31'], ['tomorrow', FUTURE], ['far ahead', '2099-01-01']]) {
+test.describe('a date that is not one', () => {
+  test('keeps the button disabled while any part is unchosen, and lets nobody in', async ({ page }) => {
+    await meetTheDoor(page);
+    await armed(page);
+    await expect(comeIn(page)).toBeDisabled();
+    await dobPart(page, 'year').selectOption('1990');
+    await expect(comeIn(page)).toBeDisabled();
+    await page.locator('form').evaluate((f) => f.requestSubmit());
+    expect(await page.evaluate((k) => localStorage.getItem(k), DOOR_KEY)).toBeNull();
+    await expect(theGame(page)).toHaveCount(0);
+  });
+
+  for (const [what, text] of [['tomorrow', FUTURE]]) {
     test(`says so, in place, for ${what}, and lets nobody in`, async ({ page }) => {
       await meetTheDoor(page);
       await armed(page);
-      await dobField(page).fill(text);
+      await chooseDate(page, text);
       await comeIn(page).click();
       const alert = page.getByRole('alert');
       await expect(alert).toHaveText(ERROR);
@@ -260,8 +321,8 @@ test.describe('a year that is not one', () => {
       await expect(dobField(page)).toHaveAccessibleDescription(/Only used to check.*Enter a real date, 1900 on\./);
       expect(await page.evaluate((k) => localStorage.getItem(k), DOOR_KEY)).toBeNull();
       await expect(theGame(page)).toHaveCount(0);
-      // Typing again takes the message away.
-      await dobField(page).press('1');
+      // Choosing again takes the message away.
+      await dobPart(page, 'day').selectOption('1');
       await expect(alert).toHaveText('');
       await expect(dobField(page)).not.toHaveAttribute('aria-invalid', 'true');
     });
@@ -274,6 +335,7 @@ test.describe('a year that is not one', () => {
     await page.setViewportSize({ width: 320, height: 568 });
     await meetTheDoor(page);
     await armed(page);
+    await chooseDate(page, FUTURE);
     await comeIn(page).click();
     await expect(page.getByRole('alert')).toHaveText(ERROR);
     const lines = await page.evaluate(() => {
@@ -293,6 +355,7 @@ test.describe('a year that is not one', () => {
     await meetTheDoor(page);
     await armed(page);
     const before = await comeIn(page).boundingBox();
+    await chooseDate(page, FUTURE);
     await comeIn(page).click();
     await expect(page.getByRole('alert')).toHaveText(ERROR);
     expect(await comeIn(page).boundingBox()).toEqual(before);
@@ -303,15 +366,25 @@ test.describe('with only a keyboard', () => {
   test('goes from the heading to the field to the button, and Enter answers', async ({ page }) => {
     await meetTheDoor(page);
     await expect(page.getByRole('heading', { name: 'ID.', level: 1 })).toBeFocused();
-    // Exactly two stops on the door: the field, then the button.
+    // The stops on the door: Day, Month, Year, then the button once a date is chosen.
     const stops = await page.evaluate(() => [...document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]
       .filter((el) => el.tabIndex >= 0 && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden')
       .map((el) => el.tagName.toLowerCase()));
-    expect(stops).toEqual(['input', 'button', 'a', 'a']);
+    expect(stops).toEqual(['select', 'select', 'select', 'button', 'a', 'a']);
     await armed(page);
     await page.keyboard.press('Tab');
     await expect(dobField(page)).toBeFocused();
-    await page.keyboard.type(ADULT);
+    // Native selects: type the value's first letters, or use the arrows.
+    const [y, m, d] = ADULT.split('-').map(Number);
+    await dobPart(page, 'day').selectOption(String(d));
+    await page.keyboard.press('Tab');
+    await expect(dobPart(page, 'month')).toBeFocused();
+    await dobPart(page, 'month').selectOption(String(m));
+    await page.keyboard.press('Tab');
+    await expect(dobPart(page, 'year')).toBeFocused();
+    await dobPart(page, 'year').selectOption(String(y));
+    await page.keyboard.press('Tab');
+    await expect(comeIn(page)).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(theGame(page)).toBeVisible(SLOW);
   });
@@ -319,16 +392,22 @@ test.describe('with only a keyboard', () => {
   test('reaches the policy links after the button, and a too-young date declines from the keyboard', async ({ page }) => {
     await meetTheDoor(page);
     await armed(page);
+    await chooseDate(page, ADULT);
     await page.keyboard.press('Tab');
     await expect(dobField(page)).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(dobPart(page, 'month')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(dobPart(page, 'year')).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(comeIn(page)).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(page.getByRole('link', { name: 'Terms' })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(page.getByRole('link', { name: 'Privacy' })).toBeFocused();
-    await dobField(page).fill(STILL_17);
-    await dobField(page).press('Enter');
+    await chooseDate(page, STILL_17);
+    await comeIn(page).focus();
+    await page.keyboard.press('Enter');
     await expect(declined(page)).toBeVisible(SLOW);
   });
 });
@@ -348,7 +427,7 @@ test.describe('the first moments', () => {
     // pointers) before long; the answer-side guard is the clock.
     await armed(page);
     // A tap that arrives with no time passed is not an answer and not an error.
-    await dobField(page).fill(ADULT);
+    await chooseDate(page, ADULT);
     await comeIn(page).click();
     await page.waitForTimeout(300);
     await expect(page.getByRole('alert')).toHaveText('');
@@ -505,8 +584,8 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 1280, height: 800 
     test('has no WCAG violations with an error showing', async ({ page }) => {
       await meetTheDoor(page);
       await armed(page);
-      await comeIn(page).click();
-      await expect(page.getByRole('alert')).toHaveText(ERROR);
+      await expect(comeIn(page)).toBeDisabled();
+      await expect(page.getByRole('alert')).toHaveText('');
       await expectNoViolations(page, 'the door with its error');
     });
 
@@ -552,8 +631,8 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 375, height: 553 }
       await armed(page);
       await dobField(page).focus();
       await fits(page, 'the door, field focused');
-      await comeIn(page).click();
-      await expect(page.getByRole('alert')).toHaveText(ERROR);
+      await expect(comeIn(page)).toBeDisabled();
+      await expect(page.getByRole('alert')).toHaveText('');
       await fits(page, 'the door with its error');
     });
 

@@ -102,7 +102,9 @@ test.describe('age gate', () => {
     await expect(page.getByRole('heading', { name: 'Terrible Teddies', level: 1 })).toBeVisible(SLOW);
     await page.getByRole('button', { name: /I'm old enough/ }).click();
     await expect(page.locator('form[data-armed="true"]')).toBeVisible();
-    await page.locator('#door-dob').fill('1990-01-01');
+    await page.locator('#door-dob-year').selectOption('1990');
+    await page.locator('#door-dob-month').selectOption('1');
+    await page.locator('#door-dob-day').selectOption('1');
     await page.getByRole('button', { name: 'Check my age' }).click();
     await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible(SLOW);
     await noise.quiet();

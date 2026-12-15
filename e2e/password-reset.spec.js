@@ -455,7 +455,9 @@ test.describe('landing from a reset link on a device that has not passed the doo
     const day = String(Math.min(today.getDate(), 28)).padStart(2, '0');
     const month = String(today.getMonth() + 1).padStart(2, '0');
     await expect(page.locator('form[data-armed="true"]')).toBeVisible();
-    await page.getByLabel('Date of birth').fill(`${year}-${month}-${day}`);
+    await page.locator('#door-dob-year').selectOption(String(year));
+    await page.locator('#door-dob-month').selectOption(String(Number(month)));
+    await page.locator('#door-dob-day').selectOption(String(Number(day)));
     await page.getByRole('button', { name: 'Check my age' }).click();
   };
 

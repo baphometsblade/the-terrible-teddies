@@ -210,6 +210,42 @@ describe('checkAge', () => {
     expect(checkAge('2027', firstMinute)).toBe('under');
   });
 
+  it('reads a day-first date, the way it is written in Australia', () => {
+    for (const text of ['15/06/1990', '15/6/1990', '15-06-1990', '15.06.1990', '15061990', ' 15/06/1990 ']) {
+      expect(checkDateOfBirth(text, NOW), text).toBe('in');
+    }
+    expect(checkDateOfBirth('19900615', NOW)).toBe('in');
+    // Day first even when month first would also be a date: 3 April, not 4 March.
+    expect(checkDateOfBirth('03/04/2008', NOW)).toBe('in');
+  });
+
+  it('reads a month-first date only when day first cannot be a date', () => {
+    expect(checkDateOfBirth('12/25/1990', NOW)).toBe('in');
+    expect(checkDateOfBirth('25/12/1990', NOW)).toBe('in');
+  });
+
+  it('holds a day-first minor to the same 18th birthday', () => {
+    expect(checkDateOfBirth('31/10/2008', NOW)).toBe('in');
+    expect(checkDateOfBirth('01/11/2008', NOW)).toBe('under');
+    expect(checkDateOfBirth('01112008', NOW)).toBe('under');
+    expect(checkDateOfBirth('01/11/2015', NOW)).toBe('under');
+  });
+
+  it('still refuses a day-first date that is not one, or not yet', () => {
+    for (const text of ['31/02/1990', '29/02/2001', '15/13/1990', '00/01/1990', '15/00/1990', '01/11/2026', '1990/06/15', '15/06/90', '15//06/1990']) {
+      expect(checkDateOfBirth(text, NOW), text).toBe('invalid');
+    }
+  });
+
+  it('counts the day on the local calendar, not UTC', () => {
+    // 00:30 on 31 October locally is still 30 October in UTC anywhere east of
+    // Greenwich; the 18th birthday is today where the player is.
+    const justAfterMidnight = new Date(2026, 9, 31, 0, 30);
+    expect(checkDateOfBirth('31/10/2008', justAfterMidnight)).toBe('in');
+    const lateEvening = new Date(2026, 9, 30, 23, 30);
+    expect(checkDateOfBirth('31/10/2008', lateEvening)).toBe('under');
+  });
+
   it('uses the clock when it is not told the time', () => {
     const year = new Date().getFullYear();
     expect(checkAge(String(year - 30))).toBe('in');

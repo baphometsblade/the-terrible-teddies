@@ -137,13 +137,62 @@ export function checkAge(yearText, now = Date.now(), hadBirthday = null) {
  * `now` is an epoch or a Date. Surrounding whitespace is forgiven, and so are
  * full-width digits, which NFKC folds to ASCII.
  */
-export function checkDateOfBirth(text, now = Date.now()) {
+/**
+ * The calendar date a typed date of birth names, as [year, month, day], or
+ * null when the text is not one of the forms the door reads.
+ *
+ *   YYYY-MM-DD            the ISO form the placeholder shows
+ *   DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY
+ *                         day first, the way Australia and most of the
+ *                         world write a date; day and month may be one digit
+ *   DDMMYYYY              the same day-first date with no separators
+ *   YYYYMMDD              the ISO date with no separators
+ *
+ * A separated date is read day first: 03/04/2008 is 3 April, not 4 March.
+ * Only when day first cannot be a date and month first can (12/25/1990,
+ * the US order) is it read month first. Whether the date is real
+ * (31 February, 29 February in a common year) is left to the caller.
+ */
+export function parseDateOfBirth(text) {
   const raw = String(text ?? '').normalize('NFKC').trim();
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
-  if (!match) return 'invalid';
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
+  let m;
+  if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(raw)) && /^\d{4}-\d{2}-\d{2}$/.test(raw)) return [Number(m[1]), Number(m[2]), Number(m[3])];
+  if ((m = /^(\d{1,2})([/.-])(\d{1,2})\2(\d{4})$/.exec(raw))) {
+    const day = Number(m[1]);
+    const month = Number(m[3]);
+    // Day first, unless that cannot be a date and month first can (12/25/1990).
+    if (month > 12 && day <= 12) return [Number(m[4]), day, month];
+    return [Number(m[4]), month, day];
+  }
+  if (/^\d{8}$/.test(raw)) {
+    const yearFirst = Number(raw.slice(0, 4));
+    const yearLast = Number(raw.slice(4));
+    // YYYYMMDD only when the first four digits are a year and the last four are not.
+    if (yearFirst >= FIRST_YEAR && yearLast < FIRST_YEAR) return [yearFirst, Number(raw.slice(4, 6)), Number(raw.slice(6, 8))];
+    return [yearLast, Number(raw.slice(2, 4)), Number(raw.slice(0, 2))];
+  }
+  return null;
+}
+
+/**
+ * What a date of birth, typed as YYYY-MM-DD or day first (DD/MM/YYYY and the
+ * forms parseDateOfBirth lists), comes to.
+ *
+ *   'invalid'  not a real calendar date, before 1900-01-01, or still in the future
+ *   'under'    under 18 on the player's own calendar day
+ *   'in'       18 or over today
+ *
+ * The date is compared and dropped. It is not stored. A full date needs no
+ * follow-up question: the birthday either has happened this year or it has not.
+ * `now` is an epoch or a Date. Surrounding whitespace is forgiven, and so are
+ * full-width digits, which NFKC folds to ASCII. Days are compared on the
+ * player's own calendar (local getters), never UTC, so a Brisbane morning is
+ * not read as the day before.
+ */
+export function checkDateOfBirth(text, now = Date.now()) {
+  const parts = parseDateOfBirth(text);
+  if (!parts) return 'invalid';
+  const [year, month, day] = parts;
   const dob = new Date(year, month - 1, day);
   if (dob.getFullYear() !== year || dob.getMonth() !== month - 1 || dob.getDate() !== day) return 'invalid';
   const clock = now instanceof Date ? now : new Date(now);
@@ -151,6 +200,7 @@ export function checkDateOfBirth(text, now = Date.now()) {
   const today = new Date(clock.getFullYear(), clock.getMonth(), clock.getDate());
   if (dob < new Date(FIRST_YEAR, 0, 1) || dob > today) return 'invalid';
   let age = today.getFullYear() - year;
+  // A 29 February birthday falls on 1 March in a common year (as before).
   const anniversary = new Date(today.getFullYear(), month - 1, day);
   if (anniversary > today) age -= 1;
   return age >= ADULT_AGE ? 'in' : 'under';
