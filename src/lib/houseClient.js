@@ -6,6 +6,7 @@
 
 import { supabase } from '@/utils/supabaseClient';
 import { REWARD_RETRY_MS } from '@/lib/rewardTicket';
+import { claimVerifiedFightBonus } from '@/lib/coinGrantClient';
 
 const QUEUE_KEY = 'terrible-teddies-house-reward';
 const QUEUE_MAX = 4;
@@ -77,6 +78,12 @@ export async function verifyHouseResult(ticketId, actions) {
   }
   const rows = readQueue().filter((row) => row.ticketId !== ticketId);
   writeQueue(rows);
+  // The replay paid the base. The doubler and the night scale, if either is
+  // due, are a second grant that ignores any amount this client would name.
+  // A loss receipt has no reason and still paid the consolation, so it asks too.
+  if (!data.reason || data.reason === 'capped') {
+    claimVerifiedFightBonus(ticketId).catch(() => {});
+  }
   return data;
 }
 

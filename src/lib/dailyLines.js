@@ -34,6 +34,11 @@ export const DAILY_PAID_SUBS = Object.freeze([
   'Chuck will ask where you got it.',
 ]);
 
+// The line when a signed-in claim is taken back because the server refused it.
+// Same one-line budget as the paid sub, so the rollback fits the box those
+// lines were measured in. The coins were not moved.
+export const DAILY_CLAIM_REFUSED = 'Not this time. Your coins stayed put.';
+
 // On a card day, above the cards: fixed and plain. It never wraps or names a
 // card (any card can land here), and says "deck" so it can only be read as one.
 export const CARD_DAY_LEAD_IN = 'From the deck behind the bar:';

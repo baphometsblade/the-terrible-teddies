@@ -755,6 +755,10 @@ test.describe('the House lines fit their slots', () => {
     const dialog = page.getByRole('dialog', { name: 'Daily Rewards' });
     await expect(dialog).toBeVisible(SLOW);
     await dialog.getByRole('button', { name: 'Claim', exact: true }).click();
+    // The claimed line is up at the tap. The coin figure waits on the server,
+    // and the fit is measured once that figure is in the chip.
+    await expect(dialog.locator('[data-paid-sub]')).toBeVisible();
+    await expect(dialog.locator('[data-confirmed-coins]')).toHaveAttribute('data-confirmed-coins', /^\d+$/);
     const bad = await page.evaluate(async () => {
       const { DAILY_PAID_SUBS } = await import('/src/lib/dailyLines.js');
       const root = document.querySelector('[role="dialog"][aria-label="Daily Rewards"]');

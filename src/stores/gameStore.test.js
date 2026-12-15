@@ -1,6 +1,7 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import { useGameStore, ALL_CARDS, ACHIEVEMENTS, LAST_CALL_HP, SHOP_ITEMS, PACK_ODDS, PACK_SLOTS, rollRarity, DAILY_REWARDS, dailyClaimDay, keptThroughReset, STARTING_GEMS, SAVE_FIELDS, normalizeSave, serverCreditAt } from './gameStore';
 import { PARTY_DOOR_COINS, PARTY_PURSE_CAP } from '@/lib/partyDoor';
+import { GRANT_PURSE_CAP } from '@/lib/coinGrants';
 import { getCurrentSeason, getSeason } from '@/utils/season';
 import { BATTLE_PASS_REWARDS } from '@/lib/battlePass';
 import { NIGHTLY_MILESTONES, nightlyMilestone, nextNightlyMilestone } from '@/lib/dailyFight';
@@ -384,6 +385,35 @@ describe('reconcilePartyDoor', () => {
     const saved = normalizeSave({ lastSyncedPartyCoins: 50, coins: 10 });
     expect(saved.lastSyncedPartyCoins).toBe(PARTY_DOOR_COINS);
     expect(normalizeSave({ lastSyncedPartyCoins: 99999 }).lastSyncedPartyCoins).toBe(PARTY_PURSE_CAP);
+  });
+});
+
+describe('reconcileCoinGrants', () => {
+  it('credits a server purse once and ignores a forged total', () => {
+    useGameStore.setState({ coins: 500, lastSyncedGrantCoins: 0, ownerUserId: 'u-1' });
+    expect(get().reconcileCoinGrants(50, 'u-1')).toBe(50);
+    expect(get().coins).toBe(550);
+    expect(get().reconcileCoinGrants(50, 'u-1')).toBe(0);
+    expect(get().coins).toBe(550);
+    expect(get().reconcileCoinGrants(999999, 'u-1')).toBe(0);
+    expect(get().reconcileCoinGrants(12.5, 'u-1')).toBe(0);
+    expect(get().reconcileCoinGrants(90, 'someone-else')).toBe(0);
+    expect(get().coins).toBe(550);
+  });
+
+  it('does not pay the same grants again after a reset', () => {
+    useGameStore.setState({ coins: 500, lastSyncedGrantCoins: 0 });
+    get().reconcileCoinGrants(80);
+    get().resetProgress();
+    const after = get().coins;
+    get().reconcileCoinGrants(80);
+    expect(get().coins).toBe(after);
+    expect(get().lastSyncedGrantCoins).toBe(80);
+  });
+
+  it('caps a forged mark', () => {
+    expect(normalizeSave({ lastSyncedGrantCoins: 999999 }).lastSyncedGrantCoins).toBe(GRANT_PURSE_CAP);
+    expect(normalizeSave({ lastSyncedGrantCoins: -4 }).lastSyncedGrantCoins).toBe(0);
   });
 });
 
@@ -911,6 +941,17 @@ describe('checkDailyLogin', () => {
     // Same day again — no second grant.
     expect(get().checkDailyLogin()).toBeNull();
     expect(get().coins).toBe(coinsAfterFirst);
+  });
+
+  it('can stamp the day without paying the coin grant the server owns', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-01T08:00:00Z'));
+    useGameStore.setState({ coins: 10, lastLoginDate: null, consecutiveLogins: 0, gems: 0 });
+    const paid = get().checkDailyLogin({ skipCoins: true });
+    expect(paid.coins).toBeGreaterThan(0);
+    expect(get().coins).toBe(10);
+    expect(get().lastLoginDate).toBe(new Date().toDateString());
+    expect(get().checkDailyLogin({ skipCoins: true })).toBeNull();
   });
 
   it('compensates promised cards with coins when the collection is complete', () => {
