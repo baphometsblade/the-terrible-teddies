@@ -146,6 +146,16 @@ const expectDrawn = (standing) => {
 // it on Brawls, an invite in the room). What the card says, the file Share
 // sends and the picture on screen must be drawn for the canvas that is there,
 // from the standing as it is now.
+describe('the ladder subtitle', () => {
+  it('keeps "home" with "went", so the last word is not a line of its own', async () => {
+    standings.answers = [noDare];
+    await open();
+    const line = [...host.querySelectorAll('p')].find((p) => p.textContent.includes('Who finished'));
+    expect(line.textContent).toBe('Who finished. Who went\u00A0home.');
+    expect(line.className).toContain('text-balance');
+  });
+});
+
 describe('the ladder card', () => {
   it('is drawn again after a trip to another tab, and that is the picture kept', async () => {
     standings.answers = [withDare];

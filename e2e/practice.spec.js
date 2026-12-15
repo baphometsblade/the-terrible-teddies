@@ -238,6 +238,23 @@ test.describe('with the cookie bar up', () => {
       await expect(bar).toBeVisible(SLOW);
       await expect(page.locator('html')).toHaveAttribute('data-consent', 'open');
       await settle(page);
+      const coveredBy = async () => page.evaluate((names) => names.map((name) => {
+        const button = [...document.querySelectorAll('main button')].find((b) => b.textContent.trim() === name);
+        if (!button) return `${name}: missing`;
+        const r = button.getBoundingClientRect();
+        const bar = document.getElementById('consent-note')?.closest('div.fixed');
+        const barTop = bar ? bar.getBoundingClientRect().top : window.innerHeight;
+        if (r.bottom > barTop + 1) return `${name}: under the cookie bar`;
+        const hit = document.elementFromPoint(r.left + r.width / 2, Math.min(r.top + r.height / 2, barTop - 2));
+        return hit && (hit === button || button.contains(hit)) ? `${name}: clear` : `${name}: covered by ${hit?.outerHTML.slice(0, 80) ?? 'nothing'}`;
+      }), [PRACTICE.offer, 'Sign Up', 'Sign In']);
+      // A button still under the bar has to be reachable: the page scrolls,
+      // and the frame's padding lets that scroll lift it clear (below).
+      const covered = (await coveredBy()).filter((line) => line.includes('under'));
+      if (covered.length) {
+        const scrolls = await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight + 8);
+        expect(scrolls, covered.join(', ')).toBe(true);
+      }
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
       await settle(page);
       const hits = await page.evaluate((names) => names.map((name) => {
@@ -251,6 +268,45 @@ test.describe('with the cookie bar up', () => {
       await axe(page);
     });
   }
+});
+
+test.describe('the guest opening hand', () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    keepHand: false,
+  });
+
+  test('does not open a card on its own, and a long-press still reads one', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: PRACTICE.offer }).click();
+    await expect(page.locator('[data-mulligan]')).toBeVisible(SLOW);
+    await expect(page.locator('[data-card-preview]')).toHaveCount(0);
+    const card = page.locator('[data-hand-id]').nth(2);
+    await card.hover();
+    await page.waitForTimeout(500);
+    await expect(page.locator('[data-card-preview]')).toHaveCount(0);
+    const box = await card.boundingBox();
+    const at = {
+      pointerType: 'touch', isPrimary: true, pointerId: 3,
+      clientX: box.x + 16, clientY: box.y + box.height * 0.65,
+    };
+    await card.dispatchEvent('pointerdown', at);
+    const open = page.locator('[data-card-preview]');
+    await expect(open).toBeVisible();
+    const covered = await page.evaluate(() => {
+      const overlaps = (a, b) => a.left < b.right - 2 && b.left < a.right - 2 && a.top < b.bottom - 2 && b.top < a.bottom - 2;
+      const rect = (el) => el.getBoundingClientRect();
+      const plaque = document.querySelector('[data-turn-plaque]');
+      const face = document.querySelector('[data-card-preview] > [aria-hidden="true"]');
+      return overlaps(rect(face), rect(plaque));
+    });
+    expect(covered, 'the preview covers the turn plaque').toBe(false);
+    await page.getByRole('button', { name: 'Close card preview' }).click();
+    await expect(open).toHaveCount(0);
+    await expect(page.locator('[data-mulligan]')).toBeVisible();
+  });
 });
 
 // What Supabase answers a sign-up when it must confirm the address first:

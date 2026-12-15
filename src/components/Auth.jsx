@@ -274,7 +274,7 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-x-hidden bar-backdrop px-4 py-4 [@media(min-height:720px)]:py-10 sm:[@media(min-height:720px)]:py-14">
+    <div className="auth-frame relative flex min-h-screen flex-col items-center justify-center overflow-x-hidden bar-backdrop px-4 py-4 [@media(min-height:720px)]:py-10 sm:[@media(min-height:720px)]:py-14">
       <div className="fixed inset-0 grain pointer-events-none" aria-hidden="true" />
 
       {/* main, so the title block below is a plain header inside it rather
@@ -396,7 +396,7 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
             {/* Each on one line; below about 330px the two no longer fit
                 side by side, and the link wraps under the rule, still at
                 the right edge (ml-auto). */}
-            <div className="mt-2 mb-6 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <div className="mt-2 mb-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
               <p id="auth-password-rule" className="whitespace-nowrap text-xs text-plush-300">At least {PASSWORD_MIN_LENGTH} characters</p>
               <button
                 ref={forgotRef}
@@ -404,14 +404,7 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
                 onPointerEnter={prefetchForgotPassword}
                 onFocus={prefetchForgotPassword}
                 onClick={() => { setFormError(null); setMode('forgot'); }}
-                // A line of small text, in a box padded (and the padding
-                // cancelled by the negative margin) only enough for a snug
-                // focus ring. The 44px a finger needs is a transparent
-                // ::before instead: the password field is 8px above, so a
-                // 44px box would reach under it. The hit area starts at the
-                // field's edge and runs down into the gap above Sign In,
-                // stopping 4px short of it.
-                className={`relative ml-auto -mx-1 -my-1.5 px-1 py-1.5 whitespace-nowrap rounded-sm text-xs font-semibold text-brass-200 underline underline-offset-4 decoration-brass-300/50 hover:text-white before:absolute before:inset-x-0 before:-top-0.5 before:h-11 before:content-[''] ${FOCUS_RING}`}
+                className={`relative ml-auto inline-flex min-h-11 min-w-11 items-center justify-center px-2 whitespace-nowrap rounded-md text-xs font-semibold text-brass-200 underline underline-offset-4 decoration-brass-300/50 hover:text-white ${FOCUS_RING}`}
               >
                 Forgot password?
               </button>

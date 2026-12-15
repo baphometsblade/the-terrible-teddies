@@ -668,6 +668,9 @@ for (const width of [320, 390]) {
 
     const forgot = page.getByRole('button', { name: 'Forgot password?' });
     expect(await hitHeight(forgot), 'Forgot password?').toBeGreaterThanOrEqual(44);
+    const forgotBox = await forgot.boundingBox();
+    expect(forgotBox.height, 'Forgot password? box').toBeGreaterThanOrEqual(44);
+    expect(forgotBox.width, 'Forgot password? box').toBeGreaterThanOrEqual(44);
     // Its hit area stops short of the password field above and Sign In below.
     const field = await page.getByLabel('Password', { exact: true }).boundingBox();
     const signIn = await page.getByRole('button', { name: 'Sign In' }).boundingBox();

@@ -878,7 +878,7 @@ html[data-screen="battle"] body { overscroll-behavior: none; }
    plain colour and the stain only darkens it, so the colours the ink is
    measured on are the paper's own:
      ink       #2a2219 on #f6f0e3  13.8:1
-     faded ink #6b5a49 on #f6f0e3   5.8:1 (the small print; 5.4:1 under the stain, 5.1:1 where its two rings cross)
+     faded ink #3a2c22 on #f6f0e3  11.8:1 (the small print, including the footer; 11.0:1 under a 6% stain)
      rule      #cbbfa9              decorative, carries no text
    They are custom properties of the material, so BarTab names no colour of
    its own on the paper and there is no Tailwind token. It prints in over 900
@@ -891,9 +891,9 @@ html[data-screen="battle"] body { overscroll-behavior: none; }
 .receipt {
   --receipt-paper: #f6f0e3;
   --receipt-ink: #2a2219;
-  --receipt-faded: #6b5a49;
-  --receipt-faded-soft: rgba(107, 90, 73, 0.6);
-  --receipt-faded-line: rgba(107, 90, 73, 0.4);
+  --receipt-faded: #3a2c22;
+  --receipt-faded-soft: rgba(58, 44, 34, 0.72);
+  --receipt-faded-line: rgba(58, 44, 34, 0.45);
   --receipt-rule: #cbbfa9;
   position: relative;
   isolation: isolate;
@@ -1517,15 +1517,20 @@ html[data-consent="open"] [data-screen-root="menu"] .bar-backdrop {
   padding-bottom: calc(9rem + env(safe-area-inset-bottom));
 }
 
-/* The sign-in screen is where a new device meets the cookie bar, and its
-   practice hand and Sign Up sit low in the form, under the bar's top edge at
-   1280x800. The room under the form lets the page scroll both clear of it.
-   12rem is taller than the bar at every width measured: 177px at 320x568
-   (its note on five lines), 158px at 390, 102px at 1280.
-   e2e/practice.spec.js checks the two buttons come clear. Removed with the
-   bar. */
-html[data-consent="open"] [data-screen-root="auth"] {
-  padding-bottom: calc(12rem + env(safe-area-inset-bottom));
+/* The sign-in screen is where a new device meets the cookie bar. The frame
+   keeps a band the bar's own height under the card (ConsentNotice writes
+   --consent-bar; 11rem covers the bar before that measure lands) and centres
+   with `safe`, so a card taller than the room above the bar scrolls instead
+   of being pushed up under the clock and down under the bar. The old padding
+   lived on the card itself, inside a plain centre, and the first view still
+   had Sign In under the bar. e2e/practice.spec.js checks the buttons come
+   clear. Removed with the bar. */
+html[data-consent="open"] .auth-frame {
+  box-sizing: border-box;
+  /* Start at the top. A centred card was half under the bar and half off the
+     top, and the first view looked like the buttons were simply gone. */
+  justify-content: flex-start;
+  padding-bottom: calc(var(--consent-bar, 11rem) + env(safe-area-inset-bottom));
 }
 
 /* Text size. Only the root font size moves, and only when the player asks:
