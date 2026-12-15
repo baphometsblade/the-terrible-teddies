@@ -15,6 +15,7 @@ const server = {
     this.as = null;
     this.mode = 'ok';
     this.calls = [];
+    this.clampSave = null;
   },
   // Another device writing to the account, through the same rules.
   write(uid, save) {
@@ -29,6 +30,7 @@ const server = {
     }
     if (this.mode === 'offline') return { data: null, error: { code: '', message: 'TypeError: Failed to fetch' }, status: 0 };
     if (this.mode === 'null') return { data: null, error: null, status: 200 };
+    if (this.mode === 'slow') return { data: null, error: { code: 'PT429', message: 'slow down' }, status: 429 };
     return null;
   },
   get() {
@@ -59,8 +61,14 @@ const server = {
     if (current !== base) {
       answer = { ok: false, rev: current, updated_at: row?.updated_at ?? null };
     } else {
-      const rev = this.write(this.as, save);
+      const stored = this.clampSave ? this.clampSave(save) : save;
+      const rev = this.write(this.as, stored);
       answer = { ok: true, rev, updated_at: this.rows.get(this.as).updated_at };
+      if (this.clampSave) {
+        answer.save = stored;
+        answer.clamped = true;
+        answer.notice = 'The house corrected the till. What you keep is what this account has earned.';
+      }
     }
     // The write landed, but the answer never came back.
     if (this.mode === 'lose-answer') return { data: null, error: { code: '', message: 'TypeError: Failed to fetch' }, status: 0 };
@@ -364,6 +372,7 @@ describe('what Settings says', () => {
     expect(describeSaveStatus({ phase: 'offline' }, now)).toBe('Couldn’t reach the server — saved on this device, will retry');
     expect(describeSaveStatus({ phase: 'unavailable' }, now)).toBe('Saved on this device only');
     expect(describeSaveStatus({ phase: 'too-large' }, now)).toMatch(/^Saved on this device only/);
+    expect(describeSaveStatus({ phase: 'slow' }, now)).toBe('The till is busy. This save will try again in a moment.');
   });
 });
 
@@ -875,6 +884,30 @@ describe('sending changes', () => {
     expect(server.puts().length).toBe(failed + 2);
     server.mode = 'ok';
     await vi.advanceTimersByTimeAsync(RETRY_BASE_MS * 5);
+    expect(phase()).toBe('saved');
+    expect(server.rows.get(A).save.coins).toBe(get().coins);
+  });
+
+  it('puts the corrected till back when the server clamps an upload', async () => {
+    useGameStore.setState({ ownerUserId: A, coins: 100 });
+    await signIn(A);
+    server.clampSave = (save) => ({ ...save, coins: 100 });
+    get().addCoins(5000);
+    expect(await saveNow()).toBe('pushed');
+    expect(get().coins).toBe(100);
+    expect(toasts.some((toast) => toast.title === 'Till corrected')).toBe(true);
+    expect(server.rows.get(A).save.coins).toBe(100);
+  });
+
+  it('waits and retries when the server is limiting saves', async () => {
+    useGameStore.setState({ ownerUserId: A });
+    await signIn(A);
+    server.mode = 'slow';
+    get().addCoins(3);
+    expect(await saveNow()).toBe('slow');
+    expect(phase()).toBe('slow');
+    server.mode = 'ok';
+    await vi.advanceTimersByTimeAsync(RETRY_BASE_MS * 2);
     expect(phase()).toBe('saved');
     expect(server.rows.get(A).save.coins).toBe(get().coins);
   });

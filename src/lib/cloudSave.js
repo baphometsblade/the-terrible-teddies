@@ -8,6 +8,7 @@ import {
 } from './saveBinding';
 import { getPlayerSave, putPlayerSave, putPlayerSaveKeepalive } from '@/utils/supabaseClient';
 import { toast } from '@/components/ui/use-toast';
+import { SERVER_FIELDS, TILL_BUSY, TILL_NOTICE, overlayServerSave } from '@/lib/saveEconomy';
 
 /**
  * The account's save, kept on the server (player_saves, through
@@ -206,7 +207,15 @@ const validGet = (d) => (
 
 const validPut = (d) => (
   isSaveObject(d) && typeof d.ok === 'boolean' && Number.isSafeInteger(d.rev) && d.rev >= 0
-    ? { ok: d.ok, rev: d.rev, updatedAt: toMs(d.updated_at) }
+    && (d.save == null || isSaveObject(d.save))
+    ? {
+      ok: d.ok,
+      rev: d.rev,
+      updatedAt: toMs(d.updated_at),
+      save: isSaveObject(d.save) ? d.save : null,
+      clamped: d.clamped === true,
+      notice: typeof d.notice === 'string' ? d.notice : null,
+    }
     : null
 );
 
@@ -231,6 +240,7 @@ export const classifyRpc = (raw, validate) => {
   if (error) {
     const code = String(error.code || '');
     if (code === 'PT413' || status === 413) return { kind: 'too-large' };
+    if (code === 'PT429' || status === 429) return { kind: 'slow' };
     if (status === 404 || ['PGRST202', 'PGRST205', '42883', '42P01'].includes(code)) return { kind: 'unavailable' };
     if (code === '42501') return { kind: status === 401 ? 'error' : 'unavailable' };
     return { kind: 'error' };
@@ -302,6 +312,8 @@ export const describeSaveStatus = ({ phase, savedAt }, now = new Date()) => {
       return 'Couldn’t reach the server — saved on this device, will retry';
     case 'too-large':
       return 'Saved on this device only — too large to keep on your account';
+    case 'slow':
+      return TILL_BUSY;
     case 'unavailable':
       return 'Saved on this device only';
     default:
@@ -406,7 +418,7 @@ const resetRetry = (c) => {
   c.retryDelay = 0;
 };
 
-const retryLater = (c, kind) => {
+const retryLater = (c, kind, phase = 'offline') => {
   c.retryDelay = Math.min(RETRY_MAX_MS, c.retryDelay ? c.retryDelay * 2 : RETRY_BASE_MS);
   // A little jitter, so two devices that failed together do not retry together.
   const wait = Math.round(c.retryDelay * (0.8 + Math.random() * 0.4));
@@ -416,8 +428,8 @@ const retryLater = (c, kind) => {
     c.retry = null;
     enqueue(c, () => run(c, 'retry'));
   }, wait);
-  setStatus({ phase: 'offline' });
-  return 'offline';
+  setStatus({ phase });
+  return phase;
 };
 
 const markUnavailable = (c, phase = 'unavailable') => {
@@ -516,7 +528,8 @@ async function push(c, { base = null, conflicts = 0, inner = false } = {}) {
   if (c !== ctx) return 'stale';
 
   if (res.kind === 'ok' && res.ok) {
-    commitMeta(c, res.rev, hash, payload, res.updatedAt);
+    const accepted = acceptPut(c, res, payload, hash);
+    commitMeta(c, res.rev, accepted.hash, accepted.payload, res.updatedAt);
     resetRetry(c);
     const now = useGameStore.getState();
     const dirty = hasUnsyncedChanges(now);
@@ -533,7 +546,24 @@ async function push(c, { base = null, conflicts = 0, inner = false } = {}) {
   }
   if (res.kind === 'unavailable') return markUnavailable(c);
   if (res.kind === 'too-large') return markUnavailable(c, 'too-large');
+  if (res.kind === 'slow') return retryLater(c, 'push', 'slow');
   return retryLater(c, 'push');
+}
+
+// The server may have clamped the economy. Lay those fields back onto the
+// store and remember the save the server actually kept, so this device does
+// not upload the rejected numbers again.
+function acceptPut(c, res, payload, hash) {
+  if (!res.save) return { payload, hash };
+  const synced = overlayServerSave(payload, res.save);
+  const syncedHash = saveHash(synced);
+  if (syncedHash !== hash && useGameStore.getState().ownerUserId === c.uid) {
+    quietly(() => useGameStore.setState(pick(synced, SERVER_FIELDS)));
+    if (res.clamped) {
+      toast({ queue: true, title: 'Till corrected', description: res.notice || TILL_NOTICE });
+    }
+  }
+  return { payload: synced, hash: syncedHash };
 }
 
 // Read the account's save and act on decideSync's verdict. Settles (App's
@@ -665,9 +695,13 @@ function flush(reason) {
       if (c !== ctx) return;
       const res = classifyRpc(raw, validPut);
       if (res.kind === 'ok' && res.ok) {
-        commitMeta(c, res.rev, hash, payload, res.updatedAt);
+        const accepted = acceptPut(c, res, payload, hash);
+        commitMeta(c, res.rev, accepted.hash, accepted.payload, res.updatedAt);
         resetRetry(c);
         setStatus({ phase: 'saved', savedAt: res.updatedAt ?? Date.now() });
+      } else if (res.kind === 'slow') {
+        c.wantPush = true;
+        setStatus({ phase: 'slow' });
       } else if (res.kind === 'ok') {
         c.wantDecision = true;
         setStatus({ phase: 'pending' });
