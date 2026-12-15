@@ -5,8 +5,8 @@ import { DAILY_TABLE, DOUBLER_GEMS, MORNING_COINS } from './coinGrants';
 
 const dir = resolve(process.cwd(), 'supabase/migrations');
 const files = readdirSync(dir).filter((name) => name.endsWith('.sql')).sort();
-const latest = files[files.length - 1];
-const sql = readFileSync(resolve(dir, latest), 'utf8');
+const grantFile = '20261215190000_server_coin_grants.sql';
+const sql = readFileSync(resolve(dir, grantFile), 'utf8');
 
 function finalBody(name) {
   const all = files.map((name) => readFileSync(resolve(dir, name), 'utf8')).join('\n');
@@ -21,9 +21,9 @@ function finalBody(name) {
 }
 
 describe('server coin grant migration', () => {
-  it('is later than every other migration on main', () => {
-    expect(latest).toBe('20261215190000_server_coin_grants.sql');
-    expect(latest > '20261214235900_pvp_timeout_cheap_cron.sql').toBe(true);
+  it('lands after the pvp timeout migration', () => {
+    expect(files).toContain(grantFile);
+    expect(grantFile > '20261214235900_pvp_timeout_cheap_cron.sql').toBe(true);
   });
 
   it('discards a forged battle amount and keeps the old signature', () => {

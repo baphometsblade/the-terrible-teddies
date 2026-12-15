@@ -505,10 +505,14 @@ BEGIN
     RAISE EXCEPTION 'a refused base-0 write still changed the save: %', r;
   END IF;
 
-  -- In step: base 1 lands as rev 2.
+  -- In step: base 1 lands as rev 2. The level claim is above the anchor and
+  -- no battle has been counted, so the stored level stays 3.
   r := public.put_player_save('{"level": 4}'::jsonb, 1);
   IF NOT (r->>'ok')::BOOLEAN OR (r->>'rev')::BIGINT <> 2 THEN
     RAISE EXCEPTION 'a write from the current rev was not accepted: %', r;
+  END IF;
+  IF r->'save'->>'level' <> '3' THEN
+    RAISE EXCEPTION 'a level the server cannot explain was stored: %', r->'save'->>'level';
   END IF;
 
   -- Stale: base 1 again, now that the save is at 2. Refused, reporting 2.
@@ -517,7 +521,8 @@ BEGIN
     RAISE EXCEPTION 'a write from a stale rev was not refused with the current rev: %', r;
   END IF;
   r := public.get_player_save();
-  IF r->'save'->>'level' <> '4' OR (r->>'rev')::BIGINT <> 2 THEN
+  -- Level 4 is not a grant. The anchored level stays 3.
+  IF r->'save'->>'level' <> '3' OR (r->>'rev')::BIGINT <> 2 THEN
     RAISE EXCEPTION 'a refused stale write changed the save: %', r;
   END IF;
 
@@ -576,7 +581,7 @@ BEGIN
   RESET ROLE;
 
   SELECT rev, save INTO v_rev, v_save FROM public.player_saves WHERE user_id = v_a;
-  IF v_rev <> 3 OR v_save->>'level' <> '6' OR v_save ? 'who' THEN
+  IF v_rev <> 3 OR v_save->>'level' <> '3' OR v_save ? 'who' OR NOT (v_save ? 'blob') THEN
     RAISE EXCEPTION 'player A''s save was changed by player B (rev %, level %)', v_rev, v_save->>'level';
   END IF;
   IF (SELECT count(*) FROM public.player_saves WHERE user_id IN (v_a, v_b)) <> 2 THEN
@@ -608,6 +613,166 @@ BEGIN
   RESET ROLE;
 
   RAISE NOTICE 'cloud-save behavioural assertions passed';
+END $$;
+SQL
+
+echo "==> Asserting server-authoritative save economy (clamp, tamper log, rate limit)"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_c UUID := 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee3';
+  r JSONB;
+  v_rev BIGINT;
+  v_hits INTEGER := 0;
+  v_blocked BOOLEAN := false;
+  v_audits INTEGER;
+  i INTEGER;
+BEGIN
+  INSERT INTO auth.users(id) VALUES (v_c) ON CONFLICT DO NOTHING;
+
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_c::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+
+  r := public.put_player_save(jsonb_build_object(
+    'coins', 100, 'gems', 10, 'level', 1, 'xp', 0,
+    'ownedCards', jsonb_build_array(1, 2, 3),
+    'playerName', 'Honest',
+    'lastLoginDate', 'Mon Dec 14 2026'
+  ), 0);
+  IF NOT (r->>'ok')::boolean OR (r->'save'->>'coins')::int <> 100 OR (r->'save'->>'level')::int <> 1 THEN
+    RAISE EXCEPTION 'an honest first save was not anchored: %', r;
+  END IF;
+  v_rev := (r->>'rev')::bigint;
+
+  -- Inflated coins are clamped. The name on the same upload is kept.
+  r := public.put_player_save(jsonb_build_object(
+    'coins', 999999, 'gems', 10, 'level', 1, 'xp', 0,
+    'ownedCards', jsonb_build_array(1, 2, 3),
+    'playerName', 'Still Honest'
+  ), v_rev);
+  IF NOT (r->>'ok')::boolean OR (r->'save'->>'coins')::int <> 100 THEN
+    RAISE EXCEPTION 'inflated coins were stored: %', r->'save'->>'coins';
+  END IF;
+  IF (r->>'clamped')::boolean IS NOT TRUE OR r->'save'->>'playerName' <> 'Still Honest' THEN
+    RAISE EXCEPTION 'a clamped save dropped an honest field or hid the notice: %', r;
+  END IF;
+  v_rev := (r->>'rev')::bigint;
+
+  -- Injected card, inflated XP, future claim date.
+  r := public.put_player_save(jsonb_build_object(
+    'coins', 100, 'level', 40, 'xp', 0,
+    'ownedCards', jsonb_build_array(1, 2, 3, 999),
+    'lastLoginDate', 'Wed Dec 15 2099',
+    'playerName', 'Still Honest'
+  ), v_rev);
+  IF (r->'save'->>'level')::int <> 1
+     OR r->'save'->>'lastLoginDate' = 'Wed Dec 15 2099'
+     OR EXISTS (
+       SELECT 1 FROM pg_catalog.jsonb_array_elements_text(COALESCE(r->'save'->'ownedCards', '[]'::jsonb)) AS card(id)
+       WHERE card.id = '999'
+     ) THEN
+    RAISE EXCEPTION 'xp, cards or a future stamp were trusted: %', r->'save';
+  END IF;
+  v_rev := (r->>'rev')::bigint;
+
+  -- Forged integrity mac and a replayed economy revision are logged, not applied.
+  r := public.put_player_save(jsonb_build_object(
+    'coins', 100, 'level', 1, 'economyMac', 'forged', 'economyRev', 0,
+    'playerName', 'Still Honest'
+  ), v_rev);
+  IF NOT (r->>'ok')::boolean OR (r->'save'->>'coins')::int <> 100 THEN
+    RAISE EXCEPTION 'a forged mac changed the till: %', r;
+  END IF;
+  v_rev := (r->>'rev')::bigint;
+
+  -- Stale save revision writes nothing.
+  r := public.put_player_save(jsonb_build_object('coins', 100, 'level', 1), 1);
+  IF (r->>'ok')::boolean OR (r->>'rev')::bigint <> v_rev THEN
+    RAISE EXCEPTION 'a replayed old revision was accepted: %', r;
+  END IF;
+
+  RESET ROLE;
+  IF NOT EXISTS (SELECT 1 FROM public.save_tamper_log WHERE user_id = v_c AND reason = 'economy') THEN
+    RAISE EXCEPTION 'an inflated save was not logged';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.save_tamper_log WHERE user_id = v_c AND reason = 'timestamp') THEN
+    RAISE EXCEPTION 'a future stamp was not logged';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.save_tamper_log WHERE user_id = v_c AND reason = 'integrity') THEN
+    RAISE EXCEPTION 'a forged integrity mac was not logged';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.save_tamper_log WHERE user_id = v_c AND reason = 'replay') THEN
+    RAISE EXCEPTION 'a replayed economy revision was not logged';
+  END IF;
+  IF has_table_privilege('authenticated', 'public.save_tamper_log', 'SELECT')
+     OR has_table_privilege('authenticated', 'public.economy_wallet', 'SELECT')
+     OR has_table_privilege('authenticated', 'public.economy_mac_key', 'SELECT') THEN
+    RAISE EXCEPTION 'a client role can read the economy ledger or its key';
+  END IF;
+
+  -- A server coin grant raises the ceiling. The device can upload it once.
+  INSERT INTO public.players (user_id, coins) VALUES (v_c, 40)
+  ON CONFLICT (user_id) DO UPDATE SET coins = 40;
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_c::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  r := public.put_player_save(jsonb_build_object(
+    'coins', 140, 'level', 1, 'playerName', 'Still Honest'
+  ), v_rev);
+  IF NOT (r->>'ok')::boolean OR (r->'save'->>'coins')::int <> 140 THEN
+    RAISE EXCEPTION 'a ledger coin grant was refused: %', r->'save'->>'coins';
+  END IF;
+  v_rev := (r->>'rev')::bigint;
+
+  -- Spent coins do not come back.
+  r := public.put_player_save(jsonb_build_object('coins', 90, 'level', 1), v_rev);
+  IF (r->'save'->>'coins')::int <> 90 THEN
+    RAISE EXCEPTION 'a spend was refused: %', r->'save'->>'coins';
+  END IF;
+  v_rev := (r->>'rev')::bigint;
+  r := public.put_player_save(jsonb_build_object('coins', 140, 'level', 1), v_rev);
+  IF (r->'save'->>'coins')::int <> 90 THEN
+    RAISE EXCEPTION 'a spent balance was restored: %', r->'save'->>'coins';
+  END IF;
+  v_rev := (r->>'rev')::bigint;
+
+  -- Old client: no mac, no economyRev, a partial save keeps the till.
+  r := public.put_player_save(jsonb_build_object('playerName', 'Old Client'), v_rev);
+  IF (r->>'clamped')::boolean IS TRUE OR (r->'save'->>'coins')::int <> 90
+     OR r->'save'->>'playerName' <> 'Old Client' THEN
+    RAISE EXCEPTION 'an old client partial save was not fail-safe: %', r;
+  END IF;
+  v_rev := (r->>'rev')::bigint;
+
+  FOR i IN 1..40 LOOP
+    BEGIN
+      r := public.put_player_save(jsonb_build_object('playerName', 'Busy', 'coins', 90, 'level', 1), v_rev);
+      IF (r->>'ok')::boolean THEN
+        v_hits := v_hits + 1;
+        v_rev := (r->>'rev')::bigint;
+      END IF;
+    EXCEPTION WHEN SQLSTATE 'PT429' THEN
+      v_blocked := true;
+      EXIT;
+    END;
+  END LOOP;
+  IF NOT v_blocked THEN
+    RAISE EXCEPTION 'save writes were not rate limited (% landed)', v_hits;
+  END IF;
+  BEGIN
+    PERFORM public.put_player_save(jsonb_build_object('coins', 90, 'level', 1), v_rev);
+    RAISE EXCEPTION 'a write over the rate limit was accepted';
+  EXCEPTION WHEN SQLSTATE 'PT429' THEN
+    NULL;
+  END;
+  r := public.get_player_save();
+  IF (r->>'rev')::bigint <> v_rev OR (r->'save'->>'coins')::int <> 90 THEN
+    RAISE EXCEPTION 'a rate-limited write changed the save: %', r;
+  END IF;
+
+  RESET ROLE;
+  RAISE NOTICE 'server save economy assertions passed';
 END $$;
 SQL
 

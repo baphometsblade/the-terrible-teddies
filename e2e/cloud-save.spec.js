@@ -53,7 +53,7 @@ const missing = (fn) => ({
  * arrive (ms), or `hang` for a request that is never answered. `wait`:
  * whether to wait for the menu. Returns the RPC calls made, as they are made.
  */
-async function boot(page, { account = null, store = null, balance = null, rest = {}, rank = null, delay = 0, hang = false, wait = true } = {}) {
+async function boot(page, { account = null, store = null, balance = null, rest = {}, rank = null, delay = 0, hang = false, wait = true, clampTo = null } = {}) {
   const calls = [];
   let row = account && typeof account === 'object'
     ? { rev: 5, save: account, updated_at: new Date().toISOString() }
@@ -87,8 +87,18 @@ async function boot(page, { account = null, store = null, balance = null, rest =
         if (body.p_base_rev !== current) {
           return route.fulfill({ json: { ok: false, rev: current, updated_at: row?.updated_at ?? null } });
         }
-        row = { rev: current + 1, save: body.p_save, updated_at: new Date().toISOString() };
-        return route.fulfill({ json: { ok: true, rev: row.rev, updated_at: row.updated_at } });
+        let save = body.p_save;
+        let clamped = false;
+        let notice = null;
+        if (clampTo != null && typeof save?.coins === 'number' && save.coins > clampTo) {
+          save = { ...save, coins: clampTo };
+          clamped = true;
+          notice = 'The house corrected the till. What you keep is what this account has earned.';
+        }
+        row = { rev: current + 1, save, updated_at: new Date().toISOString() };
+        const json = { ok: true, rev: row.rev, updated_at: row.updated_at };
+        if (clamped) Object.assign(json, { save, clamped, notice });
+        return route.fulfill({ json });
       }
       if (fn === 'get_my_rank') return rank ? route.fulfill({ json: rank }) : route.fulfill(missing(fn));
       return route.fulfill({ json: null });
@@ -123,6 +133,29 @@ const openSettings = async (page) => {
   await expect(dialog).toBeVisible(SLOW);
   return dialog;
 };
+
+test('coins the server will not keep are put back, and the till says so', async ({ page }) => {
+  await boot(page, {
+    account: null,
+    clampTo: 100,
+    store: {
+      ...stampedOn(new Date()),
+      seasonXP: 0,
+      ownerUserId: SESSION.user.id,
+      playerName: 'QA Bear',
+      level: 4,
+      totalBattles: 12,
+      coins: 999999,
+      tutorialCompleted: true,
+      lastLoginDate: today(),
+      cloudRev: 0,
+      cloudSyncedHash: null,
+    },
+  });
+
+  await expect(page.getByText('Till corrected', { exact: true })).toBeVisible(SLOW);
+  await expect.poll(async () => (await saved(page)).coins).toBe(100);
+});
 
 test('a new device takes the account\'s save, its gem mark with it: no gem is credited twice', async ({ page }) => {
   // A fresh browser: no save at all. The account bought 500 gems in total.
