@@ -531,7 +531,7 @@ const TeddyCollection = () => {
           ref={filterRowRef}
           data-filter-row=""
           onFocus={revealFilterKey}
-          className="flex min-w-0 flex-1 scroll-px-6 gap-4 overflow-x-auto [scrollbar-color:rgba(251,191,36,0.9)_transparent] [scrollbar-width:thin] sm:flex-wrap sm:justify-center sm:gap-x-6 sm:gap-y-2 sm:overflow-visible"
+          className={`flex min-w-0 flex-1 scroll-px-6 gap-4 overflow-x-auto [scrollbar-color:rgba(251,191,36,0.9)_transparent] [scrollbar-width:thin] sm:flex-wrap${filterOverflow ? ' max-sm:[mask-image:linear-gradient(90deg,#000_calc(100%-36px),transparent_calc(100%-8px))]' : ''} sm:justify-center sm:gap-x-6 sm:gap-y-2 sm:overflow-visible`}
         >
           <input
             type="search"

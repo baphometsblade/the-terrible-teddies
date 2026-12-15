@@ -63,6 +63,12 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }
         }).map((button) => button.textContent.trim());
       });
       if (clipped.length) await expect(strip.getByRole('button', { name: 'More filters' })).toBeVisible();
+      // A chip or a group label cut by the row's right edge (the "TYPE"
+      // sliver beside More filters) fades out before the edge on a phone.
+      if (clipped.length && viewport.width < 640) {
+        const mask = await row.evaluate((el) => getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage);
+        expect(mask, 'the cut edge of the filter row does not fade').toContain('gradient');
+      }
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, 'the filters push the page sideways').toBeLessThanOrEqual(1);
 

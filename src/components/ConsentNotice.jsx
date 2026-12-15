@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { readConsent, writeConsent } from '@/lib/consent';
+import { authFitHeight } from '@/lib/authFit';
 import { flagEnabled, loadFeatureFlags } from '@/lib/featureFlags';
 import { dropQueuedAnalytics, initializePostHog } from '@/utils/analytics';
 import analytics from '@/utils/analytics';
@@ -41,6 +42,51 @@ const ConsentNotice = () => {
 
   const visible = choice === 'unknown' && bannerOn && !inBattle;
   const barRef = useRef(null);
+
+  // The sign-in frame ends where the bar starts and scrolls inside itself.
+  // That edge can fall through a button (Forgot password at 320x568, Sign In
+  // at 390x664, Play a hand first at 390x844), which then looks cut in half.
+  // When it does, the frame gives up the sliver under the gap above that
+  // button, so the first view ends on a whole control. The rest is one
+  // scroll away, and the bar is never over anything.
+  useLayoutEffect(() => {
+    const el = barRef.current;
+    if (!visible || !el) return undefined;
+    let frame = null;
+    const fit = () => {
+      const f = document.querySelector('.auth-frame');
+      if (f !== frame) {
+        frame?.style.removeProperty('--auth-fit');
+        frame = f;
+      }
+      if (!f) return;
+      f.style.removeProperty('--auth-fit');
+      const top = f.scrollTop;
+      f.scrollTop = 0;
+      const fr = f.getBoundingClientRect();
+      const edge = fr.bottom - (parseFloat(getComputedStyle(f).borderBottomWidth) || 0);
+      const rects = [...f.querySelectorAll('input, button, select, textarea, a[href]')]
+        .filter((c) => c.getClientRects().length)
+        .map((c) => c.getBoundingClientRect());
+      const h = authFitHeight(fr.top, edge, rects);
+      f.scrollTop = top;
+      if (h != null) f.style.setProperty('--auth-fit', `${h}px`);
+    };
+    fit();
+    const fonts = document.fonts?.ready;
+    fonts?.then(fit).catch(() => {});
+    window.addEventListener('resize', fit);
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit);
+    ro?.observe(el);
+    const mo = new MutationObserver(fit);
+    mo.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      window.removeEventListener('resize', fit);
+      ro?.disconnect();
+      mo.disconnect();
+      frame?.style.removeProperty('--auth-fit');
+    };
+  }, [visible]);
 
   // The sign-in card pads itself by this, so its buttons sit above the bar
   // instead of under it. Measured, because the note wraps differently at

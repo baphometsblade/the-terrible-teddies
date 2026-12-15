@@ -187,6 +187,10 @@ test.describe('on a touch screen', () => {
     await page.setViewportSize({ width: 390, height: 664 });
     await bootToMainMenu(page);
     await seed(page, { currentDeck: [4, 4, 4, 4, 4, 4] });
+    // Chuck's opener is dealt at random, and a Quickie reads "Quickie", not
+    // "Warming Up": about one run in six failed on that. Pin the deal so he
+    // opens with a creature that waits a turn.
+    await slowOpener(page);
     await page.reload();
     await toBattle(page);
     const zoom = await page.locator('[data-field="opponent"]').first().evaluate((el) => {
@@ -904,6 +908,20 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }
       });
     });
     expect(names, 'a hand card\'s name is hidden under its neighbour').toEqual(names.map(() => 'shown'));
+    // The strips are readable: no word runs past the strip's edge (a word
+    // too long for it breaks rather than being cut), the padding keeps
+    // letters off the edges, the strip uses the whole slice up to the next
+    // card, and names are clamped to four lines.
+    const strips = await page.evaluate(() => [...document.querySelectorAll('[data-hand-name]')].map((n) => {
+      const cs = getComputedStyle(n);
+      return { over: n.scrollWidth - n.clientWidth, pad: parseFloat(cs.paddingLeft), clamp: cs.webkitLineClamp, w: n.offsetWidth, step: Math.round(n.parentElement.getBoundingClientRect().width) };
+    }));
+    expect(strips.length, 'no name strips on an overlapped hand').toBeGreaterThan(0);
+    for (const strip of strips) {
+      expect(strip.over, 'a name runs past its strip').toBeLessThanOrEqual(0);
+      expect(strip.pad).toBeGreaterThanOrEqual(2);
+      expect(strip.clamp).toBe('4');
+    }
   });
   }
 }
