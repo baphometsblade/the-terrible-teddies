@@ -197,3 +197,34 @@ test('two players finish a pub brawl', async ({ browser }) => {
   await left.close();
   await right.close();
 });
+
+
+test('pub brawl lobby is centred on desktop and fits cleanly on a phone', async ({ browser }) => {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    const ctx = await browser.newContext({ viewport });
+    await ctx.addInitScript(([door, doorValue, consent, consentValue]) => {
+      localStorage.setItem(door, doorValue);
+      localStorage.setItem(consent, consentValue);
+    }, [DOOR_KEY, doorRecord('pass', 0), CONSENT_KEY, consentRecord('granted', 0)]);
+    const page = await ctx.newPage();
+    await boot(page, A, room());
+    await page.getByRole('button', { name: 'Pub Brawl' }).click();
+    const screen = page.locator('[data-screen="pub"]');
+    await expect(screen).toBeVisible({ timeout: 15_000 });
+    const metrics = await page.evaluate(() => {
+      const el = document.querySelector('[data-screen="pub"]');
+      const r = el.getBoundingClientRect();
+      return {
+        left: r.left,
+        rightGap: window.innerWidth - r.right,
+        width: r.width,
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+      };
+    });
+    expect(metrics.overflow, `horizontal overflow at ${viewport.width}`).toBeLessThanOrEqual(0);
+    if (viewport.width >= 1024) {
+      expect(Math.abs(metrics.left - metrics.rightGap), 'pub brawl lobby is not centred on desktop').toBeLessThanOrEqual(4);
+    }
+    await ctx.close();
+  }
+});
