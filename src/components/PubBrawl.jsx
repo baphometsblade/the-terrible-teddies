@@ -294,8 +294,10 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   const yours = view && (view.phase === 'mulligan' ? !view.mulliganDone : view.turn === view.you);
   const pubLink = invite ? `https://terribleteddies.vercel.app/?pub=${invite}` : '';
 
+  const inMatch = Boolean(view && !reveal && view.phase !== 'over');
+
   return (
-    <div className="game-surface text-white" data-screen="pub">
+    <div className={`game-surface mx-auto w-full ${inMatch ? 'max-w-3xl' : 'max-w-xl'} text-white`} data-screen="pub">
       <h1 className="font-display text-3xl font-extrabold text-brass-200">Pub Brawl</h1>
       <p className="mt-1 max-w-xl text-sm text-plush-200">
         Live stools. The deck you saved is the only weapon. Gems stay in your pocket.
