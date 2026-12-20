@@ -922,6 +922,26 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }
       expect(strip.pad).toBeGreaterThanOrEqual(2);
       expect(strip.clamp).toBe('4');
     }
+    // The stitched seam sits 6px inside the felt with a 2px border (inner edge
+    // at 8px), and a full MomentumMeter glow ring extends 6px outward
+    // (-inset-1.5). Horizontal felt padding >= 14px keeps the meter and its
+    // glow ring cleanly inside the seam and clear of the turn plaque.
+    const seam = await page.evaluate(() => {
+      const felt = document.querySelector('.felt-table');
+      const meter = document.querySelector('[role="progressbar"][aria-label^="Momentum:"]');
+      const plaque = document.querySelector('[data-turn-plaque]');
+      if (!felt || !meter || !plaque) return null;
+      const fr = felt.getBoundingClientRect();
+      const mr = meter.getBoundingClientRect();
+      const pr = plaque.getBoundingClientRect();
+      return {
+        leftGap: Math.round(mr.left - fr.left),
+        plaqueGap: Math.round(pr.left - mr.right),
+      };
+    });
+    expect(seam, 'momentum meter or turn plaque missing').not.toBeNull();
+    expect(seam.leftGap, 'momentum meter touches the stitched felt seam').toBeGreaterThanOrEqual(14);
+    expect(seam.plaqueGap, 'momentum meter collides with the turn plaque').toBeGreaterThan(0);
   });
   }
 }
