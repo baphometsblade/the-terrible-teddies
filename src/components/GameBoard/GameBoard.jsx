@@ -3804,7 +3804,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
             <div
               ref={feltRef}
               data-shake={boardShake || undefined}
-              className="felt-table felt-print stitched relative h-full rounded-[15px] grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-3 px-2 py-3 sm:p-4"
+              className="felt-table felt-print stitched relative h-full rounded-[15px] grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-3 px-3.5 py-3 sm:p-4"
             >
               {/* The lamp over the felt, brightened by last call. Absolute,
                   so it takes no place in the grid (and fitField's

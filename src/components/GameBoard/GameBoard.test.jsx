@@ -1717,3 +1717,23 @@ describe('seeded ladder ghost', () => {
     expect(serverSyncs).toEqual([]);
   });
 });
+
+describe('felt-table stitched seam clearance', () => {
+  it('gives the felt at least 14px horizontal padding on mobile so MomentumMeter and its glow ring stay inside the stitched seam', () => {
+    const src = require('fs').readFileSync(require('path').resolve(__dirname, 'GameBoard.jsx'), 'utf8');
+    const css = require('fs').readFileSync(require('path').resolve(__dirname, '../../index.css'), 'utf8');
+    const stitchMatch = css.match(/\.stitched::before\s*\{[^}]*inset:\s*(\d+)px;[^}]*border:\s*(\d+)px\s+dashed/);
+    expect(stitchMatch, '.stitched::before inset/border rule missing').not.toBeNull();
+    const seamInnerEdge = Number(stitchMatch[1]) + Number(stitchMatch[2]);
+    // MomentumMeter full glow ring extends -inset-1.5 (6px) outward.
+    const minPadPx = seamInnerEdge + 6;
+    expect(minPadPx).toBe(14);
+    const feltMatch = src.match(/className="([^"]*felt-table[^"]*)"/);
+    expect(feltMatch, 'felt-table className missing').not.toBeNull();
+    const classes = feltMatch[1].split(/\s+/);
+    // px-3.5 = 0.875rem = 14px; sm:p-4 = 1rem = 16px
+    expect(classes).toContain('px-3.5');
+    expect(classes).toContain('sm:p-4');
+    expect(classes).not.toContain('px-2');
+  });
+});

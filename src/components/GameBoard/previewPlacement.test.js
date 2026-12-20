@@ -7,20 +7,20 @@ import { abilityRules } from '@/lib/abilities';
 // Felts as fitField measured them in the running app (Chromium), with the
 // rows' zoom at each size. A row is 96px a slot plus 12px between, at zoom.
 const FELTS = {
-  '320x640': { width: 290, height: 301, pad: { top: 12, right: 8, bottom: 12, left: 8 }, gap: 12, centre: { top: 118, bottom: 184 }, zoom: 0.64 },
+  '320x640': { width: 290, height: 301, pad: { top: 12, right: 14, bottom: 12, left: 14 }, gap: 12, centre: { top: 118, bottom: 184 }, zoom: 0.64 },
   // The shortest phones: an iPhone SE with Safari's toolbars out, and a 390
   // wide one in the same browser (e2e/responsive.spec.js's sizes).
-  '375x553': { width: 345, height: 327, pad: { top: 12, right: 8, bottom: 12, left: 8 }, gap: 12, centre: { top: 130, bottom: 196 }, zoom: 0.73 },
-  '390x664': { width: 360, height: 325, pad: { top: 12, right: 8, bottom: 12, left: 8 }, gap: 12, centre: { top: 130, bottom: 196 }, zoom: 0.73 },
+  '375x553': { width: 345, height: 327, pad: { top: 12, right: 14, bottom: 12, left: 14 }, gap: 12, centre: { top: 130, bottom: 196 }, zoom: 0.73 },
+  '390x664': { width: 360, height: 325, pad: { top: 12, right: 14, bottom: 12, left: 14 }, gap: 12, centre: { top: 130, bottom: 196 }, zoom: 0.73 },
   // The same phones with a touch screen: there the board does not hold the
   // desktop 640px minimum, so the felt is far shorter and the rows sit at
   // 0.45. (Measured with hasTouch and isMobile; the centre band is 66px, in
   // the middle.) The shorter touch viewports (320x480, 360x500) are left out: their
   // felt is too short for any centre band to be modelled from here, and
   // e2e/board.spec.js is where a real board of that size is held.
-  'touch 375x553': { width: 345, height: 240, pad: { top: 12, right: 8, bottom: 12, left: 8 }, gap: 12, centre: { top: 87, bottom: 153 }, zoom: 0.45 },
-  'touch 320x568': { width: 290, height: 255, pad: { top: 12, right: 8, bottom: 12, left: 8 }, gap: 12, centre: { top: 95, bottom: 161 }, zoom: 0.48 },
-  '390x844': { width: 360, height: 446, pad: { top: 12, right: 8, bottom: 12, left: 8 }, gap: 12, centre: { top: 190, bottom: 256 }, zoom: 1 },
+  'touch 375x553': { width: 345, height: 240, pad: { top: 12, right: 14, bottom: 12, left: 14 }, gap: 12, centre: { top: 87, bottom: 153 }, zoom: 0.45 },
+  'touch 320x568': { width: 290, height: 255, pad: { top: 12, right: 14, bottom: 12, left: 14 }, gap: 12, centre: { top: 95, bottom: 161 }, zoom: 0.48 },
+  '390x844': { width: 360, height: 446, pad: { top: 12, right: 14, bottom: 12, left: 14 }, gap: 12, centre: { top: 190, bottom: 256 }, zoom: 1 },
   '768x1024': { width: 482, height: 658, pad: { top: 16, right: 16, bottom: 16, left: 16 }, gap: 12, centre: { top: 294, bottom: 364 }, zoom: 1 },
   '1024x768': { width: 722, height: 402, pad: { top: 16, right: 16, bottom: 16, left: 16 }, gap: 12, centre: { top: 166, bottom: 236 }, zoom: 0.95 },
   '1280x800': { width: 978, height: 434, pad: { top: 16, right: 16, bottom: 16, left: 16 }, gap: 12, centre: { top: 186, bottom: 248 }, zoom: 1 },
