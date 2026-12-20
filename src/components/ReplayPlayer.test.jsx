@@ -1,0 +1,98 @@
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+const loadReplayMock = vi.hoisted(() => vi.fn());
+const starReplayMock = vi.hoisted(() => vi.fn());
+const shareReplayMock = vi.hoisted(() => vi.fn());
+
+vi.mock('@/lib/replay/client', () => ({
+  loadReplay: (...args) => loadReplayMock(...args),
+  starReplay: (...args) => starReplayMock(...args),
+  shareReplay: (...args) => shareReplayMock(...args),
+}));
+vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
+vi.mock('@/lib/social/victoryCard', () => ({ copyText: vi.fn(async () => true) }));
+vi.mock('@/components/TeddyCard', () => ({ default: ({ teddy }) => <div>{teddy.name}</div> }));
+
+import ReplayPlayer from './ReplayPlayer';
+
+describe('ReplayPlayer modal accessibility and resilience', () => {
+  let host;
+  let root;
+
+  beforeEach(() => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    loadReplayMock.mockReset();
+    starReplayMock.mockReset();
+    shareReplayMock.mockReset();
+  });
+
+  afterEach(async () => {
+    await act(async () => { root.unmount(); });
+    host.remove();
+  });
+
+  it('sets aria-modal, marks data-dialog, closes on Escape, and exposes aria-pressed on speed buttons', async () => {
+    const onClose = vi.fn();
+    loadReplayMock.mockResolvedValue({ ok: false, error: 'missing' });
+
+    await act(async () => {
+      root.render(<ReplayPlayer target={{ id: 'r1' }} onClose={onClose} />);
+    });
+
+    const dialog = host.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    expect(document.documentElement.hasAttribute('data-dialog')).toBe(true);
+
+    const speed1 = [...host.querySelectorAll('button')].find((b) => b.textContent === '1x');
+    const speed2 = [...host.querySelectorAll('button')].find((b) => b.textContent === '2x');
+    expect(speed1.getAttribute('aria-pressed')).toBe('true');
+    expect(speed2.getAttribute('aria-pressed')).toBe('false');
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a status notice when loadReplay rejects instead of leaving an unhandled rejection', async () => {
+    loadReplayMock.mockRejectedValue(new Error('offline'));
+
+    await act(async () => {
+      root.render(<ReplayPlayer target={{ id: 'r-offline' }} onClose={() => {}} />);
+    });
+    await act(async () => { await Promise.resolve(); });
+
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('Could not reach the bar');
+  });
+
+  it('does not flip Starred state when starReplay rejects', async () => {
+    loadReplayMock.mockResolvedValue({ id: 'r2', starred: false, log: null });
+    starReplayMock.mockRejectedValue(new Error('network'));
+
+    await act(async () => {
+      root.render(<ReplayPlayer target={{ id: 'r2' }} onClose={() => {}} />);
+    });
+    // Render with valid minimal meta via loadReplay returning log
+    loadReplayMock.mockResolvedValue({ id: 'r2', starred: false, log: { v: 1 } });
+    await act(async () => {
+      root.render(<ReplayPlayer target={{ id: 'r2-retry' }} onClose={() => {}} />);
+    });
+    await act(async () => { await Promise.resolve(); });
+
+    const starBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Star it');
+    expect(starBtn).toBeDefined();
+    expect(starBtn.getAttribute('aria-pressed')).toBe('false');
+
+    await act(async () => { starBtn.click(); });
+    await act(async () => { await Promise.resolve(); });
+
+    expect(starBtn.textContent).toBe('Star it');
+    expect(starBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('Could not update star');
+  });
+});

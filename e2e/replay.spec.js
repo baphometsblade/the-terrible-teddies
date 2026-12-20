@@ -47,3 +47,23 @@ test('replay controls step, scrub, and change speed', async ({ page }) => {
   await page.getByRole('button', { name: 'Close' }).click();
   await expect(page.getByRole('dialog', { name: 'Watch it back' })).toHaveCount(0);
 });
+
+test('replay dialog is modal, marks active speed with aria-pressed, and closes on Escape', async ({ page }) => {
+  const log = sampleLog();
+  await stubSupabase(page);
+  await seedSignedIn(page);
+  await page.addInitScript((tape) => {
+    sessionStorage.setItem('tt-replay', JSON.stringify(tape));
+  }, log);
+  await page.goto('/');
+  const dialog = page.getByRole('dialog', { name: 'Watch it back' });
+  await expect(dialog).toBeVisible(SLOW);
+  await expect(dialog).toHaveAttribute('aria-modal', 'true');
+  await expect(page.getByRole('button', { name: '1x' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: '2x' })).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('button', { name: '2x' }).click();
+  await expect(page.getByRole('button', { name: '2x' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: '1x' })).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});
