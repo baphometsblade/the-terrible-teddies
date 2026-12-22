@@ -10,7 +10,9 @@ vi.mock('../utils/pendingPurchase', async (importOriginal) => ({
   verifyPurchaseSession: async () => { net.checks += 1; if (net.hang) await new Promise(() => {}); return net.row; },
 }));
 // The server balance after one 500-gem purchase (null: the read failed).
-vi.mock('../utils/supabaseClient', () => ({ fetchServerGemBalance: async () => net.balance }));
+vi.mock('../utils/supabaseClient', () => ({
+  fetchServerGemBalance: async (uid) => { net.readFor.push(uid); net.duringRead?.(); return net.balance; },
+}));
 vi.mock('@/lib/celebrate', () => ({ celebrate: vi.fn() }));
 // An owner who has configured a support address.
 vi.mock('@/lib/support', async (importOriginal) => {
@@ -46,7 +48,7 @@ beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
   useGameStore.setState(useGameStore.getInitialState(), true);
-  Object.assign(net, { row: null, checks: 0, hang: false, balance: 500 });
+  Object.assign(net, { row: null, checks: 0, hang: false, balance: 500, readFor: [], duringRead: null });
 });
 afterEach(() => {
   act(() => root?.unmount());
@@ -98,6 +100,18 @@ describe('a payment Stripe has not confirmed yet', () => {
 
     await wait(10 * 60_000);
     expect(net.checks - first).toBe(scheduled);
+  });
+
+  it('credits no one else when the account changes while the balance is read', async () => {
+    useGameStore.setState({ ownerUserId: 'buyer' });
+    net.row = { status: 'completed', gems_granted: 500, bundle_id: 'gems_large' };
+    net.duringRead = () => useGameStore.getState().bindToUser('someone-else');
+    await render();
+    await wait(0);
+    expect(net.readFor).toEqual(['buyer']);
+    expect(useGameStore.getState()).toMatchObject({ ownerUserId: 'someone-else', gems: 10, lastSyncedServerGems: 0 });
+    // The buyer's own next visit still has it to pick up.
+    expect(pendingPurchase()?.sessionId).toBe('cs_test_pending');
   });
 
   it('lands the gems when a later check finds the payment completed', async () => {

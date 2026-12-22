@@ -2291,10 +2291,12 @@ export const useGameStore = create(
               () => ({ ok: false, reason: 'not-sent' }),   // the chunk never loaded
             ).then((data) => {
               if (!get().adoptConvenienceReceipt(data, price, owner)) return;
-              // Only while this is the last day bought: a receipt that lands
-              // after a later day's names an end the player is already past.
+              // Not once a later day has been bought: a receipt that lands
+              // after that one names an end the player is already past. An
+              // earlier end than this purchase's, or none, is only a save
+              // answered in between that had not heard of it.
               const ends = Date.parse(data.ends_at);
-              if (Number.isFinite(ends) && get().coinDoublerExpiresAt === until) set({ coinDoublerExpiresAt: ends });
+              if (Number.isFinite(ends) && (get().coinDoublerExpiresAt ?? 0) <= until) set({ coinDoublerExpiresAt: ends });
             }).catch(() => {});
           }
           return { success: true, message: `${item.name} active for ${item.durationHours}h.`, type: item.type };

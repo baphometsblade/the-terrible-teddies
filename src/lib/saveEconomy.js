@@ -718,3 +718,80 @@ export function overlayServerSave(payload, serverSave) {
   }
   return next;
 }
+
+// The most a save can honestly gain between two uploads. An upload goes three
+// seconds after a change, but a device can have played offline for weeks, or
+// cashed in a whole season's tiles in one sitting, so these are set well above
+// every reward in the game put together (saveEconomy.test.js adds them up).
+// They are here to catch a balance typed into localStorage, nothing finer.
+export const TILL_REACH = Object.freeze({
+  coins: 100_000,
+  gems: 1_500,
+  xp: 25_000,
+  seasonXP: 25_000,
+  // What the coins and the gems above can buy.
+  cardPacks: 500,
+  premiumPacks: 500,
+  legendaryPacks: 500,
+  doublerMs: 60 * 24 * 3600 * 1000,
+});
+
+const doublerEnd = (save) => whole(save?.coinDoublerExpiresAt ?? 0, 0, Number.MAX_SAFE_INTEGER) ?? 0;
+
+/**
+ * What this device keeps once the server has answered an upload.
+ *
+ * The server's ledgers know battles, purchases, daily grants and pack
+ * receipts. They have never heard of a Battle Pass tile, a challenge, a level
+ * or plaque reward, an achievement, a card's stars or anything bought with
+ * earned gems, so the save it answers with is missing all of those, and laying
+ * that over the store took them back three seconds after the player got them.
+ *
+ * So the device keeps its own amounts, and gives up only a gain that no play
+ * could make since `before`, the save the two last agreed on (null when that
+ * is not known: the server's own amounts then stand in for it). Measured from
+ * there and not from the server's amounts, because what the ledgers miss adds
+ * up from one upload to the next.
+ *
+ *  - The gem books (lastSyncedServerGems, pendingGemCharges, gemDebt) are
+ *    always the device's. They say which purchases these gems already count,
+ *    and with the server's older mark the next reconcile credits a purchase
+ *    twice, or takes it for a chargeback.
+ *  - So is the season, which the device rolls by its own clock, and the walk's
+ *    wait, which a paid skip clears.
+ *  - The claim dates are the server's: they stop a day being claimed twice.
+ */
+export function settleTill(payload, serverSave, before = null, now = Date.now()) {
+  const next = { ...(payload || {}) };
+  if (!serverSave || typeof serverSave !== 'object') return next;
+  for (const key of CLAIM_STAMPS) {
+    if (has(serverSave, key)) next[key] = serverSave[key];
+  }
+  if (serverSave.bonusDeckSlot === true) next.bonusDeckSlot = true;
+
+  const amount = (save, key) => Math.max(0, whole(save?.[key], 0, 2_000_000_000) ?? 0);
+  const base = (key) => Math.max(amount(before, key), amount(serverSave, key));
+  // A purchase the server has on its books is no gain to be doubted, however big.
+  const mark = Math.min(amount(payload, 'lastSyncedServerGems'), amount(serverSave, 'lastSyncedServerGems'));
+  const bought = before ? Math.max(0, mark - amount(before, 'lastSyncedServerGems')) : 0;
+  for (const key of ['coins', 'gems', 'seasonXP', 'cardPacks', 'premiumPacks', 'legendaryPacks']) {
+    if (!has(serverSave, key)) continue;
+    const reach = TILL_REACH[key] + (key === 'gems' ? bought : 0);
+    if (amount(payload, key) > base(key) + reach) next[key] = base(key);
+  }
+
+  if (has(serverSave, 'level') && has(serverSave, 'xp')) {
+    const life = (save) => (save ? lifetimeXp(save.level, save.xp) : 0);
+    const from = life(before) > life(serverSave) ? before : serverSave;
+    if (life(payload) > life(from) + TILL_REACH.xp) {
+      next.level = from.level;
+      next.xp = from.xp;
+    }
+  }
+
+  if (has(serverSave, 'coinDoublerExpiresAt')) {
+    const ends = Math.max(now, doublerEnd(before), doublerEnd(serverSave));
+    if (doublerEnd(payload) > ends + TILL_REACH.doublerMs) next.coinDoublerExpiresAt = serverSave.coinDoublerExpiresAt;
+  }
+  return next;
+}

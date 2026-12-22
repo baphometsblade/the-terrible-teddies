@@ -48,7 +48,7 @@ import { preloadCardThumbs } from './lib/preloadArt';
 import { loadingTip } from './lib/loadingTips';
 import { tutorialDue } from './lib/firstNight';
 import { practiceGate } from './lib/practice';
-import { arrivalVia } from './lib/arrival';
+import { arrivalVia, settledAddress } from './lib/arrival';
 import BarMusic from './components/BarMusic';
 import {
   captureFriendInvite, clearFriendInvite, presenceForScreen, readFriendInvite,
@@ -630,7 +630,7 @@ function AppScreens() {
     if (purchase === 'success' && sessionId) {
       setPurchaseSessionId(sessionId);
       // Clean URL without triggering a reload
-      window.history.replaceState({}, '', window.location.pathname);
+      window.history.replaceState({}, '', settledAddress(window.location));
     } else if (purchase === 'cancelled') {
       // Short enough for one line under its title at 320: as two it reached
       // the first-run tutorial's step bar, which opens over the menu here.
@@ -640,7 +640,7 @@ function AppScreens() {
         title: 'Checkout cancelled',
         description: 'You weren’t charged.',
       });
-      window.history.replaceState({}, '', window.location.pathname);
+      window.history.replaceState({}, '', settledAddress(window.location));
     }
   }, [toast]);
 
@@ -662,7 +662,7 @@ function AppScreens() {
     else if (nightly) setShowDaily(true);
     if (duel) openSocial({ code: duel });
     if (social === 'room') openSocial({ tab: 'room' });
-    window.history.replaceState({}, '', window.location.pathname);
+    window.history.replaceState({}, '', settledAddress(window.location));
   }, [session, navigateTo, openSocial]);
 
   // An invite link auto-friends once the account exists. The code is captured

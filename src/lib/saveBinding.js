@@ -130,9 +130,24 @@ export const remember = (uid, hash) => {
 // A different save is in the store now: it grew from `from` (if anything).
 export const newLineage = (uid, from = []) => writeSeen(uid, from);
 
+// The save as this device last synced it, per account: { hash, save, short }.
+// cloudSave.js writes it and reads it back.
+export const syncedKey = (uid) => `terrible-teddies-cloud-synced:${uid}`;
+
+/**
+ * Whether the account's copy of the save with fingerprint `hash` holds less
+ * than this device's. The server keeps only the amounts its own ledgers can
+ * explain, and the device keeps the rest (settleTill in saveEconomy.js), so
+ * for such a save this device has the only whole copy.
+ */
+export const accountIsShort = (uid, hash) => {
+  const r = uid && hash ? readJSON(syncedKey(uid)) : null;
+  return r?.hash === hash && r.short === true;
+};
+
 // A save put aside when another account signs in on this device while it
-// still had changes its account had not got (signed out offline, or on a
-// backend without cloud saves). bindToUser wipes the store for the newcomer;
+// still had something its account had not got (signed out offline, on a
+// backend without cloud saves, or a save its account holds only part of). bindToUser wipes the store for the newcomer;
 // before this, those changes were simply gone. It comes back, whole, the next
 // time its own account signs in here.
 const parkedKey = (uid) => `terrible-teddies-parked:${uid}`;
@@ -145,9 +160,14 @@ const parkedKey = (uid) => `terrible-teddies-parked:${uid}`;
  */
 export function bindSaveToUser(uid) {
   if (!uid) return;
+  // Another tab may have done this already, and the save in this one's memory
+  // is from before. Bound from that, this tab wrote its old copy over the save
+  // the other had just brought back, and the parked copy was already spent.
+  // With localStorage the re-read is done before rehydrate returns.
+  useGameStore.persist?.rehydrate?.();
   const state = useGameStore.getState();
   const owner = state.ownerUserId;
-  if (owner && owner !== uid && hasUnsyncedChanges(state)) {
+  if (owner && owner !== uid && (hasUnsyncedChanges(state) || accountIsShort(owner, state.cloudSyncedHash))) {
     writeJSON(parkedKey(owner), { savedAt: Date.now(), save: pick(state, SAVE_FIELDS) });
   }
   state.bindToUser(uid);

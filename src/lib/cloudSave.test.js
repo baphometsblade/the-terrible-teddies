@@ -15,7 +15,8 @@ const server = {
     this.as = null;
     this.mode = 'ok';
     this.calls = [];
-    this.clampSave = null;
+    this.clampSave = null;   // the save as the server keeps it
+    this.projectSave = null; // and as it reads it back
   },
   // Another device writing to the account, through the same rules.
   write(uid, save) {
@@ -39,7 +40,7 @@ const server = {
     if (fail) return fail;
     const row = this.rows.get(this.as);
     const answer = {
-      data: row ? { rev: row.rev, save: JSON.parse(JSON.stringify(row.save)), updated_at: row.updated_at } : { rev: 0, save: null, updated_at: null },
+      data: row ? { rev: row.rev, save: JSON.parse(JSON.stringify(this.projectSave ? this.projectSave(row.save) : row.save)), updated_at: row.updated_at } : { rev: 0, save: null, updated_at: null },
       error: null,
       status: 200,
     };
@@ -101,6 +102,7 @@ const {
 } = await import('./cloudSave');
 const { useGameStore, BATTLE_XP, scratchGameStore } = await import('@/stores/gameStore');
 const { BATTLE_PASS_REWARDS } = await import('@/lib/battlePass');
+const { anchorEconomy, overlayServerSave, reconcileEconomy } = await import('@/lib/saveEconomy');
 
 const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -186,6 +188,20 @@ describe('the decision table', () => {
       .toMatchObject({ action: 'push', baseRev: 5, rule: 3 });
     // Same rev but a different save there (the row was recreated): not ours.
     expect(decideSync({ local: local({ rev: 5, syncedHash: 'X', hash: 'X' }), server: remote() }).action).toBe('adopt');
+    expect(decideSync({
+      local: local({ rev: 5, syncedHash: 'X', hash: 'X', syncedAt: 1000 }), server: remote({ updatedAt: 2000 }),
+    }).action).toBe('adopt');
+  });
+
+  it('3: the account corrected the amounts in what this device last synced → still that write, not another save', () => {
+    const same = { rev: 5, syncedHash: 'X', syncedAt: 1000 };
+    expect(decideSync({ local: local(same), server: remote({ updatedAt: 1000 }) }))
+      .toEqual({ action: 'push', baseRev: 5, rule: 3 });
+    expect(decideSync({ local: local({ ...same, hash: 'X' }), server: remote({ updatedAt: 1000 }) }))
+      .toEqual({ action: 'keep', baseRev: 5, rule: 3 });
+    // This device's own write, whose answer never came.
+    expect(decideSync({ local: local(), server: remote({ landed: true }) }))
+      .toEqual({ action: 'push', baseRev: 5, rule: 3 });
   });
 
   it('3: the account holds a save this device sent (an answer it never got) → send on top, no backup', () => {
@@ -198,6 +214,9 @@ describe('the decision table', () => {
     // Changed only by the calendar: the last synced save, rolled forward to today.
     expect(decideSync({ local: local({ hash: 'S+today', rolledHashes: ['S+today'] }), server: remote({ progress: 1 }) }))
       .toEqual({ action: 'adopt', rule: 4 });
+    // The account was left holding less than this device: nothing is thrown away unasked.
+    expect(decideSync({ local: local({ hash: 'S', short: true }), server: remote({ progress: 2000 }) }))
+      .toEqual({ action: 'adopt', backup: 'local', rule: 6 });
     // Anything else is a change of this device's own.
     expect(decideSync({ local: local({ hash: 'L', rolledHashes: ['S+today'] }), server: remote({ progress: 1 }) }).rule).toBe(6);
   });
@@ -888,15 +907,20 @@ describe('sending changes', () => {
     expect(server.rows.get(A).save.coins).toBe(get().coins);
   });
 
-  it('puts the corrected till back when the server clamps an upload', async () => {
+  it('puts the corrected till back when the server clamps a balance no play could reach', async () => {
     useGameStore.setState({ ownerUserId: A, coins: 100 });
     await signIn(A);
     server.clampSave = (save) => ({ ...save, coins: 100 });
-    get().addCoins(5000);
+    get().addCoins(5_000_000);
     expect(await saveNow()).toBe('pushed');
     expect(get().coins).toBe(100);
     expect(toasts.some((toast) => toast.title === 'Till corrected')).toBe(true);
     expect(server.rows.get(A).save.coins).toBe(100);
+    // Settled: the corrected save is not sent again as a change.
+    expect(phase()).toBe('saved');
+    server.calls = [];
+    await vi.advanceTimersByTimeAsync(PUSH_DEBOUNCE_MS * 2);
+    expect(server.puts()).toHaveLength(0);
   });
 
   it('waits and retries when the server is limiting saves', async () => {
@@ -928,6 +952,204 @@ describe('sending changes', () => {
     await vi.advanceTimersByTimeAsync(PUSH_DEBOUNCE_MS);
     expect(server.calls).toHaveLength(0);
     expect(phase()).toBe('too-large');
+  });
+});
+
+// The live rules (20261215200000_server_save_economy.sql), as saveEconomy.js
+// mirrors them: the account keeps only the amounts the server's own ledgers
+// can explain, and answers every write with that. Its ledgers have never heard
+// of a Battle Pass tile, a level reward or an achievement.
+describe('an account that keeps only what its ledgers explain', () => {
+  const keepLedgers = (ledger = {}) => {
+    let wallet = null;
+    server.clampSave = (save) => {
+      wallet = (wallet ? reconcileEconomy({ accepted: wallet, incoming: save, ledger }) : anchorEconomy(save, ledger)).accepted;
+      return overlayServerSave(save, wallet);
+    };
+  };
+  const rewards = () => {
+    const { coins, gems, cardPacks, instantOpen, level, xp } = get();
+    return { coins, gems, cardPacks, instantOpen, level, xp };
+  };
+  // A pass tile, a level reward, some XP and a shortcut bought with earned gems.
+  const earn = () => {
+    expect(get().claimBattlePassTier(4, 'free').ok).toBe(true);
+    expect(get().claimLevelReward(3)).toMatchObject({ packs: 1 });
+    get().addXP(40);
+    get().addCoins(300);
+    expect(get().buyConvenience('instant_open')).toMatchObject({ ok: true });
+  };
+  const start = { ownerUserId: A, level: 6, gems: 120, coins: 400, seasonXP: 600, totalBattles: 20 };
+
+  it('leaves earned rewards on the device that earned them, without a word', async () => {
+    useGameStore.setState({ ...start, ...stampedToday() });
+    keepLedgers();
+    await signIn(A);
+    earn();
+    const mine = rewards();
+    expect(await saveNow()).toBe('pushed');
+    expect(server.rows.get(A).save.gems).toBeLessThan(mine.gems + 80); // the account's copy is short of them
+    expect(rewards()).toEqual(mine);
+    expect(toasts).toEqual([]);
+    expect(phase()).toBe('saved');
+  });
+
+  it('and still does at the next look at the account, sending nothing', async () => {
+    useGameStore.setState({ ...start, ...stampedToday() });
+    keepLedgers();
+    await signIn(A);
+    earn();
+    await saveNow();
+    const mine = rewards();
+    stopCloudSync();
+    server.calls = [];
+    const { out, settled } = await signIn(A);
+    expect([out, settled]).toEqual(['in-sync', ['in-sync']]);
+    expect(rewards()).toEqual(mine);
+    expect(server.puts()).toHaveLength(0);
+    expect(toasts).toEqual([]);
+    expect(readBackup(A)).toBeNull();
+  });
+
+  it('what the ledgers miss adds up over months without ever being taken for one big jump', async () => {
+    useGameStore.setState({ ...start, ...stampedToday() });
+    keepLedgers();
+    await signIn(A);
+    const before = get().coins;
+    for (let i = 0; i < 30; i += 1) {
+      get().addCoins(20_000);
+      await saveNow();
+    }
+    expect(get().coins).toBe(before + 600_000);
+    expect(toasts).toEqual([]);
+  });
+
+  it('a send whose answer never came is known for this device\'s own, corrected or not', async () => {
+    useGameStore.setState({ ...start, ...stampedToday() });
+    keepLedgers();
+    await signIn(A);
+    earn();
+    const mine = rewards();
+    server.mode = 'lose-answer';
+    setVisibility('hidden');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(server.rows.get(A).rev).toBe(2);
+    expect(get().cloudRev).toBe(1);
+    stopCloudSync();
+    // The next visit.
+    server.mode = 'ok';
+    setVisibility('visible');
+    const { out } = await signIn(A);
+    expect(out).toBe('pushed');
+    expect(rewards()).toEqual(mine);
+    expect(readBackup(A)).toBeNull();
+    expect(toasts).toEqual([]);
+  });
+
+  it('grants the account thinks are uncollected are not a second save to load', async () => {
+    useGameStore.setState({ ...start, ...stampedToday() });
+    await signIn(A);
+    // A battle's coins, credited here and spent here; the server's copy of the
+    // save adds them on again when it is read.
+    server.projectSave = (save) => ({ ...save, coins: save.coins + 45 });
+    const coins = get().coins;
+    stopCloudSync();
+    const { out } = await signIn(A);
+    expect(out).toBe('in-sync');
+    expect(get().coins).toBe(coins);
+    expect(toasts).toEqual([]);
+    // With something new to send, it goes on top.
+    get().addCoins(7);
+    stopCloudSync();
+    expect((await signIn(A)).out).toBe('pushed');
+    expect(server.rows.get(A).save.coins).toBe(coins + 7);
+    expect(toasts).toEqual([]);
+  });
+
+  it('another device having played on does not wipe them unseen: more progress wins, the other is kept aside', async () => {
+    useGameStore.setState({ ...start, ...stampedToday() });
+    keepLedgers();
+    await signIn(A);
+    earn();
+    await saveNow();
+    const mine = rewards();
+    server.clampSave = null;
+    server.write(A, played({ level: 9, totalBattles: 60 }));
+    stopCloudSync();
+    await signIn(A);
+    expect(get().level).toBe(9);
+    const kept = readBackup(A).save;
+    expect({ coins: kept.coins, gems: kept.gems, instantOpen: kept.instantOpen })
+      .toEqual({ coins: mine.coins, gems: mine.gems, instantOpen: true });
+    expect(toasts.map((t) => t.title)).toEqual(['Two saves didn’t match']);
+  });
+
+  it('come back after someone else has signed in on the same device', async () => {
+    useGameStore.setState({ ...start, ...stampedToday() });
+    keepLedgers();
+    await signIn(A);
+    earn();
+    await saveNow();
+    const mine = rewards();
+    const rowA = server.clampSave;
+    stopCloudSync();
+    server.clampSave = null;
+    await signIn(B);
+    expect(get().instantOpen).toBe(false);
+    stopCloudSync();
+    server.clampSave = rowA;
+    await signIn(A);
+    expect(rewards()).toEqual(mine);
+    expect(toasts).toEqual([]);
+  });
+
+  it('something earned or spent while a save is out is not undone by its answer', async () => {
+    useGameStore.setState({ ...start, ...stampedToday(), coins: 2_000_000 });
+    server.clampSave = (save) => ({ ...save, coins: 100, gems: 5 });
+    let answer;
+    server.gate = new Promise((resolve) => { answer = resolve; });
+    const signing = signIn(A);
+    await vi.advanceTimersByTimeAsync(0);
+    get().addGems(5);
+    get().spendCoins(200);
+    server.gate = null;
+    answer();
+    await signing;
+    // Judged on the upload that carries it, which is already waiting.
+    expect(get().gems).toBe(125);
+    expect(phase()).toBe('pending');
+    await vi.advanceTimersByTimeAsync(PUSH_DEBOUNCE_MS);
+    expect(get().coins).toBeLessThan(1000);
+    expect(phase()).toBe('saved');
+  });
+
+  it('the gem books stay this device\'s, so a purchase is neither credited twice nor read as a chargeback', async () => {
+    useGameStore.setState({ ...start, ...stampedToday(), gems: 510, lastSyncedServerGems: 500 });
+    await signIn(A);
+    // Spent 80: the device's mark follows. The server's copy keeps the old one.
+    useGameStore.setState({ gems: 430, lastSyncedServerGems: 420 });
+    server.clampSave = (save) => ({ ...save, lastSyncedServerGems: 500, pendingGemCharges: [], gemDebt: 0 });
+    await saveNow();
+    expect(get().lastSyncedServerGems).toBe(420);
+    get().reconcileServerGems(420, A);
+    expect(get().gems).toBe(430);
+  });
+});
+
+describe('two tabs and two accounts', () => {
+  it('a second tab does not wipe the parked save the first has just brought back', () => {
+    useGameStore.setState({ ownerUserId: B, coins: 7777, totalWins: 40 });
+    bindSaveToUser(A);
+    const tab1 = { ...get() }; // stays open, on A's save
+    bindSaveToUser(B);         // the other tab: B signs in, the parked save is back
+    const onDisk = localStorage.getItem(STORAGE_KEY);
+    expect(JSON.parse(onDisk).state.coins).toBe(7777);
+    // The first tab hears the same sign-in with A's save still in memory.
+    useGameStore.setState(tab1, true);
+    localStorage.setItem(STORAGE_KEY, onDisk);
+    bindSaveToUser(B);
+    const { ownerUserId, coins, totalWins } = JSON.parse(localStorage.getItem(STORAGE_KEY)).state;
+    expect([ownerUserId, coins, totalWins]).toEqual([B, 7777, 40]);
   });
 });
 

@@ -152,7 +152,9 @@ export const setPlayerUsername = async (username, userId = null) => {
 // That can be someone else by now: a reset link opened for another account in
 // another tab swaps the session under a battle, whose loss is booked on the
 // save it was dealt from as the board goes, and then went to the server as the
-// newcomer's. getSession() reads the stored session; it costs no round-trip.
+// newcomer's. getSession() reads the stored session, and goes
+// to the network only when its token is about to run out, which the call after
+// it would have had to do anyway.
 const resolveSender = async (userId) => {
   if (!userId) return resolveUserId(null);
   const { data } = await supabase.auth.getSession();

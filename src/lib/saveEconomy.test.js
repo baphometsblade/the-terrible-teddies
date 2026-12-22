@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CLOCK_SKEW_MS, TILL_NOTICE, anchorEconomy, currentSeasonNumber, overlayServerSave,
-  parseStamp, projectEconomy, reconcileEconomy, stripClientAuthority,
+  CLOCK_SKEW_MS, TILL_NOTICE, TILL_REACH, anchorEconomy, currentSeasonNumber, overlayServerSave,
+  parseStamp, projectEconomy, reconcileEconomy, settleTill, stripClientAuthority,
 } from './saveEconomy';
+import { ACHIEVEMENTS, DAILY_REWARDS, SHOP_ITEMS } from '@/stores/gameStore';
+import { BATTLE_PASS_REWARDS } from './battlePass';
+import { LEVEL_TRACK } from './levelTrack';
+import { PLAQUES } from './plaques';
+import { CRAWL_REWARD } from './barCrawl';
 
 const NOW = Date.UTC(2026, 11, 15, 12, 0, 0);
 const TODAY = 'Tue Dec 15 2026';
@@ -277,5 +282,93 @@ describe('anchorEconomy', () => {
     expect(result.accepted.ownedCards).toEqual([1, 2, 7]);
     expect(result.accepted.lastLoginDate).toBeNull();
     expect(result.reasons).toContain('timestamp');
+  });
+});
+
+describe('settleTill: what this device keeps of an answer', () => {
+  const DAY = 24 * 3600 * 1000;
+  const sent = (over = {}) => ({
+    coins: 900, gems: 40, level: 6, xp: 30, seasonXP: 700,
+    cardPacks: 3, premiumPacks: 0, legendaryPacks: 0,
+    ownedCards: [1, 2, 3, 66], cardStars: { 1: 2 },
+    instantOpen: true, decksUnlocked: true, hasBattlePassPremium: true, unlockedCosmetics: ['gold-border'],
+    lastSyncedServerGems: 20, pendingGemCharges: [80], gemDebt: 0,
+    coinDoublerExpiresAt: NOW + DAY, crawlGateUntil: 0, seasonKey: 'season-4', lastLoginDate: TODAY,
+    playerName: 'Still Here',
+    ...over,
+  });
+  // The server's side of it: nothing it has a ledger for.
+  const short = (over = {}) => ({
+    coins: 100, gems: 10, level: 1, xp: 0, seasonXP: 0,
+    cardPacks: 1, premiumPacks: 0, legendaryPacks: 0,
+    ownedCards: [1, 2, 3], cardStars: { 1: 1 },
+    instantOpen: false, decksUnlocked: false, hasBattlePassPremium: false, unlockedCosmetics: [],
+    lastSyncedServerGems: 100, pendingGemCharges: [], gemDebt: 7,
+    coinDoublerExpiresAt: null, crawlGateUntil: NOW + DAY, seasonKey: 'season-3', lastLoginDate: TODAY,
+    ...over,
+  });
+
+  it('keeps every amount, unlock and gem book the device holds', () => {
+    expect(settleTill(sent(), short(), null, NOW)).toEqual(sent());
+  });
+
+  it('takes the claim dates, so a day is not claimed twice', () => {
+    const kept = settleTill(sent({ lastLoginDate: null }), short(), null, NOW);
+    expect(kept.lastLoginDate).toBe(TODAY);
+    expect(kept.coins).toBe(900);
+  });
+
+  it('gives up only the balance that jumped past anything play can earn', () => {
+    const before = sent({ coins: 850 });
+    const kept = settleTill(sent({ coins: 999_999_999, gems: 90 }), short(), before, NOW);
+    expect(kept.coins).toBe(850);
+    expect(kept.gems).toBe(90);
+    expect(kept.instantOpen).toBe(true);
+    for (const key of ['gems', 'seasonXP', 'cardPacks', 'premiumPacks', 'legendaryPacks']) {
+      expect(settleTill(sent({ [key]: 90_000_000 }), short(), sent(), NOW)[key], key).toBe(sent()[key]);
+    }
+    expect(settleTill(sent({ level: 190 }), short(), sent(), NOW)).toMatchObject({ level: 6, xp: 30 });
+    expect(settleTill(sent({ coinDoublerExpiresAt: NOW + 4000 * DAY }), short(), sent(), NOW).coinDoublerExpiresAt).toBeNull();
+  });
+
+  it('measures the jump from the last save both had, not from what the ledgers can explain', () => {
+    const before = sent({ coins: 5_000_000 });
+    expect(settleTill(sent({ coins: 5_000_400 }), short(), before, NOW).coins).toBe(5_000_400);
+    // With no such save to go by, the server's amounts are all there is.
+    expect(settleTill(sent({ coins: 5_000_400 }), short(), null, NOW).coins).toBe(100);
+  });
+
+  it('never doubts a purchase the server has on its own books', () => {
+    const before = sent({ gems: 40, lastSyncedServerGems: 0 });
+    const bought = sent({ gems: 3790, lastSyncedServerGems: 3750 });
+    expect(settleTill(bought, short({ lastSyncedServerGems: 3750 }), before, NOW).gems).toBe(3790);
+    // A mark the server does not confirm buys nothing.
+    expect(settleTill(bought, short({ lastSyncedServerGems: 0 }), before, NOW).gems).toBe(40);
+  });
+
+  it('changes nothing when the server sends no save back', () => {
+    expect(settleTill(sent(), null, null, NOW)).toEqual(sent());
+  });
+
+  // Everything a player could cash in between two uploads, from the tables the
+  // rewards are paid from. Retune one past the reach and this says so.
+  it('reaches past every one-off reward in the game claimed at once, twice over', () => {
+    const tiles = BATTLE_PASS_REWARDS.flatMap((tier) => [tier.free, tier.premium]);
+    const total = (type) => tiles.filter((r) => r.type === type).reduce((sum, r) => sum + r.amount, 0);
+    const sum = (rows, key) => rows.reduce((n, row) => n + (row[key] || 0), 0);
+    const coins = total('coins') + sum(ACHIEVEMENTS, 'reward') + sum(LEVEL_TRACK, 'coins') + sum(PLAQUES, 'coins')
+      + sum(DAILY_REWARDS, 'coins') + CRAWL_REWARD.coins;
+    const gems = total('gems') + sum(DAILY_REWARDS, 'gems');
+    const packs = total('pack') + sum(LEVEL_TRACK, 'packs') + sum(DAILY_REWARDS, 'packs') + CRAWL_REWARD.packs;
+    expect(coins).toBeGreaterThan(30_000);
+    expect(TILL_REACH.coins).toBeGreaterThan(2 * coins);
+    expect(TILL_REACH.gems).toBeGreaterThan(2 * gems);
+    expect(TILL_REACH.cardPacks).toBeGreaterThan(2 * packs);
+    expect(TILL_REACH.seasonXP).toBeGreaterThan(BATTLE_PASS_REWARDS.at(-1).xpRequired);
+    // And what those gems buy.
+    const price = (id) => SHOP_ITEMS.find((item) => item.id === id).price;
+    expect(TILL_REACH.premiumPacks).toBeGreaterThanOrEqual(TILL_REACH.gems / price('premium_pack'));
+    expect(TILL_REACH.legendaryPacks).toBeGreaterThanOrEqual(TILL_REACH.gems / price('legendary_pack'));
+    expect(TILL_REACH.doublerMs / DAY).toBeGreaterThanOrEqual(TILL_REACH.gems / price('coin_doubler'));
   });
 });

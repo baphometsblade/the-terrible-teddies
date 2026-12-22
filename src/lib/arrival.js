@@ -57,6 +57,21 @@ export function shareLink(medium, origin = PUBLIC_SITE_ORIGIN) {
   return `${door}?utm_source=${SHARE_SOURCE}&utm_medium=${medium}`;
 }
 
+/**
+ * This address once the app has acted on its own words in it (?action=,
+ * ?duel=, ?nightly, ...): those go, so a reload does not act on them again.
+ * The campaign tags stay, because PostHog reads them off the address when it
+ * starts, which can be after this (startPostHogAfterBoot).
+ */
+export function settledAddress({ pathname, search }) {
+  const tags = new URLSearchParams();
+  for (const [key, value] of new URLSearchParams(search)) {
+    if (key.startsWith('utm_')) tags.append(key, value);
+  }
+  const query = tags.toString();
+  return query ? `${pathname}?${query}` : pathname;
+}
+
 let arrived = null;
 
 /** Called once by main.jsx with the address the page loaded with. */

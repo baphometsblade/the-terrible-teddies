@@ -365,6 +365,15 @@ describe('the Coin Doubler’s receipt', () => {
     expect(books()).toEqual({ gems: 50, gemDebt: 0, mark: 50, pending: [] });
   });
 
+  it('is put back by its receipt when a save answered in between had not heard of it', async () => {
+    set({ gems: 100, lastSyncedServerGems: 100 });
+    await buy();
+    set({ coinDoublerExpiresAt: null });
+    const ends = Date.now() + 24 * HOUR - 5000;
+    await answerDoubler(0, spanEnding(ends, 75));
+    expect(get().coinDoublerExpiresAt).toBe(ends);
+  });
+
   it('starts no doubler for the account that signed in since', async () => {
     set({ ownerUserId: 'account-a', gems: 100, lastSyncedServerGems: 100 });
     await buy();

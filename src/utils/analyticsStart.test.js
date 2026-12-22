@@ -221,6 +221,21 @@ describe('what is raised while it waits', () => {
     expect(init).toHaveBeenCalledTimes(1);
   });
 
+  // The next thing after a checkout begins is Stripe's page, and the tab can
+  // be closed as soon as the gems are seen to have landed.
+  it.each([
+    ['begin_checkout', (analytics) => analytics.trackBeginCheckout({ bundleId: 'gems_small', gems: 50, price: 0.99 })],
+    ['purchase', (analytics) => analytics.trackPurchase({ itemId: 'gems_small', itemName: '50 gems', price: 0.99, currency: 'USD' })],
+  ])('goes at once with a %s', async (name, raise) => {
+    const { startPostHogAfterBoot, analytics, init, sent } = await fresh();
+    startPostHogAfterBoot();
+    raise(analytics);
+    nothingLeftWaiting();
+    await settled();
+    expect(init).toHaveBeenCalledTimes(1);
+    expect(sent()).toEqual([name]);
+  });
+
   it('goes at once with a crash report raised while waiting for an idle moment', async () => {
     readyState('complete');
     const { startPostHogAfterBoot, analytics, init } = await fresh();
@@ -316,6 +331,19 @@ describe('the player\'s choice while it waits', () => {
     await initializePostHog();
     expect(init).toHaveBeenCalledTimes(1);
     nothingLeftWaiting();
+  });
+
+  it('sends nothing held before a refusal in another tab that came while the SDK was on its way', async () => {
+    const { startPostHogAfterBoot, initializePostHog, analytics, trackEvent, init, sent } = await fresh();
+    startPostHogAfterBoot();
+    trackEvent('before_the_refusal');
+    analytics.trackError(new Error('boom'), 'shop'); // the download begins
+    refuse();                                        // the other tab
+    await settled();
+    expect(init).not.toHaveBeenCalled();
+    allow();
+    await initializePostHog();
+    expect(sent()).toEqual([]);
   });
 
   it('never fetches the SDK when another tab refused, and lets go of what was held', async () => {

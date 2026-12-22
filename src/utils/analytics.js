@@ -39,8 +39,9 @@ const pending = [];
 // The door's own start waits (startPostHogAfterBoot). A returning player who
 // has allowed analytics is let in on the first render, and a load begun there
 // put the SDK's download, parse and run beside the game's own chunks: about
-// half a second of a cold start on a throttled phone. Nothing is lost by
-// waiting, because what is raised meanwhile is held in `pending` above.
+// half a second of a cold start on a throttled phone. What is raised
+// meanwhile is held in `pending` above, and goes when the SDK is here. A
+// visit that ends sooner than that is not counted at all, which is the price.
 //
 // After the page's `load` event, this long again. `load` answers for what
 // index.html asks for; the game itself (GameShell, then App, then the menu's
@@ -160,6 +161,14 @@ const send = (method, args, onSent) => {
   }
 };
 
+// Whether the player allows it now. A refusal can have come from another tab,
+// which let go of its own queue and not of this one's.
+const mayStart = () => {
+  const choice = readConsent();
+  if (choice === 'denied') pending.splice(0);
+  return choice === 'granted';
+};
+
 const loadPostHog = async () => {
   try {
     stopWaiting?.();
@@ -167,7 +176,7 @@ const loadPostHog = async () => {
     // Key check FIRST: this is what keeps the 225 kB off a keyless deploy.
     // Consent is next: the SDK stays unloaded until the device allows it.
     if (!key || !isBrowser) return;
-    if (readConsent() !== 'granted') return;
+    if (!mayStart()) return;
     // Started already, and allowed again (Settings) after a refusal, whose
     // reset let go of the account: say again who the player is. Nothing
     // happens if the SDK still holds them.
@@ -184,7 +193,7 @@ const loadPostHog = async () => {
     const mod = await loading;
     // Refused while it was on its way: it is not started, and so puts nothing
     // on the device. A later "Allow" starts it.
-    if (readConsent() !== 'granted') {
+    if (!mayStart()) {
       loading = null;
       return;
     }
@@ -280,20 +289,15 @@ export const initializePostHog = async () => {
 // a later "Allow" starts it itself. Asking again while it waits, loads or runs
 // does nothing, so StrictMode's second render is safe.
 //
-// Only a crash report cuts the wait short (trackError). A page being hidden or
-// left does not: the browser drops its requests, and an SDK that has still to
+// What cannot wait cuts it short (hurryPostHog). A page being hidden or left
+// does not: the browser drops its requests, and an SDK that has still to
 // be fetched, parsed and started cannot send anything by then.
 export const startPostHogAfterBoot = () => {
   if (!isBrowser || !import.meta.env?.VITE_POSTHOG_KEY) return;
   if (readConsent() !== 'granted' || ph || loading || stopWaiting) return;
   let afterLoad;
   let idle;
-  const start = () => {
-    // Refused in another tab meanwhile: what was held goes, as it does for a
-    // refusal in this one. (loadPostHog reads the choice again too.)
-    if (readConsent() === 'denied') dropQueuedAnalytics();
-    loadPostHog();
-  };
+  const start = () => { loadPostHog(); };
   const onLoad = () => {
     afterLoad = setTimeout(() => {
       // Safari has no requestIdleCallback; there the pause is the whole wait.
@@ -311,6 +315,15 @@ export const startPostHogAfterBoot = () => {
   };
   if (document.readyState === 'complete') onLoad();
   else window.addEventListener('load', onLoad, { once: true });
+};
+
+// For an event the player is about to leave the page on: a crash they will
+// reload away, a checkout that goes to Stripe, or the purchase they came back
+// from and may close the tab on. Held already by the call before this, it goes
+// as soon as the SDK is here. Only a start that is already waiting is brought
+// forward, so nothing loads for a player the door has not let in.
+const hurryPostHog = () => {
+  if (stopWaiting) loadPostHog();
 };
 
 // `onSent` runs once PostHog has the event, which may be later (the SDK
@@ -399,6 +412,7 @@ export const analytics = {
       currency: currency === 'gems' || currency === 'coins' ? 'USD' : currency,
       items: [{ item_id: itemId, item_name: itemName, price, quantity }],
     });
+    hurryPostHog();
   },
 
   trackInGamePurchase: ({ itemId, itemName, cost, currency }) => {
@@ -420,6 +434,7 @@ export const analytics = {
       value: price,
       items: [{ item_id: bundleId, item_name: `${gems} gems`, price, quantity: 1 }],
     });
+    hurryPostHog();
   },
 
   trackBattleComplete: ({ won, difficulty, duration, damageDealt }) => {
@@ -456,11 +471,7 @@ export const analytics = {
       fatal,
       context,
     });
-    // A report cannot wait for the page to settle: the player is about to
-    // reload it, or close it. Held just above, it goes as soon as the SDK is
-    // here. Only a start that is already waiting is brought forward, so
-    // nothing loads for a player the door has not let in.
-    if (stopWaiting) loadPostHog();
+    hurryPostHog();
   },
 };
 
