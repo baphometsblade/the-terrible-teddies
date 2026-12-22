@@ -21,4 +21,10 @@ describe('the configs the tools actually read', () => {
     expect(config.build.target).toBe('safari15');
     expect(config.build.cssTarget).toBe('safari15');
   });
+
+  // Vite never asks twice for a stylesheet that failed, so a lazy screen with
+  // one of its own could open on a second try undressed.
+  it('keeps every screen\'s styles in the page\'s own stylesheet', () => {
+    expect(config.build.cssCodeSplit).toBe(false);
+  });
 });

@@ -158,15 +158,16 @@ appear only in a build that reports: production, with a DSN.
 
 Source maps are `hidden` and are not served from `dist/`. The org is
 `matrix-monster` on `us.sentry.io`; the project itself is created separately.
-Six Edge Functions send their own error reports when the `SENTRY_DSN` function
+Seven Edge Functions send their own error reports when the `SENTRY_DSN` function
 secret is set (`supabase/functions/_shared/sentry.ts`): `pvp-queue`,
 `pvp-action`, `pvp-invite`, `pvp-timeout` and `send-push` report their
-failures, and `replay` reports only a save whose pace could not be asked or
-whose log made the engine throw. The other six of the twelve functions
-(`verify-house-reward`, `create-checkout-session`, `ccbill-checkout`,
-`stripe-webhook`, `ccbill-webhook` and `replay-prune`) report nothing, and
-`verify-house-reward` writes no log line of its own either: its trace is in the
-database. What each report is called, and what else to read in the function
+failures, `replay` reports only a save whose pace could not be asked or
+whose log made the engine throw, and `verify-house-reward` reports only a replay
+that throws (the player is told `legacy` and nothing is paid, so that report is
+the only trace; an illegal log is a refused receipt, and its other traces are in
+the database). The other six of the thirteen functions (`create-checkout-session`,
+`ccbill-checkout`, `stripe-webhook`, `ccbill-webhook`, `replay-prune` and
+`booth-remark`) report nothing. What each report is called, and what else to read in the function
 logs and the tables, is in `DEPLOYMENT.md` (part H of the December 2026 wave).
 
 ## Testing

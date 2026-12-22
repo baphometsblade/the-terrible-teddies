@@ -5,15 +5,16 @@
 // that can have happened are kept apart:
 //
 //   { ok: true, charged, balance, replay }  the server took the gems
-//   { ok: false, reason[, kind] }           the server took nothing
+//   { ok: false, reason }                   the server took nothing
 //   null                                    nobody knows
 //
-// A refusal carries a `kind` when the server said which of the two refusals
-// buy_convenience raises (PT403) it was: 'owned' (the account already holds
-// the unlock, so the player has paid here for nothing and the quote goes
-// back) and 'short' (the purchased pool could not cover the price, which for
-// Binder space means no unlock was recorded). adoptConvenienceReceipt reads
-// it; a refusal without one is any other.
+// The `reason` of a refusal is the error's own code, except for the two
+// refusals buy_convenience raises under one code (PT403), which the sentence
+// tells apart: 'owned' (the account already holds the unlock, so the player has
+// paid here for nothing and the quote goes back) and 'short' (the purchased
+// pool could not cover the price, which for Binder space means no unlock was
+// recorded). adoptConvenienceReceipt reads them; any other reason is any other
+// refusal.
 //
 // Refusals and lost answers used to come back alike, as null. A player paying
 // with earned gems, which the server does not hold, then collected quotes for
@@ -39,9 +40,9 @@ export const sessionIsFor = (session, userId) => {
 // The two PT403 refusals of buy_convenience that say more than "nothing was
 // taken" (supabase/migrations/20261205191100_pack_spend_races.sql, the
 // messages as they are raised). Any other PT403, such as a walk with nothing
-// to skip, and any other code carry no kind. A change to those messages has to
-// change this and gemCharge.test.js together.
-const refusalKind = (error) => {
+// to skip, and any other code keep their own code as the reason. A change to
+// those messages has to change this and gemCharge.test.js together.
+const refusalReason = (error) => {
   if (error?.code !== 'PT403') return null;
   const said = String(error.message || '');
   if (/already owned/i.test(said)) return 'owned';
@@ -57,8 +58,7 @@ const refusalKind = (error) => {
 const readAnswer = ({ data, error, status }) => {
   if (!error) return data ?? null;
   if (status >= 400 && status < 500 && status !== 408) {
-    const kind = refusalKind(error);
-    return { ok: false, reason: String(error.code || status), ...(kind ? { kind } : {}) };
+    return { ok: false, reason: refusalReason(error) ?? String(error.code || status) };
   }
   return null;
 };

@@ -12,8 +12,8 @@ import { resetToasts } from '@/components/ui/use-toast';
 const get = () => useGameStore.getState();
 const STORAGE_KEY = 'terrible-teddies-storage';
 // The two PT403 refusals buy_convenience raises, as gemCharge.js hands them on.
-const OWNED = { ok: false, reason: 'PT403', kind: 'owned' };
-const SHORT = { ok: false, reason: 'PT403', kind: 'short' };
+const OWNED = { ok: false, reason: 'owned' };
+const SHORT = { ok: false, reason: 'short' };
 
 beforeEach(() => {
   localStorage.clear();
@@ -1736,6 +1736,14 @@ describe('resetProgress keeps what the player paid for', () => {
     get().resetProgress();
     expect(get().hasBattlePassPremium).toBe(false);
     expect(get().claimedBattlePassRewards).toEqual({ free: [], premium: [] });
+  });
+
+  it('keeps the shortcuts that were sold as permanent', () => {
+    const sold = { instantOpen: true, decksUnlocked: true, storageUnlocked: true, bonusDeckSlot: true, firstConvenience: true };
+    useGameStore.setState({ ...sold, streakShields: 1 });
+    get().resetProgress();
+    expect(get()).toMatchObject(sold);
+    expect(get().streakShields).toBe(0); // it guards a streak that is gone
   });
 
   // The Shortcuts that stay bought are flags, not counters. A reset that

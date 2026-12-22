@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '../supabase.js';
 import {
-  challengeFriend, finishVerifiedLadder, reportLadderResult, ticketFrom, reasonText, isMissingRpc, loadWeekly,
-  unpublishGhost,
+  challengeFriend, finishVerifiedLadder, redeemFriendInvite, reportLadderResult, ticketFrom, reasonText, isMissingRpc,
+  loadWeekly, unpublishGhost,
 } from './client.js';
 import { LADDER_RETRY_MS } from '../rewardTicket.js';
 
-vi.mock('../supabase.js', () => ({ supabase: { rpc: vi.fn() } }));
+vi.mock('../supabase.js', () => ({ supabase: { rpc: vi.fn(), auth: { getSession: vi.fn() } } }));
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -61,6 +61,19 @@ describe('ladder client', () => {
     const missing = await unpublishGhost();
     expect(missing).toEqual({ ok: false, reason: 'unavailable' });
     expect(reasonText(missing)).toMatch(/ladder|bar/i);
+  });
+
+  it('sends an invite only while the account it belongs to is the one signed in', async () => {
+    const signedInAs = (id) => supabase.auth.getSession.mockResolvedValue({ data: { session: id ? { user: { id } } : null } });
+    supabase.rpc.mockResolvedValue({ data: { ok: true }, error: null });
+    for (const who of ['bo', null]) {
+      signedInAs(who);
+      expect(await redeemFriendInvite('abcdef123456', 'ada')).toEqual({ ok: false, reason: 'unsent' });
+    }
+    expect(supabase.rpc).not.toHaveBeenCalled();
+    signedInAs('ada');
+    expect(await redeemFriendInvite('abcdef123456', 'ada')).toEqual({ ok: true });
+    expect(supabase.rpc).toHaveBeenCalledWith('redeem_friend_invite', { p_code: 'abcdef123456' });
   });
 
   it('reads a ticket and a reason', () => {

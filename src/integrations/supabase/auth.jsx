@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback, createContext, useContext, lazy, Suspense } from 'react';
+import { useState, useEffect, useCallback, createContext, useContext, Suspense } from 'react';
 import { supabase } from '../../lib/supabase';
 import DialogErrorBoundary from '@/components/DialogErrorBoundary';
+import { lazyRetry } from '@/lib/lazyRetry';
 import {
   landingRecord, withoutAuthError, recoveryLinkFailure, signInIntent,
   RECOVERY_RESUME_KEY, readRecoveryResume,
@@ -10,7 +11,7 @@ import {
 // 4 kB gzip with the helpers it shares with the forgot-password form, off
 // everyone's first paint), fetched while supabase-js checks the link. Until it
 // arrives nothing is drawn into #root, so index.html's loader stays up.
-const PasswordRecovery = lazy(() => import('@/components/PasswordRecovery'));
+const PasswordRecovery = lazyRetry(() => import('@/components/PasswordRecovery'));
 
 const SupabaseAuthContext = createContext();
 

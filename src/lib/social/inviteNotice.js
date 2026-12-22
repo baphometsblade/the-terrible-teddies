@@ -1,28 +1,19 @@
 // What a friend invite link comes to, once the server has answered it: what the
-// player is told, and whether the link is spent.
+// player is told.
 //
-// App redeems the code a link carried as soon as the player is signed in. It
-// used to drop the code on any answer at all and announce only a success, so a
-// refused link (their own, an invite used up, one the bar has no record of)
-// vanished without a word and the player never knew why nobody was there.
-//
-// Two things are decided here, apart from the effect that acts on them:
+// useFriendInvite redeems the code a link carried as soon as an account is
+// signed in. A refused link (their own, an invite used up, one the bar has no
+// record of) used to vanish without a word, and the player never knew why
+// nobody was there. The hook decides when the link is spent (it is when the
+// server ruled on it, and not when it did not answer: offline, a server error,
+// the migration not there yet); this decides what is said of a ruling:
 //  - `notice`: the announcement for a ruling, or none. The server's answer is
 //    the only thing that is announced: a call that never got one says nothing,
 //    because the offline line and the backend notice already say so.
-//  - `clear`: whether the link is spent, the stored code and the address both.
-//    It is when the server ruled on it (accepted, or refused for a reason:
-//    asking again would be told the same), and not when it did not (offline, a
-//    server error, the migration not there yet), so the next start of the game
-//    in this tab tries it again. That cannot loop: App redeems once for each
-//    sign-in, and nothing a redemption writes is a thing that triggers one.
+//  - `clear`: whether the answer is a ruling (accepted, or refused for a
+//    reason: asking again would be told the same), so the link is spent.
 //
-// A spent link has to leave the address as well as the stored code. The
-// address is where the code was read from, so a reload would take it again,
-// and the server's answer to a code that has already worked is `used`, which
-// is now said out loud.
-//
-// Lazy with the social client it reads its lines from (App imports both on
+// Lazy with the social client it reads its lines from (the hook imports it on
 // demand, never on the boot path).
 
 import { SOCIAL_CONTEXT_REASONS } from './client.js';
@@ -44,8 +35,9 @@ export const INVITE_REFUSED_ANY = 'The bar would not take that invite.';
 
 // Answers that are the call failing, not the server ruling: `server` (an error
 // raised, a transport failure, a bad status), `unavailable` (no such function,
-// or an answer of the wrong shape) and `unreachable`.
-const NOT_A_RULING = new Set(['server', 'unavailable', 'unreachable']);
+// or an answer of the wrong shape), `unreachable`, and `unsent` (the session had
+// changed before the call went out, so nothing was asked).
+const NOT_A_RULING = new Set(['server', 'unavailable', 'unreachable', 'unsent']);
 
 const NOTHING = Object.freeze({ clear: false, notice: null });
 
@@ -67,40 +59,4 @@ export function inviteNotice(result) {
     clear: true,
     notice: { title: INVITE_REFUSED_TITLE, description: lineFor(result.reason) },
   };
-}
-
-// One call at a time for each account and code. React's development double-run
-// of an effect starts the same redemption twice, and the server's answer to the
-// second, for a code that has just worked, is `used`: announced, it would sit
-// over the success. Whoever asks while the call is out gets its answer; a call
-// that has settled is forgotten, so the next sign-in redeems for itself.
-const inFlight = new Map();
-
-/**
- * @template T
- * @param {string} key the account and the code
- * @param {() => Promise<T>} redeem
- * @returns {Promise<T>}
- */
-export function redeemOnce(key, redeem) {
-  if (!inFlight.has(key)) {
-    inFlight.set(key, Promise.resolve().then(redeem).finally(() => inFlight.delete(key)));
-  }
-  return inFlight.get(key);
-}
-
-/**
- * The address a spent invite leaves behind: the same page and the rest of its
- * query, without `?friend=` (friendCodeFromHref reads that one name). Null when
- * the address carries none, so there is nothing to rewrite.
- */
-export function withoutInvite(href) {
-  try {
-    const url = new URL(href);
-    if (!url.searchParams.has('friend')) return null;
-    url.searchParams.delete('friend');
-    return `${url.pathname}${url.search}${url.hash}`;
-  } catch {
-    return null;
-  }
 }

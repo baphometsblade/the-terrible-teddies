@@ -5,19 +5,6 @@ import { tutorialDue } from '@/lib/firstNight';
 
 const count = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
-// "A", "A and B", "A, B and C".
-const listed = (names) => (names.length < 2
-  ? names.join('')
-  : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
-
-// The Shortcuts a reset keeps (keptThroughReset), in the Shop's order and by
-// the names it sells them under, so the line reads as the tiles do.
-const KEPT_SHORTCUTS = [
-  ['instantOpen', 'instant_open'],
-  ['decksUnlocked', 'deck_slots'],
-  ['storageUnlocked', 'storage'],
-];
-
 /**
  * What "Reset All Progress" will delete and what it keeps, in the player's
  * own numbers, for Settings' confirmation. The kept half is read from
@@ -90,12 +77,14 @@ export function describeReset(state, now = new Date(), { onAccount = false } = {
     keeps.push(`Coin Doubler, ${hours}h left`);
   }
   if (kept.unlockedCosmetics.length) keeps.push(count(kept.unlockedCosmetics.length, 'cosmetic'));
-  // Gem purchases that are flags, not counters: the reset used to take them
-  // and sell them again. The bonus deck slot is named only when Extra deck
-  // slots does not already say the shelf is full.
-  const shortcuts = KEPT_SHORTCUTS.filter(([flag]) => kept[flag]).map(([, id]) => convenienceById(id).name);
-  if (shortcuts.length) keeps.push(`Shortcuts: ${listed(shortcuts)}`);
-  if (kept.bonusDeckSlot && !kept.decksUnlocked) keeps.push('An extra deck slot, for buying gems');
+  const shortcuts = [
+    kept.instantOpen && convenienceById('instant_open').name,
+    kept.decksUnlocked && convenienceById('deck_slots').name,
+    kept.storageUnlocked && convenienceById('storage').name,
+  ].filter(Boolean);
+  if (shortcuts.length) keeps.push(shortcuts.join(', '));
+  // Past the whole shelf, one more slot is nothing to name.
+  if (kept.bonusDeckSlot && !kept.decksUnlocked) keeps.push('Extra saved-deck slot');
 
   return {
     deletes,

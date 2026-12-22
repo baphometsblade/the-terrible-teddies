@@ -15,7 +15,7 @@ describe('every lazy-loaded screen sits inside a DialogErrorBoundary', () => {
   // Battle. GameBoard shipped that way once; this is the guard.
   const source = read('./App.jsx');
 
-  const lazyNames = [...source.matchAll(/const\s+(\w+)\s*=\s*lazy\(/g)].map(([, n]) => n);
+  const lazyNames = [...source.matchAll(/const\s+(\w+)\s*=\s*lazyRetry\(/g)].map(([, n]) => n);
 
   it('finds the lazy components to check (the regex still matches)', () => {
     expect(lazyNames.length).toBeGreaterThan(5);

@@ -58,7 +58,7 @@ From [teddy-mischief-mania](https://github.com/baphometsblade/teddy-mischief-man
 ## What the live game uses
 
 - **Booth lines** (`src/lib/booth.js`), logged as `Booth: "…"` at the deal and at each later player turn. Naughty is the default. `VITE_BOOTH_HEAT=nasty` uses the rougher pool. Lines are capped at 78 characters so they fit a log entry.
-- **Optional commentator** (`src/lib/boothAi.js`). The Studio system prompt and the debauched persona. If `VITE_GEMINI_API_KEY` is unset, or the call fails, or the answer does not fit, the booth stays on the canned line. No key is required to play.
+- **Optional commentator** (`src/lib/boothAi.js`, `supabase/functions/booth-remark`). The Studio system prompt and the debauched persona. The browser asks the edge function; the Gemini key stays in `GEMINI_API_KEY` on the server. If that secret is unset, the function is missing, the call fails, or the answer misses a booth floor, the booth stays on the canned line. No key is required to play.
 - **Art heat** (`src/lib/nsfwArt.js`, `scripts/generate-card-art.mjs`). `ART_HEAT=naughty|nasty` appends a short tail. `ART_SFW=1` strips that tail and the usual `, raunchy NSFW` marker. `generateNsfwTeddyImage` posts to `FOOOCUS_URL` when one is set and returns null otherwise.
 
 ## What stays in this folder only

@@ -24,8 +24,8 @@ import { convenienceById } from '@/lib/convenience';
 
 const get = () => useGameStore.getState();
 // The two PT403 refusals buy_convenience raises, as gemCharge.js hands them on.
-const OWNED = { ok: false, reason: 'PT403', kind: 'owned' };
-const SHORT = { ok: false, reason: 'PT403', kind: 'short' };
+const OWNED = { ok: false, reason: 'owned' };
+const SHORT = { ok: false, reason: 'short' };
 // Past every promise the store chains on the answer.
 const settle = () => new Promise((resolve) => { setTimeout(resolve, 0); });
 const HOUR = 60 * 60 * 1000;

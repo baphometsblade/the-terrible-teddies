@@ -145,6 +145,56 @@ describe('a receipt says what was taken, not where the books stand', () => {
     expect(books()).toEqual({ gems: 85, gemDebt: 0, mark: 85, pending: [] });
   });
 
+  // The mark has already followed the charge (a save taken from the account
+  // carries both), so no drop is coming and the quote could never be matched.
+  it('gives a replayed shortcut’s price back once the charge is already in the books', async () => {
+    set({ gems: 480, lastSyncedServerGems: 470 });
+    expect(get().buyConvenience('instant_open')).toMatchObject({ ok: true });
+    await answer(0, { ok: true, charged: 0, balance: 470, replay: true });
+    expect(books()).toEqual({ gems: 480, gemDebt: 0, mark: 470, pending: [] });
+    expect(get().instantOpen).toBe(true);
+    get().reconcileServerGems(470);
+    expect(books()).toEqual({ gems: 480, gemDebt: 0, mark: 470, pending: [] });
+  });
+
+  it('gives it back beside another spend whose drop is still to come', async () => {
+    set({ gems: 100, lastSyncedServerGems: 85 });      // today’s shield is in the books
+    buyShield();
+    buyReroll();                                       // taken, and its answer lost: 77 left
+    await answer(1, null);
+    await answer(0, { ok: true, charged: 0, balance: 77, replay: true });
+    get().reconcileServerGems(77);
+    expect(books()).toEqual({ gems: 92, gemDebt: 0, mark: 77, pending: [] });
+  });
+
+  it('gives nothing back twice when a reconcile matched the replay first', async () => {
+    set({ gems: 100, lastSyncedServerGems: 100 });
+    buyShield();
+    get().reconcileServerGems(85);
+    await answer(0, { ok: true, charged: 0, balance: 85, replay: true });
+    expect(books()).toEqual({ gems: 85, gemDebt: 0, mark: 85, pending: [] });
+  });
+
+  // Sold to this account on another day or another device. Nothing was taken
+  // for this press, and nothing is owed for it: the player has paid.
+  it('gives the price back for a shortcut the account already owns', async () => {
+    set({ gems: 480, lastSyncedServerGems: 470 });
+    get().buyConvenience('storage');
+    await answer(0, { ok: false, reason: 'owned' });
+    expect(books()).toEqual({ gems: 480, gemDebt: 0, mark: 470, pending: [] });
+    expect(get().storageUnlocked).toBe(true);
+  });
+
+  // Not Binder space: the store refuses that before any gem moves when the mark
+  // says the purchased pool cannot pay (boughtGemsShort), and gives it back when
+  // the account refuses it (below). Instant open is held to nothing.
+  it('keeps the price of one paid for with gems the server does not hold', async () => {
+    set({ gems: 100, lastSyncedServerGems: 0 });
+    get().buyConvenience('instant_open');
+    await answer(0, { ok: false, reason: 'PT403' });
+    expect(books()).toEqual({ gems: 100 - INSTANT_OPEN_GEMS, gemDebt: 0, mark: 0, pending: [] });
+  });
+
   it('takes a receipt that names no charge as the quote', async () => {
     set({ gems: 100, lastSyncedServerGems: 100 });
     buyShield();

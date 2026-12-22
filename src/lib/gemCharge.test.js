@@ -52,6 +52,15 @@ describe.each([
     expect(await ask('account-a')).toEqual({ ok: false, reason: code });
   });
 
+  // PT403 is also what not having the gems is called. Only the sentence tells
+  // them apart, and only this one means the player has paid before.
+  it('says so when the refusal is that the account has it already', async () => {
+    answers(403, { code: 'PT403', message: 'already owned', details: null, hint: null });
+    expect(await ask('account-a')).toEqual({ ok: false, reason: 'owned' });
+    answers(403, { code: 'PT403', message: 'not enough gems', details: null, hint: null });
+    expect(await ask('account-a')).toEqual({ ok: false, reason: 'short' });
+  });
+
   it('is a refusal when something in front of the server turned the call away', async () => {
     answers(403, '<html>Forbidden</html>');
     expect(await ask('account-a')).toEqual({ ok: false, reason: '403' });
@@ -95,7 +104,7 @@ describe.each([
 // ways (adoptConvenienceReceipt): the account already holds the unlock, so the
 // quote goes back, and the purchased pool could not pay, which for Binder space
 // means no unlock was recorded. They arrive as a refusal like any other, with a
-// `kind` that says which. The messages are the ones the migration raises
+// reason that says which. The messages are the ones the migration raises
 // (supabase/migrations/20261205191100_pack_spend_races.sql).
 describe('the two refusals of a shortcut that say more than nothing was taken', () => {
   const refusedWith = (status, code, message) => answers(status, { code, message, details: null, hint: null });
@@ -105,12 +114,12 @@ describe('the two refusals of a shortcut that say more than nothing was taken', 
     ['Already Owned', 'owned'],
     ['not enough gems', 'short'],
     ['NOT ENOUGH GEMS', 'short'],
-  ])('names "%s" as %s', async (message, kind) => {
+  ])('names "%s" as %s', async (message, reason) => {
     refusedWith(403, 'PT403', message);
-    expect(await syncConvenience('n', 'storage', 'account-a')).toEqual({ ok: false, reason: 'PT403', kind });
+    expect(await syncConvenience('n', 'storage', 'account-a')).toEqual({ ok: false, reason });
   });
 
-  it('names no kind for any other refusal: another PT403, another code, an unreadable answer', async () => {
+  it('keeps the code for any other refusal: another PT403, another code, an unreadable answer', async () => {
     for (const [status, code, message] of [
       [403, 'PT403', 'no walk to skip'],
       [403, 'PT403', ''],

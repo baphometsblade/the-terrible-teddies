@@ -15,7 +15,8 @@ import { useGameStore, ALL_CARDS, DAILY_REWARDS } from '@/stores/gameStore';
 import { celebrate } from '@/lib/celebrate';
 import { getTimeUntilReset } from '@/lib/resetTimer';
 import { DAILY_KICKERS, DAILY_PAID_SUBS, DAILY_CLAIM_REFUSED, CARD_DAY_LEAD_IN } from '@/lib/dailyLines';
-import { claimDailyBonus } from '@/lib/coinGrantClient';
+import { claimDailyBonus, claimMorningBonus } from '@/lib/coinGrantClient';
+import { MORNING_AFTER } from '@/lib/morningAfter';
 import { DAILY_CARD_SUBSTITUTE, tomorrowLine } from '@/lib/nextStool';
 import { weekCoinBonus } from '@/lib/loginStreak';
 import { collectiblePool } from '@/lib/seasons';
@@ -371,6 +372,25 @@ describe('Daily Rewards', () => {
     });
     await flush();
     expect(get().coins).toBe(580);
+  });
+
+  // The server keeps its days in UTC, and moves an account's last fight to
+  // today when last night's result reaches it this morning. Either way it can
+  // say "not due" while the button is up, and the press then did nothing.
+  it.each([
+    ['the server pays', { ok: true, due: true, replay: false, kind: 'morning', period: '2026-06-17', coins: 40, purse: 40 }],
+    ['the server does not think it due', { ok: true, due: false, replay: false, kind: 'morning', period: '2026-06-17', coins: 0, purse: 0 }],
+    ['nobody answers', null],
+  ])('pays the morning gift when %s, and takes its button away', async (_, answer) => {
+    localStorage.setItem('sb-test-auth-token', JSON.stringify({ access_token: 't' }));
+    claimMorningBonus.mockResolvedValue(answer);
+    useGameStore.setState({ lastBattleDate: yesterday(), morningAfterDate: null });
+    render();
+    await act(async () => { button('Hair of the dog').click(); });
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(claimMorningBonus).toHaveBeenCalled();
+    expect(get().coins).toBe(MORNING_AFTER.coins);
+    expect(button('Hair of the dog')).toBeUndefined();
   });
 
   it('loads the pack opening only for the cards, never with the panel', () => {

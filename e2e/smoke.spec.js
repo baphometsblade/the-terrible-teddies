@@ -1191,12 +1191,55 @@ test('a dialog chunk that fails to load degrades gracefully, not a full-app cras
   // Focus moves into the notice. An alertdialog is announced when focus
   // enters it; this one used to render without taking focus, so it could
   // appear silently to a screen reader with the keyboard still on Shop.
-  await expect(notice.getByRole('button', { name: 'OK' })).toBeFocused();
+  // The site itself answers here and only this one file does not, as after a
+  // deploy, so what is offered is the reload that would fetch the new one.
+  await expect(notice.getByRole('button', { name: 'Reload' })).toBeFocused();
 
-  // Dismissing returns to a fully usable app.
-  await notice.getByRole('button', { name: 'OK' }).click();
+  // Dismissing returns to a fully usable app. The notice takes no tap in its
+  // first moment (useArmedAfterOpen), so this one is tried until it lands.
+  await notice.getByRole('button', { name: 'Not now' }).click();
   await expect(notice).toHaveCount(0, SLOW);
   await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible();
+});
+
+test('a screen that a dropped connection kept shut opens once it is back', async ({ page }) => {
+  // React.lazy kept a refused import for the life of the page, so the notice's
+  // "give it another try" could not come true: the Shop stayed shut until a
+  // reload, however good the connection had become since.
+  let down = true;
+  await page.route((url) => /Shop[-.]/.test(url.pathname) || url.pathname === '/', (route) => (
+    down && !route.request().isNavigationRequest() ? route.abort() : route.fallback()
+  ));
+  let loads = 0;
+  page.on('load', () => { loads += 1; });
+
+  await page.getByRole('button', { name: 'Shop', exact: true }).click();
+  const notice = page.getByRole('alertdialog', { name: /failed to load/i });
+  await expect(notice).toBeVisible(SLOW);
+  await expect(notice.getByRole('button', { name: 'Try again' })).toBeFocused();
+
+  // Still down: the same offer again, and never a reload into the browser's
+  // offline page.
+  await notice.getByRole('button', { name: 'Try again' }).click();
+  await expect(notice.getByRole('button', { name: 'Try again' })).toBeVisible(SLOW);
+  expect(loads).toBe(0);
+
+  down = false;
+  await notice.getByRole('button', { name: 'Try again' }).click();
+
+  // Chromium asks for the file again from 155 on. One older than that answers
+  // from memory, and the notice says so by offering the reload instead, which
+  // the player has to press.
+  const shop = page.getByRole('dialog', { name: /shop/i });
+  const reload = notice.getByRole('button', { name: 'Reload' });
+  await expect(shop.or(reload)).toBeVisible(SLOW);
+  expect(loads).toBe(0);
+  if (await reload.isVisible()) {
+    await reload.click();
+    await expect(page.getByRole('button', { name: 'Shop', exact: true })).toBeVisible(SLOW);
+    await page.getByRole('button', { name: 'Shop', exact: true }).click();
+  }
+  await expect(shop).toBeVisible(SLOW);
 });
 
 test('a failed battle chunk keeps the app alive too, not just dialogs', async ({ page }) => {
@@ -1214,7 +1257,7 @@ test('a failed battle chunk keeps the app alive too, not just dialogs', async ({
   await expect(notice).toBeVisible(SLOW);
   // The app-level crash screen must NOT have taken over.
   await expect(page.getByText('We dropped a tray.')).toHaveCount(0);
-  await expect(notice.getByRole('button', { name: 'OK' })).toBeFocused();
+  await expect(notice.getByRole('button', { name: 'Reload' })).toBeFocused();
 
   // Escape dismisses it too — the same key every other dialog closes on — and
   // drops the player back on a working menu.

@@ -22,7 +22,7 @@ is the Stripe setup, for as long as Stripe is selling.
 | --- | --- | --- | --- |
 | Web client | `src/`, `public/`, `api/`, `vercel.json` | A Vercel build of `main` | At the merge, if the Vercel project builds `main` by itself (`docs/LOCAL_CI.md` says it may not; then `npx vercel --prod`). Variables are read at build time. |
 | Database | `supabase/migrations/` | `npm run deploy:supabase`, the Deploy Supabase workflow, or the SQL editor | Only when one of those runs. |
-| Edge functions | `supabase/functions/` | The same script and workflow, or `npx supabase functions deploy <name>` | Same. The Pub Brawl, replay and reward functions bundle files from `src/` (the match engine, the house fight engine and its deal, deck rules, replay codec, season catalog), so a change there is a function change. The workflow starts for forty-two of those `src/` files (part A); a script run by hand always deploys all twelve. |
+| Edge functions | `supabase/functions/` | The same script and workflow, or `npx supabase functions deploy <name>` | Same. The Pub Brawl, replay and reward functions bundle files from `src/` (the match engine, the house fight engine and its deal, deck rules, replay codec, season catalog), so a change there is a function change. The workflow starts for forty-five of those `src/` files (part A); a script run by hand always deploys all thirteen. |
 | Function secrets | none, never in git | Dashboard, Edge Functions, Secrets, or `npx supabase secrets set` | By hand. |
 | Pub Brawl clock | `supabase/migrations/20261214235900_pvp_timeout_cheap_cron.sql` and `supabase/ops/pub_brawl_schedule.sql` | The migration schedules the jobs where `pg_cron` is installed. The ops file, in the SQL editor, does it (and enables `pg_cron` and `pg_net`) where it is not | The jobs with the migration. The Vault secrets by hand either way (part D). |
 
@@ -103,7 +103,7 @@ collide with the numbered sections below.
    (part C) and read it.
 6. Apply the migrations (part C), every file the dry-run lists in one run.
    Verify them (part F, stage 1).
-7. Deploy the functions (part D), all twelve; `verify-house-reward` is new.
+7. Deploy the functions (part D), all thirteen; `verify-house-reward` and `booth-remark` are new.
    Verify them (part F, stage 2).
 8. Put the Pub Brawl clock's Vault secrets in place, and its jobs too if
    `20261214235900` found no `pg_cron` to schedule them in (part D, steps 3 and
@@ -126,27 +126,28 @@ have to check, possibly two more for the database and the functions.
 want it to or not.** `.github/workflows/deploy-supabase.yml` runs on a push to
 `main` that changes `supabase/migrations/**`, `supabase/functions/**`,
 `supabase/config.toml`, `scripts/deploy-supabase.sh`, the workflow file itself or
-one of forty-two files under `src/`, and from the Actions tab's "Run workflow"
-button. The forty-two are the files the functions bundle when they deploy (the
+one of forty-five files under `src/`, and from the Actions tab's "Run workflow"
+button. The forty-five are the files the functions bundle when they deploy (the
 match engine and the card tables it deals from, the Pub Brawl views, lines and
 timing, the replay codec, the daily reward table, the login streak and the
 season catalogue, and what `verify-house-reward` replays a fight with: the house
 fight engine and its deal, the ladder deal, the opponent's mind and roster, the
-card rarity and battle coin tables); the list is the workflow's `on.push.paths`,
+card rarity and battle coin tables, and the booth's line filter, which
+`booth-remark` applies to what the model says); the list is the workflow's `on.push.paths`,
 and `src/utils/deployScripts.test.js` fails the unit run, naming the file, when a
 function imports a `src/` file that list lacks. A change to the interface alone
 starts nothing, and neither does anything under `supabase/ops/` or
 `supabase/bootstrap.sql`. This merge changes migrations, functions, the script,
 the workflow and some of those `src/` files, so it starts the workflow. The run
 applies every migration the project has not recorded, in filename order (job
-`migrate`), and then, only if that succeeded, redeploys all twelve functions
+`migrate`), and then, only if that succeeded, redeploys all thirteen functions
 (job `functions`), with whatever secrets exist at that moment. If one migration
 fails, the files before it stay applied, the functions job does not start, and
 the project is left on the old functions over a partly migrated database (row 4
 of the table below, less complete). Nothing tells you but the run, so read it.
 
 **A redeploy is a no-op only when the project already matches `main`.** The
-workflow compares nothing: the `functions` job deploys all twelve every time,
+workflow compares nothing: the `functions` job deploys all thirteen every time,
 and the `migrate` job applies every file the project's history does not list. A
 run started a week from now by a `src/` file is harmless only if the deployed
 functions already equal `main`. If any of this wave's function changes are
@@ -166,7 +167,7 @@ the paragraphs above are what happens at the merge. Either way, do parts B to F
 before merging. With Actions working, its run on the merge then finds every
 migration already recorded, skips them, and redeploys the functions you
 deployed a few minutes earlier. While it stays locked, a later change to one of
-the forty-two `src/` files reaches the functions only when you run
+the forty-five `src/` files reaches the functions only when you run
 `npm run deploy:supabase -- --no-migrations` yourself (`docs/LOCAL_CI.md`, "Merge
 rule").
 
@@ -851,7 +852,7 @@ alter table public.pvp_actions validate constraint pvp_actions_intent_size;
 
 ### D. Edge functions and the Pub Brawl clock
 
-One function is new and eight changed. All twelve are redeployed by the script,
+Two functions are new (`verify-house-reward`, and the optional `booth-remark`) and eight changed. All thirteen are redeployed by the script,
 and by the workflow, which is the simplest way; the table is for staging them or
 for finding what a function needs.
 
@@ -861,6 +862,7 @@ for finding what a function needs.
 | `pvp-timeout` | Yes, same files. | Off. The scheduler sends `x-pvp-cron-secret`. | Same. | `PVP_CRON_SECRET`. |
 | `replay` | Yes: `index.ts`, the new `guards.js`, and the shared replay codec. A save that fails because the pace cannot be asked, or because the engine throws on the log, is now logged and reported to Sentry as `replay-save` (part H). | On | `140100` and `140400`. | `ALLOWED_ORIGIN` and `DENO_ENV` (browser calls); optional `SENTRY_DSN`. |
 | `verify-house-reward` | New. Replays a house, practice, nightly or ladder fight from the seed and the deal the database locked, and pays the receipt through `apply_verified_house_reward`. It bundles `src/lib/houseDeal.js`, `houseCards.js`, `houseBattle.js`, `houseEngine.js`, `ladderDeal.js` and `dailyFight.js` and, through them, the opponent's mind, roster and AI, the card rarity and battle coin tables and Chuck's lines: the twelve `src/` files it added to the workflow's list (part A). | On at the gateway (`supabase/config.toml`), and the function checks the caller's token again: anything without a signed-in subject, the anon key included, answers 401 `{"ok":false,"reason":"auth"}`. | `20261214120000`, and for ladder fights `20261215120000` and `20261215130000`. Also read, and expected on the project already: `reward_tickets` (`20261205210000`), `card_seasons` (`20261110150000`), `ladder_matches` (`20261107130000`, one of the four B2 checks) and `player_saves`. | `ALLOWED_ORIGIN` and `DENO_ENV` (browser calls), and the platform's `SUPABASE_URL`, `SUPABASE_ANON_KEY` (to ask for a ticket as the player) and `SUPABASE_SERVICE_ROLE_KEY` (to lock the deal and pay). It has no secret of its own, and it reports nothing to Sentry. |
+| `booth-remark` | New, optional. The booth commentator: it holds the Gemini key, filters the model's line and otherwise answers `{ line: null }`, so the canned booth stays the log. The game asks it only when built with `VITE_BOOTH_AI=1`. Never run against the real model (the standing rules in this part say what to settle first). | On at the gateway (`supabase/config.toml`), and the function checks the caller's token again. | Nothing. | `GEMINI_API_KEY` (optional: unset, it answers no line), `ALLOWED_ORIGIN`, `DENO_ENV`, and the platform's `SUPABASE_URL` and `SUPABASE_ANON_KEY`. |
 | `send-push` | Yes: `index.ts`, `deliver.js`. | On. It also compares the bearer to the service role key itself. | `20261110170000_push_notifications`; `160000` in either order. | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_SERVICE_ROLE_JWT` (`docs/PUSH_SETUP.md`). |
 | `create-checkout-session` | Yes: it answers 503 `{"error":"Gem shop opening soon"}` unless `PAYMENT_PROVIDER` is `stripe`. | On | The `PAYMENT_PROVIDER` secret, first, if Stripe is selling. | Stripe keys, `ALLOWED_ORIGIN`, `DENO_ENV`. |
 | `ccbill-webhook` | Yes: in production it refuses every post until `CCBILL_WEBHOOK_IPS` is set, it reads the caller's address from one named header, and it refuses every post, in any environment, while an entry of `CCBILL_WEBHOOK_IPS` is not an IPv4 address or an IPv4 block (part E). | Off | `110000`, `110100`, before the till opens. | `CCBILL_*`, `DENO_ENV`. |
@@ -876,7 +878,7 @@ from the same files (a deal carries the engine version it was dealt on,
 it was dealt under).
 
 ```bash
-# The script, which deploys all twelve with the JWT setting in supabase/config.toml:
+# The script, which deploys all thirteen with the JWT setting in supabase/config.toml:
 npm run deploy:supabase -- --no-migrations
 
 # Or one at a time. The two of these that run with JWT off take the flag as well, as belt and braces:
@@ -990,7 +992,7 @@ Vercel variable only on the next build.
 | `PVP_CRON_SECRET` | `pvp-timeout`, `replay-prune` | The value the scheduler sends as `x-pvp-cron-secret`; the same value as Vault's `tt_pvp_cron_secret`. Made once, with the clock (part D). | Unset or different: every call answers 401 `{"ok":false,"error":"auth"}`. Matches still end lazily; the sweep and the nightly replay retention do not run. Do not set it again while the clock runs and B8 lists it: a new value would not match Vault's copy, and a mismatch silences the clock. Part D has the one way to change both. |
 | `PVP_TURN_MS`, `PVP_MULLIGAN_MS` | the `pvp-*` functions | Optional overrides of the turn and mulligan clocks. Defaults are 90,000 and 45,000 ms (`src/lib/pvp/timing.js`). | Leave unset. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_SERVICE_ROLE_JWT` | `send-push` | Web Push signing. See `docs/PUSH_SETUP.md`. | Push is dormant. |
-| `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout`, `send-push`, `replay` for a save whose pace could not be asked or whose log made the engine throw, and `verify-house-reward` for one thing only, a replay that throws (the other five report nothing: the two checkout functions, the two webhooks and `replay-prune`) | Error reports from those seven. Off unless `SENTRY_DSN` is set; the environment defaults to `production`. | No reports. Part H depends on this, on the function logs, or, for `verify-house-reward`, on the tables (and on its one report, where the DSN is set). |
+| `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout`, `send-push`, `replay` for a save whose pace could not be asked or whose log made the engine throw, and `verify-house-reward` for one thing only, a replay that throws (the other six report nothing: the two checkout functions, the two webhooks, `replay-prune` and `booth-remark`) | Error reports from those seven. Off unless `SENTRY_DSN` is set; the environment defaults to `production`. | No reports. Part H depends on this, on the function logs, or, for `verify-house-reward`, on the tables (and on its one report, where the DSN is set). |
 
 Hosted functions are also given `SUPABASE_URL`, `SUPABASE_ANON_KEY` and
 `SUPABASE_SERVICE_ROLE_KEY` by the platform. Nothing refuses to boot for a
@@ -1033,7 +1035,7 @@ Check each stage before starting the next. Nothing here changes data.
 | | The same call to `create-checkout-session`, with the project's public anon key as `Authorization: Bearer <anon key>` and as `apikey`. | While Stripe is meant to be shut: 503 `{"error":"Gem shop opening soon"}`. If Stripe is selling and you set the secret: anything but that 503. |
 | | The same call to `verify-house-reward`, with the anon key as `Authorization: Bearer <anon key>` and as `apikey`. | HTTP 401 `{"ok":false,"reason":"auth"}`: the function itself (it answers `reason`, where the Pub Brawl functions answer `error`), because the anon key has no signed-in subject. A GET with the same headers answers 405 `{"ok":false,"reason":"method"}`. With no `Authorization` header at all the gateway answers instead, 401 with a JSON `message`, which is its JWT check being on as `supabase/config.toml` says; if the function answers `{"ok":false,"reason":"auth"}` there, it was deployed with `--no-verify-jwt`: its own check still refuses, but redeploy it without the flag. |
 | | With a signed-in player's token, POST `{"op":"verify","ticket_id":"00000000-0000-4000-8000-000000000000","actions":[]}` to `verify-house-reward`. | HTTP 200 `{"ok":false,"reason":"missing"}`: the function ran, accepted the token and found no such ticket. It writes nothing. |
-| | Dashboard, Edge Functions. | The nine changed or new functions show a deploy time from today (the script and the workflow deploy all twelve, so the other three do too). |
+| | Dashboard, Edge Functions. | The ten changed or new functions show a deploy time from today (the script and the workflow deploy all thirteen, so the other three do too). |
 | | With a signed-in player's token, POST the JSON body `null` to `replay`. | 400 `{"ok":false,"error":"bad"}`. |
 | 3. After the clock | `select jobname, schedule, active from cron.job order by jobname;` | Where `pg_cron` was installed when the migrations ran: `cron-detail-prune` `15 4 * * *` `t`, `pvp-timeout` `* * * * *` `t`, `replay-prune` `17 3 * * *` `t` and `reward-ticket-prune` `40 4 * * *` `t`. |
 | | `select name from vault.secrets where name in ('tt_pvp_cron_secret','tt_functions_url') order by name;` | Both names. Never select `decrypted_secret`. |
@@ -1062,10 +1064,10 @@ quick and loses nothing.
   `npx supabase functions delete verify-house-reward --project-ref wqdrbywcktxgytkyqcco`,
   after which clients deal their fights on the device (part A, row 5a).
   **A rollback does not stay put while GitHub Actions runs.** The Deploy Supabase
-  workflow redeploys all twelve functions from `main`, unattended, on the next
+  workflow redeploys all thirteen functions from `main`, unattended, on the next
   push to `main` that changes `supabase/migrations/**`, `supabase/functions/**`,
   `supabase/config.toml`, `scripts/deploy-supabase.sh`, the workflow file or any
-  of the forty-two `src/` files it lists (part A), and on any manual run, so it
+  of the forty-five `src/` files it lists (part A), and on any manual run, so it
   puts the wave's functions back, the two gates included. A change to one of
   those `src/` files is enough, with no change under `supabase/`. Until `main`
   and the project agree, either revert the wave's function changes on `main` too,
@@ -1160,8 +1162,8 @@ first fights paid by `verify-house-reward`.
   `pvp-invite`, `pvp-timeout` and `send-push` report what they throw, `replay`
   reports only a save whose pace could not be asked or whose log made the
   engine throw, `verify-house-reward` reports only a replay that throws, and
-  none of the other five does: both checkout functions, both webhooks and
-  `replay-prune`; for everything else, and without a DSN, read the function
+  none of the other six does: both checkout functions, both webhooks,
+  `replay-prune` and `booth-remark`; for everything else, and without a DSN, read the function
   logs in the dashboard). Events carry a `function` tag.
   - `verify-house-reward-replay`: the replay of a fight threw, which an illegal
     log never does (that is a refused receipt, `illegal`, with nothing in the
@@ -1348,7 +1350,7 @@ first fights paid by `verify-house-reward`.
 - [ ] Secrets set (E): `PAYMENT_PROVIDER` if Stripe sells, `DENO_ENV`, `ALLOWED_ORIGIN`, and `PVP_CRON_SECRET` only if the clock does not run yet (D)
 - [ ] Dry-run read (C): 14 skips, 31 to apply (one more skip and one fewer to apply for each of the 31 the history already lists); everything it lists applied in one run
 - [ ] Migrations applied; stage 1 passes (F), B3's row for `20261222130000` included
-- [ ] Functions deployed, all twelve; stage 2 passes, `verify-house-reward` included
+- [ ] Functions deployed, all thirteen; stage 2 passes, `verify-house-reward` included
 - [ ] Clock scheduled, or already running (D); stage 3 passes
 - [ ] Vercel variables set; merged; stage 4 passes
 - [ ] Section 4 smoke test passes, step 13 (a fight paid end to end) included
@@ -1454,7 +1456,7 @@ CLI. That leaves three things only you can do:
 is, a red or missing check on GitHub is not a code failure and not a reason to
 hold a merge: `npm run ci:local` is the gate. Fixing billing turns every
 workflow back on, including the one that deploys to Supabase on a push to
-`main` that changes any of the paths in part A (one of the forty-two `src/` files
+`main` that changes any of the paths in part A (one of the forty-five `src/` files
 is enough). Decide your answer to the item above first, and read part A before
 the first merge after the lock lifts.
 
@@ -1952,7 +1954,7 @@ your account* in Settings, and sign in on another. The reward should be there.
 
 ### Deploy the Edge Functions
 
-Part D of the wave runbook has the full table and commands: which of the twelve
+Part D of the wave runbook has the full table and commands: which of the thirteen
 functions needs what, and which take `--no-verify-jwt`. The standing rules:
 
 - `supabase/config.toml` sets `verify_jwt = false` for `stripe-webhook`,
@@ -1962,6 +1964,17 @@ functions needs what, and which take `--no-verify-jwt`. The standing rules:
   not needed, but passing `--no-verify-jwt` for those four does no harm.
 - `npm run deploy:supabase -- --no-migrations` deploys all of them
   (`supabase functions deploy --project-ref <ref> --use-api`).
+- `booth-remark` is the optional booth commentator: JWT stays on, and without
+  `GEMINI_API_KEY` it answers `{ line: null }`, so the battle log stays on its
+  canned lines. The game asks it only when built with `VITE_BOOTH_AI=1`, and
+  `npm run deploy:supabase` deploys it with the rest (it deploys every
+  directory), which changes nothing until both are set. It has never been run
+  against the real model. Before switching it on: check that `BOOTH_MODEL`
+  (`boothGuard.js`) is a model a new Google project may call and that 50 output
+  tokens leave room for a line after any thinking it does; put a daily cap on
+  calls per account and in all (the function only spaces them 1.5 s apart, per
+  server instance) and a hard budget on the Google project; and read Google's
+  use policy on sexual content, which is what the brief asks for.
 - Deploy the migrations **before** the functions. The Stripe webhook calls
   `restore_gem_purchase`, which only exists once `20260905000000` (narrowed by
   `20260912000000`) has been applied; deployed first, it fails every won-dispute
@@ -1979,11 +1992,11 @@ functions needs what, and which take `--no-verify-jwt`. The standing rules:
   each pulls in more (the engine reaches `src/components/GameBoard/turn.js`,
   `src/utils/battleUtils.js`, `src/lib/arrivals.js`, `src/lib/fatigue.js` and
   others), and a change to any of those counts too.
-- The workflow (part A) starts for exactly forty-two of those `src/` files, the
+- The workflow (part A) starts for exactly forty-five of those `src/` files, the
   whole of what the functions bundle, and `src/utils/deployScripts.test.js`
   fails the unit run, naming the file, when a function starts importing a
   `src/` file that list lacks. While Actions runs, a merge that changes one of
-  them therefore redeploys all twelve functions (after `migrate`, which has
+  them therefore redeploys all thirteen functions (after `migrate`, which has
   nothing to apply). While Actions is locked, nothing does: run
   `npm run deploy:supabase -- --no-migrations` by hand after such a merge, and
   say so in the merge note, because the web client goes live from the same
@@ -2019,6 +2032,7 @@ Dashboard → Edge Functions → Secrets (or `npx supabase secrets set KEY=value
 | `SUPABASE_SERVICE_ROLE_KEY` | Settings → API — **never** expose client-side |
 | `ALLOWED_ORIGIN` | the exact origin players load the game from, with no path and no trailing slash, e.g. `https://terribleteddies.vercel.app`; part E says how it is compared |
 | `DENO_ENV` | `production` |
+| `GEMINI_API_KEY` | optional. Google AI Studio key for `booth-remark` only. Never prefix with `VITE_`, never put it in the client bundle, never pass it in a query string. Unset, the booth stays canned. |
 | `PVP_CRON_SECRET` | a random value, made once and also stored in Vault; do not set it again while the clock runs (part D) |
 
 `SUPABASE_SERVICE_ROLE_KEY` is used by `create-checkout-session` as well as the
@@ -2131,6 +2145,8 @@ reliability"); the core set:
 | `VITE_POSTHOG_KEY` | optional analytics |
 | `VITE_SITE_URL` | optional: the site's public address (`https://your-domain.com`), for the link-preview tags |
 | `VITE_SUPPORT_EMAIL` | optional: a support address the purchase screens offer, with the checkout reference |
+| `VITE_BOOTH_HEAT` | optional: `nasty` selects the rougher booth pool. Unset uses naughty. |
+| `VITE_BOOTH_AI` | optional: `1` makes the booth ask `booth-remark` for a line each turn. Leave it unset unless that function is deployed with `GEMINI_API_KEY`. Unset, nothing is sent and the booth stays canned. |
 
 `VITE_SITE_URL` is what makes a shared link show its picture: Open Graph and X
 need absolute URLs, so the build writes `og:url`, `og:image` (with its size

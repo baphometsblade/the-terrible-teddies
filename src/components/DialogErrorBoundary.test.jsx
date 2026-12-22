@@ -1,205 +1,226 @@
-import { afterEach, describe, it, expect, vi } from 'vitest';
-import { Suspense, lazy, act } from 'react';
+import { Suspense, act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import DialogErrorBoundary, { isChunkLoadError } from './DialogErrorBoundary';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { lazyRetry } from '@/lib/lazyRetry';
+import { resetHistoryGuard } from '@/lib/historyGuard';
+import { DOUBLE_PRESS_MS } from '@/lib/keyRepeat';
+import DialogErrorBoundary from './DialogErrorBoundary';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-// What Chromium raises for a chunk the server no longer has.
-const gone = () => new TypeError('Failed to fetch dynamically imported module: https://x.test/assets/Shop-abc.js');
+// The menu, one tile, and the screen it opens, wired as App wires them: the
+// boundary's resetKey follows what is open, and dismissing closes it.
+const Menu = ({ Screen, onReload }) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" data-tile="" onClick={() => setOpen(true)}>Shop</button>
+      <DialogErrorBoundary resetKey={String(open)} onDismiss={() => setOpen(false)} onReload={onReload}>
+        <Suspense fallback={<p>Loading</p>}>{open && <Screen />}</Suspense>
+      </DialogErrorBoundary>
+    </>
+  );
+};
 
-// React reports a render that throws to the window as well as to the boundary:
-// both are expected here, and neither should print.
+let host;
+let root;
+let server; // what the site answers a HEAD with, or null for nobody there
 const swallow = (e) => e.preventDefault();
 
-let root;
-let host;
-afterEach(() => {
-  act(() => root?.unmount());
-  host?.remove();
-  root = undefined;
-  host = undefined;
-  window.removeEventListener('error', swallow);
-});
-
-const flush = async () => { await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
-const mount = (ui) => {
+beforeEach(() => {
+  server = null;
+  vi.stubGlobal('fetch', vi.fn(() => (server ? Promise.resolve(server) : Promise.reject(new TypeError('Failed to fetch')))));
   vi.spyOn(console, 'error').mockImplementation(() => {});
+  // React reports a caught throw to the window as well; not under test.
   window.addEventListener('error', swallow);
-  host = document.createElement('div');
-  document.body.append(host);
+  // jsdom lays nothing out, and useDialog skips a control with no box.
+  Object.defineProperty(HTMLElement.prototype, 'offsetParent', { configurable: true, get() { return this.parentNode; } });
+  host = document.body.appendChild(document.createElement('div'));
   root = createRoot(host);
-  act(() => root.render(ui));
+});
+
+afterEach(async () => {
+  act(() => root.unmount());
+  host.remove();
+  delete HTMLElement.prototype.offsetParent;
+  window.removeEventListener('error', swallow);
+  vi.useRealTimers();
+  // The step off the guard's history entry lands a moment after the notice
+  // goes, and on a busy machine the next test took it for its own Back.
+  await vi.waitFor(() => expect(window.history.state).toBeNull());
+  resetHistoryGuard();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+const render = async (props) => { await act(async () => root.render(<Menu {...props} />)); };
+const tap = async (el) => { await act(async () => { el.focus(); el.click(); }); await settle(); };
+// The notice's own buttons, once they answer (useArmedAfterOpen).
+const press = async (name) => {
+  await act(async () => { await new Promise((r) => setTimeout(r, DOUBLE_PRESS_MS + 20)); });
+  await tap(button(name));
 };
-const button = (name) => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === name);
-const press = (key, init = {}) => act(() => {
-  document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
+const tile = () => host.querySelector('[data-tile]');
+const notice = () => host.querySelector('[role="alertdialog"]');
+const button = (name) => [...host.querySelectorAll('[role="alertdialog"] button')].find((b) => b.textContent === name);
+const key = (k, init) => act(async () => {
+  document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init }));
 });
 
-describe('isChunkLoadError', () => {
-  it('recognises what each browser says of a chunk that will not load, and nothing else', () => {
-    for (const message of [
-      'Failed to fetch dynamically imported module: /assets/a.js', // Chromium
-      'error loading dynamically imported module: /assets/a.js', // Firefox
-      'Importing a module script failed.', // Safari
-      'Unable to preload CSS for /assets/a.css', // Vite's preload helper
-      'Loading chunk 12 failed.', // webpack-style
-      'Loading CSS chunk 12 failed.',
-    ]) {
-      expect(isChunkLoadError(new Error(message)), message).toBe(true);
-    }
-    for (const message of ['x is not a function', 'Network request failed', 'Cannot read properties of undefined', '']) {
-      expect(isChunkLoadError(new Error(message)), message).toBe(false);
-    }
-    expect(isChunkLoadError('Importing a module script failed.')).toBe(true);
-    expect(isChunkLoadError(undefined)).toBe(false);
-    expect(isChunkLoadError(null)).toBe(false);
-  });
-});
+// A chunk behind a network that can be cut: `net.up` false is a dead
+// connection, and `gone` is a file a deploy has replaced.
+const chunk = () => {
+  const net = { up: false, gone: false };
+  const load = vi.fn(() => (net.up && !net.gone
+    ? Promise.resolve({ default: () => <p data-screen="">Open</p> })
+    : Promise.reject(new TypeError('Failed to fetch dynamically imported module'))));
+  return { net, load, Screen: lazyRetry(load) };
+};
+const screen = () => host.querySelector('[data-screen]');
 
-// The reason the notice offers a reload instead of "give it another try": a
-// lazy() whose import rejected rejects again, at once, for the life of the
-// page, however many times the boundary is reset and whatever the network
-// does meanwhile. If React ever stops doing that, this fails, and the Reload
-// button can be reconsidered.
-describe('a lazy() that rejected', () => {
-  it('stays dead for the page: the boundary resets, the same lazy never imports again', async () => {
-    let imports = 0;
-    let healthy = false;
-    const Shop = lazy(() => {
-      imports += 1;
-      return healthy ? Promise.resolve({ default: () => <p>shop is open</p> }) : Promise.reject(gone());
-    });
-    const Dialogs = ({ k }) => (
-      <DialogErrorBoundary resetKey={k} onDismiss={() => {}}>
-        <Suspense fallback={null}><Shop /></Suspense>
-      </DialogErrorBoundary>
-    );
-    mount(<Dialogs k="a" />);
-    await flush();
-    expect(document.body.textContent).toContain('Couldn\'t open that');
-    expect(imports).toBe(1);
+describe('a screen whose chunk did not arrive', () => {
+  it('opens on Try again once the network is back, without a reload', async () => {
+    const { net, load, Screen } = chunk();
+    await render({ Screen });
+    await tap(tile());
+    expect(notice().textContent).toContain('give it another try');
+    expect(button('Reload')).toBeUndefined();
+    const asked = load.mock.calls.length;
 
-    healthy = true; // the network is fine from here on
-    act(() => root.render(<Dialogs k="b" />)); // the dialog set changed: the boundary resets
-    await flush();
-    act(() => root.render(<Dialogs k="c" />));
-    await flush();
-    expect(document.body.textContent).toContain('Couldn\'t open that');
-    expect(document.body.textContent).not.toContain('shop is open');
-    expect(imports).toBe(1);
-  });
-});
-
-describe('the notice for a chunk that would not load', () => {
-  const Gone = lazy(() => Promise.reject(gone()));
-  const open = (props = {}) => mount(
-    <DialogErrorBoundary resetKey="x" onDismiss={() => {}} {...props}>
-      <Suspense fallback={null}><Gone /></Suspense>
-    </DialogErrorBoundary>,
-  );
-
-  it('offers a reload beside OK, with OK still the first stop and the one focus lands on', async () => {
-    open();
-    await flush();
-    expect(button('OK')).toBeTruthy();
-    expect(button('Reload game')).toBeTruthy();
-    expect(document.activeElement).toBe(button('OK'));
-    // OK first in the tab order: Reload comes after it.
-    expect(button('OK').compareDocumentPosition(button('Reload game')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    net.up = true;
+    server = { ok: true };
+    await press('Try again');
+    expect(load.mock.calls.length).toBeGreaterThan(asked);
+    expect(notice()).toBeNull();
+    expect(screen()).not.toBeNull();
   });
 
-  it('reloads on Reload, and only then: OK dismisses and does not reload', async () => {
+  it('is asked for again the next time it is opened', async () => {
+    const { net, Screen } = chunk();
+    await render({ Screen });
+    await tap(tile());
+    await press('Not now');
+    expect(notice()).toBeNull();
+    net.up = true;
+    await tap(tile());
+    expect(notice()).toBeNull();
+    expect(screen()).not.toBeNull();
+  });
+
+  it('is asked for again when it failed after the player had given up waiting', async () => {
+    let refuse;
+    const load = vi.fn()
+      .mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }))
+      .mockResolvedValue({ default: () => <p data-screen="">Open</p> });
+    const Screen = lazyRetry(load);
+    // A boundary that goes with its screen, as the board's does.
+    const page = (open) => act(async () => root.render(open && (
+      <DialogErrorBoundary resetKey="game" onDismiss={() => {}}><Suspense fallback={null}><Screen /></Suspense></DialogErrorBoundary>
+    )));
+    await page(true);
+    await page(false);
+    await act(async () => refuse(new TypeError('offline')));
+    await settle();
+    await page(true);
+    await settle();
+    expect(notice()).toBeNull();
+    expect(screen()).not.toBeNull();
+  });
+
+  it('offers Reload, and only on a press, when the site answers and the file does not come', async () => {
+    const { net, Screen } = chunk();
+    net.gone = true;
+    server = { ok: true };
     const onReload = vi.fn();
-    const onDismiss = vi.fn();
-    open({ onReload, onDismiss });
-    await flush();
-
-    act(() => button('OK').click());
-    expect(onDismiss).toHaveBeenCalledTimes(1);
+    await render({ Screen, onReload });
+    await tap(tile());
+    expect(button('Try again')).toBeUndefined();
+    expect(notice().textContent).toContain('Reload to get it');
     expect(onReload).not.toHaveBeenCalled();
-
-    act(() => button('Reload game').click());
+    // The second half of a double tap, or a key still held down, is not a press.
+    await tap(button('Reload'));
+    expect(onReload).not.toHaveBeenCalled();
+    const held = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+    button('Reload').dispatchEvent(held);
+    expect(held.defaultPrevented).toBe(true);
+    // jsdom cannot reload and says so on the (silenced) console.
+    await press('Reload');
     expect(onReload).toHaveBeenCalledTimes(1);
-    expect(onDismiss).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps Tab and Shift+Tab on the two controls, and Escape still dismisses', async () => {
-    const onDismiss = vi.fn();
-    open({ onDismiss });
-    await flush();
-
-    press('Tab');
-    expect(document.activeElement).toBe(button('Reload game'));
-    press('Tab');
-    expect(document.activeElement).toBe(button('OK'));
-    press('Tab', { shiftKey: true });
-    expect(document.activeElement).toBe(button('Reload game'));
-    press('Tab', { shiftKey: true });
-    expect(document.activeElement).toBe(button('OK'));
-
-    // From outside the notice (behind the scrim), either direction comes in on OK.
-    button('Reload game').focus();
-    document.activeElement.blur();
-    expect(document.activeElement).toBe(document.body);
-    press('Tab', { shiftKey: true });
-    expect(document.activeElement).toBe(button('OK'));
-
-    press('Escape');
-    expect(onDismiss).toHaveBeenCalledTimes(1);
-  });
-
-  it('says what is true of it: reload, not "give it another try", which cannot work', async () => {
-    open();
-    await flush();
-    const text = document.querySelector('[role="alertdialog"]').textContent;
-    expect(text).toMatch(/Reload to try again/);
-    expect(text).toMatch(/your game is saved/);
-    expect(text).not.toMatch(/give it another try/i);
-    expect(text).not.toMatch(/!/);
-  });
-
-  it('is gone, with its Reload button, once the boundary is reset', async () => {
-    const App = ({ k, children }) => (
-      <DialogErrorBoundary resetKey={k} onDismiss={() => {}}>{children}</DialogErrorBoundary>
-    );
-    mount(<App k="a"><Suspense fallback={null}><Gone /></Suspense></App>);
-    await flush();
-    expect(button('Reload game')).toBeTruthy();
-
-    act(() => root.render(<App k="b"><p>menu</p></App>));
-    await flush();
-    expect(document.body.textContent).toContain('menu');
-    expect(button('Reload game')).toBeUndefined();
-    expect(button('OK')).toBeUndefined();
   });
 });
 
-describe('the notice for any other failure', () => {
-  const Bad = () => { throw new Error('x is not a function'); };
+describe('the notice as a dialog', () => {
+  const open = async () => {
+    const made = chunk();
+    await render({ Screen: made.Screen });
+    await tap(tile());
+    return made;
+  };
 
-  it('has no Reload: a render error is retried by the reset, as it always was', async () => {
-    mount(<DialogErrorBoundary resetKey="a" onDismiss={() => {}}><Bad /></DialogErrorBoundary>);
-    await flush();
-    expect(document.body.textContent).toContain('Couldn\'t open that');
-    expect(document.body.textContent).toMatch(/give it another try/);
-    expect(button('Reload game')).toBeUndefined();
-    expect(button('OK')).toBeTruthy();
-    expect(document.activeElement).toBe(button('OK'));
+  it('takes the focus to its main control and keeps Tab inside', async () => {
+    await open();
+    expect(document.activeElement).toBe(button('Try again'));
+    await key('Tab', { shiftKey: true });
+    expect(document.activeElement).toBe(button('Not now'));
+    await key('Tab');
+    expect(document.activeElement).toBe(button('Try again'));
   });
 
-  it('retries on the reset: the dialog mounts again once the fault is gone', async () => {
-    const App = ({ k, broken }) => (
-      <DialogErrorBoundary resetKey={k} onDismiss={() => {}}>
-        {broken ? <Bad /> : <p>dialog is open</p>}
-      </DialogErrorBoundary>
-    );
-    mount(<App k="a" broken />);
-    await flush();
-    expect(document.body.textContent).toContain('Couldn\'t open that');
+  it('closes on Escape and hands the focus back to the tile', async () => {
+    await open();
+    await key('Escape');
+    expect(notice()).toBeNull();
+    expect(document.activeElement).toBe(tile());
+  });
 
-    act(() => root.render(<App k="b" broken={false} />));
-    await flush();
-    expect(document.body.textContent).toContain('dialog is open');
+  it('closes on the system Back', async () => {
+    await open();
+    await act(async () => {
+      const gone = new Promise((r) => window.addEventListener('popstate', () => setTimeout(r, 0), { once: true }));
+      window.history.back();
+      await gone;
+    });
+    expect(notice()).toBeNull();
+  });
+
+  it('closes on a press beside the card, and not on the card', async () => {
+    await open();
+    await act(async () => notice().querySelector('h2').click());
+    expect(notice()).not.toBeNull();
+    await act(async () => notice().parentElement.click());
+    expect(notice()).toBeNull();
+  });
+});
+
+// Part of a screen, with something plainer of its own to show in its place.
+describe('a part with a fallback', () => {
+  it('shows it instead of the notice, and is asked for again the next time', async () => {
+    const { net, Screen } = chunk();
+    const page = (key) => act(async () => root.render(
+      <DialogErrorBoundary key={key} fallback={<p data-plain="">Plain</p>}><Suspense fallback={null}><Screen /></Suspense></DialogErrorBoundary>,
+    ));
+    await page('today');
+    await settle();
+    expect(notice()).toBeNull();
+    expect(host.querySelector('[data-plain]')).not.toBeNull();
+    net.up = true;
+    await page('tomorrow');
+    await settle();
+    expect(host.querySelector('[data-plain]')).toBeNull();
+    expect(screen()).not.toBeNull();
+  });
+});
+
+describe('an error that is not a chunk', () => {
+  it('is caught too, and Try again draws the screen again', async () => {
+    let broken = true;
+    const Screen = () => { if (broken) throw new Error('boom'); return <p data-screen="">Open</p>; };
+    await render({ Screen });
+    await tap(tile());
+    expect(button('Try again')).toBeDefined();
+    broken = false;
+    await press('Try again');
+    expect(screen()).not.toBeNull();
   });
 });

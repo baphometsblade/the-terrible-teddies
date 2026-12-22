@@ -1256,6 +1256,122 @@ describe('an account that keeps only what its ledgers explain', () => {
   });
 });
 
+// A shortcut bought with bought gems, while the account's save has moved on.
+// The server as it is live (20261222120000_save_allowance.sql): it settles the
+// gems and their mark as it hands a save back, and adds what it has sold to
+// the save it keeps, though not to one it only reads out.
+describe('a shortcut paid for while another device was ahead', () => {
+  const PRICE = 80;
+  const quote = (s) => s.pendingGemCharges;
+  let sold;
+  // The store's own press (buyConvenience), less the request it sends: here
+  // the tests are the server, and answer it when they like.
+  const press = () => useGameStore.setState((s) => ({
+    gems: s.gems - PRICE, instantOpen: true, pendingGemCharges: [...quote(s), PRICE],
+  }));
+  const charge = () => { server.gems -= PRICE; sold = { instantOpen: true }; };
+  const receipt = () => get().adoptConvenienceReceipt({ ok: true, charged: PRICE, balance: server.gems, replay: false }, PRICE, A);
+  const laptopPlays = (over = {}) => server.write(A, {
+    ...server.rows.get(A).save, ...stampedToday(), level: 9, totalBattles: 60, gems: 610, ...over,
+  });
+
+  beforeEach(async () => {
+    sold = {};
+    server.gems = 550;
+    server.settled = true;
+    server.clampSave = (save) => ({ ...save, ...sold });
+    server.projectSave = (save) => {
+      const delta = server.gems - save.lastSyncedServerGems;
+      const quoted = delta < 0 && quote(save).includes(-delta);
+      return {
+        ...save,
+        gems: quoted ? save.gems : save.gems + delta,
+        lastSyncedServerGems: server.gems,
+        pendingGemCharges: quoted ? quote(save).filter((n) => n !== -delta) : quote(save),
+      };
+    };
+    useGameStore.setState({
+      ownerUserId: A, level: 6, totalBattles: 20, gems: 560, lastSyncedServerGems: 550, ...stampedToday(),
+    });
+    await signIn(A);
+    toasts.length = 0;
+  });
+
+  // Whatever the order, what is left is one charge and one shortcut.
+  const paidOnce = async () => {
+    get().reconcileServerGems(server.gems, A);
+    get().addCoins(5);
+    await saveNow();
+    expect([get().gems, get().lastSyncedServerGems, quote(get()), get().gemDebt]).toEqual([530, 470, [], 0]);
+    expect(get().instantOpen).toBe(true);
+    expect(server.rows.get(A).save.instantOpen).toBe(true);
+    expect(toasts.map((t) => t.title)).not.toContain('Till corrected');
+  };
+
+  it('is kept when the receipt came first, as it nearly always does', async () => {
+    laptopPlays();
+    press();
+    charge();
+    receipt();
+    expect(await saveNow()).toBe('adopted');
+    await paidOnce();
+  });
+
+  it('is kept when the server charged and its answer was lost', async () => {
+    laptopPlays();
+    press();
+    charge();
+    expect(await saveNow()).toBe('adopted');
+    await paidOnce();
+  });
+
+  it('is kept when the receipt comes after the account\'s save was taken', async () => {
+    laptopPlays();
+    press();
+    charge();
+    expect(await saveNow()).toBe('adopted');
+    receipt();
+    await paidOnce();
+  });
+
+  it('is kept when the charge itself lands after the account\'s save was taken', async () => {
+    laptopPlays();
+    press();
+    expect(await saveNow()).toBe('adopted');
+    expect(get().gems).toBe(610);              // not charged for yet
+    charge();
+    receipt();
+    await paidOnce();
+  });
+
+  it('pressed again before it is back, it costs nothing', async () => {
+    laptopPlays();
+    press();
+    charge();
+    receipt();
+    await saveNow();
+    press();
+    get().adoptConvenienceReceipt({ ok: false, reason: 'owned' }, PRICE, A);
+    await paidOnce();
+  });
+
+  // A press the server never heard of leaves its quote in the save for good.
+  // The account's copy counts that spend, so it is not taken off again.
+  it('a quote the account\'s save already counts is never charged a second time', async () => {
+    press();
+    await saveNow();
+    let gems = 480;
+    expect([get().gems, quote(get())]).toEqual([gems, [PRICE]]);
+    for (let trip = 1; trip <= 3; trip += 1) {
+      gems += 100;
+      laptopPlays({ gems, totalBattles: 60 + trip });
+      stopCloudSync();
+      expect((await signIn(A, { balance: 550 })).out).toBe('adopted');
+      expect([get().gems, quote(get())]).toEqual([gems, [PRICE]]);
+    }
+  });
+});
+
 // Two devices on one account that keeps only what its ledgers explain: each
 // has its own localStorage, and the player goes from one to the other.
 describe('two devices', () => {

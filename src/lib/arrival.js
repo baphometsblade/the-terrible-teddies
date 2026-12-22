@@ -72,6 +72,19 @@ export function settledAddress({ pathname, search }) {
   return query ? `${pathname}?${query}` : pathname;
 }
 
+/**
+ * The other way round, for a reload that has to come back to the screen it is
+ * for: this address with the words that open it, `{ duel: code }`. Empty ones
+ * are left out.
+ */
+export function addressBackTo(words, href) {
+  const url = new URL(href);
+  for (const [key, value] of Object.entries(words)) {
+    if (value) url.searchParams.set(key, value);
+  }
+  return `${url.pathname}${url.search}`;
+}
+
 let arrived = null;
 
 /** Called once by main.jsx with the address the page loaded with. */

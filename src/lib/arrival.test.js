@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
-  ARRIVALS, LINKED_SHARES, SHARE_SOURCE, arrivalFrom, arrivalVia, noteArrival, settledAddress, shareLink,
+  ARRIVALS, LINKED_SHARES, SHARE_SOURCE, arrivalFrom, addressBackTo, arrivalVia, noteArrival, settledAddress, shareLink,
 } from './arrival';
 import { PUBLIC_SITE_ORIGIN } from './publicCopy';
 import { SHARE_SURFACES } from './productEvents';
@@ -42,6 +42,16 @@ describe('how a visit arrived', () => {
     expect(settled('/?duel=XYZ&social=room&utm_campaign=a%20b#token')).toBe('/?utm_campaign=a+b');
     expect(settled('/?purchase=cancelled')).toBe('/');
     expect(settled('/')).toBe('/');
+  });
+
+  // The reload a screen's failure notice offers has to find that screen again.
+  it('puts the words that open a screen back, beside the tags, and no empty ones', () => {
+    const back = (words, href) => addressBackTo(words, `https://example.test${href}`);
+    expect(back({ duel: 'XYZ', social: '', nightly: false }, '/')).toBe('/?duel=XYZ');
+    expect(back({ nightly: '1' }, '/?utm_source=share')).toBe('/?utm_source=share&nightly=1');
+    expect(back({ duel: '', social: undefined }, '/?utm_source=share#x')).toBe('/?utm_source=share');
+    // And settledAddress takes them off again.
+    expect(settledAddress(new URL(back({ purchase: 'success', session_id: 'cs_1' }, '/'), 'https://example.test'))).toBe('/');
   });
 
   it('only ever answers with a value the product events allow', () => {

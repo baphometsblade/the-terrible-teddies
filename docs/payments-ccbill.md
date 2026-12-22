@@ -234,7 +234,7 @@ migration files newer than its baseline, its second (which needs the first)
 deploys every function, taking each one's `verify_jwt` from
 `supabase/config.toml`. It starts on a push to `main` that touches
 `supabase/migrations/`, `supabase/functions/`, `supabase/config.toml`,
-`scripts/deploy-supabase.sh`, the workflow file or one of the forty-two `src/`
+`scripts/deploy-supabase.sh`, the workflow file or one of the forty-five `src/`
 files the functions bundle (the match engine and the card tables it deals from,
 the Pub Brawl views and lines, the replay codec, the daily reward table and the
 login streak, and what `verify-house-reward` replays a fight with;
@@ -242,7 +242,7 @@ login streak, and what `verify-house-reward` replays a fight with;
 naming the file, when one is missing from the workflow's list), and by hand
 from the Actions tab. A push that changes only `docs/`, or `src/` files outside
 that list, starts nothing. The two CCBill functions import nothing from `src/`,
-but a run deploys every function, so a change to one of those forty-two files
+but a run deploys every function, so a change to one of those forty-five files
 redeploys `ccbill-webhook` and `ccbill-checkout` unchanged, which changes
 nothing for a buyer. That workflow may be billing-locked, so open the Actions
 tab rather than assuming it ran. From a laptop with

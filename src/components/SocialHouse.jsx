@@ -45,7 +45,7 @@ const PULL_ASK = 'Press again to pull the deck. The dare link goes with it. A fi
 // deck, and the dare link already pasted somewhere, are still up.
 const PULL_UNAVAILABLE = 'This server cannot take a deck down yet. Yours is still on the bar.';
 
-const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '', receipt = null }) => {
+const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '', receipt = null, onReceiptShown }) => {
   const dialogRef = useDialog(onClose);
   const bodyRef = useRef(null);
   // The card's canvas, held in state: it exists only on the card's tab, so
@@ -67,6 +67,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
   const [notice, setNotice] = useState(null);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState(initialCode);
+  // The player opened from the week, drawn there.
   const [rival, setRival] = useState(null);
   const [pulling, setPulling] = useState(false);
   const pullTimer = useRef(null);
@@ -75,6 +76,8 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
   // The pull button leaves with the deck, and the focus with it: it goes back
   // to the button that puts a deck on the bar, once that is live again.
   const refocusPublish = useRef(false);
+  // Whose deck the code in Brawls is: `{ code, card, problem }`, once answered.
+  const [challenger, setChallenger] = useState(null);
 
   const refresh = useCallback(async () => {
     const [standing, board, palBoard, palGhosts] = await Promise.all([
@@ -98,20 +101,39 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
     publishRef.current?.focus();
   }, [busy]);
 
+  // What came of the last brawl: its receipt, or that it was over before it
+  // was sat down to again.
+  const receiptUp = !loading && !notice && Boolean(receipt?.ok || receipt?.reason === 'closed');
+  // It is on screen, so closing the ladder may forget it
+  // (useSocialDialog). Until the counting is done it is not.
+  useEffect(() => {
+    if (receiptUp) onReceiptShown?.(receipt);
+  }, [receiptUp, receipt, onReceiptShown]);
+
   useEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
   }, [tab, rival]);
 
+  // A dare link fills in the code and opens on Brawls; a pasted code is typed
+  // there. Either way the player is shown who they are about to fight. The
+  // dare's card used to be fetched into `rival`, which only the week draws, so
+  // nobody ever saw it, and a pasted code was never looked up at all. Asked
+  // for once the code is whole, and only while Brawls is there to draw it.
+  const wanted = tab === 'brawl' ? cleanCode(code) : '';
   useEffect(() => {
-    const clean = cleanCode(initialCode);
-    if (!clean) return undefined;
+    if (!wanted) return undefined;
     let gone = false;
-    loadCard(clean).then((result) => {
+    loadCard(wanted).then((result) => {
       if (gone) return;
-      if (result.card) setRival(result.card);
+      const card = result.card || null;
+      setChallenger({
+        code: wanted,
+        card,
+        problem: card ? null : result.error || reasonText({ reason: result.unavailable ? 'unavailable' : 'missing' }),
+      });
     });
     return () => { gone = true; };
-  }, [initialCode]);
+  }, [wanted]);
 
   // What the card says, the file Share sends and the picture on screen are
   // made together, for the canvas that is there and the standing as it is
@@ -299,6 +321,16 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
 
   const standing = mine && mine.ok !== false ? mine : null;
   const aside = standing ? TIER_ASIDES[standing.tier] : null;
+  const answer = challenger?.code === wanted ? challenger : null;
+  // A dare's challenger leads the tab. A code typed since has its own beside
+  // the field.
+  const onDare = Boolean(wanted) && wanted === cleanCode(initialCode);
+  // Why there is no fight to take from this card. With a brawl already open
+  // the server hands that one back, whoever the code is for.
+  let hitch = null;
+  if (answer?.card?.is_me) hitch = 'self';
+  else if (standing?.open_match?.match_id) hitch = 'open';
+  const canTakeDare = onDare && Boolean(answer?.card) && !hitch;
   const unavailable = mine?.reason === 'unavailable' || weekError === reasonText({ reason: 'unavailable' });
 
   return (
@@ -355,7 +387,8 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
           <div role="status" className="mb-3 text-sm text-plush-200">
             {loading && <p>Counting who went home.</p>}
             {!loading && notice && <p>{notice}</p>}
-            {!loading && !notice && receipt?.ok && (
+            {receiptUp && !receipt.ok && <p>{reasonText(receipt)}</p>}
+            {receiptUp && receipt.ok && (
               <div>
                 <p>
                   {receipt.won ? 'You finished.' : 'They finished.'}
@@ -492,11 +525,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
               <button type="button" onClick={() => setRival(null)} className={`${btn} btn-glass mb-4`}>
                 Back to the week
               </button>
-              <h3 className="font-display text-2xl font-extrabold text-white">{safeName(rival.username, 'A rival')}</h3>
-              <p className="mt-1 text-plush-200">{rival.tier} · {rival.rating}</p>
-              <p className="mt-2 text-sm text-plush-300">
-                Nights {rival.wins}-{rival.losses}. This week {rival.week_wins}-{rival.week_losses}. Have a go, if you are that sort.
-              </p>
+              <Rival card={rival} aside="Have a go, if you are that sort." />
               {!rival.is_me && (
                 <button type="button" onClick={fightRival} disabled={busy} className={`${btn} btn-brass mt-4 w-full`}>
                   <Swords aria-hidden="true" className="h-4 w-4" strokeWidth={2.4} />
@@ -512,6 +541,20 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
 
           {!loading && !unavailable && tab === 'brawl' && (
             <div className="space-y-3">
+              {onDare && (
+                <Challenger
+                  answer={answer}
+                  aside={hitch ? reasonText({ reason: hitch }) : 'They laid it on the bar and sent for you. Have a go, if you are that sort.'}
+                  className={answer ? '' : 'min-h-[13.5rem]'}
+                >
+                  {canTakeDare && (
+                    <button type="button" onClick={onCode} disabled={busy} className={`${btn} btn-brass mt-4 w-full`}>
+                      <Swords aria-hidden="true" className="h-4 w-4" strokeWidth={2.4} />
+                      Have a go
+                    </button>
+                  )}
+                </Challenger>
+              )}
               <p className="text-sm text-plush-200">
                 Park the deck you came with. Strangers will have a go while you are out. One finish a ticket. The bar does the sums, and the till keeps its hands to itself.
               </p>
@@ -537,7 +580,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
                   </div>
                 </div>
               )}
-              <button ref={publishRef} type="button" onClick={onPublish} disabled={busy} className={`${btn} btn-brass w-full`}>
+              <button ref={publishRef} type="button" onClick={onPublish} disabled={busy} className={`${btn} ${canTakeDare ? 'btn-glass' : 'btn-brass'} w-full`}>
                 <Trophy aria-hidden="true" className="h-4 w-4" strokeWidth={2.4} />
                 Leave it on the bar
               </button>
@@ -595,6 +638,9 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
                   className={`mt-1 h-11 w-full rounded-xl border border-white/10 bg-night-950/60 px-3 text-plush-100 ${FOCUS_OUTLINE}`}
                 />
               </label>
+              {wanted && !onDare && (
+                <Challenger answer={answer} aside={hitch && reasonText({ reason: hitch })} />
+              )}
               <button type="button" onClick={onCode} disabled={busy} className={`${btn} btn-glass w-full`}>
                 Take this code
               </button>
@@ -605,6 +651,33 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
     </div>
   );
 };
+
+// Another player's standing, as public_card gives it. Never their deck, which
+// comes only with the ticket.
+const Rival = ({ card, aside }) => (
+  <>
+    <h3 className="break-words font-display text-2xl font-extrabold text-white">{safeName(card.username, 'A rival')}</h3>
+    <p className="mt-1 text-plush-200">{card.tier} · {card.rating}</p>
+    <p className="mt-2 text-sm text-plush-300">
+      Nights {card.wins}-{card.losses}. This week {card.week_wins}-{card.week_losses}.{aside ? ` ${aside}` : ''}
+    </p>
+  </>
+);
+
+// Who a code in Brawls belongs to: being looked up, found, or why not. The
+// words are announced as they come, since the answer lands after the code. On
+// a dare the panel keeps its place while it waits (`className`, the height of
+// one with a one-line name), so that nothing under it moves beneath a finger.
+const Challenger = ({ answer, aside, className = '', children }) => (
+  <section aria-label="The challenger" className={`panel-glass rounded-xl p-3 ${className}`}>
+    <div aria-live="polite">
+      {!answer && <p className="text-sm text-plush-200">Asking around about that code.</p>}
+      {answer?.problem && <p className="text-sm text-plush-100">{answer.problem}</p>}
+      {answer?.card && <Rival card={answer.card} aside={aside} />}
+    </div>
+    {children}
+  </section>
+);
 
 const Stat = ({ label, value }) => (
   <div className="panel-glass rounded-xl px-2 py-3">

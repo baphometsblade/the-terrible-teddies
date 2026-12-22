@@ -567,6 +567,10 @@ export const keptThroughReset = (state, now = new Date()) => {
     premiumPacks: state.premiumPacks,
     legendaryPacks: state.legendaryPacks,
     coinDoublerExpiresAt: doublerRunning ? state.coinDoublerExpiresAt : null,
+    // The shortcuts were sold as permanent, and the account neither sells one
+    // twice nor forgets it: a reset that cleared them sold the same thing again
+    // (the account's own record, convenience_unlocks, is not touched), and a
+    // wiped flag came back with the next save.
     instantOpen: state.instantOpen === true,
     decksUnlocked: state.decksUnlocked === true,
     storageUnlocked: state.storageUnlocked === true,
@@ -876,6 +880,23 @@ const withoutQuote = (state, quoted) => {
   const at = pending.indexOf(quoted);
   if (at >= 0) pending.splice(at, 1);
   return pending;
+};
+
+// The patch that hands the price of one press back, if its quote still waits.
+// Gone already means a reconcile found the drop it was waiting for.
+const returnQuote = (state, quoted) => {
+  const pending = withoutQuote(state, quoted);
+  if (pending.length === (state.pendingGemCharges || []).length) return {};
+  return { ...creditGems(state, quoted), pendingGemCharges: pending };
+};
+
+// Whether the fall from this save's mark to the server's `balance` needs one
+// of `quoted` to explain it.
+const dropStillDue = (state, quoted, balance) => {
+  const pending = state.pendingGemCharges || [];
+  const matched = consumePendingCharges(pending, state.lastSyncedServerGems - balance);
+  const waiting = (list) => list.filter((n) => n === quoted).length;
+  return matched !== null && waiting(matched.left) < waiting(pending);
 };
 
 /**
@@ -2289,21 +2310,22 @@ export const useGameStore = create(
       // if there was one.
       //
       // A refusal took nothing, so there is no drop to wait for: the quote
-      // comes off. What else happens depends on what the refusal says (`kind`,
-      // which gemCharge.js reads from the two PT403 messages buy_convenience
-      // raises):
+      // comes off. What else happens depends on what the refusal says
+      // (`reason`, which gemCharge.js reads from the two PT403 messages
+      // buy_convenience raises):
       //   owned  the account already holds this unlock (a reset used to clear
-      //          the flag and the player bought it again). The quote comes
-      //          back through creditGems, paying anything owed first, and the
+      //          the flag and the player bought it again). This press's price
+      //          goes back (returnQuote: through creditGems, paying anything
+      //          owed first, and only while its quote still waits), and the
       //          unlock stays.
       //   short  the purchased pool could not cover the price: what was spent
       //          was earned, not bought, or the pool was not what this save
       //          last read. For a shortcut the pool has to pay for (`sku`,
       //          Binder space) the account holds no unlock and will cap the
-      //          binder without one, so the quote comes back through
-      //          creditGems, the flag goes, and one announcement says why.
-      //          For the others the spend and its effect stand, paid with gems
-      //          the server does not hold, as for any other refusal.
+      //          binder without one, so the price goes back, the flag goes,
+      //          and one announcement says why. For the others the spend and
+      //          its effect stand, paid with gems the server does not hold, as
+      //          for any other refusal.
       //   any other refusal (the account could not be asked, a session it no
       //          longer takes, a limit, a backend without the function): the
       //          call took nothing and recorded nothing. For a shortcut the
@@ -2317,33 +2339,35 @@ export const useGameStore = create(
       // (settleGemSpend). The player never pays more than the price they
       // confirmed: less is given back through creditGems, paying anything owed
       // first, and more is the house's to eat. A replay (a nonce the server had
-      // already seen) charged nothing this time, and the quote stays for the
-      // reconcile to match.
+      // already seen) charged nothing this time: while the charge it repeats is
+      // still to reach the mark the quote waits for the reconcile that sees it,
+      // and once it has, this press would be a second payment, so the price
+      // goes back.
       adoptConvenienceReceipt: (data, quoted, owner = null, sku = null) => {
         if (typeof data?.ok !== 'boolean') return false;
         if (!answerIsFor(get, owner)) return false;
         if (!data.ok) {
-          const pooled = data.kind === 'owned' ? null : POOL_PRICED_SHORTCUTS.get(sku);
-          if (data.kind === 'owned') {
-            set((s) => ({ ...creditGems(s, quoted), pendingGemCharges: withoutQuote(s, quoted) }));
+          const pooled = data.reason === 'owned' ? null : POOL_PRICED_SHORTCUTS.get(sku);
+          if (data.reason === 'owned') {
+            set((s) => returnQuote(s, quoted));
           } else if (pooled) {
-            set((s) => ({
-              ...creditGems(s, quoted),
-              [pooled.flag]: false,
-              pendingGemCharges: withoutQuote(s, quoted),
-            }));
-            toast({ queue: true, ...(data.kind === 'short' ? pooled.notice : pooled.otherwise) });
+            set((s) => ({ ...returnQuote(s, quoted), [pooled.flag]: false }));
+            toast({ queue: true, ...(data.reason === 'short' ? pooled.notice : pooled.otherwise) });
           } else {
             set((s) => ({ pendingGemCharges: withoutQuote(s, quoted) }));
           }
           return false;
         }
-        // A replay was charged some time before, perhaps from another device,
-        // and nothing here says whether the mark has seen it. The quote stays
-        // for the reconcile to match.
         if (!data.replay) {
           const charged = Number.isFinite(data.charged) && data.charged >= 0 ? data.charged : quoted;
           set((s) => settleGemSpend(s, quoted, charged));
+        } else if (Number.isFinite(data.balance)) {
+          // A replay was charged some time before, perhaps from another
+          // device. While that charge is still to reach the mark, the quote
+          // waits for the reconcile that sees it. Once it has (a save taken
+          // from the account carries both), nothing is left to match, and
+          // this press would be a second payment.
+          set((s) => (dropStillDue(s, quoted, data.balance) ? {} : returnQuote(s, quoted)));
         }
         return true;
       },

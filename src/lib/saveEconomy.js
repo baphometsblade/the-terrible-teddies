@@ -737,6 +737,13 @@ export const TILL_REACH = Object.freeze({
 });
 
 export const AMOUNTS = ['coins', 'gems', 'seasonXP', 'cardPacks', 'premiumPacks', 'legendaryPacks'];
+/**
+ * What the server's answer can add to a save: the shortcuts it has sold this
+ * account, and the deck slot a first purchase brings. A device that took the
+ * account's save before its own had gone up has paid for one and lost it, and
+ * this is how it comes back.
+ */
+export const SOLD_FLAGS = Object.freeze(['decksUnlocked', 'storageUnlocked', 'instantOpen', 'bonusDeckSlot']);
 // What a reset keeps of the things a shortfall can hold (keptThroughReset in
 // gameStore.js, the one list; saveEconomy.test.js derives its expectation from
 // it, so the two cannot drift): the gems, the packs bought with gems, the
@@ -744,7 +751,7 @@ export const AMOUNTS = ['coins', 'gems', 'seasonXP', 'cardPacks', 'premiumPacks'
 // Shortcuts bought with gems.
 export const KEPT_THROUGH_RESET = [
   'gems', 'premiumPacks', 'legendaryPacks', 'coinDoublerExpiresAt', 'unlockedCosmetics', 'hasBattlePassPremium',
-  'instantOpen', 'decksUnlocked', 'storageUnlocked', 'bonusDeckSlot',
+  ...SOLD_FLAGS,
 ];
 const amount = (save, key) => Math.max(0, whole(save?.[key], 0, 2_000_000_000) ?? 0);
 const life = (save) => (save ? lifetimeXp(save.level, save.xp) : 0);
@@ -780,7 +787,7 @@ const doublerEnd = (save) => whole(save?.coinDoublerExpiresAt ?? 0, 0, Number.MA
 export function settleTill(payload, serverSave, before = null, now = Date.now()) {
   const next = { ...(payload || {}) };
   if (!serverSave || typeof serverSave !== 'object') return next;
-  if (serverSave.bonusDeckSlot === true) next.bonusDeckSlot = true;
+  for (const key of SOLD_FLAGS) if (serverSave[key] === true) next[key] = true;
 
   const base = (key) => Math.max(amount(before, key), amount(serverSave, key));
   // Bought gems are no gain to be doubted, however many. The mark moves only
@@ -812,7 +819,7 @@ export function settleTill(payload, serverSave, before = null, now = Date.now())
 // What the server writes over an upload with its own copy.
 export const ACCOUNT_FIELDS = Object.freeze([...SERVER_FIELDS, 'claimedPlaques']);
 
-const FLAGS = ['decksUnlocked', 'storageUnlocked', 'bonusDeckSlot', 'instantOpen', 'hasBattlePassPremium'];
+const FLAGS = [...SOLD_FLAGS, 'hasBattlePassPremium'];
 const LISTS = ['ownedCards', 'unlockedCosmetics', 'claimedPlaques'];
 const list = (save, key) => (Array.isArray(save?.[key]) ? save[key] : []);
 /** What a save has or has not: given a second time, it changes nothing. */

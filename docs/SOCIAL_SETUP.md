@@ -40,7 +40,7 @@ Three things ship by three routes, and they do not arrive together.
 
 The workflow runs on a push to `main` that touches `supabase/migrations/**`,
 `supabase/functions/**`, `supabase/config.toml`, `scripts/deploy-supabase.sh`,
-the workflow file or one of the forty-two `src/` files the functions bundle (the
+the workflow file or one of the forty-five `src/` files the functions bundle (the
 match engine and what it imports, the replay codec, the reward table, and what
 `verify-house-reward` replays a fight with; the workflow lists them under
 `on.push.paths`, and `src/utils/deployScripts.test.js` fails, naming the file,

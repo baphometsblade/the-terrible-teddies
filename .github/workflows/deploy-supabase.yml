@@ -26,7 +26,8 @@ on:
       # engine and the card tables it deals from, the Pub Brawl views and lines,
       # the replay codec, the daily reward table and the login streak, and what
       # verify-house-reward replays a house or ladder fight with (the house
-      # engine, its deal, the opponent's mind and roster). Vercel
+      # engine, its deal, the opponent's mind and roster), and the booth's line
+      # filter, which booth-remark applies to what the model says. Vercel
       # ships the web client on the same push; a function left on the old copy
       # of these files runs a different match from the client's, and checks
       # deck ownership against a reward table that has since been retuned.
@@ -45,6 +46,9 @@ on:
       - "src/lib/arrivals.js"
       - "src/lib/barService.js"
       - "src/lib/battleCoins.js"
+      - "src/lib/booth.js"
+      - "src/lib/boothFilter.js"
+      - "src/lib/boothPrompt.js"
       - "src/lib/combat/catalog.js"
       - "src/lib/combat/engine.js"
       - "src/lib/combat/rng.js"

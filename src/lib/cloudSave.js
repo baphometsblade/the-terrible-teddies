@@ -9,7 +9,7 @@ import {
 import { getPlayerSave, putPlayerSave, putPlayerSaveKeepalive, readServerGems } from '@/utils/supabaseClient';
 import { toast } from '@/components/ui/use-toast';
 import {
-  ACCOUNT_FIELDS, HELD_ONCE, SERVER_FIELDS, TILL_BUSY, TILL_NOTICE, addShortfall, settleTill, shortfall, stillOwed,
+  ACCOUNT_FIELDS, HELD_ONCE, SERVER_FIELDS, SOLD_FLAGS, TILL_BUSY, TILL_NOTICE, addShortfall, settleTill, shortfall, stillOwed,
 } from '@/lib/saveEconomy';
 
 /**
@@ -716,8 +716,8 @@ function acceptPut(c, res, payload, hash, before) {
       // One number in two fields.
       && ((k !== 'level' && k !== 'xp') || (asSent('level') && asSent('xp'))));
     if (corrected.length > 0) quietly(() => useGameStore.setState(pick(kept, corrected)));
-    // The one thing the server gives, rather than takes, is nothing to announce.
-    if (corrected.some((k) => k !== 'bonusDeckSlot')) {
+    // What the server gives, rather than takes, is nothing to announce.
+    if (corrected.some((k) => !SOLD_FLAGS.includes(k))) {
       toast({ queue: true, title: 'Till corrected', description: res.notice || TILL_NOTICE });
     }
   }

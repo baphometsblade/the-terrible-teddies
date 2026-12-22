@@ -32,6 +32,14 @@ describe('the reset confirmation', () => {
     ]);
   });
 
+  // Sold as permanent, and the server will not sell one twice.
+  it('names the shortcuts bought with gems, which a reset leaves alone', () => {
+    useGameStore.setState({ instantOpen: true, storageUnlocked: true });
+    expect(describeReset(get(), NOW).keeps).toContain('Instant open, Binder space');
+    useGameStore.setState({ instantOpen: false, storageUnlocked: false, bonusDeckSlot: true });
+    expect(describeReset(get(), NOW).keeps).toContain('Extra saved-deck slot');
+  });
+
   // resetProgress keeps the cloud save's bookkeeping (cloudRev and the synced
   // fingerprint) precisely so that the reset reaches the account as an
   // ordinary change, and cloudSave.test.js pins that it is sent. So while the
@@ -119,7 +127,11 @@ describe('the reset confirmation', () => {
   // confirmation says so, by the names the Shop sells them under.
   describe('the Shortcuts it keeps', () => {
     const name = (id) => convenienceById(id).name;
-    const shortcutLine = () => describeReset(get(), NOW).keeps.find((line) => line.startsWith('Shortcuts'));
+    // The line is the held names, joined, in the Shop's order, so it is found
+    // by what it holds rather than by a label.
+    const shortcutLine = () => describeReset(get(), NOW).keeps.find((line) => (
+      ['instant_open', 'deck_slots', 'storage'].some((id) => line.includes(name(id)))
+    ));
 
     it('names none while the save holds none', () => {
       expect(shortcutLine()).toBeUndefined();
@@ -128,30 +140,30 @@ describe('the reset confirmation', () => {
 
     it('names what is held, and only that, by the Shop\'s own names in the Shop\'s order', () => {
       useGameStore.setState({ storageUnlocked: true });
-      expect(shortcutLine()).toBe(`Shortcuts: ${name('storage')}`);
+      expect(shortcutLine()).toBe(name('storage'));
       useGameStore.setState({ instantOpen: true });
-      expect(shortcutLine()).toBe(`Shortcuts: ${name('instant_open')} and ${name('storage')}`);
+      expect(shortcutLine()).toBe(`${name('instant_open')}, ${name('storage')}`);
       useGameStore.setState({ decksUnlocked: true });
-      expect(shortcutLine()).toBe(`Shortcuts: ${name('instant_open')}, ${name('deck_slots')} and ${name('storage')}`);
+      expect(shortcutLine()).toBe(`${name('instant_open')}, ${name('deck_slots')}, ${name('storage')}`);
     });
 
     // What the line promises is what resetProgress does.
     it('is true: everything it names is still held after the reset', () => {
       useGameStore.setState({ instantOpen: true, storageUnlocked: true });
-      expect(shortcutLine()).toMatch(/Instant open and Binder space$/);
+      expect(shortcutLine()).toBe('Instant open, Binder space');
       get().resetProgress();
       expect([get().instantOpen, get().decksUnlocked, get().storageUnlocked]).toEqual([true, false, true]);
-      expect(shortcutLine()).toMatch(/Instant open and Binder space$/);
+      expect(shortcutLine()).toBe('Instant open, Binder space');
     });
 
     // A first purchase of gems adds one saved-deck slot. Said alone only while
     // Extra deck slots does not already say the shelf is full.
     it('names the bonus deck slot alone, and not beside Extra deck slots', () => {
       useGameStore.setState({ bonusDeckSlot: true, firstConvenience: true });
-      expect(describeReset(get(), NOW).keeps).toContain('An extra deck slot, for buying gems');
+      expect(describeReset(get(), NOW).keeps).toContain('Extra saved-deck slot');
       useGameStore.setState({ decksUnlocked: true });
-      expect(describeReset(get(), NOW).keeps).not.toContain('An extra deck slot, for buying gems');
-      expect(shortcutLine()).toBe(`Shortcuts: ${name('deck_slots')}`);
+      expect(describeReset(get(), NOW).keeps).not.toContain('Extra saved-deck slot');
+      expect(shortcutLine()).toBe(name('deck_slots'));
     });
 
     it('stays plain, and every kept line is its own (the list keys on its text)', () => {

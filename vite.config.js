@@ -333,6 +333,11 @@ export default defineConfig({
     // avoided in shipped source (see safeStorage and DailyRewards).
     target: 'safari15',
     cssTarget: 'safari15',
+    // One stylesheet, loaded with the page. Split, a lazy screen's own CSS is
+    // a second file that can fail to arrive, and Vite asks for it only once:
+    // after a dropped connection the board opened on Try again (lazyRetry.js)
+    // without its hit shake and crit numbers. It was 0.4 kB gzip.
+    cssCodeSplit: false,
     sourcemap: "hidden",
     modulePreload: {
       resolveDependencies: modulePreloadDeps,

@@ -16,15 +16,15 @@ with `--no-functions`, then job `functions` (`needs: migrate`) with
 `--no-migrations`. **It starts by itself** on every push to `main` that
 touches `supabase/migrations/**`, `supabase/functions/**`,
 `supabase/config.toml`, `scripts/deploy-supabase.sh`, the workflow file or one
-of the forty-two `src/` files listed under its `on.push.paths`, and by hand from
-the Actions tab (`workflow_dispatch`). Those forty-two are the `src/` code the
+of the forty-five `src/` files listed under its `on.push.paths`, and by hand from
+the Actions tab (`workflow_dispatch`). Those forty-five are the `src/` code the
 deployed functions bundle (the match engine and the card tables it deals from,
 the Pub Brawl views, lines and timing, the replay codec, the daily reward table,
 the login streak, the season catalogue, and what `verify-house-reward` replays a
 house or ladder fight with: the house fight engine and its deal, the ladder
 deal, the opponent's mind and roster, the card rarity and battle coin tables):
 a function keeps running the copy it was deployed with, so a push that changes
-one of them redeploys all twelve functions although nothing under `supabase/`
+one of them redeploys all thirteen functions although nothing under `supabase/`
 moved. The list is exact and is not `src/**`, so a change to the interface
 alone starts nothing, and neither does a change under `supabase/ops/` or to
 `supabase/bootstrap.sql`.
@@ -51,7 +51,7 @@ means locked. The two cases differ:
   merge blocker when the local script has passed. Nothing reaches Supabase from
   a merge: the database and the functions go out by hand, with
   `npm run deploy:supabase` below. That includes a merge that changes only one
-  of the forty-two `src/` files and no migration (`npm run deploy:supabase --
+  of the forty-five `src/` files and no migration (`npm run deploy:supabase --
   --no-migrations`): the web client goes live from the same merge, so skipping
   it leaves the new rules in the browser over the old ones on the server.
 - **Running.** The checks run on the pull request, and a merge that touches the
@@ -258,7 +258,7 @@ list, then deploys the Edge Functions.
   has to go through to the last of them.
 - The functions go out with `supabase functions deploy --project-ref <ref>
   --use-api` (`npx supabase` if the CLI is not on your `PATH`), given no names:
-  it deploys all twelve functions (each directory under `supabase/functions/`
+  it deploys all thirteen functions (each directory under `supabase/functions/`
   that holds an `index.ts`; `_shared/` is modules several of them bundle, not a
   function, although the dry-run's list names it too), with the secrets the
   project holds at that moment. There is no way to deploy one function through
@@ -307,7 +307,7 @@ limit GitHub / team admin access accordingly.
 1. Run `npm run ci:local` and keep the pass summary. A `[skip] migrations` line
    is not a pass of that step.
 2. If the change adds or edits a file under `supabase/migrations/` or
-   `supabase/functions/`, or edits one of the forty-two `src/` files the deploy
+   `supabase/functions/`, or edits one of the forty-five `src/` files the deploy
    workflow lists under `on.push.paths` (the code the functions bundle), run
    `npm run deploy:supabase -- --dry-run` and read it (it lists migrations only,
    so a change to `src/` alone shows nothing to apply and still needs the
