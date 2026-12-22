@@ -1,7 +1,8 @@
 // Issue and redeem a house, practice, nightly, or ladder reward without
-// blocking the table. A missing session, a down function, or a ticket that
-// is still inside the floor queues one retry, under the account that fought
-// it. The server pays once. A ladder fight that never locked a deal does not
+// blocking the table. A result waits on this device, under the account that
+// fought it, from before it is sent until the server has answered: a missing
+// session, a down function, or a ticket still inside the floor is asked again
+// later. The server pays once. A ladder fight that never locked a deal does not
 // come through here: the board falls back to the attested report.
 
 import { supabase } from '@/utils/supabaseClient';
@@ -18,13 +19,23 @@ const retryWait = (tries) => Math.min(REWARD_RETRY_MS * 2 ** (tries - 1), RETRY_
 
 let inflight = null;
 
+// Says whether the browser took it. Private mode and a full disk refuse.
 function writeQueue(rows) {
   try {
     if (rows.length === 0) localStorage.removeItem(HOUSE_QUEUE_KEY);
     else localStorage.setItem(HOUSE_QUEUE_KEY, JSON.stringify(rows));
+    return true;
   } catch {
-    /* private mode: the retry stays in this call */
+    return false;
   }
+}
+
+// Change the row of one ticket, or drop it with a change that answers null. A
+// row that has gone stays gone: another send may have settled it meanwhile.
+function editRow(ticketId, change) {
+  const queue = readHouseQueue();
+  if (!queue.some((row) => row.ticketId === ticketId)) return false;
+  return writeQueue(queue.map((row) => (row.ticketId === ticketId ? change(row) : row)).filter(Boolean));
 }
 
 async function currentSession() {
@@ -61,7 +72,7 @@ export function consumeHouseDeal() {
 }
 
 function remember(ticketId, actions, owner) {
-  if (!ticketId || !Array.isArray(actions) || actions.length === 0) return;
+  if (!Array.isArray(actions) || actions.length === 0) return;
   const queue = readHouseQueue();
   const before = queue.find((row) => row.ticketId === ticketId);
   const rows = queue.filter((row) => row !== before);
@@ -69,39 +80,58 @@ function remember(ticketId, actions, owner) {
   // results never push out what another has waiting here.
   const theirs = rows.filter((row) => (row.owner ?? null) === owner);
   const over = theirs.slice(0, Math.max(0, theirs.length + 1 - QUEUE_MAX));
-  const tries = (before?.tries || 0) + 1;
-  const wait = retryWait(tries);
   writeQueue([
     ...rows.filter((row) => !over.includes(row)),
     // `at` stays the first time, since the three days are counted from it.
-    { ...before, ticketId, actions, at: before?.at ?? Date.now(), owner, tries, next: Date.now() + wait },
+    { ticketId, actions, at: before?.at ?? Date.now(), owner },
   ]);
-  setTimeout(() => { flushHouseRewards().catch(() => {}); }, wait);
+}
+
+// Try a row again after its wait. One the browser would not write to is left
+// for the next sign-in, deal or hidden tab: its wait could not grow.
+function retryLater(ticketId) {
+  let wait = 0;
+  const noted = editRow(ticketId, (row) => {
+    const tries = (row.tries || 0) + 1;
+    wait = retryWait(tries);
+    return { ...row, tries, next: Date.now() + wait };
+  });
+  if (noted) setTimeout(() => { flushHouseRewards().catch(() => {}); }, wait);
 }
 
 /**
  * Ask the server to replay this ticket, for `forUserId`, the account it was
- * issued to. Returns the receipt, or null when the call could not be made. An
- * early ticket is queued and tried once after the floor, off the path that
- * deals the next fight.
+ * issued to. Returns the receipt, or null when the call could not be made.
+ *
+ * The result is put away before it is sent, so a page closed with the request
+ * still out leaves it for the next one, and goes when the server has answered.
+ * It may then be sent twice. The server pays a ticket once, under a lock, and
+ * answers the second with the receipt of the first.
  */
 export async function verifyHouseResult(ticketId, actions, forUserId = null) {
   if (!ticketId) return null;
+  remember(ticketId, actions, forUserId);
+  return sendResult(ticketId, actions, forUserId);
+}
+
+async function sendResult(ticketId, actions, forUserId) {
   let data = null;
   try {
     data = await invoke({ op: 'verify', ticket_id: ticketId, actions }, forUserId);
   } catch {
     data = null;
   }
+  // Not answered, or the fight was over inside the floor: asked again later,
+  // off the path that deals the next fight.
   if (!data || data.reason === 'early' || data.reason === 'slow') {
-    remember(ticketId, actions, forUserId);
+    retryLater(ticketId);
     return data;
   }
   // The server has no such ticket for the account that asked. For a result
   // that does not say whose it is, that settles only that it is not theirs
   // (flushHouseRewards notes it), so it stays for the one that earned it.
   if (data.reason === 'missing' && !forUserId) return data;
-  writeQueue(readHouseQueue().filter((row) => row.ticketId !== ticketId));
+  editRow(ticketId, () => null);
   // The replay paid the base. The doubler and the night scale, if either is
   // due, are a second grant that ignores any amount this client would name.
   // A loss receipt has no reason and still paid the consolation, so it asks too.
@@ -126,11 +156,9 @@ export async function flushHouseRewards({ force = false } = {}) {
   const due = queue.filter((row) => maySendResult(row, uid)
     && (force || Date.now() >= (row.next ?? row.at + REWARD_RETRY_MS)));
   for (const row of due) {
-    const receipt = await verifyHouseResult(row.ticketId, row.actions, row.owner ?? null);
+    const receipt = await sendResult(row.ticketId, row.actions, row.owner ?? null);
     if (receipt?.reason === 'missing' && !row.owner) {
-      writeQueue(readHouseQueue().map((kept) => (kept.ticketId === row.ticketId
-        ? { ...kept, notFor: [...(kept.notFor || []), uid] }
-        : kept)));
+      editRow(row.ticketId, (kept) => ({ ...kept, notFor: [...(kept.notFor || []), uid] }));
     }
   }
 }
