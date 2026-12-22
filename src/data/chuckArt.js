@@ -22,10 +22,10 @@ export const CHUCK_ART = {
     scene: 'Swigging a confiscated bottle in a deckchair beside a turquoise pool with a big white splash.',
   },
   'ck-rita': {
-    medium: 'cross-stitch sampler',
+    medium: 'thread-painted embroidery portrait',
     fur: 'russet',
-    visual: 'stout seventy-year-old bear, silver perm, glasses on a chain, cherry-red cardigan, long tweed skirt, pint of stout',
-    scene: 'On her reserved bar stool, stitched into a linen sampler in a hoop, cherries in the border.',
+    visual: 'stout seventy-year-old bear, silver perm, glasses on a chain, deep red cardigan, pearls, pint of stout',
+    scene: 'Waist up at the bar on dark linen, elbow on the counter, one eyebrow raised.',
   },
   'ck-tabitha': {
     medium: 'paper quilling art',

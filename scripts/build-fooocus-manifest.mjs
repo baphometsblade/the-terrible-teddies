@@ -7,7 +7,7 @@
  * art/fooocus-manifest.d/*.json so a rebuild of this file cannot wipe them.
  */
 import { writeFileSync } from 'node:fs';
-import { BEAR_GUARD, composePrompt, composeNegative } from './bear-bibles.mjs';
+import { BEAR_GUARD, bibleFor, composePrompt, composeNegative } from './bear-bibles.mjs';
 
 globalThis.localStorage ??= {
   getItem: () => null,
@@ -64,7 +64,10 @@ const cardEntry = (card, art = {}) => {
   const specifics = bear
     ? `${fur} fur, ${visual}. ${scene} Clearly a grown bear.`
     : `${visual}. ${scene}`;
-  const prefix = bear ? 'bear' : 'object';
+  // A grown bear's prompt carries its own guard: with a prefix the renderer
+  // would put the toy guard in front of it (scripts/bear-bibles.mjs).
+  const grown = bear && bibleFor(card.id)?.guard;
+  const prefix = grown ? '' : bear ? 'bear' : 'object';
   return {
     id: String(card.id),
     name: card.name,

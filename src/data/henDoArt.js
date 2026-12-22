@@ -27,7 +27,7 @@ export const HEN_DO_ART = {
     scene: 'Frozen crown of liquor bursting around her on black, boa swinging.',
   },
   'hd-lap': {
-    medium: 'Rococo garden oil',
+    medium: 'candlelit garden oil',
     fur: 'rose gold',
     visual: 'stout middle-aged bear, silver muzzle, reading glasses, claret velvet gown, big glass of gin',
     scene: 'Planted on a gilded garden swing like a bar stool at dusk, glaring, giving nobody a turn.',
@@ -41,8 +41,8 @@ export const HEN_DO_ART = {
   'hd-honour': {
     medium: 'Delft tile painting',
     fur: 'pale yellow',
-    visual: 'adult heavy bear in a long plain satin bridesmaid gown, one high heel on, one lost',
-    scene: 'Slumped snoring against a banquet table leg, one paw still making her point, champagne bottle empty.',
+    visual: 'heavy middle-aged bear in a long plain satin bridesmaid gown, grey muzzle, glasses up on her brow',
+    scene: 'Asleep in her chair, cheek on the top table, one high heel among the plates, champagne bottle empty.',
   },
   'hd-petra': {
     medium: 'Vienna Secession gold-leaf painting',

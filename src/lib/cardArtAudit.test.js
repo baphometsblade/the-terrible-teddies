@@ -100,7 +100,7 @@ describe('the Fooocus manifest covers the raster set', () => {
   });
 
   it('asks for adult bears on character cards', () => {
-    for (const entry of manifest.filter((row) => row.type === 'card' && row.prefix === 'bear')) {
+    for (const entry of manifest.filter((row) => row.type === 'card' && ['bear', ''].includes(row.prefix))) {
       expect(entry.prompt.toLowerCase(), entry.id).toContain('adult');
       expect(entry.aspect_ratio, entry.id).toBe('896*1152');
       expect(entry.path, entry.id).toBe(`public/cards/${entry.id}.webp`);
