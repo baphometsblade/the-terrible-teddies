@@ -17,6 +17,7 @@ const server = {
     this.calls = [];
     this.clampSave = null;   // the save as the server keeps it
     this.projectSave = null; // and as it reads it back
+    this.settled = false;    // whether it says its gems and their mark agree
     this.gems = 500;         // bought gems on the account's books (user_gems)
   },
   // Another device writing to the account, through the same rules, under a
@@ -49,6 +50,7 @@ const server = {
       error: null,
       status: 200,
     };
+    if (this.settled) answer.data.gems_settled = true;
     // Another device writing just after this read was answered.
     const after = this.afterGet;
     this.afterGet = null;
@@ -1281,6 +1283,22 @@ describe('two devices', () => {
     expect(await pickUp('laptop')).toBe('offline'); // it could not tell, so it asks again
     await vi.advanceTimersByTimeAsync(RETRY_BASE_MS * 1.25);
     expect([get().gems, get().lastSyncedServerGems]).toEqual([780, 660]);
+  });
+
+  // 20261222120000_save_allowance.sql: the answer's gems and its mark agree.
+  it('a save whose gems the server has settled is taken as it is, with no further request', async () => {
+    server.gems = 420;
+    server.settled = true;
+    server.clampSave = null;
+    server.projectSave = (save) => ({ ...save, gems: 540, lastSyncedServerGems: 420, pendingGemCharges: [40] });
+    await pickUp('phone');
+    expect(get().gems).toBe(540);
+    server.calls.length = 0;
+    putDown('phone');
+
+    await pickUp('laptop');
+    expect(server.calls.map((c) => c.fn)).toEqual(['get']);
+    expect([get().gems, get().lastSyncedServerGems, get().pendingGemCharges]).toEqual([540, 420, [40]]);
   });
 
   it('nothing done here while the books were being read is written over', async () => {

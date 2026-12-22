@@ -1,7 +1,7 @@
 // The account's save (src/lib/cloudSave.js) through the real app, with the
 // backend stubbed the way e2e/helpers/session.js stubs it, plus the two save
-// RPCs as the migration defines them: get_player_save answers {rev, save,
-// updated_at}; put_player_save is a compare-and-swap on rev. Also the
+// RPCs as the migrations define them: get_player_save answers {rev, save,
+// updated_at, gems_settled}; put_player_save is a compare-and-swap on rev. Also the
 // trophy board and get_my_rank, and the copy each state shows.
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, SESSION, REF, SLOW } from './helpers/session.js';
@@ -80,7 +80,7 @@ async function boot(page, { account = null, store = null, balance = null, rest =
       if (fn === 'get_player_save') {
         if (hang) return undefined;
         if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
-        return route.fulfill({ json: row ? { ...row } : { rev: 0, save: null, updated_at: null } });
+        return route.fulfill({ json: row ? { ...row, gems_settled: true } : { rev: 0, save: null, updated_at: null } });
       }
       if (fn === 'put_player_save') {
         const current = row?.rev ?? 0;

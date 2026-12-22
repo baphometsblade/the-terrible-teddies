@@ -42,11 +42,12 @@ import {
  * one (shortfall and addShortfall, in saveEconomy.js).
  *
  * Gems: the reconcile credits the server's purchase total above the save's
- * lastSyncedServerGems mark. The gems in the account's save already count every
- * purchase on its books, but the mark beside them is as old as its first one, so
- * taking that save sets the mark to the balance (countedGems): a fresh device
- * does not credit again every gem the account ever bought. App runs the
- * reconcile from onSettled, after each decision.
+ * lastSyncedServerGems mark, so that mark has to match the gems beside it, or
+ * a fresh device credits again every gem the account ever bought. A server
+ * with 20261222120000_save_allowance.sql answers with the two in step
+ * (gems_settled). Before it, the gems count every purchase but the mark is as
+ * old as the first, and taking that save sets the mark to the balance
+ * (countedGems). App runs the reconcile from onSettled, after each decision.
  */
 
 // What travels and its fingerprint, the seen-save lineage and binding the
@@ -257,7 +258,7 @@ const toMs = (iso) => {
 const validGet = (d) => (
   isSaveObject(d) && Number.isSafeInteger(d.rev) && d.rev >= 0
     && (d.save === null || isSaveObject(d.save)) && (d.rev === 0) === (d.save === null)
-    ? { rev: d.rev, save: d.save, updatedAt: toMs(d.updated_at) }
+    ? { rev: d.rev, save: d.save, updatedAt: toMs(d.updated_at), gemsSettled: d.gems_settled === true }
     : null
 );
 
@@ -515,8 +516,9 @@ const summarise = (save) => {
 };
 
 /**
- * How many bought gems the save in `res` already counts: all of them, since
- * the server adds its books to the balance it answers with. Read after the
+ * How many bought gems the save in `res` already counts, from a server that
+ * does not say (no gems_settled): all of them, since it adds its books to the
+ * balance it answers with. Read after the
  * save, so a purchase that lands in between would be taken for one that is in
  * it, and lost. When there are any at all the save is read once more, and only
  * if it still says the same did nothing land.
@@ -532,15 +534,18 @@ const countedGems = async (uid, res) => {
 };
 
 // Replace the store's save with the account's, and what it lacked of this one
-// on top. Returns the save now in play.
+// on top. `gemMark`: from countedGems, or null when the save's own gem books
+// are right. Returns the save now in play.
 const adopt = (c, server, gemMark) => {
   const { cloudSyncedHash } = useGameStore.getState();
   const was = lastSyncedSave(c.uid, cloudSyncedHash);
   const next = normalizeSave(addShortfall(server.payload, owedSinceSync(c.uid, cloudSyncedHash), {
     afterReset: (server.payload.resetCount ?? 0) > (was?.resetCount ?? 0),
   }));
-  next.lastSyncedServerGems = gemMark;
-  next.pendingGemCharges = [];
+  if (gemMark !== null) {
+    next.lastSyncedServerGems = gemMark;
+    next.pendingGemCharges = [];
+  }
   const payload = cloudPayload(next);
   const hash = saveHash(payload);
   quietly(() => useGameStore.setState({
@@ -709,7 +714,7 @@ async function decide(c, trigger, conflicts = 0, inner = false) {
   if (stop) return stop;
   let gemMark = null;
   let judged = judge();
-  if (judged.verdict.action === 'adopt') {
+  if (judged.verdict.action === 'adopt' && !res.gemsSettled) {
     gemMark = await countedGems(c.uid, res);
     stop = interrupted();
     if (stop) return stop;
