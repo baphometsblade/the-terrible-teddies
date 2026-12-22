@@ -15,13 +15,15 @@ import {
   PROMPT_SIMILARITY_LIMIT, PLUSH_ONLY_FIELDS,
 } from '../scripts/bear-signatures.mjs';
 import {
-  composePrompt, composeNegative, stylesFor, BEAR_GUARD, OBJECT_GUARD, MEDIUM_WEIGHT, GAG_WEIGHT,
+  composePrompt, composeNegative, stylesFor, BEAR_GUARD, PLUSH_GUARD, guardOf, promptFrom, negativeFrom, MEDIUM_WEIGHT, GAG_WEIGHT,
 } from '../scripts/bear-bibles.mjs';
 import { COMBAT_CATALOG } from './lib/combat/catalog.js';
+import { PICTURES_OUT } from './data/picturesOut.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BIBLES = JSON.parse(readFileSync(join(ROOT, 'art/bear-bibles.json'), 'utf8'));
 const BEARS = BIBLES.bears;
+const HELD = JSON.parse(readFileSync(join(ROOT, 'art/held/legacy-wave.json'), 'utf8')).cards;
 const clone = () => JSON.parse(JSON.stringify(BEARS));
 
 describe('bear signatures', () => {
@@ -142,8 +144,8 @@ describe('composed bear prompts', () => {
       expect(prompt.startsWith(`(${BEARS[id].medium}`), id).toBe(true);
       expect(prompt, id).toContain(`:${MEDIUM_WEIGHT})`);
       expect(prompt, id).toContain(`:${GAG_WEIGHT})`);
-      expect(prompt.indexOf(BEAR_GUARD), id).toBeGreaterThan(prompt.indexOf(`:${GAG_WEIGHT})`));
-      expect(prompt, id).toMatch(/stuffed plush teddy bear toy/);
+      expect(prompt.indexOf(guardOf(BEARS[id])), id).toBeGreaterThan(prompt.indexOf(`:${GAG_WEIGHT})`));
+      expect(prompt, id).toMatch(PLUSH_GUARD);
       expect(prompt, id).toMatch(/not a human/);
       expect(composeNegative(id), id).toMatch(/minor/);
       expect(composeNegative(id), id).toMatch(/lettering/);
@@ -156,7 +158,7 @@ describe('composed bear prompts', () => {
       const prompt = composePrompt(id);
       expect(prompt.startsWith(`(${BEARS[id].medium}`), id).toBe(true);
       expect(prompt, id).toContain(`:${GAG_WEIGHT})`);
-      expect(prompt, id).toContain(OBJECT_GUARD);
+      expect(prompt, id).toContain(guardOf(BEARS[id]));
       expect(prompt, id).not.toContain(BEAR_GUARD);
       expect(prompt, id).not.toMatch(/plush|teddy|chuck|\bbears?\b|wearing|fur:/i);
       const negative = composeNegative(id);
@@ -170,7 +172,7 @@ describe('composed bear prompts', () => {
   it('are what the manifests carry', () => {
     const rows = [
       ...JSON.parse(readFileSync(join(ROOT, 'art/fooocus-manifest.json'), 'utf8')).cards,
-      ...['chuck', 'hen-do-havoc', 'last-orders', 'morning-after', 'naughty-list']
+      ...['chuck', 'hen-do-havoc', 'last-orders', 'morning-after', 'naughty-list', 'legacy-wave']
         .flatMap((name) => JSON.parse(readFileSync(join(ROOT, `art/fooocus-manifest.d/${name}.json`), 'utf8'))),
     ];
     let checked = 0;
@@ -183,5 +185,38 @@ describe('composed bear prompts', () => {
       checked += 1;
     }
     expect(checked).toBe(Object.keys(BEARS).length);
+  });
+});
+
+describe('pictures that have to be drawn again', () => {
+  // A picture comes down, or a card is held, because the bear in it could be
+  // taken for a child's. Drawing it again with the toy guard asks for the
+  // same bear, so those signatures carry the grown one.
+  it('ask for a grown bear, never a stuffed toy', () => {
+    const redraws = [
+      ...PICTURES_OUT.map((id) => [id, BEARS[id]]),
+      ...HELD.map(({ card, signature }) => [card.id, signature]),
+    ].filter(([, bear]) => isPlush(bear));
+    expect(redraws.length).toBeGreaterThan(0);
+    for (const [id, bear] of redraws) {
+      expect(bear.guard, id).toMatch(/^(grown|pair)$/);
+      expect(promptFrom(id, bear), id).not.toMatch(/stuffed plush teddy bear toy|button eyes/);
+      expect(promptFrom(id, bear), id).toMatch(PLUSH_GUARD);
+      expect(negativeFrom(bear), id).toMatch(/baby proportions/);
+    }
+  });
+
+  it('keep the toy guard from coming back through the renderer', () => {
+    const { cards } = JSON.parse(readFileSync(join(ROOT, 'art/fooocus-manifest.json'), 'utf8'));
+    for (const row of cards.filter(({ id }) => BEARS[id]?.guard)) expect(row.prefix, row.id).toBe('');
+  });
+
+  it('are as unlike each other and the cards in the game as every other bear', () => {
+    const { errors } = checkSignatures({ ...BEARS, ...Object.fromEntries(HELD.map(({ card, signature }) => [card.id, signature])) });
+    expect(errors).toEqual([]);
+    for (const { card, signature, manifest } of HELD) {
+      expect(manifest.prompt, `${card.id}: run node scripts/bear-bibles.mjs`).toBe(promptFrom(card.id, signature));
+      expect(manifest.negative_prompt, card.id).toBe(negativeFrom(signature));
+    }
   });
 });

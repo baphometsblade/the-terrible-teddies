@@ -11,6 +11,8 @@
 # it was applied by hand before this workflow existed, partly via
 # bootstrap.sql). A file is applied once, matched by its name suffix against
 # Supabase's migration history, through the Management API, which records it.
+# One with a line starting `-- HOLD:` is left alone here: it has to wait for the
+# site and the functions, so it is applied by hand with --include-held.
 name: Deploy Supabase
 
 on:

@@ -845,6 +845,29 @@ BEGIN
   -- And the deck slot a first purchase brings: the mark says it is counted, so
   -- the device that reads this will not add it.
   IF v_got->>'bonusDeckSlot' <> 'true' THEN RAISE EXCEPTION 'a buyer''s deck slot was not read: %', v_got; END IF;
+
+  -- What the server has sold is in the next read, not only after an upload. A
+  -- doubler that has run out is not.
+  IF v_got->>'storageUnlocked' = 'true' THEN RAISE EXCEPTION 'a shortcut nobody bought was read: %', v_got; END IF;
+  INSERT INTO public.convenience_unlocks(user_id, storage) VALUES (v_u, true)
+    ON CONFLICT (user_id) DO UPDATE SET storage = true;
+  INSERT INTO public.coin_doubler_spans(user_id, nonce, starts_at, ends_at)
+    VALUES (v_u, 'read-old', now() - interval '3 hours', now() - interval '2 hours');
+  IF public.get_player_save()->'save'->'coinDoublerExpiresAt' IS DISTINCT FROM v_got->'coinDoublerExpiresAt' THEN
+    RAISE EXCEPTION 'a doubler that had run out was read';
+  END IF;
+  INSERT INTO public.coin_doubler_spans(user_id, nonce, starts_at, ends_at)
+    VALUES (v_u, 'read-new', now(), now() + interval '20 hours');
+  v_got := public.get_player_save()->'save';
+  IF v_got->>'storageUnlocked' <> 'true' OR v_got->>'decksUnlocked' = 'true' THEN
+    RAISE EXCEPTION 'the shortcut sold is not the one read: %', v_got;
+  END IF;
+  IF (v_got->>'coinDoublerExpiresAt')::bigint IS DISTINCT FROM floor(date_part('epoch', now() + interval '20 hours') * 1000)::bigint THEN
+    RAISE EXCEPTION 'a running doubler was not read: %', v_got;
+  END IF;
+  DELETE FROM public.convenience_unlocks WHERE user_id = v_u;
+  DELETE FROM public.coin_doubler_spans WHERE user_id = v_u;
+
   SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"gems": 3795, "lastSyncedServerGems": 3750}');
   v_got := public.get_player_save()->'save';
   IF (r->>'clamped')::boolean OR (v_got->>'gems')::int <> 3795 THEN
@@ -2434,12 +2457,12 @@ BEGIN
     RAISE EXCEPTION 'an evergreen card does not weigh 1 in and out of season';
   END IF;
 
-  -- Statistical, on the real catalog: 38 evergreen commons and 4 xm-
-  -- commons. Boosted, xm- is 12/50 = 24% of commons; flat it would be
-  -- 4/42 = 9.5%. 5000 draws: mean 1200, sd 30. Accept +-5 sd.
+  -- Statistical, on the real catalog: 41 evergreen commons and 4 xm-
+  -- commons. Boosted, xm- is 12/53 = 23% of commons; flat it would be
+  -- 4/45 = 8.9%. 5000 draws: mean 1132, sd 30. Accept +-5 sd.
   SELECT count(*) FILTER (WHERE id NOT LIKE 'xm-%'), count(*) FILTER (WHERE id LIKE 'xm-%')
     INTO v_i, v_j FROM public.pack_catalog WHERE rarity = 'common';
-  IF v_i <> 38 OR v_j <> 4 THEN
+  IF v_i <> 41 OR v_j <> 4 THEN
     RAISE EXCEPTION 'common pool changed (% evergreen, % xm); update this test', v_i, v_j;
   END IF;
   v_hits := 0;
@@ -2447,10 +2470,10 @@ BEGIN
     v_pick := public.pack_pick_card('common', v_start + interval '10 days');
     IF v_pick LIKE 'xm-%' THEN v_hits := v_hits + 1; END IF;
   END LOOP;
-  IF v_hits < 1049 OR v_hits > 1351 THEN
-    RAISE EXCEPTION 'in season xm- commons came up %/5000, expected ~1200 (3x boost)', v_hits;
+  IF v_hits < 982 OR v_hits > 1282 THEN
+    RAISE EXCEPTION 'in season xm- commons came up %/5000, expected ~1132 (3x boost)', v_hits;
   END IF;
-  RAISE NOTICE 'in season: xm- commons % of 5000 picks (boosted ~1200, flat ~476)', v_hits;
+  RAISE NOTICE 'in season: xm- commons % of 5000 picks (boosted ~1132, flat ~444)', v_hits;
   v_hits := 0;
   FOR v_i IN 1..5000 LOOP
     v_pick := public.pack_pick_card('common', v_start - interval '1 day');
@@ -2463,10 +2486,10 @@ BEGIN
   END IF;
 
   -- End to end through settle_pack_open, as an authenticated player.
-  -- Legendary-only odds: the pool is 8 evergreen legendaries plus
-  -- xm-santa. Boosted, xm-santa is 3/11 = 27%; flat it is 1/9 = 11%.
-  -- 20 players x 10 legendary packs x 10 cards = 2000 cards: mean 545,
-  -- sd 20. Accept +-5 sd. Fresh players each run, 10 opens each, so the
+  -- Legendary-only odds: the pool is 9 evergreen legendaries plus
+  -- xm-santa. Boosted, xm-santa is 3/12 = 25%; flat it is 1/10 = 10%.
+  -- 20 players x 10 legendary packs x 10 cards = 2000 cards: mean 500,
+  -- sd 19. Accept +-5 sd. Fresh players each run, 10 opens each, so the
   -- pack_open rate limit (30 a minute) never trips.
   CREATE TEMP TABLE boost_odds_bak AS SELECT rarity, weight FROM public.pack_odds;
   UPDATE public.pack_odds SET weight = CASE WHEN rarity = 'legendary' THEN 100 ELSE 0 END;
@@ -2497,10 +2520,10 @@ BEGIN
   IF v_total <> 2000 THEN
     RAISE EXCEPTION 'expected 2000 rolled cards, got %', v_total;
   END IF;
-  IF v_hits < 445 OR v_hits > 645 THEN
-    RAISE EXCEPTION 'in season settle_pack_open rolled xm-santa %/2000, expected ~545 (3x boost)', v_hits;
+  IF v_hits < 404 OR v_hits > 596 THEN
+    RAISE EXCEPTION 'in season settle_pack_open rolled xm-santa %/2000, expected ~500 (3x boost)', v_hits;
   END IF;
-  RAISE NOTICE 'in season: settle_pack_open rolled xm-santa % of 2000 (boosted ~545, flat ~222)', v_hits;
+  RAISE NOTICE 'in season: settle_pack_open rolled xm-santa % of 2000 (boosted ~500, flat ~200)', v_hits;
 
   -- Same pool, season not open yet, then already closed: never rolled.
   v_hits := 0;
@@ -4160,8 +4183,8 @@ server_ids="$(psql "$DB" -tA -c "SELECT id FROM public.pack_catalog ORDER BY id"
 missing="$(comm -23 <(printf '%s\n' "$client_ids") <(printf '%s\n' "$server_ids"))"
 client_count="$(printf '%s\n' "$client_ids" | grep -c .)"
 server_count="$(psql "$DB" -tA -c "SELECT count(*) FROM public.pack_catalog")"
-if [ "$client_count" -ne 140 ] || [ "$server_count" -ne 140 ]; then
-  echo "pack_catalog should hold all 140 client card ids (client ${client_count}, server ${server_count})" >&2
+if [ "$client_count" -ne 153 ] || [ "$server_count" -ne 153 ]; then
+  echo "pack_catalog should hold all 153 client card ids (client ${client_count}, server ${server_count})" >&2
   exit 1
 fi
 if [ -n "$missing" ]; then
@@ -4169,4 +4192,4 @@ if [ -n "$missing" ]; then
   printf '%s\n' "$missing" >&2
   exit 1
 fi
-echo "==> pack_catalog holds all 140 client card ids"
+echo "==> pack_catalog holds all 153 client card ids"

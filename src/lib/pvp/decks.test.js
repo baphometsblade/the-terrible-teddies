@@ -34,7 +34,7 @@ describe('knownDeck', () => {
   it('refuses an integer nothing files as', () => {
     const rest = [1, 2, 3, 4, 5, 6, 7, 8, 9];
     const used = new Set(owned.map(toGhostId));
-    for (const n of [0, 100, 107, 150, 201, 226]) {
+    for (const n of [0, 100, 107, 150, 203, 226]) {
       expect(used.has(n)).toBe(false);
       expect(knownDeck([...rest, n]), String(n)).toMatch(/does not serve/);
     }

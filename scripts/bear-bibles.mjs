@@ -4,8 +4,9 @@
  * art/bear-bibles.json holds one signature per bear card: the medium, 2-3
  * named palette colours, fur, outfit, signature prop, setting, lighting,
  * camera, pose and the name gag. The only thing every bear shares is the
- * plush-toy guard in `shared`. scripts/bear-signatures.mjs checks that no two
- * signatures overlap. See docs/ART_DIRECTION.md.
+ * plush guard: `shared`, or `shared_grown` for a picture drawn a second time.
+ * scripts/bear-signatures.mjs checks that no two signatures overlap. See
+ * docs/ART_DIRECTION.md.
  *
  * Run `node scripts/bear-bibles.mjs` to write the composed prompts into
  * art/fooocus-manifest.json and art/fooocus-manifest.d/*.json in place.
@@ -17,6 +18,21 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const BIBLES = JSON.parse(readFileSync(join(ROOT, 'art/bear-bibles.json'), 'utf8'));
 export const BEAR_GUARD = BIBLES.shared;
+// The shared guard asks for a stuffed toy with button eyes. Behind a full
+// costume that is right; where the costume does not land it is a shop teddy,
+// and beside the game's words a shop teddy reads as a child. A picture that
+// was taken down or held for that (`guard: "grown"` in its signature) asks for
+// a grown bear made of plush instead, and "pair" for exactly two of them.
+// `guard_eyes` replaces the eyes where the scene shuts or covers one.
+const EYES = 'small dark eyes under a heavy brow';
+export const guardOf = (b) => {
+  if (b.plush === false) return b.guard_text || OBJECT_GUARD;
+  if (b.guard === 'grown') return BIBLES.shared_grown.replace('{eyes}', clean(b.guard_eyes) || EYES);
+  if (b.guard === 'pair') return BIBLES.shared_pair;
+  return BEAR_GUARD;
+};
+// What every plush prompt says, whichever guard it carries.
+export const PLUSH_GUARD = /\((?:stuffed plush teddy bear toy|grown adult bear character made of plush fabric|two grown adult bears made of plush fabric):1\.2\)/;
 // Pure battle cards (plush: false) get this instead of the plush guard, and
 // their negative pushes away every bear, plush and body part.
 export const OBJECT_GUARD = BIBLES.shared_object;
@@ -41,9 +57,7 @@ export const GAG_WEIGHT = 1.25;
 // Commas inside a weighted group are fine; parentheses would close it early.
 const clean = (text) => String(text || '').replace(/[()]/g, '').trim();
 
-export const composePrompt = (id) => {
-  const b = bibleFor(id);
-  if (!b) return null;
+export const promptFrom = (id, b) => {
   const tail = TAIL[String(id).split('-')[0]] || '';
   const medium = [b.medium, b.medium_detail].filter(Boolean).map(clean).join(', ');
   const plush = b.plush !== false;
@@ -59,9 +73,10 @@ export const composePrompt = (id) => {
     `lighting: ${clean(b.lighting)}`,
     `camera: ${clean(b.camera)}`,
   ];
-  if (!plush) return `${parts.join(', ')}. ${OBJECT_GUARD}. Cheeky adult humour, no text.${tail}`;
-  return `${parts.join(', ')}. ${BEAR_GUARD}, fur: ${clean(b.fur)}. Cheeky adult humour, no text.${tail}`;
+  if (!plush) return `${parts.join(', ')}. ${guardOf(b)}. Cheeky adult humour, no text.${tail}`;
+  return `${parts.join(', ')}. ${guardOf(b)}, fur: ${clean(b.fur)}. Cheeky adult humour, no text.${tail}`;
 };
+export const composePrompt = (id) => (bibleFor(id) ? promptFrom(id, bibleFor(id)) : null);
 
 // A teddy defaults to honey-brown. When the bible asks for another colour,
 // push brown away so the palette survives.
@@ -73,18 +88,25 @@ const NO_TEXT = '(text, lettering, letters, words, typography, title, caption:1.
 const NO_PEOPLE = '(human, man, woman, person, human face, human hands:1.3)';
 const PAINTERLY_NEG = 'photo, photograph, photorealistic, depth of field, bokeh';
 
-export const composeNegative = (id) => {
-  const b = bibleFor(id);
-  if (!b) return null;
+export const negativeFrom = (b) => {
   // A bear's own negative goes first and carries its own weight: what that
   // medium or scene tends to turn into (a pin-up for a jazz sleeve, a cat for
   // origami, a car for a lowrider mural).
   const plush = b.plush !== false;
-  const parts = [...(b.negative_extra ? [b.negative_extra] : []), ...(plush ? [] : [OBJECT_NEGATIVE]), NO_TEXT, NO_PEOPLE, BIBLES.negative];
+  // `negative_drop` takes a word out of the shared list for the one bear that
+  // needs it (a vampire's fangs against "sharp teeth").
+  const shared = BIBLES.negative.split(', ').filter((word) => !(b.negative_drop || []).includes(word)).join(', ');
+  const parts = [
+    ...(b.negative_extra ? [b.negative_extra] : []),
+    ...(plush && b.guard ? [BIBLES.negative_grown] : []),
+    ...(plush ? [] : [OBJECT_NEGATIVE]),
+    NO_TEXT, NO_PEOPLE, shared,
+  ];
   parts.push(b.painterly ? PAINTERLY_NEG : BIBLES.negative_photo_extra);
   if (plush && !BROWNISH.test(b.fur)) parts.push('brown fur, tan fur, honey fur');
   return parts.join(', ');
 };
+export const composeNegative = (id) => (bibleFor(id) ? negativeFrom(bibleFor(id)) : null);
 
 // Fooocus styles for bear plates. A bear's signature may name Fooocus style
 // presets that match its medium (Papercraft, Embroidery, Origami...). With
@@ -108,6 +130,9 @@ const apply = () => {
     const prompt = composePrompt(entry.id);
     if (!prompt) continue;
     Object.assign(entry, { prompt, negative_prompt: composeNegative(entry.id), styles: stylesFor(entry.id), ...BEAR_RENDER });
+    // The renderer puts the prefix in front of a prompt that lacks it, which
+    // would hand a grown bear the toy guard back, first in line.
+    entry.prefix = bibleFor(entry.id).guard ? '' : entry.prefix || 'bear';
     count += 1;
   }
   writeFileSync(mainPath, `${JSON.stringify(main, null, 2)}\n`);
@@ -123,8 +148,15 @@ const apply = () => {
     }
     writeFileSync(path, `${JSON.stringify(rows, null, 2)}\n`);
   }
+  // The cards that wait for a better picture carry their own signature.
+  const heldPath = join(ROOT, 'art/held/legacy-wave.json');
+  const held = JSON.parse(readFileSync(heldPath, 'utf8'));
+  for (const { card, signature, manifest } of held.cards) {
+    Object.assign(manifest, { prompt: promptFrom(card.id, signature), negative_prompt: negativeFrom(signature), styles: signature.styles || [], ...BEAR_RENDER });
+  }
+  writeFileSync(heldPath, `${JSON.stringify(held, null, 2)}\n`);
   const missing = Object.keys(BIBLES.bears).length - count;
-  console.log(`applied ${count} bear bibles${missing ? `, ${missing} bibles had no manifest row` : ''}`);
+  console.log(`applied ${count} bear bibles and ${held.cards.length} held ones${missing ? `, ${missing} bibles had no manifest row` : ''}`);
 };
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) apply();

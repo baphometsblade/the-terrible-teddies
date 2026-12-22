@@ -18,7 +18,9 @@ describe('the second night', () => {
   });
 
   it('keeps every new card between 45% and 56% over the field', () => {
-    const { rows } = simulateField({ games: 2400, seed: 20261107, deckSize: 10 });
+    // About 1,250 hands each. At 2,400 games it was 300, and a card two points
+    // inside the band could land outside it whenever the catalog grew.
+    const { rows } = simulateField({ games: 9600, seed: 20261107, deckSize: 10 });
     const ids = new Set(NIGHT_TWO_CARDS.map((c) => c.id));
     const mine = rows.filter((row) => ids.has(row.id));
     expect(mine).toHaveLength(NIGHT_TWO_CARDS.length);
@@ -27,5 +29,5 @@ describe('the second night', () => {
       expect(row.rate, `${row.name} is outside 45–56%.\n${report}`).toBeGreaterThanOrEqual(0.45);
       expect(row.rate, `${row.name} is outside 45–56%.\n${report}`).toBeLessThanOrEqual(0.56);
     }
-  });
+  }, 60000);
 });

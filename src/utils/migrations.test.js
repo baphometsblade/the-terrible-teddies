@@ -56,6 +56,13 @@ describe('supabase migrations reference only tables that get created', () => {
     expect(loadMigrations().length).toBeGreaterThanOrEqual(5);
   });
 
+  // supabase records a migration by its number alone. Two files that share one
+  // are one entry in its history, so the second is skipped or refused.
+  it('gives every migration a number of its own', () => {
+    const numbers = loadMigrations().map(({ file }) => file.split('_')[0]);
+    expect(numbers.filter((n, i) => numbers.indexOf(n) !== i)).toEqual([]);
+  });
+
   it('every foreign-key reference resolves to a table created by some migration (or a builtin schema)', () => {
     const migrations = loadMigrations();
     const allCreated = new Set();
