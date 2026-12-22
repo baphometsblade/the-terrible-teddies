@@ -8,8 +8,9 @@
 // gates pictures, not these lines (see nsfwArt.js).
 //
 // Left in docs/legacy-nsfw and out of this list, on purpose: non-consent
-// punchlines ("No Consent", "Forced Entry", "No Safe Word"), and Guard Cub,
-// a child-coded bear this game does not ship.
+// punchlines ("No Consent", "Forced Entry", "No Safe Word", a safe word
+// left on the bar, force with no agreement), and Guard Cub, a child-coded
+// bear this game does not ship. Consent-positive lines stay.
 
 export const BOOTH_MAX = 78;
 
@@ -114,7 +115,7 @@ export const BOOTH = {
       'Pleasure and pain, perfectly balanced!',
       "Showing them who's on top in this battle!",
       "That's how you hit all the right spots!",
-      'Fifty shades of bear right there!',
+      'Fifty kinds of filthy right there!',
       "That's the spot! Right there! Don't stop!",
       "Keep going at that pace and they'll finish early!",
       'Stuffed with passion and ready to release it all over you.',
@@ -151,10 +152,10 @@ export const BOOTH = {
       'Almost ready to submit!',
       'Ready for more punishment!',
       'Specializes in inflicting the kind of pain that makes you beg for more.',
-      'Dominates with a brutal force that leaves marks for days.',
+      'Dominates with the brutal force you begged to feel for days.',
       'Will leave you broken, bruised, and begging for another round.',
-      'Will make you submit in ways you never thought possible.',
-      "Will tear into you without mercy until you're leaking stuffing everywhere.",
+      'Will have you begging to submit in ways you never imagined.',
+      "Will tear into you as asked until you're leaking stuffing everywhere.",
       'Showing them who\'s on top in this battle!',
       'Getting rough in all the right ways!',
       'Punished with pleasure!',
@@ -165,7 +166,7 @@ export const BOOTH = {
       'MAKE IT HURT!',
       'PUNISH ME HARDER!',
       'Marks you asked for. Marks you got.',
-      'Safe word stays on the bar. The rest does not.',
+      'Safe word stays live. The rest still gets filthy.',
       'Rough, loud, and both of you are still grinning.',
     ],
   },
