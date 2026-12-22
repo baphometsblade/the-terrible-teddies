@@ -1,19 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { SAVE_WRITES_PER_WINDOW, SAVE_WRITE_WINDOW_SECS, TILL_NOTICE } from './saveEconomy';
+import { PREMIUM_PASS_GEMS, SAVE_WRITES_PER_WINDOW, SAVE_WRITE_WINDOW_SECS, TILL_NOTICE, TILL_REACH } from './saveEconomy';
 
-const sql = readFileSync(
-  resolve(process.cwd(), 'supabase/migrations/20261215200000_server_save_economy.sql'),
-  'utf8',
-);
+const migration = (name) => readFileSync(resolve(process.cwd(), 'supabase/migrations', name), 'utf8');
+const sql = migration('20261215200000_server_save_economy.sql');
 
-function body(name) {
+function body(name, from = sql) {
   const re = new RegExp(
     `CREATE\\s+OR\\s+REPLACE\\s+FUNCTION\\s+public\\.${name}\\s*\\(([\\s\\S]*?)\\)\\s*RETURNS[\\s\\S]*?\\$\\$([\\s\\S]*?)\\$\\$;`,
     'i',
   );
-  const match = re.exec(sql);
+  const match = re.exec(from);
   return match ? { params: match[1], body: match[2] } : null;
 }
 
@@ -80,5 +78,36 @@ describe('server save economy migration', () => {
     expect(sql).toMatch(/CREATE CONSTRAINT TRIGGER economy_credit_timed_grant/);
     expect(sql).toMatch(/AFTER INSERT ON public\.timed_coin_grants/);
     expect(sql).toMatch(/DEFERRABLE INITIALLY DEFERRED/);
+  });
+});
+
+// What the database does with it is checked on a real Postgres, by
+// scripts/check-migrations.sh.
+describe('save allowance migration', () => {
+  const allowance = migration('20261222120000_save_allowance.sql');
+
+  it('allows a day what the game trusts between two uploads', () => {
+    const caps = JSON.parse(/'(\{[\s\S]*?\})'::jsonb/.exec(body('economy_allowance', allowance).body)[1]);
+    const { doublerMs, ...amounts } = TILL_REACH;
+    expect(caps).toMatchObject(amounts);
+    expect(caps.doublerDays * 86_400_000).toBe(doublerMs);
+    expect(caps.passGems).toBe(PREMIUM_PASS_GEMS);
+  });
+
+  it('changes nothing else in the two functions it writes again', () => {
+    const put = body('put_player_save', allowance).body.replace('economy_take_upload', 'reconcile_uploaded_save');
+    expect(put).toBe(body('put_player_save').body);
+    const get = body('get_player_save', allowance).body.replace(/,\n\s*'gems_settled', true,\n\s*'writes', .*/, '');
+    expect(get).toBe(body('get_player_save').body);
+  });
+
+  it('adds nothing a client can call', () => {
+    const granted = [...allowance.matchAll(/GRANT EXECUTE ON FUNCTION public\.(\w+)/g)].map((m) => m[1]);
+    expect(granted.sort()).toEqual(['get_player_save', 'put_player_save']);
+    const made = [...allowance.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)/g)].map((m) => m[1]);
+    expect(made).toHaveLength(8);
+    for (const name of made) {
+      expect(allowance).toMatch(new RegExp(`REVOKE ALL ON FUNCTION public\\.${name}\\([^\\n]*FROM PUBLIC, anon`));
+    }
   });
 });

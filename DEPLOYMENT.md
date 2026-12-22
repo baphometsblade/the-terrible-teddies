@@ -120,6 +120,55 @@ To turn the feature off again, drop `get_player_save` and `put_player_save`:
 clients fall back to local-only saves at their next sign-in, and the rows in
 `player_saves` stay where they are.
 
+### Keep what players earn on their account (`20261222120000_save_allowance.sql`)
+
+**Apply this before opening the gem shop for real money.** The client may be
+deployed before or after it.
+
+`20261215200000_server_save_economy.sql` corrects every uploaded save to what
+the server's own ledgers can explain. They know battles, purchases, daily
+grants and pack receipts, but not Battle Pass tiles, challenges, level and
+plaque rewards, achievements or card stars, so all of those are missing from
+the account's copy. The client keeps them on the device that earned them; a
+second device never sees them, and a lost or cleared device loses them.
+
+This migration lets the account keep them:
+
+- **A daily allowance per account** (`economy_allowance()`: 100,000 coins,
+  1,500 gems, 25,000 XP, 500 of each pack, 20 cards) for gains the ledgers
+  cannot explain, set above every reward in the game put together. An honest
+  player never meets it. A typed-in balance gets at most one day's worth a
+  day, where the rule before gave it nothing: that is the price of keeping
+  honest rewards, and the reason nothing worth money may be granted from a
+  save alone.
+- **Gem books that follow the save.** Purchases, shortcut charges, refunds and
+  disputes are settled once, on the account, and `get_player_save()` /
+  `put_player_save()` answer `gems_settled: true`. Before it, a chargeback's
+  debt was forgotten as soon as a second device played, and a refunded buyer
+  could keep the gems.
+- **`writes`**: the last upload from each sign-in, which is how a device knows
+  that a save it sent as the page closed did arrive.
+
+What it does not do: rewards the account already lost since 20261215200000 are
+not in the database, so it cannot bring them back. A device that still holds
+them sends them up at its next save.
+
+Refusals over the allowance are logged in `save_tamper_log` with the reason
+`allowance`. Read those rather than the older `economy` rows, which that
+migration also wrote for ordinary rewards.
+
+`scripts/check-migrations.sh` replays it on a scratch PostgreSQL 16 and asserts
+the behaviour above, forged balances included.
+
+To apply it, paste the whole file into the SQL editor and run it once, or use
+`npm run deploy:supabase -- --dry-run` and then the same without `--dry-run`
+(it needs `SUPABASE_ACCESS_TOKEN`). `.github/workflows/deploy-supabase.yml`
+does the latter on a merge to `main`, but only once GitHub Actions can run on
+the account. Running the file again changes nothing.
+
+To check it worked: earn a level-up reward on one device, wait for *Saved to
+your account* in Settings, and sign in on another. The reward should be there.
+
 ### Deploy the Edge Functions
 
 ```bash

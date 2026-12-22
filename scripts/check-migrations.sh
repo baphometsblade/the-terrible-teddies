@@ -645,13 +645,14 @@ BEGIN
   END IF;
   v_rev := (r->>'rev')::bigint;
 
-  -- Inflated coins are clamped. The name on the same upload is kept.
+  -- Inflated coins get a day's allowance and no more. The name on the same
+  -- upload is kept.
   r := public.put_player_save(jsonb_build_object(
     'coins', 999999, 'gems', 10, 'level', 1, 'xp', 0,
     'ownedCards', jsonb_build_array(1, 2, 3),
     'playerName', 'Still Honest'
   ), v_rev);
-  IF NOT (r->>'ok')::boolean OR (r->'save'->>'coins')::int <> 100 THEN
+  IF NOT (r->>'ok')::boolean OR (r->'save'->>'coins')::int <> 100100 THEN
     RAISE EXCEPTION 'inflated coins were stored: %', r->'save'->>'coins';
   END IF;
   IF (r->>'clamped')::boolean IS NOT TRUE OR r->'save'->>'playerName' <> 'Still Honest' THEN
@@ -666,7 +667,7 @@ BEGIN
     'lastLoginDate', 'Wed Dec 15 2099',
     'playerName', 'Still Honest'
   ), v_rev);
-  IF (r->'save'->>'level')::int <> 1
+  IF (r->'save'->>'level')::int > 12        -- 25,000 XP, a day's allowance
      OR r->'save'->>'lastLoginDate' = 'Wed Dec 15 2099'
      OR EXISTS (
        SELECT 1 FROM pg_catalog.jsonb_array_elements_text(COALESCE(r->'save'->'ownedCards', '[]'::jsonb)) AS card(id)
@@ -725,7 +726,7 @@ BEGIN
   END IF;
   v_rev := (r->>'rev')::bigint;
 
-  -- Spent coins do not come back.
+  -- Spent coins do not come back, now that the day's allowance is used.
   r := public.put_player_save(jsonb_build_object('coins', 90, 'level', 1), v_rev);
   IF (r->'save'->>'coins')::int <> 90 THEN
     RAISE EXCEPTION 'a spend was refused: %', r->'save'->>'coins';
@@ -773,6 +774,172 @@ BEGIN
 
   RESET ROLE;
   RAISE NOTICE 'server save economy assertions passed';
+END $$;
+SQL
+
+echo "==> Asserting the save allowance BEHAVIOUR (rewards kept, a daily cap, gem books that follow the save)"
+"${PSQL[@]}" <<'SQL'
+-- One upload over the last: what `p_over` changes, on the save as it was sent.
+CREATE FUNCTION pg_temp.send(INOUT p_sent JSONB, p_over JSONB, OUT r JSONB) LANGUAGE plpgsql AS $$
+BEGIN
+  p_sent := p_sent || p_over;
+  r := public.put_player_save(p_sent, (public.get_player_save()->>'rev')::bigint);
+  IF NOT (r->>'ok')::boolean THEN RAISE EXCEPTION 'an upload was refused: %', r; END IF;
+END $$;
+
+DO $$
+DECLARE
+  v_u    UUID := 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee4';
+  v_sent JSONB;
+  v_want JSONB;
+  v_got  JSONB;
+  r      JSONB;
+BEGIN
+  INSERT INTO auth.users(id) VALUES (v_u) ON CONFLICT DO NOTHING;
+  INSERT INTO public.players(user_id, coins) VALUES (v_u, 0) ON CONFLICT (user_id) DO UPDATE SET coins = 0;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_u::text, 'role', 'authenticated')::text, true);
+
+  v_sent := '{"coins": 100, "gems": 10, "gemDebt": 0, "lastSyncedServerGems": 0, "pendingGemCharges": [],
+    "level": 10, "xp": 0, "seasonXP": 0, "cardPacks": 0, "premiumPacks": 0, "legendaryPacks": 0,
+    "ownedCards": [1, 2, 3], "cardStars": {}, "unlockedCosmetics": [], "claimedPlaques": [],
+    "instantOpen": false, "decksUnlocked": false, "hasBattlePassPremium": false}'::jsonb;
+  r := public.put_player_save(v_sent, 0);
+  IF NOT (r->>'ok')::boolean THEN RAISE EXCEPTION 'the first save was refused: %', r; END IF;
+
+  -- Rewards no ledger has are kept, all of them, and read back as they were.
+  v_want := jsonb_build_object('coins', 1000, 'gems', 45, 'xp', 60, 'seasonXP', 700,
+    'cardPacks', 2, 'premiumPacks', 1, 'legendaryPacks', 1, 'ownedCards', '[1, 2, 3, 66, "ck-top-up"]'::jsonb,
+    'cardStars', '{"1": 2}'::jsonb, 'unlockedCosmetics', '["gold-border"]'::jsonb,
+    'claimedPlaques', '["plaque_10"]'::jsonb, 'instantOpen', true, 'hasBattlePassPremium', true,
+    'coinDoublerExpiresAt', floor(extract(epoch FROM now()) * 1000)::bigint + 7200000);
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, v_want);
+  v_got := public.get_player_save();
+  IF NOT (r->'save') @> v_want OR NOT (v_got->'save') @> v_want OR (r->>'clamped')::boolean THEN
+    RAISE EXCEPTION 'earned rewards were dropped: put % get %', r, v_got;
+  END IF;
+  IF (v_got->>'gems_settled')::boolean IS NOT TRUE THEN RAISE EXCEPTION 'the save does not say its gems are settled'; END IF;
+
+  -- What is no reward is not: a star on a card not owned, a plaque above the
+  -- level, a cosmetic that is no id.
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"cardStars": {"1": 2, "77": 3}, "claimedPlaques": ["plaque_10", "plaque_50"], "unlockedCosmetics": ["gold-border", "<b>"]}');
+  IF r->'save'->'cardStars' <> '{"1": 2}' OR r->'save'->'claimedPlaques' <> '["plaque_10"]'
+     OR r->'save'->'unlockedCosmetics' <> '["gold-border"]' OR NOT (r->>'clamped')::boolean THEN
+    RAISE EXCEPTION 'something that is no reward was stored: %', r->'save';
+  END IF;
+  v_sent := v_sent || '{"cardStars": {"1": 2}, "claimedPlaques": ["plaque_10"], "unlockedCosmetics": ["gold-border"]}';
+
+  -- Coins the ledger paid and the device has spent are not paid again.
+  UPDATE public.players SET coins = coins + 60 WHERE user_id = v_u;
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"coins": 900}');
+  IF public.get_player_save()->'save'->>'coins' <> '900' THEN
+    RAISE EXCEPTION 'spent coins came back on a read: %', public.get_player_save()->'save'->>'coins';
+  END IF;
+
+  -- A purchase: the next reader has it, once, with a mark that says so. The
+  -- largest bundle is no stranger to it.
+  INSERT INTO public.user_gems(user_id, gems, total_purchased) VALUES (v_u, 3750, 3750);
+  v_got := public.get_player_save()->'save';
+  IF (v_got->>'gems')::int <> 3795 OR (v_got->>'lastSyncedServerGems')::int <> 3750 THEN
+    RAISE EXCEPTION 'a purchase was not read with its mark: %', v_got;
+  END IF;
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"gems": 3795, "lastSyncedServerGems": 3750}');
+  v_got := public.get_player_save()->'save';
+  IF (r->>'clamped')::boolean OR (v_got->>'gems')::int <> 3795 THEN
+    RAISE EXCEPTION 'a credited purchase was refused or paid twice: %', v_got;
+  END IF;
+
+  -- A shortcut charged on the server after the save had paid for it, with
+  -- another whose charge has not come: only the mark moves.
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"gems": 3665, "pendingGemCharges": [50, 80]}');
+  UPDATE public.user_gems SET gems = 3670 WHERE user_id = v_u;
+  v_got := public.get_player_save()->'save';
+  IF (v_got->>'gems')::int <> 3665 OR (v_got->>'lastSyncedServerGems')::int <> 3670 OR v_got->'pendingGemCharges' <> '[50]' THEN
+    RAISE EXCEPTION 'a charge the save had paid was taken again: %', v_got;
+  END IF;
+
+  -- A refund takes the gems, and what was spent of them is owed. Winning the
+  -- dispute puts them back.
+  UPDATE public.user_gems SET gems = 0 WHERE user_id = v_u;
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"gems": 165, "lastSyncedServerGems": 3670, "pendingGemCharges": []}');
+  v_got := public.get_player_save()->'save';
+  IF (v_got->>'gems')::int <> 0 OR (v_got->>'gemDebt')::int <> 3505 THEN
+    RAISE EXCEPTION 'a refund was not taken back: %', v_got;
+  END IF;
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"gems": 0, "gemDebt": 3505, "lastSyncedServerGems": 0}');
+  UPDATE public.user_gems SET gems = 3670 WHERE user_id = v_u;
+  v_got := public.get_player_save()->'save';
+  IF (v_got->>'gems')::int <> 165 OR (v_got->>'gemDebt')::int <> 0 THEN
+    RAISE EXCEPTION 'a won dispute did not come back through the debt: %', v_got;
+  END IF;
+
+  -- Books that forget the purchase, or the debt, do not mint gems past the
+  -- day's allowance (35 of it went on the rewards above, 500 on the pass).
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"gems": 165, "gemDebt": 0, "lastSyncedServerGems": 0}');
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"gems": 3835, "lastSyncedServerGems": 0}');
+  v_got := public.get_player_save()->'save';
+  IF (v_got->>'gems')::int - (v_got->>'gemDebt')::int > 165 + 1500 OR NOT (r->>'clamped')::boolean THEN
+    RAISE EXCEPTION 'forged gem books minted gems: %', v_got;
+  END IF;
+
+  -- Nor do gems that a made-up mark, debt or charge stands beside turn into
+  -- coins and packs when the next upload is without them.
+  FOR v_want IN SELECT * FROM jsonb_array_elements('[{"lastSyncedServerGems": 1000000}, {"gemDebt": 1000000}]') LOOP
+    v_got := public.get_player_save()->'save';
+    v_sent := v_sent || jsonb_build_object('gems', v_got->'gems', 'gemDebt', v_got->'gemDebt',
+      'lastSyncedServerGems', v_got->'lastSyncedServerGems', 'pendingGemCharges', '[]'::jsonb, 'coins', 900, 'legendaryPacks', 1);
+    SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{}');
+    SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, v_want || jsonb_build_object('gems', (v_sent->>'gems')::int + 1000000));
+    SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, jsonb_build_object('gems', v_got->'gems', 'gemDebt', 0,
+      'lastSyncedServerGems', v_got->'lastSyncedServerGems', 'coins', 900, 'legendaryPacks', 40000));
+    IF (r->'save'->>'legendaryPacks')::int > 501 THEN
+      RAISE EXCEPTION 'made-up gems bought packs: %', r->'save'->>'legendaryPacks';
+    END IF;
+  END LOOP;
+  UPDATE public.economy_wallet SET allow_day = NULL WHERE user_id = v_u;
+  v_sent := v_sent || '{"legendaryPacks": 1}';
+
+  -- The last write of each page, newest last.
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"writeId": "phone1-1"}');
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"writeId": "laptop1-1"}');
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"writeId": "laptop1-2"}');
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"writeId": "<b>"}');
+  IF public.get_player_save()->'writes' <> '["phone1-1", "laptop1-2"]' THEN
+    RAISE EXCEPTION 'the last writes are wrong: %', public.get_player_save()->'writes';
+  END IF;
+
+  -- The allowance is a day's: it runs out, says so in the log, and is whole
+  -- again tomorrow. (It was put back to whole just now.)
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"coins": 60000}');
+  IF (r->'save'->>'coins')::int <> 60000 THEN RAISE EXCEPTION 'a day''s coins were refused: %', r->'save'->>'coins'; END IF;
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"coins": 120000}');
+  IF (r->'save'->>'coins')::int NOT BETWEEN 99000 AND 101000 THEN
+    RAISE EXCEPTION 'the day''s allowance did not hold: %', r->'save'->>'coins';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.save_tamper_log WHERE user_id = v_u AND reason = 'allowance' AND detail->'refused' ? 'coins') THEN
+    RAISE EXCEPTION 'coins past the allowance were not logged';
+  END IF;
+  -- Cards that no receipt explains: twenty a day.
+  v_want := (SELECT jsonb_agg(n) FROM generate_series(1, 40) AS n);
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, jsonb_build_object('ownedCards', (v_sent->'ownedCards') || v_want));
+  IF jsonb_array_length(r->'save'->'ownedCards') <> 5 + 20 THEN
+    RAISE EXCEPTION 'the day''s cards did not hold: %', r->'save'->'ownedCards';
+  END IF;
+  UPDATE public.economy_wallet SET allow_day = allow_day - 1 WHERE user_id = v_u;
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"coins": 120000}');
+  IF (r->'save'->>'coins')::int <> 120000 OR jsonb_array_length(r->'save'->'ownedCards') <> 42 THEN
+    RAISE EXCEPTION 'a new day had no allowance: %', r->'save';
+  END IF;
+
+  -- A reset goes up as it is.
+  v_want := '{"coins": 500, "level": 1, "xp": 0, "seasonXP": 0, "cardPacks": 0, "ownedCards": [1, 2],
+    "cardStars": {}, "claimedPlaques": [], "hasBattlePassPremium": false}';
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, v_want);
+  IF NOT (public.get_player_save()->'save') @> v_want OR public.get_player_save()->'save'->'cardStars' <> '{}'
+     OR jsonb_array_length(public.get_player_save()->'save'->'ownedCards') <> 2 THEN
+    RAISE EXCEPTION 'a reset did not hold: %', public.get_player_save();
+  END IF;
+
+  RAISE NOTICE 'save allowance assertions passed';
 END $$;
 SQL
 
@@ -3967,7 +4134,8 @@ echo "==> Migrations apply cleanly and the security properties hold"
 # only in the client fails here until its migration adds the rows.
 client_ids="$(node --input-type=module <<'NODE'
 import { readFileSync, readdirSync } from 'node:fs';
-const files = ['src/stores/gameStore.js', ...readdirSync('src/data').map((n) => `src/data/${n}`)];
+// The house's own cards (opponentRoster.js) are Chuck's: no pack holds them.
+const files = ['src/stores/gameStore.js', ...readdirSync('src/data').filter((n) => n !== 'opponentRoster.js').map((n) => `src/data/${n}`)];
 const ids = new Set();
 const pat = /\{\s*id:\s*(\d+|'[^']+')[\s\S]*?rarity:\s*'(\w+)'/g;
 for (const f of files) {
