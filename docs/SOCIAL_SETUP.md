@@ -128,6 +128,17 @@ is the "missing, new client live" column below, with nothing in the game to say
 why. The repair is to fix the cause and run the workflow or the script again: it
 carries on from the refused file.
 
+The script orders files by name, and the economy files and the series were
+written apart. On a project that holds the economy files and not the series, the
+series' files are pending and a run applies them after those: `20261212110200`
+puts the older `sync_battle_result` over the one `20261215190000` wrote, until
+`20261222130000` puts the current one back, and `20261212150300` writes an
+export that does not carry the economy until `20261222130100` replaces it. Both
+of those come last in the same run, so a run that finishes ends on the right
+bodies. One that stops in between leaves the older `sync_battle_result`, which
+takes the client's word for the win and for its coins, so finish it rather than
+leave it half done.
+
 The table says what a player meets if a series file is missing while the new
 client is live (the usual order, because Vercel goes first) and what an old tab
 does once a file is applied.
