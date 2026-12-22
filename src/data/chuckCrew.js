@@ -23,13 +23,13 @@ export const CHUCK_CARDS = [
     id: 'ck-offduty', ladderId: 173, set: 'chuck', tribe: 'house',
     art: '/cards/ck-offduty.webp', artThumb: '/cards/thumbs/ck-offduty.webp',
     name: 'Off-Duty Chuck', attack: 3, defense: 3, type: 'action', cost: 4, ability: 'cutoff', rarity: 'rare',
-    description: 'Shirt half off, standards gone. He still takes the bottle away.',
+    description: 'Shirt off, standards off, swim shorts pending. He still takes your bottle away.',
   },
   {
     id: 'ck-rita', ladderId: 174, set: 'chuck', tribe: 'house',
     art: '/cards/ck-rita.webp', artThumb: '/cards/thumbs/ck-rita.webp',
     name: 'Regular Rita', attack: 2, defense: 2, type: 'action', cost: 2, ability: 'none', rarity: 'common',
-    description: 'She has a stool, a tab, and opinions about your mouth.',
+    description: 'Same stool since 1979, same tab, and she has outlived three barmen and a carpet.',
   },
   {
     id: 'ck-tabitha', ladderId: 175, set: 'chuck', tribe: 'house',
@@ -47,7 +47,7 @@ export const CHUCK_CARDS = [
     id: 'ck-top-up', ladderId: 177, set: 'chuck',
     art: '/cards/ck-top-up.webp', artThumb: '/cards/thumbs/ck-top-up.webp',
     name: 'Top-Up', attack: 0, defense: 0, type: 'special', cost: 3, effect: 'topUp', amount: 2, rarity: 'uncommon',
-    description: 'He tops the glass, then the rest of you. He calls it hospitality.',
+    description: 'He tops the glass, then the rest of you. Regulars ask for a double.',
   },
   {
     id: 'ck-cut-off', ladderId: 178, set: 'chuck',
@@ -59,7 +59,7 @@ export const CHUCK_CARDS = [
     id: 'ck-on-the-tab', ladderId: 179, set: 'chuck',
     art: '/cards/ck-on-the-tab.webp', artThumb: '/cards/thumbs/ck-on-the-tab.webp',
     name: 'On the Tab', attack: 0, defense: 0, type: 'special', cost: 1, effect: 'onTab', amount: 2, rarity: 'common',
-    description: 'Two cards now. The bill comes due, and he watches you pay it.',
+    description: 'Two cards now. The bill comes later. So does Chuck, and he wants that on record.',
   },
   {
     id: 'ck-quiet-word', ladderId: 180, set: 'chuck',

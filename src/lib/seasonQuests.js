@@ -23,7 +23,7 @@ export const SEASON_QUESTS = Object.freeze([
   {
     id: 'nl-pack',
     seasonId: 'naughty-list',
-    name: 'Open the present',
+    name: 'Unwrap it with your teeth',
     line: 'Open 1 pack while the party is on.',
     stat: 'packs',
     target: 1,
