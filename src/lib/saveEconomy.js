@@ -809,6 +809,8 @@ export const ACCOUNT_FIELDS = Object.freeze([...SERVER_FIELDS, 'claimedPlaques']
 const FLAGS = ['decksUnlocked', 'storageUnlocked', 'bonusDeckSlot', 'instantOpen', 'hasBattlePassPremium'];
 const LISTS = ['ownedCards', 'unlockedCosmetics', 'claimedPlaques'];
 const list = (save, key) => (Array.isArray(save?.[key]) ? save[key] : []);
+/** What a save has or has not: given a second time, it changes nothing. */
+export const HELD_ONCE = Object.freeze([...LISTS, ...FLAGS, 'cardStars', 'coinDoublerExpiresAt']);
 const missing = (from, than) => {
   const held = new Set(than.map(String));
   return from.filter((item) => !held.has(String(item)));
@@ -842,6 +844,29 @@ export function shortfall(mine, account) {
   const nothing = xp === 0 && doubler === 0 && flags.length === 0
     && [amounts, lists, stars].every((part) => Object.keys(part).length === 0);
   return nothing ? null : { amounts, xp, lists, flags, stars, doubler, seasonKey: mine?.seasonKey ?? null };
+}
+
+/**
+ * A shortfall, or as much of it as `held`, a later one against the same copy,
+ * still has: what the player spent in between is not owed to them again.
+ */
+export function stillOwed(owed, held) {
+  if (!owed || !held) return null;
+  const least = (a, b) => Object.fromEntries(
+    Object.keys(a).filter((key) => key in b).map((key) => [key, Math.min(a[key], b[key])]),
+  );
+  return {
+    amounts: least(owed.amounts, held.amounts),
+    xp: Math.min(owed.xp, held.xp),
+    lists: Object.fromEntries(Object.entries(owed.lists).map(([key, ids]) => {
+      const now = new Set((held.lists[key] ?? []).map(String));
+      return [key, ids.filter((id) => now.has(String(id)))];
+    })),
+    flags: owed.flags.filter((key) => held.flags.includes(key)),
+    stars: least(owed.stars, held.stars),
+    doubler: Math.min(owed.doubler, held.doubler),
+    seasonKey: owed.seasonKey,
+  };
 }
 
 /**

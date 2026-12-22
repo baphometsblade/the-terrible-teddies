@@ -17,7 +17,7 @@ const server = {
     this.calls = [];
     this.clampSave = null;   // the save as the server keeps it
     this.projectSave = null; // and as it reads it back
-    this.settled = false;    // whether it says its gems and their mark agree
+    this.settled = false;    // 20261222120000_save_allowance.sql: gems_settled and writes
     this.gems = 500;         // bought gems on the account's books (user_gems)
   },
   // Another device writing to the account, through the same rules, under a
@@ -28,7 +28,9 @@ const server = {
   store(uid, save) {
     const row = this.rows.get(uid);
     const rev = (row?.rev ?? 0) + 1;
-    this.rows.set(uid, { rev, save: JSON.parse(JSON.stringify(save)), updated_at: new Date().toISOString() });
+    const page = (id) => id.split('-')[0];
+    const writes = [...(row?.writes ?? []).filter((id) => page(id) !== page(save.writeId ?? '')), ...(save.writeId ? [save.writeId] : [])];
+    this.rows.set(uid, { rev, save: JSON.parse(JSON.stringify(save)), updated_at: new Date().toISOString(), writes });
     return rev;
   },
   failure() {
@@ -50,7 +52,7 @@ const server = {
       error: null,
       status: 200,
     };
-    if (this.settled) answer.data.gems_settled = true;
+    if (this.settled) Object.assign(answer.data, { gems_settled: true, writes: row?.writes ?? [] });
     // Another device writing just after this read was answered.
     const after = this.afterGet;
     this.afterGet = null;
@@ -1344,6 +1346,83 @@ describe('two devices', () => {
     expect(cloudPayload(server.rows.get(A).save).totalBattles).toBe(22);
     expect(titles()).toEqual([]);
     expect(readBackup(A).level).toBe(9);
+  });
+
+  // A page closed in the middle of a battle: the loss goes as it closes.
+  const closeUnheard = async (name) => {
+    server.mode = 'lose-answer';
+    useGameStore.setState({ totalBattles: get().totalBattles + 1, totalLosses: get().totalLosses + 1 });
+    await saveNow();
+    server.mode = 'ok';
+    putDown(name);
+  };
+  // The migration is applied: it keeps what a save says, and names the writes.
+  const migrate = () => {
+    server.clampSave = null;
+    server.projectSave = null;
+    server.settled = true;
+  };
+
+  it('a last send that landed unheard is in the account: nothing to argue over, or to pay again', async () => {
+    await pickUp('phone');
+    get().addCoins(2000);
+    get().addGems(30);
+    useGameStore.setState({ ownedCards: [...get().ownedCards, 66] });
+    await saveNow();                          // held here: the live rules refuse them
+    migrate();
+    await closeUnheard('phone');
+    const phone = get();
+
+    await pickUp('laptop');
+    expect(get().coins).toBe(phone.coins);
+    win();
+    await saveNow();
+    win();
+    await saveNow();
+    putDown('laptop');
+
+    expect(await pickUp('phone')).toBe('adopted');
+    expect(titles()).toEqual(['Save loaded from your account']);
+    expect(readBackup(A)).toBeNull();
+    expect([get().coins, get().gems]).toEqual([phone.coins, phone.gems]);
+    expect(get().totalBattles).toBe(phone.totalBattles + 2);
+    expect(get().ownedCards.filter((id) => id === 66)).toHaveLength(1);
+  });
+
+  it('and one that did not land is not taken for one that did', async () => {
+    migrate();
+    await pickUp('phone');
+    server.mode = 'offline';
+    win();
+    await saveNow();
+    server.mode = 'ok';
+    putDown('phone');
+    await pickUp('laptop');
+    win();
+    win();
+    await saveNow();
+    putDown('laptop');
+    await pickUp('phone');
+    expect(titles()).toEqual(['Two saves didn’t match']);
+    expect(readBackup(A)).not.toBeNull();
+  });
+
+  it('rewards the account lacks come back less what was spent of them since', async () => {
+    await pickUp('phone');
+    get().addCoins(2000);
+    await saveNow();
+    get().spendCoins(1600);
+    await closeUnheard('phone');
+    const held = get().coins;
+    await pickUp('laptop');
+    const account = get().coins;
+    expect(account).toBeLessThan(held);
+    win();
+    win();
+    await saveNow();
+    putDown('laptop');
+    await pickUp('phone');
+    expect(get().coins).toBe(held);
   });
 
   it('a claim date the account holds from another time zone is not claimed again and again', async () => {

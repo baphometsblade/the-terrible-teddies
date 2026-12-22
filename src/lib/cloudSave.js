@@ -4,12 +4,12 @@ import {
 } from '@/stores/gameStore';
 import {
   CLOUD_FIELDS, cloudPayload, saveHash, hasUnsyncedChanges, pick, isSaveObject,
-  readJSON, writeJSON, seenHashes, remember, newLineage, syncedKey,
+  readJSON, writeJSON, seenHashes, remember, newLineage, syncedKey, sentKey,
 } from './saveBinding';
 import { getPlayerSave, putPlayerSave, putPlayerSaveKeepalive, readServerGems } from '@/utils/supabaseClient';
 import { toast } from '@/components/ui/use-toast';
 import {
-  ACCOUNT_FIELDS, SERVER_FIELDS, TILL_BUSY, TILL_NOTICE, addShortfall, settleTill, shortfall,
+  ACCOUNT_FIELDS, HELD_ONCE, SERVER_FIELDS, TILL_BUSY, TILL_NOTICE, addShortfall, settleTill, shortfall, stillOwed,
 } from '@/lib/saveEconomy';
 
 /**
@@ -151,13 +151,14 @@ const rollStoreForward = () => {
 // only believed while its fingerprint is the store's cloudSyncedHash, so a
 // record another tab or account left behind is never mistaken for this one.
 // `account`: the server's copy of it, kept with it when that one holds less.
-const recordSynced = (uid, hash, payload, account = null) => (
+const recordSynced = (uid, hash, payload, account = null) => {
   writeJSON(syncedKey(uid), {
     hash,
     save: payload,
     ...(account && shortfall(payload, account) ? { short: true, account: pick(account, ACCOUNT_FIELDS) } : {}),
-  })
-);
+  });
+  writeJSON(sentKey(uid), null);
+};
 const syncedRecord = (uid, hash) => {
   const r = uid && hash ? readJSON(syncedKey(uid)) : null;
   return r && r.hash === hash ? r : null;
@@ -167,14 +168,16 @@ export const lastSyncedSave = (uid, hash) => {
   return r && isSaveObject(r.save) && saveHash(r.save) === hash ? r.save : null;
 };
 
-// What the account's copy lacked when the two were last in step. Both are
-// brought up to today first: a season that has ended since paid its tiers out
-// as coins and packs, on the account's copy as on this one.
-const owedSinceSync = (uid, hash) => {
+// What the account's copy lacked when the two were last in step, less what
+// this device (`payload`) has spent of it since. All are brought up to today
+// first: a season that has ended since paid its tiers out as coins and packs,
+// on the account's copy as on this one.
+const owedSinceSync = (uid, hash, payload) => {
   const save = lastSyncedSave(uid, hash);
   const account = syncedRecord(uid, hash)?.account;
   if (!save || !isSaveObject(account)) return null;
-  return shortfall(rollForward(save), rollForward({ ...save, ...account }));
+  const theirs = rollForward({ ...save, ...account });
+  return stillOwed(shortfall(rollForward(save), theirs), shortfall(rollForward(payload), theirs));
 };
 
 // The save an upload's gains are measured from (settleTill): the last one the
@@ -189,12 +192,30 @@ const baseline = (uid, hash) => {
 // how this device knows a save on the account as its own when the answer never
 // came (the page is often gone before a keepalive is answered) and the server
 // has corrected the amounts in it since. Noted before sending, for the same
-// reason.
-const signed = (uid, payload) => {
-  const writeId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-  remember(uid, writeId);
+// reason, and with the save itself until an answer comes (landedUnheard).
+// The first part is this sign-in's: the server names the last write of each.
+const signed = (c, payload) => {
+  c.writes += 1;
+  const writeId = `${c.page}-${c.writes.toString(36)}`;
+  remember(c.uid, writeId);
+  writeJSON(sentKey(c.uid), [...sentSince(c.uid).slice(-2), { writeId, save: payload }]);
   return { ...payload, writeId };
 };
+const sentSince = (uid) => {
+  const sent = readJSON(sentKey(uid));
+  return Array.isArray(sent) ? sent.filter((w) => isSaveObject(w?.save)) : [];
+};
+
+/**
+ * The newest save this device sent that the account took, when no answer said
+ * so and another device has written over it since. A page that closes in the
+ * middle of a battle sends the loss as it goes and never hears back: without
+ * this, that send read as a change the account had not got, which made it
+ * "Two saves didn't match" once the other device had played. `server.writes`
+ * is empty before 20261222120000_save_allowance.sql.
+ */
+const landedUnheard = (uid, server) => sentSince(uid).reverse()
+  .find((w) => w.writeId !== server.writeId && server.writes.includes(w.writeId))?.save ?? null;
 
 // ---------------------------------------------------------------------------
 // The decision
@@ -258,7 +279,13 @@ const toMs = (iso) => {
 const validGet = (d) => (
   isSaveObject(d) && Number.isSafeInteger(d.rev) && d.rev >= 0
     && (d.save === null || isSaveObject(d.save)) && (d.rev === 0) === (d.save === null)
-    ? { rev: d.rev, save: d.save, updatedAt: toMs(d.updated_at), gemsSettled: d.gems_settled === true }
+    ? {
+      rev: d.rev,
+      save: d.save,
+      updatedAt: toMs(d.updated_at),
+      gemsSettled: d.gems_settled === true,
+      writes: Array.isArray(d.writes) ? d.writes : [],
+    }
     : null
 );
 
@@ -539,7 +566,8 @@ const countedGems = async (uid, res) => {
 const adopt = (c, server, gemMark) => {
   const { cloudSyncedHash } = useGameStore.getState();
   const was = lastSyncedSave(c.uid, cloudSyncedHash);
-  const next = normalizeSave(addShortfall(server.payload, owedSinceSync(c.uid, cloudSyncedHash), {
+  const owed = owedSinceSync(c.uid, cloudSyncedHash, cloudPayload(useGameStore.getState()));
+  const next = normalizeSave(addShortfall(server.payload, owed, {
     afterReset: (server.payload.resetCount ?? 0) > (was?.resetCount ?? 0),
   }));
   if (gemMark !== null) {
@@ -565,7 +593,7 @@ const adopt = (c, server, gemMark) => {
 };
 
 const describeServer = (res) => {
-  if (res.save === null) return { rev: res.rev, hash: null, progress: 0, payload: null, updatedAt: null, writeId: null };
+  if (res.save === null) return { rev: res.rev, hash: null, progress: 0, payload: null, updatedAt: null, writeId: null, writes: [] };
   const payload = cloudPayload(normalizeSave(res.save));
   return {
     rev: res.rev,
@@ -574,6 +602,7 @@ const describeServer = (res) => {
     payload,
     updatedAt: res.updatedAt,
     writeId: res.save.writeId ?? null,
+    writes: res.writes,
   };
 };
 
@@ -615,7 +644,7 @@ async function push(c, { base = null, conflicts = 0, inner = false } = {}) {
   c.pushing = true;
   let res;
   try {
-    res = classifyRpc(await putPlayerSave(signed(c.uid, payload), base ?? state.cloudRev), validPut);
+    res = classifyRpc(await putPlayerSave(signed(c, payload), base ?? state.cloudRev), validPut);
   } finally {
     c.pushing = false;
   }
@@ -712,6 +741,14 @@ async function decide(c, trigger, conflicts = 0, inner = false) {
   };
   let stop = interrupted();
   if (stop) return stop;
+  const landed = landedUnheard(c.uid, server);
+  if (landed) {
+    // Its amounts are the account's now. Past a day's allowance some may not
+    // be, but added again they could be paid twice; a card could not.
+    const { cloudRev, cloudSyncedAt, cloudSyncedHash } = useGameStore.getState();
+    const lacked = pick(syncedRecord(c.uid, cloudSyncedHash)?.account ?? landed, HELD_ONCE);
+    commitMeta(c, cloudRev, saveHash(landed), landed, cloudSyncedAt, { ...landed, ...lacked });
+  }
   let gemMark = null;
   let judged = judge();
   if (judged.verdict.action === 'adopt' && !res.gemsSettled) {
@@ -817,7 +854,7 @@ function flush(reason) {
   const before = baseline(c.uid, state.cloudSyncedHash);
   c.flushedHash = hash;
   setStatus({ phase: 'saving' });
-  c.flushing = putPlayerSaveKeepalive(signed(c.uid, payload), state.cloudRev, c.token)
+  c.flushing = putPlayerSaveKeepalive(signed(c, payload), state.cloudRev, c.token)
     .then((raw) => {
       if (c !== ctx) return;
       const res = classifyRpc(raw, validPut);
@@ -952,6 +989,8 @@ export function startCloudSync({ userId, accessToken = null, onSettled = null })
     uid: userId,
     token: accessToken,
     onSettled,
+    page: Math.random().toString(36).slice(2, 12).padEnd(10, '0'),
+    writes: 0,
     available: true,
     queue: Promise.resolve(),
     wantDecision: false,

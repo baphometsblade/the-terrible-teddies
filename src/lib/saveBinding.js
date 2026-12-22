@@ -135,6 +135,8 @@ export const newLineage = (uid, from = []) => writeSeen(uid, from);
 // when the account was left holding less than that, `short` and `account` (its
 // copy of the fields it corrects). cloudSave.js writes it and reads it back.
 export const syncedKey = (uid) => `terrible-teddies-cloud-synced:${uid}`;
+// What this device has sent since, and had no answer to yet.
+export const sentKey = (uid) => `terrible-teddies-cloud-sent:${uid}`;
 
 /**
  * Whether the account's copy of the save with fingerprint `hash` holds less
