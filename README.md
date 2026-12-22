@@ -41,19 +41,25 @@ not age verification.
   moved on, the save with more progress is kept and the other stays on the
   device as a backup Settings can switch to. The server cuts each upload down
   to what its own ledgers explain, plus a daily allowance for the rewards no
-  ledger knows (Battle Pass tiers, challenges, achievements), so a balance
-  typed into the browser gains at most that allowance a day.
+  ledger knows (Battle Pass tiers, challenges, achievements), so once an
+  account has a first save, a balance typed into the browser gains at most that
+  allowance a day. The first save an account uploads is its baseline and is
+  kept as it is, up to a ceiling for each field, and so is a save the account
+  already held when the economy migrations ran (`DEPLOYMENT.md`, B10).
 
 ## Tech stack
 
 - **React 18 + Vite** SPA, Tailwind CSS, Framer Motion, Howler
 - **A small entry, a lazy game**: `src/main.jsx` carries the public landing,
   the gate that holds the age door, and the crash screen. The door's scene, the
-  legal pages, the account client (supabase-js) and the game are lazy chunks,
-  fetched while the door is up, or at once for a device that has already
-  passed it (`src/components/DoorGate.jsx`, `src/components/GameShell.jsx`).
-  `npm run build` fails when that entry chunk, gzipped, is over its budget
-  (`src/lib/entryBudget.js`)
+  legal pages, the shell (the account provider, with supabase-js, and the
+  notices around the game) and the game are lazy chunks. `DoorGate` fetches the
+  shell while the door is up, or at once for a device that has already passed
+  it, and the shell asks for the game when it renders; the door's scene is
+  fetched only by a device that is shown the door, and the legal pages only at
+  `/terms` and `/privacy` (`src/components/DoorGate.jsx`,
+  `src/components/GameShell.jsx`). `npm run build` fails when that entry chunk,
+  gzipped, is over its budget (`src/lib/entryBudget.js`)
 - **Zustand** (persisted) as the single source of truth for game state
 - **Supabase**: auth (with password reset), Postgres (RLS) for cloud saves, the
   leaderboard, purchases and Pub Brawl, and Edge Functions (Deno) for Pub Brawl,
@@ -209,6 +215,7 @@ through a view that exposes only ranking columns, and a Pub Brawl match is owned
 by the server: it checks every move and keeps the clock. A fight the server
 dealt is paid only after `verify-house-reward` replays it, the coins and the
 timed bonuses are computed in the database, and an uploaded save is corrected
-to what the server's ledgers and a daily allowance explain; a client that
-carries no locked deal still reports a result on its own word, braked, until
-those older paths are removed. Details in `DEPLOYMENT.md`.
+to what the server's ledgers and a daily allowance explain (an account's first
+save is the baseline, and is only clamped to a ceiling for each field); a client
+that carries no locked deal still reports a result on its own word, braked,
+until those older paths are removed. Details in `DEPLOYMENT.md`.
