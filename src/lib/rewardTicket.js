@@ -9,7 +9,8 @@ export const LADDER_RETRY_MS = 16_000;
 // The results the server has not answered for yet: { ticketId, actions, at,
 // owner, tries, next }. `owner` is the account the fight was dealt for, `at`
 // when the result was first put here, and `next` when it may be sent again
-// after `tries` that failed. houseClient.js writes and sends them. The reading
+// after `tries` that failed. One that is `paid` has no actions left to send
+// and waits for its bonus. houseClient.js writes and sends them. The reading
 // is here because this module is on the boot path anyway (the store imports
 // packSync), so a sign-in can tell whether there is anything to send before it
 // fetches the code that sends it.

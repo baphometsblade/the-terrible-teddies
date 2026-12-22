@@ -136,14 +136,26 @@ async function sendResult({ ticketId, actions, owner }, forUserId) {
     editRow(ticketId, (row) => ({ ...row, notFor: [...(row.notFor || []), forUserId] }));
     return data;
   }
-  editRow(ticketId, () => null);
-  // The replay paid the base. The doubler and the night scale, if either is
-  // due, are a second grant that ignores any amount this client would name.
-  // A loss receipt has no reason and still paid the consolation, so it asks too.
+  // A loss receipt has no reason and still paid the consolation, so it has a
+  // bonus to ask for too.
   if (!data.reason || data.reason === 'capped') {
-    claimVerifiedFightBonus(ticketId).catch(() => {});
+    editRow(ticketId, ({ at }) => ({ ticketId, at, owner: forUserId, paid: true }));
+    askForBonus(ticketId, forUserId);
+  } else {
+    editRow(ticketId, () => null);
   }
   return data;
+}
+
+// The replay paid the base. The doubler and the night scale, if either is
+// due, are a second grant that ignores any amount this client would name. The
+// row stays until this is answered, and only this is asked again. Not waited
+// for: no deal depends on it, since a paid ticket is not closed by the next.
+function askForBonus(ticketId, forUserId) {
+  claimVerifiedFightBonus(ticketId, forUserId).then((grant) => {
+    if (grant) editRow(ticketId, () => null);
+    else retryLater(ticketId);
+  });
 }
 
 /**
@@ -162,7 +174,10 @@ export async function flushHouseRewards({ force = false } = {}) {
     && (force || Date.now() >= (row.next ?? row.at + REWARD_RETRY_MS)));
   // For the account this started with, all of them: the session can change
   // between two, and the rest then stay (invoke).
-  for (const row of due) await sendResult(row, row.owner ?? uid);
+  for (const row of due) {
+    if (row.paid) askForBonus(row.ticketId, row.owner ?? uid);
+    else await sendResult(row, row.owner ?? uid);
+  }
 }
 
 function bindHideFlush() {

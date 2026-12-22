@@ -6,7 +6,7 @@ import { HOUSE_QUEUE_KEY } from '@/lib/rewardTicket';
 import { useHouseRewards } from './useHouseRewards';
 
 vi.mock('@/utils/supabaseClient', () => ({
-  supabase: { auth: { getSession: vi.fn() }, functions: { invoke: vi.fn() } },
+  supabase: { auth: { getSession: vi.fn() }, functions: { invoke: vi.fn() }, rpc: vi.fn() },
 }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -38,6 +38,7 @@ beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
   supabase.functions.invoke.mockResolvedValue({ data: { ok: true, replay: false }, error: null });
+  supabase.rpc.mockResolvedValue({ data: { ok: true, coins: 0 }, error: null });
   root = createRoot(document.createElement('div'));
 });
 

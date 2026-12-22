@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '@/utils/supabaseClient';
 import { flushHouseRewards, requestVerifiedHouseDeal, verifyHouseResult } from './houseClient';
 import { HOUSE_QUEUE_KEY, houseRewardsWaiting, REWARD_RETRY_MS } from './rewardTicket';
@@ -7,8 +7,13 @@ vi.mock('@/utils/supabaseClient', () => ({
   supabase: {
     auth: { getSession: vi.fn() },
     functions: { invoke: vi.fn() },
+    rpc: vi.fn(),
   },
 }));
+
+beforeEach(() => {
+  supabase.rpc.mockResolvedValue({ data: { ok: true, coins: 0 }, error: null });
+});
 
 afterEach(() => {
   localStorage.clear();
@@ -63,6 +68,8 @@ describe('results waiting for more than one account', () => {
   });
   const queued = () => JSON.parse(localStorage.getItem(HOUSE_QUEUE_KEY) || '[]');
   const asked = () => supabase.functions.invoke.mock.calls.map(([, { body }]) => body.ticket_id);
+  // The row outlives the receipt by one call, the bonus.
+  const settled = () => vi.waitFor(() => expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBeNull());
   const answer = (data) => supabase.functions.invoke.mockResolvedValue({ data, error: null });
   // A server that pays each ticket to the account it was issued to.
   const tickets = (owners) => {
@@ -92,7 +99,7 @@ describe('results waiting for more than one account', () => {
     await flushHouseRewards({ force: true });
     expect(asked()).toEqual(['annas']);
     // Paid, so nothing is left to send, and nothing says there is.
-    expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBeNull();
+    await settled();
   });
 
   // The session can change hands while the fight is being settled.
@@ -141,7 +148,7 @@ describe('results waiting for more than one account', () => {
     expect(houseRewardsWaiting('anna')).toBe(true);
     await flushHouseRewards({ force: true });
     expect(asked()).toEqual(['annas', 'annas']);
-    expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBeNull();
+    await settled();
   });
 
   // The session can change between two of them. The second went out as the
@@ -161,13 +168,13 @@ describe('results waiting for more than one account', () => {
     signIn('anna');
     await flushHouseRewards({ force: true });
     expect(asked()).toEqual(['annas-1']);
-    expect(queued().map((row) => row.ticketId)).toEqual(['annas-2']);
+    expect(queued().find((row) => row.ticketId === 'annas-2')).not.toHaveProperty('notFor');
 
     signIn('anna');
     expect(houseRewardsWaiting('anna')).toBe(true);
     await flushHouseRewards({ force: true });
     expect(asked()).toEqual(['annas-1', 'annas-2']);
-    expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBeNull();
+    await settled();
   });
 
   // Every try used to restart the three days, and the wait never grew, so one
@@ -225,7 +232,7 @@ describe('results waiting for more than one account', () => {
     tickets({ annas: 'anna' });
     window.dispatchEvent(new Event('pagehide'));
     await vi.waitFor(() => expect(asked()).toEqual(['annas', 'annas']));
-    await vi.waitFor(() => expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBeNull());
+    await settled();
   });
 
   it('leaves nothing waiting once the first send is answered', async () => {
@@ -240,7 +247,7 @@ describe('results waiting for more than one account', () => {
     ]) {
       answer(data);
       await expect(verifyHouseResult('annas', ACTIONS, 'anna')).resolves.toEqual(data);
-      expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBeNull();
+      await settled();
     }
   });
 
@@ -257,6 +264,7 @@ describe('results waiting for more than one account', () => {
     await vi.waitFor(() => expect(asked()).toEqual(['annas']));
     tickets({ annas: 'anna' });
     await flushHouseRewards({ force: true });
+    await settled();
     fail();
     await expect(first).resolves.toBeNull();
     expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBeNull();
@@ -280,6 +288,86 @@ describe('results waiting for more than one account', () => {
       refuse.mockRestore();
       vi.useRealTimers();
     }
+  });
+
+  // The other half of the pay: the Coin Doubler and the night, a second call
+  // on the same ticket. It used to go out under whoever was signed in by then,
+  // once, with the row already gone.
+  describe('the bonus', () => {
+    const PAID = { ok: true, replay: false };
+    const claimed = () => supabase.rpc.mock.calls.map(([fn, args]) => [fn, args.p_ticket]);
+
+    it('is asked for only as the account that fought, and waits for it', async () => {
+      signIn('anna');
+      supabase.functions.invoke.mockImplementationOnce(async () => {
+        signIn('bert');
+        return { data: PAID, error: null };
+      });
+      await expect(verifyHouseResult('annas', ACTIONS, 'anna')).resolves.toEqual(PAID);
+      await flushHouseRewards({ force: true });
+      expect(claimed()).toEqual([]);
+      expect(queued()).toMatchObject([{ ticketId: 'annas', owner: 'anna', paid: true }]);
+
+      signIn('anna');
+      expect(houseRewardsWaiting('anna')).toBe(true);
+      await flushHouseRewards({ force: true });
+      await settled();
+      expect(claimed()).toEqual([['claim_verified_fight_bonus', 'annas']]);
+      // The fight itself is not sent again.
+      expect(asked()).toEqual(['annas']);
+    });
+
+    it('is asked for again when it did not get through', async () => {
+      vi.useFakeTimers();
+      try {
+        signIn('anna');
+        answer(PAID);
+        supabase.rpc.mockResolvedValueOnce({ data: null, error: new Error('offline') });
+        await verifyHouseResult('annas', ACTIONS, 'anna');
+        await vi.advanceTimersByTimeAsync(REWARD_RETRY_MS - 1);
+        expect(claimed()).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(claimed()).toHaveLength(2);
+        expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBeNull();
+        expect(asked()).toEqual(['annas']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('is settled by a refusal', async () => {
+      signIn('anna');
+      answer({ ok: false, replay: true, mismatch: true, won: false });
+      supabase.rpc.mockResolvedValue({ data: { ok: false, reason: 'unverified' }, error: null });
+      await verifyHouseResult('annas', ACTIONS, 'anna');
+      await settled();
+      expect(claimed()).toHaveLength(1);
+    });
+
+    // An old row does not say whose it is, but the account it paid is known.
+    it('of an old row waits for the account that was paid', async () => {
+      localStorage.setItem(HOUSE_QUEUE_KEY, JSON.stringify([{ ticketId: 'annas', actions: ACTIONS, at: Date.now() }]));
+      signIn('anna');
+      answer(PAID);
+      supabase.rpc.mockResolvedValueOnce({ data: null, error: new Error('offline') });
+      await flushHouseRewards({ force: true });
+      await vi.waitFor(() => expect(claimed()).toHaveLength(1));
+      expect(houseRewardsWaiting('bert')).toBe(false);
+      expect(houseRewardsWaiting('anna')).toBe(true);
+    });
+
+    it('is still asked for when the browser stores nothing', async () => {
+      const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+      try {
+        signIn('anna');
+        answer(PAID);
+        await verifyHouseResult('annas', ACTIONS, 'anna');
+        await vi.waitFor(() => expect(claimed()).toHaveLength(1));
+        expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBeNull();
+      } finally {
+        refuse.mockRestore();
+      }
+    });
   });
 
   it('says whether an account has a result waiting', async () => {
