@@ -40,10 +40,10 @@ The wave is every change after `e3045d55`, the commit `main` was on before it,
 together with what other sessions landed on `main` while it was built
 (`5fe19f45` is where `main` stood when the two were merged): a
 server-authoritative economy, in which the server deals, replays and pays, and a
-lazy game shell. Between them they add 30 migrations from `20261212100000`: the
+lazy game shell. Between them they add 31 migrations from `20261212100000`: the
 wave's 21 (`20261212100000` to `20261212180000`), `main`'s seven
-(`20261214120000` to `20261222120000`) and two written for the merge
-(`20261222130000` and `20261222130100`). Nine of the 30 have an earlier text in
+(`20261214120000` to `20261222120000`) and three written for the merge
+(`20261222130000`, `20261222130100` and `20261222130200`). Nine of the 31 have an earlier text in
 git, and B3b checks that the project does not hold one of the six where it
 matters. They add one Edge Function, the twelfth (`verify-house-reward`), change
 eight of the other eleven, add secrets and variables, and ship a client written
@@ -63,7 +63,7 @@ Actions ran for this account, each push to `main` that touched
 workflow, which applies every migration the project does not list and deploys
 every function; so does a run of the script by hand. The project can therefore
 hold `main`'s economy already (its seven migrations and `verify-house-reward`)
-and none of the wave's, or hold none of the 30. The two lines of work meet in one
+and none of the wave's, or hold none of the 31. The two lines of work meet in one
 function, `sync_battle_result`, which both rewrote, and the project ends on the
 right body only if the files it lacks are applied together, in one run. B1 and
 B3 say what the project holds, and part C says what each answer means for the
@@ -154,7 +154,7 @@ still undeployed when it starts, that run deploys them unattended, with
 whatever secrets exist at that moment, and the one that hurts is
 `create-checkout-session`: its new version answers "Gem shop opening soon"
 unless `PAYMENT_PROVIDER` is `stripe`, so a Stripe till that was selling
-stops. The same goes for the database: whatever of the 30 the project lacks is
+stops. The same goes for the database: whatever of the 31 the project lacks is
 applied in that one run, in filename order, which part C needs anyway.
 Finish the wave by hand before the merge, or merge knowing the run will finish
 it.
@@ -225,14 +225,14 @@ file name after the 14-digit timestamp and looks for that exact name in this
 list. Files at or before the baseline `20261107160000` are never looked at.
 Compare with the files in `supabase/migrations/` after `20261107160000_retention_marks`.
 The 14 files from `20261110120000_pack_economy` to `20261205210000_server_reward_proof`
-should already be listed, and the 30 of part C (from `20261212100000`) should
+should already be listed, and the 31 of part C (from `20261212100000`) should
 not be, except possibly `main`'s seven: `house_reward_replay`,
 `pvp_timeout_cheap_cron`, `ladder_ghost_replay`, `ladder_book_rate_limit_user`,
 `server_coin_grants`, `server_save_economy` and `save_allowance`. They were on
 `main` before this merge, and if GitHub Actions ran for this account its
 workflow applied them. The dry-run in part C prints this comparison as `skip`
 and `would apply` lines. A name listed here is skipped whatever its text is. So
-if any of the 30 is listed, either `main`'s own deploy applied it or someone has
+if any of the 31 is listed, either `main`'s own deploy applied it or someone has
 applied it from another checkout or branch, and the script will not touch it
 again: for the six files whose earlier text does something different, B3b says
 whether the text in the project is the current one, and part C says what it
@@ -300,7 +300,7 @@ constraints matched a fresh bootstrap build), but only while
 `public.pack_catalog` does not exist: it refuses otherwise and changes nothing
 (section 1, "Apply the schema"). The four files by hand work in both states.
 
-**B3. Which of the 30 are already in.** Before part C every row should say
+**B3. Which of the 31 are already in.** Before part C every row should say
 `f`, except that `main`'s seven (`20261214120000` to `20261222120000`) say `t`
 if `main`'s deploy reached the project. After part C every row should say `t`.
 Any other `t` before you start means someone applied that file, or something
@@ -379,17 +379,19 @@ from (values
      coalesce(pg_get_functiondef(to_regprocedure('public.sync_battle_result(boolean,integer,integer,integer)')) like '%battle_result_gap%', false)
      and coalesce(pg_get_functiondef(to_regprocedure('public.sync_battle_result(boolean,integer,integer,integer)')) like '%coin_night_terms%', false)),
   ('20261222130100_export_server_economy',
-     coalesce(pg_get_functiondef(to_regprocedure('public.export_my_data()')) like '%coin_grants%', false))
+     coalesce(pg_get_functiondef(to_regprocedure('public.export_my_data()')) like '%coin_grants%', false)),
+  ('20261222130200_pvp_timeout_due_sees_the_queue',
+     coalesce(pg_get_functiondef(to_regprocedure('private.pvp_timeout_due()')) like '%pvp_queue%', false))
 ) as m(file, applied)
 order by m.file;
 ```
 
-Measured on a scratch Postgres 16 built from the migrations: all 30 rows read `t`
+Measured on a scratch Postgres 16 built from the migrations: all 31 rows read `t`
 on the finished database and `f` on one that stops at
 `20261205210000_server_reward_proof`, and on one built from `main`'s seven alone
 the rows of `main`'s seven read `t` and the rest `f`.
 
-**B3b. The files that were rewritten in place.** Nine of the 30 have more than
+**B3b. The files that were rewritten in place.** Nine of the 31 have more than
 one revision in git. Eight are the wave's: seven were rewritten in place after
 they were first committed (`20261212110100`, `120200`, `120400`, `150000`,
 `150100`, `150200` and `160000`), and one was renamed (`170000`, first committed
@@ -461,7 +463,7 @@ order by m.file;
 | `t` | `t` | `f` | An earlier text is in, and the script will skip it for good. | Replace it by hand, below, before part C. |
 | `f` | `t` | `t` | The current text was run by hand and not recorded. | Nothing to fix. Part C applies it again, which changes nothing, and records it. |
 | `f` | `t` | `f` | An earlier text was run by hand and not recorded. | The script will apply the current text, so part C fixes it. Check B3b again afterwards. |
-| `t` | `f` | `f` | The history lists the file but the schema holds none of it, so the file never ran or was undone. The script will skip it for good. | Run the current file by hand, as below. Any other of the 30 that B1 lists and B3 reads `f` is in the same state. |
+| `t` | `f` | `f` | The history lists the file but the schema holds none of it, so the file never ran or was undone. The script will skip it for good. | Run the current file by hand, as below. Any other of the 31 that B1 lists and B3 reads `f` is in the same state. |
 
 To replace an earlier text by hand: for each file whose row asks for it, in
 filename order, open the current file from your checkout in the SQL editor, put
@@ -471,7 +473,7 @@ again (`CREATE OR REPLACE`, `DROP FUNCTION IF EXISTS` before a `CREATE
 FUNCTION`, `ADD COLUMN IF NOT EXISTS`, `INSERT ... ON CONFLICT DO NOTHING`, for
 `160000` two `DELETE`s that find nothing a second time, and for
 `20261222120000` an `UPDATE` that only reaches wallets no upload has been
-through, which its header calls safe to run twice), and no later file of the 30
+through, which its header calls safe to run twice), and no later file of the 31
 defines what any of them defines, so nothing puts the earlier text back.
 
 Measured on a scratch database built with the earlier texts of all eight of the
@@ -485,7 +487,7 @@ feature flags) equal to a clean build's, a second run changing nothing.
 applied from git to a scratch Postgres 16 that held `main`'s earlier six, the
 current file was run over each, and the catalogue matched a clean build's. If
 the project's history and schema match none of the rows above, stop and ask an
-engineer. A project that has applied none of the 30 needs nothing here.
+engineer. A project that has applied none of the 31 needs nothing here.
 
 **B4. The duplicate-reference check.** `20261212110000` refuses to apply, and
 changes nothing, if two `purchases` rows share a payment reference (for a Stripe
@@ -628,10 +630,11 @@ block that prints a notice and schedules nothing when `pg_cron` is not
 installed, so the first query decides whether those files schedule anything.
 With no `pg_cron` row in its answer, enable `pg_cron` before part C, or run
 `supabase/ops/pub_brawl_schedule.sql` after the functions (part D, step 4). That
-file does not schedule `reward-ticket-prune`: if `pg_cron` was enabled after
-`20261215120000` ran, run the `DO $schedule$` block at the end of that file by
-itself, and not the whole file, which would put an older `ladder_book_result`
-back (part C).
+file schedules `reward-ticket-prune` too, once `private.prune_reward_tickets()`
+exists (it prints a notice and skips it before `20261215120000` is applied), so a
+project that enabled `pg_cron` after that migration ran gets the job from it.
+Running the ops file is safe to repeat: it replaces a job of the same name rather
+than stacking one.
 
 **B8. The secrets that exist.** Names only; the values are never shown:
 
@@ -702,11 +705,11 @@ what to do about.
 
 ### C. The migrations
 
-All 30 are in `supabase/migrations/`, apply in filename order, and are meant to
+All 31 are in `supabase/migrations/`, apply in filename order, and are meant to
 be applied once, together: the wave's 21 first, `main`'s seven after them, and
-the two written for the merge last. None has a down script. The third column is
+the three written for the merge last. None has a down script. The third column is
 the important one: four of the wave's delete or rewrite rows, and two of
-`main`'s write rows of the economy's own table. Nine of the 30 have an earlier
+`main`'s write rows of the economy's own table. Nine of the 31 have an earlier
 text in git, and for six of them it does something different; the "Goes with"
 column says which, and B3b is the check.
 
@@ -734,7 +737,7 @@ column says which, and B3b is the check.
 | `20261212170000_reserved_names_gangs_and_decks` | `create_gang` refuses a gang name that passes for the house with "That name is spoken for" (the sentence and the SQLSTATE 22023 the username rule uses), and `publish_ghost` repairs a reserved deck label to "Saved deck" instead of refusing. It is the same ten names and folding as `150100`. It does not cover the name a Pub Brawl seat is opened under (see "Reserved names" under "Product decisions"). | No. A gang or deck that already carries a reserved name keeps it. | After `150100`, which creates `social_name_reserved`: applied first, this file goes in without complaint (a function body is not checked against what exists) and then every `create_gang` and every `publish_ghost` call fails with `function public.social_name_reserved(text) does not exist` until `150100` is in (checked on a scratch database). The script's filename order rules that out; by hand, keep the order. No client or function change: the shipped client always sends the label "Saved deck", and an old client shows the server's own sentence for a refused gang name. Renamed from `20261212170000_reserved_names_everywhere` with no change to a function body (B3b). |
 | `20261212180000_list_blocked_players` | `list_blocked_players()`: the caller's own blocks, newest first, at most 200, with the name each player plays under; signed-in players only (anon is revoked). A player who has been blocked reads an empty list, as one who blocked nobody does. Blocks beyond the newest 200 stay in force and are not listed (a block is paced at ten a day, so that takes twenty days). | No. One new function and its grants. | Before or with the client. Until it is applied the client reads the missing function as "no list": no Blocked section and no line about lifting a block, and the panel looks as it did. Unblocking lifts only the player's own block, not the friendship and follows that blocking ended, and a pair who blocked each other stays shut until both lift. No edge function reads it. |
 | `20261214120000_house_reward_replay` | A house, practice or nightly win is paid only after `verify-house-reward` replays the fight from the seed this database drew. `issue_reward_ticket(kind, deal)` replaces the one-argument form and draws the seed; `lock_reward_deal` (service role) stores the dealt cards; `apply_verified_house_reward` (service role) is the only writer of the win, the pack-wallet count, the leaderboard coins and the battle XP, and works the coins and XP out itself. `record_pack_win` stops counting a ticket with a locked deal (it answers `unverified` until the replay has paid), `sync_battle_result` returns before writing for such a fight, and `sync_player_level` holds the experience under the replay's `battle_xp`. A ticket with no locked deal still takes the old attested path (`TODO(house-reward)` in the file). It redefines `sync_battle_result`: see below this table. | No. New columns on `reward_tickets` (`seed`, `deal`, `proof_hash`, `coins`, `xp`) and on `players` (`battle_xp`); the one-argument `issue_reward_ticket(text)` is dropped. | Before `verify-house-reward` and the client that calls it (part A, row 5). Needs `reward_tickets` from `20261205210000`, which B1 expects. |
-| `20261214235900_pvp_timeout_cheap_cron` | `private.pvp_cron_call('pvp-timeout')` returns before Vault and the network when no active match is past its deadline (`private.pvp_timeout_due()`); `replay-prune` is unchanged. Schedules `pvp-timeout` (every minute), `replay-prune` (03:17 UTC) and a new `cron-detail-prune` (04:15 UTC, which deletes `cron.job_run_details` rows older than seven days), unscheduling any job of those three names first. Where `pg_cron` is not installed it prints a notice and schedules nothing. | Not at apply. `cron-detail-prune` deletes the scheduler's own run records, nightly. | No function. The Vault secrets and `PVP_CRON_SECRET` are by hand (part D); with no `pg_cron`, the ops file does the scheduling (B7). Safe to run again alone. |
+| `20261214235900_pvp_timeout_cheap_cron` | `private.pvp_cron_call('pvp-timeout')` returns before Vault and the network when no active match is past its deadline (`private.pvp_timeout_due()`; `20261222130200` adds "and nobody is in the queue", below); `replay-prune` is unchanged. Schedules `pvp-timeout` (every minute), `replay-prune` (03:17 UTC) and a new `cron-detail-prune` (04:15 UTC, which deletes `cron.job_run_details` rows older than seven days), unscheduling any job of those three names first. Where `pg_cron` is not installed it prints a notice and schedules nothing. | Not at apply. `cron-detail-prune` deletes the scheduler's own run records, nightly. | No function. The Vault secrets and `PVP_CRON_SECRET` are by hand (part D); with no `pg_cron`, the ops file does the scheduling (B7). Safe to run again alone. |
 | `20261215120000_ladder_ghost_replay` | Kind `ladder` rides the same ticket, lock and apply functions: a ladder fight against a saved deck is paid after `verify-house-reward` replays it from the seed and the ghost deck the database locked, and `ladder_book_result` books the rating. A client that sends no locked deal still reports on its word (`report_ladder_result`, with the same floor, 24-win cap and daily rating cap; `TODO(ladder-legacy)` in the file). Schedules `reward-ticket-prune` (04:40 UTC). | Not at apply. The nightly prune deletes closed tickets older than 30 days and open tickets with no receipt after two. Replaces the `reward_tickets_kind` check so that it allows `ladder`. | After `20261214120000`, and with `20261215130000`, without which every verified ladder result fails. Run alone over a finished project it puts an older `ladder_book_result` back (below). |
 | `20261215130000_ladder_book_rate_limit_user` | Hotfix: `ladder_book_result` limits against the player it is booking and not `auth.uid()`, which is empty when the replay books it as the service role. Before it, every verified ladder result raised "not signed in" and the function answered `pay`. | No. | Straight after `20261215120000`. |
 | `20261215190000_server_coin_grants` | The database works out the coins. `sync_battle_result` still takes the client's coin argument so a cached client matches, and ignores it: the coins are the fight formula, doubled only inside a Coin Doubler span the database sold, and scaled by a night once per player per period. New `claim_daily_bonus`, `claim_morning_bonus` and `claim_verified_fight_bonus` (none takes an amount) and `extend_coin_doubler` (25 gems for 24 hours, from bought gems only: earned gems that exist only in a save cannot open a span). Three tables for them (`coin_grant_state`, `timed_coin_grants`, `coin_doubler_spans`), none readable by a client role. It redefines `sync_battle_result`: see below this table. | No. | Before the client that calls the new functions (the file says so). A cached client keeps working: it is never given these coins, and its battle sync no longer adds the amount it asked for. |
@@ -742,6 +745,7 @@ column says which, and B3b is the check.
 | `20261222120000_save_allowance` | A daily allowance per account (`economy_allowance()`: 100,000 coins, 1,500 gems, 25,000 XP, 500 of each pack tier and 20 cards, among others) for the gains no ledger explains (Battle Pass tiers, challenges, level and plaque rewards, achievements, card stars), set above every reward in the game added together, so those rewards stay on the account and reach a second device. The gem books follow the save, and reading a save settles its gems and answers `gems_settled`. `writes` names each device's last upload, which is how a page that closed mid-send learns that it landed. What an upload loses over the allowance is logged as `allowance`. | Rewrites the gem books (`accepted`, the purchase mark and the gem bank) of the `economy_wallet` rows whose account has a `user_gems` row, once. No other table. | After `20261215200000`, which it alters. Before the gem shop opens for real money, and after the `purchases` check in section 1. Rewritten in place twice: an earlier text in the history is skipped for good (B3b). |
 | `20261222130000_sync_battle_result_keeps_its_brakes` | The one body of `sync_battle_result` that has everything: `20261215190000`'s locked-deal hold and server-computed coins and `20261212110200`'s two brakes (one counted result per 20 seconds, 200 in a 24-hour window), in the same places. Written for this merge: `main` never held it. | No. | Last of the four files that define `sync_battle_result`; the function is right only once it is in (below). Safe to run again alone. |
 | `20261222130100_export_server_economy` | `export_my_data` gains `rewards.coin_grants` (the coin grants, the streak and the Coin Doubler windows, without the nonce that made them) and `rewards.server_economy` (the accepted amounts and when they were anchored). `save_tamper_log`, the integrity mark and the clamp offsets stay out on purpose, and `left_out` says so; `scripts/check-migrations.sh` fails when a table keyed to an account is neither exported nor named as left out. | No. | After `20261212150300`, whose body it extends: run alone, `150300` puts the older export back (below). Safe to run again alone. |
+| `20261222130200_pvp_timeout_due_sees_the_queue` | `private.pvp_timeout_due()` is true for a minute with anyone in the queue (a stool `waiting`, or a `claimed` one the sweep puts back after twenty seconds) as well as for an overdue match, so the matchmaker's minute is not skipped: with the first version of the gate (`20261214235900`) two players whose tabs were both hidden stayed `waiting` until one came back and polled. `supabase/ops/pub_brawl_schedule.sql` carries the same body, and `scripts/check-migrations.sh` holds the answers (empty queue: idle; waiting or claimed: due; left or matched: idle) and the plan's use of `pvp_queue_waiting_idx`. | No. | After `20261214235900`, whose body it replaces: run alone, `20261214235900` puts the first version back (below). Safe to run again alone. |
 
 **`sync_battle_result` is defined by four files, and the order matters.** The
 wave's `20261212110200` added two brakes to it. `main`'s `20261214120000` made it
@@ -751,7 +755,7 @@ rewrote it whole from the body that stood before the other's, so whichever is
 applied later puts the earlier one's work away, and only the last in filename
 order, `20261222130000`, has all of it. No other function is rewritten by both
 lines of work. Measured on a scratch Postgres 16, the series built in filename
-order, `main`'s seven first with the wave's 21 and the merge's two after them,
+order (before `20261222130200` existed, which defines nothing the others do), `main`'s seven first with the wave's 21 and the merge's two after them,
 and the wave's 21 first with `main`'s seven and the merge's two after them end
 in the same catalogue (functions with their grants, columns, constraints,
 indexes, policies, triggers, table grants and feature flags). They differ in
@@ -759,10 +763,10 @@ what the function is while the run is in the middle:
 
 | The project holds when you start | The dry-run lists | While the run is in the middle | When it has finished |
 | --- | --- | --- | --- |
-| None of the 30 (what you have if nothing of `main`'s was ever deployed). | All 30. | Four bodies in turn, within the run: the brakes alone after `110200`, the locked-deal hold alone after `20261214120000`, the hold and the server's coins without the brakes after `20261215190000`, and everything after `20261222130000`. | Right. |
-| `main`'s seven, and none of the wave's (for example because Actions ran for `main`'s pushes). | The wave's 21 and the merge's two; `main`'s seven are `skip`. | From `110200` until `20261222130000` the function is the wave's body over `main`'s tables: it reads the client's coin figure again (up to 1,000 a result) and has no hold for a locked deal, so a fight the server replayed is paid twice, once by the replay and once from the client's own figure. | Right, if the run goes through to `20261222130000`. |
-| The wave's 21, and none of `main`'s. | `main`'s seven and the merge's two. | After `20261214120000` there are no brakes; after `20261215190000` there are the server's coins and no brakes, until `20261222130000`. | Right, if the run goes through to `20261222130000`. |
-| Both, and not the merge's two. | The merge's two. | Nothing is in the middle: the function is whichever of the four was applied last, and B3's row for `20261222130000` says whether that is the right one. | Right once `20261222130000` is in. |
+| None of the 31 (what you have if nothing of `main`'s was ever deployed). | All 31. | Four bodies in turn, within the run: the brakes alone after `110200`, the locked-deal hold alone after `20261214120000`, the hold and the server's coins without the brakes after `20261215190000`, and everything after `20261222130000`. | Right. |
+| `main`'s seven, and none of the wave's (for example because Actions ran for `main`'s pushes). | The wave's 21 and the merge's three; `main`'s seven are `skip`. | From `110200` until `20261222130000` the function is the wave's body over `main`'s tables: it reads the client's coin figure again (up to 1,000 a result) and has no hold for a locked deal, so a fight the server replayed is paid twice, once by the replay and once from the client's own figure. | Right, if the run goes through to `20261222130000`. |
+| The wave's 21, and none of `main`'s. | `main`'s seven and the merge's three. | After `20261214120000` there are no brakes; after `20261215190000` there are the server's coins and no brakes, until `20261222130000`. | Right, if the run goes through to `20261222130000`. |
+| Both, and not the merge's three. | The merge's three. | Nothing is in the middle: the function is whichever of the four was applied last, and B3's row for `20261222130000` says whether that is the right one. | Right once `20261222130000` is in. |
 
 So apply the whole set in one run (`npm run deploy:supabase -- --no-functions`,
 or the workflow's `migrate` job), never file by file, and read the run to its
@@ -789,27 +793,28 @@ npm run deploy:supabase -- --no-functions   # applies the migrations; stops at t
 The dry-run prints `Project:`, `Baseline:`, `Already recorded on the project: N
 migration name(s).`, one `skip <file> (already applied)` or `would apply <file>`
 per file after the baseline, and `Dry-run: N migration(s) would be applied. None
-were posted.` Expect 14 `skip` lines and 30 `would apply` lines; each of the 30
+were posted.` Expect 14 `skip` lines and 31 `would apply` lines; each of the 31
 that the project's history already lists (B1, B3b) is one more `skip` and one
 fewer `would apply`. Anything else is a question to answer first (B1): on a
-project that holds `main`'s seven it is 21 `skip` and 23 `would apply`, and the
+project that holds `main`'s seven it is 21 `skip` and 24 `would apply`, and the
 table under "`sync_battle_result` is defined by four files" says what to do. The
 real run prints `apply <file>` per file and `Applied N migration(s).`. It stops
 at the first answer that is not a 2xx, so a failure leaves the earlier files
 applied and the later ones not; fix the cause and run it again, and it carries
 on from the first file the project has not recorded. Each file is sent as one
 query, which Postgres runs as a single transaction unless the file manages
-transactions itself (none of the 30 does), so a file that fails should leave
+transactions itself (none of the 31 does), so a file that fails should leave
 nothing of itself behind; B3 shows which are in.
 
 Two traps. Never edit a migration that has been applied anywhere: the script
 matches by name, so an edited file is not applied again (eight files of this
 series were rewritten in place while it was built, which is why B3b exists). And
-never post a file out of order or twice by hand without checking. The 30 can be
+never post a file out of order or twice by hand without checking. The 31 can be
 run again together, in filename order: run that way over a scratch database that
 already held them, they raised nothing and changed nothing in its catalogue.
 One file alone from the middle is not always harmless. Run alone over a
-scratch database holding all 30, seven of them put an older body of a function
+scratch database holding all 30 (the 31st, `20261222130200`, and the eighth row
+below were read, not replayed), eight of them put an older body of a function
 back and the other 23 changed nothing:
 
 | Run alone | Puts an older body back over |
@@ -820,17 +825,18 @@ back and the other 23 changed nothing:
 | `20261214120000` | `issue_reward_ticket`, `lock_reward_deal`, `apply_verified_house_reward` and `sync_battle_result` |
 | `20261215120000` | `ladder_book_result`, over the one `20261215130000` fixes (until then, every verified ladder result fails) |
 | `20261215200000` | `get_player_save`, `put_player_save` and `project_uploaded_save`, over the ones `20261222120000` defines |
+| `20261214235900` | `private.pvp_timeout_due`, over the one `20261222130200` defines (the gate skips the matchmaker's minute again until it is run) |
 
 So repeat a range in order that runs through the file that supersedes each of
-these (the whole series, to `20261222130100`, always does), and never one of
-these seven by itself. Older files cannot be run again at all (B2).
+these (the whole series, to `20261222130200`, always does), and never one of
+these eight by itself. Older files cannot be run again at all (B2).
 
 **The SQL editor instead.** Open each file and paste it whole, in filename
 order, with `begin;` on the line above and `commit;` below, so that it lands as
 one transaction whatever the editor does (`20261212150200` drops and recreates a
 function and must). This does not record the file in the project's migration
 history, so a later run of the script will list it as `would apply` and post it
-again. The 30 tolerate that, as a range in order (the traps above). Paste in
+again. The 31 tolerate that, as a range in order (the traps above). Paste in
 filename order, so that `20261222130000` comes after the three other files that
 define `sync_battle_result`. `psql "$DATABASE_URL" -v ON_ERROR_STOP=1
 --single-transaction -f <file>` does the same from a terminal.
@@ -896,10 +902,13 @@ retention does not run. The database calls `pvp-timeout` every minute, and
 `replay-prune` at 03:17 UTC, with the value of its Vault secret
 `tt_pvp_cron_secret` as the header `x-pvp-cron-secret`; the function answers
 only if that equals its own `PVP_CRON_SECRET` secret. Since `20261214235900` the
-minute call is cheap: when no active match is past its deadline
-(`private.pvp_timeout_due()` is false), `private.pvp_cron_call` returns before it
-reads Vault or posts anything, so an idle project makes no request, and a match
-that is due is posted on the next tick. `replay-prune` always takes the Vault
+minute call is cheap: when no active match is past its deadline and nobody is in
+the queue (`private.pvp_timeout_due()` is false), `private.pvp_cron_call` returns
+before it reads Vault or posts anything, so an idle project makes no request, and
+a match that is due is posted on the next tick. The queue is part of the test
+since `20261222130200`: the sweep is also what pairs two stools whose tabs are
+both hidden (a hidden tab polls nothing), and with the first version of the gate
+they stayed `waiting` until a tab came back. `replay-prune` always takes the Vault
 path. That migration also schedules the jobs, and adds a nightly
 `cron-detail-prune` (04:15 UTC) that deletes `cron.job_run_details` rows older
 than seven days, but only where `pg_cron` is installed when it runs (B7);
@@ -940,7 +949,10 @@ to do:
    ```
 4. Run `supabase/ops/pub_brawl_schedule.sql` in the SQL editor, if
    `20261214235900` found no `pg_cron` to schedule in (B7), or the jobs are
-   missing for another reason. It does what that migration does and also enables
+   missing for another reason. It does what that migration does (with the
+   queue-aware `private.pvp_timeout_due()` of `20261222130200`, and the nightly
+   `reward-ticket-prune` that `20261215120000` schedules only where `pg_cron`
+   already existed) and also enables
    `pg_cron` and `pg_net`: it creates `private.pvp_timeout_due()`,
    `private.pvp_cron_call(text)` (which will call only `pvp-timeout` and
    `replay-prune`) and `private.prune_cron_run_details()`, and schedules
@@ -978,7 +990,7 @@ Vercel variable only on the next build.
 | `PVP_CRON_SECRET` | `pvp-timeout`, `replay-prune` | The value the scheduler sends as `x-pvp-cron-secret`; the same value as Vault's `tt_pvp_cron_secret`. Made once, with the clock (part D). | Unset or different: every call answers 401 `{"ok":false,"error":"auth"}`. Matches still end lazily; the sweep and the nightly replay retention do not run. Do not set it again while the clock runs and B8 lists it: a new value would not match Vault's copy, and a mismatch silences the clock. Part D has the one way to change both. |
 | `PVP_TURN_MS`, `PVP_MULLIGAN_MS` | the `pvp-*` functions | Optional overrides of the turn and mulligan clocks. Defaults are 90,000 and 45,000 ms (`src/lib/pvp/timing.js`). | Leave unset. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_SERVICE_ROLE_JWT` | `send-push` | Web Push signing. See `docs/PUSH_SETUP.md`. | Push is dormant. |
-| `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout`, `send-push`, and `replay` for a save whose pace could not be asked or whose log made the engine throw (the other six report nothing: `verify-house-reward`, the two checkout functions, the two webhooks and `replay-prune`) | Error reports from those six. Off unless `SENTRY_DSN` is set; the environment defaults to `production`. | No reports. Part H depends on this, on the function logs, or, for `verify-house-reward`, on the tables. |
+| `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout`, `send-push`, `replay` for a save whose pace could not be asked or whose log made the engine throw, and `verify-house-reward` for one thing only, a replay that throws (the other five report nothing: the two checkout functions, the two webhooks and `replay-prune`) | Error reports from those seven. Off unless `SENTRY_DSN` is set; the environment defaults to `production`. | No reports. Part H depends on this, on the function logs, or, for `verify-house-reward`, on the tables (and on its one report, where the DSN is set). |
 
 Hosted functions are also given `SUPABASE_URL`, `SUPABASE_ANON_KEY` and
 `SUPABASE_SERVICE_ROLE_KEY` by the platform. Nothing refuses to boot for a
@@ -1010,11 +1022,11 @@ Check each stage before starting the next. Nothing here changes data.
 | Stage | Check | Expect |
 | --- | --- | --- |
 | 1. After the migrations | `npm run deploy:supabase -- --dry-run` | `Dry-run: 0 migration(s) would be applied. None were posted.` |
-| | The B3 query. | 30 rows, all `t`. The row for `20261222130000` is the check that `sync_battle_result` is the body that has the brakes and the server's coins together (part C). |
+| | The B3 query. | 31 rows, all `t`. The row for `20261222130000` is the check that `sync_battle_result` is the body that has the brakes and the server's coins together (part C). |
 | | B3b. | `final_text_in` `t` on all six rows (and `in_history` `t` once the script has recorded them). |
 | | The B5 queries again. | `follows_across_blocks` 0, `stranded_matches` 0, `off_the_list` 0, `past_the_five_newest` 0, `handles_to_clean` 0. |
 | | B4. | No rows. |
-| | `scripts/house-reward-smoke.sql`, pasted into the SQL editor or run with `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/house-reward-smoke.sql`. | No error. It reads grants and function bodies and writes nothing: neither `anon` nor a signed-in player can lock a deal or pay a reward, a player can ask for a ticket, and a locked deal is not also counted by the old functions. It passes over the wave's body of `sync_battle_result` too (measured), so it does not replace the B3 row above. |
+| | `scripts/house-reward-smoke.sql`, pasted into the SQL editor or run with `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/house-reward-smoke.sql`. | No error. It reads grants and function bodies and writes nothing: neither `anon` nor a signed-in player can lock a deal or pay a reward, a player can ask for a ticket, and a locked deal is not also counted by the old functions. It fails on a `sync_battle_result` that has no locked-deal check at all (it used to pass one, because `position()` answers 0 for a text that is not there), but it looks for neither the brakes nor the server's coins, so it does not replace the B3 row above. |
 | 2. After the functions | `curl -sS -X POST https://wqdrbywcktxgytkyqcco.supabase.co/functions/v1/pvp-timeout` | HTTP 401 `{"ok":false,"error":"auth"}`: the function itself, not the gateway. A 401 whose JSON has a `message` field is the gateway, which means the function was deployed with JWT on. A GET answers 405 `{"ok":false,"error":"method"}`. |
 | | `curl -sS -X POST https://wqdrbywcktxgytkyqcco.supabase.co/functions/v1/ccbill-webhook` | Plain text from the function: 500 `Webhook not configured` while `CCBILL_SALT` is unset, which is the expected answer while the till is shut, and 400 or 403 once the secrets are set. Never a JSON `message` from the gateway. |
 | | `curl -sS -X POST https://wqdrbywcktxgytkyqcco.supabase.co/functions/v1/stripe-webhook` | 400 `Missing Stripe-Signature header`. |
@@ -1025,7 +1037,7 @@ Check each stage before starting the next. Nothing here changes data.
 | | With a signed-in player's token, POST the JSON body `null` to `replay`. | 400 `{"ok":false,"error":"bad"}`. |
 | 3. After the clock | `select jobname, schedule, active from cron.job order by jobname;` | Where `pg_cron` was installed when the migrations ran: `cron-detail-prune` `15 4 * * *` `t`, `pvp-timeout` `* * * * *` `t`, `replay-prune` `17 3 * * *` `t` and `reward-ticket-prune` `40 4 * * *` `t`. |
 | | `select name from vault.secrets where name in ('tt_pvp_cron_secret','tt_functions_url') order by name;` | Both names. Never select `decrypted_secret`. |
-| | `select private.pvp_timeout_due();`, then the recent answers `pg_net` keeps: `select status_code, content from net._http_response order by created desc limit 5;` | `pvp_timeout_due()` is false whenever no active match is past its deadline, and then the minute job posts nothing, so an empty answer table is the normal state of an idle project, not a fault. A match that is due is posted on the next tick: HTTP 200 and `{"ok":true,"due":N,"finished":N,"errors":0,"paired":N,"orphans":N}`. To see one without waiting for a real match, leave a test match idle past its turn deadline (90 seconds by default) and look a minute later. `replay-prune` posts at 03:17 UTC and answers `{"ok":true,"pruned":N}`. 401 on either means the Vault value and `PVP_CRON_SECRET` differ, or the secret is unset: part D puts one new value in both. |
+| | `select private.pvp_timeout_due();`, then the recent answers `pg_net` keeps: `select status_code, content from net._http_response order by created desc limit 5;` | `pvp_timeout_due()` is false whenever no active match is past its deadline and nobody is waiting in the queue, and then the minute job posts nothing, so an empty answer table is the normal state of an idle project, not a fault; with a stool waiting it is true every minute (the matchmaker's net), and the answer carries `"paired":N`. A match that is due is posted on the next tick: HTTP 200 and `{"ok":true,"due":N,"finished":N,"errors":0,"paired":N,"orphans":N}`. To see one without waiting for a real match, leave a test match idle past its turn deadline (90 seconds by default) and look a minute later. `replay-prune` posts at 03:17 UTC and answers `{"ok":true,"pruned":N}`. 401 on either means the Vault value and `PVP_CRON_SECRET` differ, or the secret is unset: part D puts one new value in both. |
 | 4. After the client | Vercel, Deployments: the deployment for the merge commit. | Ready, and Production. |
 | | A private window on the live address. | The game loads; section 4 passes. |
 
@@ -1060,7 +1072,7 @@ quick and loses nothing.
   or disable the workflow (the repository's Actions tab, Deploy Supabase, its
   menu, Disable workflow) and enable it again afterwards. The database side is
   not affected: the workflow applies only the files the project's history does
-  not list, and the 30 can be run again together in order (part C).
+  not list, and the 31 can be run again together in order (part C).
 - **Secrets.** Set or unset by hand: `npx supabase secrets unset NAME --project-ref wqdrbywcktxgytkyqcco`.
 - **The clock.** `select cron.unschedule('pvp-timeout'); select cron.unschedule('replay-prune');`
   stops the two Pub Brawl jobs (pg_cron's `cron.unschedule` takes a job's name),
@@ -1147,10 +1159,15 @@ first fights paid by `verify-house-reward`.
 - **Sentry, if `SENTRY_DSN` is set on the functions** (`pvp-queue`, `pvp-action`,
   `pvp-invite`, `pvp-timeout` and `send-push` report what they throw, `replay`
   reports only a save whose pace could not be asked or whose log made the
-  engine throw, and none of the other six does: `verify-house-reward`, both
-  checkout functions, both webhooks and `replay-prune`; for everything else, and
-  without a DSN, read the function logs in the dashboard). Events carry a
-  `function` tag.
+  engine throw, `verify-house-reward` reports only a replay that throws, and
+  none of the other five does: both checkout functions, both webhooks and
+  `replay-prune`; for everything else, and without a DSN, read the function
+  logs in the dashboard). Events carry a `function` tag.
+  - `verify-house-reward-replay`: the replay of a fight threw, which an illegal
+    log never does (that is a refused receipt, `illegal`, with nothing in the
+    reporter). The player is told `legacy` and nothing is paid, so this event is
+    the only trace. The first suspect is a client and a function on different
+    versions of `houseBattle.js`, or a card the engine cannot play.
   - `pvp-rpc:<name>`: a database call from a Pub Brawl function failed, with the
     database's own words as the message. The first suspect is a migration of
     part C that is not on the project. `pvp-rpc:pvp_close_orphans` should not
@@ -1329,7 +1346,7 @@ first fights paid by `verify-house-reward`.
 - [ ] B1 to B10 run; stop conditions clear; B3b shows no row `t t f` or `t f f` (or you ran those files' current text by hand); you know which of `main`'s seven the project holds
 - [ ] Backups looked at (G)
 - [ ] Secrets set (E): `PAYMENT_PROVIDER` if Stripe sells, `DENO_ENV`, `ALLOWED_ORIGIN`, and `PVP_CRON_SECRET` only if the clock does not run yet (D)
-- [ ] Dry-run read (C): 14 skips, 30 to apply (one more skip and one fewer to apply for each of the 30 the history already lists); everything it lists applied in one run
+- [ ] Dry-run read (C): 14 skips, 31 to apply (one more skip and one fewer to apply for each of the 31 the history already lists); everything it lists applied in one run
 - [ ] Migrations applied; stage 1 passes (F), B3's row for `20261222130000` included
 - [ ] Functions deployed, all twelve; stage 2 passes, `verify-house-reward` included
 - [ ] Clock scheduled, or already running (D); stage 3 passes

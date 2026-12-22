@@ -465,6 +465,19 @@ test.describe('the loader hand-off', () => {
   // BootScreen first, so there the loader cross-fades whole, as below.)
   test('past BootScreen, the loader keeps only its backdrop for the fade', async ({ page }) => {
     await recordLoaderClasses(page);
+    // The loader goes half a second after React's first draw. On a loaded
+    // machine the dev server brings App later than that, and a loader that has
+    // gone has nothing left to ghost over the menu, so what the page does
+    // decides nothing here: the question is whether App clears a loader it
+    // finds, and that is asked of one that is kept in the page. (Two workers
+    // booting at once pushed App past the half second, and the test failed
+    // for the machine, not for the app.)
+    await page.addInitScript(() => {
+      const remove = Element.prototype.remove;
+      Element.prototype.remove = function keepTheLoader() {
+        return this.id === 'initial-loader' ? undefined : remove.call(this);
+      };
+    });
     await bootToMainMenu(page);
     await page.addInitScript((uid) => {
       const save = JSON.parse(localStorage.getItem('terrible-teddies-storage'));
