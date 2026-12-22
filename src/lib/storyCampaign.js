@@ -11,8 +11,8 @@ export const STORY_CHAPTERS = Object.freeze([
   {
     id: 'story_first_round',
     name: 'The First Round',
-    opening: 'You walked in. The room decided you were staying.',
-    closing: 'The bartender used your name. You are in trouble.',
+    opening: 'You came in to use the toilet. That was four drinks and one belt ago.',
+    closing: 'The bartender used your first name. Slowly. You are in trouble.',
     requires: null,
     coins: 150,
     packs: 1,
@@ -25,7 +25,7 @@ export const STORY_CHAPTERS = Object.freeze([
   {
     id: 'story_lock_in',
     name: 'The Lock-in',
-    opening: 'They locked the door. Nobody asked you to leave.',
+    opening: 'They locked the door and finished the bottle. Now they are spinning it.',
     closing: 'You have a key. Try not to lose it down someone’s dress.',
     requires: 'story_first_round',
     coins: 400,
@@ -39,8 +39,8 @@ export const STORY_CHAPTERS = Object.freeze([
   {
     id: 'story_chucks_crew',
     name: 'The House Pour',
-    opening: 'He started pouring for the ones he keeps. You noticed.',
-    closing: 'A stool has your name. Do not propose from it.',
+    opening: 'He pours heavy for the ones he likes. Yours is running down your wrist.',
+    closing: 'A stool has your name on it. It has seen more of you than your doctor.',
     requires: 'story_lock_in',
     coins: 250,
     packs: 1,

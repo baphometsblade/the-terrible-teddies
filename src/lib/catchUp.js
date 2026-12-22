@@ -17,6 +17,6 @@ export const catchUpFor = ({ firstSeenDate = null, level = 1, catchUpWeek = null
     days,
     coins: Math.min(CATCH_UP_COIN_CAP, days * 15),
     packs: 1,
-    line: 'You went quiet. The rumour did not. One round, this week, to catch up.',
+    line: 'You never called. The house had changed the sheets. One round, this week, to catch up.',
   };
 };

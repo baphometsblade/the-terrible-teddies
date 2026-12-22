@@ -41,7 +41,7 @@ describe('the party door panel', () => {
       opened: ['2026-12-03', '2026-12-05'],
     });
     const html = renderToStaticMarkup(createElement(PartyDoor, { door: claimed, pending: false, said: '', onClaim: vi.fn() }));
-    expect(html).toContain('The next one waits for tomorrow.');
+    expect(html).toContain('The next one is not decent until tomorrow.');
     expect(html).not.toContain(PARTY_BUTTON);
   });
 
