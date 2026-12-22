@@ -17,9 +17,9 @@ vi.mock('@/lib/coinGrantClient', async (importOriginal) => ({
 
 import { requestPackRoll, syncConvenience } from '@/lib/packSync';
 import { extendCoinDoubler } from '@/lib/coinGrantClient';
-import { INSTANT_OPEN_GEMS, REROLL_GEMS, SHIELD_GEMS } from '@/lib/convenience';
+import { INSTANT_OPEN_GEMS, REROLL_GEMS, SHIELD_GEMS, convenienceById } from '@/lib/convenience';
 import { visibleChallenges } from '@/lib/questReroll';
-import { SHOP_ITEMS, scratchGameStore, useGameStore } from './gameStore';
+import { SHOP_ITEMS, boughtGemsShort, scratchGameStore, useGameStore } from './gameStore';
 
 const get = () => useGameStore.getState();
 const set = (patch) => useGameStore.setState(patch);
@@ -191,14 +191,16 @@ describe('a shortcut charged other than it was quoted', () => {
 
 describe('a shortcut the server refused', () => {
   // Paid with earned gems the server does not hold: the local charge stands,
-  // and there is no server charge to wait for.
+  // and there is no server charge to wait for. (Not Binder space, which the
+  // server alone honours: a refusal of that one gives the gems back and takes
+  // the flag with them, next test.)
   it('stops waiting for a charge that never happened, so a chargeback that size still lands', async () => {
     set({ gems: 100, lastSyncedServerGems: 80 });
-    get().buyConvenience('storage');
+    get().buyConvenience('instant_open');
     await answer(0, { ok: false, reason: 'PT403' });
-    expect(books()).toEqual({ gems: 40, gemDebt: 0, mark: 80, pending: [] });
-    get().reconcileServerGems(20);                                  // a reversal of 60
-    expect(books()).toEqual({ gems: 0, gemDebt: 20, mark: 20, pending: [] });
+    expect(books()).toEqual({ gems: 20, gemDebt: 0, mark: 80, pending: [] });
+    get().reconcileServerGems(0);                                   // a reversal of 80
+    expect(books()).toEqual({ gems: 0, gemDebt: 60, mark: 0, pending: [] });
   });
 
   it('keeps waiting when nobody knows whether it was charged', async () => {
@@ -356,6 +358,23 @@ describe('the Coin Doubler’s receipt', () => {
     await answerDoubler(1, null);
     expect(get().pendingGemCharges).toEqual([PRICE]);
     expect(get().gems).toBe(100 - 2 * PRICE);
+  });
+
+  // The doubler's gems come out of the same purchased pool Binder space is
+  // priced from, so while its call is out the pool is that much smaller.
+  it('counts its charge against the pool Binder space is bought from until it is answered', async () => {
+    const storage = convenienceById('storage');
+    set({ gems: 500, lastSyncedServerGems: PRICE + 50 });
+    expect(boughtGemsShort(get(), storage)).toBe(false);
+    await buy();
+    expect(boughtGemsShort(get(), storage)).toBe(true);
+    await answerDoubler(0, { ok: false, reason: 'gems' });
+    expect(boughtGemsShort(get(), storage)).toBe(false);
+    // And a call that never answers is off the record too.
+    await buy();
+    expect(boughtGemsShort(get(), storage)).toBe(true);
+    await answerDoubler(1, null);
+    expect(boughtGemsShort(get(), storage)).toBe(false);
   });
 
   it('keeps both days when the first day’s receipt lands last', async () => {

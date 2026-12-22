@@ -12,7 +12,7 @@ vi.mock('@/lib/packSync', async (importOriginal) => ({
 import {
   Shortcuts, useShortcutBuy, SHORTCUT_REFUSED, BINDER_POOL_LINE, BINDER_POOL_LINE_TILL_CLOSED,
 } from './BarTab';
-import { useGameStore, BINDER_REFUSED_NOTICE } from '@/stores/gameStore';
+import { useGameStore, BINDER_REFUSED_NOTICE, BINDER_NOT_BOUGHT_NOTICE } from '@/stores/gameStore';
 import { syncConvenience } from '@/lib/packSync';
 import { useToast, resetToasts } from '@/components/ui/use-toast';
 import { REPEAT_BUY_MS } from './StoreTile';
@@ -285,12 +285,16 @@ describe('the Shortcuts tiles and the purchased pool', () => {
 // A rule and a refund, so no joke and no exclamation mark.
 describe('the notice that a refused Binder space was taken back', () => {
   it('keeps to the toast budget the till\'s notice keeps to, in the plain voice', () => {
-    const { title, description } = BINDER_REFUSED_NOTICE;
-    expect(title.length).toBeLessThanOrEqual(24);
-    expect(description.length).toBeLessThanOrEqual(48);
-    for (const line of [title, description]) {
-      expect(line).not.toMatch(/!/);
-      expect(line).not.toMatch(/\b[A-Z]{2,}\b/);
+    for (const notice of [BINDER_REFUSED_NOTICE, BINDER_NOT_BOUGHT_NOTICE]) {
+      const { title, description } = notice;
+      expect(title.length).toBeLessThanOrEqual(24);
+      expect(description.length).toBeLessThanOrEqual(48);
+      expect(title.startsWith(storage.name)).toBe(true);
+      expect(description).toMatch(/Your gems are back\.$/);
+      for (const line of [title, description]) {
+        expect(line).not.toMatch(/!/);
+        expect(line).not.toMatch(/\b[A-Z]{2,}\b/);
+      }
     }
   });
 

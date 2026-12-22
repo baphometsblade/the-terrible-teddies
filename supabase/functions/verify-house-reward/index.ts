@@ -5,6 +5,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.104.1";
 import { userIdFromAuth } from "../_shared/jwt.ts";
+import { captureEdgeError } from "../_shared/sentry.ts";
 import { HOUSE_STARTER_IDS, lookupCards, prepareHouseDeal } from "../../../src/lib/houseDeal.js";
 import { rewardCatalog } from "../../../src/lib/houseCards.js";
 import { actionProofHash, replayHouseFight } from "../../../src/lib/houseBattle.js";
@@ -235,7 +236,13 @@ serve(async (req) => {
         // a refused receipt, not a 500, and nothing is paid.
         engine: engineFromDeal(deal.engine),
       }, actions);
-    } catch {
+    } catch (err) {
+      // An illegal log answers 'illegal' below. A replay that throws is an
+      // engine fault (a rule this deploy cannot play), and the player only ever
+      // sees 'legacy' with nothing paid, so this is the one place anyone learns
+      // it happened. Fire-and-forget: the reporter never throws.
+      console.error("verify-house-reward replay", err);
+      captureEdgeError(err, "verify-house-reward-replay");
       return json({ ok: false, reason: "legacy" }, 200, headers);
     }
     if (!played.ok) return json({ ok: false, reason: played.reason || "illegal" }, 200, headers);

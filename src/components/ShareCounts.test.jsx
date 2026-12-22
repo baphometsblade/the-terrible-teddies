@@ -174,6 +174,21 @@ describe('a replay share', () => {
     expect(trackProduct).toHaveBeenLastCalledWith('share', { surface: 'replay', outcome: 'failed' });
   });
 
+  // A gateway answers in its own words (an expired token has no ok field), and
+  // a rejected call has no answer at all: neither is a star.
+  it('does not draw the star for an answer that is not a plain yes', async () => {
+    await open();
+    for (const answer of [{ code: 401, message: 'Invalid JWT' }, undefined, { ok: false, error: 'server' }]) {
+      vi.mocked(starReplay).mockResolvedValueOnce(answer);
+      await press('Star it');
+      expect([...host.querySelectorAll('button')].map((b) => b.textContent.trim())).toContain('Star it');
+      expect(host.querySelector('[role="status"]').textContent).toBe('Could not update star right now.');
+    }
+    vi.mocked(starReplay).mockRejectedValueOnce(new Error('offline'));
+    await press('Star it');
+    expect([...host.querySelectorAll('button')].map((b) => b.textContent.trim())).toContain('Star it');
+  });
+
   it('draws the star only once the bar has it', async () => {
     await open();
     expect([...host.querySelectorAll('button')].map((b) => b.textContent.trim())).toContain('Star it');

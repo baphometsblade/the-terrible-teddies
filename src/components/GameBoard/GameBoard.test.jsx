@@ -2146,6 +2146,7 @@ describe('a locked fight whose save another account has taken over', () => {
 
   it.each([
     ['house', 'lost', lose],
+    ['house', 'walked out on', walkOut],
     ['ladder', 'lost', lose],
     ['ladder', 'walked out on', walkOut],
   ])('sends in no result for a %s fight that is %s', async (kind, _how, end) => {
@@ -2173,6 +2174,44 @@ describe('a locked fight whose save another account has taken over', () => {
       expect(props.brawl.onSettled).not.toHaveBeenCalled();
     }
     expect(container.querySelector('[role="dialog"][aria-label="Defeat"]')).toBeNull();
+  });
+});
+
+// A fight the server dealt is walked out of the way the Concede button leaves
+// it, so the server's streak breaks with the local one; closing the ticket moved
+// only the ticket, and the streak that prices the next win stood.
+describe('walking out of a fight the server dealt', () => {
+  const ids = ALL_CARDS.slice(0, 8).map((card) => card.id);
+  const dealt = (kind = 'house') => ({
+    ticket_id: `${kind}-ticket`, seed: 11, kind,
+    deal: { player_ids: ids, opponent_ids: ids.slice().reverse(), difficulty: 'easy', rule: 'standard', crew: 'the Proof Crew' },
+  });
+  const leave = async () => {
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await act(async () => { await Promise.resolve(); });
+  };
+  afterEach(() => { useGameStore.setState({ ownerUserId: null }); });
+
+  it('replays the log so far with a concede, which the server counts as a loss', async () => {
+    houseDeal.current = dealt();
+    useGameStore.setState({ firstFightSeen: true, ownerUserId: 'account-x' });
+    await renderBoard({ onBackToMenu: vi.fn() });
+    await leave();
+    expect(houseDeal.verified).toHaveLength(1);
+    const [ticket, actions] = houseDeal.verified[0];
+    expect(ticket).toBe('house-ticket');
+    expect(actions[0]).toEqual({ t: 'mulligan', toss: [] });
+    expect(actions.at(-1)).toEqual({ t: 'concede' });
+    expect(actions.filter((action) => action.t === 'concede')).toHaveLength(1);
+  });
+
+  it('only closes the ticket of a deal that never came, and sends no log', async () => {
+    houseDeal.current = null;
+    useGameStore.setState({ firstFightSeen: true, ownerUserId: 'account-x' });
+    await renderBoard({ onBackToMenu: vi.fn() });
+    await leave();
+    expect(houseDeal.verified).toEqual([]);
   });
 });
 

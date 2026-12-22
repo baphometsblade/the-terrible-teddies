@@ -15,6 +15,7 @@ import { pickKicker, pickPaidSub, dayReadyTitle, CARD_DAY_LEAD_IN, DAILY_CLAIM_R
 import { DAILY_CARD_SUBSTITUTE, effectiveDailyGrant, tomorrowLine } from '@/lib/nextStool';
 import { comebackFor } from '@/lib/comeback';
 import { hasAuthSession, parseCoinGrant } from '@/lib/coinGrants';
+import { rehydrateSave } from '@/lib/saveBinding';
 import { collectiblePool } from '@/lib/seasons';
 import { plaqueBonus } from '@/lib/plaques';
 
@@ -363,6 +364,28 @@ const DailyRewards = ({ onClose }) => {
     setHolding(false);
     setNotice(DAILY_CLAIM_REFUSED);
   };
+  // Whether a late reply may still write to the save the claim was started on.
+  // The server's answer can land after another account has signed in on this
+  // device (the store was wiped for them, and the purse in the reply is the
+  // first account's), or in a tab that went to the background while the call
+  // was out, whose snapshot is older than what the tab in front has written
+  // and which persist would write over it whole (CLAUDE.md, Two tabs). So the
+  // save is read again first, and a reply for an owner the save no longer
+  // belongs to is dropped. A save with no owner yet is the account's to adopt.
+  const heldBy = (owner) => {
+    rehydrateSave();
+    const now = useGameStore.getState().ownerUserId;
+    return !owner || !now || now === owner;
+  };
+  // The optimistic picture comes down with nothing said: the save in hand is
+  // not the one the claim was for, so there is nothing to refuse.
+  const dropClaim = () => {
+    clearTimeout(holdTimer.current);
+    clearTimeout(celebrateTimer.current);
+    setReward(null);
+    setPaidSub(null);
+    setHolding(false);
+  };
   // No session: the local table, as before. A session shows the claimed panel
   // at the tap, then asks the server to name the coins. A missing function,
   // or a stub that answers null, falls back to the local table. A server that
@@ -381,8 +404,13 @@ const DailyRewards = ({ onClose }) => {
     setPaidSub(pickPaidSub());
     setHolding(true);
     const still = () => claimFlight.current === flight;
+    const owner = useGameStore.getState().ownerUserId ?? null;
     import('@/lib/coinGrantClient').then((m) => m.claimDailyBonus()).then((server) => {
       if (!still()) return;
+      if (!heldBy(owner)) {
+        dropClaim();
+        return;
+      }
       if (server && server.ok === false) {
         refuseClaim();
         return;
@@ -403,7 +431,7 @@ const DailyRewards = ({ onClose }) => {
       }
       const extra = (paid.plaqueCoins || 0) + (paid.substitutedCards || 0) * DAILY_CARD_SUBSTITUTE;
       if (extra > 0) useGameStore.getState().addCoins(extra);
-      useGameStore.getState().reconcileCoinGrants(parsed.purse);
+      useGameStore.getState().reconcileCoinGrants(parsed.purse, owner);
       settleClaim({
         ...paid,
         coins: parsed.coins + extra,
@@ -411,6 +439,10 @@ const DailyRewards = ({ onClose }) => {
       }, { keepLine: true });
     }).catch(() => {
       if (!still()) return;
+      if (!heldBy(owner)) {
+        dropClaim();
+        return;
+      }
       if (useGameStore.getState().lastLoginDate === new Date().toDateString()) {
         setReward((current) => (current?.coinsPending ? null : current));
         setHolding(false);
@@ -672,7 +704,9 @@ const DailyRewards = ({ onClose }) => {
                   finish(claimMorningAfter());
                   return;
                 }
+                const owner = useGameStore.getState().ownerUserId ?? null;
                 import('@/lib/coinGrantClient').then((m) => m.claimMorningBonus()).then((server) => {
+                  if (!heldBy(owner)) return;
                   if (server?.ok === true && server.due === false) return;
                   const parsed = parseCoinGrant(server, 'morning');
                   if (!parsed || parsed.due === false) {
@@ -681,9 +715,10 @@ const DailyRewards = ({ onClose }) => {
                   }
                   const paid = claimMorningAfter({ skipCoins: true });
                   if (!paid) return;
-                  useGameStore.getState().reconcileCoinGrants(parsed.purse);
+                  useGameStore.getState().reconcileCoinGrants(parsed.purse, owner);
                   finish(paid);
                 }).catch(() => {
+                  if (!heldBy(owner)) return;
                   if (useGameStore.getState().morningAfterDate === new Date().toDateString()) return;
                   finish(claimMorningAfter());
                 });

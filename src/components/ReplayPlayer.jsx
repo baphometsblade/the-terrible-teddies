@@ -218,7 +218,9 @@ const ReplayPlayer = ({ target, onClose }) => {
                   // The star is only drawn once the bar has it: a refusal (the
                   // shelf is full, or the pace) leaves the night as it was, and
                   // says why when it can.
-                  if (result?.ok === false) {
+                  // Anything but a plain yes is no star: a gateway's own answer
+                  // (an expired token, a platform error) has no ok field at all.
+                  if (!result?.ok) {
                     setNotice(refusalLine(result) || 'Could not update star right now.');
                     return;
                   }
@@ -280,7 +282,7 @@ const ReplayPlayer = ({ target, onClose }) => {
                 settleMeta(meta.id, { privacy: 'participants', share_code: null });
                 setNotice(meta.starred ? STOPPED : STOPPED_UNSTARRED);
               } else setNotice(result?.error === 'slow' ? KEEP_REFUSALS.slow : COULD_NOT_STOP);
-            })}>
+            }).catch(() => setNotice(COULD_NOT_STOP))}>
               Stop sharing
             </button>
           )}

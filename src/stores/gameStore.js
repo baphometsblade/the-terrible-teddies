@@ -776,8 +776,17 @@ export const BINDER_REFUSED_NOTICE = Object.freeze({
   title: 'Binder space refused',
   description: 'It needs bought gems. Your gems are back.',
 });
+// The same unwinding when the account could not be asked at all, or answered
+// with something that rules on nothing about the pool (a session it no longer
+// takes, a limit, a backend without the function). The call rolled back or
+// never ran, so the account recorded no unlock either, and the pool is not
+// what to blame.
+export const BINDER_NOT_BOUGHT_NOTICE = Object.freeze({
+  title: 'Binder space not bought',
+  description: 'The bar could not take it. Your gems are back.',
+});
 const POOL_PRICED_SHORTCUTS = new Map([
-  ['storage', { flag: 'storageUnlocked', notice: BINDER_REFUSED_NOTICE }],
+  ['storage', { flag: 'storageUnlocked', notice: BINDER_REFUSED_NOTICE, otherwise: BINDER_NOT_BOUGHT_NOTICE }],
 ]);
 
 // The shortcut charges this page has sent to the account and had no answer to
@@ -2295,6 +2304,11 @@ export const useGameStore = create(
       //          creditGems, the flag goes, and one announcement says why.
       //          For the others the spend and its effect stand, paid with gems
       //          the server does not hold, as for any other refusal.
+      //   any other refusal (the account could not be asked, a session it no
+      //          longer takes, a limit, a backend without the function): the
+      //          call took nothing and recorded nothing. For a shortcut the
+      //          pool has to pay for that is the same as short, with a line
+      //          that does not blame the pool; for the others the spend stands.
       // The mark is left to the next reconcile: a refusal says the pool was
       // short, not by how much.
       //
@@ -2309,7 +2323,7 @@ export const useGameStore = create(
         if (typeof data?.ok !== 'boolean') return false;
         if (!answerIsFor(get, owner)) return false;
         if (!data.ok) {
-          const pooled = data.kind === 'short' ? POOL_PRICED_SHORTCUTS.get(sku) : null;
+          const pooled = data.kind === 'owned' ? null : POOL_PRICED_SHORTCUTS.get(sku);
           if (data.kind === 'owned') {
             set((s) => ({ ...creditGems(s, quoted), pendingGemCharges: withoutQuote(s, quoted) }));
           } else if (pooled) {
@@ -2318,7 +2332,7 @@ export const useGameStore = create(
               [pooled.flag]: false,
               pendingGemCharges: withoutQuote(s, quoted),
             }));
-            toast({ queue: true, ...pooled.notice });
+            toast({ queue: true, ...(data.kind === 'short' ? pooled.notice : pooled.otherwise) });
           } else {
             set((s) => ({ pendingGemCharges: withoutQuote(s, quoted) }));
           }
@@ -2427,10 +2441,17 @@ export const useGameStore = create(
             const price = item.price;
             const owner = state.ownerUserId;
             set((s) => ({ pendingGemCharges: [...(s.pendingGemCharges || []), price].slice(-20) }));
+            // On the in-flight record like a Shortcut's charge: it comes out of
+            // the same purchased pool, so a Binder space bought before this
+            // answer must not count the pool as if it were still whole.
+            const charge = { gems: price };
+            inFlightCharges = [...inFlightCharges, charge];
+            const settle = () => { inFlightCharges = inFlightCharges.filter((c) => c !== charge); };
             import('@/lib/coinGrantClient').then(
               (m) => m.extendCoinDoubler(nonce, owner),
               () => ({ ok: false, reason: 'not-sent' }),   // the chunk never loaded
             ).then((data) => {
+              settle();
               if (!get().adoptConvenienceReceipt(data, price, owner)) return;
               // Not once a later day has been bought: a receipt that lands
               // after that one names an end the player is already past. An
@@ -2438,7 +2459,7 @@ export const useGameStore = create(
               // answered in between that had not heard of it.
               const ends = Date.parse(data.ends_at);
               if (Number.isFinite(ends) && (get().coinDoublerExpiresAt ?? 0) <= until) set({ coinDoublerExpiresAt: ends });
-            }).catch(() => {});
+            }).catch(settle);
           }
           return { success: true, message: `${item.name} active for ${item.durationHours}h.`, type: item.type };
         }

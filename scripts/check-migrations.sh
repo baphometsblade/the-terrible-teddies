@@ -8419,8 +8419,84 @@ BEGIN
   IF v_plan NOT LIKE '%pvp_matches_due_idx%' THEN
     RAISE EXCEPTION 'the due check did not use pvp_matches_due_idx: %', v_plan;
   END IF;
+  PERFORM set_config('enable_seqscan', 'on', true);
 
   DELETE FROM public.pvp_matches WHERE id IN (v_future, v_due);
+END $$;
+SQL
+
+echo "==> pvp-timeout still runs on a minute with anyone in the queue (20261222130200)"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_a   UUID := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa5';
+  v_err TEXT;
+  v_plan TEXT := '';
+  v_line TEXT;
+BEGIN
+  INSERT INTO auth.users(id) VALUES (v_a) ON CONFLICT DO NOTHING;
+  DELETE FROM public.pvp_queue;
+
+  -- No overdue match and nobody searching: an idle minute, as before.
+  IF private.pvp_timeout_due() THEN
+    RAISE EXCEPTION 'an empty queue and no overdue match looked due';
+  END IF;
+
+  -- A stool waiting: the matchmaker's minute. The call has to get as far as
+  -- Vault, which the scratch database lacks.
+  INSERT INTO public.pvp_queue (user_id, deck, rating, display_name) VALUES (v_a, ARRAY[1,2,3], 1000, 'A');
+  IF NOT private.pvp_timeout_due() THEN
+    RAISE EXCEPTION 'a waiting stool did not make the minute due: two hidden tabs would never be paired';
+  END IF;
+  v_err := NULL;
+  BEGIN
+    PERFORM private.pvp_cron_call('pvp-timeout');
+  EXCEPTION WHEN OTHERS THEN
+    v_err := SQLSTATE || ' ' || SQLERRM;
+  END;
+  IF v_err IS NULL OR (v_err NOT LIKE '3F000%' AND v_err NOT LIKE '42P01%' AND v_err NOT LIKE '42883%') THEN
+    RAISE EXCEPTION 'a waiting stool should reach vault or net, got %', COALESCE(v_err, 'no error');
+  END IF;
+
+  -- A claim a crashed call left behind is put back by the sweep, so it is due too.
+  UPDATE public.pvp_queue
+  SET status = 'claimed', claim_token = pg_catalog.gen_random_uuid(), claimed_at = pg_catalog.now() - INTERVAL '1 minute'
+  WHERE user_id = v_a;
+  IF NOT private.pvp_timeout_due() THEN
+    RAISE EXCEPTION 'a stale claim did not make the minute due';
+  END IF;
+
+  -- Someone who left, or was matched, is not waiting for anything.
+  UPDATE public.pvp_queue SET status = 'left', claim_token = NULL, claimed_at = NULL WHERE user_id = v_a;
+  IF private.pvp_timeout_due() THEN
+    RAISE EXCEPTION 'a stool that left made the minute due';
+  END IF;
+  UPDATE public.pvp_queue SET status = 'matched' WHERE user_id = v_a;
+  IF private.pvp_timeout_due() THEN
+    RAISE EXCEPTION 'a stool that was matched made the minute due';
+  END IF;
+  BEGIN
+    PERFORM private.pvp_cron_call('pvp-timeout');
+  EXCEPTION WHEN OTHERS THEN
+    RAISE EXCEPTION 'an idle minute reached vault or net after the queue emptied: % %', SQLSTATE, SQLERRM;
+  END;
+
+  -- The waiting test reads pvp_queue_waiting_idx (the table is a handful of
+  -- rows on a real project, so only the plan's index is asserted here).
+  UPDATE public.pvp_queue SET status = 'waiting' WHERE user_id = v_a;
+  PERFORM set_config('enable_seqscan', 'off', true);
+  FOR v_line IN EXECUTE $explain$
+    EXPLAIN SELECT EXISTS (SELECT 1 FROM public.pvp_queue WHERE status = 'waiting')
+  $explain$
+  LOOP
+    v_plan := v_plan || v_line || E'\n';
+  END LOOP;
+  PERFORM set_config('enable_seqscan', 'on', true);
+  IF v_plan NOT LIKE '%pvp_queue_waiting_idx%' THEN
+    RAISE EXCEPTION 'the waiting check did not use pvp_queue_waiting_idx: %', v_plan;
+  END IF;
+
+  DELETE FROM public.pvp_queue WHERE user_id = v_a;
 END $$;
 SQL
 

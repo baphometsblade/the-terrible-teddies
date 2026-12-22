@@ -16,7 +16,7 @@ vi.mock('@/components/ui/use-toast', async (importOriginal) => ({
   toast: vi.fn(),
 }));
 
-import { useGameStore, SAVE_FIELDS, BINDER_REFUSED_NOTICE, boughtGemsShort } from './gameStore';
+import { useGameStore, SAVE_FIELDS, BINDER_REFUSED_NOTICE, BINDER_NOT_BOUGHT_NOTICE, boughtGemsShort } from './gameStore';
 import { syncConvenience } from '@/lib/packSync';
 import { toast } from '@/components/ui/use-toast';
 import { cloudPayload } from '@/lib/saveBinding';
@@ -216,6 +216,40 @@ describe('Binder space the account refuses after the gems were taken', () => {
     await settle();
     expect([get().gems, get().storageUnlocked, get().lastSyncedServerGems, get().pendingGemCharges]).toEqual([440, true, 40, []]);
     expect(toast).toHaveBeenCalledTimes(1);
+  });
+
+  // Binder space is only what the account records. A call it turned away for
+  // any other reason (a limit, a session it no longer takes, a backend without
+  // the function) or that was never made recorded nothing either, so the player
+  // would be paying for a flag nothing honours. The gems come back, the flag
+  // goes, and the line does not blame the pool, which was not the reason.
+  it('gives the gems back and takes the unlock back when the call was turned away, with a line that does not blame the pool', async () => {
+    for (const refusal of [
+      { ok: false, reason: 'PT429' }, { ok: false, reason: 'PGRST301' }, { ok: false, reason: 'not-sent' },
+    ]) {
+      useGameStore.setState({
+        gems: 500, gemDebt: 0, lastSyncedServerGems: 100, storageUnlocked: false, pendingGemCharges: [],
+      });
+      vi.mocked(toast).mockClear();
+      vi.mocked(syncConvenience).mockResolvedValueOnce(refusal);
+      expect(get().buyConvenience('storage')).toEqual({ ok: true });
+      expect([get().gems, get().storageUnlocked, get().pendingGemCharges]).toEqual([440, true, [60]]);
+      await settle();
+      expect([get().gems, get().gemDebt, get().storageUnlocked, get().pendingGemCharges], refusal.reason).toEqual([500, 0, false, []]);
+      expect(toast).toHaveBeenCalledTimes(1);
+      expect(toast).toHaveBeenCalledWith({ queue: true, ...BINDER_NOT_BOUGHT_NOTICE });
+    }
+  });
+
+  // No answer is not a refusal: nobody knows whether the account recorded the
+  // unlock, and the charge waits for the reconcile as it always did.
+  it('leaves Binder space and the gems as they are when no answer comes', async () => {
+    useGameStore.setState({ gems: 500, gemDebt: 0, lastSyncedServerGems: 100, storageUnlocked: false, pendingGemCharges: [] });
+    vi.mocked(syncConvenience).mockResolvedValueOnce(null);
+    expect(get().buyConvenience('storage')).toEqual({ ok: true });
+    await settle();
+    expect([get().gems, get().storageUnlocked, get().pendingGemCharges]).toEqual([440, true, [60]]);
+    expect(toast).not.toHaveBeenCalled();
   });
 
   // The other shortcuts are effects this device applies by itself, so what

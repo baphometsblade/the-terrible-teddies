@@ -30,7 +30,7 @@ import { MODIFIERS, liveNightlyStreak, nightlyReturn } from '@/lib/dailyFight';
 import { syncBattleResult, syncPlayerLevel } from '../../utils/supabaseClient';
 import { closeRewardTicket } from '@/lib/packSync';
 import { armRewardTicket, createRewardSlot, settleRewardTicket } from '@/lib/rewardTicket';
-import { applyHouseIntent, createHouseFight } from '@/lib/houseBattle';
+import { applyHouseIntent, createHouseFight, walkAwayLog } from '@/lib/houseBattle';
 import { capSwings, difficultyProfile, engineFromDeal, fatigueDue, HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
 import { consumeHouseDeal, requestVerifiedHouseDeal, verifyHouseResult } from '@/lib/houseClient';
 import { ladderResultPath } from '@/lib/ladderDeal';
@@ -1015,7 +1015,19 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       if (settleBrawl(false)) return;
       abandonHandledRef.current = true;
       if (!rewardRef.current.settled) {
-        settleRewardTicket(rewardRef.current, false, (id) => verifyHouseResult(id, []), closeRewardTicket).catch(() => {});
+        // A fight the server dealt is left the way the Concede button leaves
+        // it: the log so far and a concede, replayed there as a loss, so the
+        // server's streak (the one that prices the next win) breaks with the
+        // local one. Closing the ticket moved only the ticket. A ticket with
+        // no fight behind it (a deal that never came) is just closed.
+        const fight = fightRef.current;
+        const replayable = Boolean(fight?.ticketId) && fight.phase !== 'over';
+        settleRewardTicket(
+          rewardRef.current,
+          replayable,
+          (id) => verifyHouseResult(id, walkAwayLog(fight.actions)),
+          closeRewardTicket,
+        ).catch(() => {});
       }
       settleDaily(false);
       const stats = battleStatsRef.current;

@@ -736,9 +736,15 @@ export const TILL_REACH = Object.freeze({
   doublerMs: 60 * 24 * 3600 * 1000,
 });
 
-const AMOUNTS = ['coins', 'gems', 'seasonXP', 'cardPacks', 'premiumPacks', 'legendaryPacks'];
-const KEPT_THROUGH_RESET = [
+export const AMOUNTS = ['coins', 'gems', 'seasonXP', 'cardPacks', 'premiumPacks', 'legendaryPacks'];
+// What a reset keeps of the things a shortfall can hold (keptThroughReset in
+// gameStore.js, the one list; saveEconomy.test.js derives its expectation from
+// it, so the two cannot drift): the gems, the packs bought with gems, the
+// running Coin Doubler, the cosmetics, this season's Premium Pass and the
+// Shortcuts bought with gems.
+export const KEPT_THROUGH_RESET = [
   'gems', 'premiumPacks', 'legendaryPacks', 'coinDoublerExpiresAt', 'unlockedCosmetics', 'hasBattlePassPremium',
+  'instantOpen', 'decksUnlocked', 'storageUnlocked', 'bonusDeckSlot',
 ];
 const amount = (save, key) => Math.max(0, whole(save?.[key], 0, 2_000_000_000) ?? 0);
 const life = (save) => (save ? lifetimeXp(save.level, save.xp) : 0);

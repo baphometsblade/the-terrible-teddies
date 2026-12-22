@@ -36,6 +36,16 @@ AS $fn$
     WHERE status = 'active'
       AND deadline IS NOT NULL
       AND deadline <= pg_catalog.now()
+  )
+  OR EXISTS (
+    SELECT 1
+    FROM public.pvp_queue
+    WHERE status = 'waiting'
+  )
+  OR EXISTS (
+    SELECT 1
+    FROM public.pvp_queue
+    WHERE status = 'claimed'
   );
 $fn$;
 
