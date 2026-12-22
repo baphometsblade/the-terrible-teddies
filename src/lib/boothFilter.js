@@ -29,6 +29,17 @@ export const BOOTH_FLOOR = new RegExp(
   'i',
 );
 
+// Numeric ages under 18, hyphenated or spaced: "12-year-old", "12 year old",
+// "12yo". 18 and over stay. A bare number is not an age.
+const MINOR_AGE = new RegExp(
+  [
+    '\\b(?:0?[0-9]|1[0-7])(?:\\s*[-\\u2013]?\\s*|\\s+)(?:years?|yrs?)(?:\\s*[-\\u2013]?\\s*|\\s+)olds?\\b',
+    '\\b(?:0?[0-9]|1[0-7])\\s*[-\\u2013]?\\s*y\\/?o\\b',
+    '\\b(?:age|aged)\\s+(?:0?[0-9]|1[0-7])\\b',
+  ].join('|'),
+  'i',
+);
+
 // Unambiguous slurs. Ordinary adult booth language is left alone.
 const SLURS = /\b(nigg(?:er|a)s?|fagg?ots?|kikes?|spics?|chinks?|trann(?:y|ies)|wetbacks?|gooks?)\b/i;
 
@@ -54,6 +65,7 @@ export function acceptBoothLine(text) {
   const line = oneBoothLine(text);
   if (!line || line.length > BOOTH_MAX) return null;
   if (BOOTH_FLOOR.test(line)) return null;
+  if (MINOR_AGE.test(line)) return null;
   if (SLURS.test(line)) return null;
   if (BRANDS.test(line)) return null;
   if (REAL_PEOPLE.test(line)) return null;

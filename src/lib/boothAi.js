@@ -11,6 +11,16 @@ import { COMMENTATOR_PROMPT, OPPONENT_PERSONA } from './boothPrompt';
 export { COMMENTATOR_PROMPT, OPPONENT_PERSONA };
 
 let proxyQuiet = false;
+// Bumped when the fight ends or the board leaves, so a late reply cannot
+// land in the next log.
+let boothEpoch = 0;
+
+function proxyMissing(error) {
+  const status = error?.context?.status ?? error?.status;
+  if (status === 404) return true;
+  const message = String(error?.message || '');
+  return /booth-remark/i.test(message) && /not found|404/i.test(message);
+}
 
 async function defaultInvoke(body) {
   if (proxyQuiet) return null;
@@ -24,13 +34,15 @@ async function defaultInvoke(body) {
     if (!sessionData?.session?.access_token) return null;
     const { data, error } = await supabase.functions.invoke('booth-remark', { body });
     if (error) {
-      proxyQuiet = true;
+      // A dropped connection, an expired token, or a 5xx is this turn only.
+      // A missing function is the rest of the page.
+      if (proxyMissing(error)) proxyQuiet = true;
       return null;
     }
     if (data?.unconfigured) proxyQuiet = true;
     return data ?? null;
-  } catch {
-    proxyQuiet = true;
+  } catch (error) {
+    if (proxyMissing(error)) proxyQuiet = true;
     return null;
   }
 }
@@ -72,6 +84,7 @@ export async function boothRemark(situation, options = {}) {
 export function noteBooth(addToLog, lastRef) {
   const heat = import.meta.env?.VITE_BOOTH_HEAT === 'nasty' ? 'nasty' : 'naughty';
   const canned = pickBooth('turn', lastRef?.current ?? null, heat);
+  const epoch = boothEpoch;
   if (canned) {
     if (lastRef) lastRef.current = canned;
     addToLog(`Booth: "${canned}"`);
@@ -81,13 +94,20 @@ export function noteBooth(addToLog, lastRef) {
     heat,
     defaultInvoke,
   ).then((line) => {
+    if (epoch !== boothEpoch) return;
     if (!line || line === canned) return;
     if (lastRef) lastRef.current = line;
     addToLog(`Booth: "${line}"`);
   });
 }
 
+/** Drop any model line still in flight. Play Again and leaving the board call this. */
+export function retireBooth() {
+  boothEpoch += 1;
+}
+
 /** Test hook: forget a quiet proxy between cases. */
 export function resetBoothProxy() {
   proxyQuiet = false;
+  boothEpoch = 0;
 }

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { BOOTH, BOOTH_MAX, pickBooth } from './booth';
@@ -10,13 +10,17 @@ vi.mock('../utils/supabaseClient.js', () => ({
   },
 }));
 
-import { boothRemark, COMMENTATOR_PROMPT, OPPONENT_PERSONA, noteBooth, resetBoothProxy } from './boothAi';
+import { acceptBoothLine } from './boothFilter';
+import { boothRemark, COMMENTATOR_PROMPT, OPPONENT_PERSONA, noteBooth, resetBoothProxy, retireBooth } from './boothAi';
+import { supabase } from '../utils/supabaseClient.js';
 
 const BANNED = /no consent|forced entry|forced submission|no safe word|kids go to sleep|children's companion|bearly legal|guard cub/i;
 
 afterEach(() => {
   resetBoothProxy();
   vi.unstubAllEnvs();
+  supabase.auth.getSession.mockResolvedValue({ data: { session: null } });
+  supabase.functions.invoke.mockReset();
 });
 
 describe('booth lines', () => {
@@ -109,6 +113,62 @@ describe('boothRemark', () => {
   });
 });
 
+describe('model age floor', () => {
+  it('rejects numeric ages under 18, hyphenated or spaced, and keeps adult ages', () => {
+    expect(acceptBoothLine('A 12-year-old line stays out.')).toBeNull();
+    expect(acceptBoothLine('A 12 year old line stays out.')).toBeNull();
+    expect(acceptBoothLine('A 12 years old line stays out.')).toBeNull();
+    expect(acceptBoothLine('A 7yo line stays out.')).toBeNull();
+    expect(acceptBoothLine('Aged 16 stays out of the log.')).toBeNull();
+    expect(acceptBoothLine('Still filthy at 18 years old.')).toBe('Still filthy at 18 years old.');
+    expect(acceptBoothLine('Still filthy at 21-year-old heat.')).toBe('Still filthy at 21-year-old heat.');
+    expect(acceptBoothLine('A 12-year-old knows how to take it.')).toBeNull();
+    expect(acceptBoothLine('Right in the stitching.')).toBe('Right in the stitching.');
+  });
+
+  it('falls back when the model line names an age under 18', async () => {
+    const underage = vi.fn(async () => ({ line: 'A 12-year-old knows how to take it.' }));
+    expect(BOOTH.naughty.turn).toContain(await boothRemark('x', { invoke: underage }));
+    const adult = vi.fn(async () => ({ line: 'Still filthy at 18 years old.' }));
+    expect(await boothRemark('x', { invoke: adult })).toBe('Still filthy at 18 years old.');
+  });
+});
+
+describe('booth proxy quiet', () => {
+  const signedIn = { data: { session: { access_token: 'token' } } };
+
+  beforeEach(() => {
+    supabase.auth.getSession.mockResolvedValue(signedIn);
+    supabase.functions.invoke.mockReset();
+  });
+
+  it('asks again after a transient proxy error', async () => {
+    supabase.functions.invoke
+      .mockResolvedValueOnce({ data: null, error: { message: 'Failed to send a request', context: { status: 503 } } })
+      .mockResolvedValueOnce({ data: { line: 'Right in the stitching.' }, error: null });
+    expect(BOOTH.naughty.turn).toContain(await boothRemark('x'));
+    expect(await boothRemark('x')).toBe('Right in the stitching.');
+    expect(supabase.functions.invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it('stays quiet after a missing function or an unset secret', async () => {
+    supabase.functions.invoke.mockResolvedValueOnce({
+      data: null,
+      error: { message: 'Edge Function returned a non-2xx status code', context: { status: 404 } },
+    });
+    expect(BOOTH.naughty.turn).toContain(await boothRemark('x'));
+    expect(BOOTH.naughty.turn).toContain(await boothRemark('x'));
+    expect(supabase.functions.invoke).toHaveBeenCalledTimes(1);
+
+    resetBoothProxy();
+    supabase.functions.invoke.mockReset();
+    supabase.functions.invoke.mockResolvedValue({ data: { line: null, unconfigured: true }, error: null });
+    expect(BOOTH.naughty.turn).toContain(await boothRemark('x'));
+    expect(BOOTH.naughty.turn).toContain(await boothRemark('x'));
+    expect(supabase.functions.invoke).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('noteBooth', () => {
   it('logs one canned line and does not wait on the network', () => {
     vi.stubEnv('VITE_BOOTH_HEAT', '');
@@ -118,5 +178,40 @@ describe('noteBooth', () => {
     expect(logged).toHaveLength(1);
     expect(logged[0].startsWith('Booth: "')).toBe(true);
     expect(last.current).toBe(logged[0].slice('Booth: "'.length, -1));
+  });
+
+  it('drops a late model line once the fight has moved on', async () => {
+    supabase.auth.getSession.mockResolvedValue({ data: { session: { access_token: 'token' } } });
+    let release;
+    supabase.functions.invoke.mockImplementation(() => new Promise((resolve) => {
+      release = () => resolve({ data: { line: 'Right in the stitching.' }, error: null });
+    }));
+    const logged = [];
+    const last = { current: null };
+    noteBooth((line) => logged.push(line), last);
+    expect(logged).toHaveLength(1);
+    await vi.waitFor(() => expect(supabase.functions.invoke).toHaveBeenCalled());
+    retireBooth();
+    release();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(logged).toHaveLength(1);
+    expect(last.current).toBe(logged[0].slice('Booth: "'.length, -1));
+  });
+
+  it('still logs a model line that arrives during the same fight', async () => {
+    supabase.auth.getSession.mockResolvedValue({ data: { session: { access_token: 'token' } } });
+    let release;
+    supabase.functions.invoke.mockImplementation(() => new Promise((resolve) => {
+      release = () => resolve({ data: { line: 'Right in the stitching.' }, error: null });
+    }));
+    const logged = [];
+    const last = { current: null };
+    noteBooth((line) => logged.push(line), last);
+    await vi.waitFor(() => expect(supabase.functions.invoke).toHaveBeenCalled());
+    release();
+    await vi.waitFor(() => expect(logged).toHaveLength(2));
+    expect(logged[1]).toBe('Booth: "Right in the stitching."');
+    expect(last.current).toBe('Right in the stitching.');
   });
 });
