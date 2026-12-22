@@ -10,7 +10,8 @@ the emoji cast while `data-content` is `sfw`.
 ## A picture that has to come down
 
 Add the card's id to `src/data/picturesOut.js` and what is wrong with it to
-`art/held/pictures-out.json`, then delete its five files. The card stays in
+`art/held/pictures-out.json`, then delete its five files and any line it has in
+`art/variant-qualities.json` (the test names it). The card stays in
 play with the night-felt back in the art slot, and nothing asks for the old
 file, so a copy a browser kept is not shown either. To hang a new picture:
 draw it, look at it at card size, run `npm run art:thumbs`, take the id out of

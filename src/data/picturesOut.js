@@ -13,7 +13,7 @@
 // npm run art:thumbs, take the id out of both lists, and read its line in
 // pictureCaptions.js against the new picture.
 export const PICTURES_OUT = Object.freeze([
-  '8', '27', '90', '91', '96', 'ck-rita', 'hd-honour', 'hd-lap',
+  '8', '19', '27', '65', '89', '90', '91', '96', 'ck-rita', 'hd-honour', 'hd-lap', 'lo-last-pour',
 ]);
 
 const OUT = new Set(PICTURES_OUT);
