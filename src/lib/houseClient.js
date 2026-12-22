@@ -11,6 +11,7 @@ import {
 } from '@/lib/rewardTicket';
 import { claimVerifiedFightBonus } from '@/lib/coinGrantClient';
 import { sessionIsFor } from '@/lib/gemCharge';
+import { LEGACY_WAVE } from '@/data/legacyWave';
 
 // How many waiting results each account keeps on this device.
 const QUEUE_MAX = 4;
@@ -85,7 +86,8 @@ export function requestVerifiedHouseDeal(input, forUserId = null) {
       // would close the one being played.
       if (!sent || inflight !== asked) return null;
     }
-    const deal = invoke({ op: 'issue', ...input }, forUserId);
+    // `waves` tells the server which card waves this page can draw.
+    const deal = invoke({ op: 'issue', waves: [LEGACY_WAVE], ...input }, forUserId);
     return input?.kind === 'ladder' || await endsWithin(deal, DEAL_WAIT_MS) ? deal : null;
   })().catch(() => null).then((deal) => {
     if (!deal?.ticket_id && inflight === asked) inflight = null;

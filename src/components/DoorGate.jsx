@@ -52,8 +52,19 @@ const door = createDoor();
 // module evaluates. The ask effect starts it once the door is up. Tests do
 // not follow it.
 const loadGameShell = () => import('./GameShell');
-if (import.meta.env.MODE !== 'test' && door.read() === 'pass') {
+// The game itself is a further chunk behind the shell, which asks for it only
+// once it has rendered. Asked for here as well, at the same moment, the two
+// arrive side by side and the game is already parsed when the door opens, as
+// it was when the door asked for the game alone; left to the shell, the
+// answer at the door waited on a second round trip (e2e/door.spec.js, "no
+// ceremony at all", holds the hand-over to 700 ms).
+const loadGame = () => import('../App.jsx');
+const warmTheGame = () => {
   loadGameShell().catch(() => {});
+  loadGame().catch(() => {});
+};
+if (import.meta.env.MODE !== 'test' && door.read() === 'pass') {
+  warmTheGame();
 }
 
 // Starts the chunk and the art on their way together, instead of the art
@@ -67,16 +78,21 @@ const warmTheDoor = () => {
 };
 
 const DoorGate = ({ children }) => {
-  // Analytics are asked for once the door has let the player in, and not
-  // before: a player turned away never loads the SDK or sends a thing
-  // (analytics.js queues what is raised before it starts, in memory, and
-  // sends nothing until then). Asked for, not started: the download waits
-  // until the page is past its boot, so it does not compete with the game's
-  // own (startPostHogAfterBoot). A returning player is a pass from the first
-  // render, so theirs is asked for before the first commit: a crash while
-  // the game first renders brings the waiting start forward and is reported
-  // (an effect would never run for it). A first-ever pass asks in the effect
-  // below. Once: opening and then pass are both "in".
+  // Analytics are asked for, and crash reporting started, once the door has let
+  // the player in, and not before: a player turned away never loads either SDK
+  // or sends a thing. analytics.js queues what is raised before it starts, in
+  // memory, and sends nothing until then; asked for, not started: the download
+  // waits until the page is past its boot, so it does not compete with the
+  // game's own (startPostHogAfterBoot). sentry.js does not even queue:
+  // initializeSentry is what lets a device in there, and until it has run
+  // captureSentry drops every error, the crash screen's included (it sits
+  // outside this gate, so a crash on a device that was turned away, or has not
+  // answered, would otherwise report itself). A returning player is a pass from
+  // the first render, so theirs are asked for before the first commit: a crash
+  // while the game first renders brings the waiting analytics start forward and
+  // is reported (a start in an effect would never run for it). A first-ever
+  // pass starts them in the effect below. Once: opening and then pass are both
+  // "in".
   const analyticsStarted = useRef(false);
   const [state, setState] = useState(() => {
     const answer = door.read();
@@ -102,7 +118,7 @@ const DoorGate = ({ children }) => {
     // landing does not reach this: the door is not mounted until they ask
     // to come in, so the first paint does not share its connection.
     warmTheDoor();
-    if (import.meta.env.MODE !== 'test') loadGameShell().catch(() => {});
+    if (import.meta.env.MODE !== 'test') warmTheGame();
   }, [state]);
 
   // Two tabs can both be showing the door. When one declines, the other must

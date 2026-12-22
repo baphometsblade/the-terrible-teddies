@@ -10,6 +10,7 @@ import { useGameStore, ACHIEVEMENTS, ALL_CARDS } from '../stores/gameStore';
 import { wardrobeItem } from '@/lib/wardrobe';
 import { useDialog } from '@/hooks/useDialog';
 import { setPlayerUsername, setHouseTitle } from '../utils/supabaseClient';
+import { rehydrateSave } from '@/lib/saveBinding';
 import { titleForAchievement } from '@/lib/titles';
 import { RARITY_METAL } from '@/lib/rarity';
 import { FOCUS_OUTLINE } from '@/lib/focus';
@@ -19,6 +20,14 @@ import { achievementIcon } from '@/lib/achievementIcons';
 import { houseRank, rankLevels } from '@/lib/houseRank';
 import { openReplay } from '@/lib/replay/client';
 import { useReplayNights } from '@/lib/replay/mine';
+import { nightTitle } from '@/lib/replay/nightTitle';
+
+// What a rename says when the server gave no ruling (offline, or an answer that
+// was not about the name). The name stays on this device, so the line says that
+// and that it has not arrived. It says nothing about what other players see:
+// Pub Brawl and the replays print this device's name, the leaderboard prints
+// the server's.
+const NAME_NOT_SENT = 'Name saved on this device. It has not reached the leaderboard yet. Save it again in a moment to try once more.';
 
 // An achievement's badge: brass once unlocked, a dimmed outline before.
 const AchievementBadge = ({ achievement, unlocked }) => {
@@ -114,33 +123,77 @@ const PlayerStats = ({ onClose, session = null }) => {
 
   const [nameError, setNameError] = useState(null);
   const [backRoom, setBackRoom] = useState(false);
+  // One rename out at a time. Saving closes the field at once, so the pencil
+  // can open it again while the request is still out (supabase-js sets no
+  // fetch timeout, so a stalled network keeps one out a long while). A second
+  // save then took the first's unsettled name for "the name before", and an
+  // older answer landed on a newer save: a refusal could leave the store
+  // holding a name the server had refused, or a stale line under an accepted
+  // one. Waiting keeps `previous` a settled name and every answer for the
+  // save it belongs to; the Save key shows it is waiting. The ref is the
+  // guard (it is true at once, where state is not until the next render) and
+  // the state is only what the key draws.
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
 
   const handleSaveName = async () => {
+    if (savingRef.current) return;
     const trimmed = newName.trim();
     refocusEdit.current = true;
     if (!trimmed) { setEditingName(false); return; }
 
     // Apply locally first so the rename still feels instant.
+    const previous = playerName;
     setPlayerName(trimmed);
     setEditingName(false);
     setNameError(null);
+    savingRef.current = true;
+    setSaving(true);
 
-    // ...but do NOT discard what the server says. This was fire-and-forget, on
-    // the reasoning that the server "is the source of truth for what other
-    // players see" — which is exactly why a rejection matters. set_player_username
-    // enforces 2-20 characters and a charset, and is rate limited; on any of
-    // those, setPlayerUsername returns null, the leaderboard keeps the OLD name,
-    // and the player was never told. They saw their new name everywhere in the
-    // app and appeared to everyone else under the previous one, with nothing
-    // anywhere indicating a mismatch.
-    const stored = await setPlayerUsername(trimmed);
-    if (stored === null) {
-      setNameError("Couldn't save that name for the leaderboard — other players still see your old one.");
-      return;
+    try {
+      // ...but settle it by what the server says. Only the write made here is
+      // undone or rewritten: a name that has moved on since (another save, an
+      // account's save taken by the cloud sync) is left alone, and the edit
+      // field is only brought into step while it still holds what was applied,
+      // so it never shows a name the store no longer holds. (The field is
+      // seeded from the store whenever the pencil opens it, which is why what
+      // it holds then is the trimmed name, never the raw text typed.)
+      const mine = () => useGameStore.getState().playerName === trimmed;
+      const result = await setPlayerUsername(trimmed);
+      // Every write below is a write after an await, and persist serialises this
+      // tab's whole save on each one: a reply that lands in a tab that was in
+      // the background while the request was out would put its older save over
+      // what the tab in front has earned since (see Two tabs in CLAUDE.md). So
+      // the save is re-read first, and `mine()` then asks about the name as the
+      // other tabs left it.
+      rehydrateSave();
+      if (result.ok) {
+        // The server trims and may return a normalised form; adopt it so local
+        // and public names cannot drift apart.
+        if (result.name !== trimmed && mine()) {
+          setPlayerName(result.name);
+          setNewName((typed) => (typed === trimmed ? result.name : typed));
+        }
+        return;
+      }
+      if (result.refused) {
+        // A rule said no ("That name is spoken for", "Username must be 2 to 20
+        // characters"). It is not a name the game keeps anywhere, so the old
+        // one comes back, in the field too, and the server's own line says why.
+        if (mine()) {
+          setPlayerName(previous);
+          setNewName((typed) => (typed === trimmed ? previous : typed));
+        }
+        setNameError(result.message);
+        return;
+      }
+      // No ruling, offline or otherwise: the name stays on this device, and the
+      // line says that and no more.
+      setNameError(NAME_NOT_SENT);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
-    // The server trims and may return a normalised form; adopt it so local and
-    // public names cannot drift apart.
-    if (stored !== trimmed) setPlayerName(stored);
   };
 
   const TABS = [
@@ -235,7 +288,8 @@ const PlayerStats = ({ onClose, session = null }) => {
                   <button
                     type="button"
                     onClick={handleSaveName}
-                    className={`btn-brass inline-flex h-11 shrink-0 items-center rounded-xl px-4 font-display font-bold ${FOCUS_OUTLINE}`}
+                    disabled={saving}
+                    className={`btn-brass inline-flex h-11 shrink-0 items-center rounded-xl px-4 font-display font-bold disabled:cursor-wait disabled:opacity-60 ${FOCUS_OUTLINE}`}
                   >
                     Save
                   </button>
@@ -248,7 +302,12 @@ const PlayerStats = ({ onClose, session = null }) => {
                   <button
                     ref={editButtonRef}
                     type="button"
-                    onClick={() => setEditingName(true)}
+                    // The field opens on the name the store holds now: the one
+                    // it was last closed on can be stale (the account's save
+                    // taken by the cloud sync, a refused name put back, a
+                    // normalised one adopted), and a raw typed text with a
+                    // space after it is not what the store holds either.
+                    onClick={() => { setNewName(playerName); setEditingName(true); }}
                     aria-label="Edit player name"
                     className={`btn-glass grid h-11 w-11 shrink-0 place-items-center rounded-xl text-plush-200 hover:text-white ${FOCUS_OUTLINE}`}
                   >
@@ -371,7 +430,7 @@ const PlayerStats = ({ onClose, session = null }) => {
                     {nights.slice(0, 50).map((row) => (
                       <li key={row.id}>
                         <button type="button" onClick={() => openReplay({ id: row.id })} className={`flex min-h-11 w-full items-center justify-between rounded-xl px-3 btn-glass ${FOCUS_OUTLINE}`}>
-                          <span className="truncate text-sm text-plush-100">{(row.names || []).join(' · ') || 'A night'}</span>
+                          <span className="truncate text-sm text-plush-100">{nightTitle(row.names)}</span>
                           <span className="shrink-0 text-xs font-bold text-brass-200">Watch it back</span>
                         </button>
                       </li>

@@ -163,3 +163,107 @@ test.describe('pals on a narrow phone', () => {
     expect(overflow).toBe(false);
   });
 });
+
+// A block used to be one press with no way back. It takes two now, and a
+// server that has list_blocked_players shows who is blocked with an Unblock
+// beside each. The suite's catch-all answers every RPC it was not told about
+// with null, which reads as an empty list, so the specs above see no section.
+const blocked = [
+  { user_id: '44444444-4444-4444-8444-444444444444', username: 'Marigold', blocked_at: '2026-12-12T10:00:00Z' },
+  { user_id: '55555555-5555-4555-8555-555555555555', username: 'A_Rather_Long_Blocked', blocked_at: '2026-12-11T10:00:00Z' },
+];
+
+async function openRoom(page) {
+  await page.getByRole('button', { name: 'Rankings', exact: true }).click();
+  await page.getByRole('button', { name: 'The ladder', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'The ladder' });
+  await dialog.getByRole('tab', { name: 'The room' }).click();
+  await expect(dialog.getByRole('heading', { name: 'Pals' })).toBeVisible(SLOW);
+  return dialog;
+}
+
+test.describe('blocked players', () => {
+  test('a block takes two presses and can be lifted from the Blocked list', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const lifted = [];
+    let list = blocked.slice();
+    await boot(page);
+    await page.route('**/rest/v1/rpc/list_blocked_players', (route) => route.fulfill({ json: list }));
+    await page.route('**/rest/v1/rpc/unblock_player', (route) => {
+      const { p_user: id } = route.request().postDataJSON();
+      lifted.push(id);
+      list = list.filter((row) => row.user_id !== id);
+      return route.fulfill({ json: { ok: true } });
+    });
+    let blockCalls = 0;
+    await page.route('**/rest/v1/rpc/block_player', (route) => {
+      blockCalls += 1;
+      return route.fulfill({ json: { ok: true } });
+    });
+    const dialog = await openRoom(page);
+
+    // The list: a real heading, a real list, an Unblock for each.
+    await expect(dialog.getByRole('heading', { name: 'Blocked', exact: true })).toBeVisible();
+    await expect(dialog.getByText('Unblocking ends the block and nothing else.')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: /^Unblock / })).toHaveCount(2);
+
+    // The first press arms and calls nothing; the second blocks.
+    await dialog.getByRole('button', { name: /DreadBear/ }).click();
+    await dialog.getByRole('button', { name: 'Block', exact: true }).click();
+    await expect(dialog.getByRole('button', { name: 'Press again to block', exact: true })).toBeVisible();
+    expect(blockCalls).toBe(0);
+    await page.waitForTimeout(500);
+    await dialog.getByRole('button', { name: 'Press again to block', exact: true }).click();
+    await expect.poll(() => blockCalls).toBe(1);
+
+    // Lifting one block leaves the other, and says what that did not do.
+    await dialog.getByRole('button', { name: 'Unblock Marigold' }).click();
+    await expect.poll(() => lifted).toEqual([blocked[0].user_id]);
+    await expect(dialog.getByRole('button', { name: /^Unblock / })).toHaveCount(1, SLOW);
+    await expect(dialog.getByRole('status').filter({ hasText: 'Unblocked Marigold.' }))
+      .toHaveText('Unblocked Marigold. The stool and the follows do not come back.');
+    // The button it was pressed on went with its row, and the focus is not lost.
+    await expect(dialog.getByRole('heading', { name: 'Blocked', exact: true })).toBeFocused();
+  });
+
+  test('on a 320px phone the list fits, and arming Block moves nothing', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await boot(page);
+    await page.route('**/rest/v1/rpc/list_blocked_players', (route) => route.fulfill({ json: blocked }));
+    const dialog = await openRoom(page);
+    const heading = dialog.getByRole('heading', { name: 'Blocked', exact: true });
+    await expect(heading).toBeVisible();
+
+    const dialogBox = await dialog.boundingBox();
+    for (const unblock of await dialog.getByRole('button', { name: /^Unblock / }).all()) {
+      await unblock.scrollIntoViewIfNeeded();
+      const box = await unblock.boundingBox();
+      // A finger's size, and inside the dialog.
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.x + box.width).toBeLessThanOrEqual(dialogBox.x + dialogBox.width);
+    }
+
+    // One word out and one in, in the same box: neither it nor the button
+    // above it, which a second tap could land on, moves by a pixel.
+    await dialog.getByRole('button', { name: /DreadBear/ }).click();
+    const block = dialog.getByRole('button', { name: 'Block', exact: true });
+    const standUp = dialog.getByRole('button', { name: 'Stand up', exact: true });
+    await block.scrollIntoViewIfNeeded();
+    const idle = { block: await block.boundingBox(), standUp: await standUp.boundingBox() };
+    await block.click();
+    const armed = dialog.getByRole('button', { name: 'Press again to block', exact: true });
+    await expect(armed).toBeVisible();
+    expect({ block: await armed.boundingBox(), standUp: await standUp.boundingBox() }).toEqual(idle);
+    expect(idle.block.height).toBeGreaterThanOrEqual(44);
+
+    const overflow = await page.evaluate(() => (
+      document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
+    ));
+    expect(overflow).toBe(false);
+    // Escape takes the question back and leaves the dialog where it is.
+    await page.keyboard.press('Escape');
+    await expect(dialog.getByRole('button', { name: 'Block', exact: true })).toBeVisible();
+    await expect(dialog).toBeVisible();
+  });
+});

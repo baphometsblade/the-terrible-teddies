@@ -1,7 +1,9 @@
-// Guards the four gem-bundle price tables against drift. Two shipped bugs
-// (false Starter Bundle contents, an inverted price curve) were caused by
-// these tables disagreeing — the webhook refuses to credit on any mismatch,
-// so drift doesn't just mislead the UI, it breaks fulfillment.
+// Guards the gem-bundle price tables against drift: the four server tables
+// (the Stripe and CCBill checkouts and webhooks), the Shop's tiles and offers,
+// and the revenue event's BUNDLE_PRICES. Two shipped bugs (false Starter
+// Bundle contents, an inverted price curve) were caused by these tables
+// disagreeing — the webhook refuses to credit on any mismatch, so drift
+// doesn't just mislead the UI, it breaks fulfillment.
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 

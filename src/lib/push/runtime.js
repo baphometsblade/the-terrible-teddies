@@ -4,6 +4,7 @@
 
 import { RealtimeClient } from '@supabase/realtime-js';
 import { supabase, supabaseAnonKey, supabaseUrl } from '../supabase.js';
+import { letGoMark, rearmPushSubscription } from './client.js';
 
 const realtimeUrl = (base) => {
   const url = new URL('realtime/v1', base);
@@ -21,6 +22,12 @@ const focusedNow = () => {
  */
 export function startPushRuntime({ userId, accessToken, readStatus, onToast }) {
   let stopped = false;
+  // Push being let go of after this point (the sign-out release, Pings turned
+  // off) is the end of what this runtime may put back. It is stopped only when
+  // the session has gone, which is after the release, so a prefs answer that
+  // was still out when the player signed out arrives to a runtime that is not
+  // `stopped` yet and would otherwise re-subscribe the account that just let go.
+  const began = letGoMark();
   let client = null;
   let timer = 0;
   let lastStatus = '';
@@ -48,10 +55,24 @@ export function startPushRuntime({ userId, accessToken, readStatus, onToast }) {
     reportStatus();
   };
 
+  // Not waited on: the reports and the inbox below never depend on what it
+  // finds. It never rejects or throws, and nothing here relies on that.
+  const rearm = () => {
+    try {
+      Promise.resolve(rearmPushSubscription({ userId, since: began })).catch(() => {});
+    } catch { /* see above */ }
+  };
+
   const run = async () => {
     const prefs = await supabase.rpc('my_notification_prefs');
     if (stopped) return;
     if (prefs.error || !prefs.data || prefs.data.ok !== true) return;
+    // The account has pings on, so this browser should hold the subscription
+    // for it. Signing out lets it go (client.js) while the account's switch
+    // stays on, so a player who signs back in would otherwise find pings on in
+    // Settings and none arriving. After the stopped check above, so a runtime
+    // that was stopped while the prefs were in flight puts nothing back.
+    if (prefs.data.enabled === true) rearm();
     reportFocus();
     reportStatus();
     document.addEventListener('visibilitychange', onVisible);

@@ -114,8 +114,9 @@ const {
   useCloudSave, describeSaveStatus, PUSH_DEBOUNCE_MS, RETRY_BASE_MS, RECHECK_MIN_MS, CLOUD_FIELDS, CLOUD_SAVE_MAX_BYTES,
   lastSyncedSave, rollForward,
 } = await import('./cloudSave');
-const { useGameStore, BATTLE_XP, scratchGameStore } = await import('@/stores/gameStore');
+const { useGameStore, BATTLE_XP, STARTING_GEMS, scratchGameStore, keptThroughReset } = await import('@/stores/gameStore');
 const { BATTLE_PASS_REWARDS } = await import('@/lib/battlePass');
+const { getCurrentSeason, getSeason } = await import('@/utils/season');
 const { anchorEconomy, overlayServerSave, reconcileEconomy } = await import('@/lib/saveEconomy');
 
 const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -291,6 +292,111 @@ describe('progress and the empty save', () => {
     for (const over of [{ premiumPacks: 1 }, { legendaryPacks: 1 }, { unlockedCosmetics: ['Gold Border'] },
       { coinDoublerExpiresAt: Date.now() + 60_000 }]) {
       expect(holdsPaidItems({ ...useGameStore.getInitialState(), ...over })).toBe(true);
+    }
+  });
+
+  // A reset also keeps the Shortcuts bought with gems, which are flags and not
+  // counters. The gems that bought one are spent, so on a save never synced the
+  // flag is the only sign the player paid: holdsPaidItems has to see it, or
+  // rule 5 takes the account's save and the unlock goes with the old one.
+  describe('the Shortcuts a reset keeps', () => {
+    const fresh = () => useGameStore.getInitialState();
+
+    for (const flag of ['instantOpen', 'decksUnlocked', 'storageUnlocked', 'bonusDeckSlot']) {
+      it(`${flag}, held alone, is something paid for`, () => {
+        const save = { ...fresh(), [flag]: true };
+        expect(holdsPaidItems(save)).toBe(true);
+        expect(isFreshSave(save)).toBe(false);
+      });
+    }
+
+    // How the game writes it: the first bought gems to land add the slot and
+    // its ledger together, and a reset keeps the pair. Every gem spent, the
+    // slot is what is left to show for the purchase.
+    it('counts the slot a first purchase left behind, every gem spent, and after a reset', () => {
+      get().reconcileServerGems(50);
+      get().spendGems(get().gems);
+      expect([get().bonusDeckSlot, get().firstConvenience]).toEqual([true, true]);
+      expect(holdsPaidItems(get())).toBe(true);
+      get().resetProgress();
+      expect(holdsPaidItems(get())).toBe(true);
+      expect(isFreshSave(get())).toBe(false);
+    });
+
+    // firstConvenience is not one of them. keptThroughReset calls it the
+    // bonus slot's ledger: the record that the house has added the slot, so
+    // that it adds it once. The slot is bonusDeckSlot, counted above; the
+    // ledger alone holds nothing a player would miss. Counted, it would make
+    // a save with nothing in it worth a backup and a "Two saves didn't match"
+    // over the account's. The game never writes it without the slot, so this
+    // only settles what a save that has it alone is.
+    it('does not count firstConvenience alone: it is the slot\'s ledger, not the slot', () => {
+      const save = { ...fresh(), firstConvenience: true };
+      expect(holdsPaidItems(save)).toBe(false);
+      expect(isFreshSave(save)).toBe(true);
+    });
+  });
+
+  it('counts this season\'s Premium Pass, and not one a reset would drop as over', () => {
+    const NOW = new Date('2026-11-02T12:00:00Z'); // Season 3
+    const pass = { ...useGameStore.getInitialState(), hasBattlePassPremium: true };
+    expect(holdsPaidItems({ ...pass, seasonKey: getCurrentSeason(NOW).key }, NOW)).toBe(true);
+    expect(holdsPaidItems({ ...pass, seasonKey: getSeason(2).key }, NOW)).toBe(false);
+  });
+
+  // keptThroughReset is decided in the store and what makes a never-synced
+  // save worth keeping is decided in holdsPaidItems, which reads the flags off
+  // the kept object. They drifted once: the reset started to keep the
+  // Shortcuts and this did not know. So every key the reset returns is named
+  // here with a save that has only that key set, and holdsPaidItems has to
+  // answer for it: yes for something held, no for a record that holds nothing.
+  // A key in neither list fails until someone has decided which; a name in the
+  // wrong list fails too, so the decision cannot be written down and then not
+  // made (a paid counter listed under HELD that holdsPaidItems still ignores,
+  // or a boolean listed under RECORDS that it still counts).
+  it('has been told about every key keptThroughReset returns, and holdsPaidItems answers for each', () => {
+    const NOW = new Date('2026-11-02T12:00:00Z');
+    const base = { ...useGameStore.getInitialState(), seasonKey: getCurrentSeason(NOW).key };
+    const kept = keptThroughReset(base, NOW);
+    const HELD = {
+      gems: { gems: STARTING_GEMS + 1 },
+      premiumPacks: { premiumPacks: 1 },
+      legendaryPacks: { legendaryPacks: 1 },
+      coinDoublerExpiresAt: { coinDoublerExpiresAt: NOW.getTime() + 3_600_000 },
+      unlockedCosmetics: { unlockedCosmetics: ['Gold Border'] },
+      instantOpen: { instantOpen: true },
+      decksUnlocked: { decksUnlocked: true },
+      storageUnlocked: { storageUnlocked: true },
+      bonusDeckSlot: { bonusDeckSlot: true },
+      hasBattlePassPremium: { hasBattlePassPremium: true },
+    };
+    // Gems owed, the ledgers of what was claimed (and the dates that scope
+    // them), the looks on the cards (what a look cost is in unlockedCosmetics)
+    // and the bonus slot's ledger. An empty fragment is a key with nothing a
+    // test could set that would matter: the save is the new one and must stay
+    // empty.
+    const RECORDS = {
+      gemDebt: { gemDebt: 7, gems: 0 },
+      pendingGemCharges: { pendingGemCharges: [10] },
+      firstConvenience: { firstConvenience: true },
+      claimedChallenges: { claimedChallenges: ['d1'] },
+      claimedBattlePassRewards: { claimedBattlePassRewards: { free: [1], premium: [] } },
+      dailyStatsDate: {},
+      weeklyStatsDate: {},
+      seasonKey: {},
+      equippedCardBack: {},
+      equippedBoard: {},
+      equippedFinish: {},
+      equippedAvatar: {},
+      equippedLine: {},
+    };
+    expect(Object.keys(kept).sort()).toEqual([...Object.keys(HELD), ...Object.keys(RECORDS)].sort());
+    expect(holdsPaidItems(base, NOW), 'a new save holds nothing').toBe(false);
+    for (const [key, fragment] of Object.entries(HELD)) {
+      expect(holdsPaidItems({ ...base, ...fragment }, NOW), `${key} should count`).toBe(true);
+    }
+    for (const [key, fragment] of Object.entries(RECORDS)) {
+      expect(holdsPaidItems({ ...base, ...fragment }, NOW), `${key} should not count`).toBe(false);
     }
   });
 });
@@ -523,6 +629,23 @@ describe('signing in', () => {
     const { out } = await signIn(A);
     expect(out).toBe('adopted');
     expect(readBackup(A).save).toMatchObject({ gems: 3000, legendaryPacks: 1 });
+    expect(toasts.at(-1).title).toBe('Two saves didn’t match');
+  });
+
+  it('never discards a never-synced wiped save whose only paid items are Shortcuts', async () => {
+    // Bought gems, spent every one on Instant open and Binder space, reset: no
+    // progress and no gems past the starting ones, so the flags are all the
+    // money left to show. Rule 5 used to read that as an empty save and take
+    // the account's, dropping both unlocks with no backup and no word.
+    useGameStore.setState({
+      ownerUserId: A, level: 9, instantOpen: true, storageUnlocked: true, bonusDeckSlot: true, firstConvenience: true,
+    });
+    get().resetProgress();
+    expect(get().cloudSyncedHash).toBeNull();
+    server.write(A, played({ level: 10, totalBattles: 90 }));
+    const { out } = await signIn(A);
+    expect(out).toBe('adopted');
+    expect(readBackup(A).save).toMatchObject({ instantOpen: true, storageUnlocked: true, bonusDeckSlot: true });
     expect(toasts.at(-1).title).toBe('Two saves didn’t match');
   });
 

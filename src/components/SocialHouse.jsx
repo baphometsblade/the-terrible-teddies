@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Swords, Trophy, Link2, Share2, Download } from 'lucide-react';
+import { Swords, Trophy, Link2, Share2, Download, EyeOff } from 'lucide-react';
 import { useDialog } from '@/hooks/useDialog';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { SCRIM_PAD } from '@/lib/safeArea';
+import { ignoreKeyRepeat, DOUBLE_PRESS_MS } from '@/lib/keyRepeat';
 import { Medallion, DialogClose } from '@/components/ui/game-chrome';
 import { useGameStore, ALL_CARDS } from '@/stores/gameStore';
 import { deckProblem, challengeUrl, safeName, cleanCode, TIER_ASIDES } from '@/lib/social/ladder';
@@ -12,7 +13,7 @@ import { toLadderId as toLastOrders } from '@/data/expansion-last-orders';
 import { cardsFromIds } from '@/lib/social/ghostDeck';
 import { collectiblePool } from '@/lib/seasons';
 import {
-  loadSocial, loadWeekly, loadCard, publishGhost, drawGhost, openChallenge, forfeitOpen, ticketFrom, reasonText, slipUrl,
+  loadSocial, loadWeekly, loadCard, publishGhost, unpublishGhost, drawGhost, openChallenge, forfeitOpen, ticketFrom, reasonText, slipUrl,
   loadFriendGhosts, loadFriendsBoard, challengeFriend,
 } from '@/lib/social/client';
 import { openReplay, replayForMatch } from '@/lib/replay/client';
@@ -32,6 +33,17 @@ const TABS = [
 ];
 
 const btn = `inline-flex h-11 items-center justify-center gap-2 rounded-xl px-4 font-display font-bold ${FOCUS_OUTLINE}`;
+
+// Taking the deck off the bar kills the dare link that may already be pasted
+// somewhere, so it takes two presses: the first says what will happen and arms
+// the button, the second does it. An armed button gives up on its own.
+const PULL_ARMED_MS = 6000;
+const PULL_ASK = 'Press again to pull the deck. The dare link goes with it. A fight already started still finishes.';
+// A server that has not got unpublish_ghost yet answers 'unavailable', and the
+// ladder's usual line for that ("not open on this server yet") is false here:
+// the ladder is open, and the one thing the player needs to hear is that the
+// deck, and the dare link already pasted somewhere, are still up.
+const PULL_UNAVAILABLE = 'This server cannot take a deck down yet. Yours is still on the bar.';
 
 const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '', receipt = null, onReceiptShown }) => {
   const dialogRef = useDialog(onClose);
@@ -57,6 +69,13 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
   const [code, setCode] = useState(initialCode);
   // The player opened from the week, drawn there.
   const [rival, setRival] = useState(null);
+  const [pulling, setPulling] = useState(false);
+  const pullTimer = useRef(null);
+  const pullArmedAt = useRef(0);
+  const publishRef = useRef(null);
+  // The pull button leaves with the deck, and the focus with it: it goes back
+  // to the button that puts a deck on the bar, once that is live again.
+  const refocusPublish = useRef(false);
   // Whose deck the code in Brawls is: `{ code, card, problem }`, once answered.
   const [challenger, setChallenger] = useState(null);
 
@@ -73,6 +92,14 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
   }, []);
 
   useEffect(() => { refresh(); }, [refresh, receipt]);
+
+  useEffect(() => () => clearTimeout(pullTimer.current), []);
+
+  useEffect(() => {
+    if (busy || !refocusPublish.current) return;
+    refocusPublish.current = false;
+    publishRef.current?.focus();
+  }, [busy]);
 
   // What came of the last brawl: its receipt, or that it was over before it
   // was sat down to again.
@@ -154,8 +181,16 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
     });
   };
 
+  // The pull button is armed by its first press and by nothing else: any other
+  // move the player makes puts it back, with its warning gone from the screen.
+  const disarmPull = () => {
+    clearTimeout(pullTimer.current);
+    setPulling(false);
+  };
+
   const run = async (work) => {
     if (busy) return;
+    disarmPull();
     setBusy(true);
     setNotice(null);
     try {
@@ -176,6 +211,32 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
     await refresh();
   });
 
+  const onPull = () => {
+    if (!pulling) {
+      pullArmedAt.current = Date.now();
+      setPulling(true);
+      setNotice(PULL_ASK);
+      clearTimeout(pullTimer.current);
+      pullTimer.current = setTimeout(() => {
+        setPulling(false);
+        setNotice((now) => (now === PULL_ASK ? null : now));
+      }, PULL_ARMED_MS);
+      return;
+    }
+    // The second tap of the double-tap that armed it is not an answer.
+    if (Date.now() - pullArmedAt.current < DOUBLE_PRESS_MS) return;
+    run(async () => {
+      const result = await unpublishGhost();
+      if (result.reason === 'unavailable') { setNotice(PULL_UNAVAILABLE); return; }
+      if (result.ok === false) { setNotice(reasonText(result)); return; }
+      refocusPublish.current = true;
+      setNotice(result.removed
+        ? 'Off the bar. That dare is dead and nobody can pick the deck. Your rating stays on the board.'
+        : 'Nothing of yours was on the bar.');
+      await refresh();
+    });
+  };
+
   const onCopy = () => run(async () => {
     const absolute = challengeUrl(mine?.code);
     if (!absolute) { setNotice('Leave a deck on the bar first.'); return; }
@@ -186,14 +247,14 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
   const onFriendGhost = (row) => run(async () => {
     const result = await challengeFriend(row.user_id, 'ghost');
     const ticket = result.ticket || ticketFrom(result);
-    if (!ticket) { setNotice(reasonText(result)); return; }
+    if (!ticket) { setNotice(reasonText(result, 'ladder-challenge')); return; }
     deal(ticket);
   });
 
   const onDraw = () => run(async () => {
     const result = await drawGhost();
     const ticket = ticketFrom(result);
-    if (!ticket) { setNotice(reasonText(result)); return; }
+    if (!ticket) { setNotice(reasonText(result, 'ladder-queue')); return; }
     if (ticket.resume) setNotice('They kept it warm for you.');
     deal(ticket);
   });
@@ -203,13 +264,13 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
     if (!clean) { setNotice('That is not a challenge code.'); return; }
     const result = await openChallenge(clean);
     const ticket = ticketFrom(result);
-    if (!ticket) { setNotice(reasonText(result)); return; }
+    if (!ticket) { setNotice(reasonText(result, 'ladder-challenge')); return; }
     deal(ticket);
   });
 
   const onForfeit = () => run(async () => {
     const result = await forfeitOpen();
-    if (result.ok === false) { setNotice(reasonText(result)); return; }
+    if (result.ok === false) { setNotice(reasonText(result, 'forfeit')); return; }
     setNotice('You walked. Booked as a loss.');
     await refresh();
   });
@@ -254,7 +315,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
     if (!clean) return;
     const result = await openChallenge(clean);
     const ticket = ticketFrom(result);
-    if (!ticket) { setNotice(reasonText(result)); return; }
+    if (!ticket) { setNotice(reasonText(result, 'ladder-challenge')); return; }
     deal(ticket);
   });
 
@@ -519,10 +580,22 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
                   </div>
                 </div>
               )}
-              <button type="button" onClick={onPublish} disabled={busy} className={`${btn} ${canTakeDare ? 'btn-glass' : 'btn-brass'} w-full`}>
+              <button ref={publishRef} type="button" onClick={onPublish} disabled={busy} className={`${btn} ${canTakeDare ? 'btn-glass' : 'btn-brass'} w-full`}>
                 <Trophy aria-hidden="true" className="h-4 w-4" strokeWidth={2.4} />
                 Leave it on the bar
               </button>
+              {standing?.code && (
+                <button
+                  type="button"
+                  onClick={onPull}
+                  onKeyDown={ignoreKeyRepeat}
+                  disabled={busy}
+                  className={`${btn} btn-glass w-full`}
+                >
+                  <EyeOff aria-hidden="true" className="h-4 w-4" strokeWidth={2.4} />
+                  {pulling ? 'Press again to pull it' : 'Take it off the bar'}
+                </button>
+              )}
               <button type="button" onClick={onCopy} disabled={busy || !standing?.code} className={`${btn} btn-glass w-full`}>
                 <Link2 aria-hidden="true" className="h-4 w-4" strokeWidth={2.4} />
                 Copy the dare

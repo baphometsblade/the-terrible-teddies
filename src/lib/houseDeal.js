@@ -9,6 +9,7 @@ import {
   CREW_NAMES, DIFFICULTY_CONFIG, OPPONENT_DECK_SIZE, OPPONENT_GOONS,
 } from '../data/opponentRoster.js';
 import { CREWS, MODIFIERS, dailyFightFor } from './dailyFight.js';
+import { LEGACY_WAVE, pageHasCard } from '../data/legacyWave.js';
 import { NAUGHTY_CREW } from '../data/naughtyList.js';
 import { HOUSE_RULES } from './houseRules.js';
 import { difficultyProfile, engineVersion, HOUSE_ENGINE_VERSION } from './houseEngine.js';
@@ -94,7 +95,9 @@ function asId(value) {
 /**
  * The deal the server locks onto a ticket. `seed` is the fight seed the
  * SQL function drew. The opponent set uses a different stream so shuffling
- * the fight does not depend on how the set was sampled.
+ * the fight does not depend on how the set was sampled. `waves` is what the
+ * page says it carries: one from before a wave is dealt none of its cards,
+ * since it could not build that fight and the result would go unpaid.
  * @param {{
  *   seed: number,
  *   playerIds?: unknown[],
@@ -105,6 +108,7 @@ function asId(value) {
  *   seasons?: { status?: string, card_ids?: string[] }[],
  *   now?: Date,
  *   engine?: number,
+ *   waves?: unknown,
  * }} args
  * @returns {{ ok: true, deal: object, nightly: object | null } | { ok: false, reason: string }}
  */
@@ -118,6 +122,7 @@ export function prepareHouseDeal({
   seasons = [],
   now = new Date(),
   engine = HOUSE_ENGINE_VERSION,
+  waves = [LEGACY_WAVE],
 }) {
   const version = engineVersion(engine);
   const diff = DIFFICULTY_CONFIG[difficulty] ? difficulty : null;
@@ -152,7 +157,8 @@ export function prepareHouseDeal({
     nightly = fight.modifier;
     if (opponentIds.some((id) => !known.has(String(id)))) return { ok: false, reason: 'crew' };
   } else {
-    const set = rollOpponentIds(fightPool(catalog, seasons), diff, mulberry((seed >>> 0) ^ 0x9E3779B9), version);
+    const pool = fightPool(catalog, seasons).filter((card) => pageHasCard(waves, card.id));
+    const set = rollOpponentIds(pool, diff, mulberry((seed >>> 0) ^ 0x9E3779B9), version);
     opponentIds = set.ids;
     crewName = set.crewName;
   }

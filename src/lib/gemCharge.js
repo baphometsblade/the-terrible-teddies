@@ -5,9 +5,16 @@
 // that can have happened are kept apart:
 //
 //   { ok: true, charged, balance, replay }  the server took the gems
-//   { ok: false, reason }                   the server took nothing; 'owned'
-//                                           when the account has it already
+//   { ok: false, reason }                   the server took nothing
 //   null                                    nobody knows
+//
+// The `reason` of a refusal is the error's own code, except for the two
+// refusals buy_convenience raises under one code (PT403), which the sentence
+// tells apart: 'owned' (the account already holds the unlock, so the player has
+// paid here for nothing and the quote goes back) and 'short' (the purchased
+// pool could not cover the price, which for Binder space means no unlock was
+// recorded). adoptConvenienceReceipt reads them; any other reason is any other
+// refusal.
 //
 // Refusals and lost answers used to come back alike, as null. A player paying
 // with earned gems, which the server does not hold, then collected quotes for
@@ -30,6 +37,19 @@ export const sessionIsFor = (session, userId) => {
   return !userId || !who || who === userId;
 };
 
+// The two PT403 refusals of buy_convenience that say more than "nothing was
+// taken" (supabase/migrations/20261205191100_pack_spend_races.sql, the
+// messages as they are raised). Any other PT403, such as a walk with nothing
+// to skip, and any other code keep their own code as the reason. A change to
+// those messages has to change this and gemCharge.test.js together.
+const refusalReason = (error) => {
+  if (error?.code !== 'PT403') return null;
+  const said = String(error.message || '');
+  if (/already owned/i.test(said)) return 'owned';
+  if (/not enough gems/i.test(said)) return 'short';
+  return null;
+};
+
 // supabase-js answers a request that never got through with status 0 and an
 // empty code, and an unreadable 200 with an error and status 200. A 5xx or a
 // 408 can hide a charge that did go through. Any other 4xx is a refusal: the
@@ -38,9 +58,7 @@ export const sessionIsFor = (session, userId) => {
 const readAnswer = ({ data, error, status }) => {
   if (!error) return data ?? null;
   if (status >= 400 && status < 500 && status !== 408) {
-    // buy_convenience's own words. Its code is the one for too few gems as well.
-    if (error.message === 'already owned') return { ok: false, reason: 'owned' };
-    return { ok: false, reason: String(error.code || status) };
+    return { ok: false, reason: refusalReason(error) ?? String(error.code || status) };
   }
   return null;
 };

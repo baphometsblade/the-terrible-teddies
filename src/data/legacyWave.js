@@ -26,6 +26,17 @@ export const LEGACY_WAVE_CARDS = [
   { id: 'lg-dominator', ladderId: 224, ...plate('lg-dominator'), name: 'Velvet Dominator', attack: 9, defense: 4, type: 'action', cost: 6, ability: 'piercing', rarity: 'epic', description: 'Knows exactly how to handle you. Velvet on the outside, steel on the inside, just how you like it.' },
 ];
 
+/**
+ * What a page sends with its deal request to say it has these cards. A tab
+ * opened before the wave shipped does not send it, and cannot draw them.
+ */
+export const LEGACY_WAVE = 'lg';
+
+const LEGACY_WAVE_IDS = new Set(LEGACY_WAVE_CARDS.map((card) => card.id));
+
+/** Whether a page carrying `waves` can draw this card. */
+export const pageHasCard = (waves, id) => !LEGACY_WAVE_IDS.has(id) || (Array.isArray(waves) && waves.includes(LEGACY_WAVE));
+
 const BY_LADDER = new Map(LEGACY_WAVE_CARDS.map((card) => [card.ladderId, card.id]));
 
 /** Integer the ladder can store, or the id unchanged when it already is one. */

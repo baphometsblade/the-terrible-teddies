@@ -1,11 +1,13 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import Stripe from "https://esm.sh/stripe@14.21.0?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.104.1";
-// Origin allowlisting and bundle lookup are pure decisions, so they live in a
-// module the test suite can import. See checkoutGuards.js.
+// Origin allowlisting, bundle lookup and whether the till is open at all are
+// pure decisions, so they live in a module the test suite can import. See
+// checkoutGuards.js.
 import {
   resolveOrigin, lookupBundle, redirectUrls, isOnePerAccount, onePerAccountRefusal,
   checkoutExpiry, holdDecision, HOLD_ACTION, isMissingStripeSession, claimOutcome,
+  stripeCheckoutRefusal,
 } from "./checkoutGuards.js";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") ?? "", {
@@ -70,6 +72,18 @@ serve(async (req) => {
 
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
+  }
+
+  // The Stripe till is shut unless the project secret PAYMENT_PROVIDER says
+  // "stripe" (see stripeCheckoutRefusal). Asked before the sign-in check, the
+  // rate limit and every Stripe call, so a shut shop answers everyone the
+  // same way, opens no session and spends none of the buyer's rate limit.
+  const closed = stripeCheckoutRefusal(Deno.env.get("PAYMENT_PROVIDER"));
+  if (closed) {
+    return new Response(
+      JSON.stringify({ error: closed.error }),
+      { status: closed.status, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+    );
   }
 
   try {

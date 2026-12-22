@@ -30,12 +30,19 @@ const hitCtx = (health) => (Number.isFinite(health) ? { health } : undefined);
 
 // The same "would this change anything" rule the End Turn button uses.
 // A heal into a full bar and a buff into an empty table are legal and useless.
-const wouldLand = (card, { field, deck, ownHp, maxHp }) => cardWouldDoSomething(card, {
-  field,
-  health: ownHp,
-  maxHealth: maxHp ?? 30,
-  deckSize: Math.max(0, (deck?.length || 1) - 1),
-});
+// One difference: the player's draw lands whenever the deck has a card, and
+// Chuck's never does. He holds no hand (the board deals nothing to a handless
+// side and spends the card, playPlainSpecial), so a draw, and On the Tab with
+// it, is a play that changes nothing for him whatever his deck holds.
+const wouldLand = (card, { field, deck, ownHp, maxHp }) => {
+  if (card.type === 'special' && (card.effect === 'draw' || card.effect === 'onTab')) return false;
+  return cardWouldDoSomething(card, {
+    field,
+    health: ownHp,
+    maxHealth: maxHp ?? 30,
+    deckSize: Math.max(0, (deck?.length || 1) - 1),
+  });
+};
 
 const scoreCard = (card, field, enemyField, ownHp, already) => {
   const board = [...field, ...already];
@@ -57,7 +64,6 @@ const scoreCard = (card, field, enemyField, ownHp, already) => {
   if (card.type === 'special' && card.effect === 'topUp') score += ownHp < 25 ? 5 : 1;
   if (card.type === 'special' && card.effect === 'lastOrders') score += ownHp <= 5 ? 8 : 2;
   if (card.type === 'special' && card.effect === 'cutOff') score += 4;
-  if (card.type === 'special' && card.effect === 'onTab') score += ownHp > 8 ? 3 : -4;
   if (card.ability === 'pour') score += 2;
   if (card.ability === 'orders') score += ownHp <= 5 ? 5 : 1;
   if (card.ability === 'cutoff') score += 2;
@@ -76,6 +82,12 @@ const planHard = ({ deck, field, energy, maxField, enemyField, ownHp, maxHp }) =
     for (let i = 0; i < left.length; i += 1) {
       const cost = costOf(left[i], [...field, ...plays]);
       if (cost > energyLeft) continue;
+      // A bar special settles before this turn's bodies land, so what it can
+      // do is judged against the table as it stands, never against creatures
+      // the plan has only just chosen. Without this a heal into a bar that
+      // cannot fill (a ghost deck's face is not always 30) and a buff into an
+      // empty table were planned around, and spent a turn's energy on nothing.
+      if (left[i].type === 'special' && !wouldLand(left[i], { field, deck: left, ownHp, maxHp })) continue;
       const score = scoreCard(left[i], field, enemyField, ownHp, plays);
       if (score > bestScore) {
         bestScore = score;

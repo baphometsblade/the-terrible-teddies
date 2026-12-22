@@ -61,7 +61,7 @@ const AdminDashboard = () => {
       if (membership.error) {
         const missing = membership.error.code === '42P01' || membership.error.code === 'PGRST205';
         setPhase(missing ? 'unready' : 'error');
-        setError(missing ? '' : accountActionMessage(membership.error, 'The staff desk could not be opened.'));
+        setError(missing ? '' : accountActionMessage(membership.error, 'The staff desk could not be opened.', 'staff'));
         return;
       }
       if (!membership.data) {
@@ -72,7 +72,7 @@ const AdminDashboard = () => {
       if (!live) return;
       if (result?.error || !result?.data) {
         setPhase('error');
-        setError(accountActionMessage(result?.error, 'The counts did not load.'));
+        setError(accountActionMessage(result?.error, 'The counts did not load.', 'staff'));
         return;
       }
       setStats(result.data);

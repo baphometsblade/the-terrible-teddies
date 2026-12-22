@@ -321,6 +321,59 @@ describe('Daily Rewards', () => {
     expect(get().consecutiveLogins).toBe(1);
   });
 
+  // The reply lands after the save has gone to someone else (a sign-out and a
+  // sign-in on a shared device while claim_daily_bonus was out): the store was
+  // wiped for them, and the purse in the reply is the first account's. Nothing
+  // of it is theirs to be paid, and the picture of the claim comes down.
+  it('pays nobody else when another account signs in while the claim is out', async () => {
+    signIn();
+    useGameStore.setState({ ownerUserId: 'user-a' });
+    let resolveGrant;
+    claimDailyBonus.mockImplementation(() => new Promise((resolve) => { resolveGrant = resolve; }));
+    render();
+    await act(async () => { await import('@/lib/coinGrantClient'); });
+    act(() => button('Claim').click());
+    await flush();
+    expect(host.querySelector('[data-paid-sub]')).not.toBeNull();
+
+    act(() => { get().bindToUser('user-b'); });
+    const theirs = { coins: get().coins, mark: get().lastSyncedGrantCoins, last: get().lastLoginDate, owner: get().ownerUserId };
+    expect(theirs.owner).toBe('user-b');
+    resolveGrant({
+      ok: true, kind: 'daily', due: true, replay: false,
+      period: '2026-06-17', coins: 80, purse: 4000, streak: 2,
+    });
+    await flush();
+    expect({ coins: get().coins, mark: get().lastSyncedGrantCoins, last: get().lastLoginDate, owner: get().ownerUserId }).toEqual(theirs);
+    expect(host.querySelector('[data-paid-sub]')).toBeNull();
+    expect(host.querySelector('[data-confirmed-coins]')).toBeNull();
+  });
+
+  // A tab that went to the background while the claim was out holds a save
+  // older than what the tab in front has written since; it is read again
+  // before the claim writes, so the reply lands on what the other tab left.
+  it('writes onto what another tab left, not onto its own older save', async () => {
+    signIn();
+    useGameStore.setState({ ownerUserId: 'user-a', coins: 0 });
+    let resolveGrant;
+    claimDailyBonus.mockImplementation(() => new Promise((resolve) => { resolveGrant = resolve; }));
+    render();
+    await act(async () => { await import('@/lib/coinGrantClient'); });
+    act(() => button('Claim').click());
+    await flush();
+
+    // The tab in front earned 500 coins and persisted them.
+    const stored = JSON.parse(localStorage.getItem('terrible-teddies-storage'));
+    stored.state.coins = 500;
+    localStorage.setItem('terrible-teddies-storage', JSON.stringify(stored));
+    resolveGrant({
+      ok: true, kind: 'daily', due: true, replay: false,
+      period: '2026-06-17', coins: 80, purse: 80, streak: 2,
+    });
+    await flush();
+    expect(get().coins).toBe(580);
+  });
+
   // The server keeps its days in UTC, and moves an account's last fight to
   // today when last night's result reaches it this morning. Either way it can
   // say "not due" while the button is up, and the press then did nothing.

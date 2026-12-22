@@ -3,11 +3,15 @@ import { describe, expect, it } from 'vitest';
 import { ALL_CARDS } from '@/stores/gameStore';
 import { CARD_ART } from '@/data/cardArt';
 import { ABILITY_RULES } from '@/lib/abilities';
-import { LEGACY_WAVE_CARDS, toLadderId, fromLadderId } from '@/data/legacyWave';
+import {
+  LEGACY_WAVE, LEGACY_WAVE_CARDS, fromLadderId, pageHasCard, toLadderId,
+} from '@/data/legacyWave';
 import { MAX_CARD_ID, deckProblem } from '@/lib/social/ladder';
 import { toGhostId, fromGhostId } from '@/lib/social/ghostDeck';
 import { BOOTH } from '@/lib/booth';
 import { simulateField } from '@/utils/battleSim';
+import { rewardCatalog } from '@/lib/houseCards';
+import { prepareHouseDeal } from '@/lib/houseDeal';
 
 const BANNED = /\b(child|children|kid|kids|cubs?|minor|minors|school|teen|teens|underage|loli|shota|toddler|infant|preteen|jailbait|ageplay|incest|non-?consent|bestiality)\b/i;
 const ABILITIES = new Set(['none', ...Object.keys(ABILITY_RULES)]);
@@ -104,5 +108,36 @@ describe('legacy wave', () => {
       expect(`${card.name} ${card.description}`).not.toMatch(BANNED);
       expect(card.description.length).toBeLessThanOrEqual(100);
     }
+  });
+
+  // A tab opened before the wave shipped has none of these cards: it could not
+  // build the fight, and the result would go unpaid.
+  it('is dealt only to a page that says it has the wave', () => {
+    const catalog = rewardCatalog();
+    const dealt = (waves) => {
+      const ids = new Set();
+      for (let seed = 1; seed <= 400; seed += 1) {
+        for (const difficulty of ['easy', 'normal', 'hard']) {
+          const prepared = prepareHouseDeal({
+            seed, difficulty, catalog, waves, playerIds: [1, 6, 30, 40, 9],
+          });
+          expect(prepared.ok).toBe(true);
+          prepared.deal.opponent_ids.forEach((id) => ids.add(id));
+        }
+      }
+      return [...ids].filter((id) => String(id).startsWith('lg-'));
+    };
+    const bears = LEGACY_WAVE_CARDS.filter((card) => card.type === 'action').map((card) => card.id);
+    expect(dealt([LEGACY_WAVE]).sort()).toEqual([...bears].sort());
+    for (const older of [[], ['other'], null, 'lg']) expect(dealt(older)).toEqual([]);
+    expect(pageHasCard([], 1)).toBe(true);
+  });
+
+  it('is asked for by name: the page sends it and the server reads it', () => {
+    expect(readFileSync('src/lib/houseClient.js', 'utf8')).toMatch(/op: 'issue', waves: \[LEGACY_WAVE\]/);
+    const server = readFileSync('supabase/functions/verify-house-reward/index.ts', 'utf8');
+    expect(server).toContain('const waves = Array.isArray(body.waves) ? body.waves : [];');
+    // The probe and the deal it locks.
+    expect(server.match(/seasons: rows,\n\s+waves,/g)).toHaveLength(2);
   });
 });

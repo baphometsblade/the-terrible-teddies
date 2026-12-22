@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { energyForTurn, cardWouldDoSomething, canRally, hasMoveLeft, MAX_FIELD_SIZE, MOMENTUM_MAX } from './turn';
+import {
+  energyForTurn, cardWouldDoSomething, canRally, hasMoveLeft, openerFirst, openingBonus,
+  playerEnergyForTurn, MAX_ENERGY, MAX_FIELD_SIZE, MOMENTUM_MAX,
+} from './turn';
 
 const creature = (over = {}) => ({ type: 'action', cost: 2, attack: 2, defense: 2, ability: 'none', ...over });
 const special = (effect, over = {}) => ({ type: 'special', effect, cost: 1, amount: 2, ...over });
@@ -17,6 +20,89 @@ describe('energyForTurn', () => {
   it('never goes past 10', () => {
     expect(energyForTurn(14)).toBe(10);
     expect(energyForTurn(40)).toBe(10);
+  });
+});
+
+describe('openingBonus and playerEnergyForTurn', () => {
+  const openBar = { extraEnergy: 1 };
+
+  it('grants a modifier\'s extra energy on turn 1 and on no other turn', () => {
+    expect(openingBonus(openBar, 1)).toBe(1);
+    expect([2, 3, 6, 11].map((turn) => openingBonus(openBar, turn))).toEqual([0, 0, 0, 0]);
+    expect(openingBonus({}, 1)).toBe(0);
+    expect(openingBonus(undefined, 1)).toBe(0);
+    expect(openingBonus(null, 1)).toBe(0);
+  });
+
+  // The rail prints this as the "/N" after the energy left. It read
+  // energyForTurn alone, so an Open Bar night opened on "4/3".
+  it('is the turn\'s whole grant: the curve, the night\'s bonus and the house rule', () => {
+    expect(playerEnergyForTurn(1)).toBe(3);
+    expect(playerEnergyForTurn(1, { modifier: openBar })).toBe(4);
+    expect(playerEnergyForTurn(2, { modifier: openBar })).toBe(energyForTurn(2));
+    expect(playerEnergyForTurn(1, { rule: { energy: 1 } })).toBe(4);
+    expect(playerEnergyForTurn(1, { modifier: openBar, rule: { energy: 1 } })).toBe(5);
+    expect(playerEnergyForTurn(3, { rule: { energy: -1 } })).toBe(energyForTurn(3) - 1);
+  });
+
+  it('never goes past 10, whatever the night and the house add', () => {
+    expect(playerEnergyForTurn(40, { modifier: openBar, rule: { energy: 3 } })).toBe(MAX_ENERGY);
+    expect(playerEnergyForTurn(1, { modifier: { extraEnergy: 20 } })).toBe(MAX_ENERGY);
+  });
+
+  it('agrees with energyForTurn when nothing is added', () => {
+    for (const turn of [1, 2, 3, 4, 9, 14, 30]) {
+      expect(playerEnergyForTurn(turn, { modifier: {}, rule: {} })).toBe(energyForTurn(turn));
+    }
+  });
+});
+
+describe('openerFirst', () => {
+  const body = (id) => ({ id, type: 'action', attack: 1, defense: 2 });
+  const trap = (id) => ({ id, type: 'trap', amount: 3 });
+  const spell = (id, effect = 'heal') => ({ id, type: 'special', effect, amount: 5 });
+  const ids = (cards) => cards.map((card) => card.id);
+
+  it('leaves a deck whose first card is a creature exactly as it was', () => {
+    const deck = [body('a'), spell('b'), body('c')];
+    const { deck: out, opener } = openerFirst(deck);
+    expect(opener).toBe(deck[0]);
+    expect(out).toBe(deck);
+  });
+
+  it('opens on a trap, which sits face up and springs on the first swing at Chuck', () => {
+    const deck = [trap('t'), body('a')];
+    const { deck: out, opener } = openerFirst(deck);
+    expect(opener).toBe(deck[0]);
+    expect(ids(out)).toEqual(['t', 'a']);
+  });
+
+  it('moves the first card that belongs on a table in front of a special, and keeps the order of the rest', () => {
+    const deck = [spell('h'), spell('d', 'draw'), body('a'), body('b'), trap('t')];
+    const { deck: out, opener } = openerFirst(deck);
+    expect(opener.id).toBe('a');
+    expect(ids(out)).toEqual(['a', 'h', 'd', 'b', 't']);
+    // The deck it was given is not reordered under the caller.
+    expect(ids(deck)).toEqual(['h', 'd', 'a', 'b', 't']);
+  });
+
+  it('has no opener for a deck of nothing but specials, so the table opens empty', () => {
+    const deck = [spell('h'), spell('d', 'draw')];
+    const { deck: out, opener } = openerFirst(deck);
+    expect(opener).toBeNull();
+    expect(out).toBe(deck);
+    expect(openerFirst([])).toEqual({ deck: [], opener: null });
+  });
+
+  it('never opens on a special, whatever the shuffle put first', () => {
+    const cards = [body('a'), body('b'), trap('t'), spell('h'), spell('d', 'draw'), spell('p', 'buff')];
+    for (let first = 0; first < cards.length; first += 1) {
+      const deck = [cards[first], ...cards.filter((_, i) => i !== first)];
+      const { deck: out, opener } = openerFirst(deck);
+      expect(opener.type).not.toBe('special');
+      expect(out[0]).toBe(opener);
+      expect(ids(out).sort()).toEqual(ids(deck).sort());
+    }
   });
 });
 

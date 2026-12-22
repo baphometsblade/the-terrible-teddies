@@ -45,7 +45,16 @@ self.addEventListener('notificationclick', function (event) {
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
     var i;
     for (i = 0; i < list.length; i += 1) {
-      if (list[i].focus) return list[i].focus();
+      if (list[i].focus) {
+        // Focusing leaves the window on whatever it was showing, and the
+        // address in the payload would be dropped: tell the page where the
+        // notification pointed, and let it open that itself (App). Not
+        // client.navigate(): that reloads the page, and a reload in the
+        // middle of a battle books a loss. A page that does not listen (an
+        // older build) just takes the focus, as it always did.
+        if (list[i].postMessage) list[i].postMessage({ type: 'open-url', url: url });
+        return list[i].focus();
+      }
     }
     if (self.clients.openWindow) return self.clients.openWindow(url);
     return undefined;

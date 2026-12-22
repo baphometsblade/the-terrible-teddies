@@ -17,9 +17,9 @@ vi.mock('@/lib/coinGrantClient', async (importOriginal) => ({
 
 import { requestPackRoll, syncConvenience } from '@/lib/packSync';
 import { extendCoinDoubler } from '@/lib/coinGrantClient';
-import { REROLL_GEMS, SHIELD_GEMS, STORAGE_GEMS } from '@/lib/convenience';
+import { INSTANT_OPEN_GEMS, REROLL_GEMS, SHIELD_GEMS, convenienceById } from '@/lib/convenience';
 import { visibleChallenges } from '@/lib/questReroll';
-import { SHOP_ITEMS, scratchGameStore, useGameStore } from './gameStore';
+import { SHOP_ITEMS, boughtGemsShort, scratchGameStore, useGameStore } from './gameStore';
 
 const get = () => useGameStore.getState();
 const set = (patch) => useGameStore.setState(patch);
@@ -112,21 +112,25 @@ describe('a receipt says what was taken, not where the books stand', () => {
   // The server can only take gems it holds. More than this save was ever
   // credited means some were bought and never reached it. The mark cannot go
   // below zero (the account's save would not keep it), so they land now.
+  // Not Binder space: the store refuses that before any gem moves when the
+  // mark says the purchased pool cannot pay (boughtGemsShort), which is the
+  // case this stands in for, a mark that has not yet seen the pool. Instant
+  // open is held to nothing, so the charge past the mark is the same.
   it('credits what the server took over the mark, and never stores a mark below zero', async () => {
-    set({ gems: 70, lastSyncedServerGems: 0 });       // 70 earned, 500 bought and not here yet
-    expect(get().buyConvenience('storage')).toMatchObject({ ok: true });
-    await answer(0, receipt(STORAGE_GEMS, 440));
+    set({ gems: 90, lastSyncedServerGems: 0 });       // 90 earned, 500 bought and not here yet
+    expect(get().buyConvenience('instant_open')).toMatchObject({ ok: true });
+    await answer(0, receipt(INSTANT_OPEN_GEMS, 440));
     expect(get().lastSyncedServerGems).toBe(0);
     get().reconcileServerGems(440);
-    expect(books()).toEqual({ gems: 510, gemDebt: 0, mark: 440, pending: [] });
+    expect(books()).toEqual({ gems: 530, gemDebt: 0, mark: 440, pending: [] });
   });
 
   it('pays what is owed first with a bought gem a receipt turns up', async () => {
-    set({ gems: 60, lastSyncedServerGems: 0 });
-    get().buyConvenience('storage');
+    set({ gems: 80, lastSyncedServerGems: 0 });
+    get().buyConvenience('instant_open');
     set({ gemDebt: 25 });
-    await answer(0, receipt(STORAGE_GEMS, 440));
-    expect([get().gems, get().gemDebt]).toEqual([35, 0]);
+    await answer(0, receipt(INSTANT_OPEN_GEMS, 440));
+    expect([get().gems, get().gemDebt]).toEqual([55, 0]);
   });
 
   // A replay was charged at some earlier time, perhaps by another device, and
@@ -181,11 +185,14 @@ describe('a receipt says what was taken, not where the books stand', () => {
     expect(get().storageUnlocked).toBe(true);
   });
 
+  // Not Binder space: the store refuses that before any gem moves when the mark
+  // says the purchased pool cannot pay (boughtGemsShort), and gives it back when
+  // the account refuses it (below). Instant open is held to nothing.
   it('keeps the price of one paid for with gems the server does not hold', async () => {
     set({ gems: 100, lastSyncedServerGems: 0 });
-    get().buyConvenience('storage');
+    get().buyConvenience('instant_open');
     await answer(0, { ok: false, reason: 'PT403' });
-    expect(books()).toEqual({ gems: 100 - STORAGE_GEMS, gemDebt: 0, mark: 0, pending: [] });
+    expect(books()).toEqual({ gems: 100 - INSTANT_OPEN_GEMS, gemDebt: 0, mark: 0, pending: [] });
   });
 
   it('takes a receipt that names no charge as the quote', async () => {
@@ -234,14 +241,16 @@ describe('a shortcut charged other than it was quoted', () => {
 
 describe('a shortcut the server refused', () => {
   // Paid with earned gems the server does not hold: the local charge stands,
-  // and there is no server charge to wait for.
+  // and there is no server charge to wait for. (Not Binder space, which the
+  // server alone honours: a refusal of that one gives the gems back and takes
+  // the flag with them, next test.)
   it('stops waiting for a charge that never happened, so a chargeback that size still lands', async () => {
     set({ gems: 100, lastSyncedServerGems: 80 });
-    get().buyConvenience('storage');
+    get().buyConvenience('instant_open');
     await answer(0, { ok: false, reason: 'PT403' });
-    expect(books()).toEqual({ gems: 40, gemDebt: 0, mark: 80, pending: [] });
-    get().reconcileServerGems(20);                                  // a reversal of 60
-    expect(books()).toEqual({ gems: 0, gemDebt: 20, mark: 20, pending: [] });
+    expect(books()).toEqual({ gems: 20, gemDebt: 0, mark: 80, pending: [] });
+    get().reconcileServerGems(0);                                   // a reversal of 80
+    expect(books()).toEqual({ gems: 0, gemDebt: 60, mark: 0, pending: [] });
   });
 
   it('keeps waiting when nobody knows whether it was charged', async () => {
@@ -399,6 +408,23 @@ describe('the Coin Doubler’s receipt', () => {
     await answerDoubler(1, null);
     expect(get().pendingGemCharges).toEqual([PRICE]);
     expect(get().gems).toBe(100 - 2 * PRICE);
+  });
+
+  // The doubler's gems come out of the same purchased pool Binder space is
+  // priced from, so while its call is out the pool is that much smaller.
+  it('counts its charge against the pool Binder space is bought from until it is answered', async () => {
+    const storage = convenienceById('storage');
+    set({ gems: 500, lastSyncedServerGems: PRICE + 50 });
+    expect(boughtGemsShort(get(), storage)).toBe(false);
+    await buy();
+    expect(boughtGemsShort(get(), storage)).toBe(true);
+    await answerDoubler(0, { ok: false, reason: 'gems' });
+    expect(boughtGemsShort(get(), storage)).toBe(false);
+    // And a call that never answers is off the record too.
+    await buy();
+    expect(boughtGemsShort(get(), storage)).toBe(true);
+    await answerDoubler(1, null);
+    expect(boughtGemsShort(get(), storage)).toBe(false);
   });
 
   it('keeps both days when the first day’s receipt lands last', async () => {

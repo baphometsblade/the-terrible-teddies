@@ -1,6 +1,7 @@
 // Friends-only presence. The entry chunk keeps the Realtime stub. This module
-// is loaded after sign-in and is the one importer vite resolves to the real
-// @supabase/realtime-js (see vite.config.js).
+// is loaded after sign-in and is one of three importers vite resolves to the
+// real @supabase/realtime-js, with the push runtime and Pub Brawl's client
+// (the realtime-split plugin in vite.config.js).
 //
 // Each player publishes on `presence:<their id>`, a private channel. The
 // SELECT policy calls can_see_presence, so a stranger's socket is refused and

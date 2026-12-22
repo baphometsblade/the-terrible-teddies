@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { MotionGlobalConfig } from 'framer-motion';
 
 // The purchases row, as each check reads it (null: Stripe has not confirmed).
-const net = { row: null, checks: 0, balance: 500 };
+const net = { row: null, checks: 0, balance: 500, readFor: [], duringRead: null };
 vi.mock('../utils/pendingPurchase', async (importOriginal) => ({
   ...(await importOriginal()),
   verifyPurchaseSession: async () => { net.checks += 1; if (net.hang) await new Promise(() => {}); return net.row; },
@@ -255,6 +255,31 @@ describe('a confirmed payment whose new balance could not be read', () => {
     await render('cs_test_read');
     expect(text()).toContain('Purchase Complete!');
     expect(pendingPurchase()).toBeNull();
+  });
+});
+
+describe('whose account the balance is read for', () => {
+  const completed = { status: 'completed', gems_granted: 500, bundle_id: 'gems_large' };
+
+  it('reads and credits the balance for the account the save belongs to', async () => {
+    useGameStore.setState({ ownerUserId: 'user-a' });
+    net.row = completed;
+    await render('cs_test_bound');
+    expect(net.readFor).toEqual(['user-a']);
+    expect(useGameStore.getState().gems).toBe(510);
+    expect(pendingPurchase()).toBeNull();
+  });
+
+  // A sign-out and a sign-in on a shared device can land inside the read. The
+  // answer is then the previous account's, and the save that now belongs to
+  // someone else must not be credited with it.
+  it('does not credit a balance to a save that changed hands during the read', async () => {
+    useGameStore.setState({ ownerUserId: 'user-a' });
+    net.row = completed;
+    net.duringRead = () => useGameStore.setState({ ownerUserId: 'user-b' });
+    await render('cs_test_switched');
+    expect(net.readFor).toEqual(['user-a']);
+    expect(useGameStore.getState().gems).toBe(10);
   });
 });
 

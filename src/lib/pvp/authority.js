@@ -10,6 +10,69 @@ import {
 const OTHER = { a: 'b', b: 'a' };
 
 /**
+ * The most a stored intent may weigh, as the text Postgres prints for it. The
+ * same number is the CHECK on pvp_actions.intent
+ * (20261212120200_pvp_actions_intent_cap.sql), and authority.test.js fails if
+ * the two differ.
+ */
+export const INTENT_STORE_MAX_BYTES = 2048;
+
+const INTENT_KIND = /^[a-z]{1,16}$/;
+// The engine mints `a-12` and a face hit is `face`: nothing a client can
+// legitimately name needs more than this. Plain ASCII also keeps a stored
+// intent's size in characters, whatever the database counts in bytes.
+const INTENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const INTENT_ID_FIELDS = ['instanceId', 'attackerId', 'targetId'];
+// A hand never holds more than ten cards, so no mulligan tosses more.
+const TOSS_MAX = 10;
+
+const absent = (value) => value === undefined || value === null;
+
+// The engine reads Number(tauntId), so "3" and 3 are the same emote. Keep the number.
+function tauntOf(value) {
+  const n = typeof value === 'string' && /^\d{1,3}$/.test(value) ? Number(value) : value;
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+/**
+ * The copy of an intent the server applies and stores, or null when what the
+ * client sent is not a move of this game.
+ *
+ * The engine reads six things from an intent (type, instanceId, attackerId,
+ * targetId, tauntId, toss) and a replay keeps the same six. The edge function
+ * used to hand the client's own object to the engine and then to pvp_actions,
+ * so an emote carrying a megabyte of padding was admitted and kept for good.
+ * Now the object that is applied and written is built here, field by field,
+ * and everything else is dropped. A field the engine reads that arrives in a
+ * shape it cannot read refuses the whole intent rather than being guessed at.
+ * Whether the move is legal is still the engine's call; this only decides what
+ * may be kept.
+ */
+export function intentForStore(intent) {
+  if (!intent || typeof intent !== 'object' || Array.isArray(intent)) return null;
+  if (typeof intent.type !== 'string' || !INTENT_KIND.test(intent.type)) return null;
+  const clean = { type: intent.type };
+  for (const key of INTENT_ID_FIELDS) {
+    const value = intent[key];
+    if (absent(value)) continue;
+    if (typeof value !== 'string' || !INTENT_ID.test(value)) return null;
+    clean[key] = value;
+  }
+  if (!absent(intent.tauntId)) {
+    const taunt = tauntOf(intent.tauntId);
+    if (taunt === null) return null;
+    clean.tauntId = taunt;
+  }
+  if (!absent(intent.toss)) {
+    const { toss } = intent;
+    if (!Array.isArray(toss) || toss.length > TOSS_MAX) return null;
+    if (!toss.every((id) => typeof id === 'string' && INTENT_ID.test(id))) return null;
+    clean.toss = [...toss];
+  }
+  return clean;
+}
+
+/**
  * @param {object} match status, state, deadline (ms), graceUsed, seen {a,b}, applied { [actionId]: true }
  * @param {object} action id, seat, turn, version, intent, server
  * @param {number} now epoch ms

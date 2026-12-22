@@ -5,8 +5,11 @@ import { DIFFICULTY_CONFIG } from '@/data/opponentRoster';
 import { COMBAT_CATALOG } from '@/lib/combat/catalog';
 import { CARD_RARITY } from '@/data/cardRarity';
 import { fightPool, rollOpponentIds } from '@/lib/houseDeal';
+import { MODIFIERS } from '@/lib/dailyFight';
+import { houseRuleById } from '@/lib/houseRules';
+import { playerEnergyForTurn } from '@/components/GameBoard/turn';
 import {
-  HOUSE_BATTLE_XP, applyHouseIntent, createHouseFight, houseHash, housePayout, replayHouseFight,
+  HOUSE_BATTLE_XP, applyHouseIntent, createHouseFight, houseHash, housePayout, replayHouseFight, walkAwayLog,
 } from '@/lib/houseBattle';
 
 const body = (id, attack, defense, ability = 'none', cost = 1) => ({
@@ -141,6 +144,156 @@ describe('house fight replay', () => {
     expect(fight.opponent.field[0].id).toBe(109);
     expect(fight.opponent.field[0].attack).toBe(3);
     expect(fight.rule.boss).toBe(true);
+  });
+});
+
+// Chuck's table holds only creatures and traps (CLAUDE.md, Battle System): his
+// plain specials are spent on the spot and his opener is a creature, so none
+// sits among his bears as a target with no health that nothing can clear. The
+// board's own deal and turn keep the rule; the fight dealt by the server plays
+// the same one, or a signed-in player met a different Chuck.
+describe('Chuck\'s table in a dealt fight', () => {
+  const special = (id, effect, amount = 5, cost = 1) => ({
+    id, name: `Special ${id}`, type: 'special', effect, amount, cost, attack: 0, defense: 0,
+    ability: 'none', rarity: 'common',
+  });
+  const crew = () => [
+    special(40, 'heal'), special(41, 'draw'), special(42, 'buff', 2), body(43, 2, 3), body(44, 3, 3),
+    body(45, 2, 2), body(46, 1, 4), body(47, 2, 2),
+    // An effect nothing resolves: spent where it is played, never seated.
+    special(48, 'mystery'),
+  ];
+  const fight = (seed, opponentCards = crew()) => ({ ...setup(seed), opponentCards });
+
+  it('opens on a creature whatever the shuffle puts first', () => {
+    const openers = new Set();
+    for (let seed = 1; seed <= 40; seed += 1) {
+      const dealt = createHouseFight(fight(seed));
+      expect(dealt.opponent.field).toHaveLength(1);
+      expect(dealt.opponent.field[0].type, `seed ${seed}`).toBe('action');
+      expect(dealt.opponent.field[0].summoningSick).toBe(true);
+      // The opener is taken from the deck, not copied: the nine cards are all there.
+      expect(dealt.opponent.deck.length + 1).toBe(9);
+      openers.add(dealt.opponent.field[0].id);
+    }
+    // And it is still the shuffle that chooses among the creatures.
+    expect(openers.size).toBeGreaterThan(1);
+  });
+
+  it('opens on an empty table for a deck of nothing but specials, and keeps the whole deck to draw', () => {
+    const specials = [special(40, 'heal'), special(41, 'draw'), special(42, 'buff', 2)];
+    const dealt = createHouseFight(fight(3, specials));
+    expect(dealt.opponent.field).toEqual([]);
+    expect(dealt.opponent.deck).toHaveLength(3);
+  });
+
+  it('never seats a special among his creatures, from the deal to the last turn', () => {
+    for (let seed = 1; seed <= 12; seed += 1) {
+      let state = createHouseFight(fight(seed));
+      state = applyHouseIntent(state, { t: 'mulligan', toss: [] }).state;
+      for (let turn = 0; turn < 30 && state.phase !== 'over'; turn += 1) {
+        const ended = applyHouseIntent(state, { t: 'end' });
+        if (!ended.ok) break;
+        state = ended.state;
+        const kinds = state.opponent.field.map((card) => card.type);
+        expect(kinds.every((kind) => kind === 'action' || kind === 'trap'), `seed ${seed} turn ${turn}: ${kinds}`).toBe(true);
+      }
+    }
+  });
+
+  it('settles his heal on his own health, and spends it', () => {
+    // A crew of one heal and creatures that cannot reach the player, a fight
+    // he has been hurt in: the heal that is played puts health back.
+    let healed = 0;
+    for (let seed = 1; seed <= 30 && !healed; seed += 1) {
+      let state = createHouseFight(fight(seed, [special(40, 'heal', 6, 0), body(43, 1, 1), body(44, 1, 1), body(45, 1, 1)]));
+      state = applyHouseIntent(state, { t: 'mulligan', toss: [] }).state;
+      state.opponent.hp = 10;
+      const before = state.opponent.hp;
+      for (let turn = 0; turn < 6 && state.phase !== 'over' && !healed; turn += 1) {
+        state = applyHouseIntent(state, { t: 'end' }).state;
+        if (state.opponent.hp > before) healed = state.opponent.hp - before;
+        expect(state.opponent.field.some((card) => card.type === 'special')).toBe(false);
+      }
+    }
+    expect(healed).toBeGreaterThan(0);
+  });
+
+  it('is the same fight on the server: a replay of the honest log agrees with the board\'s own steps', () => {
+    for (let seed = 1; seed <= 6; seed += 1) {
+      let state = createHouseFight(fight(seed));
+      const actions = [{ t: 'mulligan', toss: [] }];
+      state = applyHouseIntent(state, actions[0]).state;
+      for (let turn = 0; turn < 8 && state.phase !== 'over'; turn += 1) {
+        const ended = applyHouseIntent(state, { t: 'end' });
+        if (!ended.ok) break;
+        state = ended.state;
+        actions.push({ t: 'end' });
+      }
+      const replay = replayHouseFight(fight(seed), actions);
+      expect(replay.ok, `seed ${seed}`).toBe(true);
+      expect(replay.hash).toBe(houseHash(state));
+    }
+  });
+});
+
+// The energy a turn grants has one source (turn.js): the rail shows its result
+// as the maximum beside the energy left, and the board's own deal reads it. A
+// second copy in this engine is how the rail once said "4/3" on a turn that
+// had dealt 4, so the dealt fight is held to the same number turn by turn, on
+// a plain night, with the rule that adds energy, and under a night that does.
+describe('the energy a dealt fight grants', () => {
+  const night = MODIFIERS.find((row) => row.extraEnergy > 0);
+  const cases = [
+    ['a plain night', { ruleId: 'standard' }, undefined],
+    ['the rule that adds energy', { ruleId: 'openBar' }, undefined],
+    ['a night with an opening bonus', { ruleId: 'standard', nightly: night }, night],
+    ['both together', { ruleId: 'openBar', nightly: night }, night],
+  ];
+  it('has a night with an opening bonus to test with', () => {
+    expect(night?.extraEnergy).toBeGreaterThan(0);
+  });
+  it.each(cases)('is the shared number on every turn: %s', (_name, over, modifier) => {
+    const rule = houseRuleById(over.ruleId);
+    let state = createHouseFight({ ...setup(5), ...over });
+    expect(state.player.energy).toBe(playerEnergyForTurn(1, { modifier, rule }));
+    state = applyHouseIntent(state, { t: 'mulligan', toss: [] }).state;
+    for (let turn = 2; turn <= 14 && state.phase !== 'over'; turn += 1) {
+      const ended = applyHouseIntent(state, { t: 'end' });
+      if (!ended.ok) break;
+      state = ended.state;
+      if (state.phase === 'over') break;
+      expect(state.player.energy, `turn ${state.turn}`).toBe(playerEnergyForTurn(state.turn, { modifier, rule }));
+    }
+  });
+});
+
+describe('walking away from a dealt fight', () => {
+  it('is a loss on replay, from the first intent to the last', () => {
+    // Walked out of at once: the engine wants the mulligan before anything.
+    const early = replayHouseFight(setup(), walkAwayLog([]));
+    expect(early).toMatchObject({ ok: true, won: false, winner: 'opponent' });
+    expect(walkAwayLog([])).toEqual([{ t: 'mulligan', toss: [] }, { t: 'concede' }]);
+
+    // Walked out of mid-fight: what was played stays in the log.
+    let state = createHouseFight(setup());
+    const played = [{ t: 'mulligan', toss: [] }];
+    state = applyHouseIntent(state, played[0]).state;
+    const rush = state.player.hand.find((row) => row.ability === 'rush');
+    played.push({ t: 'play', i: rush.instanceId });
+    state = applyHouseIntent(state, played[1]).state;
+    played.push({ t: 'end' });
+    const log = walkAwayLog(played);
+    expect(log).toEqual([...played, { t: 'concede' }]);
+    expect(replayHouseFight(setup(), log)).toMatchObject({ ok: true, won: false, winner: 'opponent' });
+    // The fight's own log is not touched.
+    expect(played).toHaveLength(3);
+  });
+
+  it('cannot be used to turn a finished win into anything: a closed fight takes no more', () => {
+    const won = replayHouseFight(setup(), [{ t: 'mulligan', toss: [] }, { t: 'concede' }]);
+    expect(won.won).toBe(false);
+    expect(replayHouseFight(setup(), [...walkAwayLog([]), { t: 'concede' }])).toMatchObject({ ok: false, reason: 'closed' });
   });
 });
 

@@ -27,6 +27,27 @@ export async function verifyPurchaseSession(sessionId, maxAttempts = 12) {
   return null;
 }
 
+/**
+ * How long to wait before the background check number `n` (0-based) while a
+ * payment is pending, or null once the checking should stop and say so. Quick
+ * at first, when a slow webhook is likeliest to land, then slower: six at
+ * 4 s, four at 15 s, then every 30 s, about ten minutes in all. It used to
+ * stop after six checks (~24 s) while still saying "We're checking
+ * automatically", and then sat there saying it.
+ *
+ * Lives here, on the boot path, because two things keep time by it: the
+ * purchase screen (a Stripe return, which names its payment) and App's
+ * watcher for a CCBill return, which carries no id and has no screen. The
+ * purchase screen is a lazy chunk, and importing the schedule from it would
+ * have pulled the whole screen into the entry; it re-exports this.
+ */
+export const pendingPollDelay = (n) => {
+  if (n < 6) return 4_000;
+  if (n < 10) return 15_000;
+  if (n < 27) return 30_000;
+  return null;
+};
+
 // A payment the player has returned from but Stripe had not confirmed yet,
 // kept per tab (sessionStorage: the Stripe redirect comes back to this tab)
 // so the gems can still land after the purchase screen is closed. A day is

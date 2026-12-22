@@ -1,7 +1,8 @@
 import { useCallback, useId } from 'react';
 import { BookOpen, Layers, Zap } from 'lucide-react';
-import { useGameStore, ALL_CARDS } from '@/stores/gameStore';
+import { useGameStore, ALL_CARDS, boughtGemsShort } from '@/stores/gameStore';
 import { CONVENIENCE, deckSlotsFor, storageSlotsFor } from '@/lib/convenience';
+import { paymentProvider } from '@/lib/paymentProvider';
 import { EARNED_OPENS_PER_DAY } from '@/lib/packEconomy';
 import { packHouseLine, pityProgressLine } from '@/lib/pityCopy';
 import { useDialog } from '@/hooks/useDialog';
@@ -72,16 +73,31 @@ export const BarTab = ({ onClose }) => {
 const SHORTCUT_ICON = { instant_open: Zap, deck_slots: Layers, storage: BookOpen };
 
 // The store's answer when it refuses a shortcut. Plain: a refusal spends nothing.
-const SHORTCUT_REFUSED = {
+// `pool` is Binder space with the purchased gems short of its price; a toast
+// over a dialog gets one line of title and two of description, so it is short
+// and the tile carries the whole explanation (BINDER_POOL_LINE).
+export const SHORTCUT_REFUSED = {
   short: 'Not enough gems',
   owned: 'Already yours. No gems spent.',
+  pool: 'Binder space needs bought gems. No gems spent.',
 };
+
+// Binder space is the one shortcut the server enforces, and it takes its
+// price from the gems that were bought, which the gems a win earns never
+// join (boughtGemsShort). So with the wallet full of earned gems the tile is
+// out of reach, and says why where the player is looking. While the till is
+// closed there is no way to buy the gems that would open it yet, which the
+// line says too, so the tile is never a dead button with nothing to read.
+export const BINDER_POOL_LINE = 'Binder space is paid for with gems you bought. Wins earn the same room.';
+export const BINDER_POOL_LINE_TILL_CLOSED = 'Binder space is paid for with gems you bought. The gem shop is not open yet. Wins earn the same room.';
 
 /**
  * Buying a gem shortcut. Gems are bought with real money and a spend cannot
  * be undone, so a press only asks: `confirmNode` (render it at the dialog's
  * root) is the store's own gem confirm, and only its button spends. A
- * balance that does not cover the price gets "Not enough gems" at once.
+ * balance that does not cover the price gets "Not enough gems" at once, and
+ * so does a price the purchased gems cannot cover where the server needs
+ * them (nothing to confirm: nothing would be spent).
  */
 export function useShortcutBuy() {
   const buyConvenience = useGameStore((s) => s.buyConvenience);
@@ -93,22 +109,23 @@ export function useShortcutBuy() {
     variant: 'destructive',
   }), [toast]);
   const requestShortcut = useCallback((item) => {
-    const enough = useGameStore.getState().gems >= item.gems;
+    const state = useGameStore.getState();
+    const unaffordable = state.gems < item.gems ? 'short' : boughtGemsShort(state, item) ? 'pool' : null;
     const Icon = SHORTCUT_ICON[item.id];
     request({
-      ask: enough,
+      ask: !unaffordable,
       item: {
         name: item.name,
         description: item.blurb,
         price: item.gems,
         art: Icon ? <Medallion icon={Icon} size="lg" /> : undefined,
       },
-      perform: enough
-        ? () => {
+      perform: unaffordable
+        ? () => refuse(unaffordable)
+        : () => {
           const result = buyConvenience(item.id);
           if (!result.ok) refuse(result.reason);
-        }
-        : () => refuse('short'),
+        },
     });
   }, [buyConvenience, refuse, request]);
   return { requestShortcut, confirmNode };
@@ -117,10 +134,12 @@ export function useShortcutBuy() {
 /** The gem shortcuts. `onBuy(item)` is useShortcutBuy's requestShortcut. */
 export const Shortcuts = ({ onBuy }) => {
   const gems = useGameStore((s) => s.gems);
+  const pool = useGameStore((s) => s.lastSyncedServerGems);
   const instantOpen = useGameStore((s) => s.instantOpen);
   const decksUnlocked = useGameStore((s) => s.decksUnlocked);
   const storageUnlocked = useGameStore((s) => s.storageUnlocked);
   const owned = { instant_open: instantOpen, deck_slots: decksUnlocked, storage: storageUnlocked };
+  const tillClosed = paymentProvider() === 'none';
   return (
     <div className="mt-6">
       <h3 className="label-caps mb-2 text-plush-300">Shortcuts</h3>
@@ -128,18 +147,25 @@ export const Shortcuts = ({ onBuy }) => {
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {CONVENIENCE.filter((item) => item.id !== 'quest_reroll' && item.id !== 'streak_shield').map((item) => {
           const have = owned[item.id];
+          // Out of reach, not owned: disabled like an owned tile, but its
+          // reason is the one line to read, so only the name and the price
+          // dim and the reason stays at full strength.
+          const outOfReach = !have && boughtGemsShort({ lastSyncedServerGems: pool }, item);
+          const dim = outOfReach ? 'opacity-60' : '';
           return (
             <button
               key={item.id}
               type="button"
-              disabled={have}
+              disabled={have || outOfReach}
               onClick={() => onBuy(item)}
               onKeyDown={ignoreKeyRepeat}
-              className={`btn-glass min-h-11 rounded-xl px-3 py-2 text-left disabled:opacity-60 ${FOCUS_OUTLINE}`}
+              className={`btn-glass min-h-11 rounded-xl px-3 py-2 text-left ${have ? 'disabled:opacity-60' : ''} ${FOCUS_OUTLINE}`}
             >
-              <span className="block text-sm font-semibold text-white">{item.name}</span>
-              <span className="block text-xs text-plush-300">{have ? 'Yours.' : `${item.gems} gems. You have ${gems}.`}</span>
-              <span className="mt-1 block text-xs text-plush-300">{item.blurb}</span>
+              <span className={`block text-sm font-semibold text-white ${dim}`}>{item.name}</span>
+              <span className={`block text-xs text-plush-300 ${dim}`}>{have ? 'Yours.' : `${item.gems} gems. You have ${gems}.`}</span>
+              <span className="mt-1 block text-xs text-plush-300">
+                {outOfReach ? (tillClosed ? BINDER_POOL_LINE_TILL_CLOSED : BINDER_POOL_LINE) : item.blurb}
+              </span>
             </button>
           );
         })}

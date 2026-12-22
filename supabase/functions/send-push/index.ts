@@ -2,7 +2,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.104.1";
 import webpush from "npm:web-push@3.6.7";
 import { serviceRoleAuthorizedAny } from "./auth.js";
-import { deliverOutbox, outboxFromRequest } from "./deliver.js";
+import { deliverOutbox, findOutbox, outboxFromRequest, pushContext } from "./deliver.js";
 import { withSentry } from "../_shared/sentry.ts";
 
 // Database webhooks call this with the service role key. config.toml keeps
@@ -55,29 +55,21 @@ serve(withSentry("send-push", async (req) => {
   const outboxId = body && typeof body === "object" && "outbox_id" in body
     ? String((body as { outbox_id?: string }).outbox_id || "")
     : "";
-  if (!record && outboxId) {
-    const { data } = await supabase.from("push_outbox").select("*").eq("id", outboxId).maybeSingle();
-    record = data;
-  }
+  if (!record && outboxId) record = await findOutbox(supabase, outboxId);
   if (!record) return json({ ok: false, reason: "missing" }, 400);
   if (record.sent_at) return json({ ok: true, sent: 0, reason: "sent" });
 
   webpush.setVapidDetails(subject, publicKey, privateKey);
 
-  const result = await deliverOutbox(record, {
-    listSubscriptions: async (userId: string) => {
-      const { data } = await supabase
-        .from("push_subscriptions")
-        .select("endpoint, p256dh, auth")
-        .eq("user_id", userId);
-      return data || [];
-    },
-    send: (sub: { endpoint: string; keys: { p256dh: string; auth: string } }, payload: string) =>
-      webpush.sendNotification(sub, payload),
-    dropSubscription: (endpoint: string) =>
-      supabase.rpc("drop_push_endpoint", { p_endpoint: endpoint }),
-    markSent: (id: string) => supabase.rpc("mark_push_sent", { p_id: id }),
-  });
+  const result = await deliverOutbox(record, pushContext(supabase, webpush));
 
+  // Every device that could be tried failed, so the row stays unsent (sent_at
+  // null) and this is not a 2xx: the webhook's response log shows it, and
+  // posting {"outbox_id": "<id>"} again replays it. A Sentry report would be
+  // noise: the push service said no, the function did not break.
+  if (result.retry) {
+    console.warn("send-push: left unsent", record.id, JSON.stringify(result.statuses));
+    return json({ ok: false, reason: "retry", ...result }, 503);
+  }
   return json({ ok: true, ...result });
 }));

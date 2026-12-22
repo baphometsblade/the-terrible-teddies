@@ -26,6 +26,16 @@ const dropInviteFromAddress = () => {
   window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
 };
 
+// What a refusal is told as: a ruling of the server, in the House's voice.
+function saidRefusal(answer, announce) {
+  return import('@/lib/social/inviteNotice')
+    .then(({ inviteNotice }) => {
+      const { notice } = inviteNotice(answer);
+      if (notice) announce?.({ queue: true, ...notice });
+    })
+    .catch(() => {});
+}
+
 /**
  * The friend invite this visit arrived with (?friend=CODE), redeemed for the
  * first account that signs in after it, and for no other.
@@ -43,12 +53,24 @@ const dropInviteFromAddress = () => {
  * can be the ladder the welcome opens, and opened again before it has left,
  * it stays as it was and its Close looks dead.
  *
+ * A link the server refused (their own, one used up, one the bar has no record
+ * of) used to vanish without a word, and the player never knew why nobody was
+ * there. A ruling is now said once, as an announcement (`announce`, a toast
+ * function; src/lib/social/inviteNotice.js, a chunk of its own and never on the
+ * boot path), and only while the account it was asked for is still the one
+ * signed in: the link is spent either way, but a ruling that lands after a
+ * sign-out is not the next player's to read. A call that got no answer says
+ * nothing: the offline line and the backend notice already say so, and the link
+ * is tried again.
+ *
  * @param {string | undefined} userId the signed-in account
  * @param {boolean} onBareMenu whether a dialog may open by itself
  * @param {() => void} onWelcome opens the room (the same function each render)
+ * @param {(notice: { title: string, description: string, queue: true }) => unknown} [announce]
+ *   says what a refusal was, where the player will see it
  * @returns {boolean} whether a welcome is waiting to open
  */
-export function useFriendInvite(userId, onBareMenu, onWelcome) {
+export function useFriendInvite(userId, onBareMenu, onWelcome, announce) {
   // Read in the first render, before any effect strips the address.
   const invite = useRef(undefined);
   if (invite.current === undefined) invite.current = captureFriendInvite(window.location.href, tabStorage());
@@ -58,6 +80,15 @@ export function useFriendInvite(userId, onBareMenu, onWelcome) {
   // A try was lost on the way there or back. It may have landed all the same.
   const unsure = useRef(false);
   const [welcomeUid, setWelcomeUid] = useState(null);
+  // Read when the answer comes, and never a dependency: a new function each
+  // render would start the request again.
+  const announceRef = useRef(announce);
+  announceRef.current = announce;
+  // The account signed in when the answer comes, read there. A ruling is the
+  // account's own news: told to whoever is signed in by then, it would be a
+  // refusal of a link they never opened.
+  const signedInRef = useRef(userId);
+  signedInRef.current = userId;
 
   // Whether the invite is settled, one way or the other.
   const ask = useCallback(() => {
@@ -76,7 +107,9 @@ export function useFriendInvite(userId, onBareMenu, onWelcome) {
           invite.current = null;
           clearFriendInvite(tabStorage());
           // 'used' after a try that was lost is that try, landed.
-          if (answer.ok || (unsure.current && answer.reason === 'used')) setWelcomeUid(uid);
+          const landed = answer.ok || (unsure.current && answer.reason === 'used');
+          if (landed) setWelcomeUid(uid);
+          else if (signedInRef.current === uid) saidRefusal(answer, announceRef.current);
           return true;
         });
     }

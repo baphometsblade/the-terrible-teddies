@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CLOCK_SKEW_MS, TILL_NOTICE, TILL_REACH, addShortfall, anchorEconomy, currentSeasonNumber, lifetimeXp, overlayServerSave,
-  parseStamp, projectEconomy, reconcileEconomy, settleTill, shortfall, stillOwed, stripClientAuthority,
+  AMOUNTS, CLOCK_SKEW_MS, HELD_ONCE, KEPT_THROUGH_RESET, TILL_NOTICE, TILL_REACH, addShortfall, anchorEconomy,
+  currentSeasonNumber, lifetimeXp, overlayServerSave, parseStamp, projectEconomy, reconcileEconomy, settleTill,
+  shortfall, stillOwed, stripClientAuthority,
 } from './saveEconomy';
-import { ACHIEVEMENTS, DAILY_REWARDS, SHOP_ITEMS } from '@/stores/gameStore';
+import { ACHIEVEMENTS, DAILY_REWARDS, SHOP_ITEMS, keptThroughReset, useGameStore } from '@/stores/gameStore';
+import { getCurrentSeason } from '@/utils/season';
 import { BATTLE_PASS_REWARDS } from './battlePass';
 import { LEVEL_TRACK } from './levelTrack';
 import { PLAQUES } from './plaques';
@@ -414,8 +416,22 @@ describe('settleTill: what this device keeps of an answer', () => {
       expect(back).toMatchObject({
         gems: 40, unlockedCosmetics: ['gold-border'], hasBattlePassPremium: true, coinDoublerExpiresAt: NOW + DAY,
         coins: 100, level: 1, xp: 0, seasonXP: 0, cardPacks: 1, ownedCards: [1, 2, 3], cardStars: { 1: 1 },
+        // The Shortcuts bought with gems are paid for, so a reset keeps them.
         instantOpen: true, decksUnlocked: true,
       });
+    });
+
+    // The list is hand-written here and the reset's is the store's
+    // (keptThroughReset), so each is held to the other for every key a
+    // shortfall can hold. A flag the reset starts to keep, or stops keeping,
+    // fails here instead of coming back, or not, after another device's reset.
+    it('puts back exactly what the store\'s reset keeps, for every key a shortfall holds', () => {
+      const kept = Object.keys(keptThroughReset({
+        ...useGameStore.getInitialState(), seasonKey: getCurrentSeason().key,
+      }));
+      for (const key of [...AMOUNTS, ...HELD_ONCE]) {
+        expect(KEPT_THROUGH_RESET.includes(key), key).toBe(kept.includes(key));
+      }
     });
   });
 });

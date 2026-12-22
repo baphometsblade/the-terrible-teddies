@@ -1,11 +1,12 @@
-// The checkout function's two security decisions, extracted as pure JS so the
+// The checkout function's security decisions, extracted as pure JS so the
 // Vitest suite can reach them (there is no Deno in CI — see eventRouting.js in
 // the webhook for the same reasoning).
 //
-// Both decisions guard the checkout session that is about to be created with
-// real money attached, and both are the kind of thing that is silently wrong:
-// no exception, no failing build, just a session pointing somewhere it should
-// not or priced from a bundle that does not exist.
+// Each guards the checkout session that is about to be created with real money
+// attached, and each is the kind of thing that is silently wrong: no
+// exception, no failing build, just a session pointing somewhere it should not,
+// priced from a bundle that does not exist, or opened on a till that was meant
+// to be shut.
 
 /**
  * Which origin may appear in the CORS header and — far more importantly — in
@@ -203,4 +204,34 @@ export function claimOutcome(claimRows, created) {
   if (row.claimed) return { url: created.url, sessionId: created.id, expireCreated: false };
   if (!row.checkout_url || !row.stripe_session_id) return null;
   return { url: row.checkout_url, sessionId: row.stripe_session_id, expireCreated: true };
+}
+
+// ── Whether the Stripe till is open at all ─────────────────────────────────
+//
+// The browser picks its till from VITE_PAYMENT_PROVIDER
+// (src/lib/paymentProvider.js), and while the shop sells through CCBill, or
+// through nothing, Stripe is implemented and off. That flag is a build-time
+// choice in a public bundle: it decides which button a player sees and stops
+// no one from posting to this function with a session token of their own, which
+// opened a live Stripe Checkout whenever the project held a Stripe key. The
+// server keeps its own switch, the project secret PAYMENT_PROVIDER, read the
+// way the browser reads its flag (trimmed, any case), and it is shut unless the
+// value is exactly "stripe". Unset, blank, "ccbill" and a typo are all shut.
+//
+// Only the creating of sessions is gated here. stripe-webhook stays
+// unconditional on purpose: a payment already taken, and the refund or dispute
+// that may follow it, must still be fulfilled and reversed after the shop
+// stops selling.
+
+/**
+ * The refusal for a checkout request while the project does not sell through
+ * Stripe, or null when the till is open. The line is plain and says nothing
+ * about why.
+ *
+ * @param {string|null|undefined} provider the PAYMENT_PROVIDER project secret
+ * @returns {{ status: 503, error: string } | null}
+ */
+export function stripeCheckoutRefusal(provider) {
+  if (typeof provider === 'string' && provider.trim().toLowerCase() === 'stripe') return null;
+  return { status: 503, error: 'Gem shop opening soon' };
 }

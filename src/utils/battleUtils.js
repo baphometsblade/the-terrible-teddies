@@ -35,6 +35,44 @@ export const canAttack = (card) =>
   && (!card.summoningSick || card.ability === 'rush');
 
 /**
+ * Why this card cannot be sent to attack right now, as the `{ title,
+ * description }` of the toast, or null when it can be. Legality is canAttack's
+ * and nowhere else's: this only words the refusal, so the reason and the rule
+ * cannot drift (the same split as describeBlockedTarget below).
+ *
+ * Only a ready creature is a button on the board, but a tap on any other still
+ * reaches the board, and this is what it is answered with. The answer used to
+ * cover a trap, a creature that has just arrived and one that has swung, and
+ * nothing else, so a tap on a Hungover or kissed bear opened the target prompt
+ * and the swing landed: the one drawback every Hungover card is priced on.
+ */
+export const describeCantAttack = (card) => {
+  if (canAttack(card)) return null;
+  if (card.type === 'trap') {
+    return {
+      title: 'Let it come to you',
+      description: `${card.name} springs automatically when an enemy strikes it.`,
+    };
+  }
+  if (card.type !== 'action') {
+    return { title: 'Nothing to swing', description: `${card.name} is not a creature.` };
+  }
+  if (card.summoningSick && card.ability !== 'rush') {
+    return {
+      title: 'Still finding the floor',
+      description: `${card.name} only just staggered in — it can swing from your next turn.`,
+    };
+  }
+  if (card.hasAttacked) {
+    return { title: 'Needs a minute', description: `${card.name} has already attacked this turn` };
+  }
+  if (card.kissed) {
+    return { title: 'Still blushing', description: `${card.name} was kissed. It cannot attack this turn.` };
+  }
+  return { title: 'Sleeping it off', description: `${card.name} is hungover. It cannot attack this turn.` };
+};
+
+/**
  * A face swing (or the trap it springs) needs a settled attacker. Quickie
  * (rush) may hit creatures the turn it arrives, and only creatures: the
  * owner's face is off limits until the sickness lifts.

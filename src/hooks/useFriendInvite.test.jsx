@@ -2,7 +2,9 @@ import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@/lib/social/client', () => ({ redeemFriendInvite: vi.fn() }));
+// The notice reads its lines from the client's own tables, so only the call is
+// replaced.
+vi.mock('@/lib/social/client', async (importOriginal) => ({ ...(await importOriginal()), redeemFriendInvite: vi.fn() }));
 
 import { redeemFriendInvite } from '@/lib/social/client';
 import { FRIEND_INVITE_KEY } from '@/lib/social/friends';
@@ -23,8 +25,10 @@ let root;
 // unless a test says so, which leaves the welcome due.
 let due;
 const openRoom = vi.fn();
+// What the player is told of a refusal (App passes its toast).
+const announce = vi.fn();
 const Shell = ({ uid, onBareMenu }) => {
-  due = useFriendInvite(uid, onBareMenu, openRoom);
+  due = useFriendInvite(uid, onBareMenu, openRoom, announce);
   return null;
 };
 
@@ -69,6 +73,7 @@ beforeEach(() => {
   redeemFriendInvite.mockReset();
   redeemFriendInvite.mockResolvedValue({ ok: true });
   openRoom.mockReset();
+  announce.mockReset();
   window.sessionStorage.clear();
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -219,6 +224,25 @@ describe('a friend invite', () => {
     expect(redeemFriendInvite).toHaveBeenCalledTimes(1);
   });
 
+  // A ruling is the asking account's news. It still spends the link, but it is
+  // not told to the player who signed in while the request was out.
+  it('refused after its account signed out is told to nobody, and not asked again', async () => {
+    let answer;
+    redeemFriendInvite.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    land(`/?friend=${CODE}`);
+    await as(ADA);
+    await as(BO);
+    await act(async () => answer({ ok: false, reason: 'self' }));
+    await settle();
+    expect(announce).not.toHaveBeenCalled();
+    expect(due).toBe(false);
+    await as(ADA);
+    await wait(60_000);
+    expect(announce).not.toHaveBeenCalled();
+    expect(redeemFriendInvite).toHaveBeenCalledTimes(1);
+    expect(window.sessionStorage.getItem(FRIEND_INVITE_KEY)).toBeNull();
+  });
+
   // The server took the first request and its answer was lost on the way
   // back. The second hears that this account has used the code already.
   it('that landed without its answer still says so', async () => {
@@ -238,6 +262,38 @@ describe('a friend invite', () => {
     expect(redeemFriendInvite).toHaveBeenCalledTimes(1);
     expect(due).toBe(false);
     expect(window.sessionStorage.getItem(FRIEND_INVITE_KEY)).toBeNull();
+  });
+
+  // A link the server ruled against used to vanish without a word.
+  it.each(['used', 'missing', 'self', 'no', 'capped'])('refused as %s is said once, in the House\'s words', async (reason) => {
+    redeemFriendInvite.mockResolvedValue({ ok: false, reason });
+    land(`/?friend=${CODE}`);
+    await as(ADA);
+    await wait(60_000);
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect(announce).toHaveBeenCalledWith(expect.objectContaining({
+      queue: true, title: 'Invite refused', description: expect.any(String),
+    }));
+    expect(announce.mock.calls[0][0].description.length).toBeGreaterThan(0);
+  });
+
+  it('is not announced when it went through, when nobody answered, or when its own lost try landed', async () => {
+    land(`/?friend=${CODE}`);
+    await as(ADA);
+    expect(due).toBe(true);
+    expect(announce).not.toHaveBeenCalled();
+    await reload();
+    announce.mockClear();
+
+    // Nobody answered: tried again, and said nothing meanwhile.
+    redeemFriendInvite.mockReset();
+    redeemFriendInvite.mockResolvedValueOnce(OFFLINE).mockResolvedValueOnce({ ok: false, reason: 'used' });
+    land(`/?friend=${CODE}`);
+    await as(BO);
+    expect(announce).not.toHaveBeenCalled();
+    // The second try hears the first one landed: that is a welcome, not a refusal.
+    await wait(INVITE_RETRY_MS[0]);
+    expect(announce).not.toHaveBeenCalled();
   });
 
   it('opened again is a new arrival, for whoever signs in next', async () => {

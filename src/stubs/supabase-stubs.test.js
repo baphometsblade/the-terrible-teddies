@@ -4,9 +4,10 @@ import { resolve } from 'path';
 import * as realtimeStub from './supabase-realtime.js';
 import * as storageStub from './supabase-storage.js';
 
-// vite.config.js aliases @supabase/realtime-js and @supabase/storage-js to the
-// stubs in this directory, to keep ~85 kB of unused websocket and file-storage
-// code out of the entry chunk.
+// vite.config.js stands the stubs in this directory in for @supabase/realtime-js
+// (the realtime-split plugin, for every importer but the three that open a
+// channel) and @supabase/storage-js (a resolve.alias), to keep ~85 kB of unused
+// websocket and file-storage code out of the entry chunk.
 //
 // That trade is only safe while the stubs satisfy everything supabase-js
 // actually imports from those packages. A supabase-js upgrade that reaches for
@@ -29,7 +30,7 @@ describe('supabase realtime/storage stubs still cover what supabase-js needs', (
     expect(source, `${SUPABASE_ENTRY} not found — did the package layout change?`).toBeTruthy();
   });
 
-  it('exports every binding supabase-js imports from the aliased packages', () => {
+  it('exports every binding supabase-js imports from the stubbed packages', () => {
     const importsFrom = (pkg) => {
       const re = new RegExp(`import\\s*\\{([^}]*)\\}\\s*from\\s*["']${pkg}["']`, 'g');
       const names = [];
@@ -50,7 +51,7 @@ describe('supabase realtime/storage stubs still cover what supabase-js needs', (
         expect(
           typeof stub[name],
           `supabase-js imports { ${name} } from ${pkg}, but the stub at ` +
-            `src/stubs/ does not export it. Add it, or drop the alias in vite.config.js.`
+            `src/stubs/ does not export it. Add it, or stop stubbing that package in vite.config.js.`
         ).not.toBe('undefined');
       }
     }

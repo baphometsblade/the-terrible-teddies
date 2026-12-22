@@ -13,6 +13,7 @@ import { loadRoom, loadFollows, loadGangs, loadCup, followPlayer, unfollowPlayer
 } from '@/lib/social/client';
 import FriendsBar from './FriendsBar';
 import { feedReplays, openReplay } from '@/lib/replay/client';
+import { nightTitle } from '@/lib/replay/nightTitle';
 
 const btn = `inline-flex h-11 items-center justify-center gap-2 rounded-xl px-4 font-display font-bold ${FOCUS_OUTLINE}`;
 const field = `mt-1 h-11 w-full rounded-xl border border-white/10 bg-night-950/60 px-3 text-plush-100 ${FOCUS_OUTLINE}`;
@@ -73,7 +74,7 @@ const SocialRoom = ({ onStartBrawl }) => {
     const clean = cleanCode(code);
     if (!clean) { setNotice('That is not a code.'); return; }
     const result = await followPlayer(clean);
-    if (result.ok === false) { setNotice(reasonText(result)); return; }
+    if (result.ok === false) { setNotice(reasonText(result, 'follow')); return; }
     setNotice('You are watching them now. Try not to be weird.');
     await refresh();
   });
@@ -138,7 +139,7 @@ const SocialRoom = ({ onStartBrawl }) => {
     const tag = cleanTag(joinTag);
     if (!tag) { setNotice('A tag is 3 or 4 letters.'); return; }
     const result = await joinGang(tag);
-    if (result.ok === false) { setNotice(reasonText(result)); return; }
+    if (result.ok === false) { setNotice(reasonText(result, 'gang')); return; }
     setNotice(`You are in ${tag}. Act like it.`);
     await refresh();
   });
@@ -148,7 +149,7 @@ const SocialRoom = ({ onStartBrawl }) => {
     if (entered.ok === false) { setNotice(reasonText(entered)); return; }
     const result = await drawCup();
     const ticket = ticketFrom(result);
-    if (!ticket) { setNotice(reasonText(result)); return; }
+    if (!ticket) { setNotice(reasonText(result, 'cup')); return; }
     const aside = await matchAside(ticket.matchId);
     startFrom(ticket, onStartBrawl, setNotice, aside?.greeting);
   });
@@ -247,7 +248,7 @@ const SocialRoom = ({ onStartBrawl }) => {
           {feed.map((row) => (
             <li key={row.id}>
               <button type="button" onClick={() => openReplay({ id: row.id })} className={`${btn} btn-glass w-full justify-between px-3`}>
-                <span className="truncate">{(row.names || []).join(' · ') || 'A night'}</span>
+                <span className="truncate">{nightTitle(row.names)}</span>
                 <span>Watch it back</span>
               </button>
             </li>

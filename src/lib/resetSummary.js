@@ -1,7 +1,7 @@
 import { keptThroughReset, FRESH_START } from '@/stores/gameStore';
+import { convenienceById } from '@/lib/convenience';
 import { getCurrentSeason } from '@/utils/season';
 import { tutorialDue } from '@/lib/firstNight';
-import { convenienceById } from '@/lib/convenience';
 
 const count = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 

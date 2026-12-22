@@ -10,8 +10,8 @@ import { motion, AnimatePresence, useIsPresent, useReducedMotionConfig } from 'f
 import { playSound as playSoundEffect } from '@/utils/sounds';
 import { useGameStore, ALL_CARDS } from '../../stores/gameStore';
 import { celebrate } from '@/lib/celebrate';
-import { resolveCreatureHit, rallyField, effectiveCost, effectiveAttack, canAttack, canSwingFace, readyCreatures, gainedFuryStack, getValidTargets, describeBlockedTarget, attackAuraNote, pickBlackoutTarget, stampSwing } from '../../utils/battleUtils';
-import { applyInterest, commitBarSpecial, energyAfterCut, payTab, pourExtra, tabTip } from '@/lib/barService';
+import { resolveCreatureHit, rallyField, effectiveCost, effectiveAttack, canAttack, canSwingFace, readyCreatures, gainedFuryStack, getValidTargets, describeBlockedTarget, describeCantAttack, attackAuraNote, pickBlackoutTarget, stampSwing } from '../../utils/battleUtils';
+import { applyInterest, commitBarSpecial, energyAfterCut, payTab, playPlainSpecial, pourExtra, tabTip } from '@/lib/barService';
 import { resolveArrival } from '@/lib/arrivals';
 import { pickQuip, startPoolFor, OPPONENT_NAME } from '../../utils/teddyTalk';
 import { pickResultCopy, RESULT_TITLES, RESULT_SUBLINES } from '../../utils/resultLines';
@@ -30,7 +30,7 @@ import { MODIFIERS, liveNightlyStreak, nightlyReturn } from '@/lib/dailyFight';
 import { syncBattleResult, syncPlayerLevel } from '../../utils/supabaseClient';
 import { closeRewardTicket } from '@/lib/packSync';
 import { armRewardTicket, createRewardSlot, settleRewardTicket } from '@/lib/rewardTicket';
-import { applyHouseIntent, createHouseFight } from '@/lib/houseBattle';
+import { applyHouseIntent, createHouseFight, walkAwayLog } from '@/lib/houseBattle';
 import { capSwings, difficultyProfile, engineFromDeal, fatigueDue, HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
 import { consumeHouseDeal, requestVerifiedHouseDeal, verifyHouseResult } from '@/lib/houseClient';
 import { ladderResultPath } from '@/lib/ladderDeal';
@@ -49,7 +49,10 @@ import { useDialog } from '@/hooks/useDialog';
 import { bestOwnedBorder, ownedEmotes, cosmeticLong } from '@/lib/cosmetics';
 import { abilityRules, arrivalChip, describeCard } from '@/lib/abilities';
 import { handNameStripStyle } from '../../lib/handNameStrip';
-import { MAX_HAND_SIZE, MAX_FIELD_SIZE, MOMENTUM_MAX, MAX_ENERGY, canRally, energyForTurn, hasMoveLeft, isUsefulPlay } from './turn';
+import {
+  MAX_HAND_SIZE, MAX_FIELD_SIZE, MOMENTUM_MAX, canRally, energyForTurn, hasMoveLeft, isUsefulPlay,
+  openerFirst, openingBonus, playerEnergyForTurn,
+} from './turn';
 import { BOSS_CARD, BOSS_HEAL, STANDARD_RULE, bossMends, houseRuleById, readHouseRule } from '@/lib/houseRules';
 import { COMBO_PLAY, COMBO_SWING } from '@/lib/comboTalk';
 import { crewTaunt } from '@/lib/crewVoice';
@@ -1013,7 +1016,19 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       if (settleBrawl(false)) return;
       abandonHandledRef.current = true;
       if (!rewardRef.current.settled) {
-        settleRewardTicket(rewardRef.current, false, (id) => verifyHouseResult(id, [], dealtForRef.current), closeRewardTicket).catch(() => {});
+        // A fight the server dealt is left the way the Concede button leaves
+        // it: the log so far and a concede, replayed there as a loss, so the
+        // server's streak (the one that prices the next win) breaks with the
+        // local one. Closing the ticket moved only the ticket. A ticket with
+        // no fight behind it (a deal that never came) is just closed.
+        const fight = fightRef.current;
+        const replayable = Boolean(fight?.ticketId) && fight.phase !== 'over';
+        settleRewardTicket(
+          rewardRef.current,
+          replayable,
+          (id) => verifyHouseResult(id, walkAwayLog(fight.actions), dealtForRef.current),
+          closeRewardTicket,
+        ).catch(() => {});
       }
       settleDaily(false);
       const stats = battleStatsRef.current;
@@ -1591,6 +1606,12 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     if (rule.boss) {
       initialOpponentDeck = [{ ...BOSS_CARD, instanceId: 'o-boss' }, ...initialOpponentDeck.slice(0, 7)];
     }
+    // The opener is a card that sits on a table. Whatever the shuffle put first
+    // is not always one (a nightly crew and a ghost deck both hold heals and
+    // draws), and a special set on his table is a card with no health that
+    // nothing can clear.
+    const opening = openerFirst(initialOpponentDeck);
+    initialOpponentDeck = opening.deck;
 
     setHouseRule(rule);
     mvpRef.current = {};
@@ -1602,7 +1623,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     setPlayerHealth(startHp);
     setOpponentHealth(opponentHp);
     setOpponentMaxHealth(opponentHp);
-    setPlayerEnergy(Math.min(MAX_ENERGY, energyForTurn(1) + (spec?.modifier.extraEnergy || 0) + rule.energy));
+    setPlayerEnergy(playerEnergyForTurn(1, { modifier: spec?.modifier, rule }));
 
     const playerInitialHand = initialPlayerDeck.slice(0, 5);
     const playerRemainingDeck = initialPlayerDeck.slice(5);
@@ -1622,9 +1643,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // first turn. Without this the rule is lopsided: the player's turn-1 play
     // has to sit still while the opener — placed before the game even starts —
     // hits it for free, handing Chuck first blood every single game.
-    const opener = initialOpponentDeck[0];
-    const mulled = mulliganOpponentDeck(initialOpponentDeck.slice(1));
-    setOpponentField([{ ...withHp(opener), summoningSick: true }]);
+    const { opener } = opening;
+    // With no opener the whole deck is still to be drawn: slicing one off would
+    // drop a card from the game.
+    const mulled = mulliganOpponentDeck(opener ? initialOpponentDeck.slice(1) : initialOpponentDeck);
+    setOpponentField(opener ? [{ ...withHp(opener), summoningSick: true }] : []);
     setOpponentDeck(mulled.deck);
 
     playerFatigueRef.current = 0;
@@ -1997,6 +2020,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         ownHp: playerHealth,
         enemyHp: opponentHealth,
         maxHp: PLAYER_MAX_HEALTH,
+        // Eggnog's Nice coin must not wake a bear that was already sitting out.
+        // Only the board asks (see resolveArrival): the PvP engine does not.
+        keepEarnedHangover: true,
       })
       : null;
 
@@ -2152,20 +2178,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
 
   const selectCardForAttack = (card) => {
     if (currentTurn !== 'player' || phase !== 'main' || gameOver) return;
-    if (card.type === 'trap') {
-      toast({ title: "Let it come to you", description: `${card.name} springs automatically when an enemy strikes it.`, variant: "destructive" });
-      return;
-    }
-    if (card.summoningSick && card.ability !== 'rush') {
-      toast({
-        title: "Still finding the floor",
-        description: `${card.name} only just staggered in — it can swing from your next turn.`,
-        variant: "destructive",
-      });
-      return;
-    }
-    if (card.hasAttacked) {
-      toast({ title: "Needs a minute", description: `${card.name} has already attacked this turn`, variant: "destructive" });
+    // canAttack is the rule and describeCantAttack words its refusal. This used
+    // to list three of the four reasons a creature cannot swing, so a tap on a
+    // Hungover or kissed bear (a ready creature is the only button, but any
+    // creature takes a tap) started an attack the keyboard was never offered.
+    const cant = describeCantAttack(card);
+    if (cant) {
+      toast({ ...cant, variant: "destructive" });
       return;
     }
 
@@ -2238,6 +2257,16 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // pre-Rally attack and silently ate the buff the player just spent a full
     // momentum gauge on.
     const attacker = playerField.find(c => c.instanceId === selectedCard.instanceId) || selectedCard;
+    // The live card also answers whether it may still swing: what was legal
+    // when targeting opened can have changed under it (a kiss across the table,
+    // a play that hung the bear over), and a swing that is no longer legal must
+    // not land because it was once.
+    const cant = describeCantAttack(attacker);
+    if (cant) {
+      toast({ ...cant, variant: "destructive" });
+      cancelTargeting();
+      return;
+    }
     const struck = attacker.ability === 'blackout' ? (pickBlackoutTarget(validTargets) || target) : target;
 
     // Resolve against the target's HP: it survives a non-lethal hit (and its
@@ -2339,6 +2368,12 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // arrived can hit creatures and must not reach the face, or spring a trap
     // by swinging at it, until next turn.
     const attacker = playerField.find(c => c.instanceId === selectedCard.instanceId) || selectedCard;
+    const cant = describeCantAttack(attacker);
+    if (cant) {
+      toast({ ...cant, variant: 'destructive' });
+      cancelTargeting();
+      return;
+    }
     if (!canSwingFace(attacker)) {
       toast({
         title: 'Not on the first date',
@@ -2551,7 +2586,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     }
     const energyBudget = energyAfterCut(
       (OPPONENT_ENERGY_BY_DIFFICULTY[dealtDifficultyRef.current] ?? OPPONENT_ENERGY_BY_DIFFICULTY.normal)
-      + ((dailyRef.current?.modifier.extraEnergy && turnCount === 1) ? dailyRef.current.modifier.extraEnergy : 0)
+      + openingBonus(dailyRef.current?.modifier, turnCount)
       + (houseRule.energy || 0),
       barRef.current.opponentCut,
     );
@@ -2581,7 +2616,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     };
     const bodies = [];
     for (const c of plays) {
-      const committed = commitBarSpecial(opponentSide, c);
+      // Every special is spent on the spot: the bar's (a top-up, last orders, a
+      // cut-off, a tab) and the plain ones (a heal, a draw, a buff), which
+      // had no resolver here at all and so landed on his table as creatures
+      // with no health. A card that is not a special falls through as a body.
+      const committed = playPlainSpecial(opponentSide, c) || commitBarSpecial(opponentSide, c);
       if (!committed) {
         bodies.push(c);
         continue;
@@ -2608,7 +2647,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         ...(raw.ability === 'stealth' ? { stealthActive: true } : {}),
       };
       if (card.type !== 'action') {
-        waveOpp = [...waveOpp, card];
+        // A trap goes face down on the table. A special with an effect nothing
+        // resolves is spent here instead: it must never sit among the
+        // creatures, where it would be a target nobody can kill.
+        if (card.type === 'trap') waveOpp = [...waveOpp, card];
+        else addToBattleLog(`${card.name} did nothing the bar recognises.`);
         continue;
       }
       const arrival = resolveArrival({
@@ -2618,6 +2661,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         ownHp: waveOppHp,
         enemyHp: wavePlayerHp,
         maxHp: opponentMaxHealth,
+        // As on the player's own arrival: Chuck's nog does not wake a bear that
+        // was already sitting out.
+        keepEarnedHangover: true,
       });
       waveOpp = arrival.ownField;
       wavePlayer = arrival.enemyField;
@@ -2833,7 +2879,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           addToBattleLog('The tab comes due.');
         }
         const nextEnergy = energyAfterCut(
-          Math.min(MAX_ENERGY, energyForTurn(turnCount + 1) + (houseRule.energy || 0)),
+          playerEnergyForTurn(turnCount + 1, { modifier: dailyRef.current?.modifier, rule: houseRule }),
           barRef.current.playerCut,
         );
         barRef.current.playerCut = 0;
@@ -2979,6 +3025,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // carry this game's numbers under that tab's result.
   const nightlyShareable = Boolean(daily) && gameOver
     && dailyKey === daily.key && dailyResult === (won ? 'win' : 'loss');
+  // The most energy this turn could have held: what the rail prints after the
+  // energy left, and what a screen reader hears. The deal and each later grant
+  // read the same helper, so the maximum cannot fall short of what was dealt.
+  const energyMax = playerEnergyForTurn(turnCount, { modifier: daily?.modifier, rule: houseRule });
   const playerTurn = currentTurn === 'player';
   const coachStep = firstFightStep({
     armed: coachArmed && !gameOver && !mulliganOpen,
@@ -4716,9 +4766,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               {/* Current over the turn's maximum, as Hearthstone's crystals
                   read: "2/4" says both what is left and what the turn gave. */}
               <span className="font-display text-xl font-extrabold text-white tabular-nums" aria-hidden="true" data-energy="">
-                {playerEnergy}<span className="text-sm font-bold text-plush-300">/{Math.min(MAX_ENERGY, energyForTurn(turnCount) + (houseRule.energy || 0))}</span>
+                {playerEnergy}<span className="text-sm font-bold text-plush-300">/{energyMax}</span>
               </span>
-              <span className="sr-only">{playerEnergy} of {Math.min(MAX_ENERGY, energyForTurn(turnCount) + (houseRule.energy || 0))} energy</span>
+              <span className="sr-only">{playerEnergy} of {energyMax} energy</span>
             </div>
             <HealthMeter
               hp={playerHealth}

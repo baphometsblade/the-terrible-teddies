@@ -13,14 +13,14 @@ import {
 } from '../utils/battleUtils.js';
 import { resolveArrival } from './arrivals.js';
 import {
-  applyInterest, commitBarSpecial, energyAfterCut, payTab, pourExtra, tabTip,
+  applyInterest, commitBarSpecial, energyAfterCut, payTab, playPlainSpecial, pourExtra, tabTip,
 } from './barService.js';
 import { fatigueForEmptyDraw } from './fatigue.js';
 import { bossMends, houseRuleById, BOSS_CARD, BOSS_HEAL } from './houseRules.js';
 import { battleCoins } from './battleCoins.js';
 import { planAttackTarget, planOpponentPlays, orderAttackers } from '../utils/opponentMind.js';
 import {
-  MAX_ENERGY, MAX_FIELD_SIZE, MAX_HAND_SIZE, MOMENTUM_MAX, energyForTurn,
+  MAX_FIELD_SIZE, MAX_HAND_SIZE, MOMENTUM_MAX, openerFirst, playerEnergyForTurn,
 } from '../components/GameBoard/turn.js';
 import { capSwings, difficultyProfile, engineVersion, fatigueDue, HOUSE_ENGINE_VERSION } from './houseEngine.js';
 
@@ -178,9 +178,15 @@ export function createHouseFight({
     const boss = stampOpponent(BOSS_CARD, 0, { ...mods, boss: true, attackMod: 0, defenseMod: 0, attackBump: 0 });
     foes = [boss, ...foes.slice(0, 7)];
   }
-  const opener = foes[0];
+  // The opener is a card that sits on a table. A crew and a ghost deck both hold
+  // heals and draws, and a special set down there is a target with no health
+  // that nothing can clear (the board's own deal asks the same question). With
+  // nothing but specials the table starts empty and the whole deck is still to
+  // be drawn, so nothing is sliced off it.
+  const seated = openerFirst(foes);
+  const opener = seated.opener;
   state.opponent.field = opener ? [{ ...opener, summoningSick: true }] : [];
-  const mulled = mulliganOpponentDeck(foes.slice(1), { random: rngOf(state) });
+  const mulled = mulliganOpponentDeck(opener ? seated.deck.slice(1) : seated.deck, { random: rngOf(state) });
   state.opponent.deck = mulled.deck;
 
   const start = (nightly?.startingHealth ?? 30) + state.rule.hp;
@@ -188,10 +194,7 @@ export function createHouseFight({
   state.player.hp = start;
   state.opponent.hp = start + healthMod + state.rule.chuckHp;
   state.opponent.maxHp = state.opponent.hp;
-  state.player.energy = Math.min(
-    MAX_ENERGY,
-    energyForTurn(1) + state.rule.energy + (nightly?.extraEnergy || 0),
-  );
+  state.player.energy = playerEnergyForTurn(1, { modifier: nightly, rule: state.rule });
 
   state.player.hand = state.player.deck.slice(0, 5);
   state.player.deck = state.player.deck.slice(5);
@@ -239,9 +242,11 @@ function beginPlayerTurn(state) {
     over(state, 'opponent');
     return;
   }
-  const night = state.turn === 1 ? (state.nightly?.extraEnergy || 0) : 0;
+  // The same number the rail shows beside the energy left and the board's own
+  // deal grants (turn.js): the curve, the night's opening bonus and the house
+  // rule's energy, capped. A second copy of it is how the rail once said "4/3".
   state.player.energy = energyAfterCut(
-    Math.min(MAX_ENERGY, energyForTurn(state.turn) + state.rule.energy + night),
+    playerEnergyForTurn(state.turn, { modifier: state.nightly, rule: state.rule }),
     state.player.cut,
   );
   state.player.cut = 0;
@@ -294,7 +299,11 @@ function runOpponent(state) {
   };
   const bodies = [];
   for (const card of plays) {
-    const committed = commitBarSpecial(side, card);
+    // Every special is spent on the spot: the bar's own and the plain ones (a
+    // heal, a draw, a buff), which no other resolver here settled, so they used
+    // to land on his table as creatures with no health. A card that is not a
+    // special falls through as a body.
+    const committed = playPlainSpecial(side, card) || commitBarSpecial(side, card);
     if (!committed) {
       bodies.push(card);
       continue;
@@ -315,7 +324,10 @@ function runOpponent(state) {
   for (const raw of bodies) {
     const card = enter(raw);
     if (card.type !== 'action') {
-      waveOpp = [...waveOpp, card];
+      // A trap goes face down on the table. A special whose effect nothing
+      // resolves is spent here instead: it must never sit among the creatures,
+      // where it would be a target nobody can kill.
+      if (card.type === 'trap') waveOpp = [...waveOpp, card];
       continue;
     }
     const arrival = resolveArrival({
@@ -642,6 +654,19 @@ export function replayHouseFight(setup, actions) {
     winner: state.winner,
     won: state.winner === 'player',
   };
+}
+
+/**
+ * The log of a fight the player walks out of: what was played so far and a
+ * concede, which is how the Concede button leaves one. The server replays it
+ * as a loss, so its streak and its losses move with the local record's (a
+ * ticket that was only closed left the streak that prices the next win
+ * standing). Before the first intent the engine wants the mulligan, so a fight
+ * walked out of at once gets the plain keep first.
+ */
+export function walkAwayLog(actions) {
+  const played = Array.isArray(actions) && actions.length > 0 ? actions : [{ t: 'mulligan', toss: [] }];
+  return [...played, { t: 'concede' }];
 }
 
 function publicSeat(seat, hand) {

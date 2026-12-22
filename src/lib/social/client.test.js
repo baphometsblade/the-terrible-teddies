@@ -1,12 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '../supabase.js';
-import { challengeFriend, finishVerifiedLadder, redeemFriendInvite, reportLadderResult, ticketFrom, reasonText, isMissingRpc, loadWeekly } from './client.js';
+import {
+  challengeFriend, finishVerifiedLadder, redeemFriendInvite, reportLadderResult, ticketFrom, reasonText, isMissingRpc,
+  loadWeekly, unpublishGhost,
+} from './client.js';
 import { LADDER_RETRY_MS } from '../rewardTicket.js';
 
 vi.mock('../supabase.js', () => ({ supabase: { rpc: vi.fn(), auth: { getSession: vi.fn() } } }));
 
 afterEach(() => {
   vi.clearAllMocks();
+  // A queued answer a failed test never asked for would be the next test's.
+  supabase.rpc.mockReset();
 });
 
 describe('ladder client', () => {
@@ -42,6 +47,22 @@ describe('ladder client', () => {
     expect(board.rows).toEqual([]);
   });
 
+  it('takes the deck off the bar with no arguments, and reads a deck that was not there as done', async () => {
+    supabase.rpc.mockResolvedValueOnce({ data: { ok: true, removed: true }, error: null });
+    expect(await unpublishGhost()).toEqual({ ok: true, removed: true });
+    expect(supabase.rpc).toHaveBeenCalledWith('unpublish_ghost', undefined);
+
+    // Nothing to take down is the same outcome, not a failure to report.
+    supabase.rpc.mockResolvedValueOnce({ data: { ok: true, removed: false }, error: null });
+    expect(await unpublishGhost()).toEqual({ ok: true, removed: false });
+
+    // Before the migration lands the function does not exist.
+    supabase.rpc.mockResolvedValueOnce({ data: null, error: { code: 'PGRST202', message: 'missing' }, status: 404 });
+    const missing = await unpublishGhost();
+    expect(missing).toEqual({ ok: false, reason: 'unavailable' });
+    expect(reasonText(missing)).toMatch(/ladder|bar/i);
+  });
+
   it('sends an invite only while the account it belongs to is the one signed in', async () => {
     const signedInAs = (id) => supabase.auth.getSession.mockResolvedValue({ data: { session: id ? { user: { id } } : null } });
     supabase.rpc.mockResolvedValue({ data: { ok: true }, error: null });
@@ -61,7 +82,12 @@ describe('ladder client', () => {
       deck: [1, 2], rival_rating: 1000, your_rating: 1000, kind: 'queue',
     }).deck).toEqual([1, 2]);
     expect(ticketFrom({ ok: false, reason: 'empty' })).toBeNull();
-    expect(reasonText({ reason: 'capped' })).toMatch(/enough/);
+    // 'capped' from a caller that does not say where it asked. It used to be
+    // the ladder's "fought enough this week", which a follow limit, a full
+    // gang, the cup and an invite's uses all borrowed and none of them meant;
+    // now it is true of all of them (refusalCopy.test.js has the rest).
+    expect(reasonText({ reason: 'capped' })).toMatch(/as many as the bar allows/);
+    expect(reasonText({ reason: 'capped' })).not.toMatch(/fought|week/i);
     expect(reasonText({ reason: 'server', message: 'Deck must be 10 cards' })).toBe('Deck must be 10 cards');
   });
 
