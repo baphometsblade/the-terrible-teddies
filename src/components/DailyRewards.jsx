@@ -689,8 +689,11 @@ const DailyRewards = ({ onClose }) => {
                   return;
                 }
                 import('@/lib/coinGrantClient').then((m) => m.claimMorningBonus()).then((server) => {
-                  if (server?.ok === true && server.due === false) return;
                   const parsed = parseCoinGrant(server, 'morning');
+                  // "Not due" pays from here, as no answer does. The server
+                  // counts in UTC days, and a result sent this morning makes
+                  // last night's fight today's; the save knows its own night,
+                  // and pays it once.
                   if (!parsed || parsed.due === false) {
                     finish(claimMorningAfter());
                     return;

@@ -102,12 +102,17 @@ describe('a friend invite', () => {
     expect(due).toBe(false);
   });
 
-  it('is out of the address at once, so a reload does not hand it to the next account', async () => {
+  // An app's own browser hands its address over with "open in browser", and
+  // that one starts with an empty tab storage: the address is all it has.
+  it('stays in the address until an account takes it, then a reload does not hand it to the next', async () => {
     land(`/?friend=${CODE}&utm_source=share#top`);
     await as(null);
+    expect(window.location.search).toBe(`?friend=${CODE}&utm_source=share`);
+    window.sessionStorage.clear();
+    await reload();
+    await as(ADA);
     expect(window.location.search).toBe('?utm_source=share');
     expect(window.location.hash).toBe('#top');
-    await as(ADA);
     await as(null);
     await reload();
     await as(BO);
@@ -126,7 +131,10 @@ describe('a friend invite', () => {
   // its way, and the session arrives from the tab that confirmed it. Back is
   // guarded by an entry of its own during the hand (historyGuard), and the one
   // under it is the address again once the hand is over.
-  it('is out of the address under a practice hand too', async () => {
+  it.each(['a tab that keeps it', 'one with no storage'])('is out of the address under a practice hand too, in %s', async (tab) => {
+    if (tab !== 'a tab that keeps it') {
+      vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(() => { throw new Error('blocked'); });
+    }
     land(`/?friend=${CODE}`);
     await as(null);
     const handOver = holdBack(() => {});
