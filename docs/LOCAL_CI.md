@@ -16,15 +16,18 @@ with `--no-functions`, then job `functions` (`needs: migrate`) with
 `--no-migrations`. **It starts by itself** on every push to `main` that
 touches `supabase/migrations/**`, `supabase/functions/**`,
 `supabase/config.toml`, `scripts/deploy-supabase.sh`, the workflow file or one
-of the thirty `src/` files listed under its `on.push.paths`, and by hand from
-the Actions tab (`workflow_dispatch`). Those thirty are the `src/` code the
+of the forty-two `src/` files listed under its `on.push.paths`, and by hand from
+the Actions tab (`workflow_dispatch`). Those forty-two are the `src/` code the
 deployed functions bundle (the match engine and the card tables it deals from,
 the Pub Brawl views, lines and timing, the replay codec, the daily reward table,
-the login streak, the season catalogue): a function keeps running the copy it
-was deployed with, so a push that changes one of them redeploys all eleven
-functions although nothing under `supabase/` moved. The list is exact and is not
-`src/**`, so a change to the interface alone starts nothing, and neither does a
-change under `supabase/ops/` or to `supabase/bootstrap.sql`.
+the login streak, the season catalogue, and what `verify-house-reward` replays a
+house or ladder fight with: the house fight engine and its deal, the ladder
+deal, the opponent's mind and roster, the card rarity and battle coin tables):
+a function keeps running the copy it was deployed with, so a push that changes
+one of them redeploys all twelve functions although nothing under `supabase/`
+moved. The list is exact and is not `src/**`, so a change to the interface
+alone starts nothing, and neither does a change under `supabase/ops/` or to
+`supabase/bootstrap.sql`.
 `src/utils/deployScripts.test.js` (the unit suite) fails, naming the file, when
 a function imports a `src/` file the list lacks. A run waits for the one in
 progress instead of cancelling it, so two production deploys cannot overlap.
@@ -48,7 +51,7 @@ means locked. The two cases differ:
   merge blocker when the local script has passed. Nothing reaches Supabase from
   a merge: the database and the functions go out by hand, with
   `npm run deploy:supabase` below. That includes a merge that changes only one
-  of the thirty `src/` files and no migration (`npm run deploy:supabase --
+  of the forty-two `src/` files and no migration (`npm run deploy:supabase --
   --no-migrations`): the web client goes live from the same merge, so skipping
   it leaves the new rules in the browser over the old ones on the server.
 - **Running.** The checks run on the pull request, and a merge that touches the
@@ -117,7 +120,8 @@ The steps, in the order a full run takes them:
 1. `npm ci` (unless `--no-install`)
 2. `npm run lint`
 3. `npm run typecheck`
-4. `npm run build`
+4. `npm run build` (`vite build`, which also fails when the age-gate entry
+   chunk is over its gzip budget: see "What the build checks" below)
 5. `npm test` (Vitest unit suite)
 6. `npm run test:e2e` (Playwright), after installing the Chromium browser (with
    its system libraries too, when the script runs as root, as on GitHub). One
@@ -143,6 +147,32 @@ configurable). A full local run skips Lighthouse by default because it is slower
 and needs a clean production preview. GitHub still runs that job via
 `--step lighthouse`.
 
+### What the build checks
+
+Besides compiling, `npm run build` holds the age-gate entry to a budget. The
+entry is the script `index.html` loads, and its budget is `ENTRY_GZIP_BUDGET`,
+18 KiB gzipped (`src/lib/entryBudget.js`). `entryBudgetPlugin` in
+`vite.config.js` measures it as the bundle is written and fails the build over
+it, so a change that is clean for lint, typecheck and the unit suite but drags
+the account client or the game back into `src/main.jsx` is stopped here, not in
+a player's first paint. `node scripts/check-entry-budget.mjs` reads the same
+number out of a finished `dist/`.
+
+The entry stays small because the door's scene, the legal pages, `GameShell`
+(the account provider and the notices around the game) and `App` are lazy
+chunks. `DoorGate` starts fetching the shell while the door is up, and at once
+for a device that has already passed it (never under test), and `index.html`
+preloads only the `react` chunk (`modulePreloadDeps` in `vite.config.js`; the
+shell's own chunk preloads supabase-js when it is fetched).
+`src/components/ui/coin.test.js` (the unit step) walks the static imports from
+`main.jsx` and fails if the shell, supabase-js's client, the store or `App` is
+reachable.
+
+The build of 22 December 2026 (Vite 7.3.8) measured the entry at 16.25 kB gzip
+by Vite's reckoning, against a budget of 18,432 bytes, with `GameShell` at
+7.75 kB and `index.html` at 6.18 kB. Read the gzip column of a fresh build
+before trusting an older figure.
+
 ### Migrations
 
 The step runs two scripts against one scratch server, in this order, and either
@@ -164,6 +194,11 @@ failing fails the step:
    refuses and changes nothing. It reads its scaffold out of
    `check-migrations.sh`, and `src/utils/bootstrapDrift.test.js` compares the
    two files by the names they create in the ordinary unit run.
+
+`scripts/house-reward-smoke.sql` is not part of the step. It is a read-only
+check, run by hand against a database that holds `20261214120000` or later
+(grants and function bodies only, nothing written); `DEPLOYMENT.md`, part F,
+stage 1, says when.
 
 The step uses `DATABASE_URL` if it is already set. Otherwise the script starts a
 throwaway `postgres:16` Docker container on a random localhost port, points
@@ -212,9 +247,18 @@ list, then deploys the Edge Functions.
   never connected counts as a failure) and exits 1: the files before it stay
   applied, the functions deploy does not start, and a second run skips what is
   recorded.
+- The order is the filename's and nothing else. A project that already holds
+  the later-named files of a series and lacks earlier-named ones gets the
+  earlier ones applied after them, and a file that redefines a function a
+  recorded file also redefines puts its body on top of the recorded one for as
+  long as the run takes to reach the file that supersedes it. `DEPLOYMENT.md`,
+  part C, works through the case that matters in the current series:
+  `sync_battle_result`, which the hardening wave and `main` each rewrote, is
+  defined by four files from `20261212110200` to `20261222130000`, and the run
+  has to go through to the last of them.
 - The functions go out with `supabase functions deploy --project-ref <ref>
   --use-api` (`npx supabase` if the CLI is not on your `PATH`), given no names:
-  it deploys all eleven functions (each directory under `supabase/functions/`
+  it deploys all twelve functions (each directory under `supabase/functions/`
   that holds an `index.ts`; `_shared/` is modules several of them bundle, not a
   function, although the dry-run's list names it too), with the secrets the
   project holds at that moment. There is no way to deploy one function through
@@ -263,7 +307,7 @@ limit GitHub / team admin access accordingly.
 1. Run `npm run ci:local` and keep the pass summary. A `[skip] migrations` line
    is not a pass of that step.
 2. If the change adds or edits a file under `supabase/migrations/` or
-   `supabase/functions/`, or edits one of the thirty `src/` files the deploy
+   `supabase/functions/`, or edits one of the forty-two `src/` files the deploy
    workflow lists under `on.push.paths` (the code the functions bundle), run
    `npm run deploy:supabase -- --dry-run` and read it (it lists migrations only,
    so a change to `src/` alone shows nothing to apply and still needs the

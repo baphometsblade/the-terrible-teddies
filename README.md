@@ -31,19 +31,40 @@ not age verification.
   "Gem shop opening soon" until a processor is switched on. CCBill is the one
   meant for production (`docs/payments-ccbill.md`); the Stripe path is still in
   the code and is shut by default. Every pack tier posts its odds before
-  purchase.
+  purchase. A house, practice, nightly or ladder fight that the server dealt is
+  paid only after the server replays it from a seed the database drew
+  (`verify-house-reward`), and the coins a result pays, the daily and morning
+  bonuses and the Coin Doubler are worked out by the database, which ignores any
+  figure the browser sends.
 - **Accounts**: progress plays from the device and is kept on the player's
   account too, so a second device picks it up; when two devices have both
   moved on, the save with more progress is kept and the other stays on the
-  device as a backup Settings can switch to.
+  device as a backup Settings can switch to. The server cuts each upload down
+  to what its own ledgers explain, plus a daily allowance for the rewards no
+  ledger knows (Battle Pass tiers, challenges, achievements), so once an
+  account has a first save, a balance typed into the browser gains at most that
+  allowance a day. The first save an account uploads is its baseline and is
+  kept as it is, up to a ceiling for each field, and so is a save the account
+  already held when the economy migrations ran (`DEPLOYMENT.md`, B10).
 
 ## Tech stack
 
 - **React 18 + Vite** SPA, Tailwind CSS, Framer Motion, Howler
+- **A small entry, a lazy game**: `src/main.jsx` carries the public landing,
+  the gate that holds the age door, and the crash screen. The door's scene, the
+  legal pages, the shell (the account provider, with supabase-js, and the
+  notices around the game) and the game are lazy chunks. `DoorGate` fetches the
+  shell while the door is up, or at once for a device that has already passed
+  it, and the shell asks for the game when it renders; the door's scene is
+  fetched only by a device that is shown the door, and the legal pages only at
+  `/terms` and `/privacy` (`src/components/DoorGate.jsx`,
+  `src/components/GameShell.jsx`). `npm run build` fails when that entry chunk,
+  gzipped, is over its budget (`src/lib/entryBudget.js`)
 - **Zustand** (persisted) as the single source of truth for game state
 - **Supabase**: auth (with password reset), Postgres (RLS) for cloud saves, the
   leaderboard, purchases and Pub Brawl, and Edge Functions (Deno) for Pub Brawl,
-  replays, push and the payment webhooks
+  replays, push, the payment webhooks and the reward replay that pays a house
+  or ladder fight (`supabase/functions/verify-house-reward`)
 - **CCBill** (production) or **Stripe Checkout** for card payments, one at a
   time
 - Optional: Web Push pings (`docs/PUSH_SETUP.md`), PostHog analytics and Sentry
@@ -60,12 +81,17 @@ npm run lint       # ESLint, zero-warning policy
 npm run typecheck  # strict tsc --noEmit over the few files tsconfig.json lists
 npm test           # Vitest unit suite
 npm run test:e2e   # Playwright end-to-end suite (hermetic: no backend needed)
-npm run build      # production build to dist/
+npm run build      # production build to dist/, fails if the entry is over budget
 npm run ci:local   # every CI check, in order (docs/LOCAL_CI.md)
 npm run deploy:supabase -- --dry-run   # what a Supabase deploy would apply (needs SUPABASE_ACCESS_TOKEN)
 ```
 
 The first e2e run needs the browser: `npx playwright install chromium`.
+
+`npm run dev` listens on every network interface (`host: "::"` in
+`vite.config.js`), so run it only on a network you trust. Vite before 7.3.8 let
+anyone who could reach a dev server run code on the machine, and `package.json`
+asks for `^7.3.8`.
 
 A fresh clone builds as it is. The tracked `.env` holds the browser's public
 keys and nothing else (`src/utils/envGuard.test.js` fails on a secret in it), so
@@ -82,8 +108,9 @@ repository.
 
 `CLAUDE.md` has the architecture notes. `DEPLOYMENT.md` is the production
 runbook: the Supabase schema, migrations and Edge Functions, the payment
-processors, Vercel, how to take the December 2026 hardening wave live, and the
-security actions only the owner can take. Other documents:
+processors, Vercel, how to take the December 2026 hardening wave live (with the
+server-authoritative economy that landed on `main` beside it), and the security
+actions only the owner can take. Other documents:
 
 | File | What it is for |
 | --- | --- |
@@ -135,9 +162,12 @@ Six Edge Functions send their own error reports when the `SENTRY_DSN` function
 secret is set (`supabase/functions/_shared/sentry.ts`): `pvp-queue`,
 `pvp-action`, `pvp-invite`, `pvp-timeout` and `send-push` report their
 failures, and `replay` reports only a save whose pace could not be asked or
-whose log made the engine throw. What each report is called, and what else to
-read in the function logs, is in `DEPLOYMENT.md` (part H of the December 2026
-wave).
+whose log made the engine throw. The other six of the twelve functions
+(`verify-house-reward`, `create-checkout-session`, `ccbill-checkout`,
+`stripe-webhook`, `ccbill-webhook` and `replay-prune`) report nothing, and
+`verify-house-reward` writes no log line of its own either: its trace is in the
+database. What each report is called, and what else to read in the function
+logs and the tables, is in `DEPLOYMENT.md` (part H of the December 2026 wave).
 
 ## Testing
 
@@ -147,10 +177,12 @@ through the same script, and is what has to pass whenever GitHub Actions is not
 running (`docs/LOCAL_CI.md`).
 
 1. **Unit** (Vitest, jsdom): the economy and money paths in the game store,
-   battle damage math, the Pub Brawl engine and the replay codec, deck and
-   season helpers, the opponent AI, the cloud save's decision rules, the
-   payment functions' routing and guards, and tests that hold the copy
-   (tutorial, shop, odds) to the live game tables.
+   battle damage math, the Pub Brawl engine and the replay codec, the house
+   fight and its deal that `verify-house-reward` replays, deck and season
+   helpers, the opponent AI, the cloud save's decision rules, the payment
+   functions' routing and guards, and tests that hold the copy (tutorial,
+   shop, odds) and the client's reward tables to the live game tables and to
+   the SQL of the economy migrations.
 2. **End-to-end** (Playwright, `npm run test:e2e`): the specs in `e2e/` boot
    the real app against a stubbed backend and cover every screen and dialog,
    plus an axe-core accessibility audit, phone-width layout checks and 44px
@@ -168,7 +200,8 @@ running (`docs/LOCAL_CI.md`).
    an empty database, twice, and held to what the migrations up to the deploy
    script's baseline build, and the later migrations are applied on top of it
    (`scripts/check-bootstrap.sh`).
-4. **Lint, typecheck and build** gates alongside them, and a Lighthouse run
+4. **Lint, typecheck and build** gates alongside them (the build also fails
+   when the age-gate entry chunk is over its gzip budget), and a Lighthouse run
    that the full local run leaves out unless you pass `--lighthouse`.
 
 ## Security model (money path)
@@ -179,5 +212,10 @@ Stripe's signature. CCBill's does not reach that standard until the go-live
 gate in `docs/payments-ccbill.md` is met, which is why that shop stays shut
 until then. Client-callable sync RPCs clamp their inputs, leaderboard reads go
 through a view that exposes only ranking columns, and a Pub Brawl match is owned
-by the server: it checks every move and keeps the clock. Details in
-`DEPLOYMENT.md`.
+by the server: it checks every move and keeps the clock. A fight the server
+dealt is paid only after `verify-house-reward` replays it, the coins and the
+timed bonuses are computed in the database, and an uploaded save is corrected
+to what the server's ledgers and a daily allowance explain (an account's first
+save is the baseline, and is only clamped to a ceiling for each field); a client
+that carries no locked deal still reports a result on its own word, braked,
+until those older paths are removed. Details in `DEPLOYMENT.md`.
