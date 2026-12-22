@@ -123,3 +123,25 @@ SELECT cron.schedule('pvp-timeout', '* * * * *', $$SELECT private.pvp_cron_call(
 SELECT cron.schedule('replay-prune', '17 3 * * *', $$SELECT private.pvp_cron_call('replay-prune')$$);
 -- 04:15 UTC. cron.job_run_details otherwise keeps every minute forever.
 SELECT cron.schedule('cron-detail-prune', '15 4 * * *', $$SELECT private.prune_cron_run_details()$$);
+
+-- 04:40 UTC: the nightly prune of spent reward tickets. 20261215120000
+-- schedules it itself, but only when pg_cron was already installed at the
+-- moment that migration ran. A project that turns pg_cron on afterwards (this
+-- file's route) gets the job here, and nothing prunes the tickets until it
+-- does. Re-running replaces the job rather than stacking it. Without the
+-- function (that migration is not applied yet) there is nothing to schedule.
+DO $reward_prune$
+DECLARE
+  v_jobid bigint;
+BEGIN
+  IF to_regprocedure('private.prune_reward_tickets()') IS NULL THEN
+    RAISE NOTICE 'private.prune_reward_tickets() is not there (20261215120000 is not applied); reward-ticket-prune was not scheduled';
+    RETURN;
+  END IF;
+  FOR v_jobid IN SELECT jobid FROM cron.job WHERE jobname = 'reward-ticket-prune'
+  LOOP
+    PERFORM cron.unschedule(v_jobid);
+  END LOOP;
+  PERFORM cron.schedule('reward-ticket-prune', '40 4 * * *', 'SELECT private.prune_reward_tickets()');
+END
+$reward_prune$;

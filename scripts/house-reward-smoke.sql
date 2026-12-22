@@ -68,8 +68,11 @@ BEGIN
     RAISE EXCEPTION 'a locked deal can still increment pack wins';
   END IF;
 
-  IF position('opponent_ids' in pg_get_functiondef('public.sync_battle_result(boolean, integer, integer, integer)'::regprocedure))
-     > position('coins = coins +' in pg_get_functiondef('public.sync_battle_result(boolean, integer, integer, integer)'::regprocedure)) THEN
+  -- Absent counts as failing: position() answers 0 for a body with no locked-deal
+  -- check at all, which is not "before the coins", and used to pass this test.
+  IF position('opponent_ids' in pg_get_functiondef('public.sync_battle_result(boolean, integer, integer, integer)'::regprocedure)) = 0
+     OR position('opponent_ids' in pg_get_functiondef('public.sync_battle_result(boolean, integer, integer, integer)'::regprocedure))
+        > position('coins = coins +' in pg_get_functiondef('public.sync_battle_result(boolean, integer, integer, integer)'::regprocedure)) THEN
     RAISE EXCEPTION 'a locked deal can still be paid by the client coin figure';
   END IF;
 
