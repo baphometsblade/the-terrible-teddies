@@ -214,7 +214,7 @@
       }
     },
     {
-      "hold": "No honey anywhere in the picture.",
+      "hold": "No honey anywhere in the picture. The signature asks only for a thin glaze on his chin, so rewrite it before rendering: the honey has to be what you see first, and it must not repeat card 54.",
       "card": {
         "id": "lg-honey",
         "ladderId": 225,
@@ -532,7 +532,7 @@
       }
     },
     {
-      "hold": "A plain toy on a bed. Needs clear adult cues: satin robe, lashes, a drink, a beckoning paw.",
+      "hold": "A plain toy on a bed, with nothing to say this is a grown bear. The signature says \"no clothes\", so a new render would come out the same: rewrite it first, with a robe, a drink and a beckoning paw.",
       "card": {
         "id": "lg-seducer",
         "ladderId": 223,
