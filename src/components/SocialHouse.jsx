@@ -33,7 +33,7 @@ const TABS = [
 
 const btn = `inline-flex h-11 items-center justify-center gap-2 rounded-xl px-4 font-display font-bold ${FOCUS_OUTLINE}`;
 
-const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '', receipt = null }) => {
+const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '', receipt = null, onReceiptShown }) => {
   const dialogRef = useDialog(onClose);
   const bodyRef = useRef(null);
   // The card's canvas, held in state: it exists only on the card's tab, so
@@ -70,6 +70,13 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
   }, []);
 
   useEffect(() => { refresh(); }, [refresh, receipt]);
+
+  // The last brawl's receipt is on screen, so closing the ladder may forget it
+  // (useSocialDialog). Until the counting is done it is not.
+  const receiptUp = !loading && !notice && Boolean(receipt?.ok);
+  useEffect(() => {
+    if (receiptUp) onReceiptShown?.(receipt);
+  }, [receiptUp, receipt, onReceiptShown]);
 
   useEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
@@ -294,7 +301,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
           <div role="status" className="mb-3 text-sm text-plush-200">
             {loading && <p>Counting who went home.</p>}
             {!loading && notice && <p>{notice}</p>}
-            {!loading && !notice && receipt?.ok && (
+            {receiptUp && (
               <div>
                 <p>
                   {receipt.won ? 'You finished.' : 'They finished.'}

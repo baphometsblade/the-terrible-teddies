@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 // The dare in this page load's address (?duel=CODE), as the ladder's first
 // opening. App strips the address once a session exists and opens the ladder
@@ -23,18 +23,31 @@ const arrivalOpening = () => {
  * `openSocial({ code, tab })` while it is already open adds to that opening
  * rather than replacing it: an address can name a dare and the room at once,
  * and the room must not take away the challenger the dare is showing.
+ *
+ * The receipt goes once it has been read, not merely once the ladder has
+ * shut. A ladder can shut without having shown it: its code did not load and
+ * the notice's OK closed every dialog, or the player closed it while it was
+ * still counting. It then waits for the next opening. SocialHouse says when
+ * it has drawn one (`noteReceiptShown`).
+ *
+ * @param {string | undefined} userId the signed-in account
  */
-export function useSocialDialog() {
+export function useSocialDialog(userId) {
   const [opening, setOpening] = useState(arrivalOpening);
   // Apart from the opening, because a brawl's result comes in while the
   // ladder is shut, or in the moment after it reopens.
   const [socialReceipt, setSocialReceipt] = useState(null);
+  const shownReceipt = useRef(null);
 
   const openSocial = useCallback((arrival) => setOpening((now) => ({ ...now, ...arrival })), []);
+  const noteReceiptShown = useCallback((receipt) => { shownReceipt.current = receipt; }, []);
   const closeSocial = useCallback(() => {
     setOpening(null);
-    setSocialReceipt(null);
+    // Only the one that was read: another may have come in since.
+    setSocialReceipt((now) => (now === shownReceipt.current ? null : now));
   }, []);
+  // An unread one can outlast its account's visit, and it is nobody else's.
+  useEffect(() => () => setSocialReceipt(null), [userId]);
 
   return {
     showSocial: opening !== null,
@@ -44,5 +57,6 @@ export function useSocialDialog() {
     openSocial,
     closeSocial,
     setSocialReceipt,
+    noteReceiptShown,
   };
 }

@@ -308,10 +308,11 @@ function AppScreens() {
   const [showBattlePass, setShowBattlePass] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   // The ladder, and what this opening of it is for (a dare link's challenger,
-  // the room, a brawl's receipt): closed through closeSocial, which forgets it.
+  // the room, a brawl's receipt): closed through closeSocial, which forgets it
+  // (a receipt only once it has been read).
   const {
-    showSocial, duelCode, socialTab, socialReceipt, openSocial, closeSocial, setSocialReceipt,
-  } = useSocialDialog();
+    showSocial, duelCode, socialTab, socialReceipt, openSocial, closeSocial, setSocialReceipt, noteReceiptShown,
+  } = useSocialDialog(userId);
   const { welcome: friendMade, welcomed: friendWelcomed } = useFriendInvite(userId);
   const [brawl, setBrawl] = useState(null);
   const [showChallenges, setShowChallenges] = useState(false);
@@ -372,6 +373,9 @@ function AppScreens() {
   }, [setSocialReceipt]);
   const startBrawl = useCallback((spec) => {
     closeSocial();
+    // The ladder reopens as this brawl ends, a moment before its receipt
+    // arrives. An older one still unread would be taken for it.
+    setSocialReceipt(null);
     setShowLeaderboard(false);
     setDailySpec(null);
     setBrawl({
@@ -380,7 +384,7 @@ function AppScreens() {
       onVerified: (receipt, taunt) => noteVerifiedBrawl(spec.matchId, receipt, taunt),
     });
     navigateTo('game');
-  }, [navigateTo, closeSocial, reportBrawl, noteVerifiedBrawl]);
+  }, [navigateTo, closeSocial, setSocialReceipt, reportBrawl, noteVerifiedBrawl]);
   const leaveBrawl = useCallback(() => {
     const wasBrawl = Boolean(brawl);
     setBrawl(null);
@@ -1069,6 +1073,7 @@ function AppScreens() {
                     initialCode={duelCode}
                     initialTab={socialTab}
                     receipt={socialReceipt}
+                    onReceiptShown={noteReceiptShown}
                   />
                 )}
                 {/* Take a fight closes the dialog and opens the battle in
