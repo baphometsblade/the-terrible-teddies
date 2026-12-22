@@ -36,7 +36,35 @@ let initAttempts = 0;
 const MAX_PENDING = 50;
 const pending = [];
 
+// The door's own start waits (startPostHogAfterBoot). A returning player who
+// has allowed analytics is let in on the first render, and a load begun there
+// put the SDK's download, parse and run beside the game's own chunks: about
+// half a second of a cold start on a throttled phone. Nothing is lost by
+// waiting, because what is raised meanwhile is held in `pending` above.
+//
+// After the page's `load` event, this long again. `load` answers for what
+// index.html asks for; the game itself (GameShell, then App, then the menu's
+// art) is fetched by import() and may still be on its way then, with the main
+// thread idle only because it is waiting for the network. Two seconds is
+// room for that on a slow phone, and short beside a visit.
+const AFTER_LOAD_MS = 2000;
+// Then the next idle moment, so the parse does not land in the middle of a
+// render or a tap; but no longer than this if the page never has one.
+const IDLE_TIMEOUT_MS = 2000;
+// And never later than this after the door let the player in, whatever became
+// of the load event (one stalled image holds it back) or the idle callback. A
+// little more than the two waits above together, so it decides only when the
+// load event is late. Longer would cost the events of short visits, which are
+// lost if the tab closes before the SDK has them.
+const LONGEST_WAIT_MS = 6000;
+// Ends the wait and leaves no timer or listener behind; null when no start is
+// waiting.
+let stopWaiting = null;
+
+// Refusing calls this (ConsentNotice, AccountData): what was held is let go
+// of, and a start still waiting is called off.
 export const dropQueuedAnalytics = () => {
+  stopWaiting?.();
   pending.splice(0, pending.length);
 };
 
@@ -107,17 +135,19 @@ const send = (method, args, onSent) => {
       pending.push([method, args, onSent]);
     }
     // Not loaded and nothing in flight: a previous attempt failed. Try again
-    // so the queued events get a chance to ship.
+    // so the queued events get a chance to ship. (A start that is still
+    // waiting has made no attempt, so an event does not bring it forward.)
     if (!loading && initAttempts > 0 && initAttempts < MAX_INIT_ATTEMPTS) {
-      initializePostHog();
+      loadPostHog();
     }
   } catch (error) {
     console.error(`Failed to send analytics ${method}:`, error);
   }
 };
 
-export const initializePostHog = async () => {
+const loadPostHog = async () => {
   try {
+    stopWaiting?.();
     const key = import.meta.env?.VITE_POSTHOG_KEY;
     // Key check FIRST: this is what keeps the 225 kB off a keyless deploy.
     // Consent is next: the SDK stays unloaded until the device allows it.
@@ -191,6 +221,59 @@ export const initializePostHog = async () => {
   }
 };
 
+// The start for a player who has just pressed "Allow" (ConsentNotice,
+// AccountData): at once. It answers a press, long after the boot, and the
+// player may go straight on to something worth counting.
+//
+// ConsentNotice also calls this as it mounts when an "Allow" is already on
+// record, which is while the game is still loading. That is no press, and the
+// door's start is waiting for the same thing, so the wait goes on. A press is
+// never held up by it: a wait begins only with the "Allow" on record, and a
+// refusal in between calls it off.
+export const initializePostHog = async () => {
+  if (stopWaiting) return;
+  await loadPostHog();
+};
+
+// The door's start (DoorGate), for a device whose "Allow" is already on
+// record: once the page is past its boot (the waits are explained at
+// AFTER_LOAD_MS). With no key or no "Allow" there is nothing to wait for, and
+// a later "Allow" starts it itself. Asking again while it waits, loads or runs
+// does nothing, so StrictMode's second render is safe.
+//
+// Only a crash report cuts the wait short (trackError). A page being hidden or
+// left does not: the browser drops its requests, and an SDK that has still to
+// be fetched, parsed and started cannot send anything by then.
+export const startPostHogAfterBoot = () => {
+  if (!isBrowser || !import.meta.env?.VITE_POSTHOG_KEY) return;
+  if (readConsent() !== 'granted' || ph || loading || stopWaiting) return;
+  let afterLoad;
+  let idle;
+  const start = () => {
+    // Refused in another tab meanwhile: what was held goes, as it does for a
+    // refusal in this one. (loadPostHog reads the choice again too.)
+    if (readConsent() === 'denied') dropQueuedAnalytics();
+    loadPostHog();
+  };
+  const onLoad = () => {
+    afterLoad = setTimeout(() => {
+      // Safari has no requestIdleCallback; there the pause is the whole wait.
+      if (!window.requestIdleCallback) start();
+      else idle = window.requestIdleCallback(start, { timeout: IDLE_TIMEOUT_MS });
+    }, AFTER_LOAD_MS);
+  };
+  const longest = setTimeout(start, LONGEST_WAIT_MS);
+  stopWaiting = () => {
+    stopWaiting = null;
+    clearTimeout(longest);
+    clearTimeout(afterLoad);
+    if (idle !== undefined) window.cancelIdleCallback(idle);
+    window.removeEventListener('load', onLoad);
+  };
+  if (document.readyState === 'complete') onLoad();
+  else window.addEventListener('load', onLoad, { once: true });
+};
+
 // `onSent` runs once PostHog has the event, which may be later (the SDK
 // loads after the door and the player's consent) or never (no key, a chunk
 // that will not load, a refusal, a full queue, a tab closed first).
@@ -254,7 +337,7 @@ export const analytics = {
   // account's id, or null. Resets only when the SDK still holds an account
   // the session no longer does, and identifies only an account it does not
   // already hold (src/lib/analyticsIdentity.js). Kept whatever the consent,
-  // and said to the SDK as it starts (initializePostHog), so a player who
+  // and said to the SDK as it starts (loadPostHog), so a player who
   // signs in before allowing analytics is still identified once they do.
   syncIdentity: (uid) => {
     try {
@@ -334,6 +417,11 @@ export const analytics = {
       fatal,
       context,
     });
+    // A report cannot wait for the page to settle: the player is about to
+    // reload it, or close it. Held just above, it goes as soon as the SDK is
+    // here. Only a start that is already waiting is brought forward, so
+    // nothing loads for a player the door has not let in.
+    if (stopWaiting) loadPostHog();
   },
 };
 

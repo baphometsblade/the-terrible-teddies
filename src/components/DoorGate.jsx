@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { contentMode, createDoor, DOOR_KEY } from '@/lib/door';
-import { initializePostHog } from '@/utils/analytics';
+import { startPostHogAfterBoot } from '@/utils/analytics';
 import { initializeSentry } from '@/lib/sentry';
 // Static, as App imports it: BootScreen covers the door's chunk, and a chunk
 // for the thing that covers a round-trip would be a round-trip.
@@ -66,20 +66,22 @@ const warmTheDoor = () => {
 };
 
 const DoorGate = ({ children }) => {
-  // Analytics start once the door has let the player in, and not before: a
-  // player turned away never loads the SDK or sends a thing (analytics.js
-  // queues what is raised before it starts, in memory, and sends nothing
-  // until initializePostHog runs). A returning player is a pass from the
-  // first render, so theirs starts before the first commit, as it did before
-  // the door existed: a crash while the game first renders is still reported
-  // (a start in an effect would never run for it). A first-ever pass starts
-  // in the effect below. Once: opening and then pass are both "in".
+  // Analytics are asked for once the door has let the player in, and not
+  // before: a player turned away never loads the SDK or sends a thing
+  // (analytics.js queues what is raised before it starts, in memory, and
+  // sends nothing until then). Asked for, not started: the download waits
+  // until the page is past its boot, so it does not compete with the game's
+  // own (startPostHogAfterBoot). A returning player is a pass from the first
+  // render, so theirs is asked for before the first commit: a crash while
+  // the game first renders brings the waiting start forward and is reported
+  // (an effect would never run for it). A first-ever pass asks in the effect
+  // below. Once: opening and then pass are both "in".
   const analyticsStarted = useRef(false);
   const [state, setState] = useState(() => {
     const answer = door.read();
     if (answer === 'pass' && !analyticsStarted.current) {
       analyticsStarted.current = true;
-      initializePostHog();
+      startPostHogAfterBoot();
       initializeSentry();
     }
     return answer;
@@ -87,7 +89,7 @@ const DoorGate = ({ children }) => {
   useEffect(() => {
     if ((state === 'opening' || state === 'pass') && !analyticsStarted.current) {
       analyticsStarted.current = true;
-      initializePostHog();
+      startPostHogAfterBoot();
       initializeSentry();
     }
   }, [state]);
