@@ -4,9 +4,10 @@ import { boothRemark, COMMENTATOR_PROMPT, OPPONENT_PERSONA, noteBooth } from './
 
 // Archive floor lines a later import must not land. The live booth is
 // scanned against the same list. Consent-positive copy ("Not without a
-// safe word, honey!") must keep passing, so the check names the punchlines
-// rather than the words "safe word" or "consent" on their own.
-const BANNED = /no[- ]consent|forced entry|forced submission|no safe words?|safety word|safe word stays on the bar|doesn'?t care about consent|takes what it wants|playground to the bedroom|kids go to sleep|children'?s companion|bearly legal|guard cub|\bviolator\b|consensual just went out the window|no safe word will save/i;
+// safe word, honey!", "No means no, even for teddies!") must keep
+// passing, so the check names the punchlines rather than the words
+// "safe word" or "consent" on their own.
+const BANNED = /no[- ]consent|forced entry|forced submission|no safe words?|safety word|safe word stays on the bar|safe word is ['"]?harder|safe word that doesn'?t exist|believe in safe words|ignore their pleas|doesn'?t care about consent|takes what it wants|without asking permission|['"]no['"] into ['"]yes|not really wanting it|force them into|without mercy|submit in ways you never thought|brutal force that leaves marks|forcing your way in|forcing that bear into places|violating them in ways|stuffing violation|playground to the bedroom|kids go to sleep|children'?s companion|bearly legal|guard cub|\bviolator\b|consensual just went out the window|no safe word will save/i;
 
 const ARCHIVE_FLOOR = [
   'Taking those bears from the playground to the bedroom!',
@@ -26,6 +27,33 @@ const ARCHIVE_FLOOR = [
   'Bearly Legal',
   'No safe word will save you from the punishment {name} has planned.',
   'Guard Cub',
+  "The safe word is 'harder' in this match!",
+  "The safe word is 'harder' and they know it...",
+  "Your Bondage Bear has them all tied up and begging! The safe word is 'harder'!",
+  "You can see them searching for a safe word that doesn't exist...",
+  "Doesn't believe in safe words, only in taking control",
+  'Your Safe Word Sally knows exactly when to stop... and when to ignore their pleas completely!',
+  'Takes what it wants without asking permission',
+  "Turns your 'no' into 'yes, please' with a touch",
+  'The seductive power of these two will have you begging for mercy... but not really wanting it.',
+  "Your brutality is terrifying! Your opponent trembles when you make a move, wondering what degrading position you'll force them into next!",
+  'Forcing your way in without mercy!',
+  "Forcing that bear into places it shouldn't go!",
+  "Will tear into you without mercy until you're leaking stuffing everywhere.",
+  'Will make you submit in ways you never thought possible.',
+  'Rips stuffing out without mercy',
+  'Dominates with a brutal force that leaves marks for days.',
+  'VIOLATING THEM IN WAYS THAT SHOULD BE ILLEGAL!',
+  'Stuffing Violation',
+];
+
+const CONSENT_POSITIVE = [
+  'Not without a safe word, honey!',
+  'Consent is sexy. So is the uppercut.',
+  'No means no, even for teddies!',
+  'Nobody gets past these barriers without consent!',
+  "That's one defense that won't be penetrated without consent!",
+  'Safe word stays live. The rest still gets filthy.',
 ];
 
 describe('booth lines', () => {
@@ -56,6 +84,9 @@ describe('booth lines', () => {
     expect(BOOTH.nasty.turn).not.toContain('Safe word stays on the bar. The rest does not.');
     expect(BOOTH.nasty.turn).not.toContain('Will make you submit in ways you never thought possible.');
     expect(BOOTH.nasty.turn).not.toContain("Will tear into you without mercy until you're leaking stuffing everywhere.");
+    for (const line of CONSENT_POSITIVE) {
+      expect(line, line).not.toMatch(BANNED);
+    }
   });
 
   it('still carries lines from both old games', () => {
