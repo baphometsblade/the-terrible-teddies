@@ -251,3 +251,56 @@ describe('a link whose screen needs a reload', () => {
     expect(window.location.search).toBe('');
   });
 });
+
+// Whoever owes the tutorial owes it on every bare menu, so its failure notice
+// came back about a second after each "Not now".
+describe('the tutorial opening by itself', () => {
+  const NEW_PLAYER = { tutorialCompleted: false, totalBattles: 0 };
+  const tutorial = () => host.querySelector('[data-tutorial]');
+  const signIn = async (id) => {
+    net.session = sessionOf(id);
+    await act(async () => root.render(<App />));
+    await act(async () => useGameStore.setState({ cloudSyncedHash: 'synced', lastLoginDate: new Date().toDateString() }));
+    await wait(1500);
+  };
+
+  it('is once: turned down at the notice, it waits for the help button', async () => {
+    net.down.add('Tutorial');
+    await boot('/', NEW_PLAYER);
+    await wait(1500);
+    expect(notice()).not.toBeNull();
+    await tap('Not now');
+    await wait(3000);
+    expect(notice()).toBeNull();
+    // A new session object, as every return to the tab brings, is no new ask.
+    await signIn('player-a');
+    expect(notice()).toBeNull();
+
+    net.down.clear();
+    await tap('How to play');
+    expect(tutorial()).not.toBeNull();
+  });
+
+  it('is once for each account', async () => {
+    net.down.add('Tutorial');
+    await boot('/', NEW_PLAYER);
+    await wait(1500);
+    await tap('Not now');
+    net.down.clear();
+    await signIn('player-b');
+    expect(tutorial()).not.toBeNull();
+  });
+
+  // Settings says of a reset "Tutorial completed — shown again".
+  it('is owed again after a reset', async () => {
+    await boot('/', NEW_PLAYER);
+    await wait(1500);
+    await tap('Close tutorial');
+    await wait(3000);
+    expect(tutorial()).toBeNull();
+    await act(async () => useGameStore.getState().resetProgress());
+    await act(async () => useGameStore.setState({ lastLoginDate: new Date().toDateString() }));
+    await wait(1500);
+    expect(tutorial()).not.toBeNull();
+  });
+});

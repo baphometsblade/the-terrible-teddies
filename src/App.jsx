@@ -842,17 +842,28 @@ function AppScreens() {
   // help button still opens the tutorial for anyone. Opened this way it
   // closes again if the save turns out not to owe it: the account's save
   // arriving late, or another tab's.
+  //
+  // Once per account in a page load, marked when it shows, as Daily Rewards
+  // is. Closing it finishes it, but giving up on one that did not load does
+  // not, and its failure notice came back a second after every "Not now". A
+  // save that no longer owes it clears the mark, so a reset (which says
+  // "shown again") brings it back.
   const tutorialOwed = tutorialDue({ tutorialCompleted, totalBattles });
+  const tutorialShownTo = useRef(new Set());
+  useEffect(() => {
+    if (!tutorialOwed) tutorialShownTo.current.delete(userId);
+    else if (showTutorial) tutorialShownTo.current.add(userId);
+  }, [showTutorial, tutorialOwed, userId]);
   const tutorialAutoOpened = useRef(false);
   useEffect(() => {
-    if (onBareMenu && tutorialOwed) {
+    if (onBareMenu && tutorialOwed && !tutorialShownTo.current.has(userId)) {
       const timer = setTimeout(() => {
         tutorialAutoOpened.current = true;
         setShowTutorial(true);
       }, 1000);
       return () => clearTimeout(timer);
     }
-  }, [onBareMenu, tutorialOwed]);
+  }, [onBareMenu, tutorialOwed, userId]);
   useEffect(() => {
     if (!showTutorial) tutorialAutoOpened.current = false;
     else if (!tutorialOwed && tutorialAutoOpened.current) setShowTutorial(false);
