@@ -923,11 +923,12 @@ compare like with like. Re-measure and read the gzip column; a new chunk in
 index.html's modulepreload list, or a lazy module's code turning up in
 `index-*.js`, is the thing to look for.
 
-**Dependency advisories.** As of 22 December 2026 `npm audit` reports 2 high,
-both one advisory: parse5's denial of service on malformed text
-(GHSA-wp8c-jm64-5g84), reached through jsdom 25. jsdom only runs the unit
-tests, on this repo's own markup, so exposure is nil; clearing it means jsdom
-31, a breaking change. Before treating a new advisory as player-facing, check
+**Dependency advisories.** As of 22 December 2026 `npm audit` reports none.
+package.json's `overrides` holds one of them down: jsdom 25 asks for parse5 7,
+whose denial of service on malformed text (GHSA-wp8c-jm64-5g84) is fixed only
+in 8.1.1, so parse5 is pinned to 8 for it. jsdom 31 carries the fix itself but
+drops Node 20, which CI still runs, and breaks three tests; drop the override
+when the project moves there. Before treating a new advisory as player-facing, check
 whether it reaches `dist/`: dompurify and fflate looked like they did, arriving
 through posthog-js, but no emitted chunk contains either. Not reaching `dist/`
 is not the same as harmless, though: Vite before 7.3.8 let anyone who could
