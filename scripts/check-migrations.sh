@@ -842,6 +842,9 @@ BEGIN
   IF (v_got->>'gems')::int <> 3795 OR (v_got->>'lastSyncedServerGems')::int <> 3750 THEN
     RAISE EXCEPTION 'a purchase was not read with its mark: %', v_got;
   END IF;
+  -- And the deck slot a first purchase brings: the mark says it is counted, so
+  -- the device that reads this will not add it.
+  IF v_got->>'bonusDeckSlot' <> 'true' THEN RAISE EXCEPTION 'a buyer''s deck slot was not read: %', v_got; END IF;
   SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"gems": 3795, "lastSyncedServerGems": 3750}');
   v_got := public.get_player_save()->'save';
   IF (r->>'clamped')::boolean OR (v_got->>'gems')::int <> 3795 THEN

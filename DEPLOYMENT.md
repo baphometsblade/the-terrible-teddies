@@ -160,6 +160,16 @@ migration also wrote for ordinary rewards.
 `scripts/check-migrations.sh` replays it on a scratch PostgreSQL 16 and asserts
 the behaviour above, forged balances included.
 
+First make sure nobody has bought gems yet:
+
+```sql
+SELECT count(*) FROM public.purchases;
+```
+
+It should say 0. If it does not, look at any purchase that is no longer
+`completed` before going on: gems refunded before this migration are only taken
+back once the device that bought them opens the game again.
+
 To apply it, paste the whole file into the SQL editor and run it once, or use
 `npm run deploy:supabase -- --dry-run` and then the same without `--dry-run`
 (it needs `SUPABASE_ACCESS_TOKEN`). `.github/workflows/deploy-supabase.yml`

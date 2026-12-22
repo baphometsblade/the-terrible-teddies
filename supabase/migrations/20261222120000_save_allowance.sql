@@ -435,14 +435,21 @@ AS $$
 DECLARE
   v_save    JSONB;
   v_balance BIGINT;
+  v_bought  INTEGER;
 BEGIN
   IF p_save IS NULL OR p_uid IS NULL THEN
     RETURN p_save;
   END IF;
   v_save := (p_save - 'rating' - 'pvpRating' - 'ladderRating' - 'mmr' - 'economyMac')
     || COALESCE((SELECT w.accepted FROM public.economy_wallet w WHERE w.user_id = p_uid), '{}'::jsonb);
-  SELECT gems INTO v_balance FROM public.user_gems WHERE user_id = p_uid;
-  RETURN v_save || public.economy_settle_gems(v_save, v_balance);
+  SELECT gems, total_purchased INTO v_balance, v_bought FROM public.user_gems WHERE user_id = p_uid;
+  v_save := v_save || public.economy_settle_gems(v_save, v_balance);
+  -- The deck slot a first purchase brings. The game adds it when it counts the
+  -- purchase, and here that is done.
+  IF v_bought > 0 THEN
+    v_save := v_save || '{"bonusDeckSlot": true}'::jsonb;
+  END IF;
+  RETURN v_save;
 END;
 $$;
 
@@ -551,6 +558,10 @@ $$;
 -- The saves already here have the mark of their first upload beside gems that
 -- count, or are still owed, every purchase since. Bring the two together, once:
 -- a wallet that has been through economy_take_upload has books of its own.
+-- A refund from before this is not taken here, since nothing says whether the
+-- save had counted it and twice would be worse: the device that spent the gems
+-- books it when it returns. The gem shop had never opened when this was
+-- written; DEPLOYMENT.md says how to make sure nobody has bought any.
 WITH books AS (
   SELECT w.user_id, w.economy_rev,
     w.accepted || pg_catalog.jsonb_build_object(
