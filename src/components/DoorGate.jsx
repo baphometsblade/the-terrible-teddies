@@ -51,8 +51,19 @@ const door = createDoor();
 // module evaluates. The ask effect starts it once the door is up. Tests do
 // not follow it.
 const loadGameShell = () => import('./GameShell');
-if (import.meta.env.MODE !== 'test' && door.read() === 'pass') {
+// The game itself is a further chunk behind the shell, which asks for it only
+// once it has rendered. Asked for here as well, at the same moment, the two
+// arrive side by side and the game is already parsed when the door opens, as
+// it was when the door asked for the game alone; left to the shell, the
+// answer at the door waited on a second round trip (e2e/door.spec.js, "no
+// ceremony at all", holds the hand-over to 700 ms).
+const loadGame = () => import('../App.jsx');
+const warmTheGame = () => {
   loadGameShell().catch(() => {});
+  loadGame().catch(() => {});
+};
+if (import.meta.env.MODE !== 'test' && door.read() === 'pass') {
+  warmTheGame();
 }
 
 // Starts the chunk and the art on their way together, instead of the art
@@ -106,7 +117,7 @@ const DoorGate = ({ children }) => {
     // landing does not reach this: the door is not mounted until they ask
     // to come in, so the first paint does not share its connection.
     warmTheDoor();
-    if (import.meta.env.MODE !== 'test') loadGameShell().catch(() => {});
+    if (import.meta.env.MODE !== 'test') warmTheGame();
   }, [state]);
 
   // Two tabs can both be showing the door. When one declines, the other must
