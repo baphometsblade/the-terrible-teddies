@@ -805,6 +805,26 @@ const settleGemSpend = (state, quoted, charged) => {
   };
 };
 
+/**
+ * Whether something `owner` asked the server for may still be written to the
+ * save in the store, now that the answer is here. Not once another account
+ * has signed in on this device: bindToUser has wiped the store for them. An
+ * owner of null is a save from before accounts, and the account that signs in
+ * adopts it whole.
+ *
+ * persist writes the whole save on every set, and a hidden tab's copy can be
+ * older than what the tab in front has written, so a hidden tab reads the
+ * save again first, and its owner with it. With localStorage that is done
+ * before rehydrate returns.
+ */
+const answerIsFor = (get, owner) => {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    useGameStore.persist?.rehydrate?.();
+  }
+  const now = get().ownerUserId;
+  return !owner || !now || now === owner;
+};
+
 // How the last server credit on this page was split between what was owed
 // and the balance (reconcileServerGems writes it). Outside the store's
 // state on purpose: it is about this page only, so it persists nowhere and
@@ -1792,8 +1812,8 @@ export const useGameStore = create(
           skipsToday: skips + 1,
           pendingGemCharges: [...(state.pendingGemCharges || []), board.skipGems].slice(-20),
         });
-        syncConvenience(`crawl-${today}-${skips}`, 'crawl_skip')
-          .then((data) => get().adoptConvenienceReceipt(data, board.skipGems))
+        syncConvenience(`crawl-${today}-${skips}`, 'crawl_skip', state.ownerUserId)
+          .then((data) => get().adoptConvenienceReceipt(data, board.skipGems, state.ownerUserId))
           .catch(() => {});
         return { ok: true, gems: board.skipGems };
       },
@@ -1837,8 +1857,8 @@ export const useGameStore = create(
         } else {
           return { ok: false, reason: 'unknown' };
         }
-        syncConvenience(`${id}-${today}`, id)
-          .then((data) => get().adoptConvenienceReceipt(data, item.gems))
+        syncConvenience(`${id}-${today}`, id, state.ownerUserId)
+          .then((data) => get().adoptConvenienceReceipt(data, item.gems, state.ownerUserId))
           .catch(() => {});
         return { ok: true };
       },
@@ -1866,8 +1886,8 @@ export const useGameStore = create(
           paidRerollsToday: used + 1,
           pendingGemCharges: [...(state.pendingGemCharges || []), REROLL_GEMS].slice(-20),
         });
-        syncConvenience(`reroll-${today}-${used}`, 'quest_reroll')
-          .then((data) => get().adoptConvenienceReceipt(data, REROLL_GEMS))
+        syncConvenience(`reroll-${today}-${used}`, 'quest_reroll', state.ownerUserId)
+          .then((data) => get().adoptConvenienceReceipt(data, REROLL_GEMS, state.ownerUserId))
           .catch(() => {});
         return swap;
       },
@@ -2073,7 +2093,9 @@ export const useGameStore = create(
       },
 
       // Signed-in opens ask the server to roll. The client does not send card
-      // ids. Offline, and a quiet server, use the same local rules.
+      // ids. Offline, and a quiet server, use the same local rules. An opener
+      // who is no longer the one signed in gets null: the pack on the shelf
+      // now is somebody else's, whichever way it would be rolled.
       openCardPackFromServer: async (requestedType = 'regular') => {
         const today = new Date().toDateString();
         const state = get();
@@ -2089,8 +2111,8 @@ export const useGameStore = create(
         }
         const nonce = `pack-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${requestedType}`;
         try {
-          const receipt = await requestPackRoll(nonce, requestedType);
-          if (receipt) {
+          const receipt = await requestPackRoll(nonce, requestedType, state.ownerUserId);
+          if (receipt && answerIsFor(get, state.ownerUserId)) {
             if (receipt.replay && appliedPackNonces.has(nonce)) {
               return { cards: [], dupeCoins: 0, pity: receipt.pity, replay: true };
             }
@@ -2099,6 +2121,7 @@ export const useGameStore = create(
             return applied;
           }
         } catch { /* the local roll still opens the pack */ }
+        if (!answerIsFor(get, state.ownerUserId)) return null;
         return get().openCardPack(requestedType);
       },
 
@@ -2145,15 +2168,17 @@ export const useGameStore = create(
         return { cards: pulledCards, dupeCoins, pity: receipt.pity };
       },
 
-      // The server's answer (gemCharge.js) for a shortcut already charged
-      // here, at the quote. Returns whether it was a receipt.
+      // The server's answer (gemCharge.js) for a shortcut `owner` was already
+      // charged for here, at the quote. Returns whether it was a receipt for
+      // the save in play.
       //
       // No answer leaves the quote pending, for the reconcile that sees the
       // drop if there was one. A refusal took nothing, so there is no drop to
       // wait for: the quote comes off and the local charge stands on its own,
       // paid with gems the server does not hold.
-      adoptConvenienceReceipt: (data, quoted) => {
+      adoptConvenienceReceipt: (data, quoted, owner = null) => {
         if (typeof data?.ok !== 'boolean') return false;
+        if (!answerIsFor(get, owner)) return false;
         if (!data.ok) {
           set((s) => ({ pendingGemCharges: withoutQuote(s, quoted) }));
           return false;
@@ -2259,12 +2284,13 @@ export const useGameStore = create(
           if (import.meta.env.MODE !== 'test') {
             const nonce = `doubler-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
             const price = item.price;
+            const owner = state.ownerUserId;
             set((s) => ({ pendingGemCharges: [...(s.pendingGemCharges || []), price].slice(-20) }));
             import('@/lib/coinGrantClient').then(
-              (m) => m.extendCoinDoubler(nonce),
+              (m) => m.extendCoinDoubler(nonce, owner),
               () => ({ ok: false, reason: 'not-sent' }),   // the chunk never loaded
             ).then((data) => {
-              if (!get().adoptConvenienceReceipt(data, price)) return;
+              if (!get().adoptConvenienceReceipt(data, price, owner)) return;
               // Only while this is the last day bought: a receipt that lands
               // after a later day's names an end the player is already past.
               const ends = Date.parse(data.ends_at);

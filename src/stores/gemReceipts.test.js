@@ -1,19 +1,21 @@
 // The server's answer to a gem shortcut, and what it may do to the save. The
 // gems left the balance at the press. The answer arrives later: out of order,
-// or after a purchase. Real money is counted here, so every order is tried.
+// after a purchase, in a tab nobody is looking at, or after somebody else has
+// signed in. Real money is counted here, so every order is tried.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/packSync', async (importOriginal) => ({
   ...(await importOriginal()),
   syncConvenience: vi.fn(),
+  requestPackRoll: vi.fn(),
 }));
 vi.mock('@/lib/coinGrantClient', async (importOriginal) => ({
   ...(await importOriginal()),
   extendCoinDoubler: vi.fn(),
 }));
 
-import { syncConvenience } from '@/lib/packSync';
+import { requestPackRoll, syncConvenience } from '@/lib/packSync';
 import { extendCoinDoubler } from '@/lib/coinGrantClient';
 import { REROLL_GEMS, SHIELD_GEMS, STORAGE_GEMS } from '@/lib/convenience';
 import { visibleChallenges } from '@/lib/questReroll';
@@ -21,6 +23,7 @@ import { SHOP_ITEMS, scratchGameStore, useGameStore } from './gameStore';
 
 const get = () => useGameStore.getState();
 const set = (patch) => useGameStore.setState(patch);
+const STORAGE_KEY = 'terrible-teddies-storage';
 const HOUR = 60 * 60 * 1000;
 
 const books = (s = get()) => ({
@@ -39,11 +42,13 @@ const heldAnswers = (fn) => {
 };
 
 let answer;
+let answerPack;
 let answerDoubler;
 beforeEach(() => {
   localStorage.clear();
   useGameStore.setState(useGameStore.getInitialState(), true);
   answer = heldAnswers(syncConvenience);
+  answerPack = heldAnswers(requestPackRoll);
   answerDoubler = heldAnswers(extendCoinDoubler);
 });
 afterEach(() => {
@@ -202,6 +207,121 @@ describe('a shortcut the server refused', () => {
   });
 });
 
+describe('an answer for a save that has changed hands', () => {
+  const bSave = { gems: 200, gemDebt: 0, lastSyncedServerGems: 300, pendingGemCharges: [SHIELD_GEMS, 3] };
+
+  it('touches nothing of the account that signed in since', async () => {
+    set({ ownerUserId: 'account-a', gems: 100, lastSyncedServerGems: 100, ...walkFor(3) });
+    buyShield();
+    get().skipCrawlTimer();
+    buyReroll();
+    expect(vi.mocked(syncConvenience).mock.calls.map((call) => call[2]))
+      .toEqual(['account-a', 'account-a', 'account-a']);
+    get().bindToUser('account-b');
+    set(bSave);
+    await answer(0, receipt(SHIELD_GEMS, 85));
+    await answer(1, receipt(2, 83));                                // a gem back, for A
+    await answer(2, { ok: false, reason: 'PT403' });
+    expect(books()).toEqual({ gems: 200, gemDebt: 0, mark: 300, pending: [SHIELD_GEMS, 3] });
+  });
+
+  it('still settles a save its own account adopted while the answer was out', async () => {
+    set({ ownerUserId: null, gems: 100, lastSyncedServerGems: 100 });
+    buyShield();
+    get().bindToUser('account-a');
+    await answer(0, receipt(SHIELD_GEMS, 85));
+    expect(books()).toEqual({ gems: 85, gemDebt: 0, mark: 85, pending: [] });
+  });
+});
+
+// persist writes the whole save on every set, and a hidden tab's copy can be
+// older than what the tab in front has written since.
+describe('an answer that lands in a tab in the background', () => {
+  const hideTab = () => vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  const saved = () => JSON.parse(localStorage.getItem(STORAGE_KEY)).state;
+  const otherTabWrites = (patch) => {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...raw, state: { ...raw.state, ...patch } }));
+  };
+
+  it('settles on what the tab in front has saved, and keeps it', async () => {
+    set({ ownerUserId: 'account-a', gems: 100, coins: 10, lastSyncedServerGems: 100 });
+    buyShield();
+    hideTab();
+    otherTabWrites({ coins: 5000, gems: 95, totalWins: 7 });
+    await answer(0, receipt(SHIELD_GEMS, 85));
+    expect([get().coins, get().totalWins]).toEqual([5000, 7]);
+    expect(books()).toEqual({ gems: 95, gemDebt: 0, mark: 85, pending: [] });
+    expect(books(saved())).toEqual(books());
+    expect(saved().coins).toBe(5000);
+  });
+
+  it('leaves the save alone when another account signed in in the tab in front', async () => {
+    set({ ownerUserId: 'account-a', gems: 100, lastSyncedServerGems: 100 });
+    buyShield();
+    hideTab();
+    otherTabWrites({ ownerUserId: 'account-b', gems: 200, lastSyncedServerGems: 300, pendingGemCharges: [SHIELD_GEMS] });
+    const before = localStorage.getItem(STORAGE_KEY);
+    await answer(0, receipt(SHIELD_GEMS, 85));
+    expect(books(saved())).toEqual({ gems: 200, gemDebt: 0, mark: 300, pending: [SHIELD_GEMS] });
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(before);
+  });
+
+  it('opens a pack onto what the tab in front has saved', async () => {
+    set({ ownerUserId: 'account-a', cardPacks: 2, coins: 10 });
+    const opening = get().openCardPackFromServer('regular');
+    hideTab();
+    otherTabWrites({ coins: 5000 });
+    await answerPack(0, { ok: true, replay: false, coins: 30, card_ids: ['1'], kept_ids: [], pity: 1 });
+    expect((await opening).cards).toHaveLength(1);
+    expect([get().coins, get().cardPacks]).toEqual([5030, 1]);
+  });
+});
+
+describe('a pack roll for a save that has changed hands', () => {
+  const shelf = () => {
+    const s = get();
+    return [s.cardPacks, s.coins, s.packOpens, s.packPity, s.ownedCards.length, s.earnedOpensToday];
+  };
+  const signInB = () => {
+    get().bindToUser('account-b');
+    set({ cardPacks: 3, coins: 70 });
+    return shelf();
+  };
+
+  it('asks as the account whose pack it is', () => {
+    set({ ownerUserId: 'account-a', cardPacks: 1 });
+    get().openCardPackFromServer('regular');
+    expect(vi.mocked(requestPackRoll).mock.calls[0].slice(1)).toEqual(['regular', 'account-a']);
+  });
+
+  it('gives the account that signed in since neither the cards nor a pack less', async () => {
+    set({ ownerUserId: 'account-a', cardPacks: 1 });
+    const opening = get().openCardPackFromServer('regular');
+    const before = signInB();
+    await answerPack(0, { ok: true, replay: false, coins: 30, card_ids: ['50'], kept_ids: ['50'], pity: 4 });
+    expect(await opening).toBeNull();
+    expect(shelf()).toEqual(before);
+  });
+
+  it('does not roll one of theirs here when the server gave no answer', async () => {
+    set({ ownerUserId: 'account-a', cardPacks: 1 });
+    const opening = get().openCardPackFromServer('regular');
+    const before = signInB();
+    await answerPack(0, null);
+    expect(await opening).toBeNull();
+    expect(shelf()).toEqual(before);
+  });
+
+  it('still rolls here for the same account when the server gave no answer', async () => {
+    set({ ownerUserId: 'account-a', cardPacks: 1 });
+    const opening = get().openCardPackFromServer('regular');
+    await answerPack(0, null);
+    expect((await opening).cards).toHaveLength(5);
+    expect(get().cardPacks).toBe(0);
+  });
+});
+
 describe('the Coin Doubler’s receipt', () => {
   const PRICE = SHOP_ITEMS.find((i) => i.id === 'coin_doubler').price;
   const spanEnding = (ms, balance) => ({ ...receipt(PRICE, balance), ends_at: new Date(ms).toISOString() });
@@ -214,8 +334,9 @@ describe('the Coin Doubler’s receipt', () => {
   };
 
   it('settles like any other shortcut, and takes the end the server names', async () => {
-    set({ gems: 100, lastSyncedServerGems: 100 });
+    set({ ownerUserId: 'account-a', gems: 100, lastSyncedServerGems: 100 });
     await buy();
+    expect(vi.mocked(extendCoinDoubler).mock.calls[0][1]).toBe('account-a');
     const ends = Date.now() + 24 * HOUR - 5000;
     await answerDoubler(0, spanEnding(ends, 75));
     expect(books()).toEqual({ gems: 75, gemDebt: 0, mark: 75, pending: [] });
@@ -242,6 +363,16 @@ describe('the Coin Doubler’s receipt', () => {
     await answerDoubler(0, spanEnding(day, 75));
     expect(get().coinDoublerExpiresAt).toBe(day + 24 * HOUR);
     expect(books()).toEqual({ gems: 50, gemDebt: 0, mark: 50, pending: [] });
+  });
+
+  it('starts no doubler for the account that signed in since', async () => {
+    set({ ownerUserId: 'account-a', gems: 100, lastSyncedServerGems: 100 });
+    await buy();
+    get().bindToUser('account-b');
+    set({ gems: 40, lastSyncedServerGems: 40 });
+    await answerDoubler(0, spanEnding(Date.now() + 24 * HOUR, 75));
+    expect(get().coinDoublerExpiresAt).toBeNull();
+    expect(books()).toEqual({ gems: 40, gemDebt: 0, mark: 40, pending: [] });
   });
 });
 
