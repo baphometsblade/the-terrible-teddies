@@ -182,6 +182,10 @@ test.describe('the ladder opened by a link', () => {
     await expectOn(page, 'Brawls');
     await expect(ladder(page).getByLabel('Their code')).toHaveValue(DARE, SLOW);
     await expect.poll(() => asked).toContain(DARE);
+    // Who left it, and the one button that takes them on.
+    const challenger = ladder(page).getByRole('region', { name: 'The challenger' });
+    await expect(challenger.getByRole('heading', { name: 'DreadBear' })).toBeVisible(SLOW);
+    await expect(challenger.getByRole('button', { name: 'Have a go' })).toBeVisible();
 
     await closeLadder(page);
     const before = asked.length;
