@@ -1,36 +1,69 @@
-// Optional Gemini remark for the booth. There is no LLM client in this repo,
-// so this is a plain fetch against the Generative Language API, and only
-// when VITE_GEMINI_API_KEY is set. Anything else — no key, a refusal, a
-// network error, a line that will not fit the log — returns a canned booth
-// line. The key is never written into a log line.
+// Optional Gemini remark for the booth. The browser never holds a Gemini
+// key and never calls Google: it asks the booth-remark edge function, which
+// keeps GEMINI_API_KEY on the server. Anything else — no session, a missing
+// function, a refusal, a line that fails the booth floors — returns a canned
+// booth line. A turn never waits on the network.
 
-import { BOOTH_MAX, pickBooth } from './booth';
+import { pickBooth } from './booth';
+import { acceptBoothLine } from './boothFilter';
+import { COMMENTATOR_PROMPT, OPPONENT_PERSONA } from './boothPrompt';
 
-// The commentator brief from Terrible Teddies Studio's geminiService, plus
-// the two floors this game already holds (no minors, no non-consent joke).
-// The verbatim prompt, without those floors, is in docs/legacy-nsfw.
-export const COMMENTATOR_PROMPT = `You are the snarky, raunchy, and unapologetically adult commentator for 'Terrible Teddies'.
-The theme is scandalous, decadent, and explicitly sexual with dark humor.
-Your comments should be short, witty, biting, and hilarious NSFW remarks in the third person.
-Generate a single biting NSFW comment about what just happened.
-One line, under ${BOOTH_MAX} characters, no quotes.
-Nothing sexual involving minors. No non-consent punchline. No slurs.`;
+export { COMMENTATOR_PROMPT, OPPONENT_PERSONA };
 
-// The opponent persona from the same file. This game's moves stay with the
-// deterministic opponent; the persona is what an optional remark sounds like.
-export const OPPONENT_PERSONA =
-  'Your personality is cunning, arrogant, and utterly debauched. Your reasoning should reflect this lewd and superior attitude.';
+let proxyQuiet = false;
+// Bumped when the fight ends or the board leaves, so a late reply cannot
+// land in the next log.
+let boothEpoch = 0;
 
-const MODEL = 'gemini-2.5-flash';
+function proxyMissing(error) {
+  const status = error?.context?.status ?? error?.status;
+  if (status === 404) return true;
+  const message = String(error?.message || '');
+  return /booth-remark/i.test(message) && /not found|404/i.test(message);
+}
 
-function oneLine(text) {
-  if (typeof text !== 'string') return '';
-  return text.replace(/\s+/g, ' ').trim().replace(/^["']|["']$/g, '');
+async function defaultInvoke(body) {
+  if (proxyQuiet) return null;
+  try {
+    const { supabase } = await import('../utils/supabaseClient.js');
+    if (!supabase?.auth?.getSession || !supabase?.functions?.invoke) {
+      proxyQuiet = true;
+      return null;
+    }
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (!sessionData?.session?.access_token) return null;
+    const { data, error } = await supabase.functions.invoke('booth-remark', { body });
+    if (error) {
+      // A dropped connection, an expired token, or a 5xx is this turn only.
+      // A missing function is the rest of the page.
+      if (proxyMissing(error)) proxyQuiet = true;
+      return null;
+    }
+    if (data?.unconfigured) proxyQuiet = true;
+    return data ?? null;
+  } catch (error) {
+    if (proxyMissing(error)) proxyQuiet = true;
+    return null;
+  }
+}
+
+async function askServer(situation, heat, invoke) {
+  if (typeof invoke !== 'function') return null;
+  const text = typeof situation === 'string' ? situation : situation?.text;
+  try {
+    const data = await invoke({
+      situation: text || 'Something filthy just happened at the bar.',
+      heat,
+    });
+    return acceptBoothLine(data?.line);
+  } catch {
+    return null;
+  }
 }
 
 /**
- * A booth line. `options.apiKey` (or VITE_GEMINI_API_KEY) enables the call.
- * `options.fetch` injects a fake fetch in tests. `options.pool` picks the
+ * A booth line. `options.invoke` asks the server for a model remark.
+ * Pass `invoke: null` to stay on the canned pool. `options.pool` picks the
  * canned fallback ('turn' by default). `options.heat` is 'naughty' or 'nasty'.
  */
 export async function boothRemark(situation, options = {}) {
@@ -38,65 +71,43 @@ export async function boothRemark(situation, options = {}) {
   const heat = options.heat === 'nasty' ? 'nasty' : 'naughty';
   const last = options.last ?? null;
   const fallback = () => pickBooth(pool, last, heat);
-  const apiKey = options.apiKey
-    ?? (typeof import.meta !== 'undefined' ? import.meta.env?.VITE_GEMINI_API_KEY : undefined);
-  if (!apiKey) return fallback();
-
-  const fetchFn = options.fetch;
-  if (typeof fetchFn !== 'function') return fallback();
-
-  const text = typeof situation === 'string' ? situation : situation?.text;
-  const body = {
-    contents: [{
-      parts: [{
-        text: `${COMMENTATOR_PROMPT}\n\n${OPPONENT_PERSONA}\n\nCurrent Situation: ${text || 'Something filthy just happened at the bar.'}`,
-      }],
-    }],
-    generationConfig: { temperature: 0.9, maxOutputTokens: 50 },
-  };
-
-  try {
-    const res = await fetchFn(
-      `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      },
-    );
-    if (!res?.ok) return fallback();
-    const data = await res.json();
-    const line = oneLine(data?.candidates?.[0]?.content?.parts?.[0]?.text);
-    if (!line || line.length > BOOTH_MAX) return fallback();
-    return line;
-  } catch {
-    return fallback();
-  }
+  const invoke = options.invoke === undefined ? defaultInvoke : options.invoke;
+  const line = await askServer(situation, heat, invoke);
+  return line || fallback();
 }
 
 /**
  * Write one booth line into the battle log. Always canned, so a turn never
- * waits on the network. When a Gemini key is set, a second line may follow
- * if the model answers with something that fits.
+ * waits on the network. If the server later answers with a line that fits,
+ * that line may follow.
  */
 export function noteBooth(addToLog, lastRef) {
   const heat = import.meta.env?.VITE_BOOTH_HEAT === 'nasty' ? 'nasty' : 'naughty';
   const canned = pickBooth('turn', lastRef?.current ?? null, heat);
+  const epoch = boothEpoch;
   if (canned) {
     if (lastRef) lastRef.current = canned;
     addToLog(`Booth: "${canned}"`);
   }
-  const apiKey = import.meta.env?.VITE_GEMINI_API_KEY;
-  if (!apiKey) return;
-  void boothRemark({
-    text: 'A turn is starting at the bar. Comment on it.',
-    pool: 'turn',
+  void askServer(
+    'A turn is starting at the bar. Comment on it.',
     heat,
-    last: canned,
-    apiKey,
-  }).then((line) => {
+    defaultInvoke,
+  ).then((line) => {
+    if (epoch !== boothEpoch) return;
     if (!line || line === canned) return;
     if (lastRef) lastRef.current = line;
     addToLog(`Booth: "${line}"`);
   });
+}
+
+/** Drop any model line still in flight. Game over, Play Again, and leaving the board call this. */
+export function retireBooth() {
+  boothEpoch += 1;
+}
+
+/** Test hook: forget a quiet proxy between cases. */
+export function resetBoothProxy() {
+  proxyQuiet = false;
+  boothEpoch = 0;
 }

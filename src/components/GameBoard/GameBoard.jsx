@@ -20,7 +20,7 @@ import { trackProduct } from '@/lib/productEvents';
 import { RESULT_NUDGE } from '@/lib/oneMoreLines';
 import { paymentProvider } from '@/lib/paymentProvider';
 import { LAST_CALL_BANNER, lastCallLog, BOARD_LINES, fillLine, pickLine } from '@/lib/houseLines';
-import { noteBooth } from '@/lib/boothAi';
+import { noteBooth, retireBooth } from '@/lib/boothAi';
 import { FIRST_FIGHT, firstFightStep } from '@/lib/firstFight';
 import { PRACTICE, practiceResult } from '@/lib/practice';
 import { fatigueForEmptyDraw, fatigueLine } from '@/lib/fatigue';
@@ -1356,6 +1356,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // which says everything anyway.
   useEffect(() => {
     if (gameOver) {
+      // The board stays mounted under the result dialog, so Play Again is not
+      // the only end of a fight. A model line still in flight must not land
+      // on the finished log.
+      retireBooth();
       dismissToasts();
       // Game over cancels every tracked timer, these effects' removal among
       // them, so they would otherwise stay drawn under the result dialog.
@@ -1649,7 +1653,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     noteBooth(addToBattleLog, lastBoothRef);
     // The draw waits on the mulligan. deckReady is set when they keep or swap.
     })();
-    return () => { cancel = true; };
+    return () => { cancel = true; retireBooth(); };
   }, [startBattleLog, addToBattleLog, gameId, speak]);
 
   // Check for game over. Opponent death is checked first so that a simultaneous
