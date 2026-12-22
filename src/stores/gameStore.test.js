@@ -181,13 +181,14 @@ describe('reconcileServerGems (closes the gem-respend exploit)', () => {
       crawlTimer: true, crawlGateUntil: Date.now() + 2.5 * 60 * 60 * 1000,
     });
 
-    // Taken as a reversal is taken: what the balance cannot cover is owed.
-    it('owes what the balance cannot cover of a charge over the quote, and never goes negative', () => {
+    // The player confirmed 3. The gem over it is the house's to eat, and the
+    // mark still follows what the server took.
+    it('takes no more than the price the player confirmed', () => {
       walk(3);
       expect(get().skipCrawlTimer()).toMatchObject({ ok: true, gems: 3 });
       expect(get().gems).toBe(0);
       get().adoptConvenienceReceipt({ ok: true, charged: 4, balance: 496, replay: false }, 3);
-      expect([get().gems, get().gemDebt]).toEqual([0, 1]);
+      expect([get().gems, get().gemDebt]).toEqual([0, 0]);
       expect(get().pendingGemCharges).toEqual([]);
       expect(get().lastSyncedServerGems).toBe(496);
     });

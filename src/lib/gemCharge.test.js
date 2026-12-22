@@ -1,0 +1,104 @@
+// The two calls that charge bought gems. What they answer decides whether the
+// save waits for a charge, so the answers here come from the installed
+// supabase-js itself, over a fetch this file controls: its own error shapes,
+// not a guess at them.
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createClient } from '@supabase/supabase-js';
+
+vi.mock('@/utils/supabaseClient', () => ({ supabase: { auth: { getSession: vi.fn() }, rpc: vi.fn() } }));
+
+import { supabase } from '@/utils/supabaseClient';
+import { extendCoinDoubler } from './coinGrantClient';
+import { requestPackRoll, syncConvenience } from './packSync';
+
+const network = vi.fn();
+const client = createClient('http://localhost:1', 'anon', {
+  auth: { persistSession: false, autoRefreshToken: false },
+  global: { fetch: (...args) => network(...args) },
+});
+const signedInAs = (id) => supabase.auth.getSession.mockResolvedValue({ data: { session: { access_token: 't', user: { id } } } });
+const answers = (status, body) => network.mockImplementation(async () => (
+  new Response(typeof body === 'string' ? body : JSON.stringify(body), { status })
+));
+
+beforeEach(() => {
+  network.mockReset();
+  supabase.auth.getSession.mockReset();
+  supabase.rpc.mockReset();
+  supabase.rpc.mockImplementation((fn, args) => client.rpc(fn, args));
+  signedInAs('account-a');
+});
+
+describe.each([
+  ['a shortcut', (who) => syncConvenience('shield-1', 'streak_shield', who), 'buy_convenience', { p_nonce: 'shield-1', p_sku: 'streak_shield' }],
+  ['the Coin Doubler', (who) => extendCoinDoubler('doubler-1', who), 'extend_coin_doubler', { p_nonce: 'doubler-1' }],
+])('the answer to %s', (_name, ask, fn, args) => {
+  it('is the server’s receipt when it charged', async () => {
+    const receipt = { ok: true, charged: 15, balance: 85, replay: false };
+    answers(200, receipt);
+    expect(await ask('account-a')).toEqual(receipt);
+    expect(supabase.rpc).toHaveBeenCalledWith(fn, args);
+  });
+
+  it.each([
+    ['not enough bought gems', 403, 'PT403'],
+    ['the daily cap, or too fast', 429, 'PT429'],
+    ['a shortcut it does not sell', 400, '22023'],
+    ['a session it no longer takes', 401, 'PGRST301'],
+    ['a backend without the function', 404, 'PGRST202'],
+  ])('is a refusal, with nothing charged: %s', async (_why, status, code) => {
+    answers(status, { code, message: 'no', details: null, hint: null });
+    expect(await ask('account-a')).toEqual({ ok: false, reason: code });
+  });
+
+  it('is a refusal when something in front of the server turned the call away', async () => {
+    answers(403, '<html>Forbidden</html>');
+    expect(await ask('account-a')).toEqual({ ok: false, reason: '403' });
+  });
+
+  it.each([
+    ['the server fell over', () => answers(500, { code: 'XX000', message: 'oops' })],
+    ['the gateway gave up waiting', () => answers(504, 'upstream request timeout')],
+    ['the request timed out', () => answers(408, 'timeout')],
+    ['the answer could not be read', () => answers(200, '{"ok": tr')],
+    ['the connection dropped', () => network.mockRejectedValue(new TypeError('Failed to fetch'))],
+    ['the call itself threw', () => supabase.rpc.mockImplementation(() => { throw new Error('no'); })],
+  ])('is null when nobody knows whether it charged: %s', async (_why, happens) => {
+    happens();
+    expect(await ask('account-a')).toBeNull();
+  });
+
+  it('is a refusal, and nothing is sent, when nobody is signed in', async () => {
+    supabase.auth.getSession.mockResolvedValue({ data: { session: null } });
+    expect(await ask('account-a')).toEqual({ ok: false, reason: 'not-sent' });
+    supabase.auth.getSession.mockRejectedValue(new Error('storage'));
+    expect(await ask('account-a')).toEqual({ ok: false, reason: 'not-sent' });
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  // The session is looked up after the press. By then it can be another
+  // player's, and theirs are the gems the server would take.
+  it('never charges the account that signed in since', async () => {
+    signedInAs('account-b');
+    expect(await ask('account-a')).toEqual({ ok: false, reason: 'not-sent' });
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it('is sent for a save that has no account yet', async () => {
+    answers(200, { ok: true, charged: 15, balance: 85, replay: false });
+    expect(await ask(null)).toMatchObject({ ok: true });
+  });
+});
+
+describe('a pack roll', () => {
+  it('is not asked for on another account’s session', async () => {
+    const roll = { ok: true, card_ids: ['1'], kept_ids: [], coins: 0, pity: 0, replay: false };
+    answers(200, roll);
+    expect(await requestPackRoll('pack-1', 'regular', 'account-a')).toEqual(roll);
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+    signedInAs('account-b');
+    expect(await requestPackRoll('pack-2', 'regular', 'account-a')).toBeNull();
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+  });
+});

@@ -1,8 +1,10 @@
 // RPCs for the server coin grants. No amount is sent. A missing session or a
 // missing function returns null, and the caller keeps the local grant. A
-// receipt that does not parse is not credited.
+// receipt that does not parse is not credited. extendCoinDoubler is the one
+// that spends, and tells a refusal from no answer.
 
 import { supabase } from '@/utils/supabaseClient';
+import { askToCharge } from '@/lib/gemCharge';
 
 async function withSession(run) {
   try {
@@ -25,7 +27,10 @@ export const claimDailyBonus = () => call('claim_daily_bonus');
 
 export const claimMorningBonus = () => call('claim_morning_bonus');
 
-export const extendCoinDoubler = (nonce) => call('extend_coin_doubler', { p_nonce: nonce });
+/** Buy a day of the Coin Doubler for `forUserId`. A receipt, a refusal, or null (gemCharge.js). */
+export const extendCoinDoubler = (nonce, forUserId = null) => (
+  askToCharge('extend_coin_doubler', { p_nonce: nonce }, forUserId)
+);
 
 export const claimVerifiedFightBonus = (ticketId) => {
   if (!ticketId) return Promise.resolve(null);

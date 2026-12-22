@@ -4,10 +4,15 @@
 
 import { supabase } from '@/utils/supabaseClient';
 import { REWARD_RETRY_MS } from '@/lib/rewardTicket';
+import { askToCharge, sessionIsFor } from '@/lib/gemCharge';
 
-export const requestPackRoll = async (nonce, source) => {
+/**
+ * `forUserId` is the account whose pack is being opened. The server books the
+ * cards to whoever is signed in, so nobody else's session may ask.
+ */
+export const requestPackRoll = async (nonce, source, forUserId = null) => {
   const { data: sessionData } = await supabase.auth.getSession();
-  if (!sessionData?.session) return null;
+  if (!sessionIsFor(sessionData?.session, forUserId)) return null;
   const { data, error } = await supabase.rpc('settle_pack_open', {
     p_nonce: nonce,
     p_source: source,
@@ -16,16 +21,10 @@ export const requestPackRoll = async (nonce, source) => {
   return data;
 };
 
-export const syncConvenience = async (nonce, sku) => {
-  const { data: sessionData } = await supabase.auth.getSession();
-  if (!sessionData?.session) return null;
-  const { data, error } = await supabase.rpc('buy_convenience', {
-    p_nonce: nonce,
-    p_sku: sku,
-  });
-  if (error || !data) return null;
-  return data;
-};
+/** Buy one shortcut for `forUserId`. A receipt, a refusal, or null (gemCharge.js). */
+export const syncConvenience = (nonce, sku, forUserId = null) => (
+  askToCharge('buy_convenience', { p_nonce: nonce, p_sku: sku }, forUserId)
+);
 
 async function withSession(run) {
   try {
