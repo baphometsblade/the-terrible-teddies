@@ -146,8 +146,21 @@ export const setPlayerUsername = async (username, userId = null) => {
   return data ?? username;
 };
 
+// The account a battle or a level may be sent for: `userId` (the save's owner),
+// if the device's session is that account's, else none. Neither call names an
+// account, and the server writes to the one whose token the request carries.
+// That can be someone else by now: a reset link opened for another account in
+// another tab swaps the session under a battle, whose loss is booked on the
+// save it was dealt from as the board goes, and then went to the server as the
+// newcomer's. getSession() reads the stored session; it costs no round-trip.
+const resolveSender = async (userId) => {
+  if (!userId) return resolveUserId(null);
+  const { data } = await supabase.auth.getSession();
+  return data?.session?.user?.id === userId ? userId : null;
+};
+
 export const syncBattleResult = async (won, damageDealt = 0, healingDone = 0, coinsEarned = 0, userId = null) => {
-  const uid = await resolveUserId(userId);
+  const uid = await resolveSender(userId);
   if (!uid) return null;
 
   const { error } = await supabase.rpc('sync_battle_result', {
@@ -165,7 +178,7 @@ export const syncBattleResult = async (won, damageDealt = 0, healingDone = 0, co
 };
 
 export const syncPlayerLevel = async (level, xp, userId = null) => {
-  const uid = await resolveUserId(userId);
+  const uid = await resolveSender(userId);
   if (!uid) return null;
 
   const { error } = await supabase.rpc('sync_player_level', {
