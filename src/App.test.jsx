@@ -87,6 +87,8 @@ import { useGameStore } from './stores/gameStore';
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const DARE = 'bbbbbbbbbb';
+// Past the notice's first moment, when its buttons do not answer yet.
+const ARMED_MS = DOUBLE_PRESS_MS + 100;
 const sessionOf = (id) => ({ access_token: 't', user: { id } });
 const swallow = (e) => e.preventDefault();
 
@@ -104,16 +106,26 @@ const boot = async (address = '/', save = {}) => {
     lastLoginDate: new Date().toDateString(), ...save,
   });
   await act(async () => root.render(<App />));
-  await wait(200);
+  await wait(ARMED_MS);
 };
 const button = (name) => [...host.querySelectorAll('button')].find((b) => b.textContent === name);
 const tap = async (name) => {
   await act(async () => button(name).click());
-  await wait(DOUBLE_PRESS_MS + 100);
+  await wait(ARMED_MS);
 };
 const back = async () => {
   await act(async () => window.history.back());
   await wait(100);
+};
+// Reload at the notice, and the page load it asks for, with the file there again.
+const reload = async () => {
+  await tap('Reload');
+  await act(async () => root.unmount());
+  resetHistoryGuard();
+  net.down.clear();
+  net.newPage();
+  root = createRoot(host);
+  await boot(window.location.pathname + window.location.search);
 };
 const notice = () => host.querySelector('[role="alertdialog"]');
 const board = () => host.querySelector('[data-board]')?.textContent;
@@ -185,5 +197,57 @@ describe('a fight whose board did not arrive', () => {
     await act(async () => net.release());
     for (const name of taps) await tap(name);
     expect(board()).toBe(dealt);
+  });
+});
+
+// App takes a link's words off the address as it acts on them, so the reload
+// the notice offers landed on the bare menu with the dare gone.
+describe('a link whose screen needs a reload', () => {
+  const ladder = () => host.querySelector('[data-ladder]')?.dataset.ladder;
+
+  it.each([
+    ['a dare', `/?duel=${DARE}&utm_source=share`, 'SocialHouse', () => ladder() === DARE],
+    ['the room', '/?social=room', 'SocialHouse', () => ladder() === 'room'],
+    ['the Nightly', '/?utm_source=share&nightly', 'DailyFight', () => button('Take the fight')],
+  ])('opens %s after it', async (_, link, file, isOpen) => {
+    net.down.add(file);
+    await boot(link);
+    expect(window.location.search).not.toMatch(/duel|social|nightly/);
+    await reload();
+    expect(notice()).toBeNull();
+    expect(isOpen()).toBeTruthy();
+    // And the address is clean again, its campaign tag kept.
+    expect(window.location.search).toBe(link.includes('utm_') ? '?utm_source=share' : '');
+  });
+
+  it.each([
+    ['a dare', `/?duel=${DARE}`, 'Take this code', () => ladder() === DARE],
+    ['the Nightly', '/?nightly', 'Take the fight', () => button('Take the fight')],
+  ])('goes back to %s when it was the board that did not arrive', async (_, link, take, isOpen) => {
+    net.down.add('GameBoard');
+    await boot(link);
+    await tap(take);
+    await reload();
+    expect(isOpen()).toBeTruthy();
+  });
+
+  it('leaves the address alone for a screen that was not opened by one', async () => {
+    net.down.add('Leaderboard');
+    await boot('/');
+    await tap('Leaderboard');
+    await tap('Reload');
+    expect(window.location.search).toBe('');
+  });
+
+  // Turned down is turned down: the address must not bring it back.
+  it('is forgotten at Not now', async () => {
+    net.down.add('SocialHouse');
+    await boot(`/?duel=${DARE}`);
+    await tap('Not now');
+    expect(window.location.search).toBe('');
+    net.down.add('Leaderboard');
+    await tap('Leaderboard');
+    await tap('Reload');
+    expect(window.location.search).toBe('');
   });
 });

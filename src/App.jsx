@@ -49,7 +49,7 @@ import { preloadCardThumbs } from './lib/preloadArt';
 import { loadingTip } from './lib/loadingTips';
 import { tutorialDue } from './lib/firstNight';
 import { practiceGate } from './lib/practice';
-import { arrivalVia, settledAddress } from './lib/arrival';
+import { addressBackTo, arrivalVia, settledAddress } from './lib/arrival';
 import BarMusic from './components/BarMusic';
 import {
   captureFriendInvite, clearFriendInvite, presenceForScreen, readFriendInvite,
@@ -153,6 +153,14 @@ const SAVE_WAIT_MS = 5000;
 // src/utils/season.js writes it), or the whole name if it is ever written
 // another way.
 const seasonNumber = (name) => /^Season \d+/.exec(name)?.[0] ?? name;
+
+// Just before the reload a failure notice offers: what a link had opened is
+// off the address by then (settledAddress), and the reload landed on the bare
+// menu with the dare gone. The words only open a screen, so following a link
+// twice is safe.
+const comeBackTo = (words) => {
+  window.history.replaceState({}, '', addressBackTo(words, window.location.href));
+};
 
 // Hoisted to module scope for a stable identity. Declared inside App it was a
 // fresh component type on every render, so any toast (which re-renders App)
@@ -393,11 +401,14 @@ function AppScreens() {
     setDailySpec(null);
     setBrawl({
       ...spec,
+      // The dare the ladder was open on, if any: a reload the board needs
+      // goes back there, where the server has this fight as half-finished.
+      dare: duelCode,
       onSettled: (won, taunt) => reportBrawl(spec.matchId, won, taunt),
       onVerified: (receipt, taunt) => noteVerifiedBrawl(spec.matchId, receipt, taunt),
     });
     navigateTo('game');
-  }, [navigateTo, closeSocial, reportBrawl, noteVerifiedBrawl]);
+  }, [navigateTo, closeSocial, reportBrawl, noteVerifiedBrawl, duelCode]);
   const leaveBrawl = useCallback(() => {
     const wasBrawl = Boolean(brawl);
     setBrawl(null);
@@ -898,6 +909,7 @@ function AppScreens() {
             <DialogErrorBoundary
               resetKey={currentScreen}
               onDismiss={() => { setDailySpec(null); setBrawl(null); navigateTo('menu'); }}
+              onReload={() => comeBackTo({ duel: brawl?.dare, [NIGHTLY_PARAM]: dailySpec && '1' })}
             >
               <Suspense fallback={<DialogLoader />}>
                 <GameBoard
@@ -1017,7 +1029,11 @@ function AppScreens() {
             </AnimatePresence>
             {onBareMenu && <StarterOffer />}
 
-            <DialogErrorBoundary resetKey={dialogFlags.join()} onDismiss={closeAllDialogs}>
+            <DialogErrorBoundary
+              resetKey={dialogFlags.join()}
+              onDismiss={closeAllDialogs}
+              onReload={() => comeBackTo({ duel: duelCode, social: socialTab, [NIGHTLY_PARAM]: showDaily && '1' })}
+            >
             <Suspense fallback={<DialogLoader onCancel={closeAllDialogs} />}>
               {/* Keyed, so AnimatePresence can tell one dialog from another: keyless,
                   every dialog had the key "" and one leaving as another arrived
@@ -1173,14 +1189,9 @@ function AppScreens() {
           <DialogErrorBoundary
             resetKey={purchaseSessionId}
             onDismiss={() => setPurchaseSessionId(null)}
-            // The reload that fetches this screen has to find the payment
-            // again, so the address Stripe returned the buyer to is put back.
-            onReload={() => {
-              const back = new URL(window.location.href);
-              back.searchParams.set('purchase', 'success');
-              back.searchParams.set('session_id', purchaseSessionId);
-              window.history.replaceState({}, '', back);
-            }}
+            // The address Stripe returned the buyer to, so the payment is
+            // checked again.
+            onReload={() => comeBackTo({ purchase: 'success', session_id: purchaseSessionId })}
           >
             <Suspense fallback={<DialogLoader />}>
               <PurchaseSuccess
