@@ -255,7 +255,10 @@ three seconds after they were earned. So now (`src/lib/saveEconomy.js`):
 - **The device keeps its own amounts** (`settleTill`) and gives up only a gain
   no play could make since the last save the two agreed on (`TILL_REACH`, set
   above every reward in the game put together; `saveEconomy.test.js` adds them
-  up). The claim dates, the season and the gem books are always its own.
+  up). The claim dates, the season and the gem books are always its own. What
+  the answer can add is a shortcut the server has sold (`SOLD_FLAGS`): a device
+  that took the account's save before its own had gone up has paid for one and
+  lost it, and that is how it comes back.
 - **It remembers what the account's copy lacks** (`shortfall`, in the
   `cloud-synced:<uid>` record), and when it takes the account's save after
   play on another device, puts that back on top (`addShortfall`): never more
@@ -613,7 +616,10 @@ Rules on the client side of the money:
   local gems at the press and waits as a quote in `pendingGemCharges` until
   the server's answer is known, and `askToCharge` (`src/lib/gemCharge.js`)
   keeps its three answers apart: charged, refused, or nobody knows. A refusal
-  drops the quote. A fall in the server's balance that matches quotes still
+  drops the quote, and gives the price back when the reason is that the
+  account owns the shortcut already ('owned'); so does the receipt of an
+  earlier charge that is in the gem books by now. A fall in the server's
+  balance that matches quotes still
   waiting is those charges arriving, so it only moves the mark and is never
   taken twice; any other fall is a reversal. `sessionIsFor` stops a press made
   for one account from charging the next one signed in here.
@@ -623,7 +629,8 @@ Rules on the client side of the money:
   purchase screen and `settlePendingPurchase` sees it complete first.
 - **Reset All Progress keeps what was paid for** (`keptThroughReset`: gems,
   gems owed, Premium and Legendary packs, a running Coin Doubler, cosmetics,
-  this season's Premium Pass) and the claim ledgers that would otherwise let
+  the permanent shortcuts, this season's Premium Pass) and the claim ledgers
+  that would otherwise let
   the same tiers and challenges be claimed again. Settings words its
   confirmation from the same object (`src/lib/resetSummary.js`), so the copy
   cannot promise more or less than the reset does.
@@ -1094,7 +1101,8 @@ Deploy with `supabase functions deploy <name>`. Required secrets:
 - `DENO_ENV=production` (without it `create-checkout-session` also accepts
   the localhost dev origins)
 - `GEMINI_API_KEY` (optional, `booth-remark` only). Never prefix with `VITE_`.
-  Unset, the booth stays canned.
+  Unset, the booth stays canned. That function is not deployed and has not
+  been run against the real model; what to settle first is in DEPLOYMENT.md.
 
 ### Environment Variables
 
@@ -1115,6 +1123,8 @@ Frontend (Vite, must be prefixed with `VITE_`):
   an invented one (`src/lib/support.js`).
 - `VITE_BOOTH_HEAT` (optional): `nasty` selects the rougher booth pool.
   Unset uses naughty.
+- `VITE_BOOTH_AI` (optional): `1` makes the booth ask `booth-remark` for a line
+  each turn (`src/lib/boothAi.js`). Unset, the request is not in the build.
 
 For local edge-function development, also set `SUPABASE_SERVICE_ROLE_KEY` and
 deploy the webhook with JWT verification disabled —
