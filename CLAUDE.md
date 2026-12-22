@@ -20,7 +20,7 @@ npm run art:og       # Render public/og-image.jpg, the link-preview picture
 npm run art:icons    # Render the favicons, app icons and apple-touch-icon
 ```
 
-`art:tokens` needs `pip install tokenizers` and is not in CI (it downloads a
+`art:tokens` needs `pip install 'tokenizers<1'` and is not in CI (it downloads a
 model). Run it after editing any `scene` in `src/data/cardArt.js`: CLIP
 silently discards everything past 77 tokens, and what it drops is the tail of
 the prompt — exactly where the staging and the visual punchline live. The
