@@ -202,5 +202,7 @@ test('a shared Nightly link opens tonight\'s briefing for a signed-in player, an
   const dialog = page.getByRole('dialog', { name: 'Nightly' });
   await expect(dialog).toBeVisible(SLOW);
   await expect(dialog.getByRole('button', { name: 'Take the seat' })).toBeVisible();
-  expect(new URL(page.url()).search).toBe('');
+  // Only the campaign tags stay, for the counter that reads them later in the
+  // boot (settledAddress in src/lib/arrival.js).
+  expect([...new URL(page.url()).searchParams.keys()]).toEqual(['utm_source', 'utm_medium']);
 });
