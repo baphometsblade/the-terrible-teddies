@@ -24,8 +24,8 @@ export const CHUCK_ART = {
   'ck-rita': {
     medium: 'cross-stitch sampler',
     fur: 'russet',
-    visual: 'stout seventy-year-old bear, silver perm, glasses on a chain, cherry-red cardigan, long tweed skirt, pint of stout',
-    scene: 'On her reserved bar stool, stitched into a linen sampler in a hoop, cherries in the border.',
+    visual: 'adult curvy bear in a cherry-red cardigan on her reserved bar stool, legs crossed, cocktail',
+    scene: 'Stitched into a linen sampler in an embroidery hoop, cherries in the border.',
   },
   'ck-tabitha': {
     medium: 'paper quilling art',

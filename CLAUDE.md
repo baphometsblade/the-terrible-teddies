@@ -20,7 +20,7 @@ npm run art:og       # Render public/og-image.jpg, the link-preview picture
 npm run art:icons    # Render the favicons, app icons and apple-touch-icon
 ```
 
-`art:tokens` needs `pip install 'tokenizers<1'` and is not in CI (it downloads a
+`art:tokens` needs `pip install tokenizers` and is not in CI (it downloads a
 model). Run it after editing any `scene` in `src/data/cardArt.js`: CLIP
 silently discards everything past 77 tokens, and what it drops is the tail of
 the prompt — exactly where the staging and the visual punchline live. The
@@ -1133,14 +1133,6 @@ the no-endpoint fallback (huggingface diffusers, GPU-aware). Output is
 picks up automatically, falling back to emoji when a file is missing.
 `scripts/art-monitor.mjs` serves a live progress dashboard, forced on during
 any run. Full details in `public/cards/README.md`.
-
-`src/lib/combat/catalog.js` and `src/data/cardRarity.js` are generated from
-`ALL_CARDS` (`npm run cards:catalog`), because the edge functions replay fights
-and cannot import the store. After any change to a card's name, stats or
-ability, run it and redeploy the functions that import them: `pvp-queue`,
-`pvp-invite`, `pvp-action`, `pvp-timeout`, `replay`, `verify-house-reward`.
-New cards whose picture did not hold up wait in `art/held/legacy-wave.json` with
-the reason; none of them is in the game.
 
 **No figure in a picture may read as a child** (the words beside it are
 adult): no party frocks, ankle socks, pinafores or hair bows, and no small

@@ -37,8 +37,6 @@ top of it.
 An existing project that already applied `supabase/migrations/` in order
 should keep using `npx supabase db push` and leave `bootstrap.sql` alone.
 
-The first legacy wave (`lg-` cards) goes out in this order: `20261222130000_deck_ids_to_225.sql`, then the client, then a redeploy of `pvp-queue`, `pvp-invite`, `pvp-action`, `pvp-timeout`, `replay` and `verify-house-reward`, and `20261222130100_legacy_wave_pack_catalog.sql` last. That last file puts the cards in packs. A page still running the older build drops a card it does not know, while the server counts it as owned. It is marked `-- HOLD:`, so `scripts/deploy-supabase.sh` and the workflow name it and leave it alone; `--include-held` applies it.
-
 ### Cloud saves and the server-side rank (`20261023000000_cloud_saves_and_rank.sql`)
 
 This migration moves each player's progress onto their account and ranks the

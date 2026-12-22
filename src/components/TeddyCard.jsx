@@ -12,7 +12,7 @@ import { COSMETIC_FRAMES } from '@/lib/cosmetics';
 import { cardBackId } from '@/lib/wardrobe';
 import { gleamFor, ringId, wearsHolo } from '@/lib/cardFinish';
 import { hasLastOrdersArt, LastOrdersFigure } from './LastOrdersArt';
-import { ART_WIDTHS, cardArtSources, isHouseFile } from '@/lib/preloadArt';
+import { ART_WIDTHS, cardArtSources } from '@/lib/preloadArt';
 import { pictureIsOut } from '@/data/picturesOut';
 
 // Dark-face fallbacks for cards without a rarity (typed opponent cards).
@@ -185,11 +185,11 @@ export const ArtOrEmoji = ({ teddy, emojiClassName = 'text-3xl', imgClassName = 
   // expansion sets spell out the house paths (art: '/cards/ck-chuck.webp'),
   // which still counts as the house files and gets the AVIF and mid sizes.
   const house = cardArtSources(teddy.id);
-  const own = house && isHouseFile(teddy.art, house.full.webp) && isHouseFile(teddy.artThumb, house.thumb.webp)
+  const own = house && (!teddy.art || teddy.art === house.full.webp) && (!teddy.artThumb || teddy.artThumb === house.thumb.webp)
     ? house
     : null;
-  const thumb = own?.thumb.webp || teddy.artThumb || `/cards/thumbs/${teddy.id}.webp`;
-  const full = own?.full.webp || teddy.art || `/cards/${teddy.id}.webp`;
+  const thumb = teddy.artThumb || own?.thumb.webp || `/cards/thumbs/${teddy.id}.webp`;
+  const full = teddy.art || own?.full.webp || `/cards/${teddy.id}.webp`;
   const box = variant === 'full' ? ART_INTRINSIC.full : ART_INTRINSIC.thumb;
   const priority = loading === 'eager' ? 'high' : undefined;
   const frame = photoReady ? null : (
@@ -283,6 +283,9 @@ export const CardBack = ({ className = 'w-24 h-36', mini = false, look, framed =
     <div
       data-card-back={id}
       data-art-frame={framed === true ? '' : framed || undefined}
+      // Standing in for a picture it is as silent as the picture (alt=""), or
+      // a screen reader would read its emoji ahead of the card's name.
+      aria-hidden={framed ? 'true' : undefined}
       className={`${className} card-back rounded-lg border-2 stitched-plush relative overflow-hidden grid place-items-center shadow-lg shadow-black/40`}
     >
       <div className="card-back-glow absolute inset-0 opacity-10" />
@@ -488,7 +491,11 @@ const TeddyCard = ({
   const statSize = board && zoom < 1 ? legible(14) : undefined;
   // `hideName` is the overlapped hand: the visible strip carries the name
   // (GameBoard), and the line across the top would be cut by the next card.
-  const showName = !(board && nameless) && !hideName;
+  // A card whose picture is away keeps its name at any zoom: with neither, the
+  // table drew the same card back for all of them, and there is no picture
+  // under the name to cover.
+  const away = pictureIsOut(teddy.id);
+  const showName = (away || !(board && nameless)) && !hideName;
   // Use rarity style if available, otherwise fall back to type style
   const rarityStyle = teddy.rarity ? RARITY[teddy.rarity] : null;
   const typeStyle = TYPE_STYLES[teddy.type] || TYPE_STYLES.action;
@@ -607,8 +614,8 @@ const TeddyCard = ({
         {showName && (
           <div className={`absolute top-[3px] z-10 ${board ? 'left-[5px] right-[16px]' : cost === undefined ? 'left-[5px] right-[22px]' : 'left-[22px] right-[5px]'}`}>
             <span
-              className={`block font-display font-extrabold leading-[1.1] text-white line-clamp-2 break-words ${board ? 'text-[10px]' : 'text-[9px]'}`}
-              style={{ textShadow: '0 1px 2px rgba(0,0,0,0.9)' }}
+              className={`block font-display font-extrabold leading-[1.1] text-white break-words ${board && away ? 'line-clamp-3' : 'line-clamp-2'} ${board ? 'text-[10px]' : 'text-[9px]'}`}
+              style={{ textShadow: '0 1px 2px rgba(0,0,0,0.9)', ...(board && away && zoom < 1 ? { fontSize: Math.min(legible(10), 14) } : {}) }}
               title={teddy.name}
             >
               {teddy.name}

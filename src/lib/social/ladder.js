@@ -17,7 +17,7 @@ export const LADDER_STEP_CAP = 32;
 export const LADDER_DAY_CAP = 80;
 export const DECK_SIZE = 10;
 export const MAX_COPIES = 2;
-export const MAX_CARD_ID = 225;
+export const MAX_CARD_ID = 200;
 
 // Thresholds are the minimum rating that holds the tier. Names are safe to
 // print on a shared card: the rude line for a tier lives in TIER_ASIDES and

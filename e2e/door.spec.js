@@ -700,9 +700,7 @@ test.describe('the opening', () => {
     await expect.poll(() => page.evaluate(() => document.querySelector('[data-door-room]').getAnimations({ subtree: true }).length)).toBe(0);
     await answer(page, ADULT);
     // Handed over at once, not after a swing: well inside the 920ms the
-    // ceremony would take. Asked of the door, not of the game behind it, which
-    // is still downloading here and may take longer than that.
-    await expect(page.locator('[data-door-room]')).toHaveCount(0, { timeout: 700 });
-    await expect(theGame(page)).toBeVisible(SLOW);
+    // ceremony would take.
+    await expect(theGame(page)).toBeVisible({ timeout: 700 });
   });
 });
