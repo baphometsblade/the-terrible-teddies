@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { Mail, LockKeyhole, LogIn, UserPlus, LoaderCircle } from 'lucide-react';
 import { supabase } from '../utils/supabaseClient';
 import { RARITY_METAL } from '@/lib/rarity';
@@ -12,6 +12,7 @@ import { PRACTICE, practiceGate, practiceLead } from '@/lib/practice';
 import { SIGN_UP_SENT } from '@/lib/signUpCopy';
 import { arrivalVia } from '@/lib/arrival';
 import { focusWhenReady } from '@/lib/screenFocus';
+import { lazyRetry } from '@/lib/lazyRetry';
 import CardFan from './CardFan';
 import SeasonLine from './SeasonLine';
 import DialogErrorBoundary from './DialogErrorBoundary';
@@ -21,7 +22,7 @@ import { AuthAlert, AuthField, AUTH_ACTION, busyLook, CheckEmailPanel } from './
 // paint, and few visitors ever open it. Fetched as the pointer or the focus
 // reaches "Forgot password?", so it is usually there before the tap.
 const loadForgotPassword = () => import('./ForgotPassword');
-const ForgotPassword = lazy(loadForgotPassword);
+const ForgotPassword = lazyRetry(loadForgotPassword);
 // A prefetch that fails says nothing: the tap's own load reports it.
 const prefetchForgotPassword = () => { loadForgotPassword().catch(() => {}); };
 

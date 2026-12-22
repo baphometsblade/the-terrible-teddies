@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef, useCallback, Suspense } from 'react';
 import { useSupabaseAuth } from './hooks/useSupabaseAuth';
 import Auth from './components/Auth';
 import MainMenu from './components/MainMenu';
@@ -22,6 +22,7 @@ import { useRehydrateOnFocus } from './hooks/useRehydrateOnFocus';
 import { useSocialDialog } from './hooks/useSocialDialog';
 import { useAnalyticsIdentity } from './hooks/useAnalyticsIdentity';
 import { bindSaveToUser } from './lib/saveBinding';
+import { lazyRetry } from './lib/lazyRetry';
 
 // The cloud save's controller (the decision, the sending, Settings' status)
 // loads with the sign-in it serves rather than on first paint, as the dialogs
@@ -48,37 +49,40 @@ import { preloadCardThumbs } from './lib/preloadArt';
 import { loadingTip } from './lib/loadingTips';
 import { tutorialDue } from './lib/firstNight';
 import { practiceGate } from './lib/practice';
-import { arrivalVia, settledAddress } from './lib/arrival';
+import { addressBackTo, arrivalVia, settledAddress } from './lib/arrival';
 import BarMusic from './components/BarMusic';
 import {
   captureFriendInvite, clearFriendInvite, presenceForScreen, readFriendInvite,
 } from './lib/social/friends';
 
+// lazyRetry is React.lazy that can be asked again: a chunk that did not arrive
+// is fetched afresh by the notice's Try again and by the next tap.
+//
 // GameBoard is lazy for the same reason the dialogs are: it is only reachable
 // after tapping Battle, but a static import put it — and its dependency tail,
 // including Howler and canvas-confetti — on the boot path for every visitor.
 // Measured: this moves 83 kB (25 kB gzip) off first paint, because it also
 // drops the whole `effects` chunk out of index.html's modulepreload list.
-const GameBoard = lazy(() => import('./components/GameBoard/GameBoard'));
+const GameBoard = lazyRetry(() => import('./components/GameBoard/GameBoard'));
 // The two card screens likewise: each is one tile tap away, and imported
 // statically they carried their whole UI (and its icons) in the entry chunk.
-const DeckBuilder = lazy(() => import('./components/DeckBuilder'));
-const TeddyCollection = lazy(() => import('./components/TeddyCollection'));
-const Tutorial = lazy(() => import('./components/Tutorial'));
-const CardPackOpening = lazy(() => import('./components/CardPackOpening'));
-const PlayerStats = lazy(() => import('./components/PlayerStats'));
-const Settings = lazy(() => import('./components/Settings'));
-const DailyRewards = lazy(() => import('./components/DailyRewards'));
-const Shop = lazy(() => import('./components/Shop'));
-const BattlePass = lazy(() => import('./components/BattlePass'));
-const Leaderboard = lazy(() => import('./components/Leaderboard'));
-const SocialHouse = lazy(() => import('./components/SocialHouse'));
-const Challenges = lazy(() => import('./components/Challenges'));
-const DailyFight = lazy(() => import('./components/DailyFight'));
-const PurchaseSuccess = lazy(() => import('./components/PurchaseSuccess'));
-const Wardrobe = lazy(() => import('./components/Wardrobe'));
-const PubBrawl = lazy(() => import('./components/PubBrawl'));
-const ReplayPlayer = lazy(() => import('./components/ReplayPlayer'));
+const DeckBuilder = lazyRetry(() => import('./components/DeckBuilder'));
+const TeddyCollection = lazyRetry(() => import('./components/TeddyCollection'));
+const Tutorial = lazyRetry(() => import('./components/Tutorial'));
+const CardPackOpening = lazyRetry(() => import('./components/CardPackOpening'));
+const PlayerStats = lazyRetry(() => import('./components/PlayerStats'));
+const Settings = lazyRetry(() => import('./components/Settings'));
+const DailyRewards = lazyRetry(() => import('./components/DailyRewards'));
+const Shop = lazyRetry(() => import('./components/Shop'));
+const BattlePass = lazyRetry(() => import('./components/BattlePass'));
+const Leaderboard = lazyRetry(() => import('./components/Leaderboard'));
+const SocialHouse = lazyRetry(() => import('./components/SocialHouse'));
+const Challenges = lazyRetry(() => import('./components/Challenges'));
+const DailyFight = lazyRetry(() => import('./components/DailyFight'));
+const PurchaseSuccess = lazyRetry(() => import('./components/PurchaseSuccess'));
+const Wardrobe = lazyRetry(() => import('./components/Wardrobe'));
+const PubBrawl = lazyRetry(() => import('./components/PubBrawl'));
+const ReplayPlayer = lazyRetry(() => import('./components/ReplayPlayer'));
 
 // Shown for the moment a lazy dialog or the board chunk is in flight. A CSS
 // spin (transform only, on the compositor) rather than the Framer Motion
@@ -149,6 +153,14 @@ const SAVE_WAIT_MS = 5000;
 // src/utils/season.js writes it), or the whole name if it is ever written
 // another way.
 const seasonNumber = (name) => /^Season \d+/.exec(name)?.[0] ?? name;
+
+// Just before the reload a failure notice offers: what a link had opened is
+// off the address by then (settledAddress), and the reload landed on the bare
+// menu with the dare gone. The words only open a screen, so following a link
+// twice is safe.
+const comeBackTo = (words) => {
+  window.history.replaceState({}, '', addressBackTo(words, window.location.href));
+};
 
 // Hoisted to module scope for a stable identity. Declared inside App it was a
 // fresh component type on every render, so any toast (which re-renders App)
@@ -343,8 +355,8 @@ function AppScreens() {
   }, []);
 
   // Close every dialog at once — used by DialogErrorBoundary to return the app
-  // to a usable state when a dialog chunk fails to load. Its result also keys
-  // the boundary's reset, so opening any dialog re-attempts the chunk.
+  // to a usable state when a dialog chunk fails to load. The flags also key
+  // the boundary's reset, so opening any dialog asks for its chunk again.
   const dialogFlags = [
     showTutorial, showCardPacks, showPlayerStats, showSettings, showDailyRewards,
     showShop, showBattlePass, showLeaderboard, showSocial, showChallenges, showDaily, showWardrobe,
@@ -374,17 +386,29 @@ function AppScreens() {
       .then((row) => { if (row) setSocialReceipt(row); })
       .catch(() => setSocialReceipt({ ok: false, reason: 'unreachable' }));
   }, [setSocialReceipt]);
+  // A fight with Chuck. Every way into a battle says which fight it is (this,
+  // startBrawl, the Nightly's onStart), because one whose board never opened
+  // can still be in state: Battle once dealt the ranked brawl just turned
+  // down, and leaving that was a loss on the ladder.
+  const fightChuck = useCallback(() => {
+    setDailySpec(null);
+    setBrawl(null);
+    navigateTo('game');
+  }, [navigateTo]);
   const startBrawl = useCallback((spec) => {
     closeSocial();
     setShowLeaderboard(false);
     setDailySpec(null);
     setBrawl({
       ...spec,
+      // The dare the ladder was open on, if any: a reload the board needs
+      // goes back there, where the server has this fight as half-finished.
+      dare: duelCode,
       onSettled: (won, taunt) => reportBrawl(spec.matchId, won, taunt),
       onVerified: (receipt, taunt) => noteVerifiedBrawl(spec.matchId, receipt, taunt),
     });
     navigateTo('game');
-  }, [navigateTo, closeSocial, reportBrawl, noteVerifiedBrawl]);
+  }, [navigateTo, closeSocial, reportBrawl, noteVerifiedBrawl, duelCode]);
   const leaveBrawl = useCallback(() => {
     const wasBrawl = Boolean(brawl);
     setBrawl(null);
@@ -656,14 +680,14 @@ function AppScreens() {
     const social = params.get('social');
     const nightly = params.has(NIGHTLY_PARAM);
     if (!action && !duel && social !== 'room' && !nightly) return;
-    if (action === 'battle') { setDailySpec(null); navigateTo('game'); }
+    if (action === 'battle') fightChuck();
     else if (action === 'shop') openShop();
     else if (action === 'rewards') setShowDailyRewards(true);
     else if (nightly) setShowDaily(true);
     if (duel) openSocial({ code: duel });
     if (social === 'room') openSocial({ tab: 'room' });
     window.history.replaceState({}, '', settledAddress(window.location));
-  }, [session, navigateTo, openSocial]);
+  }, [session, fightChuck, openSocial]);
 
   // An invite link auto-friends once the account exists. The code is captured
   // before any effect strips the address. A missing migration is a no-op.
@@ -818,17 +842,28 @@ function AppScreens() {
   // help button still opens the tutorial for anyone. Opened this way it
   // closes again if the save turns out not to owe it: the account's save
   // arriving late, or another tab's.
+  //
+  // Once per account in a page load, marked when it shows, as Daily Rewards
+  // is. Closing it finishes it, but giving up on one that did not load does
+  // not, and its failure notice came back a second after every "Not now". A
+  // save that no longer owes it clears the mark, so a reset (which says
+  // "shown again") brings it back.
   const tutorialOwed = tutorialDue({ tutorialCompleted, totalBattles });
+  const tutorialShownTo = useRef(new Set());
+  useEffect(() => {
+    if (!tutorialOwed) tutorialShownTo.current.delete(userId);
+    else if (showTutorial) tutorialShownTo.current.add(userId);
+  }, [showTutorial, tutorialOwed, userId]);
   const tutorialAutoOpened = useRef(false);
   useEffect(() => {
-    if (onBareMenu && tutorialOwed) {
+    if (onBareMenu && tutorialOwed && !tutorialShownTo.current.has(userId)) {
       const timer = setTimeout(() => {
         tutorialAutoOpened.current = true;
         setShowTutorial(true);
       }, 1000);
       return () => clearTimeout(timer);
     }
-  }, [onBareMenu, tutorialOwed]);
+  }, [onBareMenu, tutorialOwed, userId]);
   useEffect(() => {
     if (!showTutorial) tutorialAutoOpened.current = false;
     else if (!tutorialOwed && tutorialAutoOpened.current) setShowTutorial(false);
@@ -878,11 +913,15 @@ function AppScreens() {
                 fails to arrive (flaky network, stale hash after a deploy)
                 would throw all the way to the app-level ErrorBoundary and
                 replace the entire app with the fatal crash screen. Scoped
-                here, a failed Battle tap is a dismissible notice that drops
-                the player back on the menu. resetKey is the screen, so
-                navigating away and tapping Battle again refetches the chunk
-                instead of being stuck on the failure. */}
-            <DialogErrorBoundary resetKey={currentScreen} onDismiss={() => navigateTo('menu')}>
+                here, a failed Battle tap is a notice that tries again, or
+                gives the fight up and drops the player back on the menu.
+                Tapping Battle again from there asks for the chunk afresh too
+                (lazyRetry), instead of being stuck on the failure. */}
+            <DialogErrorBoundary
+              resetKey={currentScreen}
+              onDismiss={() => { setDailySpec(null); setBrawl(null); navigateTo('menu'); }}
+              onReload={() => comeBackTo({ duel: brawl?.dare, [NIGHTLY_PARAM]: dailySpec && '1' })}
+            >
               <Suspense fallback={<DialogLoader />}>
                 <GameBoard
                   key={brawl?.matchId ?? 'house'}
@@ -958,7 +997,7 @@ function AppScreens() {
       default:
         return (
           <MainMenu
-            onStartGame={() => { setDailySpec(null); navigateTo('game'); }}
+            onStartGame={fightChuck}
             onDeckBuilder={() => navigateTo('deck')}
             onCollection={() => navigateTo('collection')}
             onTutorial={() => setShowTutorial(true)}
@@ -1001,7 +1040,11 @@ function AppScreens() {
             </AnimatePresence>
             {onBareMenu && <StarterOffer />}
 
-            <DialogErrorBoundary resetKey={dialogFlags.join()} onDismiss={closeAllDialogs}>
+            <DialogErrorBoundary
+              resetKey={dialogFlags.join()}
+              onDismiss={closeAllDialogs}
+              onReload={() => comeBackTo({ duel: duelCode, social: socialTab, [NIGHTLY_PARAM]: showDaily && '1' })}
+            >
             <Suspense fallback={<DialogLoader onCancel={closeAllDialogs} />}>
               {/* Keyed, so AnimatePresence can tell one dialog from another: keyless,
                   every dialog had the key "" and one leaving as another arrived
@@ -1017,15 +1060,13 @@ function AppScreens() {
                     onStartGame={() => {
                       setShowTutorial(false);
                       setTutorialCompleted(true);
-                      setDailySpec(null);
-                      navigateTo('game');
+                      fightChuck();
                     }}
                     onReplayLesson={() => {
                       useGameStore.getState().replayFirstFight();
                       setShowTutorial(false);
                       setTutorialCompleted(true);
-                      setDailySpec(null);
-                      navigateTo('game');
+                      fightChuck();
                     }}
                   />
                 )}
@@ -1091,9 +1132,7 @@ function AppScreens() {
                     onClose={() => setShowChallenges(false)}
                     onFight={() => {
                       setShowChallenges(false);
-                      setDailySpec(null);
-                      setBrawl(null);
-                      navigateTo('game');
+                      fightChuck();
                     }}
                   />
                 )}
@@ -1111,6 +1150,7 @@ function AppScreens() {
                         crewName: fight.crew.name,
                         deck: resolveCrew(fight.crew, ALL_CARDS),
                       });
+                      setBrawl(null);
                       setShowDaily(false);
                       navigateTo('game');
                     }}
@@ -1157,7 +1197,13 @@ function AppScreens() {
             refund or duplicate notice), but not the gems: the login
             reconcile credits them. */}
         {purchaseSessionId && (
-          <DialogErrorBoundary resetKey={purchaseSessionId} onDismiss={() => setPurchaseSessionId(null)}>
+          <DialogErrorBoundary
+            resetKey={purchaseSessionId}
+            onDismiss={() => setPurchaseSessionId(null)}
+            // The address Stripe returned the buyer to, so the payment is
+            // checked again.
+            onReload={() => comeBackTo({ purchase: 'success', session_id: purchaseSessionId })}
+          >
             <Suspense fallback={<DialogLoader />}>
               <PurchaseSuccess
                 sessionId={purchaseSessionId}

@@ -1,17 +1,18 @@
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
 import { SupabaseProvider } from '@/integrations/supabase/auth';
 import ConsentNotice from './ConsentNotice';
 import BackendNotice from './BackendNotice';
 import PlatformRuntime from './PlatformRuntime';
 import BootScreen from './BootScreen';
 import { isAdminPath } from '@/lib/publicPaths';
+import { lazyRetry } from '@/lib/lazyRetry';
 
 // The account and the game, one chunk behind the age gate. The public
 // landing and the door paint without it. App stays a further split so the
 // shell can note a recovery link (auth.jsx, at module load) while the menu
 // chunk is still on its way.
-const App = lazy(() => import('../App.jsx'));
-const AdminDashboard = lazy(() => import('./AdminDashboard'));
+const App = lazyRetry(() => import('../App.jsx'));
+const AdminDashboard = lazyRetry(() => import('./AdminDashboard'));
 
 const GameShell = () => (
   <SupabaseProvider>

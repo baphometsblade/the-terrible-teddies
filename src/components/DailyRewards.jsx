@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Gift, Coins, Gem, Package, GalleryVerticalEnd, Check, Flame, Sparkles, Clock } from 'lucide-react';
 import { useGameStore, DAILY_REWARDS, ALL_CARDS, dailyClaimDay } from '../stores/gameStore';
@@ -17,6 +17,10 @@ import { comebackFor } from '@/lib/comeback';
 import { hasAuthSession, parseCoinGrant } from '@/lib/coinGrants';
 import { collectiblePool } from '@/lib/seasons';
 import { plaqueBonus } from '@/lib/plaques';
+import { RARITY } from '@/lib/rarity';
+import { lazyRetry } from '@/lib/lazyRetry';
+import DialogErrorBoundary from './DialogErrorBoundary';
+import TeddyCard from './TeddyCard';
 
 // The pack opening's own card reveal, loaded only when a claim draws cards.
 // Its module is the whole Card Packs dialog (with its store tiles, pack art and
@@ -25,7 +29,7 @@ import { plaqueBonus } from '@/lib/plaques';
 // players get on their first launch of the day, download all of it. A card day
 // fetches it ahead of the tap (see the prefetch below).
 const loadRevealCard = () => import('./CardPackOpening');
-const RevealCard = lazy(() => loadRevealCard().then((m) => ({ default: m.RevealCard })));
+const RevealCard = lazyRetry(() => loadRevealCard().then((m) => ({ default: m.RevealCard })));
 
 // The four things a day can hand out, in display order. lucide icons rather
 // than emoji (a different drawing on every platform); the nouns are for
@@ -215,21 +219,33 @@ const RewardDay = ({ day, look, justStamped, coins, gems, cards, packs }) => {
 // scaled, below sm, so it takes the room it appears to.
 // RevealCard's box: the card and its rarity caption under it.
 const CARD_SLOT = <div className="h-[162px] w-24" />;
+// The same card and caption with no turn, for a reveal whose file does not
+// arrive. The claim is in the save by then, and left to App's boundary the
+// whole panel went: it opened again on "You already got yours." and the player
+// never learned which card that was. TeddyCard comes with the menu.
+const PlainCard = ({ card }) => (
+  <div className="flex flex-col items-center gap-1.5">
+    <div className="h-36 w-24"><TeddyCard teddy={card} artLoading="eager" /></div>
+    <span className={`label-caps text-[10px] leading-3 h-3 ${RARITY[card.rarity].text}`}>{card.rarity}</span>
+  </div>
+);
 const GrantedCard = ({ card, index, dealt, turned, settled }) => (
   <div data-granted-card={dealt ? card.id : undefined} className="[zoom:0.7] min-[360px]:[zoom:0.85] sm:[zoom:1]">
     {dealt ? (
-      <Suspense fallback={CARD_SLOT}>
-        <RevealCard
-          card={card}
-          index={index}
-          order={0}
-          revealed={turned}
-          charging={false}
-          ready={false}
-          settled={settled}
-          onTurn={() => {}}
-        />
-      </Suspense>
+      <DialogErrorBoundary fallback={<PlainCard card={card} />}>
+        <Suspense fallback={CARD_SLOT}>
+          <RevealCard
+            card={card}
+            index={index}
+            order={0}
+            revealed={turned}
+            charging={false}
+            ready={false}
+            settled={settled}
+            onTurn={() => {}}
+          />
+        </Suspense>
+      </DialogErrorBoundary>
     ) : CARD_SLOT}
   </div>
 );
