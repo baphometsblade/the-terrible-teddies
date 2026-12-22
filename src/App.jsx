@@ -378,6 +378,15 @@ function AppScreens() {
       .then((row) => { if (row) setSocialReceipt(row); })
       .catch(() => setSocialReceipt({ ok: false, reason: 'unreachable' }));
   }, [setSocialReceipt]);
+  // A fight with Chuck. Every way into a battle says which fight it is (this,
+  // startBrawl, the Nightly's onStart), because one whose board never opened
+  // can still be in state: Battle once dealt the ranked brawl just turned
+  // down, and leaving that was a loss on the ladder.
+  const fightChuck = useCallback(() => {
+    setDailySpec(null);
+    setBrawl(null);
+    navigateTo('game');
+  }, [navigateTo]);
   const startBrawl = useCallback((spec) => {
     closeSocial();
     setShowLeaderboard(false);
@@ -660,14 +669,14 @@ function AppScreens() {
     const social = params.get('social');
     const nightly = params.has(NIGHTLY_PARAM);
     if (!action && !duel && social !== 'room' && !nightly) return;
-    if (action === 'battle') { setDailySpec(null); navigateTo('game'); }
+    if (action === 'battle') fightChuck();
     else if (action === 'shop') openShop();
     else if (action === 'rewards') setShowDailyRewards(true);
     else if (nightly) setShowDaily(true);
     if (duel) openSocial({ code: duel });
     if (social === 'room') openSocial({ tab: 'room' });
     window.history.replaceState({}, '', settledAddress(window.location));
-  }, [session, navigateTo, openSocial]);
+  }, [session, fightChuck, openSocial]);
 
   // An invite link auto-friends once the account exists. The code is captured
   // before any effect strips the address. A missing migration is a no-op.
@@ -883,10 +892,13 @@ function AppScreens() {
                 would throw all the way to the app-level ErrorBoundary and
                 replace the entire app with the fatal crash screen. Scoped
                 here, a failed Battle tap is a notice that tries again, or
-                drops the player back on the menu. Tapping Battle again from
-                there asks for the chunk afresh too (lazyRetry), instead of
-                being stuck on the failure. */}
-            <DialogErrorBoundary resetKey={currentScreen} onDismiss={() => navigateTo('menu')}>
+                gives the fight up and drops the player back on the menu.
+                Tapping Battle again from there asks for the chunk afresh too
+                (lazyRetry), instead of being stuck on the failure. */}
+            <DialogErrorBoundary
+              resetKey={currentScreen}
+              onDismiss={() => { setDailySpec(null); setBrawl(null); navigateTo('menu'); }}
+            >
               <Suspense fallback={<DialogLoader />}>
                 <GameBoard
                   key={brawl?.matchId ?? 'house'}
@@ -962,7 +974,7 @@ function AppScreens() {
       default:
         return (
           <MainMenu
-            onStartGame={() => { setDailySpec(null); navigateTo('game'); }}
+            onStartGame={fightChuck}
             onDeckBuilder={() => navigateTo('deck')}
             onCollection={() => navigateTo('collection')}
             onTutorial={() => setShowTutorial(true)}
@@ -1021,15 +1033,13 @@ function AppScreens() {
                     onStartGame={() => {
                       setShowTutorial(false);
                       setTutorialCompleted(true);
-                      setDailySpec(null);
-                      navigateTo('game');
+                      fightChuck();
                     }}
                     onReplayLesson={() => {
                       useGameStore.getState().replayFirstFight();
                       setShowTutorial(false);
                       setTutorialCompleted(true);
-                      setDailySpec(null);
-                      navigateTo('game');
+                      fightChuck();
                     }}
                   />
                 )}
@@ -1095,9 +1105,7 @@ function AppScreens() {
                     onClose={() => setShowChallenges(false)}
                     onFight={() => {
                       setShowChallenges(false);
-                      setDailySpec(null);
-                      setBrawl(null);
-                      navigateTo('game');
+                      fightChuck();
                     }}
                   />
                 )}
@@ -1115,6 +1123,7 @@ function AppScreens() {
                         crewName: fight.crew.name,
                         deck: resolveCrew(fight.crew, ALL_CARDS),
                       });
+                      setBrawl(null);
                       setShowDaily(false);
                       navigateTo('game');
                     }}
