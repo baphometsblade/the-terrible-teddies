@@ -1718,6 +1718,76 @@ describe('seeded ladder ghost', () => {
   });
 });
 
+// A fight the server locked is settled by its ticket, and the ticket is the
+// account's the fight was dealt for (GameBoard.twoTabs.test.jsx has the rest
+// of that rule). With the save in another account's hands, the result is not
+// sent in at all, and no receipt comes back for the newcomer to be shown.
+describe('a locked fight whose save another account has taken over', () => {
+  const playerIds = Array(10).fill(80);
+  const opponentIds = [101, 102, 103, 104, 105, 106, 108, 101];
+  const ghostIds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  const matchId = '11111111-1111-4111-8111-111111111111';
+  const locked = {
+    house: () => ({
+      deal: { player_ids: playerIds, opponent_ids: opponentIds, difficulty: 'easy', rule: 'standard', crew: 'the Proof Crew' },
+      props: {},
+    }),
+    ladder: () => ({
+      deal: {
+        player_ids: playerIds, opponent_ids: ghostIds, match_id: matchId, difficulty: 'normal',
+        rule: 'standard', ghost_deck: ghostIds, engine: HOUSE_ENGINE_VERSION,
+      },
+      props: {
+        brawl: {
+          matchId, rivalName: 'Ada', label: 'Saved deck',
+          cards: ghostIds.map((id) => ALL_CARDS.find((card) => card.id === id)),
+          onSettled: vi.fn(), onVerified: vi.fn(),
+        },
+      },
+    }),
+  };
+  const lose = async () => {
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+  };
+  const walkOut = async () => {
+    await act(async () => root.unmount());
+    root = createRoot(container);
+  };
+  afterEach(() => { useGameStore.setState({ ownerUserId: null }); });
+
+  it.each([
+    ['house', 'lost', lose],
+    ['ladder', 'lost', lose],
+    ['ladder', 'walked out on', walkOut],
+  ])('sends in no result for a %s fight that is %s', async (kind, _how, end) => {
+    const { deal, props } = locked[kind]();
+    houseDeal.current = { ticket_id: `${kind}-ticket`, seed: 11, kind, deal };
+    useGameStore.setState({ firstFightSeen: true, ownerUserId: 'account-x' });
+    const onBackToMenu = vi.fn();
+    await renderBoard({ onBackToMenu, ...props });
+
+    // The control: a fight still its own account's is sent in.
+    await end();
+    await act(async () => { await Promise.resolve(); });
+    expect(houseDeal.verified.map(([ticket]) => ticket)).toEqual([`${kind}-ticket`]);
+
+    houseDeal.verified.length = 0;
+    props.brawl?.onVerified.mockClear();
+    await walkOut();
+    await renderBoard({ onBackToMenu, ...props });
+    useGameStore.setState({ ownerUserId: 'account-y' });
+    await end();
+    await act(async () => { await Promise.resolve(); });
+    expect(houseDeal.verified).toEqual([]);
+    if (props.brawl) {
+      expect(props.brawl.onVerified).not.toHaveBeenCalled();
+      expect(props.brawl.onSettled).not.toHaveBeenCalled();
+    }
+    expect(container.querySelector('[role="dialog"][aria-label="Defeat"]')).toBeNull();
+  });
+});
+
 describe('felt-table stitched seam clearance', () => {
   it('gives the felt at least 14px horizontal padding on mobile so MomentumMeter and its glow ring stay inside the stitched seam', () => {
     const src = require('fs').readFileSync(require('path').resolve(__dirname, 'GameBoard.jsx'), 'utf8');

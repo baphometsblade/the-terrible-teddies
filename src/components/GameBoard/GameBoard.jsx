@@ -548,6 +548,29 @@ function syncLevelToServer() {
     .catch(err => console.error('Level sync failed:', err));
 }
 
+// Whether the save in the store is still the one a game was dealt from, given
+// the account it was dealt for. Asked before anything of a battle is booked or
+// sent, because a sign-in in another tab binds the device's one save to that
+// account, and this tab's store takes it up on the next return to the tab
+// (useRehydrateOnFocus), mid-battle included.
+//
+// A hidden tab's copy of the save can be older than the save: another tab may
+// have played on meanwhile, sat tonight's Nightly and been paid for it, or
+// signed someone else in. A tab closed from the tab strip fires pagehide
+// without coming back to the front, and Chuck's queued attacks can end a
+// battle in the background, so nothing has re-read the save, and one write
+// saves the whole copy over it. It is re-read first. With localStorage that is
+// done before rehydrate returns, as pagehide needs.
+//
+// A game dealt from a save nobody owned (null) is still the save's own once an
+// account has claimed it: bindToUser keeps such a save, and wipes any other.
+function saveStillBelongsTo(dealtFor) {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    useGameStore.persist?.rehydrate?.();
+  }
+  return dealtFor === null || useGameStore.getState().ownerUserId === dealtFor;
+}
+
 // The result panel's figures, from what recordBattleResult reported (or
 // nothing yet): the battle's XP and coins, addXP's account of the level, and
 // the Battle Pass tier either side of the XP. `stats` is the battle's own
@@ -946,9 +969,22 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // The xp/coins the abandonment loss actually granted, so a bfcache-restored
   // defeat screen can show real figures instead of zeros.
   const abandonRewardsRef = useRef(null);
-  // Set when a walk-away booked nothing because the save had changed hands
-  // (recordAbandonment), so a bfcache restore shows no defeat for it.
+  // The account this game was dealt for: the owner of the save its deck came
+  // from, noted at the deal. Who owns the save now is a different question
+  // (saveStillBelongsTo).
+  const dealtForRef = useRef(null);
+  // Set when the battle was over with the save in another account's hands, so
+  // nothing of it was booked or sent, for anyone. No defeat is shown for it on
+  // a bfcache restore, and nothing books it later.
   const strandedRef = useRef(false);
+  const strand = useCallback(() => {
+    strandedRef.current = true;
+    abandonHandledRef.current = true;
+    // Its recording goes too. Only a finished battle takes it, and a fight the
+    // server deals starts none of its own, so it would have been sent with the
+    // newcomer's next one.
+    takeHouseTape();
+  }, []);
   useEffect(() => {
     // Empty deps + reading the action through getState() means this effect never
     // re-runs, so it only tears down on a genuine unmount — never mid-battle
@@ -956,6 +992,20 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     const recordAbandonment = () => {
       const { gameOver: over, deckReady: ready, playerHealth: hp } = liveRef.current;
       if (over || !ready || abandonHandledRef.current) return;
+      // A save that has changed hands is not this battle's to book, and
+      // whoever is signed in now is not the one who walked away. Nor is a
+      // practice hand booked once its guest has an account, unless they said
+      // they were leaving it (walkedAwayRef): the account starts without a
+      // loss. Past here the save is current, and what is booked is what is
+      // still unbooked: a night another tab has booked stays booked
+      // (settleDaily books nothing, as nightlyAtStake says).
+      const ours = saveStillBelongsTo(dealtForRef.current);
+      const signedUp = practiceRef.current && !walkedAwayRef.current
+        && useGameStore.getState().ownerUserId !== dealtForRef.current;
+      if (!ours || signedUp) {
+        strand();
+        return;
+      }
       // A ladder ticket books the walk-away itself and does not pay the till,
       // the streak or the challenges. A locked deal is replayed; an old
       // client still attests. Either way it is one result.
@@ -963,24 +1013,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       abandonHandledRef.current = true;
       if (!rewardRef.current.settled) {
         settleRewardTicket(rewardRef.current, false, (id) => verifyHouseResult(id, []), closeRewardTicket).catch(() => {});
-      }
-      // A hidden tab's copy of the save can be older than the save: another
-      // tab may have played on meanwhile, sat tonight's Nightly and been paid
-      // for it. A tab closed from the tab strip fires pagehide without coming
-      // back to the front, so nothing re-read it (useRehydrateOnFocus), and
-      // the writes below save the whole copy. Re-read it first, then book
-      // what is still unbooked: a night another tab has booked stays booked
-      // (settleDaily books nothing, as nightlyAtStake says). With localStorage
-      // the re-read is done before rehydrate returns, as pagehide needs. A
-      // save that has changed hands meanwhile (a sign-in in another tab binds
-      // the device's save to that account) is not this battle's to book.
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-        const dealtFor = useGameStore.getState().ownerUserId;
-        useGameStore.persist?.rehydrate?.();
-        if (useGameStore.getState().ownerUserId !== dealtFor) {
-          strandedRef.current = true;
-          return;
-        }
       }
       settleDaily(false);
       const stats = battleStatsRef.current;
@@ -1015,8 +1047,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       if (liveRef.current.gameOver) return;
       // A walk-away that booked nothing, because the save had changed hands,
       // has no defeat to show. Nor is the battle played on: all it could book
-      // now would land in the other account's save. The board is left.
-      if (strandedRef.current) {
+      // now would land in the other account's save. The board is left. So is
+      // one whose walk-away was booked, if the save has changed hands since:
+      // the defeat is not the newcomer's to be shown.
+      if (strandedRef.current || !saveStillBelongsTo(dealtForRef.current)) {
         clearAllTimeouts();
         onBackToMenuRef.current?.();
         return;
@@ -1051,10 +1085,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       if (practiceRef.current && !walkedAwayRef.current) return;
       recordAbandonment();
     };
-    // clearAllTimeouts, showLevelUp and settleResultCopy are stable
+    // clearAllTimeouts, showLevelUp, settleResultCopy and strand are stable
     // useCallbacks (their own dependencies never change), so this still runs
     // once.
-  }, [clearAllTimeouts, showLevelUp, settleResultCopy]);
+  }, [clearAllTimeouts, showLevelUp, settleResultCopy, strand]);
 
   // Giving up a live battle asks first (LeaveBattleDialog). `leaveMode` is
   // which control asked — 'leave' ("← Menu") or 'concede' — or null.
@@ -1364,7 +1398,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     (async () => {
     barRef.current = { playerCut: 0, opponentCut: 0, playerTab: 0, opponentTab: 0 };
     fightRef.current = null;
-    const { currentDeck, difficulty: aiDifficulty } = useGameStore.getState();
+    const { currentDeck, difficulty: aiDifficulty, ownerUserId } = useGameStore.getState();
+    dealtForRef.current = ownerUserId;
     const brawlSpec = brawlRef.current;
     const ruleNow = (dailyRef.current || brawlSpec) ? STANDARD_RULE : readHouseRule();
     let issued = null;
@@ -1621,7 +1656,17 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // lethal (both reach 0 in the same commit) counts as a win for the player who
   // dealt it, rather than an unconditional loss.
   useEffect(() => {
-    if (gameOver) return;
+    if (gameOver || strandedRef.current) return;
+    if (opponentHealth > 0 && playerHealth > 0) return;
+    // The save has changed hands since the deal. A result no save recorded is
+    // not shown, any more than it is after a walk-away (see onPageShow): the
+    // board is left.
+    if (!saveStillBelongsTo(dealtForRef.current)) {
+      clearAllTimeouts();
+      strand();
+      onBackToMenuRef.current?.();
+      return;
+    }
     if (opponentHealth <= 0) {
       clearAllTimeouts(); // cancel any queued opponent-turn steps
       setGameOver(true);
@@ -1730,7 +1775,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         }
       }
     }
-  }, [playerHealth, opponentHealth, gameOver, playSound, recordBattleResult, clearAllTimeouts, showLevelUp, settleResultCopy, settleOneMore]);
+  }, [playerHealth, opponentHealth, gameOver, playSound, recordBattleResult, clearAllTimeouts, showLevelUp, settleResultCopy, settleOneMore, strand]);
 
   // Chuck starts sweating when he's nearly unstuffed — once per game.
   useEffect(() => {
@@ -2078,7 +2123,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const finishFirstFight = () => {
     if (!coachArmed) return;
     setCoachArmed(false);
-    markFirstFightSeen();
+    // The lesson was the dealt-for account's. Another one that has the save
+    // now has not had it.
+    if (saveStillBelongsTo(dealtForRef.current)) markFirstFightSeen();
   };
 
   const selectCardForAttack = (card) => {

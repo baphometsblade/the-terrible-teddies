@@ -1,14 +1,16 @@
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { MODIFIERS } from '@/lib/dailyFight';
 
 // The board's sound and server sync are side effects these tests have no use
-// for (as in GameBoard.test.jsx).
+// for (as in GameBoard.test.jsx). What would have been sent is kept: nothing
+// of one account's battle may go to the server under another's name.
 vi.mock('@/utils/sounds', () => ({ playSound: () => {} }));
+const serverSyncs = vi.hoisted(() => []);
 vi.mock('../../utils/supabaseClient', () => ({
-  syncBattleResult: () => Promise.resolve(),
-  syncPlayerLevel: () => Promise.resolve(),
+  syncBattleResult: (...args) => { serverSyncs.push(['syncBattleResult', ...args]); return Promise.resolve(); },
+  syncPlayerLevel: (...args) => { serverSyncs.push(['syncPlayerLevel', ...args]); return Promise.resolve(); },
 }));
 vi.mock('@/lib/celebrate', () => ({ celebrate: vi.fn() }));
 vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
@@ -19,6 +21,8 @@ vi.mock('@/lib/replay/client', () => ({
 
 import GameBoard from './GameBoard';
 import { useGameStore, ALL_CARDS } from '../../stores/gameStore';
+import { useRehydrateOnFocus } from '../../hooks/useRehydrateOnFocus';
+import { takeHouseTape } from '@/lib/replay/houseTape';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -43,6 +47,7 @@ const hide = () => Object.defineProperty(document, 'visibilityState', { value: '
 
 beforeEach(() => {
   localStorage.clear();
+  serverSyncs.length = 0;
   // This module's store is tab A. Its save is in storage, as every set puts it.
   useGameStore.setState(useGameStore.getInitialState(), true);
   useGameStore.setState({
@@ -233,5 +238,338 @@ describe('a hidden tab that gives up its battle', () => {
     localStorage.setItem(KEY, JSON.stringify({ ...raw, state: { ...raw.state, coins: 777, cardPacks: 4 } }));
     useGameStore.persist.rehydrate();
     expect(useGameStore.getState()).toMatchObject({ coins: 777, cardPacks: 4 });
+  });
+});
+
+// Whose battle it is. The store is no witness: every return to the tab puts
+// whatever save the device holds into it, mid-battle included
+// (useRehydrateOnFocus), and a sign-in in another tab makes that another
+// account's. So a glance back at this tab was enough for the battle to pass
+// for the newcomer's: closed, left or played out, it was booked on their save
+// and sent to the server under their name. The board goes by the account it
+// was dealt for instead, and a battle whose save has changed hands is booked
+// for nobody and leaves the board.
+describe('a battle whose save another account has taken over', () => {
+  // App's part, as far as the board can tell: the save re-read on each return
+  // to the tab, and the menu once the board has been left.
+  const left = vi.fn();
+  function Bar(props) {
+    useRehydrateOnFocus();
+    const [playing, setPlaying] = useState(true);
+    if (!playing) return <p>Menu</p>;
+    return <GameBoard {...props} onBackToMenu={() => { left(); setPlaying(false); }} />;
+  }
+  const button = (name) => [...container.querySelectorAll('button')].find((b) => b.textContent.trim() === name);
+  const press = (el) => act(async () => { el.click(); });
+  const panel = () => container.querySelector('[role="dialog"][aria-label="Defeat"], [role="dialog"][aria-label="Victory"]');
+  const deal = async (props = {}) => {
+    await act(async () => { root.render(<Bar {...props} />); });
+    mounted = true;
+    if (button('Keep hand')) await press(button('Keep hand'));
+  };
+  const hideTab = async () => {
+    hide();
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  };
+  // The player looks at this tab again, and the store takes the device's save.
+  const lookBack = async () => {
+    delete document.visibilityState;
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  };
+  // Another tab, where the device's save passes to `uid`, who plays a battle.
+  const signInElsewhere = async (uid) => {
+    let tabB;
+    await act(async () => { tabB = await openTabB(); });
+    tabB.getState().bindToUser(uid);
+    tabB.getState().recordBattleResult(true, 12, 0, 20, 3, 0);
+    return stored();
+  };
+  // Account X's battle, and account Y signed in on the device since. The tab
+  // has been looked at again, so its store is Y's.
+  const handOver = async () => {
+    await hideTab();
+    const theirs = await signInElsewhere('account-y');
+    expect(theirs).toMatchObject({ ownerUserId: 'account-y', totalBattles: 1, totalWins: 1, currentWinStreak: 1 });
+    await lookBack();
+    expect(useGameStore.getState().ownerUserId).toBe('account-y');
+    return theirs;
+  };
+  const concede = async () => {
+    await press(container.querySelector('button[title="Concede"]'));
+    await press(button('Concede — counts as a loss'));
+  };
+  // One swing from over: both sides on 1 HP, a crew that cannot hit back, and
+  // a hand of Bar-Fight Barrys.
+  const pushovers = [0, 1, 2].map((n) => ({
+    id: 990 + n, name: 'Test Pushover', attack: 0, defense: 1, type: 'action', cost: n ? 99 : 1,
+    ability: 'none', rarity: 'common',
+  }));
+  const shortNight = {
+    key: TONIGHT,
+    modifier: { ...MODIFIERS.find((mod) => mod.id === 'open-bar'), startingHealth: 1 },
+    crewName: 'The Door Staff',
+    deck: pushovers,
+  };
+  const waitFor = async (done, what) => {
+    for (let waited = 0; !done() && waited < 8000; waited += 100) {
+      await act(() => new Promise((resolve) => { setTimeout(resolve, 100); }));
+    }
+    expect(done(), what).toBeTruthy();
+  };
+  // Up to the swing that wins it: Barry is on the table and ready.
+  const readyToWin = async () => {
+    await waitFor(() => button('End Turn'), 'the turn never came');
+    await press(container.querySelector('[aria-label="Play Bar-Fight Barry"]'));
+    await press(button('End Turn'));
+    await waitFor(() => !button('End Turn'), 'Chuck never took his turn');
+    await waitFor(() => button('End Turn'), 'the turn never came back');
+  };
+  const swing = async () => {
+    await press(container.querySelector('[aria-label="Select Bar-Fight Barry to attack"]'));
+    await press(container.querySelector('[data-field="opponent"]'));
+  };
+
+  beforeEach(() => {
+    left.mockClear();
+    useGameStore.setState({
+      ownerUserId: 'account-x', currentWinStreak: 3, totalBattles: 9, totalWins: 9, totalLosses: 0,
+      currentDeck: [4, 4, 4, 4, 4, 4],
+    });
+  });
+
+  it.each([
+    ['is closed from the tab strip', () => { window.dispatchEvent(new Event('pagehide')); }],
+    ['has its board taken away', () => { root.unmount(); mounted = false; }],
+  ])('books nothing when the tab is glanced at, hidden again, and %s', async (_how, go) => {
+    await deal({ daily: nightly });
+    const theirs = await handOver();
+    await hideTab();
+
+    let after;
+    act(() => { go(); after = stored(); });
+    expect(after).toEqual(theirs);
+    expect(serverSyncs).toEqual([]);
+  });
+
+  it.each([
+    ['the player leaves for the menu', async () => {
+      await press(button('← Menu'));
+      await press(button('Concede — counts as a loss'));
+      expect(container.textContent).toBe('Menu');
+    }],
+    ['the page is reloaded', async () => { await act(async () => { window.dispatchEvent(new Event('pagehide')); }); }],
+    ['the board is taken away', async () => { await act(async () => root.unmount()); mounted = false; }],
+  ])('books nothing when the tab is in view and %s', async (_how, go) => {
+    await deal({ daily: nightly });
+    const theirs = await handOver();
+    await go();
+    expect(stored()).toEqual(theirs);
+    expect(serverSyncs).toEqual([]);
+  });
+
+  // No save has the result, so there is no result to show.
+  it('leaves the board, with no Defeat, when the battle is then lost', async () => {
+    await deal({ daily: nightly });
+    const theirs = await handOver();
+    await concede();
+    expect(panel()).toBeNull();
+    expect(left).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toBe('Menu');
+    expect(stored()).toEqual(theirs);
+    expect(serverSyncs).toEqual([]);
+  });
+
+  it('leaves the board, with no Victory, when the battle is then won', { timeout: 30_000 }, async () => {
+    await deal({ daily: shortNight });
+    await readyToWin();
+    const theirs = await handOver();
+    await swing();
+    await waitFor(() => left.mock.calls.length > 0 || panel(), 'the battle never ended');
+    expect(panel()).toBeNull();
+    expect(left).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toBe('Menu');
+    expect(stored()).toEqual(theirs);
+    expect(serverSyncs).toEqual([]);
+  });
+
+  // The control for the one above: the same win, on a save still its own.
+  it('books the same win once, with its Nightly, when the save is still its own', { timeout: 30_000 }, async () => {
+    await deal({ daily: shortNight });
+    await readyToWin();
+    await hideTab();
+    await lookBack();
+    await swing();
+    await waitFor(panel, 'the battle never ended');
+    expect(panel().getAttribute('aria-label')).toBe('Victory');
+    expect(stored()).toMatchObject({
+      ownerUserId: 'account-x', totalBattles: 10, totalWins: 10, currentWinStreak: 4,
+      dailyKey: TONIGHT, dailyResult: 'win', dailyStreak: 3,
+    });
+    expect(serverSyncs.map(([name, ...args]) => [name, args.at(-1)])).toEqual([
+      ['syncBattleResult', 'account-x'], ['syncPlayerLevel', 'account-x'],
+    ]);
+    expect(left).not.toHaveBeenCalled();
+  });
+
+  // Chuck's queued attacks still land in a tab in the background, and can end
+  // the battle there. Nothing has re-read the save, so this tab's copy is the
+  // old account's, and one write of it would replace the newcomer's whole
+  // save. (Conceded here, for a finish that can be asked for.)
+  it('writes nothing over the newcomer\'s save when the battle ends in the background', async () => {
+    await deal();
+    await hideTab();
+    const theirs = await signInElsewhere('account-y');
+    expect(useGameStore.getState().ownerUserId).toBe('account-x');
+    await concede();
+    expect(stored()).toEqual(theirs);
+    expect(panel()).toBeNull();
+    expect(left).toHaveBeenCalledTimes(1);
+    expect(serverSyncs).toEqual([]);
+  });
+
+  // The same finish with nobody else signed in: booked, on top of what the
+  // other tab earned meanwhile.
+  it('books a battle that ends in the background on top of what another tab has earned since', async () => {
+    await deal();
+    await hideTab();
+    const since = await signInElsewhere('account-x');
+    expect(since).toMatchObject({ ownerUserId: 'account-x', totalBattles: 10, totalWins: 10 });
+    await concede();
+    expect(stored()).toMatchObject({
+      ownerUserId: 'account-x', totalBattles: 11, totalWins: 10, totalLosses: 1, currentWinStreak: 0,
+    });
+    expect(panel()).not.toBeNull();
+  });
+
+  // The ladder takes its own result, from whoever is signed in.
+  it.each([
+    ['left', async () => {
+      await press(button('← Menu'));
+      await press(button('Concede — counts as a loss'));
+    }],
+    ['lost', concede],
+  ])('reports no ladder result under the newcomer\'s name when a brawl is %s', async (_how, end) => {
+    const onSettled = vi.fn();
+    await deal({
+      brawl: { matchId: 'match-1', rivalName: 'Ada', label: 'Saved deck', cards: pushovers, faceHp: 5, onSettled },
+    });
+    const theirs = await handOver();
+    await end();
+    expect(onSettled).not.toHaveBeenCalled();
+    expect(container.textContent).toBe('Menu');
+    expect(stored()).toEqual(theirs);
+  });
+
+  // The first-fight lesson is the save's to remember, and the newcomer has
+  // not had it.
+  it('does not mark the first-fight lesson as had on the newcomer\'s save', async () => {
+    useGameStore.setState({ firstFightSeen: false, totalBattles: 0, totalWins: 0 });
+    await deal();
+    expect(container.querySelector('[data-first-fight]')).not.toBeNull();
+    const theirs = await handOver();
+    expect(theirs.firstFightSeen).toBe(false);
+    await press(button('Skip'));
+    expect(container.querySelector('[data-first-fight]')).toBeNull();
+    expect(stored()).toEqual(theirs);
+  });
+
+  // The recording is dropped too. Only a finished battle takes it, and a fight
+  // the server deals starts none of its own, so left where it was it went out
+  // with the newcomer's next one.
+  it('drops the recording of the battle', async () => {
+    await deal();
+    await handOver();
+    await press(button('← Menu'));
+    await press(button('Concede — counts as a loss'));
+    expect(container.textContent).toBe('Menu');
+    expect(takeHouseTape()).toBeNull();
+  });
+
+  // A walk-away booked while the save was still its own account's, whose page
+  // then comes back from the back/forward cache on a device that is not.
+  it('shows the newcomer no Defeat for a walk-away its own account was charged for', async () => {
+    await deal();
+    await hideTab();
+    act(() => { window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })); });
+    expect(stored()).toMatchObject({ ownerUserId: 'account-x', totalBattles: 10, totalLosses: 1 });
+    const theirs = await signInElsewhere('account-y');
+    await lookBack();
+    await act(async () => {
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    });
+    expect(panel()).toBeNull();
+    expect(left).toHaveBeenCalledTimes(1);
+    expect(stored()).toEqual(theirs);
+  });
+
+  // Play Again deals a new game, from the save there is now.
+  it('gives Play Again\'s game to the account whose save it is dealt from', async () => {
+    await deal();
+    await concede();
+    expect(stored()).toMatchObject({ ownerUserId: 'account-x', totalBattles: 10, totalLosses: 1 });
+    const theirs = await handOver();
+    serverSyncs.length = 0;
+
+    await press(button('Play Again'));
+    if (button('Keep hand')) await press(button('Keep hand'));
+    await concede();
+    expect(panel()).not.toBeNull();
+    expect(stored()).toMatchObject({
+      ownerUserId: 'account-y', totalBattles: theirs.totalBattles + 1, totalLosses: 1, totalWins: theirs.totalWins,
+    });
+    expect(serverSyncs.map(([name, ...args]) => [name, args.at(-1)])).toEqual([
+      ['syncBattleResult', 'account-y'], ['syncPlayerLevel', 'account-y'],
+    ]);
+    expect(left).not.toHaveBeenCalled();
+  });
+
+  // A save nobody owned is kept by the first account to sign in (bindToUser),
+  // so its battle is that account's: the same save, now with a name on it.
+  describe('and a save that had no owner', () => {
+    beforeEach(() => { useGameStore.setState({ ownerUserId: null }); });
+
+    it.each([
+      ['closed in the background', async () => {
+        act(() => { window.dispatchEvent(new Event('pagehide')); });
+      }],
+      ['closed in the background after a glance', async () => {
+        await lookBack();
+        await hideTab();
+        act(() => { window.dispatchEvent(new Event('pagehide')); });
+      }],
+      ['left', async () => {
+        await lookBack();
+        await press(button('← Menu'));
+        await press(button('Concede — counts as a loss'));
+      }],
+      ['lost', async () => {
+        await lookBack();
+        await concede();
+        expect(panel()).not.toBeNull();
+      }],
+    ])('books the battle once for the account that has claimed it when it is %s', async (_how, end) => {
+      await deal();
+      await hideTab();
+      const claimed = await signInElsewhere('account-x');
+      expect(claimed).toMatchObject({ ownerUserId: 'account-x', totalBattles: 10, totalWins: 10 });
+      await end();
+      expect(stored()).toMatchObject({
+        ownerUserId: 'account-x', totalBattles: 11, totalWins: 10, totalLosses: 1, currentWinStreak: 0,
+      });
+      expect(serverSyncs.map(([name, ...args]) => [name, args.at(-1)])).toEqual([
+        ['syncBattleResult', 'account-x'], ['syncPlayerLevel', 'account-x'],
+      ]);
+    });
+
+    // Except the guest's practice hand, given up because the account exists
+    // now: it starts without a loss.
+    it('books no loss for a practice hand closed after its guest has signed up', async () => {
+      await deal({ practice: true });
+      await hideTab();
+      const claimed = await signInElsewhere('account-x');
+      act(() => { window.dispatchEvent(new Event('pagehide')); });
+      expect(stored()).toEqual(claimed);
+      expect(serverSyncs).toEqual([]);
+    });
   });
 });
