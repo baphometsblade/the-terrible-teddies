@@ -1356,6 +1356,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // which says everything anyway.
   useEffect(() => {
     if (gameOver) {
+      // The board stays mounted under the result dialog, so Play Again is not
+      // the only end of a fight. A model line still in flight must not land
+      // on the finished log.
+      retireBooth();
       dismissToasts();
       // Game over cancels every tracked timer, these effects' removal among
       // them, so they would otherwise stay drawn under the result dialog.

@@ -70,6 +70,21 @@ describe('booth remark guard', () => {
     expect(remarkFromModel({
       candidates: [{ content: { parts: [{ text: 'Still filthy at 18 years old.' }] } }],
     })).toEqual({ line: 'Still filthy at 18 years old.' });
+    expect(remarkFromModel({
+      candidates: [{ content: { parts: [{ text: 'A twelve-year-old line stays out.' }] } }],
+    })).toEqual({ line: null });
+    expect(remarkFromModel({
+      candidates: [{ content: { parts: [{ text: 'Nobody under 18 belongs here.' }] } }],
+    })).toEqual({ line: null });
+    expect(remarkFromModel({
+      candidates: [{ content: { parts: [{ text: 'The cub gets what it deserves.' }] } }],
+    })).toEqual({ line: null });
+    expect(remarkFromModel({
+      candidates: [{ content: { parts: [{ text: 'A schoolgirl at the bar tonight.' }] } }],
+    })).toEqual({ line: null });
+    expect(remarkFromModel({
+      candidates: [{ content: { parts: [{ text: 'A nonconsensual finish, they said.' }] } }],
+    })).toEqual({ line: null });
   });
 
   it('never writes the Gemini secret into the function source as a query key', () => {

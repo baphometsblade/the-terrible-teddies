@@ -122,8 +122,26 @@ describe('model age floor', () => {
     expect(acceptBoothLine('Aged 16 stays out of the log.')).toBeNull();
     expect(acceptBoothLine('Still filthy at 18 years old.')).toBe('Still filthy at 18 years old.');
     expect(acceptBoothLine('Still filthy at 21-year-old heat.')).toBe('Still filthy at 21-year-old heat.');
+    expect(acceptBoothLine('Still filthy at eighteen years old.')).toBe('Still filthy at eighteen years old.');
     expect(acceptBoothLine('A 12-year-old knows how to take it.')).toBeNull();
+    expect(acceptBoothLine('A 12 years of age line stays out.')).toBeNull();
+    expect(acceptBoothLine('A twelve-year-old line stays out.')).toBeNull();
+    expect(acceptBoothLine('Aged twelve stays out of the log.')).toBeNull();
+    expect(acceptBoothLine('Nobody under 18 belongs in this log.')).toBeNull();
     expect(acceptBoothLine('Right in the stitching.')).toBe('Right in the stitching.');
+  });
+
+  it('rejects child-coded and non-consent wording the canned floors already name', () => {
+    expect(acceptBoothLine('The cub gets what it deserves.')).toBeNull();
+    expect(acceptBoothLine('That teen knows the back room.')).toBeNull();
+    expect(acceptBoothLine('A schoolgirl at the bar tonight.')).toBeNull();
+    expect(acceptBoothLine('A nonconsensual finish, they said.')).toBeNull();
+    expect(acceptBoothLine('Consent is sexy. So is the uppercut.')).toBe('Consent is sexy. So is the uppercut.');
+    for (const book of Object.values(BOOTH)) {
+      for (const lines of Object.values(book)) {
+        for (const line of lines) expect(acceptBoothLine(line), line).toBe(line);
+      }
+    }
   });
 
   it('falls back when the model line names an age under 18', async () => {
@@ -178,6 +196,11 @@ describe('noteBooth', () => {
     expect(logged).toHaveLength(1);
     expect(logged[0].startsWith('Booth: "')).toBe(true);
     expect(last.current).toBe(logged[0].slice('Booth: "'.length, -1));
+  });
+
+  it('retires in-flight remarks when the fight ends, not only on the next deal', () => {
+    const src = readFileSync(resolve(process.cwd(), 'src/components/GameBoard/GameBoard.jsx'), 'utf8');
+    expect(src).toMatch(/if \(gameOver\) \{[\s\S]*?retireBooth\(\);\n\s*dismissToasts\(\);/);
   });
 
   it('drops a late model line once the fight has moved on', async () => {

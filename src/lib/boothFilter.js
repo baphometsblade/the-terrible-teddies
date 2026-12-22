@@ -23,19 +23,27 @@ export const BOOTH_FLOOR = new RegExp(
     'bearly legal',
     'guard cub',
     '\\bviolator\\b',
-    '\\b(child|children|kid|kids|minor|minors|underage|toddler|infant|preteen)\\b',
+    // Child-coded in this teddy game: cubs were removed for that reason, and
+    // the card floors already ban teen, school, loli, shota and jailbait.
+    '\\b(child|children|kid|kids|cubs?|minor|minors|underage|toddler|infant|preteen|teen|teens|teenage|teenaged|teenagers?|schoolgirls?|schoolboys?|schoolkids?|loli|shota|jailbait|ageplay)\\b',
     '\\b(rape|raped|raping)\\b',
+    'non[\\s-]?consensual',
+    'non[\\s-]?consent\\b',
   ].join('|'),
   'i',
 );
 
-// Numeric ages under 18, hyphenated or spaced: "12-year-old", "12 year old",
-// "12yo". 18 and over stay. A bare number is not an age.
+// Ages under 18: digits or words, hyphenated or spaced, including
+// "12 years of age" and "under 18". 18 and over stay. A bare number is not
+// an age, and "one must" is not an age either.
+const AGE_UNDER_18 = '(?:0?[0-9]|1[0-7]|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen)';
 const MINOR_AGE = new RegExp(
   [
-    '\\b(?:0?[0-9]|1[0-7])(?:\\s*[-\\u2013]?\\s*|\\s+)(?:years?|yrs?)(?:\\s*[-\\u2013]?\\s*|\\s+)olds?\\b',
-    '\\b(?:0?[0-9]|1[0-7])\\s*[-\\u2013]?\\s*y\\/?o\\b',
-    '\\b(?:age|aged)\\s+(?:0?[0-9]|1[0-7])\\b',
+    `\\b${AGE_UNDER_18}(?:\\s*[-\\u2013]?\\s*|\\s+)(?:years?|yrs?)(?:\\s*[-\\u2013]?\\s*|\\s+)olds?\\b`,
+    `\\b${AGE_UNDER_18}\\s*[-\\u2013]?\\s*y\\/?o\\b`,
+    `\\b(?:age|aged)\\s+${AGE_UNDER_18}\\b`,
+    `\\b${AGE_UNDER_18}\\s+years?\\s+of\\s+age\\b`,
+    '\\bunder\\s+(?:18|eighteen)\\b',
   ].join('|'),
   'i',
 );

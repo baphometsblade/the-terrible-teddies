@@ -101,7 +101,7 @@ export function noteBooth(addToLog, lastRef) {
   });
 }
 
-/** Drop any model line still in flight. Play Again and leaving the board call this. */
+/** Drop any model line still in flight. Game over, Play Again, and leaving the board call this. */
 export function retireBooth() {
   boothEpoch += 1;
 }
