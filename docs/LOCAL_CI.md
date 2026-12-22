@@ -111,7 +111,9 @@ Local equivalent of `.github/workflows/deploy-supabase.yml`. It applies
 migration files newer than `BASELINE=20261107160000` that are not already
 recorded on the project (matched by the name suffix after the timestamp),
 posting each `{query, name}` to the Supabase Management API in version
-order and stopping on the first failure. It then deploys Edge Functions
+order and stopping on the first failure. A file with a line starting
+`-- HOLD:` has to wait for the site and the functions, so it is named and
+left alone until you pass `--include-held`. The script then deploys Edge Functions
 with `supabase functions deploy --project-ref $PROJECT_REF --use-api`
 (or `npx supabase` if the CLI is not already on your `PATH`).
 

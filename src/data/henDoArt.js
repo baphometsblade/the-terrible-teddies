@@ -27,10 +27,10 @@ export const HEN_DO_ART = {
     scene: 'Frozen crown of liquor bursting around her on black, boa swinging.',
   },
   'hd-lap': {
-    medium: 'Rococo plush portrait',
+    medium: 'Rococo garden oil',
     fur: 'rose gold',
-    visual: 'adult chubby bear in a frilly powder-blue gown on a gilded rope swing',
-    scene: 'Swinging high in a rose garden, one satin slipper about to fly.',
+    visual: 'stout middle-aged bear, silver muzzle, reading glasses, claret velvet gown, big glass of gin',
+    scene: 'Planted on a gilded garden swing like a bar stool at dusk, glaring, giving nobody a turn.',
   },
   'hd-bree': {
     medium: '80s prom photo',
@@ -41,8 +41,8 @@ export const HEN_DO_ART = {
   'hd-honour': {
     medium: 'Delft tile painting',
     fur: 'pale yellow',
-    visual: 'adult rumpled bear in a maid\'s apron and crooked tiara, chin on her paw',
-    scene: 'Lying on a patterned carpet arguing with it as an empty glass rolls away.',
+    visual: 'adult heavy bear in a long plain satin bridesmaid gown, one high heel on, one lost',
+    scene: 'Slumped snoring against a banquet table leg, one paw still making her point, champagne bottle empty.',
   },
   'hd-petra': {
     medium: 'Vienna Secession gold-leaf painting',

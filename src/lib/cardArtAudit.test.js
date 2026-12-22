@@ -5,7 +5,7 @@ import { ALL_CARDS } from '@/stores/gameStore';
 import { OPPONENT_GOONS } from '@/utils/opponentDeck';
 import { BOSS_CARD } from '@/lib/houseRules';
 import { cardArtId, fullArtUrl, thumbUrl } from './preloadArt';
-import { PICTURES_OUT, pictureIsOut } from '@/data/picturesOut';
+import { PICTURES_OUT, PICTURE_TAKES, pictureIsOut, pictureTake } from '@/data/picturesOut';
 
 // Every card the game can put on screen, including modules that export a
 // *Cards array (the lo- / hd- / ma- sets land that way) and the goons and
@@ -71,8 +71,8 @@ describe('every registered card resolves to same-origin art', () => {
 
   it.each(hung.map((card) => [String(card.id), card]))('%s has a safe same-origin path', (id) => {
     expect(cardArtId(id)).toBe(id);
-    expect(thumbUrl(id)).toBe(`/cards/thumbs/${id}.webp`);
-    expect(fullArtUrl(id)).toBe(`/cards/${id}.webp`);
+    expect(thumbUrl(id)).toBe(`/cards/thumbs/${id}.webp${pictureTake(id)}`);
+    expect(fullArtUrl(id)).toBe(`/cards/${id}.webp${pictureTake(id)}`);
     expect(thumbUrl(id).startsWith('/cards/')).toBe(true);
     expect(fullArtUrl(id).includes('..')).toBe(false);
   });
@@ -135,6 +135,16 @@ describe('a picture that is away being redrawn', () => {
       }
       expect(thumbUrl(id), id).toBeNull();
       expect(fullArtUrl(id), id).toBeNull();
+    }
+  });
+});
+
+describe('a picture on its second take or later', () => {
+  it('is a card in the game whose picture is up, on a whole number above one', () => {
+    for (const [id, take] of Object.entries(PICTURE_TAKES)) {
+      expect(registered.some((card) => String(card.id) === id), id).toBe(true);
+      expect(pictureIsOut(id), id).toBe(false);
+      expect(Number.isInteger(take) && take > 1, `${id}: ${take}`).toBe(true);
     }
   });
 });

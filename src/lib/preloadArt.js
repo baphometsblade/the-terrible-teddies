@@ -2,12 +2,12 @@
 // down, so the first hand is not a row of empty frames. Thumbs only: the
 // board draws those, and the full plates are several times the size.
 
-import { pictureIsOut } from '@/data/picturesOut';
+import { pictureIsOut, pictureTake } from '@/data/picturesOut';
 
 // A card id is a positive integer, or an expansion slug such as ma-1.
 // Anything else (a path, a blank, a joke string) is not a file we will ask for.
 const SLUG = /^[a-z]{2,6}-[a-z0-9-]{1,40}$/;
-const THUMB = /^\/cards\/thumbs\/(\d+|[a-z]{2,6}-[a-z0-9-]{1,40})\.(?:webp|avif)$/;
+const THUMB = /^\/cards\/thumbs\/(\d+|[a-z]{2,6}-[a-z0-9-]{1,40})\.(?:webp|avif)(?:\?take=\d+)?$/;
 
 // Every card picture ships as WebP, and its small sizes also as AVIF
 // (about a fifth smaller at better fidelity; scripts/lib/card-art-variants.mjs).
@@ -63,7 +63,7 @@ const pictureStem = (id) => (pictureIsOut(id) ? null : cardArtId(id));
  */
 export const thumbUrl = (id, format = preferredArtFormat()) => {
   const safe = pictureStem(id);
-  return safe ? `/cards/thumbs/${safe}.${format === 'avif' ? 'avif' : 'webp'}` : null;
+  return safe ? `/cards/thumbs/${safe}.${format === 'avif' ? 'avif' : 'webp'}${pictureTake(id)}` : null;
 };
 
 /**
@@ -74,12 +74,20 @@ export const thumbUrl = (id, format = preferredArtFormat()) => {
 export const cardArtSources = (id) => {
   const safe = pictureStem(id);
   if (!safe) return null;
+  const take = pictureTake(id);
   return {
-    thumb: { avif: `/cards/thumbs/${safe}.avif`, webp: `/cards/thumbs/${safe}.webp` },
-    mid: { avif: `/cards/mid/${safe}.avif`, webp: `/cards/mid/${safe}.webp` },
-    full: { webp: `/cards/${safe}.webp` },
+    thumb: { avif: `/cards/thumbs/${safe}.avif${take}`, webp: `/cards/thumbs/${safe}.webp${take}` },
+    mid: { avif: `/cards/mid/${safe}.avif${take}`, webp: `/cards/mid/${safe}.webp${take}` },
+    full: { webp: `/cards/${safe}.webp${take}` },
   };
 };
+
+/**
+ * Whether a path a card spells out for itself (art, artThumb) is the house's
+ * own file. The sets write the plain path; the house address may carry the
+ * take of a redrawn picture, and it is the house address that is asked for.
+ */
+export const isHouseFile = (path, houseUrl) => !path || path === houseUrl.split('?')[0];
 
 // The pixel widths of each size, for srcset.
 export const ART_WIDTHS = { thumb: 192, mid: 480, full: 768 };
@@ -94,7 +102,7 @@ export function responsiveThumb(id, artThumb, sizes = '(min-width: 640px) 140px,
   if (pictureIsOut(id)) return null;
   const house = cardArtSources(id);
   const houseThumb = house?.thumb.webp;
-  const useHouse = Boolean(house) && (!artThumb || artThumb === houseThumb);
+  const useHouse = Boolean(house) && isHouseFile(artThumb, houseThumb);
   const src = useHouse ? houseThumb : (artThumb || houseThumb);
   if (!src) return null;
   return {
@@ -112,7 +120,7 @@ export function responsiveThumb(id, artThumb, sizes = '(min-width: 640px) 140px,
 /** The full-plate URL for a card id, or null when it has no picture. */
 export const fullArtUrl = (id) => {
   const safe = pictureStem(id);
-  return safe ? `/cards/${safe}.webp` : null;
+  return safe ? `/cards/${safe}.webp${pictureTake(id)}` : null;
 };
 
 /**

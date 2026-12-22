@@ -21,7 +21,7 @@ script reads and encodes as UTF-8 explicitly so the number it prints is real.
 
 Usage
 -----
-    pip install tokenizers
+    pip install 'tokenizers<1'     # 1.0 dropped the calls used here
     npm run art:tokens
 
 Exits non-zero if any prompt exceeds the limit, so it can gate an art run.
@@ -35,7 +35,7 @@ LIMIT = 77  # CLIP's context window, BOS and EOS included
 MODEL = "openai/clip-vit-large-patch14"
 
 
-def dump_prompts() -> dict[int, str]:
+def dump_prompts() -> dict[str, str]:
     """Get the prompts from the generator itself, so this can never drift from
     what actually gets sent to the endpoint."""
     # On Windows npx is npx.cmd, and CreateProcess will not find it from the
@@ -51,9 +51,10 @@ def dump_prompts() -> dict[int, str]:
     text = proc.stdout.decode("utf-8")
     prompts = {}
     for line in text.splitlines():
-        m = re.match(r"^#(\d+) \[seed \d+\] (.*)$", line)
+        # Ids are numbers for the first cards and names for the sets (hd-lap).
+        m = re.match(r"^#([\w-]+) \[seed \d+\] (.*)$", line)
         if m:
-            prompts[int(m.group(1))] = m.group(2)
+            prompts[m.group(1)] = m.group(2)
     return prompts
 
 
@@ -61,7 +62,7 @@ def main() -> int:
     try:
         from tokenizers import Tokenizer
     except ImportError:
-        print("needs the tokenizers package:  pip install tokenizers", file=sys.stderr)
+        print("needs the tokenizers package:  pip install 'tokenizers<1'", file=sys.stderr)
         return 2
 
     tok = Tokenizer.from_pretrained(MODEL)
@@ -83,7 +84,7 @@ def main() -> int:
         print(f"\n{len(over)} prompt(s) OVER the limit — their scene tails are being discarded:")
         for cid, n in over:
             print(f"  #{cid}: {n} tokens ({n - LIMIT} over)")
-        print("\nReword the `scene` for these ids in src/data/cardArt.js. Trim by hand:")
+        print("\nReword the `scene` for these ids (src/data/cardArt.js, or their set's *Art.js). Trim by hand:")
         print("mechanical truncation cuts mid-phrase and loses the joke just as surely.")
         return 1
 
