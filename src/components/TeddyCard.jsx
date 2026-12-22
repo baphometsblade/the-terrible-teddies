@@ -12,7 +12,7 @@ import { COSMETIC_FRAMES } from '@/lib/cosmetics';
 import { cardBackId } from '@/lib/wardrobe';
 import { gleamFor, ringId, wearsHolo } from '@/lib/cardFinish';
 import { hasLastOrdersArt, LastOrdersFigure } from './LastOrdersArt';
-import { ART_WIDTHS, cardArtSources, isHouseFile } from '@/lib/preloadArt';
+import { ART_WIDTHS, cardArtSources } from '@/lib/preloadArt';
 import { pictureIsOut } from '@/data/picturesOut';
 
 // Dark-face fallbacks for cards without a rarity (typed opponent cards).
@@ -185,11 +185,11 @@ export const ArtOrEmoji = ({ teddy, emojiClassName = 'text-3xl', imgClassName = 
   // expansion sets spell out the house paths (art: '/cards/ck-chuck.webp'),
   // which still counts as the house files and gets the AVIF and mid sizes.
   const house = cardArtSources(teddy.id);
-  const own = house && isHouseFile(teddy.art, house.full.webp) && isHouseFile(teddy.artThumb, house.thumb.webp)
+  const own = house && (!teddy.art || teddy.art === house.full.webp) && (!teddy.artThumb || teddy.artThumb === house.thumb.webp)
     ? house
     : null;
-  const thumb = own?.thumb.webp || teddy.artThumb || `/cards/thumbs/${teddy.id}.webp`;
-  const full = own?.full.webp || teddy.art || `/cards/${teddy.id}.webp`;
+  const thumb = teddy.artThumb || own?.thumb.webp || `/cards/thumbs/${teddy.id}.webp`;
+  const full = teddy.art || own?.full.webp || `/cards/${teddy.id}.webp`;
   const box = variant === 'full' ? ART_INTRINSIC.full : ART_INTRINSIC.thumb;
   const priority = loading === 'eager' ? 'high' : undefined;
   const frame = photoReady ? null : (

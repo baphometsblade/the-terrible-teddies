@@ -10,7 +10,6 @@ vi.mock('./picturesOut', () => ({
   PICTURES_OUT: ['2', 'ck-chuck'],
   pictureIsOut: (id) => ['2', 'ck-chuck'].includes(String(id)),
   PICTURE_OUT_CAPTION: 'away',
-  pictureTake: (id) => (['5', 'ck-rita'].includes(String(id)) ? '?take=2' : ''),
 }));
 
 const { ALL_CARDS, useGameStore } = await import('@/stores/gameStore');
@@ -77,29 +76,5 @@ describe('a card whose picture is away', () => {
     expect(backs([1, 2, 3, 4])).toBe(0);
     // With nothing to take its place it still has one.
     expect(backs([1, 2, 3])).toBe(1);
-  });
-});
-
-describe('a card on its second picture', () => {
-  it('asks for every file at a new address, whether or not it spells its paths out', () => {
-    for (const id of ['5', 'ck-rita']) {
-      const sources = cardArtSources(id);
-      const urls = [...Object.values(sources.thumb), ...Object.values(sources.mid), sources.full.webp, thumbUrl(id), fullArtUrl(id)];
-      for (const url of urls) expect(url).toMatch(/\?take=2$/);
-      for (const variant of ['thumb', 'responsive', 'full']) {
-        const html = renderToStaticMarkup(<ArtOrEmoji teddy={card(id)} variant={variant} />);
-        const asked = html.match(/\/cards\/[^\s",]+/g);
-        expect(asked.length, `${id} ${variant}`).toBeGreaterThan(0);
-        for (const url of asked) expect(url, `${id} ${variant}`).toMatch(/\?take=2$/);
-        // Still the house's own files, so still the AVIF ones.
-        if (variant !== 'full') expect(html).toContain('type="image/avif"');
-      }
-      expect(responsiveThumb(id, card(id).artThumb).avifSrcSet).toContain(`/cards/thumbs/${id}.avif?take=2 192w`);
-    }
-  });
-
-  it('leaves every other address as it was', () => {
-    expect(thumbUrl(1)).toBe('/cards/thumbs/1.webp');
-    expect(fullArtUrl(1)).toBe('/cards/1.webp');
   });
 });

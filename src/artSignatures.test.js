@@ -170,7 +170,7 @@ describe('composed bear prompts', () => {
   it('are what the manifests carry', () => {
     const rows = [
       ...JSON.parse(readFileSync(join(ROOT, 'art/fooocus-manifest.json'), 'utf8')).cards,
-      ...['chuck', 'hen-do-havoc', 'last-orders', 'morning-after', 'naughty-list', 'legacy-wave']
+      ...['chuck', 'hen-do-havoc', 'last-orders', 'morning-after', 'naughty-list']
         .flatMap((name) => JSON.parse(readFileSync(join(ROOT, `art/fooocus-manifest.d/${name}.json`), 'utf8'))),
     ];
     let checked = 0;

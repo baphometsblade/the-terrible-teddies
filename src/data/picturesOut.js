@@ -10,9 +10,8 @@
 //
 // Why each one came down, and what the new picture has to fix, is in
 // art/held/pictures-out.json. To put one back: draw it, look at it, run
-// npm run art:thumbs, take the id out of both lists, give it its next number
-// in PICTURE_TAKES below, and read its line in pictureCaptions.js against the
-// new picture.
+// npm run art:thumbs, take the id out of both lists, and read its line in
+// pictureCaptions.js against the new picture.
 export const PICTURES_OUT = Object.freeze([
   '8', '27', '90', '91', '96', 'ck-rita', 'hd-honour', 'hd-lap',
 ]);
@@ -24,16 +23,3 @@ export const pictureIsOut = (id) => OUT.has(String(id));
 
 /** What the caption slot says meanwhile. */
 export const PICTURE_OUT_CAPTION = 'This portrait has gone back to the artist. The bear is still working tonight.';
-
-// Which take of a picture is on the wall, for cards on their second or later.
-// A new picture goes out under the old file name, and a browser that holds the
-// old file would go on showing it for days (vercel.json), so its address has to
-// change with it: preloadArt.js puts the take on the end of the URL.
-export const PICTURE_TAKES = Object.freeze({
-});
-
-/** '' for a first picture, '?take=2' for a redrawn one. */
-export const pictureTake = (id) => {
-  const take = Object.hasOwn(PICTURE_TAKES, String(id)) ? PICTURE_TAKES[String(id)] : 1;
-  return take > 1 ? `?take=${take}` : '';
-};

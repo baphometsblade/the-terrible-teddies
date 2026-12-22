@@ -33,6 +33,6 @@ export const NIGHT_TWO_ART = {
     medium: 'thermal camera image',
     fur: 'heat-map orange',
     visual: 'adult hulking bear glowing white-hot, paw on the light switch, haymaker punch',
-    scene: 'Alone in a pitch-dark corridor, flicking off the lights, fist cocked at the viewer, walls cold purple.',
+    scene: 'In a pitch-dark corridor flicking off the lights mid-punch, a cold blue startled teddy in front of him.',
   },
 };
