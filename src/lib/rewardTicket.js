@@ -6,6 +6,15 @@ export const REWARD_FLOOR_MS = 15_000;
 export const REWARD_RETRY_MS = 16_000;
 export const LADDER_RETRY_MS = 16_000;
 
+// How long a deal waits for the last fight's result to be sent before it.
+export const SEND_FIRST_MS = 5000;
+
+/** Whether `job` is over within `ms`, however it ends. */
+export const endsWithin = (job, ms) => Promise.race([
+  job.then(() => true, () => true),
+  new Promise((resolve) => { setTimeout(resolve, ms, false); }),
+]);
+
 // The results the server has not answered for yet: { ticketId, actions, at,
 // owner, tries, next }. `owner` is the account the fight was dealt for, `at`
 // when the result was first put here, and `next` when it may be sent again
@@ -49,14 +58,16 @@ export function createRewardSlot() {
 /**
  * Ask for a ticket for the fight that just started. The previous fight's
  * settle is awaited first, so Play Again cannot abandon a win that is still
- * being redeemed. The id lives on this fight, not on the slot, so the next
- * deal cannot overwrite it.
+ * being redeemed. One that hangs is not waited out: this fight goes without a
+ * ticket, whose issue would have closed the one being redeemed, and the board
+ * deals its own. The id lives on this fight, not on the slot, so the next deal
+ * cannot overwrite it.
  */
 export function armRewardTicket(slot, kind, issue) {
   const previous = slot.settled;
   let id = null;
   const ready = (async () => {
-    if (previous) await previous.catch(() => {});
+    if (previous && !(await endsWithin(previous, SEND_FIRST_MS))) return null;
     try {
       const issued = await issue(kind);
       id = issued?.ticket_id ?? null;

@@ -7,7 +7,7 @@
 
 import { supabase } from '@/utils/supabaseClient';
 import {
-  HOUSE_QUEUE_KEY, houseRewardsWaiting, maySendResult, readHouseQueue, REWARD_RETRY_MS,
+  endsWithin, HOUSE_QUEUE_KEY, houseRewardsWaiting, maySendResult, readHouseQueue, REWARD_RETRY_MS, SEND_FIRST_MS,
 } from '@/lib/rewardTicket';
 import { claimVerifiedFightBonus } from '@/lib/coinGrantClient';
 import { sessionIsFor } from '@/lib/gemCharge';
@@ -19,8 +19,8 @@ const QUEUE_MAX = 4;
 const RETRY_MAX_MS = 60 * 60_000;
 const retryWait = (tries) => Math.min(REWARD_RETRY_MS * 2 ** (tries - 1), RETRY_MAX_MS);
 
-// How long a deal waits for a result to be sent before it.
-export const SEND_FIRST_MS = 5000;
+// How long the board waits for its deal. It is an empty table until then.
+export const DEAL_WAIT_MS = 8000;
 
 let inflight = null;
 
@@ -62,13 +62,16 @@ async function invoke(body, forUserId) {
  * Ask for a server-dealt fight for `forUserId`, the account whose deck is
  * being played. The answer is kept until a board takes it (consumeHouseDeal),
  * so a remount gets the same one, but only for the account that asked: two
- * players here can have the same starter deck. No answer is not kept, and the
- * next board asks again.
+ * players here can have the same starter deck. No answer is not kept, nor is a
+ * refusal ({ ok: false, reason }), and the next board asks again.
  *
  * A new ticket closes the account's last one on the server, unpaid if nobody
  * has redeemed it, so a result still waiting is sent first. If that fails too
  * the fight is dealt all the same. If it hangs there is no ticket this time:
- * the board deals its own fight, and the result can still be paid.
+ * the board deals its own fight, and the result can still be paid. Nor does
+ * the board wait past DEAL_WAIT_MS for a deal, unless it is a brawl's: one
+ * that comes late is locked to its match, and what the board dealt itself
+ * meanwhile would not count.
  */
 export function requestVerifiedHouseDeal(input, forUserId = null) {
   const key = JSON.stringify([forUserId, input || {}]);
@@ -77,17 +80,15 @@ export function requestVerifiedHouseDeal(input, forUserId = null) {
   inflight = asked;
   asked.promise = (async () => {
     if (houseRewardsWaiting(forUserId)) {
-      const sent = await Promise.race([
-        flushHouseRewards({ force: true }).then(() => true, () => true),
-        new Promise((resolve) => { setTimeout(resolve, SEND_FIRST_MS, false); }),
-      ]);
+      const sent = await endsWithin(flushHouseRewards({ force: true }), SEND_FIRST_MS);
       // Another board has asked meanwhile, and this one has gone. Its ticket
       // would close the one being played.
       if (!sent || inflight !== asked) return null;
     }
-    return invoke({ op: 'issue', ...input }, forUserId);
+    const deal = invoke({ op: 'issue', ...input }, forUserId);
+    return input?.kind === 'ladder' || await endsWithin(deal, DEAL_WAIT_MS) ? deal : null;
   })().catch(() => null).then((deal) => {
-    if (!deal && inflight === asked) inflight = null;
+    if (!deal?.ticket_id && inflight === asked) inflight = null;
     return deal;
   });
   return asked.promise;

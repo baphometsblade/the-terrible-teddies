@@ -1798,6 +1798,41 @@ describe('a locked fight whose save another account has taken over', () => {
   });
 });
 
+// "Finish it" on a brawl whose result had been waiting to be sent: the deal
+// sends that first, which books the match, and is then refused. The board
+// dealt a fight of its own all the same, and its result could never count.
+describe('a brawl the server will not deal', () => {
+  const brawl = () => ({
+    matchId: '11111111-1111-4111-8111-111111111111', rivalName: 'Ada', label: 'Saved deck',
+    cards: ALL_CARDS.slice(0, 8), onSettled: vi.fn(), onVerified: vi.fn(), onOver: vi.fn(),
+  });
+
+  it('is not fought when it is over, and nothing is reported for it', async () => {
+    houseDeal.current = { ok: false, reason: 'match' };
+    const spec = brawl();
+    await renderBoard({ onBackToMenu: () => {}, brawl: spec }, { keep: false });
+    expect(spec.onOver).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[role="log"]')?.textContent ?? '').not.toMatch(/Ada/);
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    expect(spec.onSettled).not.toHaveBeenCalled();
+    expect(spec.onVerified).not.toHaveBeenCalled();
+  });
+
+  // Any other refusal says nothing about the brawl, which is still to be
+  // fought and is reported as one the server did not lock.
+  it('is still fought when it is only the deal that failed', async () => {
+    houseDeal.current = { ok: false, reason: 'slow' };
+    const spec = brawl();
+    await renderBoard({ onBackToMenu: () => {}, brawl: spec });
+    expect(spec.onOver).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="log"]')?.textContent).toMatch(/Ada/);
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+    expect(spec.onSettled).toHaveBeenCalledWith(false, null);
+  });
+});
+
 // The recording is one per page (houseTape.js), started by a fight the board
 // deals itself and taken when a fight is finished. A fight the server deals
 // starts none. So one that was left unfinished stayed where it was, and the

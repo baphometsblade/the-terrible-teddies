@@ -737,6 +737,12 @@ twice is paid once (`apply_verified_house_reward` locks the ticket and answers
 with the first receipt). The next fight's deal closes the ticket of the one
 before, so a deal sends what is waiting first (`requestVerifiedHouseDeal`), and
 the sign-in does too (`useHouseRewards`), for a player who opens no fight. The
+board is an empty table until its deal comes, so neither the send
+(`SEND_FIRST_MS`) nor the deal (`DEAL_WAIT_MS`) is waited for longer than that:
+the board deals its own fight instead. Only a brawl's deal is waited out, since
+it locks its match and a fight dealt here would then not count, and a brawl the
+server says is over (`reason: 'match'`) is not dealt at all: the player goes
+back to the ladder, which says so. The
 Coin Doubler's and the night's share is a second call on the paid ticket; the
 row stays, marked `paid`, until that is answered.
 

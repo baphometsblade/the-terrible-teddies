@@ -241,6 +241,18 @@ describe('the ladder card', () => {
 
 // A dare is somebody. public_card answers a code with their standing (never
 // their deck), and Brawls, where a dare opens and a code is pasted, says who.
+// The board came back without a fight: the brawl was on the books already.
+describe('a brawl that was over before it was dealt', () => {
+  it('is said once the counting is done, and is then read', async () => {
+    standings.answers = [withDare];
+    const receipt = { ok: false, reason: 'closed' };
+    const onReceiptShown = vi.fn();
+    await open({ receipt, onReceiptShown });
+    expect(status()).toBe('reason: closed');
+    expect(onReceiptShown).toHaveBeenCalledWith(receipt);
+  });
+});
+
 describe('the challenger behind a code', () => {
   const DARE = 'bbbbbbbbbb';
   const DREAD = {
