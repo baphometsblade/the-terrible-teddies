@@ -105,7 +105,7 @@ describe('save allowance migration', () => {
     const granted = [...allowance.matchAll(/GRANT EXECUTE ON FUNCTION public\.(\w+)/g)].map((m) => m[1]);
     expect(granted.sort()).toEqual(['get_player_save', 'put_player_save']);
     const made = [...allowance.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)/g)].map((m) => m[1]);
-    expect(made).toHaveLength(8);
+    expect(made).toHaveLength(9);
     for (const name of made) {
       expect(allowance).toMatch(new RegExp(`REVOKE ALL ON FUNCTION public\\.${name}\\([^\\n]*FROM PUBLIC, anon`));
     }

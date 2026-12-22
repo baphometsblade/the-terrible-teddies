@@ -802,12 +802,12 @@ BEGIN
   v_sent := '{"coins": 100, "gems": 10, "gemDebt": 0, "lastSyncedServerGems": 0, "pendingGemCharges": [],
     "level": 10, "xp": 0, "seasonXP": 0, "cardPacks": 0, "premiumPacks": 0, "legendaryPacks": 0,
     "ownedCards": [1, 2, 3], "cardStars": {}, "unlockedCosmetics": [], "claimedPlaques": [],
-    "instantOpen": false, "decksUnlocked": false, "hasBattlePassPremium": false}'::jsonb;
+    "instantOpen": false, "decksUnlocked": false, "hasBattlePassPremium": false, "writeId": "tablet1-1"}'::jsonb;
   r := public.put_player_save(v_sent, 0);
   IF NOT (r->>'ok')::boolean THEN RAISE EXCEPTION 'the first save was refused: %', r; END IF;
 
   -- Rewards no ledger has are kept, all of them, and read back as they were.
-  v_want := jsonb_build_object('coins', 1000, 'gems', 45, 'xp', 60, 'seasonXP', 700,
+  v_want := jsonb_build_object('writeId', 'phone1-1', 'coins', 1000, 'gems', 45, 'xp', 60, 'seasonXP', 700,
     'cardPacks', 2, 'premiumPacks', 1, 'legendaryPacks', 1, 'ownedCards', '[1, 2, 3, 66, "ck-top-up"]'::jsonb,
     'cardStars', '{"1": 2}'::jsonb, 'unlockedCosmetics', '["gold-border"]'::jsonb,
     'claimedPlaques', '["plaque_10"]'::jsonb, 'instantOpen', true, 'hasBattlePassPremium', true,
@@ -898,13 +898,21 @@ BEGIN
   UPDATE public.economy_wallet SET allow_day = NULL WHERE user_id = v_u;
   v_sent := v_sent || '{"legendaryPacks": 1}';
 
-  -- The last write of each page, newest last.
-  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"writeId": "phone1-1"}');
+  -- The last write of each page, newest last, the account's first save among
+  -- them.
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"writeId": "phone1-2"}');
   SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"writeId": "laptop1-1"}');
   SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"writeId": "laptop1-2"}');
   SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"writeId": "<b>"}');
-  IF public.get_player_save()->'writes' <> '["phone1-1", "laptop1-2"]' THEN
+  IF public.get_player_save()->'writes' <> '["tablet1-1", "phone1-2", "laptop1-2"]' THEN
     RAISE EXCEPTION 'the last writes are wrong: %', public.get_player_save()->'writes';
+  END IF;
+  -- So is the one on the account when this migration came, which no list had.
+  UPDATE public.economy_wallet SET writes = '[]' WHERE user_id = v_u;
+  UPDATE public.player_saves SET save = save || '{"writeId": "laptop1-3"}' WHERE user_id = v_u;
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"writeId": "phone1-3"}');
+  IF public.get_player_save()->'writes' <> '["laptop1-3", "phone1-3"]' THEN
+    RAISE EXCEPTION 'a write from before the list is not in it: %', public.get_player_save()->'writes';
   END IF;
 
   -- The allowance is a day's: it runs out, says so in the log, and is whole

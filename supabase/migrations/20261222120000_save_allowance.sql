@@ -152,6 +152,24 @@ BEGIN
 END;
 $$;
 
+-- The list of writes with one more: the newest of each page's, by the part of
+-- the id the page gave itself.
+CREATE OR REPLACE FUNCTION public.economy_note_write(p_writes JSONB, p_id TEXT)
+RETURNS JSONB
+LANGUAGE sql
+IMMUTABLE
+SET search_path = ''
+AS $$
+  SELECT CASE WHEN COALESCE(p_id, '') ~ '^[a-z0-9]{4,16}-[a-z0-9]{1,10}$' THEN COALESCE((
+    SELECT pg_catalog.jsonb_agg(l.id ORDER BY l.ord) FROM (
+      SELECT e.id, e.ord
+      FROM pg_catalog.jsonb_array_elements_text(p_writes) WITH ORDINALITY AS e(id, ord)
+      WHERE split_part(e.id, '-', 1) <> split_part(p_id, '-', 1)
+      ORDER BY e.ord DESC LIMIT 19
+    ) AS l
+  ), '[]'::jsonb) || pg_catalog.jsonb_build_array(p_id) ELSE p_writes END
+$$;
+
 -- One upload: reconcile_uploaded_save cuts it down to the ledgers, then the
 -- day's allowance gives back what it covers, and the save keeps its own books.
 CREATE OR REPLACE FUNCTION public.economy_take_upload(p_uid UUID, p_save JSONB)
@@ -378,17 +396,12 @@ BEGIN
     gem_bank = 0,
     pack_bank = 0,
     card_slots = 0,
-    -- The newest of each page's, by the part of the id the page gave itself.
-    writes = CASE WHEN COALESCE(p_save->>'writeId', '') ~ '^[a-z0-9]{4,16}-[a-z0-9]{1,10}$' THEN (
-      SELECT pg_catalog.jsonb_agg(l.id ORDER BY l.ord) FROM (
-        SELECT e.id, e.ord
-        FROM pg_catalog.jsonb_array_elements_text(v_wallet.writes || pg_catalog.jsonb_build_array(p_save->'writeId'))
-          WITH ORDINALITY AS e(id, ord)
-        WHERE e.id = p_save->>'writeId'
-          OR split_part(e.id, '-', 1) <> split_part(p_save->>'writeId', '-', 1)
-        ORDER BY e.ord DESC LIMIT 20
-      ) AS l
-    ) ELSE v_wallet.writes END,
+    -- With the write this one goes over: an account's first save, and one from
+    -- before there was a list, are in no list yet.
+    writes = public.economy_note_write(
+      public.economy_note_write(v_wallet.writes,
+        (SELECT s.save->>'writeId' FROM public.player_saves s WHERE s.user_id = p_uid)),
+      p_save->>'writeId'),
     mac = public.economy_hmac(public.economy_canonical(v_acc, v_wallet.economy_rev))
   WHERE user_id = p_uid;
 
@@ -563,6 +576,7 @@ ALTER FUNCTION public.economy_allowance() OWNER TO postgres;
 ALTER FUNCTION public.economy_charges(JSONB) OWNER TO postgres;
 ALTER FUNCTION public.economy_gems_earned(JSONB) OWNER TO postgres;
 ALTER FUNCTION public.economy_settle_gems(JSONB, BIGINT) OWNER TO postgres;
+ALTER FUNCTION public.economy_note_write(JSONB, TEXT) OWNER TO postgres;
 ALTER FUNCTION public.economy_take_upload(UUID, JSONB) OWNER TO postgres;
 ALTER FUNCTION public.project_uploaded_save(UUID, JSONB) OWNER TO postgres;
 ALTER FUNCTION public.get_player_save() OWNER TO postgres;
@@ -572,6 +586,7 @@ REVOKE ALL ON FUNCTION public.economy_allowance() FROM PUBLIC, anon, authenticat
 REVOKE ALL ON FUNCTION public.economy_charges(JSONB) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.economy_gems_earned(JSONB) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.economy_settle_gems(JSONB, BIGINT) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.economy_note_write(JSONB, TEXT) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.economy_take_upload(UUID, JSONB) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.project_uploaded_save(UUID, JSONB) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.get_player_save() FROM PUBLIC, anon;
