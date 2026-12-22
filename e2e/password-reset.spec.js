@@ -499,9 +499,10 @@ test.describe('landing from a reset link on a device that has not passed the doo
     await stubBackend(page);
     await page.goto(`/${recoveryHash()}`);
     await expect(page.getByRole('heading', { name: 'ID.', level: 1 })).toBeVisible(SLOW);
+    // supabase-js is a chunk of its own, and the door does not wait for it.
+    await expect.poll(() => new URL(page.url()).hash, SLOW).not.toContain('type=recovery');
     await page.reload();
     await expect(page.getByRole('heading', { name: 'ID.', level: 1 })).toBeVisible(SLOW);
-    expect(new URL(page.url()).hash).not.toContain('type=recovery');
     await answer(page, YEAR - 30);
     await expect(page.getByRole('heading', { name: 'Set a New Password' })).toBeVisible(SLOW);
     await expect(page.getByRole('button', { name: 'Battle', exact: true })).toHaveCount(0);
