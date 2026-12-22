@@ -2702,26 +2702,27 @@
     },
     "78": {
       "name": "Bar-Top Baptism",
-      "name_gag": "Bar-Top Baptism: dunked in the good stuff and born again, bandages floating off",
+      "name_gag": "Bar-Top Baptism: born again at the beer tap, foam for a halo, the week's sticking plasters washing off him",
       "kind": "special",
-      "medium": "stainless-steel bar baptism photograph",
-      "medium_detail": "foam cascading, glossy fur, neon reflections on steel",
+      "medium": "high-speed splash photograph on a stainless-steel bar",
+      "medium_detail": "beer and foam frozen mid-splash, wet fur, neon reflections on steel",
       "styles": [],
       "palette": [
         "Hot pink",
         "stainless silver",
         "lime green"
       ],
-      "fur": "lime green",
-      "outfit": "old bandages and sticking plasters peeling away",
-      "prop": "an overflowing glass beer pitcher used as a font",
+      "fur": "soaked lime-green fur gone grey at the muzzle, broad shoulders, heavy belly",
+      "outfit": "a soaked white work shirt, wide braces and a tie pulled loose, old sticking plasters peeling off",
+      "prop": "a tall chrome beer tap running over",
       "setting": "gleaming stainless-steel bar top against a dark tiled wall",
       "lighting": "hot pink and white neon tubes",
       "camera": "50mm at bar height",
-      "pose": "rising out of the foam with a foam halo",
-      "gag": "dunked into an overflowing beer-pitcher font by a solemn plush preacher in a clerical collar, the battered bear rising born again with bandages floating away and his fur suddenly plump and glossy",
+      "pose": "arms flung wide in triumph while a tall chrome beer tap pours over his head",
+      "gag": "one single big broad middle-aged lime-green plush teddy bear in a soaked white work shirt, braces and a loosened tie, sat on a steel bar top, arms flung wide in triumph while a tall chrome beer tap pours over his head, the foam standing up round it like a halo, old sticking plasters washing off him",
       "painterly": false,
-      "negative_extra": "wooden bar, bottle shelves, amber light, human face"
+      "negative_extra": "(second bear, two bears, small bear, cub, toy held in arms, group:1.5), (priest, clerical collar, bath tub, bear inside a glass, bear inside a jug:1.5), (three arms, third arm, extra paws, extra legs, duplicate face:1.5), wooden bar, bottle shelves, amber light, human face",
+      "guard": "grown"
     },
     "32": {
       "name": "Premature Detonation",
