@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '@/utils/supabaseClient';
-import { flushHouseRewards, requestVerifiedHouseDeal, verifyHouseResult } from './houseClient';
+import {
+  flushHouseRewards, requestVerifiedHouseDeal, SEND_FIRST_MS, verifyHouseResult,
+} from './houseClient';
 import { HOUSE_QUEUE_KEY, houseRewardsWaiting, REWARD_RETRY_MS } from './rewardTicket';
 
 vi.mock('@/utils/supabaseClient', () => ({
@@ -453,6 +455,56 @@ describe('results waiting for more than one account', () => {
       await verifyHouseResult('t1', ACTIONS, 'anna');
       await expect(requestVerifiedHouseDeal(input(3), 'anna')).resolves.toMatchObject({ ticket_id: 't2' });
       expect(log).toEqual(['verify t1 failed', 'verify t1 failed', 'close t1', 'issue t2']);
+    });
+
+    // A send can hang for as long as the connection does. The table is not
+    // kept empty for it, and the ticket it is about is left open for it.
+    it('gives up on the server, and leaves the ticket alone, when a send hangs', async () => {
+      vi.useFakeTimers();
+      try {
+        signIn('anna');
+        serve();
+        const answered = supabase.functions.invoke.getMockImplementation();
+        supabase.functions.invoke.mockImplementation((fn, call) => (
+          call.body.op === 'verify' ? new Promise(() => {}) : answered(fn, call)
+        ));
+        verifyHouseResult('t1', ACTIONS, 'anna');
+        const deal = requestVerifiedHouseDeal(input(5), 'anna');
+        await vi.advanceTimersByTimeAsync(SEND_FIRST_MS);
+        await expect(deal).resolves.toBeNull();
+        expect(log).toEqual([]);
+        expect(queued()).toMatchObject([{ ticketId: 't1' }]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // The board left at the menu while its deal was still waiting. Asked for
+    // late, its ticket closed the one of the fight that was being played.
+    it('is not asked for once another board has asked', async () => {
+      signIn('anna');
+      serve();
+      let answerFirst;
+      supabase.functions.invoke.mockReturnValueOnce(new Promise((resolve) => { answerFirst = resolve; }));
+      localStorage.setItem(HOUSE_QUEUE_KEY, JSON.stringify([
+        { ticketId: 't1', actions: ACTIONS, owner: 'anna', at: Date.now() },
+      ]));
+      const left = requestVerifiedHouseDeal(input(6), 'anna');
+      await expect(requestVerifiedHouseDeal(input(7), 'anna')).resolves.toMatchObject({ ticket_id: 't2' });
+      answerFirst({ data: null, error: new Error('offline') });
+      await expect(left).resolves.toBeNull();
+      expect(log).toEqual(['verify t1 paid', 'issue t2']);
+    });
+
+    // Kept like a deal, one failure was the answer for every later fight with
+    // the same deck until the page was reloaded.
+    it('that did not come is asked for again by the next board', async () => {
+      signIn('anna');
+      serve();
+      open = null;
+      supabase.functions.invoke.mockResolvedValueOnce({ data: null, error: new Error('offline') });
+      await expect(requestVerifiedHouseDeal(input(8), 'anna')).resolves.toBeNull();
+      await expect(requestVerifiedHouseDeal(input(8), 'anna')).resolves.toMatchObject({ ticket_id: 't2' });
     });
 
     it('is not held up by another account\'s result, nor by a bonus', async () => {

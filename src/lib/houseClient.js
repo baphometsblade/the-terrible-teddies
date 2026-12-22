@@ -19,6 +19,9 @@ const QUEUE_MAX = 4;
 const RETRY_MAX_MS = 60 * 60_000;
 const retryWait = (tries) => Math.min(REWARD_RETRY_MS * 2 ** (tries - 1), RETRY_MAX_MS);
 
+// How long a deal waits for a result to be sent before it.
+export const SEND_FIRST_MS = 5000;
+
 let inflight = null;
 
 // Says whether the browser took it. Private mode and a full disk refuse.
@@ -59,21 +62,35 @@ async function invoke(body, forUserId) {
  * Ask for a server-dealt fight for `forUserId`, the account whose deck is
  * being played. The answer is kept until a board takes it (consumeHouseDeal),
  * so a remount gets the same one, but only for the account that asked: two
- * players here can have the same starter deck.
+ * players here can have the same starter deck. No answer is not kept, and the
+ * next board asks again.
  *
  * A new ticket closes the account's last one on the server, unpaid if nobody
  * has redeemed it, so a result still waiting is sent first. If that fails too
- * the fight is dealt all the same.
+ * the fight is dealt all the same. If it hangs there is no ticket this time:
+ * the board deals its own fight, and the result can still be paid.
  */
 export function requestVerifiedHouseDeal(input, forUserId = null) {
   const key = JSON.stringify([forUserId, input || {}]);
   if (inflight && inflight.key === key && !inflight.consumed) return inflight.promise;
-  const promise = (async () => {
-    if (houseRewardsWaiting(forUserId)) await flushHouseRewards({ force: true }).catch(() => {});
+  const asked = { key, consumed: false, promise: null };
+  inflight = asked;
+  asked.promise = (async () => {
+    if (houseRewardsWaiting(forUserId)) {
+      const sent = await Promise.race([
+        flushHouseRewards({ force: true }).then(() => true, () => true),
+        new Promise((resolve) => { setTimeout(resolve, SEND_FIRST_MS, false); }),
+      ]);
+      // Another board has asked meanwhile, and this one has gone. Its ticket
+      // would close the one being played.
+      if (!sent || inflight !== asked) return null;
+    }
     return invoke({ op: 'issue', ...input }, forUserId);
-  })().catch(() => null);
-  inflight = { key, consumed: false, promise };
-  return promise;
+  })().catch(() => null).then((deal) => {
+    if (!deal && inflight === asked) inflight = null;
+    return deal;
+  });
+  return asked.promise;
 }
 
 export function consumeHouseDeal() {
