@@ -111,6 +111,18 @@ const tellSent = (onSent) => {
   }
 };
 
+// What an earlier visit's SDK left on this device: who the player was, and
+// where they first came in from. For a refusal that finds no SDK to reset,
+// because its start is still waiting or never worked. The SDK will not be
+// fetched now, so no one else would ever clear it. The name is the SDK's own
+// (posthogStorage.test.js holds it to the real one).
+const forgetRecord = () => {
+  const name = `ph_${import.meta.env?.VITE_POSTHOG_KEY}_posthog`;
+  localStorage.removeItem(name);
+  sessionStorage.removeItem(name);
+  document.cookie = `${name}=; max-age=0; path=/`;
+};
+
 // `onSent`, if given, runs once the SDK itself has the call: at once if it
 // is loaded, or when the queue drains into it. Never for a call refused or
 // dropped, so it is the one sign that an event has left this module.
@@ -119,7 +131,10 @@ const send = (method, args, onSent) => {
     // A refusal is final for this device. A reset still runs if the SDK was
     // already loaded, so a later "Refuse" in Settings actually opts out.
     if (readConsent() === 'denied') {
-      if (ph && method === 'reset') ph.reset();
+      if (method === 'reset') {
+        if (ph) ph.reset();
+        else forgetRecord();
+      }
       return;
     }
     if (ph) {
@@ -164,11 +179,16 @@ const loadPostHog = async () => {
     if (initAttempts >= MAX_INIT_ATTEMPTS) return;
     initAttempts += 1;
 
-    // The SDK and the scrubber below, in one lazy chunk.
+    // The SDK and the scrubbers below, in one lazy chunk.
     loading = import('@/lib/posthogClient');
     const mod = await loading;
+    // Refused while it was on its way: it is not started, and so puts nothing
+    // on the device. A later "Allow" starts it.
+    if (readConsent() !== 'granted') {
+      loading = null;
+      return;
+    }
     const client = mod.default ?? mod;
-    const scrub = mod.scrubPostHogEvent;
 
     client.init(key, {
       // The canonical US ingestion host. posthog-js silently rewrites the old
@@ -178,6 +198,17 @@ const loadPostHog = async () => {
       // reports in production. csp.test.js pins this to vercel.json.
       api_host: 'https://us.i.posthog.com',
       loaded: (ph) => {
+        // Cleans a device an earlier version left a whole address on, whether
+        // or not anything is counted this visit (see before_send).
+        mod.scrubStoredAddresses(ph, pageOrigin());
+        // From here the SDK saves what it keeps this long after a change (or
+        // as the page goes), not in the middle of the call that made it. That
+        // is what lets before_send's scrubbing come first: a code is never
+        // written down, not even for a moment. 250 is the SDK's own figure.
+        // Set now rather than with the rest, because as it starts the SDK
+        // takes its record out and puts it back, and a second tab opening in
+        // between would find no one there and call the guest a new person.
+        ph.set_config({ persistence_save_debounce_ms: 250 });
         if (import.meta.env?.DEV) {
           ph.opt_out_capturing();
         }
@@ -193,9 +224,17 @@ const loadPostHog = async () => {
       // and on an email-confirmation landing the account's tokens. Every
       // event is scrubbed on its way out (src/lib/posthogScrub.js), which
       // never throws, so a bad value cannot cost the event or the caller.
-      before_send: (event) => scrub(event, pageOrigin()),
-      // And no hash is read at all, so those tokens are not kept in the first
-      // address posthog stores on the device (localStorage and a cookie).
+      //
+      // The first of those addresses, and the referrer, it also keeps on the
+      // device: in localStorage, in a cookie sent with every request to this
+      // site, and in sessionStorage. It notes them down as it captures an
+      // event, just before calling this, so they are scrubbed there too.
+      before_send: (event) => {
+        mod.scrubStoredAddresses(client, pageOrigin());
+        return mod.scrubPostHogEvent(event, pageOrigin());
+      },
+      // And no hash is read at all, so the account's tokens are not even in
+      // its memory of the first address.
       disable_capture_url_hashes: true,
       // No /flags or remote-config requests. The game's flags are its own
       // (src/lib/featureFlags.js), /flags sends the first address as a person
