@@ -560,20 +560,61 @@ const countedGems = async (uid, res) => {
   return again.kind === 'ok' && again.rev === res.rev && again.save?.gems === res.save.gems ? gems : null;
 };
 
+const pendingCharges = (save) => (
+  Array.isArray(save?.pendingGemCharges)
+    ? save.pendingGemCharges.filter((n) => typeof n === 'number' && n > 0)
+    : []
+);
+const pendingSum = (charges) => charges.reduce((sum, n) => sum + n, 0);
+const CONVENIENCE_FLAGS = ['instantOpen', 'decksUnlocked', 'storageUnlocked'];
+
+// A shortcut takes its gems at the press, and the server can take the same
+// bought gems before this device's save has gone up. Taking the account's
+// save then used to put the pre-spend gems back, drop the unlock, and clear
+// the pending quote: the bought gems were gone, the shortcut was not, and a
+// later drop in the server balance read as a chargeback. Keep the spend, the
+// unlock and, until the server balance shows the charge, the quote.
+const keepPendingGemSpend = (next, before, gemMark) => {
+  const pending = pendingCharges(before);
+  const spent = pendingSum(pending);
+  if (spent <= 0) {
+    if (gemMark !== null) {
+      next.lastSyncedServerGems = gemMark;
+      next.pendingGemCharges = [];
+    }
+    return;
+  }
+  for (const flag of CONVENIENCE_FLAGS) {
+    if (before[flag] === true) next[flag] = true;
+  }
+  if (typeof before.coinDoublerExpiresAt === 'number'
+    && before.coinDoublerExpiresAt > (Number(next.coinDoublerExpiresAt) || 0)) {
+    next.coinDoublerExpiresAt = before.coinDoublerExpiresAt;
+  }
+  if (before.gems < next.gems) {
+    next.gems = Math.max(0, next.gems - Math.min(spent, next.gems - before.gems));
+  }
+  if (gemMark !== null) {
+    const drop = Math.max(0, (before.lastSyncedServerGems || 0) - gemMark);
+    next.lastSyncedServerGems = gemMark;
+    next.pendingGemCharges = drop >= spent ? [] : pending;
+  } else if (pendingCharges(next).length === 0) {
+    next.pendingGemCharges = pending;
+  }
+};
+
 // Replace the store's save with the account's, and what it lacked of this one
 // on top. `gemMark`: from countedGems, or null when the save's own gem books
 // are right. Returns the save now in play.
 const adopt = (c, server, gemMark) => {
-  const { cloudSyncedHash } = useGameStore.getState();
+  const before = useGameStore.getState();
+  const { cloudSyncedHash } = before;
   const was = lastSyncedSave(c.uid, cloudSyncedHash);
-  const owed = owedSinceSync(c.uid, cloudSyncedHash, cloudPayload(useGameStore.getState()));
+  const owed = owedSinceSync(c.uid, cloudSyncedHash, cloudPayload(before));
   const next = normalizeSave(addShortfall(server.payload, owed, {
     afterReset: (server.payload.resetCount ?? 0) > (was?.resetCount ?? 0),
   }));
-  if (gemMark !== null) {
-    next.lastSyncedServerGems = gemMark;
-    next.pendingGemCharges = [];
-  }
+  keepPendingGemSpend(next, before, gemMark);
   const payload = cloudPayload(next);
   const hash = saveHash(payload);
   quietly(() => useGameStore.setState({

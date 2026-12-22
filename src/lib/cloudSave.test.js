@@ -1591,3 +1591,53 @@ describe('the backup', () => {
     expect(switchToBackupSave()).toBe(false);
   });
 });
+
+describe('a shortcut whose save has not gone up', () => {
+  const ready = async () => {
+    server.gems = 500;
+    useGameStore.setState({
+      ownerUserId: A, gems: 200, lastSyncedServerGems: 500, level: 6, totalBattles: 20,
+      tutorialCompleted: true, ...stampedToday(),
+    });
+    await signIn(A, { balance: 500 });
+    await saveNow();
+  };
+
+  const spendInstantOpen = () => {
+    useGameStore.setState({
+      gems: 120, instantOpen: true, pendingGemCharges: [80], lastSyncedServerGems: 500,
+    });
+  };
+
+  it('keeps the spend and the unlock when the other device has played on', async () => {
+    await ready();
+    spendInstantOpen();
+    server.write(A, played({ gems: 200, lastSyncedServerGems: 500, totalBattles: 40, level: 8 }));
+    server.gems = 420;
+    stopCloudSync();
+    const { out } = await signIn(A, { balance: 420 });
+    expect(out).toBe('adopted');
+    expect(get().instantOpen).toBe(true);
+    expect(get().gems).toBe(120);
+    expect(get().lastSyncedServerGems).toBe(420);
+    expect(get().pendingGemCharges).toEqual([]);
+    expect(get().gemDebt).toBe(0);
+  });
+
+  it('keeps the quote until the server balance shows the charge', async () => {
+    await ready();
+    spendInstantOpen();
+    server.write(A, played({ gems: 200, lastSyncedServerGems: 500, totalBattles: 40, level: 8 }));
+    stopCloudSync();
+    const { out } = await signIn(A, { balance: 500 });
+    expect(out).toBe('adopted');
+    expect(get().instantOpen).toBe(true);
+    expect(get().gems).toBe(120);
+    expect(get().pendingGemCharges).toEqual([80]);
+    get().reconcileServerGems(420, A);
+    expect(get().gems).toBe(120);
+    expect(get().pendingGemCharges).toEqual([]);
+    expect(get().gemDebt).toBe(0);
+    expect(get().lastSyncedServerGems).toBe(420);
+  });
+});
