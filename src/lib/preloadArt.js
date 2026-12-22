@@ -2,6 +2,8 @@
 // down, so the first hand is not a row of empty frames. Thumbs only: the
 // board draws those, and the full plates are several times the size.
 
+import { pictureIsOut } from '@/data/picturesOut';
+
 // A card id is a positive integer, or an expansion slug such as ma-1.
 // Anything else (a path, a blank, a joke string) is not a file we will ask for.
 const SLUG = /^[a-z]{2,6}-[a-z0-9-]{1,40}$/;
@@ -51,22 +53,26 @@ export const cardArtId = (id) => {
   return String(n);
 };
 
+// The stem to ask for, or null when there is no picture to ask for: not a card
+// id, or a card whose picture is away being redrawn (src/data/picturesOut.js).
+const pictureStem = (id) => (pictureIsOut(id) ? null : cardArtId(id));
+
 /**
- * The thumb URL for a card id, or null when the id is not a card id. In the
+ * The thumb URL for a card id, or null when it has no picture. In the
  * format this browser's <picture> would choose, unless one is asked for.
  */
 export const thumbUrl = (id, format = preferredArtFormat()) => {
-  const safe = cardArtId(id);
+  const safe = pictureStem(id);
   return safe ? `/cards/thumbs/${safe}.${format === 'avif' ? 'avif' : 'webp'}` : null;
 };
 
 /**
- * Every file for a card id, by size then format, or null when the id is not
- * a card id. The full plate is WebP only (an AVIF of it saved nothing at the
+ * Every file for a card id, by size then format, or null when it has no
+ * picture. The full plate is WebP only (an AVIF of it saved nothing at the
  * same fidelity).
  */
 export const cardArtSources = (id) => {
-  const safe = cardArtId(id);
+  const safe = pictureStem(id);
   if (!safe) return null;
   return {
     thumb: { avif: `/cards/thumbs/${safe}.avif`, webp: `/cards/thumbs/${safe}.webp` },
@@ -85,6 +91,7 @@ export const THUMB_HEIGHT = 256;
  * jump. A card that names some other thumb keeps that file and no srcset.
  */
 export function responsiveThumb(id, artThumb, sizes = '(min-width: 640px) 140px, 45vw') {
+  if (pictureIsOut(id)) return null;
   const house = cardArtSources(id);
   const houseThumb = house?.thumb.webp;
   const useHouse = Boolean(house) && (!artThumb || artThumb === houseThumb);
@@ -102,9 +109,9 @@ export function responsiveThumb(id, artThumb, sizes = '(min-width: 640px) 140px,
   };
 }
 
-/** The full-plate URL for a card id, or null when the id is not a card id. */
+/** The full-plate URL for a card id, or null when it has no picture. */
 export const fullArtUrl = (id) => {
-  const safe = cardArtId(id);
+  const safe = pictureStem(id);
   return safe ? `/cards/${safe}.webp` : null;
 };
 

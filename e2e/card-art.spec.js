@@ -2,6 +2,7 @@
 // image. Every card picture that stays on screen has to have decoded, and a
 // card with no file keeps the felt back instead of a dead <img>.
 import { test, expect, bootToMainMenu, SLOW } from './helpers/session.js';
+import { PICTURES_OUT } from '../src/data/picturesOut.js';
 
 const settled = async (page) => {
   await page.evaluate(async () => {
@@ -24,17 +25,24 @@ const settled = async (page) => {
 };
 
 test('the collection has no broken card images', async ({ page }) => {
+  const asked = [];
+  page.on('request', (r) => { const art = cardArt(r.url()); if (art) asked.push(art.id); });
   await bootToMainMenu(page);
   await page.getByRole('button', { name: 'Collection', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Card Collection' })).toBeVisible(SLOW);
   await expect(page.getByRole('button', { name: /^View / }).first()).toBeVisible(SLOW);
   await settled(page);
 
-  // Every card ships its art now, so nothing falls back to the felt back.
+  // Every card ships its art, so the only felt backs are the cards whose
+  // picture is away being redrawn, and nothing was asked for in their name.
   await page.getByRole('button', { name: /^Missing\b/ }).click();
   await settled(page);
   expect(await page.locator('[data-art] img:visible').count()).toBeGreaterThan(0);
-  expect(await page.locator('[data-art] [data-art-frame]:visible').count()).toBe(0);
+  expect(await page.locator('[data-art] [data-art-frame=""]:visible').count()).toBe(0);
+  const away = await page.locator('[data-art] [data-art-frame="out"]:visible').count();
+  expect(away).toBeLessThanOrEqual(PICTURES_OUT.length);
+  if (PICTURES_OUT.length) expect(away).toBeGreaterThan(0);
+  expect(asked.filter((id) => PICTURES_OUT.includes(id))).toEqual([]);
 });
 
 test('a card whose plate is gone keeps the felt back, not a dead image', async ({ page }) => {
@@ -45,7 +53,7 @@ test('a card whose plate is gone keeps the felt back, not a dead image', async (
   await expect(page.getByRole('button', { name: /^View / }).first()).toBeVisible(SLOW);
   await page.getByRole('button', { name: /^Missing\b/ }).click();
   await settled(page);
-  expect(await page.locator('[data-art] [data-art-frame]:visible').count()).toBeGreaterThan(0);
+  expect(await page.locator('[data-art] [data-art-frame=""]:visible').count()).toBeGreaterThan(0);
 });
 
 // Chromium decodes AVIF, so it should take the AVIF thumbs the <picture>
