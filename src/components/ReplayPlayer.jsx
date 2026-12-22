@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useDialog } from '@/hooks/useDialog';
 import TeddyCard from '@/components/TeddyCard';
 import { comboLine } from '@/lib/comboTalk';
 import { FOCUS_OUTLINE } from '@/lib/focus';
@@ -71,6 +72,7 @@ function Row({ cards }) {
 }
 
 const ReplayPlayer = ({ target, onClose }) => {
+  const dialogRef = useDialog(onClose);
   const [log, setLog] = useState(target?.log || null);
   const [meta, setMeta] = useState(null);
   const [index, setIndex] = useState(0);
@@ -97,6 +99,8 @@ const ReplayPlayer = ({ target, onClose }) => {
       } else setNotice(result?.error === 'incompatible'
         ? 'This night was dealt by an older engine. It will not play back.'
         : 'That night is not yours to watch.');
+    }).catch(() => {
+      if (live) setNotice('Could not reach the bar for that tape. Try again in a moment.');
     });
     return () => { live = false; };
   }, [target]);
@@ -146,7 +150,7 @@ const ReplayPlayer = ({ target, onClose }) => {
   };
 
   return (
-    <div className="game-surface text-white" data-replay-root="" data-frame={index} role="dialog" aria-label="Watch it back">
+    <div ref={dialogRef} className="game-surface text-white" data-replay-root="" data-frame={index} role="dialog" aria-modal="true" aria-label="Watch it back">
       <div className="flex items-center justify-between gap-3">
         <h2 className="font-display text-2xl font-extrabold text-brass-200">Watch it back</h2>
         <button type="button" className={`${btn} btn-glass`} onClick={onClose}>Close</button>
@@ -181,6 +185,7 @@ const ReplayPlayer = ({ target, onClose }) => {
           <button
             key={rate}
             type="button"
+            aria-pressed={speed === rate}
             className={`${btn} ${speed === rate ? 'btn-brass' : 'btn-glass'}`}
             onClick={() => setSpeed(rate)}
           >
@@ -202,41 +207,70 @@ const ReplayPlayer = ({ target, onClose }) => {
       </label>
       {meta?.id && (
         <div className="mt-3 flex flex-wrap gap-2">
-          <button type="button" className={`${btn} btn-glass`} onClick={() => {
-            const on = !meta.starred;
-            starReplay(meta.id, on).then((result) => {
-              // The star is only drawn once the bar has it: a refusal (the
-              // shelf is full, or the pace) leaves the night as it was.
-              if (result?.ok) settleMeta(meta.id, { starred: on });
-              else if (refusalLine(result)) setNotice(refusalLine(result));
-            });
-          }}>
+          <button
+            type="button"
+            aria-pressed={Boolean(meta.starred)}
+            className={`${btn} btn-glass`}
+            onClick={() => {
+              const on = !meta.starred;
+              starReplay(meta.id, on)
+                .then((result) => {
+                  // The star is only drawn once the bar has it: a refusal (the
+                  // shelf is full, or the pace) leaves the night as it was, and
+                  // says why when it can.
+                  if (result?.ok === false) {
+                    setNotice(refusalLine(result) || 'Could not update star right now.');
+                    return;
+                  }
+                  settleMeta(meta.id, { starred: on });
+                })
+                .catch(() => setNotice('Could not update star right now.'));
+            }}
+          >
             {meta.starred ? 'Starred' : 'Star it'}
           </button>
-          <button type="button" className={`${btn} btn-glass`} onClick={() => shareReplay(meta.id, 'friends').then((result) => {
-            // Counted (with consent), as every share control is: which one,
-            // and what became of it. Never the replay or who is in it.
-            trackProduct('share', { surface: 'replay', outcome: result?.ok ? 'friends' : 'failed' });
-            if (result?.ok) {
-              // The night now has a link, which is what Stop sharing is for.
-              settleMeta(meta.id, { privacy: 'friends', ...(result.code ? { share_code: result.code } : {}) });
-              setNotice(FOLLOWERS_CAN_WATCH);
-            } else if (refusalLine(result)) setNotice(refusalLine(result));
-          })}>
+          <button
+            type="button"
+            className={`${btn} btn-glass`}
+            onClick={() => shareReplay(meta.id, 'friends')
+              .then((result) => {
+                // Counted (with consent), as every share control is: which one,
+                // and what became of it. Never the replay or who is in it.
+                trackProduct('share', { surface: 'replay', outcome: result?.ok ? 'friends' : 'failed' });
+                if (result?.ok) {
+                  // The night now has a link, which is what Stop sharing is for.
+                  settleMeta(meta.id, { privacy: 'friends', ...(result.code ? { share_code: result.code } : {}) });
+                  setNotice(FOLLOWERS_CAN_WATCH);
+                } else setNotice(refusalLine(result) || 'Could not share this night right now.');
+              })
+              .catch(() => {
+                trackProduct('share', { surface: 'replay', outcome: 'failed' });
+                setNotice('Could not share this night right now.');
+              })}
+          >
             Followers can watch
           </button>
-          <button type="button" className={`${btn} btn-glass`} onClick={() => shareReplay(meta.id, 'public').then(async (result) => {
-            if (!result?.code) {
-              trackProduct('share', { surface: 'replay', outcome: 'failed' });
-              if (refusalLine(result)) setNotice(refusalLine(result));
-              return;
-            }
-            settleMeta(meta.id, { privacy: 'public', share_code: result.code });
-            const url = `${PUBLIC_ORIGIN}/?replay=${result.code}`;
-            const copied = await copyText(url);
-            trackProduct('share', { surface: 'replay', outcome: copied ? 'copied' : 'shown' });
-            setNotice(copied ? `Link copied. ${url}` : url);
-          })}>
+          <button
+            type="button"
+            className={`${btn} btn-glass`}
+            onClick={() => shareReplay(meta.id, 'public')
+              .then(async (result) => {
+                if (!result?.code) {
+                  trackProduct('share', { surface: 'replay', outcome: 'failed' });
+                  setNotice(refusalLine(result) || 'Could not create a share link right now.');
+                  return;
+                }
+                settleMeta(meta.id, { privacy: 'public', share_code: result.code });
+                const url = `${PUBLIC_ORIGIN}/?replay=${result.code}`;
+                const copied = await copyText(url);
+                trackProduct('share', { surface: 'replay', outcome: copied ? 'copied' : 'shown' });
+                setNotice(copied ? `Link copied. ${url}` : url);
+              })
+              .catch(() => {
+                trackProduct('share', { surface: 'replay', outcome: 'failed' });
+                setNotice('Could not create a share link right now.');
+              })}
+          >
             Share the night
           </button>
           {/* Only the owner is told a night's link, so this is theirs alone. */}

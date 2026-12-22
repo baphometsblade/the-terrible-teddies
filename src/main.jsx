@@ -11,23 +11,15 @@ import ErrorBoundary from './components/ErrorBoundary'
 import OfflineNotice from './components/OfflineNotice'
 import DoorGate from './components/DoorGate'
 import FrontOfHouse from './components/FrontOfHouse'
-import ConsentNotice from './components/ConsentNotice'
-import BackendNotice from './components/BackendNotice'
-import PlatformRuntime from './components/PlatformRuntime'
 import BootScreen from './components/BootScreen'
 import { legalKind } from './lib/legalRoutes'
-import { isAdminPath } from './lib/publicPaths'
 import { detectAvif } from './lib/preloadArt'
-import { SupabaseProvider } from './integrations/supabase/auth'
 
-// The game (the store, the menu, the card catalog) is its own chunk. The
-// landing and the age gate paint from this file. The chunk is fetched when
-// the door is on screen (DoorGate), or immediately for a device that has
-// already passed, because that is when its children render.
-const App = lazy(() => import('./App.jsx'))
+// The account client and the game. Fetched by DoorGate when the door is up,
+// or at once for a device that has already passed — not on the public landing.
+const GameShell = lazy(() => import('./components/GameShell'))
 
 const LegalPage = lazy(() => import('./components/LegalPage'))
-const AdminDashboard = lazy(() => import('./components/AdminDashboard'))
 
 // Whether this visit came through a link a player shared, read before App's
 // effects strip the address. Memory only; see lib/arrival.js.
@@ -83,18 +75,9 @@ try {
           ) : (
             <FrontOfHouse>
               <DoorGate>
-                <SupabaseProvider>
-                  <ConsentNotice />
-                  <BackendNotice />
-                  <PlatformRuntime />
-                  <Suspense fallback={<BootScreen />}>
-                    {isAdminPath(window.location.pathname) ? (
-                      <AdminDashboard />
-                    ) : (
-                      <App />
-                    )}
-                  </Suspense>
-                </SupabaseProvider>
+                <Suspense fallback={<BootScreen />}>
+                  <GameShell />
+                </Suspense>
               </DoorGate>
             </FrontOfHouse>
           )}

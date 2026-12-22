@@ -31,7 +31,9 @@ describe('the link preview tags', () => {
     expect(content('property', 'og:url')).toBe('https://teddies.example/');
     expect(content('property', 'og:image')).toBe('https://teddies.example/og-image.jpg');
     expect(content('name', 'twitter:image')).toBe('https://teddies.example/og-image.jpg');
-    expect(content('property', 'og:image:alt')).toBeTruthy();
+    expect(content('name', 'twitter:url')).toBe('https://teddies.example/');
+    expect(content('property', 'og:image:alt')).toMatch(/18\+/);
+    expect(content('property', 'og:image:alt')).not.toMatch(/Godfluffer|Mauls|Dumpster/);
     const canonical = tags.find((t) => t.tag === 'link' && t.attrs.rel === 'canonical');
     expect(canonical?.attrs.href).toBe('https://teddies.example/');
     // The size the tags claim is the size of the file in public/.

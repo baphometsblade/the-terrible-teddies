@@ -129,6 +129,10 @@ const PurchaseSuccess = ({ sessionId, onDone }) => {
   const verify = useCallback(async (silent = false, maxAttempts) => {
     if (!sessionId || synced.current) return;
     if (!silent && mountedRef.current) setPhase('verifying');
+    // Whose save this is as the check goes out. The balance is read for them,
+    // and credited to no one else if the account changes meanwhile
+    // (settlePendingPurchase does the same).
+    const buyer = useGameStore.getState().ownerUserId;
     try {
       const purchase = await verifyPurchaseSession(sessionId, maxAttempts);
       if (!mountedRef.current) return;
@@ -147,27 +151,28 @@ const PurchaseSuccess = ({ sessionId, onDone }) => {
         // that would then claw the gems back for real. Retry briefly, and if it
         // still fails, say what is true instead.
         //
-        // The account this save belongs to is held for the whole check: the
-        // balance is read for it and credited only to it, as
+        // The account this save belongs to (`buyer`, read as the check goes out)
+        // is held for the whole check: the balance is read for it and credited
+        // only to it, as
         // settlePendingPurchase does on a return to the tab. A sign-out and a
         // sign-in on a shared device can land inside the read, and the store
         // drops a balance read for an account the save has stopped belonging
         // to. A store with no owner has none to hold and reads as it did.
-        const forUserId = useGameStore.getState().ownerUserId || null;
         let serverBalance = null;
         for (let attempt = 0; attempt < BALANCE_READ_ATTEMPTS; attempt++) {
           if (attempt > 0) await new Promise((r) => setTimeout(r, 600 * attempt));
           if (!mountedRef.current) return;
-          serverBalance = await fetchServerGemBalance(forUserId);
+          serverBalance = await fetchServerGemBalance(buyer);
           if (serverBalance !== null) break;
         }
         if (!mountedRef.current) return;
+        if (buyer !== null && useGameStore.getState().ownerUserId !== buyer) serverBalance = null;
         // The marker goes only once the gems are on this device. Dropped
         // earlier, a balance that could not be read, or the buyer closing the
         // screen during the reads, gave up the pick-up on the next return to
         // the tab, and the gems waited for the next launch.
         if (serverBalance !== null) {
-          reconcileServerGems(serverBalance, forUserId);
+          reconcileServerGems(serverBalance, buyer);
           forgetPendingPurchase(sessionId);
           setOwed(owedLine(purchase.gems_granted, serverCreditAt(serverBalance), useGameStore.getState().gemDebt));
         }

@@ -1,13 +1,15 @@
 // Pure decision logic for the AI opponent — extracted from GameBoard so the
 // behavior is unit-testable and difficulty actually changes how the opponent
 // plays (not just its stat mods).
-import { damageToCreatureHp, effectiveCost } from './battleUtils';
+import { damageToCreatureHp, effectiveCost } from './battleUtils.js';
+import { liveEnergy } from '../lib/houseEngine.js';
 
 // Per-turn energy budget by difficulty: the behavioral half of the difficulty
 // setting. Hard can afford its most expensive cards; easy is limited to cheap
 // plays (its costlier cards simply skip until never — a weaker board by
-// design, without ever stalling).
-export const OPPONENT_ENERGY_BY_DIFFICULTY = { easy: 2, normal: 3, hard: 4 };
+// design, without ever stalling). Live numbers; a locked deal replays the
+// budget from its engine version (houseEngine.js), not from this export.
+export const OPPONENT_ENERGY_BY_DIFFICULTY = liveEnergy();
 
 /**
  * Decide which cards the opponent plays this turn.

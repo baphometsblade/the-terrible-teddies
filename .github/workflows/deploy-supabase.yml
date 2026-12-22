@@ -24,7 +24,9 @@ on:
       - ".github/workflows/deploy-supabase.yml"
       # Code the functions import from outside supabase/functions: the match
       # engine and the card tables it deals from, the Pub Brawl views and lines,
-      # the replay codec, the daily reward table and the login streak. Vercel
+      # the replay codec, the daily reward table and the login streak, and what
+      # verify-house-reward replays a house or ladder fight with (the house
+      # engine, its deal, the opponent's mind and roster). Vercel
       # ships the web client on the same push; a function left on the old copy
       # of these files runs a different match from the client's, and checks
       # deck ownership against a reward table that has since been retuned.
@@ -32,23 +34,32 @@ on:
       # redeploys nothing. src/utils/deployScripts.test.js walks the functions'
       # imports and fails, naming each file, when one is missing from this list.
       - "src/components/GameBoard/turn.js"
+      - "src/data/cardRarity.js"
       - "src/data/cardRegistry.js"
       - "src/data/chuckCrew.js"
       - "src/data/expansion-last-orders.js"
       - "src/data/henDoHavoc.js"
       - "src/data/naughtyList.js"
+      - "src/data/opponentRoster.js"
       - "src/data/seasonsCatalog.js"
       - "src/lib/arrivals.js"
       - "src/lib/barService.js"
+      - "src/lib/battleCoins.js"
       - "src/lib/combat/catalog.js"
       - "src/lib/combat/engine.js"
       - "src/lib/combat/rng.js"
+      - "src/lib/dailyFight.js"
       - "src/lib/dailyRewardTable.js"
       - "src/lib/deck.js"
       - "src/lib/effects.js"
       - "src/lib/fatigue.js"
+      - "src/lib/houseBattle.js"
+      - "src/lib/houseCards.js"
+      - "src/lib/houseDeal.js"
+      - "src/lib/houseEngine.js"
       - "src/lib/houseEvents.js"
       - "src/lib/houseRules.js"
+      - "src/lib/ladderDeal.js"
       - "src/lib/loginStreak.js"
       - "src/lib/matchNight.js"
       - "src/lib/mulligan.js"
@@ -61,6 +72,9 @@ on:
       - "src/lib/social/ghostDeck.js"
       - "src/lib/social/ladder.js"
       - "src/utils/battleUtils.js"
+      - "src/utils/opponentAI.js"
+      - "src/utils/opponentMind.js"
+      - "src/utils/teddyTalk.js"
   workflow_dispatch:
 
 permissions:

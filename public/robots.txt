@@ -1,11 +1,14 @@
 # Terrible Teddies is an 18+ game. The page is indexable so people can find
 # it; the age rating in index.html is what SafeSearch and family filters read.
-# Card art is not indexable. Those pictures are the explicit surface, and
-# they sit behind the age gate. Players still load them — this file is only
-# a hint to crawlers.
+# The public pages are the poster, the terms and the privacy note. Card art
+# is not indexable: those pictures sit behind the age gate. Players still
+# load them — this file is only a hint to crawlers. Share links (/duel and
+# /slip) are noindex documents and are not in the sitemap.
 Sitemap: https://terribleteddies.vercel.app/sitemap.xml
 
 User-agent: *
 Allow: /
+Allow: /terms
+Allow: /privacy
 Disallow: /cards/
 Disallow: /admin

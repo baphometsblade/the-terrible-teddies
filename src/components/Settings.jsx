@@ -70,7 +70,7 @@ const SectionHeading = ({ children, tone = 'text-plush-300' }) => (
 //
 // `htmlFor` names the row's control (a Switch's id): the row is then its
 // <label>, so a tap anywhere on it — the words included — toggles the switch,
-// not just the 44x24 track at its end. The control takes its name and
+// not just the 44px track at its end. The control takes its name and
 // description from the row's text (`${htmlFor}-label` / `-desc`), through
 // aria-labelledby and aria-describedby. Spans throughout, since a label
 // holds phrasing content only.

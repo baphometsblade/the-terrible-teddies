@@ -7,20 +7,20 @@ import { abilityRules } from '@/lib/abilities';
 // Felts as fitField measured them in the running app (Chromium), with the
 // rows' zoom at each size. A row is 96px a slot plus 12px between, at zoom.
 const FELTS = {
-  '320x640': { width: 290, height: 301, pad: { top: 12, right: 8, bottom: 12, left: 8 }, gap: 12, centre: { top: 118, bottom: 184 }, zoom: 0.64 },
+  '320x640': { width: 290, height: 301, pad: { top: 12, right: 14, bottom: 12, left: 14 }, gap: 12, centre: { top: 118, bottom: 184 }, zoom: 0.64 },
   // The shortest phones: an iPhone SE with Safari's toolbars out, and a 390
   // wide one in the same browser (e2e/responsive.spec.js's sizes).
-  '375x553': { width: 345, height: 327, pad: { top: 12, right: 8, bottom: 12, left: 8 }, gap: 12, centre: { top: 130, bottom: 196 }, zoom: 0.73 },
-  '390x664': { width: 360, height: 325, pad: { top: 12, right: 8, bottom: 12, left: 8 }, gap: 12, centre: { top: 130, bottom: 196 }, zoom: 0.73 },
+  '375x553': { width: 345, height: 327, pad: { top: 12, right: 14, bottom: 12, left: 14 }, gap: 12, centre: { top: 130, bottom: 196 }, zoom: 0.73 },
+  '390x664': { width: 360, height: 325, pad: { top: 12, right: 14, bottom: 12, left: 14 }, gap: 12, centre: { top: 130, bottom: 196 }, zoom: 0.73 },
   // The same phones with a touch screen: there the board does not hold the
   // desktop 640px minimum, so the felt is far shorter and the rows sit at
   // 0.45. (Measured with hasTouch and isMobile; the centre band is 66px, in
   // the middle.) The shorter touch viewports (320x480, 360x500) are left out: their
   // felt is too short for any centre band to be modelled from here, and
   // e2e/board.spec.js is where a real board of that size is held.
-  'touch 375x553': { width: 345, height: 240, pad: { top: 12, right: 8, bottom: 12, left: 8 }, gap: 12, centre: { top: 87, bottom: 153 }, zoom: 0.45 },
-  'touch 320x568': { width: 290, height: 255, pad: { top: 12, right: 8, bottom: 12, left: 8 }, gap: 12, centre: { top: 95, bottom: 161 }, zoom: 0.48 },
-  '390x844': { width: 360, height: 446, pad: { top: 12, right: 8, bottom: 12, left: 8 }, gap: 12, centre: { top: 190, bottom: 256 }, zoom: 1 },
+  'touch 375x553': { width: 345, height: 240, pad: { top: 12, right: 14, bottom: 12, left: 14 }, gap: 12, centre: { top: 87, bottom: 153 }, zoom: 0.45 },
+  'touch 320x568': { width: 290, height: 255, pad: { top: 12, right: 14, bottom: 12, left: 14 }, gap: 12, centre: { top: 95, bottom: 161 }, zoom: 0.48 },
+  '390x844': { width: 360, height: 446, pad: { top: 12, right: 14, bottom: 12, left: 14 }, gap: 12, centre: { top: 190, bottom: 256 }, zoom: 1 },
   '768x1024': { width: 482, height: 658, pad: { top: 16, right: 16, bottom: 16, left: 16 }, gap: 12, centre: { top: 294, bottom: 364 }, zoom: 1 },
   '1024x768': { width: 722, height: 402, pad: { top: 16, right: 16, bottom: 16, left: 16 }, gap: 12, centre: { top: 166, bottom: 236 }, zoom: 0.95 },
   '1280x800': { width: 978, height: 434, pad: { top: 16, right: 16, bottom: 16, left: 16 }, gap: 12, centre: { top: 186, bottom: 248 }, zoom: 1 },
@@ -30,7 +30,7 @@ const geomFor = (felt, slots) => ({
 });
 // The drawn preview: its size, centred in the box placePreview returned.
 const drawn = (p, caption) => {
-  const size = previewSize(p.zoom, p.layout, caption);
+  const size = previewSize(p.zoom, p.layout, caption, p.captionW);
   return { x: p.x + (p.w - size.w) / 2, y: p.y + (p.h - size.h) / 2, ...size };
 };
 const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -76,16 +76,34 @@ describe('placePreview', () => {
     const small = placePreview(geomFor(FELTS['320x640'], 3), 'player', true);
     expect(small.place).toBe('top');
     expect(small.layout).toBe('row');
-    expect(small.zoom).toBeGreaterThanOrEqual(1.15); // the row is at 0.64
+    expect(small.zoom).toBeGreaterThanOrEqual(1.05); // the row is at 0.64; the plaque stays clear
     const phone = placePreview(geomFor(FELTS['390x844'], 3), 'opponent', true);
     expect(phone.place).toBe('bottom');
-    expect(phone.zoom).toBeGreaterThanOrEqual(1.6);
+    expect(phone.zoom).toBeGreaterThanOrEqual(1.05);
   });
 
-  it('puts a hand card over the whole felt, and a wide table beside the rows at full size', () => {
-    expect(placePreview(geomFor(FELTS['390x844'], 3), 'hand', true)).toMatchObject({ place: 'full', zoom: 2 });
+  it('puts a hand card in a half that leaves the turn plaque clear, and a wide table beside the rows at full size', () => {
+    const hand = placePreview(geomFor(FELTS['390x844'], 3), 'hand', true);
+    expect(['top', 'bottom']).toContain(hand.place);
+    expect(hand.zoom).toBeGreaterThanOrEqual(1);
     for (const anchor of ['opponent', 'player', 'hand']) {
       expect(placePreview(geomFor(FELTS['1280x800'], 3), anchor, true)).toMatchObject({ place: 'side', zoom: 2 });
+    }
+  });
+
+  it('at phone height keeps the turn plaque clear of the preview', () => {
+    for (const name of ['390x844', '768x1024']) {
+      const felt = FELTS[name];
+      const geom = geomFor(felt, 3);
+      const midX = (felt.pad.left + felt.width - felt.pad.right) / 2;
+      const plaque = {
+        x: midX - CENTRE_CLEAR, w: 2 * CENTRE_CLEAR, y: felt.centre.top, h: felt.centre.bottom - felt.centre.top,
+      };
+      for (const anchor of ['opponent', 'player', 'hand']) {
+        const p = placePreview(geom, anchor, true);
+        const shown = drawn(p, true);
+        expect(overlaps(shown, plaque), `${name} ${anchor} ${p.place}`).toBe(false);
+      }
     }
   });
 
@@ -94,7 +112,8 @@ describe('placePreview', () => {
     const one = placePreview(geomFor(FELTS['768x1024'], 1), 'player', false);
     expect(['sideTop', 'sideBottom']).toContain(one.place);
     const three = placePreview(geomFor(FELTS['768x1024'], 3), 'player', true);
-    expect(three).toMatchObject({ place: 'top', zoom: 2 });
+    expect(three.place).toBe('top');
+    expect(three.zoom).toBeGreaterThanOrEqual(1.4);
   });
 });
 
@@ -102,7 +121,7 @@ describe('fitPreview', () => {
   it('sets the caption beside the card in a short, wide box, and under it in a tall one', () => {
     expect(fitPreview(274, 184, true).layout).toBe('row');
     expect(fitPreview(344, 422, true).layout).toBe('column');
-    expect(fitPreview(274, 184, false)).toEqual({ zoom: 1.27, layout: 'column' });
+    expect(fitPreview(274, 184, false)).toEqual({ zoom: 1.27, layout: 'column', captionW: 0 });
   });
 
   it('gives no size to a box with no room', () => {
@@ -279,8 +298,11 @@ describe('placePreview with every card\'s own caption', () => {
     const sticky = ALL_CARDS.find((c) => c.name === 'Sticky Mickey');
     const full = captionOf(sticky, true);
     const small = placePreview(geomFor(FELTS['375x553'], 3), 'player', full);
-    expect(small.kept, 'a short phone gives up the flavor, and nothing else it can keep').toEqual({ rules: true, flavor: false, keys: true });
-    expect(small.zoom).toBeGreaterThan(0);
+    expect(small.zoom, 'a short phone still draws a readable card').toBeGreaterThanOrEqual(0.99);
+    expect(small.kept.rules).toBe(true);
+    const cramped = placePreview(geomFor(FELTS['touch 375x553'], 3), 'player', full);
+    expect(cramped.kept, 'a felt with no room gives up the flavor, and nothing else it can keep').toEqual({ rules: true, flavor: false, keys: true });
+    expect(cramped.zoom).toBeGreaterThan(0);
     // The same order wherever the room runs out, on every card and every felt:
     // the flavor goes before the keys, and the keys before the rules.
     for (const felt of Object.values(FELTS)) {

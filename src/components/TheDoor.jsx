@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, useState } from 'react';
 import { MotionConfig, MotionConfigContext, useReducedMotionConfig } from 'framer-motion';
 import { CircleAlert } from 'lucide-react';
 import { CONTENT_NOTICE } from '@/lib/contentNotice';
-import { checkDateOfBirth, openingMs } from '@/lib/door';
+import { checkDateOfBirth, openingMs, FIRST_YEAR } from '@/lib/door';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { ignoreKeyRepeat, useArmedAfterOpen } from '@/lib/keyRepeat';
 import { focusWhenReady } from '@/lib/screenFocus';
@@ -34,7 +34,9 @@ export const DOOR_COPY = {
   intro: 'Grown-ups only. Chuck is already inside.',
   notice: `Contains ${CONTENT_NOTICE}.`,
   label: 'Date of birth',
-  placeholder: 'YYYY-MM-DD',
+  day: 'Day',
+  month: 'Month',
+  year: 'Year',
   smallPrint: "Only used to check you're 18 or over. The date is never saved or sent.",
   error: 'Enter a real date, 1900 on.',
   submit: 'Check my age',
@@ -43,69 +45,109 @@ export const DOOR_COPY = {
   declined: DECLINED_COPY.text,
 };
 
-// The year field: a well set into the steel, the way the account screens'
-// fields are set into their panel (AuthField.jsx), without an icon. Plain
-// text with a numeric keypad rather than type=number, which takes an "e" and
-// shows spinners; the year is checked on submit, in our own words, not the
-// browser's (the form is noValidate).
-const FIELD =
-  'block w-full h-12 rounded-xl px-4 text-center font-display text-xl font-extrabold tabular-nums tracking-normal text-plush-100 ' +
-  'placeholder:font-semibold placeholder:text-base placeholder:tracking-normal placeholder:text-plush-300 caret-brass-300 ' +
-  'bg-night-950/70 bg-clip-padding border border-white/10 hover:border-white/20 focus-visible:border-brass-300/60 transition-colors ' +
-  'aria-[invalid=true]:border-red-400/70 ' +
-  'autofill:shadow-[inset_0_0_0_1000px_#1c1612] autofill:[-webkit-text-fill-color:#f7f1e8] ' +
-  FOCUS_OUTLINE;
+// The date form. Three native selects, Day, Month and Year, replace the old
+// free-text field: a typed date had to be written exactly YYYY-MM-DD, and a
+// day-first date (15/06/1990, how Australia writes it) was refused as "not a
+// real date". A chosen date has one meaning on every keyboard and every
+// phone, and the phone opens its own picker wheel.
+//
+// The date lives in this component's state for as long as it takes to decide,
+// and is dropped the moment it is decided: never stored, logged, or sent
+// anywhere (the form is never submitted to the page, and no select has a
+// name for a browser to remember it under). The button waits, disabled,
+// until all three are chosen.
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const isLeap = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+// Days in a month. February has 29 until a common year is chosen.
+const daysIn = (month, year) => {
+  if (!month) return 31;
+  if (month === 2) return !year || isLeap(year) ? 29 : 28;
+  return [4, 6, 9, 11].includes(month) ? 30 : 31;
+};
+const pad = (n) => String(n).padStart(2, '0');
 
-// The date form. The date lives in this component's state for as long as it
-// takes to decide, and is dropped the moment it is decided: never stored,
-// logged, or sent anywhere (the form is never submitted to the page, and the
-// field has no name for a browser to remember it under).
+const SELECT =
+  'block w-full h-12 min-w-0 appearance-none rounded-xl pl-2 pr-5 text-left font-display text-base font-extrabold tabular-nums text-plush-100 ' +
+  'bg-night-950/70 border border-white/10 hover:border-white/20 focus-visible:border-brass-300/60 transition-colors ' +
+  'aria-[invalid=true]:border-red-400/70 [color-scheme:dark] ' +
+  'bg-[url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2712%27 height=%278%27 viewBox=%270 0 12 8%27%3E%3Cpath d=%27M1 1l5 5 5-5%27 fill=%27none%27 stroke=%27%23fbbf24%27 stroke-width=%272%27 stroke-linecap=%27round%27/%3E%3C/svg%3E")] bg-[length:12px_8px] bg-[right_6px_center] bg-no-repeat ' +
+  FOCUS_OUTLINE;
+const SELECT_LABEL = 'block mb-1 text-center text-[11px] font-semibold uppercase tracking-[0.08em] text-plush-200';
+
 const DobForm = ({ onVerdict }) => {
-  const inputRef = useRef(null);
-  const [dob, setDob] = useState('');
+  const dayRef = useRef(null);
+  const [day, setDay] = useState('');
+  const [month, setMonth] = useState('');
+  const [year, setYear] = useState('');
   const [invalid, setInvalid] = useState(false);
   const { armed, whenArmed } = useArmedAfterOpen();
+  const thisYear = new Date().getFullYear();
+  const years = [];
+  for (let y = thisYear; y >= FIRST_YEAR; y--) years.push(y);
+  const maxDay = daysIn(Number(month), Number(year));
+  const complete = day !== '' && month !== '' && year !== '';
+  const dob = complete ? `${year}-${pad(month)}-${pad(day)}` : '';
+
+  // A day the new month or year does not have (31 February, 29 February in a
+  // common year) is dropped, so the player picks a day that exists.
+  const keepDay = (m, y) => {
+    if (day !== '' && Number(day) > daysIn(Number(m), Number(y))) setDay('');
+  };
 
   const answered = useRef(false);
   const submit = whenArmed(() => {
-    if (answered.current) return;
+    if (answered.current || !complete) return;
     const verdict = checkDateOfBirth(dob);
     if (verdict === 'invalid') {
       setInvalid(true);
-      inputRef.current?.focus();
-      inputRef.current?.select();
+      dayRef.current?.focus();
       return;
     }
     answered.current = true;
-    setDob('');
+    setDay('');
+    setMonth('');
+    setYear('');
     onVerdict(verdict);
   });
+
+  const part = (id, label, value, onChange, options, ref) => (
+    <div className="min-w-0">
+      <label htmlFor={id} className={SELECT_LABEL}>{label}</label>
+      <select
+        id={id}
+        ref={ref}
+        value={value}
+        onChange={(e) => { onChange(e.target.value); setInvalid(false); }}
+        onKeyDown={ignoreKeyRepeat}
+        aria-invalid={invalid || undefined}
+        aria-describedby="door-print door-error"
+        className={SELECT}
+      >
+        <option value="">{label}</option>
+        {options}
+      </select>
+    </div>
+  );
 
   return (
     <form
       noValidate
-      className="mt-3 [@media(max-height:620px)]:mt-2"
+      className="mt-3 [@media(max-height:620px)]:mt-1"
       data-armed={armed ? 'true' : 'false'}
       onSubmit={(e) => { e.preventDefault(); submit(); }}
     >
-      <label htmlFor="door-dob" className="block label-caps text-plush-200 mb-2">{DOOR_COPY.label}</label>
-      <input
-        id="door-dob"
-        ref={inputRef}
-        type="text"
-        inputMode="text"
-        autoComplete="bday"
-        maxLength={10}
-        spellCheck={false}
-        placeholder={DOOR_COPY.placeholder}
-        value={dob}
-        onChange={(e) => { setDob(e.target.value); setInvalid(false); }}
-        onKeyDown={ignoreKeyRepeat}
-        aria-invalid={invalid || undefined}
-        aria-describedby="door-print door-error"
-        className={FIELD}
-      />
-      <p id="door-print" className="mt-2 text-xs leading-snug text-plush-200">{DOOR_COPY.smallPrint}</p>
+      <div role="group" aria-labelledby="door-dob-label">
+        <span id="door-dob-label" className="block label-caps text-plush-200 mb-2 [@media(max-height:620px)]:mb-1">{DOOR_COPY.label}</span>
+        <div className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1.25fr)_minmax(0,1fr)] gap-1.5">
+          {part('door-dob-day', DOOR_COPY.day, day, setDay,
+            Array.from({ length: maxDay }, (_, i) => <option key={i + 1} value={String(i + 1)}>{i + 1}</option>), dayRef)}
+          {part('door-dob-month', DOOR_COPY.month, month, (v) => { setMonth(v); keepDay(v, year); },
+            MONTHS_SHORT.map((name, i) => <option key={name} value={String(i + 1)}>{MONTHS_SHORT[i]}</option>))}
+          {part('door-dob-year', DOOR_COPY.year, year, (v) => { setYear(v); keepDay(month, v); },
+            years.map((y) => <option key={y} value={String(y)}>{y}</option>))}
+        </div>
+      </div>
+      <p id="door-print" className="mt-2 [@media(max-height:620px)]:mt-1 text-xs leading-snug text-plush-200">{DOOR_COPY.smallPrint}</p>
       {/* Always in the page, so the line is there to be filled and a screen
           reader announces it as it is, and always as tall as one line, so
           the button never moves under a finger when it appears. */}
@@ -115,8 +157,9 @@ const DobForm = ({ onVerdict }) => {
       </p>
       <button
         type="submit"
+        disabled={!complete}
         onKeyDown={ignoreKeyRepeat}
-        className={`btn-glass ${AUTH_ACTION} ${armed ? '' : 'pointer-events-none'}`}
+        className={`btn-glass ${AUTH_ACTION} ${armed ? '' : 'pointer-events-none'} disabled:opacity-50 disabled:cursor-not-allowed`}
       >
         {DOOR_COPY.submit}
       </button>

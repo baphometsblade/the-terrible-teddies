@@ -4,15 +4,14 @@
 // asks for the sign-up that keeps the tab, which then leads the screen, with
 // another hand beside it.
 import AxeBuilder from '@axe-core/playwright';
-import { mkdirSync } from 'node:fs';
 import { test, expect, stubSupabase, SLOW } from './helpers/session.js';
+import { artifactPath } from './helpers/artifacts.js';
 import { NAUGHTY_LIST_SEASON } from '../src/data/naughtyList.js';
 import { PRACTICE, practiceResult } from '../src/lib/practice.js';
 import { PUBLIC_TITLE } from '../src/lib/publicCopy.js';
 import { SCREEN_TITLES } from '../src/lib/pageTitle.js';
 import { floorClock } from '../src/lib/seasonFloorCopy.js';
 
-const ART = '/opt/cursor/artifacts/practice-hand';
 const SERVER_NOW = '2026-12-03T00:00:00.000Z';
 const ACTIVE = {
   server_now: SERVER_NOW,
@@ -38,10 +37,6 @@ const axe = async (page) => {
   expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
 };
 
-test.beforeAll(() => {
-  mkdirSync(ART, { recursive: true });
-});
-
 test.beforeEach(async ({ page }) => {
   await stubSupabase(page);
   await page.route('**/rest/v1/rpc/open_card_pack**', (route) => route.fulfill({
@@ -51,7 +46,7 @@ test.beforeEach(async ({ page }) => {
   }));
 });
 
-test('a fresh device can sit one hand, then is asked to keep the tab', async ({ page, pageErrors }) => {
+test('a fresh device can sit one hand, then is asked to keep the tab', async ({ page, pageErrors }, testInfo) => {
   test.setTimeout(180_000);
   await page.setViewportSize(VIEWPORTS[0]);
   await page.goto('/');
@@ -100,7 +95,7 @@ test('a fresh device can sit one hand, then is asked to keep the tab', async ({ 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, `sideways scroll at ${viewport.width}`).toBeLessThanOrEqual(1);
     await axe(page);
-    await page.screenshot({ path: `${ART}/signin-${viewport.name}.png`, fullPage: true });
+    await page.screenshot({ path: artifactPath(testInfo, 'practice-hand', `signin-${viewport.name}.png`), fullPage: true });
   }
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -146,8 +141,8 @@ test('a fresh device can sit one hand, then is asked to keep the tab', async ({ 
     });
     expect(covered, `the coach covers cards at ${viewport.width}x${viewport.height}`).toBe(0);
     await axe(page);
-    await page.screenshot({ path: `${ART}/table-${viewport.name}.png` });
-    if (viewport.name === 'phone') await page.screenshot({ path: `${ART}/coach-phone.png` });
+    await page.screenshot({ path: artifactPath(testInfo, 'practice-hand', `table-${viewport.name}.png`) });
+    if (viewport.name === 'phone') await page.screenshot({ path: artifactPath(testInfo, 'practice-hand', 'coach-phone.png') });
   }
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -171,7 +166,7 @@ test('a fresh device can sit one hand, then is asked to keep the tab', async ({ 
     expect(keepBox.y, `the sign-up is above the screen at ${viewport.width}`).toBeGreaterThanOrEqual(0);
     expect(keepBox.y + keepBox.height, `the sign-up is below the fold at ${viewport.width}`).toBeLessThanOrEqual(viewport.height);
     await axe(page);
-    await page.screenshot({ path: `${ART}/result-${viewport.name}.png` });
+    await page.screenshot({ path: artifactPath(testInfo, 'practice-hand', `result-${viewport.name}.png`) });
   }
 
   await result.getByRole('button', { name: PRACTICE.keep }).click();
@@ -243,7 +238,14 @@ test.describe('with the cookie bar up', () => {
       await expect(bar).toBeVisible(SLOW);
       await expect(page.locator('html')).toHaveAttribute('data-consent', 'open');
       await settle(page);
-      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      // A button still under the bar has to be reachable: the page scrolls,
+      // and the frame's padding lets that scroll lift it clear (below).
+      // The frame ends where the bar starts and scrolls inside itself, so a
+      // button whose box runs past the frame is clipped, not under the bar.
+      const frame = page.locator('.auth-frame');
+      const reach = await frame.evaluate((f) => ({ bottom: Math.round(f.getBoundingClientRect().bottom), barTop: Math.round(document.getElementById('consent-note').closest('div.fixed').getBoundingClientRect().top) }));
+      expect(reach.bottom, 'the frame runs under the bar').toBeLessThanOrEqual(reach.barTop + 1);
+      await frame.evaluate((f) => f.scrollTo(0, f.scrollHeight));
       await settle(page);
       const hits = await page.evaluate((names) => names.map((name) => {
         const button = [...document.querySelectorAll('main button')].find((b) => b.textContent.trim() === name);
@@ -256,6 +258,103 @@ test.describe('with the cookie bar up', () => {
       await axe(page);
     });
   }
+});
+
+// On a short phone the card is taller than the room above the bar. The
+// frame now ends where the bar starts and scrolls inside itself, so no
+// input or button is painted under the bar, on the first view or after.
+test.describe('with the cookie bar up on a short phone', () => {
+  test.use({ consentGranted: false });
+  for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 664 }, { width: 390, height: 844 }]) {
+    test(`no sign-in control is painted under the bar at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await page.goto('/');
+      await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible(SLOW);
+      await expect(page.locator('html')).toHaveAttribute('data-consent', 'open');
+      await settle(page);
+      const frame = page.locator('.auth-frame');
+      const check = async () => page.evaluate(() => {
+        const bar = document.getElementById('consent-note')?.closest('div.fixed');
+        const barTop = bar.getBoundingClientRect().top;
+        const f = document.querySelector('.auth-frame');
+        const fr = f.getBoundingClientRect();
+        const bad = [];
+        for (const el of f.querySelectorAll('input, button, a[href], select')) {
+          const r = el.getBoundingClientRect();
+          if (!r.height) continue;
+          // Visible part of the control, clipped by the scrolling frame.
+          const top = Math.max(r.top, fr.top);
+          const bottom = Math.min(r.bottom, fr.bottom);
+          if (bottom - top > 0.5 && bottom > barTop + 1) bad.push((el.innerText || el.getAttribute('placeholder') || el.tagName).trim());
+        }
+        return { bad, frameBottom: Math.round(fr.bottom), barTop: Math.round(barTop), docScroll: document.documentElement.scrollHeight - window.innerHeight };
+      });
+      const first = await check();
+      expect(first.frameBottom, 'the frame runs under the bar').toBeLessThanOrEqual(first.barTop + 1);
+      expect(first.bad, 'controls painted under the cookie bar').toEqual([]);
+      // The frame's bottom edge does not cut a control in half on the first
+      // view: every control is wholly inside the frame or wholly below it.
+      const sliced = await page.evaluate(() => {
+        const f = document.querySelector('.auth-frame');
+        const edge = f.getBoundingClientRect().bottom;
+        return [...f.querySelectorAll('input, button, a[href], select')].filter((el) => {
+          const r = el.getBoundingClientRect();
+          return r.height && r.top < edge - 1 && r.bottom > edge + 1;
+        }).map((el) => (el.innerText || el.getAttribute('placeholder') || el.tagName).trim());
+      });
+      expect(sliced, 'controls cut in half by the frame edge').toEqual([]);
+      // Scrolled to the end, the last controls are reachable above the bar.
+      await frame.evaluate((f) => f.scrollTo(0, f.scrollHeight));
+      await settle(page);
+      const end = await check();
+      expect(end.bad).toEqual([]);
+      const practice = page.getByRole('button', { name: PRACTICE.offer });
+      const pb = await practice.boundingBox();
+      expect(pb.y + pb.height).toBeLessThanOrEqual(end.barTop + 1);
+      // The bar still works: Allow closes it and the frame gets its room back.
+      await page.getByRole('button', { name: 'Allow', exact: true }).click();
+      await expect(page.locator('html')).not.toHaveAttribute('data-consent', 'open');
+    });
+  }
+});
+
+test.describe('the guest opening hand', () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    keepHand: false,
+  });
+
+  test('does not open a card on its own, and a long-press still reads one', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: PRACTICE.offer }).click();
+    await expect(page.locator('[data-mulligan]')).toBeVisible(SLOW);
+    await expect(page.locator('[data-card-preview]')).toHaveCount(0);
+    const card = page.locator('[data-hand-id]').nth(2);
+    await card.hover();
+    await page.waitForTimeout(500);
+    await expect(page.locator('[data-card-preview]')).toHaveCount(0);
+    const box = await card.boundingBox();
+    const at = {
+      pointerType: 'touch', isPrimary: true, pointerId: 3,
+      clientX: box.x + 16, clientY: box.y + box.height * 0.65,
+    };
+    await card.dispatchEvent('pointerdown', at);
+    const open = page.locator('[data-card-preview]');
+    await expect(open).toBeVisible();
+    const covered = await page.evaluate(() => {
+      const overlaps = (a, b) => a.left < b.right - 2 && b.left < a.right - 2 && a.top < b.bottom - 2 && b.top < a.bottom - 2;
+      const rect = (el) => el.getBoundingClientRect();
+      const plaque = document.querySelector('[data-turn-plaque]');
+      const face = document.querySelector('[data-card-preview] > [aria-hidden="true"]');
+      return overlaps(rect(face), rect(plaque));
+    });
+    expect(covered, 'the preview covers the turn plaque').toBe(false);
+    await page.getByRole('button', { name: 'Close card preview' }).click();
+    await expect(open).toHaveCount(0);
+    await expect(page.locator('[data-mulligan]')).toBeVisible();
+  });
 });
 
 // What Supabase answers a sign-up when it must confirm the address first:

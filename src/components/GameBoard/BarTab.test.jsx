@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -190,5 +192,29 @@ describe('BarTab', () => {
     const header = container.querySelector('[role="group"] .label-caps');
     expect(header.className).toContain('var(--receipt-faded)');
     expect(header.className).not.toMatch(/text-(plush|brass|white)/);
+    const footer = container.querySelector('[data-bar-tab] p:last-of-type');
+    expect(footer.className).toContain('var(--receipt-faded)');
+  });
+});
+
+// The footer's ink on the paper. Sampled from the stylesheet the receipt
+// actually uses, so a lighter grey cannot sneak back under 4.5:1.
+const lin = (c) => {
+  const s = c / 255;
+  return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+};
+const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+const ratio = (a, b) => {
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+describe('the receipt footer contrast', () => {
+  it('keeps the faded ink at least 4.5:1 on the paper', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/index.css'), 'utf8');
+    const paper = css.match(/--receipt-paper:\s*(#[0-9a-fA-F]{6})/)[1];
+    const faded = css.match(/--receipt-faded:\s*(#[0-9a-fA-F]{6})/)[1];
+    const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    expect(ratio(hex(faded), hex(paper))).toBeGreaterThanOrEqual(4.5);
   });
 });

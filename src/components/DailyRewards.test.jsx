@@ -5,12 +5,17 @@ import { createRoot } from 'react-dom/client';
 // jsdom has no canvas to throw confetti on; the test only needs to know it
 // was asked for.
 vi.mock('@/lib/celebrate', () => ({ celebrate: vi.fn() }));
+vi.mock('@/lib/coinGrantClient', () => ({
+  claimDailyBonus: vi.fn(() => Promise.resolve(null)),
+  claimMorningBonus: vi.fn(() => Promise.resolve(null)),
+}));
 
 import DailyRewards from './DailyRewards';
 import { useGameStore, ALL_CARDS, DAILY_REWARDS } from '@/stores/gameStore';
 import { celebrate } from '@/lib/celebrate';
 import { getTimeUntilReset } from '@/lib/resetTimer';
-import { DAILY_KICKERS, DAILY_PAID_SUBS, CARD_DAY_LEAD_IN } from '@/lib/dailyLines';
+import { DAILY_KICKERS, DAILY_PAID_SUBS, DAILY_CLAIM_REFUSED, CARD_DAY_LEAD_IN } from '@/lib/dailyLines';
+import { claimDailyBonus } from '@/lib/coinGrantClient';
 import { DAILY_CARD_SUBSTITUTE, tomorrowLine } from '@/lib/nextStool';
 import { weekCoinBonus } from '@/lib/loginStreak';
 import { collectiblePool } from '@/lib/seasons';
@@ -222,6 +227,97 @@ describe('Daily Rewards', () => {
     act(() => { vi.advanceTimersByTime(30000); });
     expect(button('Claim')).toBeTruthy();
     expect(look(3)).toBe('today');
+  });
+
+  const signIn = () => {
+    localStorage.setItem('sb-testproject-auth-token', JSON.stringify({ access_token: 'test' }));
+  };
+  const flush = async () => {
+    for (let i = 0; i < 8; i += 1) await act(async () => { await Promise.resolve(); });
+  };
+
+  it('shows the claimed line at the tap, then fills in the server coins in the same box', async () => {
+    signIn();
+    const onClose = vi.fn();
+    let resolveGrant;
+    claimDailyBonus.mockImplementation(() => new Promise((resolve) => { resolveGrant = resolve; }));
+    render(onClose);
+    await act(async () => { await import('@/lib/coinGrantClient'); });
+    const claim = button('Claim');
+    act(() => claim.click());
+    await flush();
+    const sub = host.querySelector('[data-paid-sub]');
+    expect(DAILY_PAID_SUBS).toContain(sub.textContent);
+    expect(host.querySelector('[data-confirmed-coins]')).toBeNull();
+    const slot = host.querySelector('[data-coin-slot]');
+    expect(slot.className).toContain('min-w-[6ch]');
+    expect(slot.querySelector('.invisible').textContent).toBe('+75');
+    expect(host.textContent).toContain('Day 2 claimed');
+    expect(look(2)).toBe('stamped');
+    expect(button('Continue')).toBe(claim);
+    expect(claim.getAttribute('aria-disabled')).toBe('true');
+    expect(get().coins).toBe(0);
+    expect(get().lastLoginDate).toBe(yesterday());
+    expect(host.querySelector('[data-card-lead-in]').textContent).toBe(CARD_DAY_LEAD_IN);
+    expect(host.querySelector('[data-granted-card]')).toBeNull();
+    act(() => claim.click());
+    expect(onClose).not.toHaveBeenCalled();
+
+    resolveGrant({
+      ok: true, kind: 'daily', due: true, replay: false,
+      period: '2026-06-17', coins: 80, purse: 80, streak: 2,
+    });
+    await flush();
+    expect(host.querySelector('[data-paid-sub]').textContent).toBe(sub.textContent);
+    expect(host.querySelector('[data-confirmed-coins]').textContent).toBe('+80');
+    expect(host.querySelector('[data-coin-slot]').className).toContain('min-w-[6ch]');
+    expect(get().coins).toBe(80);
+    expect(get().lastLoginDate).toBe(NOW.toDateString());
+    expect(get().consecutiveLogins).toBe(2);
+    expect(host.querySelector('[role="status"]').textContent).toContain('Day 2 claimed: 80 coins and 1 card.');
+  });
+
+  it('holds the bender note before a quiet server, then confirms the local coins', async () => {
+    useGameStore.setState({
+      consecutiveLogins: 364, coins: 0,
+      // Already on the wall, so this claim is only the day's coins.
+      completedAchievements: ['daily_7', 'daily_30'],
+    });
+    signIn();
+    let resolveGrant;
+    claimDailyBonus.mockImplementation(() => new Promise((resolve) => { resolveGrant = resolve; }));
+    render();
+    await act(async () => { await import('@/lib/coinGrantClient'); });
+    act(() => button('Claim').click());
+    await flush();
+    const sub = host.querySelector('[data-paid-sub]').textContent;
+    expect(host.textContent).toContain('Week 53 is feeling generous: 50 extra coins.');
+    expect(host.querySelector('[data-coin-slot] .invisible').textContent).toBe('+100');
+    expect(get().coins).toBe(0);
+    resolveGrant(null);
+    await flush();
+    expect(host.querySelector('[data-paid-sub]').textContent).toBe(sub);
+    expect(host.querySelector('[data-confirmed-coins]').getAttribute('data-confirmed-coins')).toBe('100');
+    expect(get().coins).toBe(100);
+    expect(get().consecutiveLogins).toBe(365);
+  });
+
+  it('takes the picture back when the server refuses, and pays nothing', async () => {
+    signIn();
+    claimDailyBonus.mockResolvedValue({ ok: false, reason: 'slow' });
+    render();
+    await act(async () => { await import('@/lib/coinGrantClient'); });
+    const claim = button('Claim');
+    act(() => claim.click());
+    await flush();
+    expect(button('Claim')).toBe(claim);
+    expect(host.querySelector('[data-paid-sub]')).toBeNull();
+    expect(host.querySelector('[data-claim-refused]').textContent).toBe(DAILY_CLAIM_REFUSED);
+    expect(host.querySelector('[role="status"]').textContent.trim()).toBe(DAILY_CLAIM_REFUSED);
+    expect(look(2)).toBe('today');
+    expect(get().coins).toBe(0);
+    expect(get().lastLoginDate).toBe(yesterday());
+    expect(get().consecutiveLogins).toBe(1);
   });
 
   it('loads the pack opening only for the cards, never with the panel', () => {

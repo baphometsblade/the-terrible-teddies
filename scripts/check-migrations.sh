@@ -622,10 +622,14 @@ BEGIN
     RAISE EXCEPTION 'a refused base-0 write still changed the save: %', r;
   END IF;
 
-  -- In step: base 1 lands as rev 2.
+  -- In step: base 1 lands as rev 2. The level claim is above the anchor and
+  -- no battle has been counted, so the stored level stays 3.
   r := public.put_player_save('{"level": 4}'::jsonb, 1);
   IF NOT (r->>'ok')::BOOLEAN OR (r->>'rev')::BIGINT <> 2 THEN
     RAISE EXCEPTION 'a write from the current rev was not accepted: %', r;
+  END IF;
+  IF r->'save'->>'level' <> '3' THEN
+    RAISE EXCEPTION 'a level the server cannot explain was stored: %', r->'save'->>'level';
   END IF;
 
   -- Stale: base 1 again, now that the save is at 2. Refused, reporting 2.
@@ -634,7 +638,8 @@ BEGIN
     RAISE EXCEPTION 'a write from a stale rev was not refused with the current rev: %', r;
   END IF;
   r := public.get_player_save();
-  IF r->'save'->>'level' <> '4' OR (r->>'rev')::BIGINT <> 2 THEN
+  -- Level 4 is not a grant. The anchored level stays 3.
+  IF r->'save'->>'level' <> '3' OR (r->>'rev')::BIGINT <> 2 THEN
     RAISE EXCEPTION 'a refused stale write changed the save: %', r;
   END IF;
 
@@ -693,7 +698,7 @@ BEGIN
   RESET ROLE;
 
   SELECT rev, save INTO v_rev, v_save FROM public.player_saves WHERE user_id = v_a;
-  IF v_rev <> 3 OR v_save->>'level' <> '6' OR v_save ? 'who' THEN
+  IF v_rev <> 3 OR v_save->>'level' <> '3' OR v_save ? 'who' OR NOT (v_save ? 'blob') THEN
     RAISE EXCEPTION 'player A''s save was changed by player B (rev %, level %)', v_rev, v_save->>'level';
   END IF;
   IF (SELECT count(*) FROM public.player_saves WHERE user_id IN (v_a, v_b)) <> 2 THEN
@@ -725,6 +730,344 @@ BEGIN
   RESET ROLE;
 
   RAISE NOTICE 'cloud-save behavioural assertions passed';
+END $$;
+SQL
+
+echo "==> Asserting server-authoritative save economy (clamp, tamper log, rate limit)"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_c UUID := 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee3';
+  r JSONB;
+  v_rev BIGINT;
+  v_hits INTEGER := 0;
+  v_blocked BOOLEAN := false;
+  v_audits INTEGER;
+  i INTEGER;
+BEGIN
+  INSERT INTO auth.users(id) VALUES (v_c) ON CONFLICT DO NOTHING;
+
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_c::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+
+  r := public.put_player_save(jsonb_build_object(
+    'coins', 100, 'gems', 10, 'level', 1, 'xp', 0,
+    'ownedCards', jsonb_build_array(1, 2, 3),
+    'playerName', 'Honest',
+    'lastLoginDate', 'Mon Dec 14 2026'
+  ), 0);
+  IF NOT (r->>'ok')::boolean OR (r->'save'->>'coins')::int <> 100 OR (r->'save'->>'level')::int <> 1 THEN
+    RAISE EXCEPTION 'an honest first save was not anchored: %', r;
+  END IF;
+  v_rev := (r->>'rev')::bigint;
+
+  -- Inflated coins get a day's allowance and no more. The name on the same
+  -- upload is kept.
+  r := public.put_player_save(jsonb_build_object(
+    'coins', 999999, 'gems', 10, 'level', 1, 'xp', 0,
+    'ownedCards', jsonb_build_array(1, 2, 3),
+    'playerName', 'Still Honest'
+  ), v_rev);
+  IF NOT (r->>'ok')::boolean OR (r->'save'->>'coins')::int <> 100100 THEN
+    RAISE EXCEPTION 'inflated coins were stored: %', r->'save'->>'coins';
+  END IF;
+  IF (r->>'clamped')::boolean IS NOT TRUE OR r->'save'->>'playerName' <> 'Still Honest' THEN
+    RAISE EXCEPTION 'a clamped save dropped an honest field or hid the notice: %', r;
+  END IF;
+  v_rev := (r->>'rev')::bigint;
+
+  -- Injected card, inflated XP, future claim date.
+  r := public.put_player_save(jsonb_build_object(
+    'coins', 100, 'level', 40, 'xp', 0,
+    'ownedCards', jsonb_build_array(1, 2, 3, 999),
+    'lastLoginDate', 'Wed Dec 15 2099',
+    'playerName', 'Still Honest'
+  ), v_rev);
+  IF (r->'save'->>'level')::int > 12        -- 25,000 XP, a day's allowance
+     OR r->'save'->>'lastLoginDate' = 'Wed Dec 15 2099'
+     OR EXISTS (
+       SELECT 1 FROM pg_catalog.jsonb_array_elements_text(COALESCE(r->'save'->'ownedCards', '[]'::jsonb)) AS card(id)
+       WHERE card.id = '999'
+     ) THEN
+    RAISE EXCEPTION 'xp, cards or a future stamp were trusted: %', r->'save';
+  END IF;
+  v_rev := (r->>'rev')::bigint;
+
+  -- Forged integrity mac and a replayed economy revision are logged, not applied.
+  r := public.put_player_save(jsonb_build_object(
+    'coins', 100, 'level', 1, 'economyMac', 'forged', 'economyRev', 0,
+    'playerName', 'Still Honest'
+  ), v_rev);
+  IF NOT (r->>'ok')::boolean OR (r->'save'->>'coins')::int <> 100 THEN
+    RAISE EXCEPTION 'a forged mac changed the till: %', r;
+  END IF;
+  v_rev := (r->>'rev')::bigint;
+
+  -- Stale save revision writes nothing.
+  r := public.put_player_save(jsonb_build_object('coins', 100, 'level', 1), 1);
+  IF (r->>'ok')::boolean OR (r->>'rev')::bigint <> v_rev THEN
+    RAISE EXCEPTION 'a replayed old revision was accepted: %', r;
+  END IF;
+
+  RESET ROLE;
+  IF NOT EXISTS (SELECT 1 FROM public.save_tamper_log WHERE user_id = v_c AND reason = 'economy') THEN
+    RAISE EXCEPTION 'an inflated save was not logged';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.save_tamper_log WHERE user_id = v_c AND reason = 'timestamp') THEN
+    RAISE EXCEPTION 'a future stamp was not logged';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.save_tamper_log WHERE user_id = v_c AND reason = 'integrity') THEN
+    RAISE EXCEPTION 'a forged integrity mac was not logged';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.save_tamper_log WHERE user_id = v_c AND reason = 'replay') THEN
+    RAISE EXCEPTION 'a replayed economy revision was not logged';
+  END IF;
+  IF has_table_privilege('authenticated', 'public.save_tamper_log', 'SELECT')
+     OR has_table_privilege('authenticated', 'public.economy_wallet', 'SELECT')
+     OR has_table_privilege('authenticated', 'public.economy_mac_key', 'SELECT') THEN
+    RAISE EXCEPTION 'a client role can read the economy ledger or its key';
+  END IF;
+
+  -- A server coin grant raises the ceiling. The device can upload it once.
+  INSERT INTO public.players (user_id, coins) VALUES (v_c, 40)
+  ON CONFLICT (user_id) DO UPDATE SET coins = 40;
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_c::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  r := public.put_player_save(jsonb_build_object(
+    'coins', 140, 'level', 1, 'playerName', 'Still Honest'
+  ), v_rev);
+  IF NOT (r->>'ok')::boolean OR (r->'save'->>'coins')::int <> 140 THEN
+    RAISE EXCEPTION 'a ledger coin grant was refused: %', r->'save'->>'coins';
+  END IF;
+  v_rev := (r->>'rev')::bigint;
+
+  -- Spent coins do not come back, now that the day's allowance is used.
+  r := public.put_player_save(jsonb_build_object('coins', 90, 'level', 1), v_rev);
+  IF (r->'save'->>'coins')::int <> 90 THEN
+    RAISE EXCEPTION 'a spend was refused: %', r->'save'->>'coins';
+  END IF;
+  v_rev := (r->>'rev')::bigint;
+  r := public.put_player_save(jsonb_build_object('coins', 140, 'level', 1), v_rev);
+  IF (r->'save'->>'coins')::int <> 90 THEN
+    RAISE EXCEPTION 'a spent balance was restored: %', r->'save'->>'coins';
+  END IF;
+  v_rev := (r->>'rev')::bigint;
+
+  -- Old client: no mac, no economyRev, a partial save keeps the till.
+  r := public.put_player_save(jsonb_build_object('playerName', 'Old Client'), v_rev);
+  IF (r->>'clamped')::boolean IS TRUE OR (r->'save'->>'coins')::int <> 90
+     OR r->'save'->>'playerName' <> 'Old Client' THEN
+    RAISE EXCEPTION 'an old client partial save was not fail-safe: %', r;
+  END IF;
+  v_rev := (r->>'rev')::bigint;
+
+  FOR i IN 1..40 LOOP
+    BEGIN
+      r := public.put_player_save(jsonb_build_object('playerName', 'Busy', 'coins', 90, 'level', 1), v_rev);
+      IF (r->>'ok')::boolean THEN
+        v_hits := v_hits + 1;
+        v_rev := (r->>'rev')::bigint;
+      END IF;
+    EXCEPTION WHEN SQLSTATE 'PT429' THEN
+      v_blocked := true;
+      EXIT;
+    END;
+  END LOOP;
+  IF NOT v_blocked THEN
+    RAISE EXCEPTION 'save writes were not rate limited (% landed)', v_hits;
+  END IF;
+  BEGIN
+    PERFORM public.put_player_save(jsonb_build_object('coins', 90, 'level', 1), v_rev);
+    RAISE EXCEPTION 'a write over the rate limit was accepted';
+  EXCEPTION WHEN SQLSTATE 'PT429' THEN
+    NULL;
+  END;
+  r := public.get_player_save();
+  IF (r->>'rev')::bigint <> v_rev OR (r->'save'->>'coins')::int <> 90 THEN
+    RAISE EXCEPTION 'a rate-limited write changed the save: %', r;
+  END IF;
+
+  RESET ROLE;
+  RAISE NOTICE 'server save economy assertions passed';
+END $$;
+SQL
+
+echo "==> Asserting the save allowance BEHAVIOUR (rewards kept, a daily cap, gem books that follow the save)"
+"${PSQL[@]}" <<'SQL'
+-- One upload over the last: what `p_over` changes, on the save as it was sent.
+CREATE FUNCTION pg_temp.send(INOUT p_sent JSONB, p_over JSONB, OUT r JSONB) LANGUAGE plpgsql AS $$
+BEGIN
+  p_sent := p_sent || p_over;
+  r := public.put_player_save(p_sent, (public.get_player_save()->>'rev')::bigint);
+  IF NOT (r->>'ok')::boolean THEN RAISE EXCEPTION 'an upload was refused: %', r; END IF;
+END $$;
+
+DO $$
+DECLARE
+  v_u    UUID := 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee4';
+  v_sent JSONB;
+  v_want JSONB;
+  v_got  JSONB;
+  r      JSONB;
+BEGIN
+  INSERT INTO auth.users(id) VALUES (v_u) ON CONFLICT DO NOTHING;
+  INSERT INTO public.players(user_id, coins) VALUES (v_u, 0) ON CONFLICT (user_id) DO UPDATE SET coins = 0;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_u::text, 'role', 'authenticated')::text, true);
+
+  v_sent := '{"coins": 100, "gems": 10, "gemDebt": 0, "lastSyncedServerGems": 0, "pendingGemCharges": [],
+    "level": 10, "xp": 0, "seasonXP": 0, "cardPacks": 0, "premiumPacks": 0, "legendaryPacks": 0,
+    "ownedCards": [1, 2, 3], "cardStars": {}, "unlockedCosmetics": [], "claimedPlaques": [],
+    "instantOpen": false, "decksUnlocked": false, "hasBattlePassPremium": false, "writeId": "tablet1-1"}'::jsonb;
+  r := public.put_player_save(v_sent, 0);
+  IF NOT (r->>'ok')::boolean THEN RAISE EXCEPTION 'the first save was refused: %', r; END IF;
+
+  -- Rewards no ledger has are kept, all of them, and read back as they were.
+  v_want := jsonb_build_object('writeId', 'phone1-1', 'coins', 1000, 'gems', 45, 'xp', 60, 'seasonXP', 700,
+    'cardPacks', 2, 'premiumPacks', 1, 'legendaryPacks', 1, 'ownedCards', '[1, 2, 3, 66, "ck-top-up"]'::jsonb,
+    'cardStars', '{"1": 2}'::jsonb, 'unlockedCosmetics', '["gold-border"]'::jsonb,
+    'claimedPlaques', '["plaque_10"]'::jsonb, 'instantOpen', true, 'hasBattlePassPremium', true,
+    'coinDoublerExpiresAt', floor(extract(epoch FROM now()) * 1000)::bigint + 7200000);
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, v_want);
+  v_got := public.get_player_save();
+  IF NOT (r->'save') @> v_want OR NOT (v_got->'save') @> v_want OR (r->>'clamped')::boolean THEN
+    RAISE EXCEPTION 'earned rewards were dropped: put % get %', r, v_got;
+  END IF;
+  IF (v_got->>'gems_settled')::boolean IS NOT TRUE THEN RAISE EXCEPTION 'the save does not say its gems are settled'; END IF;
+
+  -- What is no reward is not: a star on a card not owned, a plaque above the
+  -- level, a cosmetic that is no id.
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"cardStars": {"1": 2, "77": 3}, "claimedPlaques": ["plaque_10", "plaque_50"], "unlockedCosmetics": ["gold-border", "<b>"]}');
+  IF r->'save'->'cardStars' <> '{"1": 2}' OR r->'save'->'claimedPlaques' <> '["plaque_10"]'
+     OR r->'save'->'unlockedCosmetics' <> '["gold-border"]' OR NOT (r->>'clamped')::boolean THEN
+    RAISE EXCEPTION 'something that is no reward was stored: %', r->'save';
+  END IF;
+  v_sent := v_sent || '{"cardStars": {"1": 2}, "claimedPlaques": ["plaque_10"], "unlockedCosmetics": ["gold-border"]}';
+
+  -- Coins the ledger paid and the device has spent are not paid again.
+  UPDATE public.players SET coins = coins + 60 WHERE user_id = v_u;
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"coins": 900}');
+  IF public.get_player_save()->'save'->>'coins' <> '900' THEN
+    RAISE EXCEPTION 'spent coins came back on a read: %', public.get_player_save()->'save'->>'coins';
+  END IF;
+
+  -- A purchase: the next reader has it, once, with a mark that says so. The
+  -- largest bundle is no stranger to it.
+  INSERT INTO public.user_gems(user_id, gems, total_purchased) VALUES (v_u, 3750, 3750);
+  v_got := public.get_player_save()->'save';
+  IF (v_got->>'gems')::int <> 3795 OR (v_got->>'lastSyncedServerGems')::int <> 3750 THEN
+    RAISE EXCEPTION 'a purchase was not read with its mark: %', v_got;
+  END IF;
+  -- And the deck slot a first purchase brings: the mark says it is counted, so
+  -- the device that reads this will not add it.
+  IF v_got->>'bonusDeckSlot' <> 'true' THEN RAISE EXCEPTION 'a buyer''s deck slot was not read: %', v_got; END IF;
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"gems": 3795, "lastSyncedServerGems": 3750}');
+  v_got := public.get_player_save()->'save';
+  IF (r->>'clamped')::boolean OR (v_got->>'gems')::int <> 3795 THEN
+    RAISE EXCEPTION 'a credited purchase was refused or paid twice: %', v_got;
+  END IF;
+
+  -- A shortcut charged on the server after the save had paid for it, with
+  -- another whose charge has not come: only the mark moves.
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"gems": 3665, "pendingGemCharges": [50, 80]}');
+  UPDATE public.user_gems SET gems = 3670 WHERE user_id = v_u;
+  v_got := public.get_player_save()->'save';
+  IF (v_got->>'gems')::int <> 3665 OR (v_got->>'lastSyncedServerGems')::int <> 3670 OR v_got->'pendingGemCharges' <> '[50]' THEN
+    RAISE EXCEPTION 'a charge the save had paid was taken again: %', v_got;
+  END IF;
+
+  -- A refund takes the gems, and what was spent of them is owed. Winning the
+  -- dispute puts them back.
+  UPDATE public.user_gems SET gems = 0 WHERE user_id = v_u;
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"gems": 165, "lastSyncedServerGems": 3670, "pendingGemCharges": []}');
+  v_got := public.get_player_save()->'save';
+  IF (v_got->>'gems')::int <> 0 OR (v_got->>'gemDebt')::int <> 3505 THEN
+    RAISE EXCEPTION 'a refund was not taken back: %', v_got;
+  END IF;
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"gems": 0, "gemDebt": 3505, "lastSyncedServerGems": 0}');
+  UPDATE public.user_gems SET gems = 3670 WHERE user_id = v_u;
+  v_got := public.get_player_save()->'save';
+  IF (v_got->>'gems')::int <> 165 OR (v_got->>'gemDebt')::int <> 0 THEN
+    RAISE EXCEPTION 'a won dispute did not come back through the debt: %', v_got;
+  END IF;
+
+  -- Books that forget the purchase, or the debt, do not mint gems past the
+  -- day's allowance (35 of it went on the rewards above, 500 on the pass).
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"gems": 165, "gemDebt": 0, "lastSyncedServerGems": 0}');
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"gems": 3835, "lastSyncedServerGems": 0}');
+  v_got := public.get_player_save()->'save';
+  IF (v_got->>'gems')::int - (v_got->>'gemDebt')::int > 165 + 1500 OR NOT (r->>'clamped')::boolean THEN
+    RAISE EXCEPTION 'forged gem books minted gems: %', v_got;
+  END IF;
+
+  -- Nor do gems that a made-up mark, debt or charge stands beside turn into
+  -- coins and packs when the next upload is without them.
+  FOR v_want IN SELECT * FROM jsonb_array_elements('[{"lastSyncedServerGems": 1000000}, {"gemDebt": 1000000}]') LOOP
+    v_got := public.get_player_save()->'save';
+    v_sent := v_sent || jsonb_build_object('gems', v_got->'gems', 'gemDebt', v_got->'gemDebt',
+      'lastSyncedServerGems', v_got->'lastSyncedServerGems', 'pendingGemCharges', '[]'::jsonb, 'coins', 900, 'legendaryPacks', 1);
+    SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{}');
+    SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, v_want || jsonb_build_object('gems', (v_sent->>'gems')::int + 1000000));
+    SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, jsonb_build_object('gems', v_got->'gems', 'gemDebt', 0,
+      'lastSyncedServerGems', v_got->'lastSyncedServerGems', 'coins', 900, 'legendaryPacks', 40000));
+    IF (r->'save'->>'legendaryPacks')::int > 501 THEN
+      RAISE EXCEPTION 'made-up gems bought packs: %', r->'save'->>'legendaryPacks';
+    END IF;
+  END LOOP;
+  UPDATE public.economy_wallet SET allow_day = NULL WHERE user_id = v_u;
+  v_sent := v_sent || '{"legendaryPacks": 1}';
+
+  -- The last write of each page, newest last, the account's first save among
+  -- them.
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"writeId": "phone1-2"}');
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"writeId": "laptop1-1"}');
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"writeId": "laptop1-2"}');
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"writeId": "<b>"}');
+  IF public.get_player_save()->'writes' <> '["tablet1-1", "phone1-2", "laptop1-2"]' THEN
+    RAISE EXCEPTION 'the last writes are wrong: %', public.get_player_save()->'writes';
+  END IF;
+  -- So is the one on the account when this migration came, which no list had.
+  UPDATE public.economy_wallet SET writes = '[]' WHERE user_id = v_u;
+  UPDATE public.player_saves SET save = save || '{"writeId": "laptop1-3"}' WHERE user_id = v_u;
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"writeId": "phone1-3"}');
+  IF public.get_player_save()->'writes' <> '["laptop1-3", "phone1-3"]' THEN
+    RAISE EXCEPTION 'a write from before the list is not in it: %', public.get_player_save()->'writes';
+  END IF;
+
+  -- The allowance is a day's: it runs out, says so in the log, and is whole
+  -- again tomorrow. (It was put back to whole just now.)
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"coins": 60000}');
+  IF (r->'save'->>'coins')::int <> 60000 THEN RAISE EXCEPTION 'a day''s coins were refused: %', r->'save'->>'coins'; END IF;
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"coins": 120000}');
+  IF (r->'save'->>'coins')::int NOT BETWEEN 99000 AND 101000 THEN
+    RAISE EXCEPTION 'the day''s allowance did not hold: %', r->'save'->>'coins';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.save_tamper_log WHERE user_id = v_u AND reason = 'allowance' AND detail->'refused' ? 'coins') THEN
+    RAISE EXCEPTION 'coins past the allowance were not logged';
+  END IF;
+  -- Cards that no receipt explains: twenty a day.
+  v_want := (SELECT jsonb_agg(n) FROM generate_series(1, 40) AS n);
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, jsonb_build_object('ownedCards', (v_sent->'ownedCards') || v_want));
+  IF jsonb_array_length(r->'save'->'ownedCards') <> 5 + 20 THEN
+    RAISE EXCEPTION 'the day''s cards did not hold: %', r->'save'->'ownedCards';
+  END IF;
+  UPDATE public.economy_wallet SET allow_day = allow_day - 1 WHERE user_id = v_u;
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, '{"coins": 120000}');
+  IF (r->'save'->>'coins')::int <> 120000 OR jsonb_array_length(r->'save'->'ownedCards') <> 42 THEN
+    RAISE EXCEPTION 'a new day had no allowance: %', r->'save';
+  END IF;
+
+  -- A reset goes up as it is.
+  v_want := '{"coins": 500, "level": 1, "xp": 0, "seasonXP": 0, "cardPacks": 0, "ownedCards": [1, 2],
+    "cardStars": {}, "claimedPlaques": [], "hasBattlePassPremium": false}';
+  SELECT * INTO v_sent, r FROM pg_temp.send(v_sent, v_want);
+  IF NOT (public.get_player_save()->'save') @> v_want OR public.get_player_save()->'save'->'cardStars' <> '{}'
+     OR jsonb_array_length(public.get_player_save()->'save'->'ownedCards') <> 2 THEN
+    RAISE EXCEPTION 'a reset did not hold: %', public.get_player_save();
+  END IF;
+
+  RAISE NOTICE 'save allowance assertions passed';
 END $$;
 SQL
 
@@ -3628,6 +3971,15 @@ BEGIN
   INSERT INTO public.reward_tickets (user_id, kind) VALUES (v_e, 'house') RETURNING id INTO v_ticket;
   INSERT INTO public.retention_marks (user_id, mark) VALUES (v_e, 'mark-5b');
   INSERT INTO public.party_doors (user_id, season_id, door_date, coins) VALUES (v_e, 'naughty-list', CURRENT_DATE, 40);
+  INSERT INTO public.coin_grant_state (user_id, daily_streak, daily_shields, last_daily_on) VALUES (v_e, 6, 1, CURRENT_DATE);
+  -- A night grant: the trigger on this table credits players.coins only for a
+  -- daily or a morning row (deferred, to the commit, past this account's
+  -- deletion below), and this player's coins are asserted as they are.
+  INSERT INTO public.timed_coin_grants (user_id, kind, period, coins) VALUES (v_e, 'night', '2026-12-12', 55);
+  INSERT INTO public.coin_doubler_spans (user_id, nonce, starts_at, ends_at)
+  VALUES (v_e, 'doubler-nonce-secret-5b', pg_catalog.now(), pg_catalog.now() + INTERVAL '1 hour');
+  INSERT INTO public.economy_wallet (user_id, accepted, mac) VALUES (v_e, '{"coins": 777}'::jsonb, 'mac-secret-5b');
+  INSERT INTO public.save_tamper_log (user_id, reason, detail) VALUES (v_e, 'economy', '{"marker": "tamper-detail-5b"}'::jsonb);
 
   PERFORM set_config('request.jwt.claims', json_build_object('sub', v_e::text, 'role', 'authenticated')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
@@ -3722,6 +4074,20 @@ BEGIN
     AND v_x #>> '{rewards,tickets,0,kind}' = 'house', 'reward tickets');
   PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{rewards,retention_marks}') = 1 AND v_x #>> '{rewards,retention_marks,0,mark}' = 'mark-5b'
     AND jsonb_array_length(v_x #> '{rewards,party_doors}') = 1 AND (v_x #>> '{rewards,party_doors,0,coins}')::int = 40, 'marks and party doors');
+  -- The server's own books: the coins it paid, the streak, the doubler windows
+  -- (their two times, not the nonce) and its copy of the amounts (not its mark).
+  PERFORM pg_temp.expect((v_x #>> '{rewards,coin_grants,state,daily_streak}')::int = 6
+    AND (v_x #>> '{rewards,coin_grants,state,daily_shields}')::int = 1
+    AND NOT (v_x #> '{rewards,coin_grants,state}' ? 'user_id'), 'the coin grant state');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{rewards,coin_grants,grants}') = 1
+    AND v_x #>> '{rewards,coin_grants,grants,0,kind}' = 'night' AND (v_x #>> '{rewards,coin_grants,grants,0,coins}')::int = 55
+    AND NOT (v_x #> '{rewards,coin_grants,grants,0}' ? 'user_id'), 'the coin grants');
+  PERFORM pg_temp.expect(jsonb_array_length(v_x #> '{rewards,coin_grants,doubler}') = 1
+    AND (v_x #> '{rewards,coin_grants,doubler,0}') ?& ARRAY['starts_at', 'ends_at']
+    AND NOT (v_x #> '{rewards,coin_grants,doubler,0}' ? 'nonce'), 'the doubler windows are their two times');
+  PERFORM pg_temp.expect((v_x #>> '{rewards,server_economy,accepted,coins}')::int = 777
+    AND v_x #> '{rewards,server_economy}' ? 'anchored_at'
+    AND NOT (v_x #> '{rewards,server_economy}' ? 'mac') AND NOT (v_x #> '{rewards,server_economy}' ? 'players_coins_mark'), 'the accepted amounts, without the house''s marks');
 
   -- No secret, no capability, nobody else's identity or deck, whichever
   -- section it might have slipped into.
@@ -3731,7 +4097,7 @@ BEGIN
     '5b5b5b5b5b01', '5b5b5b5b5b02', 'refcode5b', 'ghostcode5b', '5551234', 'pvpinv5b',
     '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'share5bcode', 'logline5b', 'state-secret-5b', 'view-secret-5b',
     'secret-path-5b', 'p256dh-secret-5b', 'auth-secret-5b', 'url-5b', 'nonce-secret-5b', v_ticket::text,
-    '5b100000-0000-4000-8000'
+    '5b100000-0000-4000-8000', 'doubler-nonce-secret-5b', 'mac-secret-5b', 'tamper-detail-5b'
   ] LOOP
     IF pg_catalog.strpos(v_text, v_marker) > 0 THEN
       RAISE EXCEPTION 'export_my_data carried %', v_marker;
@@ -3752,6 +4118,8 @@ BEGIN
     AND v_x->'purchases' = '[]'::jsonb AND v_x->'replays' = '[]'::jsonb AND v_x #> '{social,friends}' = '[]'::jsonb
     AND v_x #> '{ladder,fights}' = '[]'::jsonb AND v_x #> '{pvp,matches}' = '[]'::jsonb AND v_x #> '{packs,owned}' = '[]'::jsonb
     AND v_x #> '{notifications,devices}' = '[]'::jsonb AND v_x #> '{rewards,tickets}' = '[]'::jsonb
+    AND v_x #> '{rewards,coin_grants,grants}' = '[]'::jsonb AND v_x #> '{rewards,coin_grants,doubler}' = '[]'::jsonb
+    AND v_x #> '{rewards,coin_grants,state}' = 'null'::jsonb AND v_x #> '{rewards,server_economy}' = 'null'::jsonb
     AND v_x #> '{ladder,rating}' = 'null'::jsonb AND (v_x #>> '{social,followers}')::int = 0, 'an empty account exported oddly: ' || v_x::text);
 
   -- Still three an hour, still not anon, still not without a session.
@@ -3803,7 +4171,11 @@ DECLARE
   --   push_hourly    a per-hour send counter
   --   pvp_views      a cache of the live match as the player sees it, rebuilt
   --                  from the match (whose record is exported under pvp)
-  v_skipped TEXT[] := ARRAY['push_debounce', 'push_hourly', 'pvp_views'];
+  --   save_tamper_log  the house's own record of the uploads it corrected and
+  --                  why; a log of what was noticed is a guide to the next
+  --                  attempt (the amounts it corrected are exported under
+  --                  rewards.server_economy)
+  v_skipped TEXT[] := ARRAY['push_debounce', 'push_hourly', 'pvp_views', 'save_tamper_log'];
   -- Tables keyed to a user by a plain user_id column and no foreign key, which
   -- nothing cascades and no foreign-key check can see. Also left out on purpose:
   --   pvp_actions    the idempotency log of moves submitted in a match (the
@@ -7656,6 +8028,7 @@ DECLARE
   v_losses  INTEGER;
   v_streak  INTEGER;
   v_coins   INTEGER;
+  v_paid    INTEGER;
   v_day     INTEGER;
 BEGIN
   INSERT INTO auth.users(id) VALUES (v_uid) ON CONFLICT DO NOTHING;
@@ -7663,18 +8036,30 @@ BEGIN
   PERFORM set_config('request.jwt.claims',
     json_build_object('sub', v_uid::text, 'role', 'authenticated')::text, true);
 
+  -- The coins a counted result pays are the server's own (20261215190000: the
+  -- fight formula, the Coin Doubler, the night's terms), so they depend on the
+  -- clock and the streak and the argument the client sends is not read. What
+  -- is asserted here is that a dropped result pays nothing: the coins are the
+  -- same as they were after the last one that counted.
+
   -- (1) A burst counts once. Three calls is under the minute limit of five, so
   --     the two that do not count are dropped by the gap, not by that.
   EXECUTE 'SET LOCAL ROLE authenticated';
   PERFORM public.sync_battle_result(true, 100, 0, 5);
+  RESET ROLE;
+  SELECT coins INTO v_paid FROM public.players WHERE user_id = v_uid;
+  IF v_paid IS NULL OR v_paid <= 0 THEN
+    RAISE EXCEPTION 'the first result paid no coins (coins=%)', v_paid;
+  END IF;
+  EXECUTE 'SET LOCAL ROLE authenticated';
   PERFORM public.sync_battle_result(true, 100, 0, 5);
   PERFORM public.sync_battle_result(true, 100, 0, 5);
   RESET ROLE;
   SELECT total_battles, wins, best_win_streak, coins INTO v_battles, v_wins, v_streak, v_coins
   FROM public.players WHERE user_id = v_uid;
-  IF v_battles <> 1 OR v_wins <> 1 OR v_streak <> 1 OR v_coins <> 5 THEN
-    RAISE EXCEPTION 'a burst of three results did not count once (battles=%, wins=%, best streak=%, coins=%)',
-      v_battles, v_wins, v_streak, v_coins;
+  IF v_battles <> 1 OR v_wins <> 1 OR v_streak <> 1 OR v_coins IS DISTINCT FROM v_paid THEN
+    RAISE EXCEPTION 'a burst of three results did not count once (battles=%, wins=%, best streak=%, coins=% after the first, % after three)',
+      v_battles, v_wins, v_streak, v_paid, v_coins;
   END IF;
   -- A result the gap drops must not spend a place under the daily ceiling.
   SELECT request_count INTO v_day FROM public.rate_limits
@@ -7692,9 +8077,9 @@ BEGIN
   EXECUTE 'SET LOCAL ROLE authenticated';
   PERFORM public.sync_battle_result(false, 100, 0, 5);
   RESET ROLE;
-  SELECT total_battles, losses INTO v_battles, v_losses FROM public.players WHERE user_id = v_uid;
-  IF v_battles <> 1 OR v_losses <> 0 THEN
-    RAISE EXCEPTION 'a result ten seconds after the last counted one counted (battles=%, losses=%)', v_battles, v_losses;
+  SELECT total_battles, losses, coins INTO v_battles, v_losses, v_coins FROM public.players WHERE user_id = v_uid;
+  IF v_battles <> 1 OR v_losses <> 0 OR v_coins IS DISTINCT FROM v_paid THEN
+    RAISE EXCEPTION 'a result ten seconds after the last counted one counted (battles=%, losses=%, coins=% not %)', v_battles, v_losses, v_coins, v_paid;
   END IF;
   UPDATE public.rate_limits SET window_start = window_start - interval '15 seconds'
   WHERE user_id = v_uid AND action_type = 'battle_result_gap';
@@ -7716,7 +8101,7 @@ BEGIN
   EXECUTE 'SET LOCAL ROLE authenticated';
   PERFORM public.sync_battle_result(true, 100, 0, 5);
   RESET ROLE;
-  SELECT total_battles INTO v_battles FROM public.players WHERE user_id = v_uid;
+  SELECT total_battles, coins INTO v_battles, v_paid FROM public.players WHERE user_id = v_uid;
   IF v_battles <> 3 THEN
     RAISE EXCEPTION 'the 200th result of the day did not count (battles=%)', v_battles;
   END IF;
@@ -7729,8 +8114,8 @@ BEGIN
   IF v_battles <> 3 OR v_losses <> 1 THEN
     RAISE EXCEPTION 'a result past the daily ceiling counted (battles=%, losses=%)', v_battles, v_losses;
   END IF;
-  IF v_coins <> 15 THEN
-    RAISE EXCEPTION 'dropped results paid coins (coins=%, expected 15)', v_coins;
+  IF v_coins IS DISTINCT FROM v_paid THEN
+    RAISE EXCEPTION 'dropped results paid coins (coins=%, were % after the last counted one)', v_coins, v_paid;
   END IF;
 
   -- (4) The window is a day: once it has passed, results count again and the
@@ -7905,13 +8290,148 @@ BEGIN
 END $$;
 SQL
 
+echo "==> pvp-timeout returns before vault and net when nothing is due"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_future UUID := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+  v_due    UUID := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
+  v_fn     TEXT;
+  v_err    TEXT;
+  v_line   TEXT;
+  v_plan   TEXT := '';
+BEGIN
+  FOREACH v_fn IN ARRAY ARRAY[
+    'private.pvp_timeout_due()',
+    'private.pvp_cron_call(text)',
+    'private.prune_cron_run_details()'
+  ] LOOP
+    IF (SELECT prosecdef FROM pg_proc WHERE oid = v_fn::regprocedure) IS NOT TRUE THEN
+      RAISE EXCEPTION '% must be SECURITY DEFINER', v_fn;
+    END IF;
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_proc
+      WHERE oid = v_fn::regprocedure
+        AND proconfig @> ARRAY['search_path=""']
+    ) THEN
+      RAISE EXCEPTION '% must pin an empty search_path', v_fn;
+    END IF;
+    IF has_function_privilege('anon', v_fn::regprocedure, 'EXECUTE')
+       OR has_function_privilege('authenticated', v_fn::regprocedure, 'EXECUTE') THEN
+      RAISE EXCEPTION '% is executable by a client role', v_fn;
+    END IF;
+  END LOOP;
+
+  -- The early-return path. Vault and pg_net are not installed here, so any
+  -- call that gets past the EXISTS raises invalid_schema_name.
+  IF private.pvp_timeout_due() THEN
+    RAISE EXCEPTION 'the scratch database already had an overdue match';
+  END IF;
+  BEGIN
+    PERFORM private.pvp_cron_call('pvp-timeout');
+  EXCEPTION WHEN OTHERS THEN
+    RAISE EXCEPTION 'idle pvp-timeout reached vault or net: % %', SQLSTATE, SQLERRM;
+  END;
+
+  INSERT INTO public.pvp_matches (
+    id, kind, status, seed, state, setup, rules, state_hash, deadline
+  ) VALUES (
+    v_future, 'ladder', 'active', 1, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, 'future',
+    pg_catalog.now() + INTERVAL '1 hour'
+  );
+  IF private.pvp_timeout_due() THEN
+    RAISE EXCEPTION 'a live match still inside its clock looked due';
+  END IF;
+  BEGIN
+    PERFORM private.pvp_cron_call('pvp-timeout');
+  EXCEPTION WHEN OTHERS THEN
+    RAISE EXCEPTION 'a future deadline still posted: % %', SQLSTATE, SQLERRM;
+  END;
+
+  INSERT INTO public.pvp_matches (
+    id, kind, status, seed, state, setup, rules, state_hash, deadline
+  ) VALUES (
+    v_due, 'ladder', 'active', 1, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, 'due',
+    pg_catalog.now() - INTERVAL '1 minute'
+  );
+  IF NOT private.pvp_timeout_due() THEN
+    RAISE EXCEPTION 'an overdue live match was not due';
+  END IF;
+
+  v_err := NULL;
+  BEGIN
+    PERFORM private.pvp_cron_call('pvp-timeout');
+  EXCEPTION WHEN OTHERS THEN
+    v_err := SQLSTATE || ' ' || SQLERRM;
+  END;
+  IF v_err IS NULL THEN
+    RAISE EXCEPTION 'an overdue match returned without vault or net';
+  END IF;
+  IF v_err NOT LIKE '3F000%' AND v_err NOT LIKE '42P01%' AND v_err NOT LIKE '42883%' THEN
+    RAISE EXCEPTION 'overdue pvp-timeout failed unexpectedly: %', v_err;
+  END IF;
+
+  UPDATE public.pvp_matches SET status = 'finished' WHERE id = v_due;
+  IF private.pvp_timeout_due() THEN
+    RAISE EXCEPTION 'a finished match still looked due';
+  END IF;
+  BEGIN
+    PERFORM private.pvp_cron_call('pvp-timeout');
+  EXCEPTION WHEN OTHERS THEN
+    RAISE EXCEPTION 'a finished match still posted: % %', SQLSTATE, SQLERRM;
+  END;
+
+  v_err := NULL;
+  BEGIN
+    PERFORM private.pvp_cron_call('replay-prune');
+  EXCEPTION WHEN OTHERS THEN
+    v_err := SQLSTATE || ' ' || SQLERRM;
+  END;
+  IF v_err IS NULL OR (v_err NOT LIKE '3F000%' AND v_err NOT LIKE '42P01%' AND v_err NOT LIKE '42883%') THEN
+    RAISE EXCEPTION 'replay-prune should still reach vault or net, got %', COALESCE(v_err, 'no error');
+  END IF;
+
+  BEGIN
+    PERFORM private.pvp_cron_call('not-a-job');
+    RAISE EXCEPTION 'probe: an unknown cron function was accepted';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE 'pvp_cron_call:%' THEN
+      RAISE;
+    END IF;
+  END;
+
+  UPDATE public.pvp_matches
+  SET status = 'active', deadline = pg_catalog.now() - INTERVAL '1 minute'
+  WHERE id = v_due;
+  PERFORM set_config('enable_seqscan', 'off', true);
+  FOR v_line IN EXECUTE $explain$
+    EXPLAIN SELECT EXISTS (
+      SELECT 1
+      FROM public.pvp_matches
+      WHERE status = 'active'
+        AND deadline IS NOT NULL
+        AND deadline <= pg_catalog.now()
+    )
+  $explain$
+  LOOP
+    v_plan := v_plan || v_line || E'\n';
+  END LOOP;
+  IF v_plan NOT LIKE '%pvp_matches_due_idx%' THEN
+    RAISE EXCEPTION 'the due check did not use pvp_matches_due_idx: %', v_plan;
+  END IF;
+
+  DELETE FROM public.pvp_matches WHERE id IN (v_future, v_due);
+END $$;
+SQL
+
 echo "==> Migrations apply cleanly and the security properties hold"
 
 # Every card the client can roll has a catalog row. A future set that is
 # only in the client fails here until its migration adds the rows.
 client_ids="$(node --input-type=module <<'NODE'
 import { readFileSync, readdirSync } from 'node:fs';
-const files = ['src/stores/gameStore.js', ...readdirSync('src/data').map((n) => `src/data/${n}`)];
+// The house's own cards (opponentRoster.js) are Chuck's: no pack holds them.
+const files = ['src/stores/gameStore.js', ...readdirSync('src/data').filter((n) => n !== 'opponentRoster.js').map((n) => `src/data/${n}`)];
 const ids = new Set();
 const pat = /\{\s*id:\s*(\d+|'[^']+')[\s\S]*?rarity:\s*'(\w+)'/g;
 for (const f of files) {

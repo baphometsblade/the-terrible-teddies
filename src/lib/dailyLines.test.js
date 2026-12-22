@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { BAR_CLOCK, partOfDay } from './barClock';
 import {
-  DAILY_KICKERS, KICKER_MAX, DAILY_PAID_SUBS, PAID_SUB_MAX, CARD_DAY_LEAD_IN, dayReadyTitle, pickKicker, pickPaidSub,
+  DAILY_KICKERS, KICKER_MAX, DAILY_PAID_SUBS, PAID_SUB_MAX, DAILY_CLAIM_REFUSED, CARD_DAY_LEAD_IN, dayReadyTitle, pickKicker, pickPaidSub,
 } from './dailyLines';
 
 // Every line is measured against the slot it fills, from the tables.
@@ -52,6 +52,12 @@ describe('the line under "claimed"', () => {
       // A card day or a gem day: nothing here may tell the player to spend it.
       expect(line, line).not.toMatch(/\bspend\b/i);
     }
+  });
+
+  it('takes a refused claim back in one line, and moves no coins in the wording', () => {
+    expect(DAILY_CLAIM_REFUSED.length).toBeLessThanOrEqual(PAID_SUB_MAX);
+    expect(DAILY_CLAIM_REFUSED).not.toMatch(/!/);
+    expect(DAILY_CLAIM_REFUSED).toMatch(/coins stayed put/);
   });
 
   it('never deals the same line twice running', () => {

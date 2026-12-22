@@ -321,7 +321,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
             <h2 className="font-display text-2xl font-extrabold leading-none text-brass-gradient sm:text-3xl">
               The ladder
             </h2>
-            <p className="label-caps mt-1.5 text-plush-300">Who finished. Who went home.</p>
+            <p className="label-caps mt-1.5 text-balance text-plush-300">Who finished. Who went&nbsp;home.</p>
           </div>
           <DialogClose label="Close the ladder" onClick={onClose} />
         </div>

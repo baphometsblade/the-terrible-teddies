@@ -56,14 +56,22 @@ describe('other static files are cached, and not as if they were hashed', () => 
   });
 
   it('caches the icons and the link-preview image for a day', () => {
-    const value = cacheControlFor('/(favicon.ico|favicon.png|apple-touch-icon.png|icon-192.png|icon-512.png|icon-maskable-192.png|icon-maskable-512.png|og-image.jpg)');
+    const value = cacheControlFor('/(favicon.ico|favicon.png|apple-touch-icon.png|icon-192.png|icon-512.png|icon-maskable-192.png|icon-maskable-512.png|og-image.jpg|screenshot-wide.jpg|screenshot-narrow.jpg)');
     expect(Number(value.match(/max-age=(\d+)/)?.[1])).toBeGreaterThanOrEqual(86400);
     expect(value).not.toMatch(/immutable/);
   });
 
-  it('lets the manifest go stale within the hour, so an update can ship', () => {
+  it('revalidates the manifest within five minutes, so an update propagates', () => {
     const value = cacheControlFor('/manifest.json');
-    expect(Number(value.match(/max-age=(\d+)/)?.[1])).toBeLessThanOrEqual(3600);
+    expect(Number(value.match(/max-age=(\d+)/)?.[1])).toBeLessThanOrEqual(300);
+    expect(value).toMatch(/must-revalidate/);
     expect(value).not.toMatch(/immutable/);
+  });
+
+  it('does not cache the document or the service worker', () => {
+    expect(cacheControlFor('/')).toBe('no-cache');
+    expect(cacheControlFor('/index.html')).toBe('no-cache');
+    expect(cacheControlFor('/sw.js')).toBe('no-cache');
+    expect(cacheControlFor('/(.*)')).toBeUndefined();
   });
 });

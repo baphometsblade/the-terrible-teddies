@@ -632,6 +632,14 @@ test('a finished pack with its share control has no WCAG 2.1 A/AA violations', a
 // The install offer only exists once the browser asks. Dispatch that event
 // and audit the menu with the two new controls on it.
 test('the home-screen offer has no WCAG 2.1 A/AA violations', async ({ page }) => {
+  // The offer waits for a fight. A first visit stays quiet.
+  await page.addInitScript(() => {
+    const saved = JSON.parse(localStorage.getItem('terrible-teddies-storage') || '{"state":{}}');
+    saved.state.totalBattles = 1;
+    localStorage.setItem('terrible-teddies-storage', JSON.stringify(saved));
+  });
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible(SLOW);
   await page.evaluate(() => {
     const event = new Event('beforeinstallprompt', { cancelable: true });
     event.prompt = () => {};
@@ -676,7 +684,9 @@ test.describe('the door', () => {
     const today = new Date();
     const day = String(Math.min(today.getDate(), 28)).padStart(2, '0');
     const month = String(today.getMonth() + 1).padStart(2, '0');
-    await page.getByLabel('Date of birth').fill(`${today.getFullYear() - 12}-${month}-${day}`);
+    await page.locator('#door-dob-year').selectOption(String(today.getFullYear() - 12));
+    await page.locator('#door-dob-month').selectOption(String(Number(month)));
+    await page.locator('#door-dob-day').selectOption(String(Number(day)));
     await page.getByRole('button', { name: 'Check my age' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Sorry, this room is 18+.' })).toBeVisible();
     await expectNoViolations(page, 'the turning away');

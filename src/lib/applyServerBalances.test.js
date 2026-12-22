@@ -117,10 +117,11 @@ describe('a balance read before the save moved past it', () => {
   });
 
   it('is dropped when a spend has moved the mark down, not credited as a purchase', () => {
-    useGameStore.setState({ gems: 510, lastSyncedServerGems: 500 });
-    // A shortcut's receipt: ten gems spent, and the mark follows the server's balance.
-    useGameStore.getState().noteServerGemSpend(490);
+    useGameStore.setState({ gems: 510, lastSyncedServerGems: 500, pendingGemCharges: [10] });
+    // A shortcut's receipt: ten gems spent here at the press, and the mark
+    // comes down by what the server charged.
     useGameStore.setState({ gems: 500 });
+    useGameStore.getState().adoptConvenienceReceipt({ ok: true, charged: 10, balance: 490, replay: false }, 10);
 
     expect(applyServerGems(UID, 500, 500)).toEqual({ credited: 0, owed: null });
     expect(get()).toMatchObject({ gems: 500, lastSyncedServerGems: 490 });

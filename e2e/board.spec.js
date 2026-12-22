@@ -41,6 +41,16 @@ const toBattle = async (page) => {
 const handCards = (page) => page.locator('[data-hand-id]');
 const preview = (page) => page.locator('[data-card-preview]');
 
+// What a finger meets in the middle of the turn plaque. The plaque stacks
+// above the preview, so a card sitting behind it does not hide the words.
+const plaqueIsClear = (page) => page.evaluate(() => {
+  const plaque = document.querySelector('[data-turn-plaque]');
+  if (!plaque || getComputedStyle(plaque).visibility === 'hidden') return 'hidden';
+  const r = plaque.getBoundingClientRect();
+  const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return hit && (hit === plaque || plaque.contains(hit)) ? 'clear' : 'covered';
+});
+
 test.describe('on a touch screen', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
@@ -60,7 +70,10 @@ test.describe('on a touch screen', () => {
     await card.tap();
     await expect(card).toHaveAttribute('data-raised', '');
     await expect(preview(page)).toBeVisible();
-    await expect(preview(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(preview(page).locator(':scope > [aria-hidden="true"]')).toBeAttached();
+    await expect(preview(page).getByRole('button', { name: 'Close card preview' })).toBeVisible();
+    await expect(page.locator('[data-turn-plaque]')).toBeVisible();
+    expect(await plaqueIsClear(page), 'the turn plaque is under the preview').toBe('clear');
     await expect(card.getByText('Tap again to play')).toBeVisible();
     // The hand strip clips what rises above it: the hint has to fit inside.
     const hint = await card.getByText('Tap again to play').boundingBox();
@@ -174,6 +187,10 @@ test.describe('on a touch screen', () => {
     await page.setViewportSize({ width: 390, height: 664 });
     await bootToMainMenu(page);
     await seed(page, { currentDeck: [4, 4, 4, 4, 4, 4] });
+    // Chuck's opener is dealt at random, and a Quickie reads "Quickie", not
+    // "Warming Up": about one run in six failed on that. Pin the deal so he
+    // opens with a creature that waits a turn.
+    await slowOpener(page);
     await page.reload();
     await toBattle(page);
     const zoom = await page.locator('[data-field="opponent"]').first().evaluate((el) => {
@@ -218,7 +235,7 @@ test.describe('on a touch screen', () => {
     const at = { pointerType: 'touch', isPrimary: true, pointerId: 7, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
     await opener.dispatchEvent('pointerdown', at);
     await expect(preview(page)).toBeVisible();
-    await expect(preview(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(preview(page).locator(':scope > [aria-hidden="true"]')).toBeAttached();
     await opener.dispatchEvent('pointerup', at);
     await expect(preview(page)).toHaveCount(0);
     // A quick tap is not a hold: no preview.
@@ -478,7 +495,7 @@ test.describe('with a mouse and a keyboard', () => {
     const card = handCards(page).first();
     await card.hover();
     await expect(preview(page)).toBeVisible();
-    await expect(preview(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(preview(page).locator(':scope > [aria-hidden="true"]')).toBeAttached();
     await expect(preview(page)).toContainText('Shit-Talk Sally');
     // The ability's rules, which the card itself only names.
     await expect(preview(page)).toContainText('Enemies must attack this card first');
@@ -877,6 +894,54 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }
     expect(fit.hits, 'a card is covered where it should be tapped').toEqual(fit.hits.map(() => true));
     expect(fit.fanned, 'the fan is gone').toBe(true);
     expect(fit.coins, 'a hand card\'s cost is hidden under its neighbour').toEqual(fit.coins.map(() => true));
+    const names = await page.evaluate(() => {
+      const cards = [...document.querySelectorAll('.board-zoom [data-hand-id]')];
+      return cards.slice(0, -1).map((card) => {
+        const name = card.querySelector('[data-hand-name]');
+        if (!name) return 'missing';
+        const r = name.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(8, r.height / 2));
+        const onCard = hit && card.contains(hit);
+        return onCard && name.textContent.trim() === card.getAttribute('aria-label').replace(/^Play /, '')
+          ? 'shown'
+          : `hidden:${name.textContent.trim()}`;
+      });
+    });
+    expect(names, 'a hand card\'s name is hidden under its neighbour').toEqual(names.map(() => 'shown'));
+    // The strips are readable: no word runs past the strip's edge (a word
+    // too long for it breaks rather than being cut), the padding keeps
+    // letters off the edges, the strip uses the whole slice up to the next
+    // card, and names are clamped to four lines.
+    const strips = await page.evaluate(() => [...document.querySelectorAll('[data-hand-name]')].map((n) => {
+      const cs = getComputedStyle(n);
+      return { over: n.scrollWidth - n.clientWidth, pad: parseFloat(cs.paddingLeft), clamp: cs.webkitLineClamp, w: n.offsetWidth, step: Math.round(n.parentElement.getBoundingClientRect().width) };
+    }));
+    expect(strips.length, 'no name strips on an overlapped hand').toBeGreaterThan(0);
+    for (const strip of strips) {
+      expect(strip.over, 'a name runs past its strip').toBeLessThanOrEqual(0);
+      expect(strip.pad).toBeGreaterThanOrEqual(2);
+      expect(strip.clamp).toBe('4');
+    }
+    // The stitched seam sits 6px inside the felt with a 2px border (inner edge
+    // at 8px), and a full MomentumMeter glow ring extends 6px outward
+    // (-inset-1.5). Horizontal felt padding >= 14px keeps the meter and its
+    // glow ring cleanly inside the seam and clear of the turn plaque.
+    const seam = await page.evaluate(() => {
+      const felt = document.querySelector('.felt-table');
+      const meter = document.querySelector('[role="progressbar"][aria-label^="Momentum:"]');
+      const plaque = document.querySelector('[data-turn-plaque]');
+      if (!felt || !meter || !plaque) return null;
+      const fr = felt.getBoundingClientRect();
+      const mr = meter.getBoundingClientRect();
+      const pr = plaque.getBoundingClientRect();
+      return {
+        leftGap: Math.round(mr.left - fr.left),
+        plaqueGap: Math.round(pr.left - mr.right),
+      };
+    });
+    expect(seam, 'momentum meter or turn plaque missing').not.toBeNull();
+    expect(seam.leftGap, 'momentum meter touches the stitched felt seam').toBeGreaterThanOrEqual(14);
+    expect(seam.plaqueGap, 'momentum meter collides with the turn plaque').toBeGreaterThan(0);
   });
   }
 }
@@ -1045,7 +1110,7 @@ test.describe('the preview\'s flavor line', () => {
     const name = await hand.getAttribute('aria-label');
     await hand.hover();
     await expect(preview(page)).toBeVisible();
-    await expect(preview(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(preview(page).locator(':scope > [aria-hidden="true"]')).toBeAttached();
     const flavor = preview(page).locator('[data-preview-flavor]');
     await expect(flavor).toBeVisible();
     const said = (await flavor.textContent()).replace(/^“|”$/g, '');
@@ -1088,7 +1153,10 @@ test.describe('the preview\'s flavor line', () => {
         if (await preview(page).locator('[data-preview-flavor]').count()) sawFlavor += 1;
         if (viewport.width >= 390) expect(await preview(page).locator('[data-preview-flavor]').count(), `${label}: the flavor is missing`).toBe(1);
       }
-      expect(sawFlavor, 'at no size was any flavor line shown').toBeGreaterThan(0);
+      // From 390 the half above the turn plaque still holds the flavor. At
+      // 320 that half is too short, and the joke yields so the plaque stays
+      // readable; the box checks above are what that size still has to pass.
+      if (viewport.width >= 390) expect(sawFlavor, 'every long flavor is shown').toBe(count);
     });
   }
 

@@ -18,7 +18,8 @@ import { SCRIM_PAD } from '@/lib/safeArea';
 import { BalanceChip, DialogClose } from '@/components/ui/game-chrome';
 import { achievementIcon } from '@/lib/achievementIcons';
 import { houseRank, rankLevels } from '@/lib/houseRank';
-import { listReplays, openReplay } from '@/lib/replay/client';
+import { openReplay } from '@/lib/replay/client';
+import { useReplayNights } from '@/lib/replay/mine';
 import { nightTitle } from '@/lib/replay/nightTitle';
 
 // What a rename says when the server gave no ruling (offline, or an answer that
@@ -77,19 +78,16 @@ const Section = ({ title, children }) => (
   </section>
 );
 
-const PlayerStats = ({ onClose }) => {
+const PlayerStats = ({ onClose, session = null }) => {
   const {
     playerName, setPlayerName, level, xp, getXPForNextLevel, equippedLine,
     coins, gems, totalWins, totalLosses, currentWinStreak, bestWinStreak,
     totalDamageDealt, totalHealingDone, totalBattles, ownedCards,
     completedAchievements, consecutiveLogins, equippedTitle, equipTitle, equippedAvatar,
   } = useGameStore();
-  const [nights, setNights] = useState([]);
-  useEffect(() => {
-    let live = true;
-    listReplays().then((result) => { if (live) setNights(result?.rows || []); });
-    return () => { live = false; };
-  }, []);
+  // No session: the list stays empty and replay_mine is not called. Sign-in
+  // refetches; sign-out clears. App passes the session it already holds.
+  const nights = useReplayNights(session);
 
   const [editingName, setEditingName] = useState(false);
   const [newName, setNewName] = useState(playerName);

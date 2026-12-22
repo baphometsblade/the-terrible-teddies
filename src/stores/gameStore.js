@@ -54,6 +54,7 @@ import { weightedPick, weightedRows } from '@/lib/packRoll';
 import { BUNDLED_SEASON_IDS, evergreenCards } from '@/data/seasonsCatalog';
 import { bumpSeasonQuest, normalizeSeasonQuest, questReady, questsFor } from '@/lib/seasonQuests';
 import { PARTY_DOOR_COINS, PARTY_PURSE_CAP } from '@/lib/partyDoor';
+import { GRANT_PURSE_CAP, grantPurseDelta } from '@/lib/coinGrants';
 
 export const ALL_CARDS = [
   // Common (Starter Cards)
@@ -304,6 +305,11 @@ const initialState = {
   // credit only the rise above this, so a door taken on another device
   // lands once and a re-read cannot pay it again. Reset keeps the mark.
   lastSyncedPartyCoins: 0,
+  // Coins already credited from claim_daily_bonus / claim_morning_bonus.
+  // Only the rise above this is added, so a repeated receipt cannot pay twice.
+  lastSyncedGrantCoins: 0,
+  // How many times this save has been reset (resetProgress).
+  resetCount: 0,
   // Which account this save belongs to. The persisted store is one device-wide
   // localStorage key, so without an owner stamp a second account signing in on
   // the same device inherits the first player's coins, cards, level AND their
@@ -318,10 +324,11 @@ const initialState = {
   // so a buy, spend, chargeback, won dispute cannot end with the goods and
   // the gems both. Never negative; while it is above 0, gems is 0.
   gemDebt: 0,
-  // Convenience spends already taken off the local balance whose server
-  // receipt has not been applied yet. A reconcile that sees the server drop
-  // by one of these amounts moves the high-water mark and does not treat it
-  // as a chargeback, which is what happened when the receipt response was lost.
+  // Convenience spends already taken off the local balance that the mark
+  // (lastSyncedServerGems) has not accounted for. A reconcile that sees the
+  // server drop by one of these amounts moves the mark and does not treat it
+  // as a chargeback, which is what happened when the receipt response was
+  // lost. A receipt or a refusal takes its quote off (adoptConvenienceReceipt).
   pendingGemCharges: [],
   ownedCards: [1, 2, 3, 4, 5, 6, 30, 31, 40, 41, 42],
   currentDeck: [1, 2, 3, 4, 5, 6, 30, 40, 41, 42],
@@ -676,10 +683,10 @@ export const normalizeSave = (persisted) => {
   for (const k of ['coins', 'gems', 'xp', 'level', 'cardPacks', 'premiumPacks',
     'legendaryPacks', 'weekWins', 'weekCoinsEarned', 'weekStreak', 'weekBestStreak', 'weekNewCards',
     'consecutiveLogins', 'totalWins', 'totalLosses', 'currentWinStreak', 'bestWinStreak',
-    'lastSyncedServerGems', 'lastSyncedPartyCoins', 'cloudRev', 'gemDebt', 'dailyStreak', 'dailyBest',
+    'lastSyncedServerGems', 'lastSyncedPartyCoins', 'lastSyncedGrantCoins', 'cloudRev', 'gemDebt', 'dailyStreak', 'dailyBest',
     'comebackWins', 'streakShields', 'weekBattles', 'weekDamage', 'weekCards',
     'packPity', 'packOpens', 'packCoinSpent', 'packCoinBack', 'sellbackToday',
-    'earnedOpensToday', 'skipsToday', 'paidRerollsToday', 'crawlGateUntil', 'weekPvpWins']) {
+    'earnedOpensToday', 'skipsToday', 'paidRerollsToday', 'crawlGateUntil', 'weekPvpWins', 'resetCount']) {
     if (typeof s[k] !== 'number' || Number.isNaN(s[k])) s[k] = initialState[k];
   }
   s.comebackWins = Math.max(0, Math.floor(s.comebackWins));
@@ -708,6 +715,10 @@ export const normalizeSave = (persisted) => {
     const whole = Number.isInteger(s.lastSyncedPartyCoins) ? s.lastSyncedPartyCoins : 0;
     const stepped = whole - (whole % PARTY_DOOR_COINS);
     s.lastSyncedPartyCoins = Math.min(PARTY_PURSE_CAP, Math.max(0, stepped));
+  }
+  {
+    const whole = Number.isInteger(s.lastSyncedGrantCoins) ? s.lastSyncedGrantCoins : 0;
+    s.lastSyncedGrantCoins = Math.min(GRANT_PURSE_CAP, Math.max(0, whole));
   }
   s.pendingGemCharges = Array.isArray(persisted?.pendingGemCharges)
     ? persisted.pendingGemCharges.filter((n) => typeof n === 'number' && n > 0 && n < 100000).slice(0, 20)
@@ -814,11 +825,20 @@ export const boughtGemsShort = (state, item) => {
 const sendShortcut = (get, nonce, sku, quoted, owner) => {
   const charge = { gems: quoted };
   inFlightCharges = [...inFlightCharges, charge];
-  syncConvenience(nonce, sku)
-    .finally(() => {
-      inFlightCharges = inFlightCharges.filter((c) => c !== charge);
-    })
-    .then((data) => get().adoptConvenienceReceipt(data, quoted, owner, sku))
+  const settle = () => {
+    inFlightCharges = inFlightCharges.filter((c) => c !== charge);
+  };
+  // One step, not a finally and then a then: the answer is read in the first
+  // tick it can be, as it always was, so a save that is sent right after the
+  // press has the answer's write in it (cloudSave.test.js sends one).
+  syncConvenience(nonce, sku, owner)
+    .then(
+      (data) => {
+        settle();
+        return get().adoptConvenienceReceipt(data, quoted, owner, sku);
+      },
+      settle,
+    )
     .catch(() => {});
 };
 
@@ -839,6 +859,69 @@ const consumePendingCharges = (pending, drop) => {
   if (!reach.has(drop)) return null;
   const mask = reach.get(drop);
   return { left: amounts.filter((_, i) => (mask & (1 << i)) === 0) };
+};
+
+// The pending quotes less one of `quoted`, if there is one.
+const withoutQuote = (state, quoted) => {
+  const pending = [...(state.pendingGemCharges || [])];
+  const at = pending.indexOf(quoted);
+  if (at >= 0) pending.splice(at, 1);
+  return pending;
+};
+
+/**
+ * The patch that settles a spend quoted at `quoted` for which the server took
+ * `charged`. The gems left the balance at the press, so only the mark is
+ * still to follow.
+ *
+ * By the amount, never to the balance the receipt names. That balance can be
+ * older than what this save has reconciled since, or include a purchase this
+ * save has not been credited, and copying it paid a purchase twice in the
+ * first case and never in the second.
+ *
+ * A quote still pending is a spend the mark has not seen, so the mark comes
+ * down by the charge. One that is gone was matched to a drop by a reconcile
+ * (consumePendingCharges), which moved the mark by the quote, so only a
+ * difference between the two is left.
+ */
+const settleGemSpend = (state, quoted, charged) => {
+  const pending = withoutQuote(state, quoted);
+  const matched = pending.length === (state.pendingGemCharges || []).length;
+  const mark = state.lastSyncedServerGems - (matched ? charged - quoted : charged);
+  // The player confirmed the quote. Less is given back; more is the house's
+  // to eat, and the mark still follows it, so that it is never read as a
+  // chargeback either.
+  const back = Math.max(0, quoted - charged);
+  // The server cannot take gems it does not hold, so a charge past the mark
+  // was paid with bought gems this save has never been credited. They are
+  // credited here, because the mark stops at zero: the account's save keeps
+  // no less.
+  const unseen = Math.max(0, -mark);
+  return {
+    ...creditGems(state, back + unseen),
+    pendingGemCharges: pending,
+    lastSyncedServerGems: Math.max(0, mark),
+  };
+};
+
+/**
+ * Whether something `owner` asked the server for may still be written to the
+ * save in the store, now that the answer is here. Not once another account
+ * has signed in on this device: bindToUser has wiped the store for them. An
+ * owner of null is a save from before accounts, and the account that signs in
+ * adopts it whole.
+ *
+ * persist writes the whole save on every set, and a hidden tab's copy can be
+ * older than what the tab in front has written, so a hidden tab reads the
+ * save again first, and its owner with it. With localStorage that is done
+ * before rehydrate returns.
+ */
+const answerIsFor = (get, owner) => {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    useGameStore.persist?.rehydrate?.();
+  }
+  const now = get().ownerUserId;
+  return !owner || !now || now === owner;
 };
 
 // How the last server credit on this page was split between what was owed
@@ -1071,17 +1154,6 @@ export const useGameStore = create(
           }
         }
       },
-      // A convenience purchase already took the gems locally, and the server
-      // took the same gems from user_gems. Move the high-water mark to that
-      // balance so the next reconcile does not read the drop as a chargeback
-      // and take them a second time. Only for a receipt that does not say what
-      // it charged: with the charge in hand adoptConvenienceReceipt moves the
-      // mark by it and reconciles the balance, so that nothing that landed in
-      // the pool meanwhile is swallowed by this call.
-      noteServerGemSpend: (balance) => {
-        if (typeof balance !== 'number' || Number.isNaN(balance)) return;
-        set({ lastSyncedServerGems: balance });
-      },
 
       // Credit party-door coins the server has recorded and this save has
       // not. A purse that falls, or that is not a whole number of the
@@ -1094,6 +1166,17 @@ export const useGameStore = create(
         if (forUserId && state.ownerUserId && state.ownerUserId !== forUserId) return;
         const delta = purse - state.lastSyncedPartyCoins;
         if (delta > 0) set({ coins: state.coins + delta, lastSyncedPartyCoins: purse });
+      },
+
+      // Daily and morning coins the server computed. A purse that is not a
+      // whole number inside the cap, or that does not rise, adds nothing.
+      reconcileCoinGrants: (purse, forUserId = null) => {
+        const state = get();
+        if (forUserId && state.ownerUserId && state.ownerUserId !== forUserId) return 0;
+        const delta = grantPurseDelta(purse, state.lastSyncedGrantCoins);
+        if (delta <= 0) return 0;
+        set({ coins: state.coins + delta, lastSyncedGrantCoins: purse });
+        return delta;
       },
       spendGems: (amount) => {
         const state = get();
@@ -1679,7 +1762,7 @@ export const useGameStore = create(
         set({ ...patch, claimedChallenges: claimed });
       },
 
-      checkDailyLogin: () => {
+      checkDailyLogin: ({ skipCoins = false } = {}) => {
         const state = get();
         const now = new Date();
         const today = now.toDateString();
@@ -1712,7 +1795,9 @@ export const useGameStore = create(
           lastLoginDate: today,
           consecutiveLogins: newConsecutive,
           streakShields: resolution.shields,
-          coins: state.coins + grant.coins,
+          // The server receipt is the coin grant when the caller asks to skip.
+          // Gems, cards and packs still come from this claim.
+          coins: state.coins + (skipCoins ? 0 : grant.coins),
           ...creditGems(state, grant.gems),
           cardPacks: state.cardPacks + grant.packs,
           ...(state.firstSeenDate ? {} : { firstSeenDate: today }),
@@ -1935,11 +2020,14 @@ export const useGameStore = create(
         return reward;
       },
 
-      claimMorningAfter: () => {
+      claimMorningAfter: ({ skipCoins = false } = {}) => {
         const now = new Date();
         const state = get();
         if (!morningAfterDue(state, now)) return null;
-        set({ morningAfterDate: now.toDateString(), coins: state.coins + MORNING_AFTER.coins });
+        set({
+          morningAfterDate: now.toDateString(),
+          coins: state.coins + (skipCoins ? 0 : MORNING_AFTER.coins),
+        });
         return { coins: MORNING_AFTER.coins, name: MORNING_AFTER.name, line: MORNING_AFTER.line };
       },
 
@@ -2106,7 +2194,9 @@ export const useGameStore = create(
       },
 
       // Signed-in opens ask the server to roll. The client does not send card
-      // ids. Offline, and a quiet server, use the same local rules.
+      // ids. Offline, and a quiet server, use the same local rules. An opener
+      // who is no longer the one signed in gets null: the pack on the shelf
+      // now is somebody else's, whichever way it would be rolled.
       openCardPackFromServer: async (requestedType = 'regular') => {
         const today = new Date().toDateString();
         const state = get();
@@ -2122,8 +2212,8 @@ export const useGameStore = create(
         }
         const nonce = `pack-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${requestedType}`;
         try {
-          const receipt = await requestPackRoll(nonce, requestedType);
-          if (receipt) {
+          const receipt = await requestPackRoll(nonce, requestedType, state.ownerUserId);
+          if (receipt && answerIsFor(get, state.ownerUserId)) {
             if (receipt.replay && appliedPackNonces.has(nonce)) {
               return { cards: [], dupeCoins: 0, pity: receipt.pity, replay: true };
             }
@@ -2132,6 +2222,7 @@ export const useGameStore = create(
             return applied;
           }
         } catch { /* the local roll still opens the pack */ }
+        if (!answerIsFor(get, state.ownerUserId)) return null;
         return get().openCardPack(requestedType);
       },
 
@@ -2178,91 +2269,69 @@ export const useGameStore = create(
         return { cards: pulledCards, dupeCoins, pity: receipt.pity };
       },
 
-      // The server's answer (syncConvenience) to a shortcut already charged
-      // here at the quote. Nothing at all (null: no session, a failed call)
-      // changes nothing; the next reconcile settles the spend by the pending
-      // charge. `forUserId` is the account the charge was made under: an
-      // answer that arrives after the save has gone to another account is
-      // dropped, as reconcileServerGems drops a balance read for one, because
+      // The server's answer (gemCharge.js, through syncConvenience) for a shortcut
+      // `owner` was already charged for here, at the quote. Returns whether it
+      // was a receipt for the save in play. An answer that arrives after the
+      // save has gone to another account is dropped (answerIsFor), because
       // everything below moves the balance and the mark of the save in hand.
       //
-      // Owned: the account already holds this unlock (a reset used to clear
-      // the flag, and the player bought it again), so the server took
-      // nothing. The quote comes back through creditGems, paying anything
-      // owed first, and the unlock stays.
+      // No answer at all (null: no session, a call that failed, a gateway that
+      // gave up) leaves the quote pending, for the reconcile that sees the drop
+      // if there was one.
       //
-      // Short: the server took nothing either, because what was spent was
-      // earned, not bought, or the pool was not what this save last read.
-      // The spend and its effect stand here, as they do for an answer that
-      // never comes; only the pending charge goes, since the server will never
-      // apply it and a later drop must not be explained away by it. Except
-      // for a shortcut the pool has to pay for (`sku`, Binder space): the
-      // account holds no unlock and will cap the binder without one, so the
-      // quote comes back through creditGems, paying anything owed first, the
-      // flag goes, and one announcement says why. Arriving here takes the
-      // mark being above the pool (a reversal not yet read) or a second charge
-      // landing ahead of this one that the in-flight record did not see (a
-      // purchase from another tab). The mark is left to the next reconcile:
-      // the answer says the pool was short, not by how much.
+      // A refusal took nothing, so there is no drop to wait for: the quote
+      // comes off. What else happens depends on what the refusal says (`kind`,
+      // which gemCharge.js reads from the two PT403 messages buy_convenience
+      // raises):
+      //   owned  the account already holds this unlock (a reset used to clear
+      //          the flag and the player bought it again). The quote comes
+      //          back through creditGems, paying anything owed first, and the
+      //          unlock stays.
+      //   short  the purchased pool could not cover the price: what was spent
+      //          was earned, not bought, or the pool was not what this save
+      //          last read. For a shortcut the pool has to pay for (`sku`,
+      //          Binder space) the account holds no unlock and will cap the
+      //          binder without one, so the quote comes back through
+      //          creditGems, the flag goes, and one announcement says why.
+      //          For the others the spend and its effect stand, paid with gems
+      //          the server does not hold, as for any other refusal.
+      // The mark is left to the next reconcile: a refusal says the pool was
+      // short, not by how much.
       //
-      // A receipt: a charge that differs from the quote (the walk skip is
-      // priced by the hour, from the server's own gate) moves the balance by
-      // the difference, by the money rules: what was not charged comes back
-      // through creditGems, paying anything owed first, and what was charged
-      // over the quote is taken as a reversal is, the part the balance cannot
-      // cover owed (gemDebt), never a negative balance.
-      //
-      // The mark then moves down by what the server charged and the balance
-      // is reconciled, not set to the balance. The balance is the whole pool,
-      // so a purchase or a chargeback that landed since this save last read
-      // it is inside the number, and taking the number as the mark made the
-      // next reconcile see nothing to credit or to take. A replay (a nonce
-      // the server had already seen) charged nothing this time. And only
-      // while the charge is still pending: one that is gone was taken into the
-      // mark by a reconcile already (two quick buys can be answered in either
-      // order), and this answer is the older reading of the pool.
-      adoptConvenienceReceipt: (data, quoted, forUserId = null, sku = null) => {
-        if (!data) return;
-        const state = get();
-        if (forUserId && state.ownerUserId && state.ownerUserId !== forUserId) return;
-        const pending = [...(state.pendingGemCharges || [])];
-        const at = pending.indexOf(quoted);
-        if (at >= 0) pending.splice(at, 1);
-        if (data.owned === true) {
-          set((s) => ({ ...creditGems(s, quoted), pendingGemCharges: pending }));
-          return;
-        }
-        if (data.short === true) {
-          const pooled = POOL_PRICED_SHORTCUTS.get(sku);
-          if (!pooled) {
-            set({ pendingGemCharges: pending });
-            return;
+      // A receipt: the mark comes down by what the server charged and the
+      // spend is settled by the amount, never by the balance the receipt names
+      // (settleGemSpend). The player never pays more than the price they
+      // confirmed: less is given back through creditGems, paying anything owed
+      // first, and more is the house's to eat. A replay (a nonce the server had
+      // already seen) charged nothing this time, and the quote stays for the
+      // reconcile to match.
+      adoptConvenienceReceipt: (data, quoted, owner = null, sku = null) => {
+        if (typeof data?.ok !== 'boolean') return false;
+        if (!answerIsFor(get, owner)) return false;
+        if (!data.ok) {
+          const pooled = data.kind === 'short' ? POOL_PRICED_SHORTCUTS.get(sku) : null;
+          if (data.kind === 'owned') {
+            set((s) => ({ ...creditGems(s, quoted), pendingGemCharges: withoutQuote(s, quoted) }));
+          } else if (pooled) {
+            set((s) => ({
+              ...creditGems(s, quoted),
+              [pooled.flag]: false,
+              pendingGemCharges: withoutQuote(s, quoted),
+            }));
+            toast({ queue: true, ...pooled.notice });
+          } else {
+            set((s) => ({ pendingGemCharges: withoutQuote(s, quoted) }));
           }
-          set((s) => ({ ...creditGems(s, quoted), [pooled.flag]: false, pendingGemCharges: pending }));
-          toast({ queue: true, ...pooled.notice });
-          return;
+          return false;
         }
-        if (!Number.isFinite(data.balance)) return;
-        const replay = data.replay === true;
-        const charged = replay ? 0 : data.charged;
-        const back = Number.isFinite(charged) && !replay ? quoted - charged : 0;
-        if (back > 0) {
-          set((s) => ({ ...creditGems(s, back), pendingGemCharges: pending }));
-        } else if (back < 0) {
-          set((s) => {
-            const after = s.gems + back;
-            const owed = s.gemDebt > 0 ? s.gemDebt : 0;
-            return { gems: Math.max(0, after), gemDebt: owed + Math.max(0, -after), pendingGemCharges: pending };
-          });
-        } else {
-          set({ pendingGemCharges: pending });
+        // A replay was charged some time before, perhaps from another device,
+        // and nothing here says whether the mark has seen it. The quote stays
+        // for the reconcile to match.
+        if (!data.replay) {
+          const charged = Number.isFinite(data.charged) && data.charged >= 0 ? data.charged : quoted;
+          set((s) => settleGemSpend(s, quoted, charged));
         }
-        if (!Number.isFinite(charged)) {
-          get().noteServerGemSpend(data.balance);
-        } else if (at >= 0) {
-          set((s) => ({ lastSyncedServerGems: s.lastSyncedServerGems - charged }));
-          get().reconcileServerGems(data.balance);
-        }
+        return true;
       },
 
       claimSeasonQuest: (questId) => {
@@ -2348,7 +2417,29 @@ export const useGameStore = create(
           // early silently burns the remainder of the one they already paid for.
           const current = typeof state.coinDoublerExpiresAt === 'number' ? state.coinDoublerExpiresAt : 0;
           const from = Math.max(Date.now(), current);
-          set({ coinDoublerExpiresAt: from + item.durationHours * 60 * 60 * 1000 });
+          const until = from + item.durationHours * 60 * 60 * 1000;
+          set({ coinDoublerExpiresAt: until });
+          // The server span is what the leaderboard doubles from. It charges
+          // user_gems and names the end. A refusal leaves the local window,
+          // which does not move the leaderboard. Vitest does not place the call.
+          if (import.meta.env.MODE !== 'test') {
+            const nonce = `doubler-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+            const price = item.price;
+            const owner = state.ownerUserId;
+            set((s) => ({ pendingGemCharges: [...(s.pendingGemCharges || []), price].slice(-20) }));
+            import('@/lib/coinGrantClient').then(
+              (m) => m.extendCoinDoubler(nonce, owner),
+              () => ({ ok: false, reason: 'not-sent' }),   // the chunk never loaded
+            ).then((data) => {
+              if (!get().adoptConvenienceReceipt(data, price, owner)) return;
+              // Not once a later day has been bought: a receipt that lands
+              // after that one names an end the player is already past. An
+              // earlier end than this purchase's, or none, is only a save
+              // answered in between that had not heard of it.
+              const ends = Date.parse(data.ends_at);
+              if (Number.isFinite(ends) && (get().coinDoublerExpiresAt ?? 0) <= until) set({ coinDoublerExpiresAt: ends });
+            }).catch(() => {});
+          }
           return { success: true, message: `${item.name} active for ${item.durationHours}h.`, type: item.type };
         }
 
@@ -2434,6 +2525,9 @@ export const useGameStore = create(
           // Same rule as the gem mark: wiping it would pay every door again
           // on the next reconcile, after the reset had already taken the coins.
           lastSyncedPartyCoins: get().lastSyncedPartyCoins,
+          // Same rule: wiping the grant mark would pay every server daily and
+          // morning bonus again on the next receipt.
+          lastSyncedGrantCoins: get().lastSyncedGrantCoins,
           // And the cloud save's bookkeeping, so the reset reaches the account
           // as an ordinary change from the rev this device was in step with.
           // Zeroed, the reset save would read as one this device never synced,
@@ -2442,6 +2536,10 @@ export const useGameStore = create(
           cloudRev: get().cloudRev,
           cloudSyncedHash: get().cloudSyncedHash,
           cloudSyncedAt: get().cloudSyncedAt,
+          // Tells the player's other devices that this was a reset, so they do
+          // not put back what they were still holding for the account
+          // (addShortfall in src/lib/saveEconomy.js).
+          resetCount: get().resetCount + 1,
           pendingAchievements: [],
           pendingLevelUps: [],
           pendingSeasonDeliveries: [],
@@ -2456,7 +2554,8 @@ export const useGameStore = create(
       storage: createJSONStorage(() => browserLocalStorage()),
       // 6 is the polish wardrobe. 7 runs normalizeSave for the back room.
       // 8 records the party-door purse mark.
-      version: 8,
+      // 9 records the server daily/morning coin purse.
+      version: 9,
       // Don't persist in-flight UI state
       partialize: (state) => {
         const {

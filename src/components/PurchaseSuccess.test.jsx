@@ -4,20 +4,14 @@ import { createRoot } from 'react-dom/client';
 import { MotionGlobalConfig } from 'framer-motion';
 
 // The purchases row, as each check reads it (null: Stripe has not confirmed).
-const net = { row: null, checks: 0, balance: 500, readFor: [], afterRead: null };
+const net = { row: null, checks: 0, balance: 500, readFor: [], duringRead: null };
 vi.mock('../utils/pendingPurchase', async (importOriginal) => ({
   ...(await importOriginal()),
   verifyPurchaseSession: async () => { net.checks += 1; if (net.hang) await new Promise(() => {}); return net.row; },
 }));
-// The server balance after one 500-gem purchase (null: the read failed). It
-// records whose balance was asked for, and `afterRead` runs between the read
-// and the answer, which is where an account change on a shared device lands.
+// The server balance after one 500-gem purchase (null: the read failed).
 vi.mock('../utils/supabaseClient', () => ({
-  fetchServerGemBalance: async (userId) => {
-    net.readFor.push(userId ?? null);
-    net.afterRead?.();
-    return net.balance;
-  },
+  fetchServerGemBalance: async (uid) => { net.readFor.push(uid); net.duringRead?.(); return net.balance; },
 }));
 vi.mock('@/lib/celebrate', () => ({ celebrate: vi.fn() }));
 // An owner who has configured a support address.
@@ -54,7 +48,7 @@ beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
   useGameStore.setState(useGameStore.getInitialState(), true);
-  Object.assign(net, { row: null, checks: 0, hang: false, balance: 500, readFor: [], afterRead: null });
+  Object.assign(net, { row: null, checks: 0, hang: false, balance: 500, readFor: [], duringRead: null });
 });
 afterEach(() => {
   act(() => root?.unmount());
@@ -106,6 +100,18 @@ describe('a payment Stripe has not confirmed yet', () => {
 
     await wait(10 * 60_000);
     expect(net.checks - first).toBe(scheduled);
+  });
+
+  it('credits no one else when the account changes while the balance is read', async () => {
+    useGameStore.setState({ ownerUserId: 'buyer' });
+    net.row = { status: 'completed', gems_granted: 500, bundle_id: 'gems_large' };
+    net.duringRead = () => useGameStore.getState().bindToUser('someone-else');
+    await render();
+    await wait(0);
+    expect(net.readFor).toEqual(['buyer']);
+    expect(useGameStore.getState()).toMatchObject({ ownerUserId: 'someone-else', gems: 10, lastSyncedServerGems: 0 });
+    // The buyer's own next visit still has it to pick up.
+    expect(pendingPurchase()?.sessionId).toBe('cs_test_pending');
   });
 
   it('lands the gems when a later check finds the payment completed', async () => {
@@ -270,7 +276,7 @@ describe('whose account the balance is read for', () => {
   it('does not credit a balance to a save that changed hands during the read', async () => {
     useGameStore.setState({ ownerUserId: 'user-a' });
     net.row = completed;
-    net.afterRead = () => useGameStore.setState({ ownerUserId: 'user-b' });
+    net.duringRead = () => useGameStore.setState({ ownerUserId: 'user-b' });
     await render('cs_test_switched');
     expect(net.readFor).toEqual(['user-a']);
     expect(useGameStore.getState().gems).toBe(10);

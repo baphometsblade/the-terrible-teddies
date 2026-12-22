@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-// The paid reroll's server mirror: a stand-in that answers as the RPC does
-// with no session, so the store's charge stays local and the call is seen.
+// The paid reroll's server mirror: a stand-in that gives no answer, so the
+// store's charge stays pending and the call is seen.
 vi.mock('@/lib/packSync', async (importOriginal) => ({
   ...(await importOriginal()),
   syncConvenience: vi.fn(() => Promise.resolve(null)),
@@ -136,12 +136,13 @@ describe('paid quest rerolls', () => {
 
   it('charge the server the same reroll, one nonce per paid reroll of the day', () => {
     const base = shown();
+    useGameStore.setState({ ownerUserId: 'account-a' });
     get().rerollQuest('daily', base[0]);
     get().buyQuestReroll('daily', base[1]);
     get().buyQuestReroll('daily', base[2]);
     expect(vi.mocked(syncConvenience).mock.calls).toEqual([
-      [`reroll-${TODAY}-0`, 'quest_reroll'],
-      [`reroll-${TODAY}-1`, 'quest_reroll'],
+      [`reroll-${TODAY}-0`, 'quest_reroll', 'account-a'],
+      [`reroll-${TODAY}-1`, 'quest_reroll', 'account-a'],
     ]);
     expect(get().pendingGemCharges).toEqual([REROLL_GEMS, REROLL_GEMS]);
   });

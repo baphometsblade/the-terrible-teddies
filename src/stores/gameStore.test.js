@@ -1,6 +1,7 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import { useGameStore, ALL_CARDS, ACHIEVEMENTS, LAST_CALL_HP, SHOP_ITEMS, PACK_ODDS, PACK_SLOTS, rollRarity, DAILY_REWARDS, dailyClaimDay, keptThroughReset, STARTING_GEMS, SAVE_FIELDS, normalizeSave, serverCreditAt, boughtGemsShort } from './gameStore';
 import { PARTY_DOOR_COINS, PARTY_PURSE_CAP } from '@/lib/partyDoor';
+import { GRANT_PURSE_CAP } from '@/lib/coinGrants';
 import { getCurrentSeason, getSeason } from '@/utils/season';
 import { BATTLE_PASS_REWARDS } from '@/lib/battlePass';
 import { NIGHTLY_MILESTONES, nightlyMilestone, nextNightlyMilestone } from '@/lib/dailyFight';
@@ -10,6 +11,9 @@ import { resetToasts } from '@/components/ui/use-toast';
 
 const get = () => useGameStore.getState();
 const STORAGE_KEY = 'terrible-teddies-storage';
+// The two PT403 refusals buy_convenience raises, as gemCharge.js hands them on.
+const OWNED = { ok: false, reason: 'PT403', kind: 'owned' };
+const SHORT = { ok: false, reason: 'PT403', kind: 'short' };
 
 beforeEach(() => {
   localStorage.clear();
@@ -188,13 +192,14 @@ describe('reconcileServerGems (closes the gem-respend exploit)', () => {
       crawlTimer: true, crawlGateUntil: Date.now() + 2.5 * 60 * 60 * 1000,
     });
 
-    // Taken as a reversal is taken: what the balance cannot cover is owed.
-    it('owes what the balance cannot cover of a charge over the quote, and never goes negative', () => {
+    // The player confirmed 3. The gem over it is the house's to eat, and the
+    // mark still follows what the server took.
+    it('takes no more than the price the player confirmed', () => {
       walk(3);
       expect(get().skipCrawlTimer()).toMatchObject({ ok: true, gems: 3 });
       expect(get().gems).toBe(0);
       get().adoptConvenienceReceipt({ ok: true, charged: 4, balance: 496, replay: false }, 3);
-      expect([get().gems, get().gemDebt]).toEqual([0, 1]);
+      expect([get().gems, get().gemDebt]).toEqual([0, 0]);
       expect(get().pendingGemCharges).toEqual([]);
       expect(get().lastSyncedServerGems).toBe(496);
     });
@@ -221,48 +226,53 @@ describe('reconcileServerGems (closes the gem-respend exploit)', () => {
     });
   });
 
-  // A receipt's balance is the whole purchased pool, so it carries anything
-  // that landed in the pool since this save last read it. The mark used to be
-  // set to that balance, and the next reconcile then saw nothing to credit (a
-  // purchase made between the last read and the shortcut never arrived) and
-  // nothing to take (a chargeback in the same gap was never applied). The
-  // mark now moves down by what the server charged and the balance is read
-  // against it.
+  // A receipt says what the server took, and the save settles by that amount,
+  // never by the balance the receipt names. The balance is the whole purchased
+  // pool, so it carries anything that landed in it since this save last read
+  // it, and it can be older than what the save has reconciled since: copying
+  // it paid a purchase twice in one order and never in the other. The mark
+  // comes down by the charge; a purchase or a chargeback in the gap reaches
+  // the save at the next reconcile, once. (gemReceipts.test.js tries the
+  // receipts in every order, replays and sign-outs included.)
   describe('a shortcut receipt read against the pool', () => {
     const buy = (id, seed) => {
       useGameStore.setState({ gemDebt: 0, pendingGemCharges: [], ...seed });
       expect(get().buyConvenience(id)).toMatchObject({ ok: true });
     };
 
-    it('credits a purchase that landed after the last read', () => {
+    it('moves the mark by the charge, and lets a purchase that landed in the gap arrive at the next reconcile', () => {
       buy('instant_open', { gems: 100, lastSyncedServerGems: 100 });
       expect(get().gems).toBe(20);
       // 180 gems were bought in the gap: the pool held 280 and lost 80.
       get().adoptConvenienceReceipt({ ok: true, charged: 80, balance: 200, replay: false }, 80);
-      expect(get().gems).toBe(200);
-      expect(get().lastSyncedServerGems).toBe(200);
-      expect(get().pendingGemCharges).toEqual([]);
+      expect([get().gems, get().lastSyncedServerGems, get().pendingGemCharges]).toEqual([20, 20, []]);
+      get().reconcileServerGems(200);
+      expect([get().gems, get().lastSyncedServerGems]).toEqual([200, 200]);
       // The first bought gems to land bring the bonus deck slot, as any reconcile's do.
       expect([get().firstConvenience, get().bonusDeckSlot]).toEqual([true, true]);
     });
 
-    it('credits a purchase from a mark that had never seen any gem bought', () => {
+    it('credits at once what the server took past a mark that had never seen any gem bought', () => {
       // Earned gems, a mark of 0, and 160 bought in the gap: the shield took
-      // 15 from the pool, so 145 is left and all of the 160 is still to come.
+      // 15 from the pool, so 145 is left. The 15 were bought gems this save
+      // was never credited, so they land with the receipt (the mark cannot go
+      // below zero) and the other 145 at the next reconcile.
       buy('streak_shield', { gems: 20, lastSyncedServerGems: 0 });
       expect(get().gems).toBe(5);
       get().adoptConvenienceReceipt({ ok: true, charged: 15, balance: 145, replay: false }, 15);
-      expect(get().gems).toBe(5 + 160);
-      expect(get().lastSyncedServerGems).toBe(145);
+      expect([get().gems, get().lastSyncedServerGems]).toEqual([5 + 15, 0]);
+      get().reconcileServerGems(145);
+      expect([get().gems, get().lastSyncedServerGems]).toEqual([5 + 160, 145]);
     });
 
-    it('applies a chargeback that landed after the last read', () => {
+    it('applies a chargeback that landed in the gap at the next reconcile', () => {
       buy('streak_shield', { gems: 100, lastSyncedServerGems: 100 });
       expect(get().gems).toBe(85);
       // 50 gems were charged back in the gap: the pool lost them and the 15.
       get().adoptConvenienceReceipt({ ok: true, charged: 15, balance: 35, replay: false }, 15);
-      expect([get().gems, get().gemDebt]).toEqual([35, 0]);
-      expect(get().lastSyncedServerGems).toBe(35);
+      expect([get().gems, get().lastSyncedServerGems]).toEqual([85, 85]);
+      get().reconcileServerGems(35);
+      expect([get().gems, get().gemDebt, get().lastSyncedServerGems]).toEqual([35, 0, 35]);
     });
 
     it('leaves a pool nothing happened to exactly where it was', () => {
@@ -271,61 +281,33 @@ describe('reconcileServerGems (closes the gem-respend exploit)', () => {
       expect([get().gems, get().gemDebt, get().lastSyncedServerGems]).toEqual([420, 0, 420]);
     });
 
-    // A replay is the answer to a nonce the server had already seen: it
-    // charged nothing this time, so the mark does not move, and the balance
-    // is read against it all the same.
-    it('reads a replay against an unmoved mark, and refunds nothing', () => {
-      buy('instant_open', { gems: 100, lastSyncedServerGems: 20 });
-      expect(get().gems).toBe(20);
-      get().adoptConvenienceReceipt({ ok: true, replay: true, charged: 0, balance: 120 }, 80);
-      // The 100 bought in the gap arrives; the 80 taken here is not handed back.
-      expect(get().gems).toBe(120);
-      expect(get().lastSyncedServerGems).toBe(120);
-      expect(get().pendingGemCharges).toEqual([]);
-    });
-
-    // Two quick buys can be answered in either order. The later receipt's
-    // balance already holds the earlier charge, and the reconcile it runs
-    // takes that charge off the pending list as the server applying it; the
-    // earlier receipt then arrives for a charge that is no longer pending and
-    // is the older reading of the pool, which it must not move the mark by.
-    it('does not take a charge twice when the receipts come back out of order', () => {
-      useGameStore.setState({ gems: 100, gemDebt: 0, lastSyncedServerGems: 100, pendingGemCharges: [] });
-      expect(get().buyConvenience('instant_open')).toMatchObject({ ok: true });  // 80
-      expect(get().buyConvenience('streak_shield')).toMatchObject({ ok: true }); // 15
-      expect([get().gems, get().pendingGemCharges]).toEqual([5, [80, 15]]);
-
-      get().adoptConvenienceReceipt({ ok: true, charged: 15, balance: 5, replay: false }, 15);
-      expect([get().gems, get().lastSyncedServerGems, get().pendingGemCharges]).toEqual([5, 5, []]);
-      get().adoptConvenienceReceipt({ ok: true, charged: 80, balance: 20, replay: false }, 80);
-      expect([get().gems, get().gemDebt, get().lastSyncedServerGems]).toEqual([5, 0, 5]);
-    });
-
     // The answer is for the save that made the charge. A sign-out and a
     // sign-in on a shared device while it was on its way hands the save to
-    // another account, and the balance in it is the first one's pool.
-    it('drops a receipt for another account\'s save', () => {
+    // another account, and the answer in it is the first one's.
+    it('drops an answer for another account\'s save', () => {
       useGameStore.setState({ ownerUserId: 'u-b', gems: 10, gemDebt: 0, lastSyncedServerGems: 0, pendingGemCharges: [80] });
-      get().adoptConvenienceReceipt({ ok: true, charged: 80, balance: 420, replay: false }, 80, 'u-a');
-      get().adoptConvenienceReceipt({ ok: true, owned: true }, 80, 'u-a');
+      expect(get().adoptConvenienceReceipt({ ok: true, charged: 80, balance: 420, replay: false }, 80, 'u-a')).toBe(false);
+      get().adoptConvenienceReceipt(OWNED, 80, 'u-a');
       expect([get().gems, get().gemDebt, get().lastSyncedServerGems, get().pendingGemCharges]).toEqual([10, 0, 0, [80]]);
-      // Under the account that made the charge it applies: 500 bought in the
-      // gap, 80 taken, 420 left.
-      get().adoptConvenienceReceipt({ ok: true, charged: 80, balance: 420, replay: false }, 80, 'u-b');
-      expect([get().gems, get().lastSyncedServerGems, get().pendingGemCharges]).toEqual([510, 420, []]);
+      // Under the account that made the charge it applies: the 80 were bought
+      // gems this save had not read yet, and they land with the receipt.
+      expect(get().adoptConvenienceReceipt({ ok: true, charged: 80, balance: 420, replay: false }, 80, 'u-b')).toBe(true);
+      expect([get().gems, get().lastSyncedServerGems, get().pendingGemCharges]).toEqual([90, 0, []]);
+      get().reconcileServerGems(420);
+      expect([get().gems, get().lastSyncedServerGems]).toEqual([510, 420]);
     });
 
-    it('takes the balance as the mark from a receipt that does not say what it charged', () => {
+    it('reads a receipt that does not say what it charged as having charged the quote', () => {
       buy('instant_open', { gems: 100, lastSyncedServerGems: 100 });
       get().adoptConvenienceReceipt({ ok: true, balance: 20 }, 80);
       expect([get().gems, get().lastSyncedServerGems, get().pendingGemCharges]).toEqual([20, 20, []]);
     });
 
-    it('ignores an answer with no balance, and one with nothing in it', () => {
+    it('ignores what is not an answer at all', () => {
       buy('instant_open', { gems: 100, lastSyncedServerGems: 100 });
-      get().adoptConvenienceReceipt(null, 80);
-      get().adoptConvenienceReceipt({ ok: true, charged: 80, balance: Number.NaN }, 80);
-      get().adoptConvenienceReceipt({ ok: true, charged: 80 }, 80);
+      for (const answer of [null, undefined, {}, { ok: 'yes' }, { charged: 80, balance: 20 }]) {
+        expect(get().adoptConvenienceReceipt(answer, 80), JSON.stringify(answer)).toBe(false);
+      }
       expect([get().gems, get().lastSyncedServerGems, get().pendingGemCharges]).toEqual([20, 100, [80]]);
     });
   });
@@ -348,7 +330,7 @@ describe('reconcileServerGems (closes the gem-respend exploit)', () => {
     it('gives the quote back when the account already holds it, and keeps the unlock', () => {
       bought();
       expect(get().gems).toBe(420);
-      get().adoptConvenienceReceipt({ ok: true, owned: true }, 80);
+      get().adoptConvenienceReceipt(OWNED, 80);
       expect([get().gems, get().gemDebt, get().instantOpen, get().pendingGemCharges]).toEqual([500, 0, true, []]);
       // The pool was not touched: nothing was charged there.
       expect(get().lastSyncedServerGems).toBe(0);
@@ -358,14 +340,14 @@ describe('reconcileServerGems (closes the gem-respend exploit)', () => {
       bought({ gems: 80 });
       // A chargeback reconciled while the answer was on its way.
       useGameStore.setState({ gems: 0, gemDebt: 30 });
-      get().adoptConvenienceReceipt({ ok: true, owned: true }, 80);
+      get().adoptConvenienceReceipt(OWNED, 80);
       expect([get().gems, get().gemDebt]).toEqual([50, 0]);
     });
 
     it('takes the pending charge off, and no other', () => {
       bought();
       useGameStore.setState({ pendingGemCharges: [15, 80] });
-      get().adoptConvenienceReceipt({ ok: true, owned: true }, 80);
+      get().adoptConvenienceReceipt(OWNED, 80);
       expect(get().pendingGemCharges).toEqual([15]);
     });
 
@@ -376,7 +358,7 @@ describe('reconcileServerGems (closes the gem-respend exploit)', () => {
     it('keeps the spend and the effect when the pool could not pay, and drops only the pending charge', () => {
       bought();
       expect(get().gems).toBe(420);
-      get().adoptConvenienceReceipt({ ok: false, short: true }, 80);
+      get().adoptConvenienceReceipt(SHORT, 80);
       expect([get().gems, get().instantOpen, get().pendingGemCharges, get().lastSyncedServerGems]).toEqual([420, true, [], 0]);
       // So a real clawback of the same size is a clawback, not that spend.
       useGameStore.setState({ lastSyncedServerGems: 80 });
@@ -455,7 +437,7 @@ describe('reconcileServerGems (closes the gem-respend exploit)', () => {
         expect(get().buyConvenience('storage')).toEqual({ ok: true });
         expect([get().gems, get().storageUnlocked, get().pendingGemCharges]).toEqual([before - storage.gems, true, [storage.gems]]);
       };
-      const refused = (forUserId = null, sku = 'storage') => get().adoptConvenienceReceipt({ ok: false, short: true }, storage.gems, forUserId, sku);
+      const refused = (forUserId = null, sku = 'storage') => get().adoptConvenienceReceipt(SHORT, storage.gems, forUserId, sku);
 
       it('gives the quote back, takes the unlock back, and leaves the mark to the next reconcile', () => {
         bought();
@@ -678,6 +660,35 @@ describe('reconcilePartyDoor', () => {
     const saved = normalizeSave({ lastSyncedPartyCoins: 50, coins: 10 });
     expect(saved.lastSyncedPartyCoins).toBe(PARTY_DOOR_COINS);
     expect(normalizeSave({ lastSyncedPartyCoins: 99999 }).lastSyncedPartyCoins).toBe(PARTY_PURSE_CAP);
+  });
+});
+
+describe('reconcileCoinGrants', () => {
+  it('credits a server purse once and ignores a forged total', () => {
+    useGameStore.setState({ coins: 500, lastSyncedGrantCoins: 0, ownerUserId: 'u-1' });
+    expect(get().reconcileCoinGrants(50, 'u-1')).toBe(50);
+    expect(get().coins).toBe(550);
+    expect(get().reconcileCoinGrants(50, 'u-1')).toBe(0);
+    expect(get().coins).toBe(550);
+    expect(get().reconcileCoinGrants(999999, 'u-1')).toBe(0);
+    expect(get().reconcileCoinGrants(12.5, 'u-1')).toBe(0);
+    expect(get().reconcileCoinGrants(90, 'someone-else')).toBe(0);
+    expect(get().coins).toBe(550);
+  });
+
+  it('does not pay the same grants again after a reset', () => {
+    useGameStore.setState({ coins: 500, lastSyncedGrantCoins: 0 });
+    get().reconcileCoinGrants(80);
+    get().resetProgress();
+    const after = get().coins;
+    get().reconcileCoinGrants(80);
+    expect(get().coins).toBe(after);
+    expect(get().lastSyncedGrantCoins).toBe(80);
+  });
+
+  it('caps a forged mark', () => {
+    expect(normalizeSave({ lastSyncedGrantCoins: 999999 }).lastSyncedGrantCoins).toBe(GRANT_PURSE_CAP);
+    expect(normalizeSave({ lastSyncedGrantCoins: -4 }).lastSyncedGrantCoins).toBe(0);
   });
 });
 
@@ -1205,6 +1216,17 @@ describe('checkDailyLogin', () => {
     // Same day again — no second grant.
     expect(get().checkDailyLogin()).toBeNull();
     expect(get().coins).toBe(coinsAfterFirst);
+  });
+
+  it('can stamp the day without paying the coin grant the server owns', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-01T08:00:00Z'));
+    useGameStore.setState({ coins: 10, lastLoginDate: null, consecutiveLogins: 0, gems: 0 });
+    const paid = get().checkDailyLogin({ skipCoins: true });
+    expect(paid.coins).toBeGreaterThan(0);
+    expect(get().coins).toBe(10);
+    expect(get().lastLoginDate).toBe(new Date().toDateString());
+    expect(get().checkDailyLogin({ skipCoins: true })).toBeNull();
   });
 
   it('compensates promised cards with coins when the collection is complete', () => {

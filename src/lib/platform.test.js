@@ -12,7 +12,7 @@ import {
 } from './productEvents';
 import { ARRIVALS } from './arrival';
 import { PATREON_SURFACES, PATREON_URL, patreonHref } from './patreon';
-import { flagEnabled, loadFeatureFlags, parseFlagRows, resetFlagsForTests } from './featureFlags';
+import { flagEnabled, featureFlagRequest, loadFeatureFlags, parseFlagRows, resetFlagsForTests } from './featureFlags';
 import { accountActionMessage, clearLocalAccount, isExportPayload } from './accountData';
 import { readSentryDsn } from './sentry';
 import { scrubSentryEvent } from './sentryScrub';
@@ -267,6 +267,17 @@ describe('feature flags', () => {
     await loadFeatureFlags(client);
     expect(flagEnabled('public_landing', true)).toBe(false);
     expect(flagEnabled('missing', true)).toBe(true);
+  });
+
+  it('builds a REST read that does not import the Supabase client', () => {
+    const req = featureFlagRequest('https://example.supabase.co/', 'anon-key');
+    expect(req.href).toBe('https://example.supabase.co/rest/v1/feature_flags?select=key%2Cenabled');
+    expect(req.headers.apikey).toBe('anon-key');
+    expect(req.headers.Authorization).toBe('Bearer anon-key');
+    expect(featureFlagRequest('not a url', 'k')).toBeNull();
+    expect(featureFlagRequest('https://example.supabase.co', '')).toBeNull();
+    const source = readFileSync(resolve(process.cwd(), 'src/lib/featureFlags.js'), 'utf8');
+    expect(source).not.toMatch(/supabaseClient/);
   });
 });
 

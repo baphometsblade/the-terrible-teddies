@@ -23,6 +23,9 @@ import { cloudPayload } from '@/lib/saveBinding';
 import { convenienceById } from '@/lib/convenience';
 
 const get = () => useGameStore.getState();
+// The two PT403 refusals buy_convenience raises, as gemCharge.js hands them on.
+const OWNED = { ok: false, reason: 'PT403', kind: 'owned' };
+const SHORT = { ok: false, reason: 'PT403', kind: 'short' };
 // Past every promise the store chains on the answer.
 const settle = () => new Promise((resolve) => { setTimeout(resolve, 0); });
 const HOUR = 60 * 60 * 1000;
@@ -41,7 +44,7 @@ beforeEach(() => {
 describe('a shortcut and the server\'s answer to it', () => {
   it('hands the quote back when the account already holds the unlock', async () => {
     useGameStore.setState({ gems: 500, gemDebt: 0, lastSyncedServerGems: 0 });
-    vi.mocked(syncConvenience).mockResolvedValueOnce({ ok: true, owned: true });
+    vi.mocked(syncConvenience).mockResolvedValueOnce(OWNED);
     expect(get().buyConvenience('deck_slots')).toEqual({ ok: true });
     // Charged at once, as before: the answer is not waited for.
     expect([get().gems, get().decksUnlocked, get().pendingGemCharges]).toEqual([460, true, [40]]);
@@ -53,18 +56,20 @@ describe('a shortcut and the server\'s answer to it', () => {
 
   it('keeps the spend when the pool could not pay, and forgets the pending charge', async () => {
     useGameStore.setState({ gems: 500, gemDebt: 0, lastSyncedServerGems: 0 });
-    vi.mocked(syncConvenience).mockResolvedValueOnce({ ok: false, short: true });
+    vi.mocked(syncConvenience).mockResolvedValueOnce(SHORT);
     expect(get().buyConvenience('instant_open')).toEqual({ ok: true });
     await settle();
     expect([get().gems, get().instantOpen, get().pendingGemCharges]).toEqual([420, true, []]);
   });
 
-  it('reads a receipt against the pool: a purchase that landed in the gap is credited', async () => {
+  it('settles a receipt by what it charged: a purchase that landed in the gap arrives at the reconcile', async () => {
     useGameStore.setState({ gems: 100, gemDebt: 0, lastSyncedServerGems: 100 });
     vi.mocked(syncConvenience).mockResolvedValueOnce({ ok: true, replay: false, charged: 80, balance: 200 });
     expect(get().buyConvenience('instant_open')).toEqual({ ok: true });
     await settle();
-    expect([get().gems, get().lastSyncedServerGems, get().pendingGemCharges]).toEqual([200, 200, []]);
+    expect([get().gems, get().lastSyncedServerGems, get().pendingGemCharges]).toEqual([20, 20, []]);
+    get().reconcileServerGems(200);
+    expect([get().gems, get().lastSyncedServerGems]).toEqual([200, 200]);
   });
 
   it('leaves the answer unread when none comes', async () => {
@@ -142,8 +147,8 @@ const account = ({ pool, owns = [] }) => {
     asked: [],
     answer(sku) {
       server.asked.push(sku);
-      if (server.owns.has(sku)) return { ok: true, owned: true };
-      if (server.pool < PRICES[sku]) return { ok: false, short: true };
+      if (server.owns.has(sku)) return OWNED;
+      if (server.pool < PRICES[sku]) return SHORT;
       server.pool -= PRICES[sku];
       if (['instant_open', 'deck_slots', 'storage'].includes(sku)) server.owns.add(sku);
       return { ok: true, replay: false, charged: PRICES[sku], balance: server.pool };
@@ -297,25 +302,31 @@ describe('a shortcut charge the account has not answered yet', () => {
     }
   });
 
-  // The receipt is applied in several writes, and what reads the pool between
-  // them (the shop's tile, drawn on each) must not count the charge twice: once
+  // The receipt is applied in a write, and what reads the pool at it
+  // (the shop's tile, drawn on each write) must not count the charge twice: once
   // in the mark the receipt is moving and once in the page's wait. So the wait
-  // is over before the receipt is read, not after it.
+  // is over before the receipt is read, not after it. The mark moves by the
+  // charge and the wait ends by the same amount, so a pool that covers Binder
+  // space before the receipt covers it at the write.
   it('is off the record before the receipt is applied, so no read between its writes counts it twice', async () => {
-    // 21 gems were bought in the gap: the pool after the 80 is 80.
-    useGameStore.setState({ gems: 500, gemDebt: 0, lastSyncedServerGems: 139 });
-    const server = account({ pool: 160 });
+    // 21 gems were bought in the gap: the pool after the 80 is 91, and the
+    // mark moves by the charge alone, to 70 (the 21 arrive at the reconcile).
+    useGameStore.setState({ gems: 500, gemDebt: 0, lastSyncedServerGems: 150 });
+    const server = account({ pool: 171 });
     expect(get().buyConvenience('instant_open')).toEqual({ ok: true });
-    expect(boughtGemsShort(get(), storage)).toBe(true);
+    // 150 less the 80 on its way is 70: Binder space (60) is within reach.
+    expect(boughtGemsShort(get(), storage)).toBe(false);
 
     const reads = [];
     const stop = useGameStore.subscribe((state) => { reads.push(boughtGemsShort(state, storage)); });
     server.deliver();
     await settle();
     stop();
-    expect(get().lastSyncedServerGems).toBe(80);
-    expect(reads.length).toBeGreaterThan(1);
-    expect(reads.at(-1)).toBe(false);
+    expect(get().lastSyncedServerGems).toBe(70);
+    expect(reads.length).toBeGreaterThan(0);
+    // Counted twice (the mark already down, the wait not yet over) it would
+    // read 150 - 80 - 80 and say short at the write.
+    expect(reads).not.toContain(true);
   });
 
   // The charges the save keeps pending can outlive their receipts (an answer

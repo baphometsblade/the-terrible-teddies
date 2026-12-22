@@ -59,6 +59,7 @@ describe('profile and battle sync', () => {
   });
 
   it('send the payload and never a user id', async () => {
+    vi.spyOn(supabase.auth, 'getSession').mockResolvedValue({ data: { session: { user: { id: 'user-1' } } }, error: null });
     const rpc = vi.spyOn(supabase, 'rpc').mockResolvedValue({ data: 'Ada', error: null });
     expect(await ensurePlayerProfile('Ada', 'user-1')).toBe(true);
     expect(await setPlayerUsername('Ada', 'user-1')).toEqual({ ok: true, name: 'Ada' });
@@ -74,6 +75,23 @@ describe('profile and battle sync', () => {
     });
     expect(rpc).toHaveBeenNthCalledWith(4, 'sync_player_level', { p_level: 3, p_xp: 40 });
     for (const [, args] of rpc.mock.calls) expect(args).not.toHaveProperty('p_user_id');
+  });
+
+  // The server writes a battle and a level to the account whose token the
+  // request carries, and that is whoever is signed in on the device when it
+  // goes. A reset link opened for another account in another tab swaps the
+  // session under a battle: the board goes, its loss is booked on the save it
+  // was dealt from, and it went to the server as the newcomer's, along with
+  // the old account's level.
+  it.each([
+    ['another account is signed in', { user: { id: 'user-2' } }],
+    ['nobody is signed in', null],
+  ])('send no battle and no level when %s', async (_when, session) => {
+    vi.spyOn(supabase.auth, 'getSession').mockResolvedValue({ data: { session }, error: null });
+    const rpc = vi.spyOn(supabase, 'rpc').mockResolvedValue({ data: null, error: null });
+    expect(await syncBattleResult(false, 4, 2, 5, 'user-1')).toBeNull();
+    expect(await syncPlayerLevel(9, 400, 'user-1')).toBeNull();
+    expect(rpc).not.toHaveBeenCalled();
   });
 });
 

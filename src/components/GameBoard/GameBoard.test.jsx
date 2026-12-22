@@ -6,6 +6,9 @@ import { shareLink } from '@/lib/arrival';
 import { SHARE_NOTES } from '@/lib/social/victoryCard';
 import { ALL_CARDS } from '@/stores/gameStore';
 import { useToast, resetToasts } from '@/components/ui/use-toast';
+import { OPPONENT_GOONS } from '@/data/opponentRoster';
+import { replayHouseFight } from '@/lib/houseBattle';
+import { engineFromDeal, HOUSE_ENGINE_VERSION, LEGACY_HOUSE_ENGINE } from '@/lib/houseEngine';
 
 // The board's sound and server sync are side effects this test has no use
 // for (jsdom has no audio, and there is no backend). What it would have sent
@@ -27,6 +30,17 @@ import { trackProduct } from '@/lib/productEvents';
 vi.mock('@/lib/replay/client', () => ({
   saveReplay: () => Promise.resolve(null),
   openReplay: () => {},
+}));
+// Null until a test locks a seed. The other fights stay on the legacy deal.
+const houseDeal = vi.hoisted(() => ({ current: null, verified: [] }));
+vi.mock('@/lib/houseClient', () => ({
+  requestVerifiedHouseDeal: () => Promise.resolve(houseDeal.current),
+  consumeHouseDeal: () => {},
+  verifyHouseResult: (...args) => {
+    houseDeal.verified.push(args);
+    return Promise.resolve({ ok: true, replay: false });
+  },
+  flushHouseRewards: () => Promise.resolve(),
 }));
 // Chuck's crew is random every fight. A test that needs his damage to be
 // countable sets `fixedCrew.cards` to the crew it wants, and gets exactly
@@ -97,6 +111,8 @@ const keepHand = async () => {
 beforeEach(() => {
   localStorage.clear();
   serverSyncs.length = 0;
+  houseDeal.current = null;
+  houseDeal.verified.length = 0;
   const fresh = useGameStore.getInitialState();
   useGameStore.setState({
     difficulty: 'easy',
@@ -1861,5 +1877,321 @@ describe("GameBoard Eggnog's Nice coin", { timeout: 60_000 }, () => {
     });
     expect(said).toContain('Eggnog Eddie poured for Hungover Hank. It agreed with him. +1 attack.');
     expect(sittingOut(opponentSlots()[0])).toBe(true);
+  });
+});
+
+describe('seeded house fight', () => {
+  const meter = (label) => Number(
+    container.querySelector(`[aria-label^="${label}"]`)?.getAttribute('aria-label')?.match(/: (\d+) of/)?.[1],
+  );
+
+  it('plays the same seeded game the server replays', async () => {
+    const playerIds = [80, 80, 80, 80, 80, 80, 80, 80, 80, 80];
+    const opponentIds = [101, 102, 103, 104, 105, 106, 108, 101];
+    houseDeal.current = {
+      ticket_id: 'parity-ticket',
+      seed: 11,
+      deal: {
+        player_ids: playerIds,
+        opponent_ids: opponentIds,
+        difficulty: 'easy',
+        rule: 'standard',
+        crew: 'the Proof Crew',
+      },
+    };
+    useGameStore.setState({ firstFightSeen: true, difficulty: 'easy' });
+    await renderBoard({ onBackToMenu: () => {} });
+    expect(container.querySelector('[role="log"]')?.textContent).toMatch(/the Proof Crew/);
+    await act(() => new Promise((resolve) => { setTimeout(resolve, 700); }));
+
+    const play = container.querySelector('[aria-label="Play Nightcap Ned"]');
+    expect(play).not.toBeNull();
+    await act(async () => { play.click(); });
+    await act(async () => { button('End Turn').click(); });
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 1700); }); });
+
+    const yours = meter('Your health');
+    const chuck = meter('Chuck health');
+    expect(yours).toBeGreaterThan(0);
+    expect(chuck).toBeGreaterThan(0);
+
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+
+    const actions = houseDeal.verified.at(-1)?.[1];
+    expect(actions?.some((action) => action.t === 'end')).toBe(true);
+    const known = new Map([...ALL_CARDS, ...OPPONENT_GOONS].map((card) => [String(card.id), card]));
+    const replay = replayHouseFight({
+      seed: 11,
+      playerCards: playerIds.map((id) => known.get(String(id))),
+      opponentCards: opponentIds.map((id) => known.get(String(id))),
+      difficulty: 'easy',
+      ruleId: 'standard',
+    }, actions);
+    expect(replay.ok).toBe(true);
+    expect(replay.winner).toBe('opponent');
+    expect(replay.state.player.hp).toBe(yours);
+    expect(replay.state.opponent.hp).toBe(chuck);
+  });
+});
+
+describe('seeded house fight from a deal with no engine field', () => {
+  const meter = (label) => Number(
+    container.querySelector(`[aria-label^="${label}"]`)?.getAttribute('aria-label')?.match(/: (\d+) of/)?.[1],
+  );
+  const pause = (ms) => act(() => new Promise((resolve) => { setTimeout(resolve, ms); }));
+
+  // A function deployed before engine versions locks the deal without an
+  // `engine` field. That fight was dealt on the old table, so the board must
+  // play engine 1, which is what the verifier replays it on.
+  it('plays engine 1, the version the old function replays', async () => {
+    const playerIds = [80, 80, 80, 80, 80, 80, 80, 80, 80, 80];
+    const opponentIds = [101, 102, 103, 104, 105, 106, 108, 101];
+    houseDeal.current = {
+      ticket_id: 'legacy-ticket',
+      seed: 11,
+      deal: {
+        player_ids: playerIds,
+        opponent_ids: opponentIds,
+        difficulty: 'easy',
+        rule: 'standard',
+        crew: 'the Proof Crew',
+      },
+    };
+    useGameStore.setState({ firstFightSeen: true, difficulty: 'easy' });
+    await renderBoard({ onBackToMenu: () => {} });
+    expect(container.querySelector('[role="log"]')?.textContent).toMatch(/the Proof Crew/);
+    await pause(700);
+
+    const play = container.querySelector('[aria-label="Play Nightcap Ned"]');
+    expect(play).not.toBeNull();
+    await act(async () => { play.click(); });
+    await act(async () => { button('End Turn').click(); });
+    await pause(1700);
+
+    const yours = meter('Your health');
+    const chuck = meter('Chuck health');
+    expect(yours).toBeGreaterThan(0);
+    expect(chuck).toBeGreaterThan(0);
+    // Chuck's board after his turn is what tells the engines apart:
+    // on easy the old table fields more goons than the tuned one.
+    const chuckField = [...container.querySelectorAll('[data-field="opponent"]')];
+    expect(chuckField.length).toBeGreaterThan(0);
+
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+
+    const actions = houseDeal.verified.at(-1)?.[1];
+    expect(actions?.some((action) => action.t === 'end')).toBe(true);
+    const known = new Map([...ALL_CARDS, ...OPPONENT_GOONS].map((card) => [String(card.id), card]));
+    const setup = (engine) => ({
+      seed: 11,
+      playerCards: playerIds.map((id) => known.get(String(id))),
+      opponentCards: opponentIds.map((id) => known.get(String(id))),
+      difficulty: 'easy',
+      ruleId: 'standard',
+      engine,
+    });
+    const legacy = replayHouseFight(setup(1), actions);
+    const tuned = replayHouseFight(setup(2), actions);
+    expect(legacy.ok).toBe(true);
+    expect(legacy.state.engine).toBe(1);
+
+    // Chuck's bar on easy: 25 on engine 1, and engine 2 leaves it at 25 too,
+    // so tell the versions apart by the energy Chuck gets and his swing cap.
+    expect(chuck).toBe(legacy.state.opponent.hp);
+    expect(yours).toBe(legacy.state.player.hp);
+    expect(chuckField.length).toBe(legacy.state.opponent.field.length);
+
+    // The tuned table gives Chuck 1 energy and one swing on easy, so his
+    // replies differ from the old table over the same log.
+    const differs = !tuned.ok
+      || tuned.state.opponent.hp !== legacy.state.opponent.hp
+      || tuned.state.player.hp !== legacy.state.player.hp
+      || tuned.state.opponent.field.length !== legacy.state.opponent.field.length;
+    expect(tuned.state.opponent.field.length).not.toBe(legacy.state.opponent.field.length);
+    expect(differs, 'engine 1 and engine 2 must diverge on this log for the test to discriminate').toBe(true);
+  });
+});
+
+describe('seeded ladder ghost', () => {
+  const meter = (label) => Number(
+    container.querySelector(`[aria-label^="${label}"]`)?.getAttribute('aria-label')?.match(/: (\d+) of/)?.[1],
+  );
+  const maxOf = (label) => Number(
+    container.querySelector(`[aria-label^="${label}"]`)?.getAttribute('aria-label')?.match(/of (\d+)/)?.[1],
+  );
+
+  // A new ladder deal is stamped engine 2 and dealt at normal. The board
+  // and the verifier both read that stamp through engineFromDeal.
+  it('plays the locked ghost on engine 2, the version the server replays, and does not also attest the result', async () => {
+    const onSettled = vi.fn();
+    const onVerified = vi.fn();
+    const playerIds = [80, 80, 80, 80, 80, 80, 80, 80, 80, 80];
+    const opponentIds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    houseDeal.current = {
+      ticket_id: 'ladder-ticket',
+      seed: 11,
+      kind: 'ladder',
+      deal: {
+        player_ids: playerIds,
+        opponent_ids: opponentIds,
+        match_id: '11111111-1111-4111-8111-111111111111',
+        difficulty: 'normal',
+        rule: 'standard',
+        ghost_deck: opponentIds,
+        engine: HOUSE_ENGINE_VERSION,
+      },
+    };
+    useGameStore.setState({ firstFightSeen: true, difficulty: 'hard', currentWinStreak: 4 });
+    await renderBoard({
+      onBackToMenu: () => {},
+      brawl: {
+        matchId: '11111111-1111-4111-8111-111111111111',
+        rivalName: 'Ada',
+        label: 'Saved deck',
+        cards: opponentIds.map((id) => ALL_CARDS.find((card) => card.id === id)).filter(Boolean),
+        onSettled,
+        onVerified,
+      },
+    });
+    expect(container.querySelector('[role="log"]')?.textContent).toMatch(/Ada/);
+    expect(container.querySelector('[role="log"]')?.textContent).not.toMatch(/HARD/);
+    await act(() => new Promise((resolve) => { setTimeout(resolve, 700); }));
+
+    const play = container.querySelector('[aria-label="Play Nightcap Ned"]');
+    expect(play).not.toBeNull();
+    await act(async () => { play.click(); });
+    await act(async () => { button('End Turn').click(); });
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 1700); }); });
+
+    const yours = meter('Your health');
+    const chuck = meter('Chuck health');
+    const chuckMax = maxOf('Chuck health');
+    expect(yours).toBeGreaterThan(0);
+    expect(chuck).toBeGreaterThan(0);
+
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+
+    expect(onSettled).not.toHaveBeenCalled();
+    expect(useGameStore.getState().currentWinStreak).toBe(4);
+    const actions = houseDeal.verified.at(-1)?.[1];
+    expect(actions?.some((action) => action.t === 'end')).toBe(true);
+    expect(actions?.some((action) => action.t === 'concede')).toBe(true);
+    const known = new Map(ALL_CARDS.map((card) => [String(card.id), card]));
+    const setup = (engine) => ({
+      seed: 11,
+      playerCards: playerIds.map((id) => known.get(String(id))),
+      opponentCards: opponentIds.map((id) => known.get(String(id))),
+      difficulty: 'normal',
+      ruleId: 'standard',
+      engine,
+    });
+    const tuned = replayHouseFight(setup(engineFromDeal(HOUSE_ENGINE_VERSION)), actions);
+    const legacy = replayHouseFight(setup(engineFromDeal(undefined)), actions);
+    expect(tuned.ok).toBe(true);
+    expect(tuned.state.engine).toBe(HOUSE_ENGINE_VERSION);
+    expect(tuned.winner).toBe('opponent');
+    expect(tuned.state.player.hp).toBe(yours);
+    expect(tuned.state.opponent.hp).toBe(chuck);
+    expect(tuned.state.opponent.maxHp).toBe(chuckMax);
+    expect(legacy.ok).toBe(true);
+    expect(legacy.state.engine).toBe(LEGACY_HOUSE_ENGINE);
+    expect(legacy.state.opponent.maxHp).not.toBe(tuned.state.opponent.maxHp);
+    expect(chuckMax).not.toBe(legacy.state.opponent.maxHp);
+    await act(async () => { await Promise.resolve(); });
+    expect(onVerified).toHaveBeenCalled();
+    expect(serverSyncs).toEqual([]);
+  });
+});
+
+// A fight the server locked is settled by its ticket, and the ticket is the
+// account's the fight was dealt for (GameBoard.twoTabs.test.jsx has the rest
+// of that rule). With the save in another account's hands, the result is not
+// sent in at all, and no receipt comes back for the newcomer to be shown.
+describe('a locked fight whose save another account has taken over', () => {
+  const playerIds = Array(10).fill(80);
+  const opponentIds = [101, 102, 103, 104, 105, 106, 108, 101];
+  const ghostIds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  const matchId = '11111111-1111-4111-8111-111111111111';
+  const locked = {
+    house: () => ({
+      deal: { player_ids: playerIds, opponent_ids: opponentIds, difficulty: 'easy', rule: 'standard', crew: 'the Proof Crew' },
+      props: {},
+    }),
+    ladder: () => ({
+      deal: {
+        player_ids: playerIds, opponent_ids: ghostIds, match_id: matchId, difficulty: 'normal',
+        rule: 'standard', ghost_deck: ghostIds, engine: HOUSE_ENGINE_VERSION,
+      },
+      props: {
+        brawl: {
+          matchId, rivalName: 'Ada', label: 'Saved deck',
+          cards: ghostIds.map((id) => ALL_CARDS.find((card) => card.id === id)),
+          onSettled: vi.fn(), onVerified: vi.fn(),
+        },
+      },
+    }),
+  };
+  const lose = async () => {
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+  };
+  const walkOut = async () => {
+    await act(async () => root.unmount());
+    root = createRoot(container);
+  };
+  afterEach(() => { useGameStore.setState({ ownerUserId: null }); });
+
+  it.each([
+    ['house', 'lost', lose],
+    ['ladder', 'lost', lose],
+    ['ladder', 'walked out on', walkOut],
+  ])('sends in no result for a %s fight that is %s', async (kind, _how, end) => {
+    const { deal, props } = locked[kind]();
+    houseDeal.current = { ticket_id: `${kind}-ticket`, seed: 11, kind, deal };
+    useGameStore.setState({ firstFightSeen: true, ownerUserId: 'account-x' });
+    const onBackToMenu = vi.fn();
+    await renderBoard({ onBackToMenu, ...props });
+
+    // The control: a fight still its own account's is sent in.
+    await end();
+    await act(async () => { await Promise.resolve(); });
+    expect(houseDeal.verified.map(([ticket]) => ticket)).toEqual([`${kind}-ticket`]);
+
+    houseDeal.verified.length = 0;
+    props.brawl?.onVerified.mockClear();
+    await walkOut();
+    await renderBoard({ onBackToMenu, ...props });
+    useGameStore.setState({ ownerUserId: 'account-y' });
+    await end();
+    await act(async () => { await Promise.resolve(); });
+    expect(houseDeal.verified).toEqual([]);
+    if (props.brawl) {
+      expect(props.brawl.onVerified).not.toHaveBeenCalled();
+      expect(props.brawl.onSettled).not.toHaveBeenCalled();
+    }
+    expect(container.querySelector('[role="dialog"][aria-label="Defeat"]')).toBeNull();
+  });
+});
+
+describe('felt-table stitched seam clearance', () => {
+  it('gives the felt at least 14px horizontal padding on mobile so MomentumMeter and its glow ring stay inside the stitched seam', () => {
+    const src = require('fs').readFileSync(require('path').resolve(__dirname, 'GameBoard.jsx'), 'utf8');
+    const css = require('fs').readFileSync(require('path').resolve(__dirname, '../../index.css'), 'utf8');
+    const stitchMatch = css.match(/\.stitched::before\s*\{[^}]*inset:\s*(\d+)px;[^}]*border:\s*(\d+)px\s+dashed/);
+    expect(stitchMatch, '.stitched::before inset/border rule missing').not.toBeNull();
+    const seamInnerEdge = Number(stitchMatch[1]) + Number(stitchMatch[2]);
+    // MomentumMeter full glow ring extends -inset-1.5 (6px) outward.
+    const minPadPx = seamInnerEdge + 6;
+    expect(minPadPx).toBe(14);
+    const feltMatch = src.match(/className="([^"]*felt-table[^"]*)"/);
+    expect(feltMatch, 'felt-table className missing').not.toBeNull();
+    const classes = feltMatch[1].split(/\s+/);
+    // px-3.5 = 0.875rem = 14px; sm:p-4 = 1rem = 16px
+    expect(classes).toContain('px-3.5');
+    expect(classes).toContain('sm:p-4');
+    expect(classes).not.toContain('px-2');
   });
 });

@@ -157,14 +157,21 @@ describe('a replay share', () => {
     expect(trackProduct).toHaveBeenLastCalledWith('share', { surface: 'replay', outcome: 'failed' });
   });
 
-  it('stays quiet about a failure it cannot help with', async () => {
+  // A failure the bar has no line for (a server error, no network) still says
+  // that it failed, in plain words: a share that does nothing in silence reads
+  // as a button that is broken. It does not say why, because nothing knows.
+  it('says plainly that a share failed when it has no reason to give', async () => {
     await open();
     vi.mocked(shareReplay).mockResolvedValueOnce({ ok: false, error: 'server' });
     await press('Followers can watch');
+    expect(host.querySelector('[role="status"]').textContent).toBe('Could not share this night right now.');
     vi.mocked(shareReplay).mockResolvedValueOnce({ ok: false, error: 'unreachable' });
     await press('Share the night');
-    // The only status on screen is the walk's own: no notice was set.
-    expect(host.querySelector('[role="status"]').textContent).toBe('The log does not walk. Nothing was invented in its place.');
+    expect(host.querySelector('[role="status"]').textContent).toBe('Could not create a share link right now.');
+    vi.mocked(shareReplay).mockRejectedValueOnce(new Error('offline'));
+    await press('Followers can watch');
+    expect(host.querySelector('[role="status"]').textContent).toBe('Could not share this night right now.');
+    expect(trackProduct).toHaveBeenLastCalledWith('share', { surface: 'replay', outcome: 'failed' });
   });
 
   it('draws the star only once the bar has it', async () => {

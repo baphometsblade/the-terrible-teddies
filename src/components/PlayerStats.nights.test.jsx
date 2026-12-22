@@ -21,7 +21,9 @@ const mount = async (rows) => {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  await act(async () => { root.render(createElement(PlayerStats, { onClose() {} })); });
+  // The list is only asked for with a session (App passes the one it holds).
+  const session = { access_token: 'token', user: { id: 'user-1' } };
+  await act(async () => { root.render(createElement(PlayerStats, { onClose() {}, session })); });
 };
 const watchButtons = () => [...host.querySelectorAll('button')].filter((b) => b.textContent.endsWith('Watch it back'));
 const titles = () => watchButtons().map((b) => b.firstElementChild.textContent);

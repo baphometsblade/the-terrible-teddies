@@ -5,7 +5,7 @@ import {
   SENTRY_TRACES_SAMPLE_RATE, SENTRY_SESSION_INTEGRATION,
 } from './sentry';
 import { CONSENT_KEY, consentRecord } from './consent';
-import { redactText, scrubSentryEvent, scrubSentrySpan, scrubCrumb } from './sentryScrub';
+import { redactText, scrubSentryEvent, scrubSentrySpan, scrubSentryMetric, scrubCrumb } from './sentryScrub';
 
 const DSN = 'https://abc123@o1.ingest.us.sentry.io/12';
 const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U';
@@ -64,6 +64,26 @@ describe('sentry redaction', () => {
     expect(out.spans[0].description).toBe('GET https://p.supabase.co/rest/v1/players');
     expect(out.spans[0].data['http.url']).toBe('https://p.supabase.co/x');
     expect(JSON.stringify(out)).not.toMatch(/a@b\.co|eyJ|Bearer x/);
+  });
+
+  it('scrubs a web-vital metric the way it scrubs a span, and keeps the number', () => {
+    const out = scrubSentryMetric({
+      name: 'web_vital',
+      type: 'distribution',
+      value: 1234,
+      unit: 'millisecond',
+      attributes: {
+        vital: 'LCP',
+        'user.email': 'a@b.co',
+        'user.id': 'u',
+        note: `token ${JWT}`,
+      },
+    });
+    expect(out.value).toBe(1234);
+    expect(out.attributes.vital).toBe('LCP');
+    expect(out.attributes['user.email']).toBeUndefined();
+    expect(out.attributes['user.id']).toBeUndefined();
+    expect(out.attributes.note).toBe('token [jwt]');
   });
 
   it('scrubs a streamed span the way a transaction used to be scrubbed', () => {
@@ -140,6 +160,7 @@ function fakeSdk() {
     browserTracingIntegration: () => ({ name: 'BrowserTracing' }),
     scrubSentryEvent,
     scrubSentrySpan,
+    scrubSentryMetric,
     scrubCrumb,
     withScope: (fn) => fn({ setTag() {}, setLevel() {} }),
   };
@@ -195,6 +216,7 @@ describe('initializeSentry', () => {
     expect(opts.tracePropagationTargets).toEqual([]);
     expect(opts.beforeSend).toBe(scrubSentryEvent);
     expect(opts.beforeSendSpan).toBe(scrubSentrySpan);
+    expect(opts.beforeSendMetric).toBe(scrubSentryMetric);
     expect(opts.beforeBreadcrumb).toBe(scrubCrumb);
     expect(opts.beforeSendTransaction).toBeUndefined();
     expect(opts.ignoreTransactions).toBeUndefined();

@@ -6,14 +6,15 @@ import {
 } from '@/lib/pvp/client';
 import { cardsFor, knownDeck } from '@/lib/pvp/decks';
 import { refusalNotice } from '@/lib/pvp/lines';
-import { isCardAvailable, refreshPackSeasons } from '@/lib/seasons';
-import { toGhostId } from '@/lib/social/ghostDeck';
+import { collectiblePool, isCardAvailable, refreshPackSeasons } from '@/lib/seasons';
+import { cardsFromIds, toGhostId } from '@/lib/social/ghostDeck';
 import { drawGhost, slipUrl, ticketFrom } from '@/lib/social/client';
+import { safeName } from '@/lib/social/ladder';
 import { openReplay, replayForMatch } from '@/lib/replay/client';
 import { TAUNTS } from '@/lib/social/taunts';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { supabase } from '@/utils/supabaseClient';
-import { useGameStore } from '@/stores/gameStore';
+import { ALL_CARDS, useGameStore } from '@/stores/gameStore';
 
 const btn = `inline-flex min-h-11 items-center justify-center rounded-xl px-4 font-display font-bold ${FOCUS_OUTLINE}`;
 
@@ -250,10 +251,20 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     await leaveQueue();
     const drawn = await drawGhost();
     const ticket = ticketFrom(drawn);
-    const cards = ticket ? cardsFor(ticket.deck) : null;
-    const closed = cards && cards.some((card) => !isCardAvailable(card.id));
-    if (ticket && cards && !closed && onGhost) onGhost(ticket);
-    else setNotice(drawn?.reason === 'empty' || closed ? 'Nobody left a deck that is in season.' : 'No ghost on the bar.');
+    const known = ticket ? cardsFor(ticket.deck) : null;
+    const closed = known && known.some((card) => !isCardAvailable(card.id));
+    // With the cards themselves, as the ladder sends them: if the server will
+    // not lock the deal, the board plays these, and without them it dealt a
+    // house crew under this rival's name.
+    const cards = ticket ? cardsFromIds(ticket.deck, collectiblePool(ALL_CARDS)) : [];
+    if (known && !closed && cards.length === known.length && onGhost) {
+      onGhost({
+        ...ticket,
+        rivalName: safeName(ticket.rivalName, 'A rival'),
+        label: safeName(ticket.label, 'Saved deck'),
+        cards,
+      });
+    } else setNotice(drawn?.reason === 'empty' || closed ? 'Nobody left a deck that is in season.' : 'No ghost on the bar.');
   };
 
   const createInvite = async (kind) => {
@@ -297,8 +308,10 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   const yours = view && (view.phase === 'mulligan' ? !view.mulliganDone : view.turn === view.you);
   const pubLink = invite ? `https://terribleteddies.vercel.app/?pub=${invite}` : '';
 
+  const inMatch = Boolean(view && !reveal && view.phase !== 'over');
+
   return (
-    <div className="game-surface text-white" data-screen="pub">
+    <div className={`game-surface mx-auto w-full ${inMatch ? 'max-w-3xl' : 'max-w-xl'} text-white`} data-screen="pub">
       <h1 className="font-display text-3xl font-extrabold text-brass-200">Pub Brawl</h1>
       <p className="mt-1 max-w-xl text-sm text-plush-200">
         Live stools. The deck you saved is the only weapon. Gems stay in your pocket.

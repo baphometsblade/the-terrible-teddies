@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, createContext, useContext, forwardRef, useImperativeHandle } from 'react';
 import {
-  Crosshair, Flag, Ghost, Hand, Heart, HeartCrack, Layers, ScrollText, Smartphone, Trophy, Volume2, VolumeX, Zap,
+  Crosshair, Flag, Ghost, Hand, Heart, HeartCrack, Layers, ScrollText, Smartphone, Trophy, Volume2, VolumeX, X, Zap,
 } from 'lucide-react';
 import TeddyCard, { CardBack, legibleSize } from '../TeddyCard';
 import { Progress } from "@/components/ui/progress";
@@ -26,10 +26,15 @@ import { PRACTICE, practiceResult } from '@/lib/practice';
 import { fatigueForEmptyDraw, fatigueLine } from '@/lib/fatigue';
 import { applyMulligan, mulliganKeptLine, mulliganOpponentDeck, mulliganOpponentLine, mulliganSwapLine } from '@/lib/mulligan';
 import { anchorCoachTarget } from '@/lib/coachAnchor';
-import { liveNightlyStreak, nightlyReturn, shouldFatigue } from '@/lib/dailyFight';
+import { MODIFIERS, liveNightlyStreak, nightlyReturn } from '@/lib/dailyFight';
 import { syncBattleResult, syncPlayerLevel } from '../../utils/supabaseClient';
-import { closeRewardTicket, issueRewardTicket, syncPackWin } from '@/lib/packSync';
+import { closeRewardTicket } from '@/lib/packSync';
 import { armRewardTicket, createRewardSlot, settleRewardTicket } from '@/lib/rewardTicket';
+import { applyHouseIntent, createHouseFight } from '@/lib/houseBattle';
+import { capSwings, difficultyProfile, engineFromDeal, fatigueDue, HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
+import { consumeHouseDeal, requestVerifiedHouseDeal, verifyHouseResult } from '@/lib/houseClient';
+import { ladderResultPath } from '@/lib/ladderDeal';
+import { OPPONENT_GOONS } from '@/data/opponentRoster';
 import { OPPONENT_ENERGY_BY_DIFFICULTY } from '../../utils/opponentAI';
 import { planOpponentPlays, planAttackTarget, orderAttackers, mindLine, holdLine } from '../../utils/opponentMind';
 import { attackLabel, blockedAttackLabel, faceAside, previewStrike, strikeBadge, strikePrompt } from '@/lib/combatPreview';
@@ -43,8 +48,12 @@ import { pressable } from '@/lib/a11y';
 import { useDialog } from '@/hooks/useDialog';
 import { bestOwnedBorder, ownedEmotes, cosmeticLong } from '@/lib/cosmetics';
 import { abilityRules, arrivalChip, describeCard } from '@/lib/abilities';
-import { MAX_HAND_SIZE, MAX_FIELD_SIZE, MOMENTUM_MAX, canRally, energyForTurn, hasMoveLeft, isUsefulPlay, openerFirst, openingBonus, playerEnergyForTurn } from './turn';
-import { BOSS_CARD, BOSS_HEAL, STANDARD_RULE, bossMends, readHouseRule } from '@/lib/houseRules';
+import { handNameStripStyle } from '../../lib/handNameStrip';
+import {
+  MAX_HAND_SIZE, MAX_FIELD_SIZE, MOMENTUM_MAX, canRally, energyForTurn, hasMoveLeft, isUsefulPlay,
+  openerFirst, openingBonus, playerEnergyForTurn,
+} from './turn';
+import { BOSS_CARD, BOSS_HEAL, STANDARD_RULE, bossMends, houseRuleById, readHouseRule } from '@/lib/houseRules';
 import { COMBO_PLAY, COMBO_SWING } from '@/lib/comboTalk';
 import { crewTaunt } from '@/lib/crewVoice';
 import { pickMvp, pushRecap, tallyMvp } from '@/lib/matchNight';
@@ -65,6 +74,22 @@ import { SCRIM_PAD } from '@/lib/safeArea';
 // the HP pool in the creature-HP combat model; `currentHp` tracks the remaining
 // pool as it takes hits (see resolveCreatureHit).
 const withHp = (card) => ({ ...card, currentHp: card.defense });
+
+const STARTER_NAMES = [
+  "Shitstarter Ted", "Shit-Talk Sally", "Honey Trap", "Emergency Fluff Job",
+  "Shiv-in-a-Pillow", "Chokehold Cuddles", "Peeping Pete", "Honey on the Rocks",
+  "The F-Bomb", "Restraining-Order Randy",
+];
+
+function cardsForDeck(ids) {
+  const picked = (ids || [])
+    .map((id) => ALL_CARDS.find((card) => card.id === id))
+    .filter(Boolean);
+  if (picked.length >= 5) return picked;
+  return STARTER_NAMES
+    .map((name) => ALL_CARDS.find((card) => card.name === name))
+    .filter(Boolean);
+}
 
 const PLAYER_MAX_HEALTH = 30;
 
@@ -358,19 +383,17 @@ const Kbd = ({ children }) => (
  * closing (`onKeep`), and leaving it or clicking it closes it (`onDismiss`).
  */
 const CardPreview = ({
-  card, placement, rules, flavor = '', keys, hoverable, onKeep, onDismiss, costDelta = 0, attackDelta = 0, raisedNote = 'a Royal ally', cosmeticBorder = null,
+  card, placement, rules, flavor = '', keys, hoverable, dismissible, onKeep, onDismiss, costDelta = 0, attackDelta = 0, raisedNote = 'a Royal ally', cosmeticBorder = null,
 }) => {
   const { place, x, y, w, h, zoom, layout } = placement;
   const beside = layout === 'row';
   return (
     <div
-      aria-hidden="true"
       data-card-preview={place}
-      className="pointer-events-none absolute z-40 flex items-center justify-center"
+      className="pointer-events-none absolute z-30 flex items-center justify-center"
       style={{ left: x, top: y, width: w, height: h }}
     >
-      <div
-        className={`flex items-center gap-2 ${beside ? 'flex-row' : 'flex-col'} ${hoverable ? 'pointer-events-auto' : ''}`}
+      <div aria-hidden="true" className={`flex items-center gap-2 ${beside ? 'flex-row' : 'flex-col'} ${hoverable ? 'pointer-events-auto' : ''}`}
         onPointerEnter={hoverable ? onKeep : undefined}
         onPointerLeave={hoverable ? onDismiss : undefined}
         onClick={hoverable ? onDismiss : undefined}
@@ -381,7 +404,7 @@ const CardPreview = ({
         {(rules || flavor || keys) && (
           <div
             className="rounded-lg bg-night-950/95 px-3 py-2 text-center ring-1 ring-white/10 shadow-[0_10px_24px_-8px_rgba(0,0,0,0.8)]"
-            style={{ width: beside ? CAPTION_ROW_W : Math.max(CAPTION_W, Math.round(CARD_W * zoom)) }}
+            style={{ width: beside ? (placement.captionW || CAPTION_ROW_W) : Math.max(CAPTION_W, Math.round(CARD_W * zoom)) }}
           >
             {rules && (
               <>
@@ -417,6 +440,19 @@ const CardPreview = ({
           </div>
         )}
       </div>
+      {/* A finger has no Escape key. The card stays aria-hidden (its slot
+          already says it); this control is the way to put it down. */}
+      {dismissible && (
+        <button
+          type="button"
+          aria-label="Close card preview"
+          onClick={onDismiss}
+          onPointerEnter={hoverable ? onKeep : undefined}
+          className={`pointer-events-auto absolute right-0 top-0 z-10 grid h-11 w-11 place-items-center rounded-full bg-night-950/95 text-plush-100 ring-1 ring-white/20 ${FOCUS_RING}`}
+        >
+          <X className="h-5 w-5" aria-hidden="true" />
+        </button>
+      )}
     </div>
   );
 };
@@ -513,6 +549,29 @@ function syncLevelToServer() {
   // helper can skip its auth.getUser() round-trip.
   syncPlayerLevel(state.level, state.getLeaderboardExperience(), state.ownerUserId)
     .catch(err => console.error('Level sync failed:', err));
+}
+
+// Whether the save in the store is still the one a game was dealt from, given
+// the account it was dealt for. Asked before anything of a battle is booked or
+// sent, because a sign-in in another tab binds the device's one save to that
+// account, and this tab's store takes it up on the next return to the tab
+// (useRehydrateOnFocus), mid-battle included.
+//
+// A hidden tab's copy of the save can be older than the save: another tab may
+// have played on meanwhile, sat tonight's Nightly and been paid for it, or
+// signed someone else in. A tab closed from the tab strip fires pagehide
+// without coming back to the front, and Chuck's queued attacks can end a
+// battle in the background, so nothing has re-read the save, and one write
+// saves the whole copy over it. It is re-read first. With localStorage that is
+// done before rehydrate returns, as pagehide needs.
+//
+// A game dealt from a save nobody owned (null) is still the save's own once an
+// account has claimed it: bindToUser keeps such a save, and wipes any other.
+function saveStillBelongsTo(dealtFor) {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    useGameStore.persist?.rehydrate?.();
+  }
+  return dealtFor === null || useGameStore.getState().ownerUserId === dealtFor;
 }
 
 // The result panel's figures, from what recordBattleResult reported (or
@@ -635,9 +694,12 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   brawlRef.current = brawl;
   const practiceRef = useRef(practice);
   practiceRef.current = practice;
-  // The server ticket for this house or practice fight. A ladder brawl has
-  // its own ticket and does not open one of these.
+  // The server ticket for this fight. A ladder brawl uses the same ticket
+  // when the server locked the ghost deck. With no lock, the old report
+  // still attests the result.
   const rewardRef = useRef(createRewardSlot());
+  // Set only when the server locked a seed. The legacy deal leaves it null.
+  const fightRef = useRef(null);
   const brawlSettledRef = useRef(false);
   const tauntRef = useRef(null);
   const [tauntPick, setTauntPick] = useState(null);
@@ -648,6 +710,30 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     if (!spec || brawlSettledRef.current) return false;
     brawlSettledRef.current = true;
     abandonHandledRef.current = true;
+    const fight = fightRef.current;
+    // A locked ghost deal is paid by the replay. The attested report would
+    // be a second writer, and the server refuses it.
+    if (fight?.verifiedLadder && fight.ticketId) {
+      let actions = fight.actions || [];
+      if (fight.phase !== 'over') {
+        let state = fight;
+        if (state.phase === 'mulligan') {
+          const kept = applyHouseIntent(state, { t: 'mulligan', toss: [] });
+          if (kept.ok) state = kept.state;
+        }
+        const step = applyHouseIntent(state, { t: 'concede' });
+        if (step.ok) {
+          fightRef.current = step.state;
+          actions = step.state.actions;
+        }
+      }
+      const taunt = tauntRef.current;
+      verifyHouseResult(fight.ticketId, actions).then((receipt) => {
+        if (!receipt || receipt.reason === 'early' || receipt.reason === 'slow') return;
+        if (typeof spec.onVerified === 'function') spec.onVerified(receipt, taunt);
+      }).catch(() => {});
+      return true;
+    }
     if (typeof spec.onSettled === 'function') spec.onSettled(won, tauntRef.current);
     return true;
   };
@@ -886,9 +972,22 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // The xp/coins the abandonment loss actually granted, so a bfcache-restored
   // defeat screen can show real figures instead of zeros.
   const abandonRewardsRef = useRef(null);
-  // Set when a walk-away booked nothing because the save had changed hands
-  // (recordAbandonment), so a bfcache restore shows no defeat for it.
+  // The account this game was dealt for: the owner of the save its deck came
+  // from, noted at the deal. Who owns the save now is a different question
+  // (saveStillBelongsTo).
+  const dealtForRef = useRef(null);
+  // Set when the battle was over with the save in another account's hands, so
+  // nothing of it was booked or sent, for anyone. No defeat is shown for it on
+  // a bfcache restore, and nothing books it later.
   const strandedRef = useRef(false);
+  const strand = useCallback(() => {
+    strandedRef.current = true;
+    abandonHandledRef.current = true;
+    // Its recording goes too. Only a finished battle takes it, and a fight the
+    // server deals starts none of its own, so it would have been sent with the
+    // newcomer's next one.
+    takeHouseTape();
+  }, []);
   useEffect(() => {
     // Empty deps + reading the action through getState() means this effect never
     // re-runs, so it only tears down on a genuine unmount — never mid-battle
@@ -896,30 +995,27 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     const recordAbandonment = () => {
       const { gameOver: over, deckReady: ready, playerHealth: hp } = liveRef.current;
       if (over || !ready || abandonHandledRef.current) return;
+      // A save that has changed hands is not this battle's to book, and
+      // whoever is signed in now is not the one who walked away. Nor is a
+      // practice hand booked once its guest has an account, unless they said
+      // they were leaving it (walkedAwayRef): the account starts without a
+      // loss. Past here the save is current, and what is booked is what is
+      // still unbooked: a night another tab has booked stays booked
+      // (settleDaily books nothing, as nightlyAtStake says).
+      const ours = saveStillBelongsTo(dealtForRef.current);
+      const signedUp = practiceRef.current && !walkedAwayRef.current
+        && useGameStore.getState().ownerUserId !== dealtForRef.current;
+      if (!ours || signedUp) {
+        strand();
+        return;
+      }
       // A ladder ticket books the walk-away itself and does not pay the till,
-      // the streak or the challenges. One result, attested to the server.
+      // the streak or the challenges. A locked deal is replayed; an old
+      // client still attests. Either way it is one result.
       if (settleBrawl(false)) return;
       abandonHandledRef.current = true;
       if (!rewardRef.current.settled) {
-        settleRewardTicket(rewardRef.current, false, syncPackWin, closeRewardTicket).catch(() => {});
-      }
-      // A hidden tab's copy of the save can be older than the save: another
-      // tab may have played on meanwhile, sat tonight's Nightly and been paid
-      // for it. A tab closed from the tab strip fires pagehide without coming
-      // back to the front, so nothing re-read it (useRehydrateOnFocus), and
-      // the writes below save the whole copy. Re-read it first, then book
-      // what is still unbooked: a night another tab has booked stays booked
-      // (settleDaily books nothing, as nightlyAtStake says). With localStorage
-      // the re-read is done before rehydrate returns, as pagehide needs. A
-      // save that has changed hands meanwhile (a sign-in in another tab binds
-      // the device's save to that account) is not this battle's to book.
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-        const dealtFor = useGameStore.getState().ownerUserId;
-        useGameStore.persist?.rehydrate?.();
-        if (useGameStore.getState().ownerUserId !== dealtFor) {
-          strandedRef.current = true;
-          return;
-        }
+        settleRewardTicket(rewardRef.current, false, (id) => verifyHouseResult(id, []), closeRewardTicket).catch(() => {});
       }
       settleDaily(false);
       const stats = battleStatsRef.current;
@@ -927,12 +1023,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       // closes the streak exploit even mid-unload. The server syncs are best-effort.
       abandonRewardsRef.current = useGameStore.getState()
         .recordBattleResult(false, stats.damageDealt, stats.healingDone, hp, stats.cardsPlayed);
-      // The coins actually granted, not a hardcoded 5. recordBattleResult
-      // returns what it credited, which is 10 rather than 5 while the Coin
-      // Doubler is active — and sync_battle_result does
-      // `coins = coins + GREATEST(p_coins_earned, 0)`, so passing the literal
-      // drifted the server total 5 low on every abandoned battle. Both
-      // non-abandon call sites already pass their real coinsGain.
+      // The coins the local save granted. sync_battle_result still takes
+      // p_coins_earned so a server that has not applied the grant migration
+      // keeps the old credit. Once that migration is on, the argument is
+      // discarded and the formula (and a server doubler span) is the grant.
       const abandonCoins = abandonRewardsRef.current?.coinsGain ?? 5;
       // A practice hand is a guest's and stays on this device. It never
       // reaches an account's row, not even one whose session has turned up
@@ -956,8 +1050,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       if (liveRef.current.gameOver) return;
       // A walk-away that booked nothing, because the save had changed hands,
       // has no defeat to show. Nor is the battle played on: all it could book
-      // now would land in the other account's save. The board is left.
-      if (strandedRef.current) {
+      // now would land in the other account's save. The board is left. So is
+      // one whose walk-away was booked, if the save has changed hands since:
+      // the defeat is not the newcomer's to be shown.
+      if (strandedRef.current || !saveStillBelongsTo(dealtForRef.current)) {
         clearAllTimeouts();
         onBackToMenuRef.current?.();
         return;
@@ -992,10 +1088,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       if (practiceRef.current && !walkedAwayRef.current) return;
       recordAbandonment();
     };
-    // clearAllTimeouts, showLevelUp and settleResultCopy are stable
+    // clearAllTimeouts, showLevelUp, settleResultCopy and strand are stable
     // useCallbacks (their own dependencies never change), so this still runs
     // once.
-  }, [clearAllTimeouts, showLevelUp, settleResultCopy]);
+  }, [clearAllTimeouts, showLevelUp, settleResultCopy, strand]);
 
   // Giving up a live battle asks first (LeaveBattleDialog). `leaveMode` is
   // which control asked — 'leave' ("← Menu") or 'concede' — or null.
@@ -1301,17 +1397,123 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // hand, a new crew for Chuck at full HP and the log restarted, while the
   // table and the turn stayed as they were.
   useEffect(() => {
+    let cancel = false;
+    (async () => {
     barRef.current = { playerCut: 0, opponentCut: 0, playerTab: 0, opponentTab: 0 };
-    const { currentDeck, difficulty: aiDifficulty } = useGameStore.getState();
+    fightRef.current = null;
+    const { currentDeck, difficulty: aiDifficulty, ownerUserId } = useGameStore.getState();
+    dealtForRef.current = ownerUserId;
     const brawlSpec = brawlRef.current;
+    const ruleNow = (dailyRef.current || brawlSpec) ? STANDARD_RULE : readHouseRule();
+    let issued = null;
+    const committed = cardsForDeck(currentDeck);
     if (!brawlSpec) {
-      armRewardTicket(
+      issued = await armRewardTicket(
         rewardRef.current,
         practiceRef.current ? 'practice' : 'house',
-        issueRewardTicket,
-      ).catch(() => {});
+        () => requestVerifiedHouseDeal({
+          kind: practiceRef.current ? 'practice' : 'house',
+          player_ids: committed.map((card) => card.id),
+          difficulty: aiDifficulty,
+          rule: ruleNow.id,
+          nightly: dailyRef.current?.key || null,
+        }),
+      );
+    } else if (brawlSpec.matchId) {
+      issued = await armRewardTicket(
+        rewardRef.current,
+        'ladder',
+        () => requestVerifiedHouseDeal({
+          kind: 'ladder',
+          match_id: brawlSpec.matchId,
+          player_ids: committed.map((card) => card.id),
+        }),
+      );
     }
-    // A saved deck is piloted at normal, whatever the player has Chuck set to.
+    if (cancel) return;
+    if (issued?.seed != null && issued?.deal?.opponent_ids && issued?.deal?.player_ids) {
+      const known = new Map([...ALL_CARDS, ...OPPONENT_GOONS, BOSS_CARD].map((card) => [String(card.id), card]));
+      const playerCards = issued.deal.player_ids.map((id) => known.get(String(id))).filter(Boolean);
+      const opponentCards = issued.deal.opponent_ids.map((id) => known.get(String(id))).filter(Boolean);
+      if (playerCards.length === issued.deal.player_ids.length && opponentCards.length === issued.deal.opponent_ids.length) {
+        const nightly = issued.deal.modifier ? MODIFIERS.find((row) => row.id === issued.deal.modifier) || null : null;
+        const fight = createHouseFight({
+          seed: issued.seed,
+          playerCards,
+          opponentCards,
+          difficulty: issued.deal.difficulty,
+          ruleId: issued.deal.rule,
+          nightly,
+          // A deal locked by the function before engine versions has no
+          // engine field. That fight was dealt on the old table, so it plays
+          // engine 1, the same version the verifier replays it on.
+          engine: engineFromDeal(issued.deal.engine),
+        });
+        fight.ticketId = issued.ticket_id;
+        fight.verifiedLadder = Boolean(brawlSpec) && ladderResultPath(issued.deal) === 'verify';
+        fightRef.current = fight;
+        consumeHouseDeal();
+        mvpRef.current = {};
+        setMvp(null);
+        setRecap([]);
+        recapRef.current = [];
+        setPlayerMomentum(0);
+        const coach = useGameStore.getState();
+        if (coach.coachNextFight) useGameStore.setState({ coachNextFight: false });
+        const ghost = Boolean(brawlSpec);
+        setCoachArmed(!ghost && !dailyRef.current && ((issued.deal.difficulty === 'easy' && !coach.firstFightSeen) || coach.coachNextFight === true));
+        dealtDifficultyRef.current = ghost ? 'normal' : (issued.deal.difficulty || aiDifficulty);
+        const crewName = ghost ? (brawlSpec.label || 'a saved deck') : (issued.deal.crew || 'the crew');
+        setHouseRule(nightly ? STANDARD_RULE : houseRuleById(issued.deal.rule));
+        setPlayerHealth(fight.player.hp);
+        setOpponentHealth(fight.opponent.hp);
+        setOpponentMaxHealth(fight.opponent.maxHp);
+        setPlayerEnergy(fight.player.energy);
+        setPlayerHand(fight.player.hand);
+        setPlayerDeck(fight.player.deck);
+        setPlayerField(fight.player.field);
+        setOpponentField(fight.opponent.field);
+        setOpponentDeck(fight.opponent.deck);
+        playerFatigueRef.current = 0;
+        opponentFatigueRef.current = 0;
+        setPlayerFatigue(0);
+        setOpponentFatigue(0);
+        setMulliganPicks(new Set());
+        setMulliganOpen(true);
+        setDeckReady(false);
+        setTurnSlip(emptySlip());
+        setFoeNote('');
+        const intro = [ghost
+          ? `${brawlSpec.rivalName || 'A rival'} stepped out. The deck stayed. Still warm.`
+          : `${OPPONENT_NAME} slams his deck on the table with ${crewName} at his back. Difficulty: ${(issued.deal.difficulty || aiDifficulty).toUpperCase()} ${crewTaunt(crewName)}`];
+        if (!ghost && !nightly) intro.push(mindLine(issued.deal.difficulty || aiDifficulty));
+        if (!ghost && issued.deal.rule && issued.deal.rule !== 'standard') {
+          const rule = houseRuleById(issued.deal.rule);
+          if (rule.blurb) intro.push(rule.blurb);
+        }
+        if (ghost) {
+          const greeting = tauntLine(brawlSpec.greeting);
+          if (greeting) intro.push(greeting);
+        }
+        if (nightly) intro.push(`${nightly.name}. ${nightly.rules}`);
+        startBattleLog(intro);
+        speak(startPoolFor(new Date()));
+        addToBattleLog('Your turn. Make it hurt.');
+        return;
+      }
+      if (brawlSpec && ladderResultPath(issued.deal) === 'verify') {
+        verifyHouseResult(issued.ticket_id, [{ t: 'mulligan', toss: [] }, { t: 'concede' }]).catch(() => {});
+        brawlSettledRef.current = true;
+        abandonHandledRef.current = true;
+        startBattleLog(['The deck would not lock. The fight is a loss.']);
+        return;
+      }
+      closeRewardTicket(issued.ticket_id).catch(() => {});
+    }
+    if (cancel) return;
+    // No locked deal. A saved deck is piloted at normal on the live engine
+    // (version 2: energy, fatigue onset, and the swing cap below), whatever
+    // the player has Chuck set to. A locked ticket never reaches here.
     dealtDifficultyRef.current = brawlSpec ? 'normal' : aiDifficulty;
     // Build player deck from store's currentDeck (card IDs mapped to ALL_CARDS)
     const playerDeckCards = currentDeck
@@ -1457,13 +1659,25 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     addToBattleLog('Your turn. Make it hurt.');
     noteBooth(addToBattleLog, lastBoothRef);
     // The draw waits on the mulligan. deckReady is set when they keep or swap.
+    })();
+    return () => { cancel = true; };
   }, [startBattleLog, addToBattleLog, gameId, speak]);
 
   // Check for game over. Opponent death is checked first so that a simultaneous
   // lethal (both reach 0 in the same commit) counts as a win for the player who
   // dealt it, rather than an unconditional loss.
   useEffect(() => {
-    if (gameOver) return;
+    if (gameOver || strandedRef.current) return;
+    if (opponentHealth > 0 && playerHealth > 0) return;
+    // The save has changed hands since the deal. A result no save recorded is
+    // not shown, any more than it is after a walk-away (see onPageShow): the
+    // board is left.
+    if (!saveStillBelongsTo(dealtForRef.current)) {
+      clearAllTimeouts();
+      strand();
+      onBackToMenuRef.current?.();
+      return;
+    }
     if (opponentHealth <= 0) {
       clearAllTimeouts(); // cancel any queued opponent-turn steps
       setGameOver(true);
@@ -1482,8 +1696,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       settleResultCopy(true);
       playSound('victory');
 
-      // A ladder ticket attests the result and stops there: no coins, no XP,
-      // no challenge credit. Chuck's fights still pay the till.
+      // The ladder takes the finish. A locked deal is replayed; an old client
+      // still attests. Neither pays the till, the streak or the challenges.
       if (settleBrawl(true)) {
         setBattleRewards(rewardsFrom(null, battleStatsRef.current));
       } else {
@@ -1496,7 +1710,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           battleStatsRef.current.cardsPlayed,
           battleStatsRef.current.damageTaken
         );
-        settleRewardTicket(rewardRef.current, true, syncPackWin, closeRewardTicket).catch(() => {});
+        settleRewardTicket(rewardRef.current, true, (id) => verifyHouseResult(id, fightRef.current?.actions || []), closeRewardTicket).catch(() => {});
         settleOneMore(true);
         const { coinsGain } = result;
         setBattleRewards(rewardsFrom(result, battleStatsRef.current));
@@ -1551,7 +1765,12 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           playerHealth,
           battleStatsRef.current.cardsPlayed
         );
-        settleRewardTicket(rewardRef.current, false, syncPackWin, closeRewardTicket).catch(() => {});
+        settleRewardTicket(
+          rewardRef.current,
+          Boolean(fightRef.current?.ticketId),
+          (id) => verifyHouseResult(id, fightRef.current?.actions || []),
+          closeRewardTicket,
+        ).catch(() => {});
         settleOneMore(false);
         const { coinsGain } = result;
         setBattleRewards(rewardsFrom(result, battleStatsRef.current));
@@ -1567,7 +1786,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         }
       }
     }
-  }, [playerHealth, opponentHealth, gameOver, playSound, recordBattleResult, clearAllTimeouts, showLevelUp, settleResultCopy, settleOneMore]);
+  }, [playerHealth, opponentHealth, gameOver, playSound, recordBattleResult, clearAllTimeouts, showLevelUp, settleResultCopy, settleOneMore, strand]);
 
   // Chuck starts sweating when he's nearly unstuffed — once per game.
   useEffect(() => {
@@ -1603,10 +1822,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     lastDrawRef.current = drawKey;
 
     const spec = dailyRef.current;
-    const clock = shouldFatigue({
+    const clock = fatigueDue({
       deckEmpty: playerDeck.length === 0,
       turn: turnCount,
-      fatigueFromTurn: spec?.modifier.fatigueFromTurn,
+      nightlyFrom: spec?.modifier.fatigueFromTurn,
+      profileFrom: difficultyProfile(HOUSE_ENGINE_VERSION, dealtDifficultyRef.current).fatigueFromTurn,
     });
     if (clock) {
       const amount = fatigueForEmptyDraw(playerFatigueRef.current);
@@ -1648,7 +1868,60 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
 
   // Play a card from hand. Says whether it did, for a caller that acts on a
   // play (pressHandCard's keyboard focus).
+  const publishFight = (fight) => {
+    setPlayerHealth(fight.player.hp);
+    setOpponentHealth(fight.opponent.hp);
+    setOpponentMaxHealth(fight.opponent.maxHp);
+    setPlayerEnergy(fight.player.energy);
+    setPlayerMomentum(fight.player.momentum);
+    setPlayerHand(fight.player.hand);
+    setPlayerDeck(fight.player.deck);
+    setPlayerField(fight.player.field);
+    setOpponentField(fight.opponent.field);
+    setOpponentDeck(fight.opponent.deck);
+    setPlayerFatigue(fight.player.fatigue);
+    setOpponentFatigue(fight.opponent.fatigue);
+    playerFatigueRef.current = fight.player.fatigue;
+    opponentFatigueRef.current = fight.opponent.fatigue;
+    barRef.current = {
+      playerCut: fight.player.cut,
+      opponentCut: fight.opponent.cut,
+      playerTab: fight.player.tab,
+      opponentTab: fight.opponent.tab,
+    };
+    battleStatsRef.current = { ...fight.stats };
+  };
+
   const playCard = (card) => {
+    if (fightRef.current) {
+      if (currentTurn !== 'player' || phase !== 'main' || gameOver) return;
+      const step = applyHouseIntent(fightRef.current, { t: 'play', i: card.instanceId });
+      if (!step.ok) {
+        if (step.reason === 'energy') {
+          toast({ title: 'Tapped out', description: `${card.name} costs ${effectiveCost(card, playerField)} energy`, variant: 'destructive' });
+        } else if (step.reason === 'full') {
+          toast({
+            title: 'Standing room only',
+            description: `${MAX_FIELD_SIZE} teddies is the limit. One has to go down before ${card.name} can join.`,
+            variant: 'destructive',
+          });
+        }
+        return;
+      }
+      fightRef.current = step.state;
+      publishFight(step.state);
+      noteHouse('a', { t: 'play', c: card.id });
+      playSound('cardPlay');
+      addToBattleLog(`Played ${card.name}${card.ability && card.ability !== 'none' ? ` (${card.ability})` : ''}`);
+      recapRef.current = pushRecap(recapRef.current, `Played ${card.name}`);
+      if (card.ability && card.ability !== 'none') {
+        dismissToasts();
+        setShowAbilityPopup({ name: card.name, ability: card.ability });
+        clearTimeout(abilityTimerRef.current);
+        abilityTimerRef.current = safeTimeout(() => setShowAbilityPopup(null), 1500);
+      }
+      return true;
+    }
     if (currentTurn !== 'player' || phase !== 'main' || gameOver) return;
     if (!handRef.current.some((c) => c.instanceId === card.instanceId)) return;
 
@@ -1864,7 +2137,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const finishFirstFight = () => {
     if (!coachArmed) return;
     setCoachArmed(false);
-    markFirstFightSeen();
+    // The lesson was the dealt-for account's. Another one that has the save
+    // now has not had it.
+    if (saveStillBelongsTo(dealtForRef.current)) markFirstFightSeen();
   };
 
   const selectCardForAttack = (card) => {
@@ -1899,6 +2174,28 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // Attack a target. `e` is the activation, so a keyboard attack can put the
   // focus somewhere once the target stops being a control (see refocusRef).
   const attackTarget = (target, e) => {
+    if (fightRef.current) {
+      if (!selectedCard || !targetingMode) return;
+      const attacker = playerField.find((row) => row.instanceId === selectedCard.instanceId) || selectedCard;
+      const step = applyHouseIntent(fightRef.current, {
+        t: 'attack',
+        a: attacker.instanceId,
+        g: attacker.ability === 'blackout' ? undefined : target.instanceId,
+      });
+      if (!step.ok) {
+        const blocked = describeBlockedTarget(target, opponentField);
+        if (blocked) toast({ ...blocked, variant: 'destructive' });
+        return;
+      }
+      fightRef.current = step.state;
+      publishFight(step.state);
+      playSound('attack');
+      noteHouse('a', { t: 'hit', c: attacker.id, g: target.id });
+      cancelTargeting();
+      finishFirstFight();
+      if (viaKeys(e)) refocusRef.current = { kind: 'attack' };
+      return;
+    }
     if (!selectedCard || !targetingMode) return;
 
     // Only creatures are valid targets (traps spring on their own and are
@@ -2000,6 +2297,27 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
 
   // Attack opponent directly
   const attackOpponentDirectly = (e) => {
+    if (fightRef.current) {
+      if (!selectedCard || !targetingMode) return;
+      const attacker = playerField.find((row) => row.instanceId === selectedCard.instanceId) || selectedCard;
+      const step = applyHouseIntent(fightRef.current, { t: 'attack', a: attacker.instanceId, g: 'face' });
+      if (!step.ok) {
+        if (step.reason === 'blocked') {
+          toast({ title: 'Goons first', description: `${OPPONENT_NAME}'s goons are in the way. Deal with them first.`, variant: 'destructive' });
+        } else if (step.reason === 'rush') {
+          toast({ title: 'Not on the first date', description: `${attacker.name} only takes the other bears this turn. ${OPPONENT_NAME} can wait.`, variant: 'destructive' });
+        }
+        return;
+      }
+      fightRef.current = step.state;
+      publishFight(step.state);
+      playSound('attack');
+      noteHouse('a', { t: 'face', c: attacker.id });
+      cancelTargeting();
+      finishFirstFight();
+      if (viaKeys(e)) refocusRef.current = { kind: 'attack' };
+      return;
+    }
     if (!selectedCard || !targetingMode) return;
 
     const validTargets = getValidTargets(playerField, opponentField);
@@ -2095,6 +2413,27 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
 
   // End turn
   const endTurn = (e) => {
+    if (fightRef.current) {
+      if (currentTurn !== 'player' || phase !== 'main' || gameOver) return;
+      if (viaKeys(e)) refocusRef.current = { kind: 'turn' };
+      const step = applyHouseIntent(fightRef.current, { t: 'end' });
+      if (!step.ok) return;
+      fightRef.current = step.state;
+      setCurrentTurn('opponent');
+      setPhase('end');
+      noteHouse('a', { t: 'end' });
+      const dealtId = gameId;
+      safeTimeout(() => {
+        publishFight(step.state);
+        if (step.state.phase === 'over') return;
+        setCurrentTurn('player');
+        setTurnCount(step.state.turn);
+        lastDrawRef.current = `${dealtId}-${step.state.turn}`;
+        setPhase('draw');
+        safeTimeout(() => setPhase('main'), 500);
+      }, 1000);
+      return;
+    }
     // Guard like every sibling handler: only the player, on their own turn, ends
     // it — so a stray call during the opponent's turn can't queue a second
     // executeOpponentTurn.
@@ -2125,6 +2464,16 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // teddy gets +1 attack and heals to full HP (the only way to heal wounded
   // creatures under the HP model). Usable any time on the player's turn.
   const rally = () => {
+    if (fightRef.current) {
+      if (currentTurn !== 'player' || gameOver) return;
+      const step = applyHouseIntent(fightRef.current, { t: 'rally' });
+      if (!step.ok) return;
+      fightRef.current = step.state;
+      publishFight(step.state);
+      playSound('heal');
+      addToBattleLog('RALLY! Your teddies scream something unprintable — +1 attack, fully restuffed!');
+      return;
+    }
     if (currentTurn !== 'player' || gameOver || !canRally({ momentum: playerMomentum, field: playerField })) return;
     // Creatures only, as rallyField: traps are untouched.
     pushFx(playerField.filter((c) => c.type === 'action').map((c) => ({ card: c.instanceId, tone: 'buff', text: '+1' })));
@@ -2148,10 +2497,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // An empty deck is a draw he cannot make. Fatigue lands before he plays
     // or swings, and a lethal one ends the turn so the corpse does not also attack.
     const spec = dailyRef.current;
-    const clock = shouldFatigue({
+    const clock = fatigueDue({
       deckEmpty: opponentDeck.length === 0,
       turn: turnCount,
-      fatigueFromTurn: spec?.modifier.fatigueFromTurn,
+      nightlyFrom: spec?.modifier.fatigueFromTurn,
+      profileFrom: difficultyProfile(HOUSE_ENGINE_VERSION, dealtDifficultyRef.current).fatigueFromTurn,
     });
     if (clock) {
       const amount = fatigueForEmptyDraw(opponentFatigueRef.current);
@@ -2333,7 +2683,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       // so a royal the opponent dropped this turn buffs its other attackers.
       // Quickies played this turn join the wave; other arrivals stay sick.
       const auraField = waveOpp;
-      const swingers = orderAttackers({
+      const swingCap = difficultyProfile(HOUSE_ENGINE_VERSION, dealtDifficultyRef.current).swings;
+      const ordered = orderAttackers({
         difficulty: dealtDifficultyRef.current,
         attackers: waveOpp.filter(canAttack),
         attackerField: auraField,
@@ -2341,6 +2692,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         health: opponentSide.health,
         bonus: houseRule.damage || 0,
       });
+      const swingers = capSwings(ordered, swingCap);
 
       swingers.forEach((card, index) => {
         // Creature blockers (taunt/protect/normal) must be dealt with first.
@@ -2539,6 +2891,15 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     if (liveRef.current.gameOver) return;
     clearAllTimeouts(); // cancel any in-flight opponent-turn steps
     addToBattleLog(boardLine('conceded'));
+    if (fightRef.current && fightRef.current.phase !== 'over') {
+      let state = fightRef.current;
+      if (state.phase === 'mulligan') {
+        const kept = applyHouseIntent(state, { t: 'mulligan', toss: [] });
+        if (kept.ok) state = kept.state;
+      }
+      const step = applyHouseIntent(state, { t: 'concede' });
+      if (step.ok) fightRef.current = step.state;
+    }
     setPlayerHealth(0); // routes through the existing defeat flow
   };
 
@@ -2547,6 +2908,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // Cancel any queued opponent-turn steps from the finished game so they can't
     // fire and mutate the fresh board.
     clearAllTimeouts();
+    fightRef.current = null;
 
     // Reset battle stats ref
     battleStatsRef.current = {
@@ -2936,16 +3298,23 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   }, []);
   const keepPreview = useCallback(() => clearTimeout(hideTimerRef.current), []);
   // Any tap outside the raised card lowers it (a tap on another hand card
-  // then raises that one).
+  // then raises that one). A preview pinned by a long-press (the opening
+  // hand, where a tap throws a card back) goes the same way, unless the tap
+  // is the close control or the card it is about.
   useEffect(() => {
-    if (!raisedId) return undefined;
+    const pinned = preview?.via === 'pin' ? preview.id : null;
+    if (!raisedId && !pinned) return undefined;
     const onDown = (e) => {
-      if (e.target instanceof Element && e.target.closest(`[data-hand-id="${raisedId}"]`)) return;
+      if (!(e.target instanceof Element)) return;
+      if (e.target.closest('[data-card-preview]')) return;
+      if (raisedId && e.target.closest(`[data-hand-id="${raisedId}"]`)) return;
+      if (pinned && e.target.closest(`[data-hand-id="${pinned}"]`)) return;
       setRaisedId(null);
+      if (pinned) setPreview(null);
     };
     document.addEventListener('pointerdown', onDown, true);
     return () => document.removeEventListener('pointerdown', onDown, true);
-  }, [raisedId]);
+  }, [raisedId, preview]);
   useEffect(() => {
     if (gameOver || leaveMode) {
       clearTimeout(previewTimerRef.current);
@@ -2957,10 +3326,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // The pointer and focus handlers that open a card's preview. `hold` is
   // what holding a finger on the card does: 'preview' (a table card) opens
   // the preview for as long as the finger stays, 'raise' (a hand card) raises
-  // the card, as a first tap does, and it stays raised. Either way the click
-  // that ends the hold is swallowed, so reading Chuck's card mid-targeting
-  // does not also attack it, and reading a hand card never plays it.
-  const inspectHandlers = (p, { hold = null } = {}) => {
+  // the card, as a first tap does, and it stays raised, 'pin' (the opening
+  // hand, where a tap throws a card back) leaves the preview up until it is
+  // closed. Either way the click that ends the hold is swallowed, so reading
+  // Chuck's card mid-targeting does not also attack it, and reading a hand
+  // card never plays it. `hover` is off for the opening hand: a pointer
+  // resting on the card it was dealt under is not a request to read it.
+  const inspectHandlers = (p, { hold = null, hover = true } = {}) => {
     const endHold = () => {
       const lp = longPressRef.current;
       clearTimeout(lp.timer);
@@ -2982,6 +3354,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           if (hold === 'raise') {
             hidePreview();
             setRaisedId(p.id);
+          } else if (hold === 'pin') {
+            setRaisedId(null);
+            showPreview({ ...p, via: 'pin', anchor: p.from });
           } else {
             showPreview({ ...p, via: 'hold', anchor: p.from });
           }
@@ -3013,7 +3388,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       // The first card a mouse rests on waits PREVIEW_HOVER_MS; moving on to
       // the next while one is open swaps at once, as a row of tooltips does.
       onPointerEnter: (e) => {
-        if (e.pointerType !== 'mouse') return;
+        if (!hover || e.pointerType !== 'mouse') return;
         // While an attacker is picked, a card on your own side opens no hover
         // preview: below ~900px it would open over Chuck's row, on the very
         // targets, and swallow the click meant for one.
@@ -3043,11 +3418,34 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // the 1-second window this once had played a card held down to be read.
   const finishMulligan = (ids) => {
     if (!mulliganOpen) return;
+    if (fightRef.current) {
+      const before = fightRef.current.player.hand.length;
+      const step = applyHouseIntent(fightRef.current, { t: 'mulligan', toss: [...ids] });
+      if (!step.ok) return;
+      fightRef.current = step.state;
+      publishFight(step.state);
+      lastDrawRef.current = `${gameId}-${step.state.turn}`;
+      setMulliganOpen(false);
+      setMulliganPicks(new Set());
+      setRaisedId(null);
+      setPreview(null);
+      addToBattleLog(ids.size ? mulliganSwapLine(ids.size) : mulliganKeptLine());
+      if (step.state.player.hand.length > before) {
+        const drawn = step.state.player.hand[step.state.player.hand.length - 1];
+        addToBattleLog(`Drew ${drawn.name}`);
+      }
+      setDeckReady(true);
+      setPhase('draw');
+      safeTimeout(() => setPhase('main'), 500);
+      return;
+    }
     const next = applyMulligan(playerHand, playerDeck, ids);
     setPlayerHand(next.hand);
     setPlayerDeck(next.deck);
     setMulliganOpen(false);
     setMulliganPicks(new Set());
+    setRaisedId(null);
+    setPreview(null);
     addToBattleLog(next.drawn ? mulliganSwapLine(next.drawn) : mulliganKeptLine());
     setDeckReady(true);
   };
@@ -3491,7 +3889,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
             <div
               ref={feltRef}
               data-shake={boardShake || undefined}
-              className="felt-table felt-print stitched relative h-full rounded-[15px] grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-3 px-2 py-3 sm:p-4"
+              className="felt-table felt-print stitched relative h-full rounded-[15px] grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-3 px-3.5 py-3 sm:p-4"
             >
               {/* The lamp over the felt, brightened by last call. Absolute,
                   so it takes no place in the grid (and fitField's
@@ -3665,7 +4063,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   <span className="h-px flex-1 bg-gradient-to-r from-transparent to-brass-300/45" aria-hidden="true" />
                   <div
                     data-turn-plaque=""
-                    className={`shrink-0 rounded-lg px-3 sm:px-4 py-1 font-display font-extrabold text-sm sm:text-base whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_14px_-6px_rgba(0,0,0,0.8)] ${playerTurn ? 'text-night-950' : 'text-white'} ${banner ? 'invisible' : ''}`}
+                    className={`relative z-50 shrink-0 rounded-lg px-3 sm:px-4 py-1 font-display font-extrabold text-sm sm:text-base whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_14px_-6px_rgba(0,0,0,0.8)] ${playerTurn ? 'text-night-950' : 'text-white'} ${banner ? 'invisible' : ''}`}
                     style={{ background: playerTurn ? PLAQUE_BRASS : PLAQUE_CRIMSON }}
                   >
                     Turn {turnCount}
@@ -3832,7 +4230,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   boundary. Last call's is plain cold white: no colour of
                   the board's (brass for you, red for Chuck) is its. */}
               {banner && (
-                <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 z-30 flex -translate-y-1/2 justify-center">
+                <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 z-50 flex -translate-y-1/2 justify-center">
                   <div
                     key={banner.id}
                     data-banner={banner.lastCall ? 'last-call' : 'turn'}
@@ -3917,8 +4315,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   flavor={previewPlacement.kept.flavor ? previewCaption.flavor : ''}
                   keys={previewPlacement.kept.keys && previewKeys}
                   hoverable={previewTarget.via === 'hover'}
+                  dismissible
                   onKeep={keepPreview}
-                  onDismiss={() => hidePreview()}
+                  onDismiss={() => { hidePreview(); setRaisedId(null); }}
                   costDelta={previewTarget.from === 'hand' ? effectiveCost(previewCard, playerField) - previewCard.cost : 0}
                   // A hand card is not on the table yet, so no aura reaches it.
                   attackDelta={previewTarget.from === 'hand'
@@ -4214,13 +4613,34 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     className={`relative shrink-0 rounded-[10px] ${FOCUS_OUTLINE} ${playable || mulliganOpen ? 'cursor-pointer' : ''} ${picked ? 'ring-2 ring-brass-300' : ''} ${!mulliganOpen && !affordable
                       ? 'opacity-50 saturate-50'
                       : lit ? 'shadow-[0_0_16px_1px_rgba(251,191,36,0.4)]' : ''}`}
-                    {...inspectHandlers({ id: card.instanceId, from: 'hand' }, mulliganOpen ? {} : { hold: 'raise' })}
+                    {...inspectHandlers(
+                      { id: card.instanceId, from: 'hand' },
+                      mulliganOpen ? { hold: 'pin', hover: false } : { hold: 'raise' },
+                    )}
                     press={press}
                   >
                     {/* The face is said in words (CardWords). */}
                     <div aria-hidden="true">
-                      <TeddyCard teddy={card} cosmeticBorder={cosmeticBorder} lift={false} costDelta={cost - card.cost} />
+                      <TeddyCard
+                        teddy={card}
+                        cosmeticBorder={cosmeticBorder}
+                        lift={false}
+                        costDelta={cost - card.cost}
+                        hideName={index < playerHand.length - 1 && handFit.step < 88}
+                      />
                     </div>
+                    {index < playerHand.length - 1 && handFit.step < 88 && (
+                      <span
+                        data-hand-name=""
+                        aria-hidden="true"
+                        className="hand-name pointer-events-none absolute left-0 top-[22px] z-30 line-clamp-4 overflow-hidden rounded-r-md bg-night-950/90 px-0.5 py-1 text-center font-display font-extrabold text-white [overflow-wrap:break-word] [word-break:normal] [hyphens:manual]"
+                        // A word still too long for the strip (Fluffpocalypse)
+                        // breaks rather than being cut off.
+                        style={handNameStripStyle(handFit.step)}
+                      >
+                        {card.name}
+                      </span>
+                    )}
                     {/* What the dimming says, too: pressed now, it is refused. */}
                     <CardWords id={`desc-hand-${card.instanceId}`} card={card} press={press}>
                       {`${describeCard(card, { cost })}${playable && !affordable ? ' Not enough energy.' : ''}`}

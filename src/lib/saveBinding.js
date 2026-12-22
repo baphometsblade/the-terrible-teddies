@@ -98,8 +98,9 @@ export const writeJSON = (key, value) => {
   }
 };
 
-// Fingerprints of the saves this device's current save grew from, per
-// account, newest last: the ones it sent, and the one it took. When a write
+// The saves this device's current save grew from, per account, newest last:
+// the write ids of the ones it sent, and the fingerprint of the one it took.
+// When a write
 // is refused, the save the server holds is very often one this device sent
 // itself (from another tab, or a keepalive whose answer never arrived), and
 // then this device's save already contains it (rule 3), rather than being a
@@ -131,9 +132,27 @@ export const remember = (uid, hash) => {
 // A different save is in the store now: it grew from `from` (if anything).
 export const newLineage = (uid, from = []) => writeSeen(uid, from);
 
+// The save as this device last synced it, per account: { hash, save }, and,
+// when the account was left holding less than that, `short` and `account` (its
+// copy of the fields it corrects). cloudSave.js writes it and reads it back.
+export const syncedKey = (uid) => `terrible-teddies-cloud-synced:${uid}`;
+// What this device has sent since, and had no answer to yet.
+export const sentKey = (uid) => `terrible-teddies-cloud-sent:${uid}`;
+
+/**
+ * Whether the account's copy of the save with fingerprint `hash` holds less
+ * than this device's. The server keeps only the amounts its own ledgers can
+ * explain, and the device keeps the rest (settleTill in saveEconomy.js), so
+ * for such a save this device has the only whole copy.
+ */
+export const accountIsShort = (uid, hash) => {
+  const r = uid && hash ? readJSON(syncedKey(uid)) : null;
+  return r?.hash === hash && r.short === true;
+};
+
 // A save put aside when another account signs in on this device while it
-// still had changes its account had not got (signed out offline, or on a
-// backend without cloud saves). bindToUser wipes the store for the newcomer;
+// still had something its account had not got (signed out offline, on a
+// backend without cloud saves, or a save its account holds only part of). bindToUser wipes the store for the newcomer;
 // before this, those changes were simply gone. It comes back, whole, the next
 // time its own account signs in here.
 const parkedKey = (uid) => `terrible-teddies-parked:${uid}`;
@@ -204,10 +223,15 @@ export function rehydrateSave() {
  */
 export function bindSaveToUser(uid) {
   if (!uid) return;
+  // Another tab may have done this already, and the save in this one's memory
+  // is from before: bound from that, this tab wrote its old copy over the save
+  // the other had just brought back, and the parked copy was already spent.
+  // rehydrateSave re-reads storage (done before it returns, with localStorage)
+  // and skips the re-read when storage holds exactly this tab's own save.
   rehydrateSave();
   const state = useGameStore.getState();
   const owner = state.ownerUserId;
-  if (owner && owner !== uid && hasUnsyncedChanges(state)) {
+  if (owner && owner !== uid && (hasUnsyncedChanges(state) || accountIsShort(owner, state.cloudSyncedHash))) {
     writeJSON(parkedKey(owner), { savedAt: Date.now(), save: pick(state, SAVE_FIELDS) });
   }
   state.bindToUser(uid);

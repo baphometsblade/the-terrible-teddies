@@ -346,6 +346,39 @@ before, Settings says "Saved on this device only", and the gems are
 reconciled on every session change as they were before cloud saves. If the
 chunk itself fails to load, App reconciles and plays the save in hand.
 
+**Amounts: the account holds less than the player.** The server corrects every
+upload to what its own ledgers can explain
+(`20261215200000_server_save_economy.sql`), and those know battles, purchases,
+daily grants and pack receipts. They have never heard of a Battle Pass tile, a
+challenge, a level or plaque reward, an achievement or a card's stars. The
+client used to lay that answer over the store, which took those rewards away
+three seconds after they were earned. So now (`src/lib/saveEconomy.js`):
+- **The device keeps its own amounts** (`settleTill`) and gives up only a gain
+  no play could make since the last save the two agreed on (`TILL_REACH`, set
+  above every reward in the game put together; `saveEconomy.test.js` adds them
+  up). The claim dates, the season and the gem books are always its own.
+- **It remembers what the account's copy lacks** (`shortfall`, in the
+  `cloud-synced:<uid>` record), and when it takes the account's save after
+  play on another device, puts that back on top (`addShortfall`): never more
+  than it still holds itself (`stillOwed`), or what was spent since would come
+  back; and after a reset (`resetCount` moved on), only what a reset keeps.
+  Rewards the account lacks do not reach a *second* device until the server
+  keeps them (`20261222120000_save_allowance.sql`).
+- **Whose write is on the account is asked of the write, not the content.**
+  Every upload carries a `writeId`, noted as seen before it is sent, because
+  the server's corrected copy no longer matches the fingerprint of what was
+  sent. A page that closes mid-battle never hears its answer: its last sends
+  wait in `cloud-sent:<uid>`, and when the server lists one among its `writes`
+  (same migration) `landedUnheard` counts it as synced. Without that the
+  player was told "Two saves didn't match" and the held rewards were paid
+  again. When the same write is there and this device has nothing newer, the
+  decision is `keep`: both stay as they are.
+- **Bought gems are counted by whoever says so.** A server with the allowance
+  migration settles gems and mark together and answers `gems_settled`. The
+  older one counts every purchase in the gems but hands back a stale mark, so
+  taking its save sets the mark to the balance (`countedGems`). Apply that
+  migration before opening the gem till.
+
 Invariants that are easy to break:
 - **(a)** A new `initialState` field travels unless it is in `DEVICE_FIELDS`
   or `BOOKKEEPING` (saveBinding.js). See State Management.
@@ -375,8 +408,10 @@ The rest are localStorage keys beside the save — `terrible-teddies-` +
 `cloud-seen` (the lineage; inside the save, a tab holding an old copy would
 write old lineage back, since every tab writes the whole save),
 `cloud-synced:<uid>` (the last synced save, which rule 4 rolls forward; kept
-out so the save does not carry a copy of itself), `backup:<uid>` and
-`parked:<uid>`. `resetProgress` keeps the three in-save fields, so a reset
+out so the save does not carry a copy of itself; with it, what the account's
+copy lacked), `cloud-sent:<uid>` (sends not answered yet), `backup:<uid>` and
+`parked:<uid>` (kept whenever the account has not got all of that save).
+`resetProgress` keeps the three in-save fields, so a reset
 reaches the account as an ordinary change rather than reading as a
 never-synced empty save that rule 5 would replace with the pre-reset one.
 
@@ -504,13 +539,16 @@ door carries its own.
   DialogErrorBoundary: a dismissible notice would be a way in.
 - **What it holds back**: nothing of the game mounts (no sign-in, no Daily
   Rewards, no tutorial), and **PostHog and Sentry start only after a pass**
-  (`initializePostHog`, `initializeSentry`): in the `useState` initializer for
-  a stored pass, so a first-render crash is still reported, and in an effect
-  for a first-ever one. `captureSentry` drops every error until
-  `initializeSentry` has run, because `ErrorBoundary` sits outside the door and
-  a device that was turned away would otherwise report itself. What it does
-  *not* hold back: supabase-js is on the boot path and restores or refreshes a
-  stored session at import. `?action=` and a password-recovery link survive the
+  (`startPostHogAfterBoot`, `initializeSentry`): asked for in the `useState`
+  initializer for a stored pass, so a first-render crash is still reported, and
+  in an effect for a first-ever one (when PostHog then loads is under Code
+  Splitting). `captureSentry` drops every error until `initializeSentry` has
+  run, because `ErrorBoundary` sits outside the door and a device that was
+  turned away would otherwise report itself. What it does *not* hold back: the
+  account client and the game (`GameShell`, one chunk with supabase-js) are
+  fetched while the door is up, and at once for a device that has passed, so
+  supabase-js restores or refreshes a stored session at import then, before the
+  answer. `?action=` and a password-recovery link survive the
   door (authLanding and supabase-js read the address at module load; a
   recovery landing also writes its resume marker then, so a reload at the door
   still shows the set-password panel). The crash screen's "Clear Data" keeps
@@ -570,7 +608,10 @@ moves toasts off the dialog's controls). `src/lib/screenFocus.js`'s
 `focusWhenReady` does the same between screens: onto the new screen's `h1`
 (`[data-screen-root]`), or back on the menu onto the tile it was left by
 (`[data-dest]`) — only when the focus has been lost, never taken from where
-the player has put it, and not while a dialog is open. `document.title`
+the player has put it, and not while a dialog is open. The ladder
+(`SocialHouse`) opens and closes only through `useSocialDialog` (`src/hooks/`):
+a dare, a room link or a brawl's receipt is news for one opening, so closing it
+forgets what it was opened for. `document.title`
 follows the screen (`SCREEN_TITLES` in App).
 
 index.html opts into `viewport-fit=cover` with a black-translucent status bar,
@@ -890,6 +931,16 @@ Rules on the client side of the money:
   read with the save's mark taken beforehand and dropped when the mark has
   moved since, so a reply that landed after another tab's credit or a Shortcut's
   spend is read afresh rather than taken for a refund or a purchase.
+- **A shortcut's receipt is a delta, never a balance.** The price leaves the
+  local gems at the press and waits as a quote in `pendingGemCharges` until
+  the server's answer is known, and `askToCharge` (`src/lib/gemCharge.js`)
+  keeps its three answers apart: charged, refused, or nobody knows. A refusal
+  drops the quote (and, for the two PT403 refusals that say so, gives the gems
+  back: see Store & progression). A fall in the server's balance that matches quotes still
+  waiting is those charges arriving, so it only moves the mark and is never
+  taken twice; any other fall is a reversal. `sessionIsFor` stops a press made
+  for one account from charging the next one signed in here.
+  `gemReceipts.test.js` pins all of it.
 - **The revenue event fires once per checkout session**
   (`trackPurchaseOnce`, a localStorage mark per session id), whichever of the
   purchase screen and `settlePendingPurchase` sees it complete first.
@@ -938,17 +989,24 @@ Rules on the client side of the money:
   `buyConvenience` (like the Back Room's `skipCrawlTimer` and a paid quest
   reroll) takes the gems and sets the effect at once, then `sendShortcut`
   asks the server (`buy_convenience`, a nonce per purchase, prices and daily
-  caps in SQL, mirrored by `src/lib/convenience.js`) and
-  `adoptConvenienceReceipt(data, quoted, forUserId, sku)` reads the answer for
-  the account that made the charge, by the debt rules: a charge other than the
-  quote moves the balance by the difference (a refund through `creditGems`),
-  `owned` refunds the quote, and `short` (the account's purchased pool could
-  not cover it) drops the pending charge and, for Binder space alone, also
-  refunds the quote, takes `storageUnlocked` back and announces
-  `BINDER_REFUSED_NOTICE`. `packSync.convenienceRefusal` tells those two
-  refusals apart by their PT403 message; any other error leaves the charge to
-  the next reconcile, and a change to those messages has to change it and
-  `packSync.test.js` together. Refusals need `20261205191100_pack_spend_races.sql`.
+  caps in SQL, mirrored by `src/lib/convenience.js`; `syncConvenience` goes
+  through `askToCharge` in `src/lib/gemCharge.js`, which answers a receipt, a
+  refusal or nothing) and `adoptConvenienceReceipt(data, quoted, owner, sku)`
+  reads the answer for the account that made the charge. **The player never
+  pays more than the price they confirmed**: a receipt that charged less gives
+  the difference back through `creditGems` (paying anything owed first), one
+  that charged more is the house's to eat, and either way the mark moves by
+  what was charged, never to the balance the receipt names (`settleGemSpend`).
+  A refusal took nothing, so the quote comes off the pending charges: `owned`
+  (the account already holds the unlock) also gives the quote back through
+  `creditGems`; `short` (the account's purchased pool could not cover it) does
+  the same for Binder space alone, takes `storageUnlocked` back and announces
+  `BINDER_REFUSED_NOTICE`; any other refusal leaves the spend standing, paid
+  with gems the server does not hold. `refusalKind` in `gemCharge.js` tells the
+  two PT403 refusals apart by their message, and a change to those messages has
+  to change it and `gemCharge.test.js` together. No answer at all leaves the
+  charge to the next reconcile. Refusals need
+  `20261205191100_pack_spend_races.sql`.
 - **Binder space is priced from the purchased pool, not the wallet.**
   `settle_pack_open` caps the binder from the account's unlock, and
   `buy_convenience` records the unlock only when it can debit `user_gems`
@@ -1040,6 +1098,12 @@ and return to the tab) puts a freshly parsed array there: one alt-tab re-dealt
 the game in progress — a new hand, Chuck's crew at full HP, the log
 restarted — under the same table and turn. Nothing the store does mid-game may
 reach a game in progress; `GameBoard.test.jsx` and `e2e/smoke.spec.js` pin it.
+
+**A battle belongs to the account it was dealt for** (`saveStillBelongsTo`,
+asked before anything of it is booked or paid). When another tab signs someone
+else in, the board says so and books nothing; a hidden tab re-reads the save
+before it asks, because its own copy can be older. `GameBoard.twoTabs.test.jsx`
+pins it.
 
 **Summoning sickness.** A creature cannot attack on the turn it arrives. It
 enters stamped `summoningSick` (shown as "Warming Up") and both per-turn flags
@@ -1627,14 +1691,22 @@ them at your peril:
   analytics (`readConsent() === 'granted'`, `src/lib/consent.js`; a refusal
   drops what is sent and what is queued). Because the import races startup,
   sends go through a bounded 50-entry buffer that flushes on load: events fired
-  before it arrives are queued, not dropped. A queued event is not a sent one:
+  before it arrives are queued, not dropped. For a returning player the import
+  itself waits until the page is past its boot (`startPostHogAfterBoot`: the
+  `load` event, 2 s, then an idle moment, and never more than 6 s after the
+  door): beside the game's own chunks it cost about half a second of a cold
+  start on a throttled phone. A crash, a checkout and a purchase cut the wait
+  short (`hurryPostHog`); a visit that ends before the SDK is up is not
+  counted, which is the price. A queued event is not a sent one:
   `trackEvent`'s optional `onSent` runs only once the SDK has it, and anything
   that tells a player a count was made (the closed till's poll) waits for that.
   Every event passes `before_send` (`src/lib/posthogScrub.js`, loaded with the
   SDK in the lazy `posthogClient` chunk), which cuts every address and referrer
   to its origin, first path segment and `utm_*` (another site: its origin), so
   invite, dare, replay and slip codes and a confirmation link's tokens never
-  leave the device. `/flags` is off (`advanced_disable_flags`): it sent the
+  leave the device. posthog-js also keeps the first address of a visit in its
+  own storage and cookie; `scrubStoredAddresses` cuts those the same way each
+  time the SDK starts. `/flags` is off (`advanced_disable_flags`): it sent the
   first address without passing `before_send`. Who PostHog is told the player
   is follows the account (`useAnalyticsIdentity`, decided in
   `src/lib/analyticsIdentity.js` against what the SDK already holds), never
@@ -1700,17 +1772,17 @@ chunk in index.html's modulepreload list, or a lazy module's code turning up in
 chunk (an entry of 298.61 kB, with the store and the menu in it) are not
 comparable.
 
-**Dependency advisories.** As of October 2026 `npm audit` reported 4 moderate,
-all one advisory: postcss-selector-parser's quadratic parsing of flat
-selectors (GHSA-rj75-hqrm-r3gf), reached through postcss-nested → tailwindcss
-→ tailwindcss-animate, with no fix in Tailwind v3. It is a CPU-exhaustion bug
-triggered by hostile selectors, the only selectors parsed are this repo's own
-CSS at build time, and no emitted chunk contains the parser, so exposure is
-nil; clearing it means Tailwind v4, which changes how the shipped CSS is
-generated. Before treating a new advisory as player-facing, check whether it
-reaches `dist/`: dompurify and fflate looked like they did, arriving through
-posthog-js, but no emitted chunk contains either. That count needs the registry
-to re-check (`npm audit`).
+**Dependency advisories.** As of 22 December 2026 `npm audit` reports 2 high,
+both one advisory: parse5's denial of service on malformed text
+(GHSA-wp8c-jm64-5g84), reached through jsdom 25. jsdom only runs the unit
+tests, on this repo's own markup, so exposure is nil; clearing it means jsdom
+31, a breaking change. Before treating a new advisory as player-facing, check
+whether it reaches `dist/`: dompurify and fflate looked like they did, arriving
+through posthog-js, but no emitted chunk contains either. Not reaching `dist/`
+is not the same as harmless, though: Vite before 7.3.8 let anyone who could
+reach the dev server run code on the machine (GHSA-p4f5-76q4-ffq7), and
+`npm run dev` listens on every network interface (`host: "::"`), so run it only
+on a network you trust.
 
 Animations: the `animationsEnabled` store flag feeds `MotionConfig`'s
 `reducedMotion` in `MotionPreference`, which App renders around every screen

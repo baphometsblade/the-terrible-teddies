@@ -128,6 +128,29 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 640 }
     // The Shop is measured above on the tab it opens on. With the till
     // closed, Buy Gems is its own set of controls: the routes to free gems,
     // the poll and the developer's Patreon link.
+    test('shop tabs and the Coin Doubler price are 44px either way', async ({ page }) => {
+      const dialog = await open(page, 'Shop', 'Shop');
+      await page.waitForTimeout(400);
+      const measure = async () => {
+        for (const name of ['Card Packs', 'Buy Gems', 'Special Offers']) {
+          const box = await dialog.getByRole('button', { name, exact: true }).boundingBox();
+          expect(box.height, `${name} height`).toBeGreaterThanOrEqual(MIN);
+          expect(box.width, `${name} width`).toBeGreaterThanOrEqual(MIN);
+        }
+      };
+      await measure();
+      // The row layout (from 640px) used to be 41px tall.
+      await page.setViewportSize({ width: 800, height: 900 });
+      await measure();
+      await page.setViewportSize(viewport);
+      await dialog.getByRole('button', { name: 'Special Offers', exact: true }).click();
+      const buy = dialog.getByRole('button', { name: /Coin Doubler for \d+ gems/ });
+      await expect(buy).toBeVisible();
+      const box = await buy.boundingBox();
+      expect(box.height, 'Coin Doubler price').toBeGreaterThanOrEqual(MIN);
+      expect(box.width, 'Coin Doubler price').toBeGreaterThanOrEqual(MIN);
+    });
+
     test('every control on the closed Buy Gems tab is a 44px target', async ({ page }) => {
       const dialog = await open(page, 'Shop', 'Shop');
       await dialog.getByRole('button', { name: 'Buy Gems' }).click();
@@ -155,6 +178,10 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 640 }
       await page.waitForTimeout(600);
       // Everything but the pool's cards (whole cards, far larger).
       expect(await shortTargets(page.locator('#root')), 'short targets in the Deck Builder').toEqual([]);
+      const all = page.getByRole('group', { name: 'Filter by type' }).getByRole('button', { name: 'All', exact: true });
+      const allBox = await all.boundingBox();
+      expect(allBox.width, 'All filter width').toBeGreaterThanOrEqual(MIN);
+      expect(allBox.height, 'All filter height').toBeGreaterThanOrEqual(MIN);
       await page.getByRole('button', { name: /^Save As/ }).click();
       const save = page.getByRole('dialog', { name: 'Save deck' });
       await expect(save).toBeVisible(SLOW);
@@ -164,7 +191,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 640 }
   });
 }
 
-// The Settings switch is drawn 24px tall; its row is its label, so the row's
+// The Settings switch is 44px tall itself. Its row is its label, so the row's
 // words are a target too, and the switch takes its name from them.
 test('a Settings row toggles its switch from anywhere on it', async ({ page }) => {
   await bootToMainMenu(page);
@@ -178,6 +205,9 @@ test('a Settings row toggles its switch from anywhere on it', async ({ page }) =
   // tap on its own control on a second time.
   await sound.click();
   await expect(sound).toHaveAttribute('aria-checked', before);
+  const box = await sound.boundingBox();
+  expect(box.width, 'Settings switch width').toBeGreaterThanOrEqual(44);
+  expect(box.height, 'Settings switch height').toBeGreaterThanOrEqual(44);
   const animations = dialog.getByRole('switch', { name: 'Animations' });
   const was = await animations.getAttribute('aria-checked');
   await dialog.getByText('Animations', { exact: true }).click();

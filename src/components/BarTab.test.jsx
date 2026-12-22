@@ -149,7 +149,7 @@ describe('the Shortcuts tiles and the purchased pool', () => {
   // The tile asks for the pool that is left, as the store does, instead of
   // drawing a press the store would refuse; and it opens again when the
   // receipt shows the pool covers the price.
-  it('draws Binder space out of reach while an earlier charge is unanswered, and open when its receipt shows the pool covers it', async () => {
+  it('draws Binder space out of reach while an earlier charge is unanswered, and open once the pool is read to cover it', async () => {
     // A gem short of both prices once the Instant Open charge is out of it.
     useGameStore.setState({ gems: 500, lastSyncedServerGems: storage.gems + instant.gems - 1 });
     let answer;
@@ -164,13 +164,21 @@ describe('the Shortcuts tiles and the purchased pool', () => {
     expect(tile(storage).disabled).toBe(true);
     expect(tile(storage).textContent).toContain(BINDER_POOL_LINE);
 
-    // 21 gems were bought in the gap, so the pool after the charge is 80: the
-    // 59 left of the mark and those. The charge is no longer waited on, and
-    // the mark carries it.
+    // The receipt moves the mark by what was charged, so the mark carries the
+    // charge and the wait on it is over: the pool left is 59, a gem short,
+    // and the tile says so from the mark alone. (The balance the receipt names
+    // is the whole pool, 21 gems bought in the gap included, but a receipt
+    // never reads it: the next reconcile does.)
     await act(async () => {
       answer({ ok: true, replay: false, charged: instant.gems, balance: 80 });
       await vi.advanceTimersByTimeAsync(0);
     });
+    expect(get().lastSyncedServerGems).toBe(storage.gems - 1);
+    expect(tile(storage).disabled).toBe(true);
+    expect(tile(storage).textContent).toContain(BINDER_POOL_LINE);
+
+    // Read, the pool is 80, and the tile opens.
+    act(() => { get().reconcileServerGems(80); });
     expect(get().lastSyncedServerGems).toBe(80);
     expect(tile(storage).disabled).toBe(false);
     expect(tile(storage).textContent).toContain(storage.blurb);

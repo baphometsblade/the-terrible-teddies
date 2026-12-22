@@ -476,12 +476,14 @@ const TeddyCard = ({
   teddy, onClick, isSelected = false, isDisabled = false, cosmeticBorder = null,
   lift = true, artVariant = 'thumb', artLoading = 'lazy', dimmed = false,
   variant = 'hand', costDelta = 0, attackDelta = 0, raisedNote = 'a Royal ally', side = 'player', tauntActive, resting = false,
-  nameless = false, zoom = 1, wearRing = true,
+  nameless = false, zoom = 1, wearRing = true, hideName = false,
 }) => {
   const board = variant === 'board';
   const legible = (px) => (board ? legibleSize(px, zoom) : px);
   const statSize = board && zoom < 1 ? legible(14) : undefined;
-  const showName = !(board && nameless);
+  // `hideName` is the overlapped hand: the visible strip carries the name
+  // (GameBoard), and the line across the top would be cut by the next card.
+  const showName = !(board && nameless) && !hideName;
   // Use rarity style if available, otherwise fall back to type style
   const rarityStyle = teddy.rarity ? RARITY[teddy.rarity] : null;
   const typeStyle = TYPE_STYLES[teddy.type] || TYPE_STYLES.action;

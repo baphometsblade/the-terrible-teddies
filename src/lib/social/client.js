@@ -96,6 +96,20 @@ export function reportLadderResult(matchId, won, wait = (ms) => new Promise((res
   return job;
 }
 
+/**
+ * The replay already paid this ladder fight. Attach the taunt, if the
+ * player left one, and hand the receipt back with the match id on it.
+ * Does not call report_ladder_result.
+ */
+export async function finishVerifiedLadder(matchId, receipt, taunt = null) {
+  if (!receipt || typeof receipt !== 'object') return null;
+  const tauntId = Number(taunt);
+  if (receipt.ok && Number.isInteger(tauntId) && tauntId >= 1 && tauntId <= 8) {
+    await call('set_match_taunt', { p_match_id: matchId, p_taunt: tauntId });
+  }
+  return { ...receipt, match_id: matchId };
+}
+
 /** Walk away from the open ticket. The server books it as a loss. */
 export const forfeitOpen = () => call('forfeit_open_match');
 

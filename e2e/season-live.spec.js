@@ -3,8 +3,8 @@
 // close, the list, and the weight. The shut-door spec stays in
 // season-banner.spec.js.
 import AxeBuilder from '@axe-core/playwright';
-import { mkdirSync } from 'node:fs';
 import { test, expect, stubSupabase, seedSignedIn, SLOW } from './helpers/session.js';
+import { artifactPath } from './helpers/artifacts.js';
 import { NAUGHTY_LIST_SEASON } from '../src/data/naughtyList.js';
 import { floorClock, floorPacks, floorProgress, weightLine } from '../src/lib/seasonFloorCopy.js';
 import { peekLine } from '../src/lib/seasonDoorCopy.js';
@@ -15,7 +15,6 @@ const ACTIVE = {
   seasons: [{ ...NAUGHTY_LIST_SEASON, status: 'active' }],
 };
 const HELD = ['xm-desk', 'xm-holly', 'xm-nog', 'xm-santa'];
-const ART = '/opt/cursor/artifacts/season-live';
 
 const settle = async (page) => {
   await page.waitForFunction(
@@ -30,10 +29,6 @@ const axe = async (page) => {
   const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
   expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
 };
-
-test.beforeAll(() => {
-  mkdirSync(ART, { recursive: true });
-});
 
 test.beforeEach(async ({ page }) => {
   await stubSupabase(page);
@@ -105,7 +100,7 @@ test('the album can show just the list, and the notches count it', async ({ page
   await expect(page.getByText('Reply-All Rita')).toBeVisible();
 });
 
-test('fits the desk and the phone, and has no WCAG 2.1 A/AA violations', async ({ page }) => {
+test('fits the desk and the phone, and has no WCAG 2.1 A/AA violations', async ({ page }, testInfo) => {
   test.setTimeout(180_000);
   const shots = [
     { width: 1280, height: 800, name: 'desktop' },
@@ -133,7 +128,7 @@ test('fits the desk and the phone, and has no WCAG 2.1 A/AA violations', async (
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, `sideways scroll at ${viewport.width}`).toBeLessThanOrEqual(1);
     await axe(page);
-    await page.screenshot({ path: `${ART}/menu-${viewport.name}.png`, fullPage: true });
+    await page.screenshot({ path: artifactPath(testInfo, 'season-live', `menu-${viewport.name}.png`), fullPage: true });
 
     await page.getByRole('button', { name: 'The Naughty List', exact: true }).click();
     const shop = page.getByRole('dialog', { name: 'Shop' });
@@ -142,7 +137,7 @@ test('fits the desk and the phone, and has no WCAG 2.1 A/AA violations', async (
     const shopOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(shopOverflow, `shop runs off at ${viewport.width}`).toBeLessThanOrEqual(1);
     await axe(page);
-    await shop.locator('[data-season-state="active"]').screenshot({ path: `${ART}/shop-${viewport.name}.png` });
+    await shop.locator('[data-season-state="active"]').screenshot({ path: artifactPath(testInfo, 'season-live', `shop-${viewport.name}.png`) });
     await page.getByRole('button', { name: 'Close shop' }).click();
     await expect(shop).toBeHidden();
 
@@ -154,12 +149,12 @@ test('fits the desk and the phone, and has no WCAG 2.1 A/AA violations', async (
     const listOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(listOverflow, `collection runs off at ${viewport.width}`).toBeLessThanOrEqual(1);
     await axe(page);
-    await page.screenshot({ path: `${ART}/collection-${viewport.name}.png`, fullPage: true });
+    await page.screenshot({ path: artifactPath(testInfo, 'season-live', `collection-${viewport.name}.png`), fullPage: true });
 
     await page.getByRole('button', { name: 'The notches', exact: true }).click();
     await expect(page.locator('[data-season-progress]')).toHaveText(floorProgress(4, 10));
     await settle(page);
     await axe(page);
-    await page.screenshot({ path: `${ART}/notches-${viewport.name}.png`, fullPage: true });
+    await page.screenshot({ path: artifactPath(testInfo, 'season-live', `notches-${viewport.name}.png`), fullPage: true });
   }
 });

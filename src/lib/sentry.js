@@ -144,6 +144,7 @@ function start(env, load) {
         // beforeSend.
         beforeSend: Sentry.scrubSentryEvent,
         beforeSendSpan: Sentry.scrubSentrySpan,
+        beforeSendMetric: Sentry.scrubSentryMetric,
         beforeBreadcrumb: Sentry.scrubCrumb,
         ignoreErrors: [
           // Browser noise with no stack and nothing to fix.
@@ -154,6 +155,11 @@ function start(env, load) {
       client = Sentry;
       flush();
       reportTestErrorOnce(Sentry);
+      if (typeof Sentry.reportWebVital === 'function') {
+        import('./webVitals.js')
+          .then(({ observeWebVitals }) => observeWebVitals(Sentry.reportWebVital))
+          .catch(() => {});
+      }
     })
     .catch((error) => {
       starting = false;

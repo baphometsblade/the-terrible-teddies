@@ -125,30 +125,46 @@ const underWidth = (zoom) => Math.max(CAPTION_W, Math.round(CARD_W * zoom));
  * reckoned at its narrowest, so a tall box is never promised more than it has.
  */
 export function fitPreview(w, h, caption) {
-  if (!(w > 0 && h > 0)) return { zoom: 0, layout: 'column' };
+  if (!(w > 0 && h > 0)) return { zoom: 0, layout: 'column', captionW: 0 };
   const under = caption ? captionHeight(caption, CAPTION_W) : 0;
-  const beside = caption ? captionHeight(caption, CAPTION_ROW_W) : 0;
   const column = caption && w < CAPTION_W
     ? 0
     : Math.min(MAX_PREVIEW_ZOOM, (h - (caption ? under + GAP : 0)) / CARD_H, w / CARD_W);
-  const row = caption && beside <= h
-    ? Math.min(MAX_PREVIEW_ZOOM, h / CARD_H, (w - CAPTION_ROW_W - GAP) / CARD_W)
-    : -Infinity;
+  // Beside the card, the caption is at least CAPTION_ROW_W. A short wide box
+  // (the half of a phone's felt above the turn plaque) cannot hold a long
+  // flavor at that width, so the caption may grow wider — and shorter — until
+  // it fits, as long as the card stays the larger of the two.
+  let row = -Infinity;
+  let rowCaptionW = CAPTION_ROW_W;
+  if (caption) {
+    const widest = Math.max(CAPTION_ROW_W, w - GAP - CARD_W * 0.85);
+    for (let cw = CAPTION_ROW_W; cw <= widest + 0.5; cw += 10) {
+      if (captionHeight(caption, cw) > h) continue;
+      const zoom = Math.min(MAX_PREVIEW_ZOOM, h / CARD_H, (w - cw - GAP) / CARD_W);
+      // A wider caption is only worth it when the card is still readable.
+      // Below that, dropping the flavor (placePreview) draws a bigger card.
+      if (zoom >= 0.99 && zoom > row) {
+        row = zoom;
+        rowCaptionW = cw;
+      }
+    }
+  }
   return row > column
-    ? { zoom: Math.max(0, floor2(row)), layout: 'row' }
-    : { zoom: Math.max(0, floor2(column)), layout: 'column' };
+    ? { zoom: Math.max(0, floor2(row)), layout: 'row', captionW: rowCaptionW }
+    : { zoom: Math.max(0, floor2(column)), layout: 'column', captionW: caption ? underWidth(Math.max(0, column)) : 0 };
 }
 
 /**
  * The preview's outer size at a zoom and layout: the card, and the caption
  * under it (as wide as the card, never under CAPTION_W) or beside it.
  */
-export function previewSize(zoom, layout, caption) {
+export function previewSize(zoom, layout, caption, captionW = 0) {
   const card = { w: CARD_W * zoom, h: CARD_H * zoom };
   if (!caption) return card;
+  const besideW = captionW || CAPTION_ROW_W;
   return layout === 'row'
-    ? { w: card.w + GAP + CAPTION_ROW_W, h: Math.max(card.h, captionHeight(caption, CAPTION_ROW_W)) }
-    : { w: Math.max(card.w, CAPTION_W), h: card.h + GAP + captionHeight(caption, underWidth(zoom)) };
+    ? { w: card.w + GAP + besideW, h: Math.max(card.h, captionHeight(caption, besideW)) }
+    : { w: Math.max(card.w, CAPTION_W), h: card.h + GAP + captionHeight(caption, captionW || underWidth(zoom)) };
 }
 
 /**
@@ -178,7 +194,11 @@ export function previewSize(zoom, layout, caption) {
  * covers no card at all. The beside-the-rows boxes are the two halves above
  * and below the centre line, and the full height kept clear of the centre
  * line's plaque and prompt. Failing that, the half of the felt away from the
- * anchor's row; for a hand card, the whole felt.
+ * anchor's row, cut off at the centre band so the turn plaque stays visible.
+ * A hand card takes whichever of those two halves draws it larger (the upper
+ * one on a tie — the hand itself is below the felt). On a short felt the
+ * clear half cannot hold a readable card, so the far half is used and the
+ * board paints the plaque above the preview.
  *
  * Returns { place, x, y, w, h, zoom, layout, kept }: the box to centre the
  * preview in, how to draw it there, and which parts of the caption it kept,
@@ -219,13 +239,21 @@ function placeCaption(geom, anchor, caption) {
   const playerRowTop = rows.player.top;
   const sideLeft = midX + rowW / 2 + ROW_CLEAR;
   const clearLeft = Math.max(sideLeft, midX + CENTRE_CLEAR);
+  // `top` / `bottom` are the halves away from the anchor's row (they may run
+  // through the centre band). `clearTop` / `clearBottom` stop at that band,
+  // so the turn plaque stays in the open. A short felt cannot hold a readable
+  // card in the clear half; it keeps the far half, and the board paints the
+  // plaque above the preview.
+  const clearTopH = Math.max(0, Math.min(playerRowTop, centre.top) - GAP - top);
+  const clearBottomY = Math.max(opponentRowBottom + GAP, centre.bottom + GAP);
   const boxes = {
     sideTop: { x: sideLeft, y: top, w: right - sideLeft, h: centre.top - GAP - top },
     sideBottom: { x: sideLeft, y: centre.bottom + GAP, w: right - sideLeft, h: bottom - centre.bottom - GAP },
     side: { x: clearLeft, y: top, w: right - clearLeft, h: bottom - top },
-    top: { x: left, y: top, w: right - left, h: playerRowTop - GAP - top },
-    bottom: { x: left, y: opponentRowBottom + GAP, w: right - left, h: bottom - opponentRowBottom - GAP },
-    full: { x: left, y: top, w: right - left, h: bottom - top },
+    top: { x: left, y: top, w: right - left, h: Math.max(0, playerRowTop - GAP - top) },
+    bottom: { x: left, y: opponentRowBottom + GAP, w: right - left, h: Math.max(0, bottom - opponentRowBottom - GAP) },
+    clearTop: { x: left, y: top, w: right - left, h: clearTopH },
+    clearBottom: { x: left, y: clearBottomY, w: right - left, h: Math.max(0, bottom - clearBottomY) },
   };
   const fitted = (place) => ({ place, ...boxes[place], ...fitPreview(boxes[place].w, boxes[place].h, caption) });
   // Largest first; on a tie the halves (listed first, and sort is stable)
@@ -235,7 +263,18 @@ function placeCaption(geom, anchor, caption) {
     .filter((b) => b.zoom >= SIDE_MIN_ZOOM)
     .sort((a, b) => b.zoom - a.zoom)[0];
   if (beside) return beside;
-  return fitted(anchor === 'opponent' ? 'bottom' : anchor === 'player' ? 'top' : 'full');
+  // A readable card (0.85) that also leaves the plaque clear wins. The place
+  // name stays top/bottom: callers and tests key on which half, not on the cut.
+  const prefer = (clearName, farName) => {
+    const clear = fitted(clearName);
+    if (clear.zoom >= 0.85) return { ...clear, place: farName };
+    return fitted(farName);
+  };
+  if (anchor === 'opponent') return prefer('clearBottom', 'bottom');
+  if (anchor === 'player') return prefer('clearTop', 'top');
+  const upper = prefer('clearTop', 'top');
+  const lower = prefer('clearBottom', 'bottom');
+  return lower.zoom > upper.zoom ? lower : upper;
 }
 
 /**

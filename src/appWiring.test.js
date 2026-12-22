@@ -76,7 +76,8 @@ describe('a return from a checkout that names no payment is watched for', () => 
     expect(effect).toMatch(/back\.kind === 'stripe'/);
     expect(effect).toMatch(/back\.kind === 'cancelled'/);
     // After the branches rather than inside them, so a bare success is cleaned too.
-    expect(effect).toMatch(/\}\n {4}\/\/ Clean URL without triggering a reload\n {4}window\.history\.replaceState\(\{\}, '', window\.location\.pathname\);/);
+    // The campaign tags a share carried stay (settledAddress); the rest goes.
+    expect(effect).toMatch(/\}\n {4}\/\/ Clean URL without triggering a reload[^\n]*\n(?: {4}\/\/[^\n]*\n)* {4}window\.history\.replaceState\(\{\}, '', settledAddress\(window\.location\)\);/);
   });
 });
 
@@ -120,8 +121,8 @@ describe('a notification tapped in an open game opens the room without leaving t
     expect(effect[1]).toMatch(/screen: document\.documentElement\.dataset\.screen/);
     expect(effect[1]).toMatch(/if \(tapOpensRoom\(event\.data, page\)\) openSocialRoom\(\);/);
     // One way into the room, whether the player arrives by address or by tap.
-    expect(source).toMatch(/if \(social === 'room'\) openSocialRoom\(\);/);
-    expect(source).toMatch(/const openSocialRoom = useCallback\(\(\) => \{\n {4}setSocialTab\('room'\);\n {4}setShowSocial\(true\);\n {2}\}, \[\]\);/);
+    expect(source).toMatch(/if \(social === 'room'\) openSocial\(\{ tab: 'room' \}\);/);
+    expect(source).toMatch(/const openSocialRoom = useCallback\(\(\) => openSocial\(\{ tab: 'room' \}\), \[openSocial\]\);/);
   });
 
   // A navigation reloads the page, and a reload in the middle of a battle

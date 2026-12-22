@@ -455,7 +455,9 @@ test.describe('landing from a reset link on a device that has not passed the doo
     const day = String(Math.min(today.getDate(), 28)).padStart(2, '0');
     const month = String(today.getMonth() + 1).padStart(2, '0');
     await expect(page.locator('form[data-armed="true"]')).toBeVisible();
-    await page.getByLabel('Date of birth').fill(`${year}-${month}-${day}`);
+    await page.locator('#door-dob-year').selectOption(String(year));
+    await page.locator('#door-dob-month').selectOption(String(Number(month)));
+    await page.locator('#door-dob-day').selectOption(String(Number(day)));
     await page.getByRole('button', { name: 'Check my age' }).click();
   };
 
@@ -497,9 +499,10 @@ test.describe('landing from a reset link on a device that has not passed the doo
     await stubBackend(page);
     await page.goto(`/${recoveryHash()}`);
     await expect(page.getByRole('heading', { name: 'ID.', level: 1 })).toBeVisible(SLOW);
+    // supabase-js is a chunk of its own, and the door does not wait for it.
+    await expect.poll(() => new URL(page.url()).hash, SLOW).not.toContain('type=recovery');
     await page.reload();
     await expect(page.getByRole('heading', { name: 'ID.', level: 1 })).toBeVisible(SLOW);
-    expect(new URL(page.url()).hash).not.toContain('type=recovery');
     await answer(page, YEAR - 30);
     await expect(page.getByRole('heading', { name: 'Set a New Password' })).toBeVisible(SLOW);
     await expect(page.getByRole('button', { name: 'Battle', exact: true })).toHaveCount(0);
@@ -668,6 +671,9 @@ for (const width of [320, 390]) {
 
     const forgot = page.getByRole('button', { name: 'Forgot password?' });
     expect(await hitHeight(forgot), 'Forgot password?').toBeGreaterThanOrEqual(44);
+    const forgotBox = await forgot.boundingBox();
+    expect(forgotBox.height, 'Forgot password? box').toBeGreaterThanOrEqual(44);
+    expect(forgotBox.width, 'Forgot password? box').toBeGreaterThanOrEqual(44);
     // Its hit area stops short of the password field above and Sign In below.
     const field = await page.getByLabel('Password', { exact: true }).boundingBox();
     const signIn = await page.getByRole('button', { name: 'Sign In' }).boundingBox();

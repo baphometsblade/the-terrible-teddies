@@ -12,7 +12,7 @@ import { PUBLIC_SITE_ORIGIN } from './publicCopy.js';
 
 export const OG_IMAGE = { path: '/og-image.jpg', width: 1200, height: 630, type: 'image/jpeg' };
 export const OG_IMAGE_ALT =
-  "Three Terrible Teddies cards fanned beside the brass wordmark, the line “Stuffed animals. Unstuffed grudges.” and an 18+ label, on a dark bar-room backdrop.";
+  "Three teddy bears from the game, fanned beside the brass wordmark Terrible Teddies, the line “Stuffed animals. Unstuffed grudges.” and an 18+ label, on a dark bar-room backdrop.";
 
 /**
  * The site's origin (and base path, if any), without a trailing slash:
@@ -52,5 +52,6 @@ export function socialMetaTags(site) {
     meta({ property: 'og:image:alt', content: OG_IMAGE_ALT }),
     meta({ name: 'twitter:image', content: image }),
     meta({ name: 'twitter:image:alt', content: OG_IMAGE_ALT }),
+    meta({ name: 'twitter:url', content: `${site}/` }),
   ];
 }

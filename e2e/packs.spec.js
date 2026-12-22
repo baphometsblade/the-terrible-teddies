@@ -552,7 +552,18 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 640, height: 800 }
     const lines = await shop.getByRole('button', { name: 'View odds' }).evaluate((b) => {
       const range = document.createRange();
       range.selectNodeContents(b);
-      return new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top + r.height / 2))).size;
+      // Midpoints within a few pixels are one line: the icon sits a pixel
+      // off the words, and rounding those apart is not the label wrapping.
+      const mids = [...range.getClientRects()].filter((r) => r.width > 0)
+        .map((r) => r.top + r.height / 2)
+        .sort((a, b) => a - b);
+      let lines = 0;
+      let last = -Infinity;
+      for (const y of mids) {
+        if (y - last > 4) lines += 1;
+        last = y;
+      }
+      return lines;
     });
     expect(lines).toBe(1);
   });
