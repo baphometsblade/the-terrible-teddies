@@ -128,9 +128,10 @@ is the "missing, new client live" column below, with nothing in the game to say
 why. The repair is to fix the cause and run the workflow or the script again: it
 carries on from the refused file.
 
-The script orders files by name, and the economy files and the series were
-written apart. On a project that holds the economy files and not the series, the
-series' files are pending and a run applies them after those: `20261212110200`
+The script orders files by name, and the economy files and the files dated
+`20261212` were written apart. A project that holds the economy files up to
+`20261222120000` and none of the files dated `20261212` has those pending, and a
+run applies them on top of the economy files it already holds: `20261212110200`
 puts the older `sync_battle_result` over the one `20261215190000` wrote, until
 `20261222130000` puts the current one back, and `20261212150300` writes an
 export that does not carry the economy until `20261222130100` replaces it. Both
@@ -593,17 +594,22 @@ answers `unverified` to any result but a walk-away, books a walk-away
 cannot add a win to it, and answers the receipt of a match already booked.
 
 Both paths book through `ladder_book_result` (service role only), which holds
-the limits. Nothing counts until 15 seconds after the fight was dealt (`early`,
-and the client sends again after 16; only the attested path lets a walk-away
-through sooner, since it books a loss). A player's 25th won result of a UTC day
-closes the match `capped` with no rating moved. A fight moves a rating by at
-most 32, a day gains at most 80 and loses at most 80, and a rating stays between
-100 and 2400. The pace is 10 results in 10 minutes (`social_result`), asked of
-`consume_rate_limit` for the player being booked (`20261215130000`): the
-replayed path reaches the function as the service role, where `auth.uid()` is
-null, and `20261215120000` as it stands asks `social_rate_limit`, which reads
-it, so a project that holds that file and not the hotfix refuses every replayed
-result (the function answers `pay`).
+the limits. A result counts only once the fight is 15 seconds old, the floor
+(`early` before that, and the client sends again after 16). A forfeit is the
+exception: `report_ladder_result` with its forfeit flag, which is what "Call it a
+loss" sends (`forfeit_open_match`), is booked as a loss at once, with a locked
+deal or without one, because the flag only ever makes a result a loss and so
+cannot skip the floor on a win. A concede inside a replayed log is not a forfeit
+in that sense: the replay books it as an ordinary result, and it waits for the
+floor. A player's 25th won result of a UTC day closes the match `capped` with no
+rating moved. A fight moves a rating by at most 32, a day gains at most 80 and
+loses at most 80, and a rating stays between 100 and 2400. The pace is 10
+results in 10 minutes (`social_result`), asked of `consume_rate_limit` for the
+player being booked (`20261215130000`): the replayed path reaches the function
+as the service role, where `auth.uid()` is null, and `20261215120000` as it
+stands asks `social_rate_limit`, which reads it, so a project that holds that
+file and not the hotfix refuses every replayed result (the function answers
+`pay`).
 
 `verify-house-reward` has `verify_jwt = true` and no secret of its own: it reads
 `ALLOWED_ORIGIN` and `DENO_ENV`, the two the Pub Brawl functions read, and what
@@ -759,15 +765,18 @@ A night with no star and no code is ordinary. It stays while it is inside the
 last 50 ordinary nights of either player in it, and the nightly `replay-prune`
 sweep removes the rest. The sweep is scheduled in two places.
 `20261214235900_pvp_timeout_cheap_cron.sql` schedules it (with `pvp-timeout` and
-the nightly `cron-detail-prune`) when `pg_cron` is installed, and says in a
-NOTICE that it did not when it is not. `supabase/ops/pub_brawl_schedule.sql`,
-which is not a migration and which the deploy script does not run, installs
-`pg_cron` and `pg_net` and schedules the same jobs. Either way the call reads
-two Vault secrets and posts to the function with the cron secret (the ops file's
-header names them), and without them it only logs `pvp cron vault secrets
-missing`. `SELECT jobname, schedule FROM cron.job;` shows whether the jobs are
-scheduled. A save also prunes the saver's own nights; since `20261212140200` it
-ranks only those, where it used to rank everyone's.
+the nightly `cron-detail-prune`) when `pg_cron` is installed. When it is not, the
+migration schedules none of the three and says so in one NOTICE, "pg_cron is not
+installed; pvp-timeout and cron-detail-prune were not scheduled", which does not
+name `replay-prune`: the same early return skips it too.
+`supabase/ops/pub_brawl_schedule.sql`, which is not a migration and which the
+deploy script does not run, installs `pg_cron` and `pg_net` and schedules the
+same jobs. Either way the call reads two Vault secrets and posts to the function
+with the cron secret (the ops file's header names them), and without them it
+only logs `pvp cron vault secrets missing`.
+`SELECT jobname, schedule FROM cron.job;` shows whether the jobs are scheduled.
+A save also prunes the saver's own nights; since `20261212140200` it ranks only
+those, where it used to rank everyone's.
 
 ### Taking a deck off the bar
 
@@ -1014,9 +1023,16 @@ the parts of the sentence above the button that the file lacks (`shortOf` in
 `20261212150300` and not `20261222130100` hands over `rewards` without
 `coin_grants` and `server_economy`, and the page says nothing about it.
 
-Deleting the account (`delete_my_account`) removes the sign-in row and lets the
-foreign keys carry the rest with it. That includes the reward tickets and, since
-the economy files, the database's own books of the account's economy:
+Deleting the account (`delete_my_account`, as `20261212120100` defines it) is
+more than removing the sign-in row, because several places hold the player with
+no foreign key behind them. Before the row goes, the function deletes the
+account's `rate_limits` and `pvp_actions` rows and the `push_debounce` rows that
+name it as the actor, clears its id from the `ladder_players` rows that name it
+as a rival and from the stored result of its Pub Brawl matches, and puts "A
+former regular" in its place on the `pvp_slips` of those matches. After the row
+goes, `pvp_close_orphans()` finishes the matches that were left with one seat.
+The foreign keys carry the rest. That includes the reward tickets and, since the
+economy files, the database's own books of the account's economy:
 `coin_grant_state`, `timed_coin_grants`, `coin_doubler_spans`, `economy_wallet`
 and `save_tamper_log` are each keyed to `auth.users` with `ON DELETE CASCADE`.
 `economy_mac_key`, the one row holding the key the server signs its copy with,
