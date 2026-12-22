@@ -6,6 +6,7 @@ import { LAST_ORDERS_CARDS, artTargetFor, toLadderId, fromLadderId } from './exp
 import { LAST_ORDERS_ART } from './lastOrdersArt';
 import { ALL_CARDS } from '@/stores/gameStore';
 import { CARD_ART } from '@/data/cardArt';
+import { PLUSH_GUARD } from '../../scripts/bear-bibles.mjs';
 import { RARITY_ORDER } from '@/lib/rarity';
 import { bookOf } from '@/lib/collectionBook';
 import { normalizeStars } from '@/lib/cardStars';
@@ -94,7 +95,7 @@ describe('Last Orders cards', () => {
       expect(entry.target).toBe(artTargetFor(card.id));
       expect(entry.prompt).toMatch(/adult/i);
       // Per-bear art direction (docs/ART_DIRECTION.md): no shared bar or neon, only the plush guard.
-      expect(entry.prompt).toMatch(/stuffed plush teddy bear toy/i);
+      expect(entry.prompt).toMatch(PLUSH_GUARD);
       expect(entry.prompt).toMatch(/not a human/i);
       expect(entry.prompt).not.toMatch(BANNED);
     }

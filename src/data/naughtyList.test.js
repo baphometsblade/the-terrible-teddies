@@ -14,6 +14,8 @@ import { cardsFromIds } from '@/lib/social/ghostDeck';
 import { simulateField } from '@/utils/battleSim';
 import { thumbUrl } from '@/lib/preloadArt';
 import { normalizeStars, starCost } from '@/lib/cardStars';
+import { pictureIsOut, pictureTake } from '@/data/picturesOut';
+import { PLUSH_GUARD } from '../../scripts/bear-bibles.mjs';
 
 const BANNED = /\b(child|children|kid|kids|cubs?|minor|minors|school|teen|teens|underage|loli|shota|toddler|infant|preteen|jailbait|ageplay|incest|daddy|mommy|non-?consent|bestiality)\b/i;
 
@@ -45,12 +47,12 @@ describe('The Naughty List', () => {
       });
       expect(entry.prompt).toMatch(/adult/i);
       // Per-bear art direction (docs/ART_DIRECTION.md): no shared bar or neon, only the plush guard.
-      expect(entry.prompt).toMatch(/stuffed plush teddy bear toy/i);
+      expect(entry.prompt).toMatch(PLUSH_GUARD);
       expect(entry.prompt).toMatch(/not a human/i);
       expect(entry.negative_prompt).toMatch(/minor/i);
       expect(entry.prompt).not.toMatch(BANNED);
       expect(card.art).toBe(`/cards/${card.id}.webp`);
-      expect(thumbUrl(card.id)).toBe(`/cards/thumbs/${card.id}.webp`);
+      expect(thumbUrl(card.id)).toBe(pictureIsOut(card.id) ? null : `/cards/thumbs/${card.id}.webp${pictureTake(card.id)}`);
       expect(CARD_ART[card.id].visual.length).toBeGreaterThan(0);
       expect(CARD_ART[card.id].scene.length).toBeGreaterThan(0);
     }
@@ -89,7 +91,9 @@ describe('The Naughty List', () => {
   });
 
   it('keeps every new card between 45% and 58% over the field', () => {
-    const { rows } = simulateField({ games: 2400, seed: 20261107, deckSize: 10 });
+    // About 1,250 hands each. At 2,400 games it was 300, and a card two points
+    // inside the band could land outside it whenever the catalog grew.
+    const { rows } = simulateField({ games: 9600, seed: 20261107, deckSize: 10 });
     const ids = new Set(NAUGHTY_LIST_CARDS.map((card) => card.id));
     const mine = rows.filter((row) => ids.has(row.id));
     expect(mine).toHaveLength(NAUGHTY_LIST_CARDS.length);
@@ -98,5 +102,5 @@ describe('The Naughty List', () => {
       expect(row.rate, `${row.name} is outside 45–58%.\n${report}`).toBeGreaterThanOrEqual(0.45);
       expect(row.rate, `${row.name} is outside 45–58%.\n${report}`).toBeLessThanOrEqual(0.58);
     }
-  });
+  }, 60000);
 });

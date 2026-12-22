@@ -18,8 +18,8 @@ export const LAST_ORDERS_ART = {
   'lo-last-pour': {
     medium: 'atomic bowling alley photo',
     fur: 'copper',
-    visual: 'adult bear in a starburst dress bowling a cocktail shaker down the lane',
-    scene: 'Shaker rolling toward pins made of empty shot glasses.',
+    visual: 'stocky middle-aged grey-muzzled bear in a two-tone bowling shirt and black slacks, down on one knee at the foul line',
+    scene: 'Alone, her copper cocktail shaker sliding down the lane at a triangle of pint glasses.',
   },
   'lo-on-the-house': {
     medium: 'isometric pixel art',

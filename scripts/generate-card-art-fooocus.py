@@ -32,6 +32,13 @@ the repo, so a test render never touches public/:
     python3 scripts/generate-card-art-fooocus.py --only xm-desk --force \
         --out-root ../art-preview --provenance ../art-preview/xm-desk.json
 
+Cards that wait for a better picture are not in the game's manifests. Point
+--manifest at their file, always with --out-root:
+
+    python3 scripts/generate-card-art-fooocus.py --only lg-honey --force \
+        --manifest art/held/legacy-wave.json \
+        --out-root ../art-preview --provenance ../art-preview/lg-honey.json
+
 --provenance records, per render: prompt, negative, styles, seed, timing,
 the GPU name and its peak load, and the sha256 of every file written.
 
@@ -147,7 +154,9 @@ def load_json(path: Path):
 
 def load_entries(manifest: Path, directory: Path):
     main = load_json(manifest)
-    entries = list(main["cards"])
+    # art/held/legacy-wave.json keeps each card's row under "manifest", beside
+    # the card and its signature.
+    entries = [row.get("manifest", row) for row in main["cards"]]
     style = main.get("style_prefix") or {}
     negative = main.get("negative_prompt") or ""
     if directory.is_dir():
