@@ -54,7 +54,12 @@ beforeEach(() => {
   window.history.replaceState({}, '', ARRIVAL);
 });
 
+// The page is reloaded or left. The SDK writes down what it has not yet saved
+// (its saves run a moment behind, see analytics.js).
+const leavePage = () => window.dispatchEvent(new Event('pagehide'));
+
 afterEach(() => {
+  leavePage();
   vi.unstubAllEnvs();
   vi.doUnmock('posthog-js');
   window.history.replaceState({}, '', '/');
@@ -66,6 +71,7 @@ afterEach(() => {
 // are the module's initializePostHog and dropQueuedAnalytics, as the consent
 // choices in the banner and Settings call them.
 const boot = async (before) => {
+  leavePage();
   vi.resetModules();
   // A new SDK instance over whatever the last one left in localStorage and
   // the cookie, as a reload has. (The package itself is loaded once per

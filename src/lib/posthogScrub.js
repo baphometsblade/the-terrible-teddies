@@ -1,4 +1,6 @@
-// What leaves the browser in a PostHog event, as far as addresses go.
+// What leaves the browser in a PostHog event, and what PostHog keeps on the
+// device, as far as addresses go.
+//
 // posthog-js puts the page's whole address (query and hash) and the referrer
 // on every event, and on an identify the address this device first arrived
 // on. Those carry a friend's invite, a duel or pub code, a replay or slip id
@@ -13,10 +15,10 @@
 //   anywhere else     the origin
 //   unreadable        nothing: the property is dropped
 //
-// Wired in as posthog's before_send (src/utils/analytics.js), and loaded with
-// the SDK (src/lib/posthogClient.js), so none of it is on the first paint.
-// Pure, and no SDK import. It never throws: a throw in before_send loses the
-// event and reaches the app's own call.
+// Wired in as posthog's before_send and `loaded` (src/utils/analytics.js), and
+// loaded with the SDK (src/lib/posthogClient.js), so none of it is on the
+// first paint. No SDK import. It never throws: a throw in before_send loses
+// the event and reaches the app's own call.
 
 // posthog's word for "no referrer" (event-utils.js), kept: it is no address.
 const DIRECT = '$direct';
@@ -106,6 +108,17 @@ function scrubPersonInfo({ r, u, ...rest }, origin, depth) {
   return out;
 }
 
+// posthog's stored start of this session: { sessionId, props }, the props as
+// in the first visit above, or by name from an older version. The `r` keeps
+// its place when it cannot be read, because posthog tells the two apart by it
+// (session-props.js) and reads no address out of the older one.
+function scrubSessionEntry(entry, origin, depth) {
+  const props = 'r' in entry.props
+    ? { r: null, ...scrubPersonInfo(entry.props, origin, depth) }
+    : scrubProps(entry.props, origin, depth + 1);
+  return { ...entry, props };
+}
+
 function scrubEntry(key, value, origin, depth) {
   if (QUERY_PROPS.has(key.replace(PREFIX, ''))) return undefined;
   if (URL_KEY.test(key)) return scrubUrl(value, origin);
@@ -113,6 +126,7 @@ function scrubEntry(key, value, origin, depth) {
   if (PATH_KEY.test(key)) return scrubPath(value);
   if (!isPlainObject(value) || depth >= MAX_DEPTH) return value;
   if (key === '$initial_person_info') return scrubPersonInfo(value, origin, depth);
+  if (key === '$client_session_props' && isPlainObject(value.props)) return scrubSessionEntry(value, origin, depth);
   return scrubProps(value, origin, depth + 1);
 }
 
@@ -132,5 +146,44 @@ export function scrubPostHogEvent(event, origin) {
     return out;
   } catch {
     return null;
+  }
+}
+
+// The SDK's two stores, each with the public methods that write to it: what it
+// keeps in localStorage and a cookie, and what it keeps in sessionStorage.
+const STORES = [
+  ['persistence', 'register', 'unregister'],
+  ['sessionPersistence', 'register_for_session', 'unregister_for_session'],
+];
+
+/**
+ * The same rule for what a started SDK keeps on the device (posthog-js 1.404).
+ * None of its options covers it: masking names query parameters only, not a
+ * path or a referrer, and save_referrer leaves the session's entry alone.
+ *
+ * It keeps, whole: the first address and referrer the device arrived by
+ * ($initial_person_info, in localStorage and in a cookie that goes with every
+ * request to this site), the ones this session came in by
+ * ($client_session_props, localStorage), and this tab's referrer, search
+ * terms and ad click ids (sessionStorage). It writes them with the first event
+ * it captures, and again after a reset and with each new session, so this runs
+ * with every event as well as once as the SDK starts, which is what cleans a
+ * device an earlier version left them on. Only what has changed is written.
+ * Never throws.
+ */
+export function scrubStoredAddresses(client, origin) {
+  for (const [store, set, drop] of STORES) {
+    const kept = client?.[store]?.props;
+    if (!isPlainObject(kept)) continue;
+    const clean = scrubProps(kept, origin, 0);
+    for (const key of Object.keys(kept)) {
+      try {
+        if (kept[key] === undefined) continue;
+        if (!(key in clean)) client[drop](key);
+        else if (JSON.stringify(clean[key]) !== JSON.stringify(kept[key])) client[set]({ [key]: clean[key] });
+      } catch {
+        // One that cannot be rewritten does not keep the rest from it.
+      }
+    }
   }
 }

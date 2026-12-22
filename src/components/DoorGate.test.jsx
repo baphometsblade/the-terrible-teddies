@@ -86,12 +86,16 @@ afterEach(() => {
   vi.doUnmock('posthog-js');
 });
 
-// The analytics module stood in for, to count when it is asked to start.
+// The analytics module stood in for, to count when it is asked to start. The
+// door asks for the start that waits for the page's boot to finish; the one
+// that starts at once is for a press of "Allow", and the door never calls it.
+const atOnce = vi.fn();
 const withAnalytics = async () => {
-  const init = vi.fn();
-  vi.doMock('@/utils/analytics', () => ({ initializePostHog: init }));
+  const start = vi.fn();
+  atOnce.mockClear();
+  vi.doMock('@/utils/analytics', () => ({ startPostHogAfterBoot: start, initializePostHog: atOnce }));
   await loadGate();
-  return init;
+  return start;
 };
 
 describe('a device that has been let in', () => {
@@ -113,17 +117,19 @@ describe('a device that has been let in', () => {
     expect(host.innerHTML).toBe('<div data-testid="game">the game</div>');
   });
 
-  it('starts the analytics', async () => {
-    const init = await withAnalytics();
+  it('asks for the analytics, once the page has settled', async () => {
+    const start = await withAnalytics();
     render();
     await flush();
-    expect(init).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(atOnce).not.toHaveBeenCalled();
   });
 
-  // The old order: analytics before the first commit, so a crash while the
-  // game first renders reaches the crash report. A start in an effect never
-  // runs when a child throws on the first render.
-  it('starts the analytics before the first commit, so a boot crash is still reported', async () => {
+  // Asked for before the first commit, so a crash while the game first
+  // renders finds a start waiting to be brought forward (analytics.trackError)
+  // and is reported. An effect never runs when a child throws on the first
+  // render, so asking there would lose exactly that report.
+  it('asks for the analytics before the first commit, so a boot crash is still reported', async () => {
     const init = await withAnalytics();
     const seen = [];
     class Catch extends Component {
@@ -141,7 +147,7 @@ describe('a device that has been let in', () => {
       quietErrors.mockRestore();
     }
     // (React retries a throwing first render once, so the start may be asked
-    // for twice; initializePostHog itself is idempotent.)
+    // for twice; startPostHogAfterBoot waits once.)
     expect(init).toHaveBeenCalled();
     expect(seen).toHaveLength(1);
     expect(seen[0]).toBeGreaterThan(0);
@@ -203,15 +209,16 @@ describe('a device with no answer', () => {
       expect(theDoor(host)).toBeNull();
     });
 
-    it('starts the analytics once the pass is in, and not before', async () => {
-      const init = await withAnalytics();
+    it('asks for the analytics once the pass is in, and not before', async () => {
+      const start = await withAnalytics();
       const host = render();
       await flush();
-      expect(init).not.toHaveBeenCalled();
+      expect(start).not.toHaveBeenCalled();
       press(host, 'adult');
-      expect(init).toHaveBeenCalledTimes(1);
+      expect(start).toHaveBeenCalledTimes(1);
       press(host, 'opened');
-      expect(init).toHaveBeenCalledTimes(1);
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(atOnce).not.toHaveBeenCalled();
     });
 
     it('is not asked again by a new page', async () => {
@@ -411,7 +418,7 @@ describe('a door that will not load', () => {
 // The real analytics module, with only the SDK itself stood in for: what is
 // raised at the door is held in memory, and sent only if the door lets the
 // player in. (posthog-js is imported by analytics.js only once a key is set
-// and initializePostHog runs, so a decline never even loads it.)
+// and a start runs, so a decline never even loads it.)
 describe('the analytics, for real', () => {
   const withKey = async () => {
     vi.stubEnv('VITE_POSTHOG_KEY', 'phc_test_key');
@@ -463,11 +470,38 @@ describe('the analytics, for real', () => {
     expect(posthog.capture).not.toHaveBeenCalled();
   });
 
-  it('starts at once for a returning player who already allowed analytics', async () => {
-    const { posthog } = await withKey();
-    localStorage.setItem(DOOR_KEY, doorRecord('pass', 0));
-    localStorage.setItem(CONSENT_KEY, consentRecord('granted', 0));
-    render();
-    await vi.waitFor(() => expect(posthog.init).toHaveBeenCalledTimes(1), { timeout: 5000 });
+  // The game's own chunks come first for a returning player. The cookie
+  // notice is mounted for real: it asks for a start of its own as it mounts
+  // over a stored "Allow", and must not bring the download forward either.
+  describe('for a returning player who already allowed analytics', () => {
+    let unloadPage = () => {};
+    const comeBack = async (game) => {
+      const page = await withKey();
+      const { default: analytics, dropQueuedAnalytics } = await import('@/utils/analytics');
+      unloadPage = dropQueuedAnalytics;
+      const { default: ConsentNotice } = await import('./ConsentNotice');
+      localStorage.setItem(DOOR_KEY, doorRecord('pass', 0));
+      localStorage.setItem(CONSENT_KEY, consentRecord('granted', 0));
+      render(createElement(React.StrictMode, null, createElement(ConsentNotice), game));
+      return { ...page, analytics };
+    };
+    afterEach(() => unloadPage());
+
+    it('leaves the SDK alone while the game loads, then starts it', async () => {
+      const { posthog, sdkLoaded } = await comeBack();
+      await quiet(300);
+      expect(sdkLoaded).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(posthog.init).toHaveBeenCalledTimes(1), { timeout: 6000 });
+    }, 10_000);
+
+    it('starts at once for a crash report', async () => {
+      const { posthog, analytics } = await comeBack();
+      analytics.trackError(new Error('render crash'), 'react-error-boundary', true);
+      await vi.waitFor(() => expect(posthog.capture).toHaveBeenCalledWith(
+        'exception',
+        expect.objectContaining({ context: 'react-error-boundary', fatal: true }),
+      ), { timeout: 1500 });
+      expect(posthog.init).toHaveBeenCalledTimes(1);
+    });
   });
 });

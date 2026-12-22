@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { scrubPath, scrubPostHogEvent, scrubUrl } from './posthogScrub';
+import { scrubPath, scrubPostHogEvent, scrubStoredAddresses, scrubUrl } from './posthogScrub';
 
 // What posthog-js 1.404 attaches to an event, by the names it uses
 // (node_modules/posthog-js/lib/src/utils/event-utils.js, session-props.js,
@@ -294,5 +294,87 @@ describe('scrubPostHogEvent', () => {
     let out;
     expect(() => { out = scrubPostHogEvent(unreadable, ORIGIN); }).not.toThrow();
     expect(out).toBeNull();
+  });
+});
+
+// What the SDK keeps on the device, by the SDK's own accessors. The real SDK
+// is held to it in posthogStorage.test.js; this is the part with no SDK in it.
+describe('scrubStoredAddresses', () => {
+  const clientWith = (kept, session = {}) => {
+    const persistence = { props: { ...kept } };
+    const sessionPersistence = { props: { ...session } };
+    const calls = [];
+    const over = (store, set, drop) => ({
+      [set]: (values) => { calls.push([set, values]); Object.assign(store.props, values); },
+      [drop]: (name) => { calls.push([drop, name]); delete store.props[name]; },
+    });
+    return {
+      calls,
+      persistence,
+      sessionPersistence,
+      ...over(persistence, 'register', 'unregister'),
+      ...over(sessionPersistence, 'register_for_session', 'unregister_for_session'),
+    };
+  };
+  const SESSID = [1, 's1', 1];
+
+  it('rewrites the addresses it finds, drops what it cannot keep, and leaves the rest', () => {
+    const client = clientWith({
+      distinct_id: 'anon-1',
+      $sesid: SESSID,
+      $initial_person_info: { r: `${ORIGIN}/duel/a1b2c3d4e5`, u: LANDING },
+      $client_session_props: { sessionId: 's1', props: { r: '$direct', u: `${ORIGIN}/?slip=${UUID}` } },
+    }, {
+      utm_source: 'share', utm_medium: null, gclid: 'G1', fbclid: null, ph_keyword: 'teddies', $referrer: `${ORIGIN}/slip/${UUID}`,
+    });
+    scrubStoredAddresses(client, ORIGIN);
+    expect(client.persistence.props).toEqual({
+      distinct_id: 'anon-1',
+      $sesid: SESSID,
+      $initial_person_info: { r: `${ORIGIN}/duel`, u: `${ORIGIN}/?utm_source=share&utm_medium=pull` },
+      $client_session_props: { sessionId: 's1', props: { r: '$direct', u: `${ORIGIN}/` } },
+    });
+    expect(client.sessionPersistence.props).toEqual({ utm_source: 'share', utm_medium: null, $referrer: `${ORIGIN}/slip` });
+  });
+
+  // It runs with every event: a write each time would be a write to the
+  // device each time.
+  it('writes nothing when there is nothing left to clean', () => {
+    const client = clientWith(
+      { distinct_id: 'anon-1', $sesid: SESSID, $initial_person_info: { r: `${ORIGIN}/duel/a1b2c3d4e5`, u: LANDING }, $stored_person_properties: {} },
+      { utm_source: 'share', $referrer: '$direct' },
+    );
+    scrubStoredAddresses(client, ORIGIN);
+    expect(client.calls).toHaveLength(1);
+    scrubStoredAddresses(client, ORIGIN);
+    expect(client.calls).toHaveLength(1);
+  });
+
+  // posthog tells its present shape from an older one by the `r` being there,
+  // and reads no address out of the older one.
+  it('keeps the place of a session\'s referrer it cannot read', () => {
+    const client = clientWith({
+      $client_session_props: { sessionId: 's1', props: { r: 'android-app://com.google.android.gm/', u: LANDING } },
+    });
+    scrubStoredAddresses(client, ORIGIN);
+    expect(client.persistence.props.$client_session_props.props).toEqual({
+      r: null, u: `${ORIGIN}/?utm_source=share&utm_medium=pull`,
+    });
+  });
+
+  it('never throws, and cleans what it can', () => {
+    for (const odd of [null, undefined, {}, { persistence: null }, { persistence: { props: 'odd' } }]) {
+      expect(() => scrubStoredAddresses(odd, ORIGIN)).not.toThrow();
+    }
+    const client = clientWith({ $exit_url: LANDING, $initial_person_info: { r: '$direct', u: LANDING } }, { $referrer: LANDING });
+    const { register } = client;
+    client.register = (values) => {
+      if ('$exit_url' in values) throw new Error('no room');
+      register(values);
+    };
+    expect(() => scrubStoredAddresses(client, ORIGIN)).not.toThrow();
+    const clean = `${ORIGIN}/?utm_source=share&utm_medium=pull`;
+    expect(client.persistence.props.$initial_person_info.u).toBe(clean);
+    expect(client.sessionPersistence.props.$referrer).toBe(clean);
   });
 });
