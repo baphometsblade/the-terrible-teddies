@@ -74,9 +74,11 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
 
   useEffect(() => { refresh(); }, [refresh, receipt]);
 
-  // The last brawl's receipt is on screen, so closing the ladder may forget it
+  // What came of the last brawl: its receipt, or that it was over before it
+  // was sat down to again.
+  const receiptUp = !loading && !notice && Boolean(receipt?.ok || receipt?.reason === 'closed');
+  // It is on screen, so closing the ladder may forget it
   // (useSocialDialog). Until the counting is done it is not.
-  const receiptUp = !loading && !notice && Boolean(receipt?.ok);
   useEffect(() => {
     if (receiptUp) onReceiptShown?.(receipt);
   }, [receiptUp, receipt, onReceiptShown]);
@@ -324,7 +326,8 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
           <div role="status" className="mb-3 text-sm text-plush-200">
             {loading && <p>Counting who went home.</p>}
             {!loading && notice && <p>{notice}</p>}
-            {receiptUp && (
+            {receiptUp && !receipt.ok && <p>{reasonText(receipt)}</p>}
+            {receiptUp && receipt.ok && (
               <div>
                 <p>
                   {receipt.won ? 'You finished.' : 'They finished.'}

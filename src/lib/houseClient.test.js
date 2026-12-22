@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '@/utils/supabaseClient';
 import {
-  flushHouseRewards, requestVerifiedHouseDeal, SEND_FIRST_MS, verifyHouseResult,
+  DEAL_WAIT_MS, flushHouseRewards, requestVerifiedHouseDeal, verifyHouseResult,
 } from './houseClient';
-import { HOUSE_QUEUE_KEY, houseRewardsWaiting, REWARD_RETRY_MS } from './rewardTicket';
+import { HOUSE_QUEUE_KEY, houseRewardsWaiting, REWARD_RETRY_MS, SEND_FIRST_MS } from './rewardTicket';
 
 vi.mock('@/utils/supabaseClient', () => ({
   supabase: {
@@ -505,6 +505,42 @@ describe('results waiting for more than one account', () => {
       supabase.functions.invoke.mockResolvedValueOnce({ data: null, error: new Error('offline') });
       await expect(requestVerifiedHouseDeal(input(8), 'anna')).resolves.toBeNull();
       await expect(requestVerifiedHouseDeal(input(8), 'anna')).resolves.toMatchObject({ ticket_id: 't2' });
+    });
+
+    // A refusal comes back as an answer, not as a failure, and was kept: one
+    // passing fault, and every later fight with that deck went unpaid.
+    it.each([
+      ['issue', 20], ['lock', 21], ['deck', 22], ['match', 23],
+    ])('that was refused (%s) is asked for again by the next board', async (reason, n) => {
+      signIn('anna');
+      serve();
+      open = null;
+      supabase.functions.invoke.mockResolvedValueOnce({ data: { ok: false, reason }, error: null });
+      await expect(requestVerifiedHouseDeal(input(n), 'anna')).resolves.toEqual({ ok: false, reason });
+      await expect(requestVerifiedHouseDeal(input(n), 'anna')).resolves.toMatchObject({ ticket_id: 't2' });
+    });
+
+    // The board is an empty table until its deal comes. A brawl's is waited
+    // for all the same: it is locked to its match, however late it comes, and
+    // a fight dealt here instead would not count.
+    it.each([
+      ['house', 'is not waited for past a limit', false],
+      ['ladder', 'is waited for when it is a brawl\'s', true],
+    ])('that hangs (%s) %s', async (kind, _what, waits) => {
+      vi.useFakeTimers();
+      try {
+        signIn('anna');
+        supabase.functions.invoke.mockReturnValue(new Promise(() => {}));
+        const came = vi.fn();
+        requestVerifiedHouseDeal({ ...input(10), kind }, 'anna').then(came);
+        await vi.advanceTimersByTimeAsync(DEAL_WAIT_MS - 1);
+        expect(came).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        if (waits) expect(came).not.toHaveBeenCalled();
+        else expect(came).toHaveBeenCalledWith(null);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('is not held up by another account\'s result, nor by a bonus', async () => {

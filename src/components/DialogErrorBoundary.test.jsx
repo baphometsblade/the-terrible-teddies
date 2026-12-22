@@ -39,13 +39,16 @@ beforeEach(() => {
   root = createRoot(host);
 });
 
-afterEach(() => {
+afterEach(async () => {
   act(() => root.unmount());
   host.remove();
   delete HTMLElement.prototype.offsetParent;
   window.removeEventListener('error', swallow);
-  resetHistoryGuard();
   vi.useRealTimers();
+  // The step off the guard's history entry lands a moment after the notice
+  // goes, and on a busy machine the next test took it for its own Back.
+  await vi.waitFor(() => expect(window.history.state).toBeNull());
+  resetHistoryGuard();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });

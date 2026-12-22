@@ -55,14 +55,19 @@ vi.mock('./components/MainMenu', () => ({
   ),
 }));
 vi.mock('./components/GameBoard/GameBoard', () => ({
-  default: ({ brawl, daily }) => <p data-board="">{`${brawl?.rivalName ?? 'Chuck'}${daily ? ' on the Nightly' : ''}`}</p>,
+  default: ({ brawl, daily }) => (
+    <>
+      <p data-board="">{`${brawl?.rivalName ?? 'Chuck'}${daily ? ' on the Nightly' : ''}`}</p>
+      {brawl && <button type="button" onClick={brawl.onOver}>Over already</button>}
+    </>
+  ),
 }));
 vi.mock('./components/Leaderboard', () => ({
   default: ({ onOpenLadder }) => <button type="button" onClick={onOpenLadder}>The ladder</button>,
 }));
 vi.mock('./components/SocialHouse', () => ({
-  default: ({ initialCode, initialTab, onStartBrawl }) => (
-    <div data-ladder={initialCode || initialTab || 'card'}>
+  default: ({ initialCode, initialTab, onStartBrawl, receipt }) => (
+    <div data-ladder={initialCode || initialTab || 'card'} data-receipt={receipt?.reason}>
       <button type="button" onClick={() => onStartBrawl({ matchId: 'm1', rivalName: 'DreadBear', cards: [] })}>Take this code</button>
     </div>
   ),
@@ -198,6 +203,44 @@ describe('a fight whose board did not arrive', () => {
     await act(async () => net.release());
     for (const name of taps) await tap(name);
     expect(board()).toBe(dealt);
+  });
+});
+
+// "Finish it" on a brawl whose result was still waiting to be sent. The deal
+// sends it first, so the brawl is on the books by the time it is asked for.
+describe('a brawl that is over before it is dealt', () => {
+  it('goes back to the ladder, which says so', async () => {
+    await boot(`/?duel=${DARE}`);
+    await tap('Take this code');
+    await tap('Over already');
+    expect(board()).toBeUndefined();
+    expect(host.querySelector('[data-ladder]')?.dataset.receipt).toBe('closed');
+  });
+});
+
+// One device, two players. The first signs out from under a fight (or their
+// session ends), and the next one signs in to the menu, not to that fight: a
+// brawl was dealt to them as the first player's, on the first one's ladder.
+describe('the next player to sign in', () => {
+  const session = async (next) => {
+    net.session = next;
+    await act(async () => root.render(<App />));
+    await wait(ARMED_MS);
+  };
+  it.each([
+    ['a brawl', ['Leaderboard', 'The ladder', 'Take this code'], 'DreadBear'],
+    ['the Nightly', ['The Nightly', 'Take the fight'], 'Chuck on the Nightly'],
+  ])('is not sat down to %s of the last one\'s', async (_, taps, dealt) => {
+    await boot('/');
+    for (const name of taps) await tap(name);
+    expect(board()).toBe(dealt);
+    await session(null);
+    await session(sessionOf('player-b'));
+    await act(async () => useGameStore.setState({ cloudSyncedHash: 'synced', tutorialCompleted: true }));
+    await wait(ARMED_MS);
+    expect(board()).toBeUndefined();
+    await tap('Battle');
+    expect(board()).toBe('Chuck');
   });
 });
 

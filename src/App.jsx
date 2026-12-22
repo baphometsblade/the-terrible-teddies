@@ -428,9 +428,16 @@ function AppScreens() {
       dare: duelCode,
       onSettled: (won, taunt) => reportBrawl(spec.matchId, won, taunt),
       onVerified: (receipt, taunt) => noteVerifiedBrawl(spec.matchId, receipt, taunt),
+      // It was over before the board could deal it. The ladder says so.
+      onOver: () => {
+        setSocialReceipt({ ok: false, reason: 'closed' }, userId);
+        setBrawl(null);
+        navigateTo('menu');
+        openSocial();
+      },
     });
     navigateTo('game');
-  }, [navigateTo, closeSocial, setSocialReceipt, userId, reportBrawl, noteVerifiedBrawl, duelCode]);
+  }, [navigateTo, closeSocial, openSocial, setSocialReceipt, userId, reportBrawl, noteVerifiedBrawl, duelCode]);
   const leaveBrawl = useCallback(() => {
     const wasBrawl = Boolean(brawl);
     setBrawl(null);
@@ -569,6 +576,11 @@ function AppScreens() {
       // `current` below and gives up.
       cloudSave?.stopCloudSync();
       setReadyUid(null);
+      // Nobody's screen is left for whoever signs in next. A brawl that was
+      // up was theirs to sit down to: the last player's, on their ladder.
+      setBrawl(null);
+      setDailySpec(null);
+      setNav((n) => (n.screen === 'menu' ? n : { screen: 'menu', from: null }));
       return undefined;
     }
     const uid = session.user?.id;

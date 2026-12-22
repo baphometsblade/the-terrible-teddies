@@ -1439,6 +1439,15 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       );
     }
     if (cancel) return;
+    // The brawl is over already: its result had been waiting to be sent, and
+    // went ahead of this deal, or it was finished in another tab. Nothing
+    // played here could count, so nothing is dealt and nothing is reported.
+    if (brawlSpec && issued?.reason === 'match') {
+      brawlSettledRef.current = true;
+      abandonHandledRef.current = true;
+      brawlSpec.onOver?.();
+      return;
+    }
     if (issued?.seed != null && issued?.deal?.opponent_ids && issued?.deal?.player_ids) {
       const known = new Map([...ALL_CARDS, ...OPPONENT_GOONS, BOSS_CARD].map((card) => [String(card.id), card]));
       const playerCards = issued.deal.player_ids.map((id) => known.get(String(id))).filter(Boolean);
@@ -1509,6 +1518,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         addToBattleLog('Your turn. Make it hurt.');
         return;
       }
+      // Cards this copy of the game does not know. The next board asks afresh.
+      consumeHouseDeal();
       if (brawlSpec && ladderResultPath(issued.deal) === 'verify') {
         verifyHouseResult(issued.ticket_id, [{ t: 'mulligan', toss: [] }, { t: 'concede' }], ownerUserId).catch(() => {});
         brawlSettledRef.current = true;

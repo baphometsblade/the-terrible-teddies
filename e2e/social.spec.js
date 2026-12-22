@@ -66,6 +66,41 @@ test.describe('house ladder', () => {
     expect(overflow).toBe(false);
   });
 
+  // Its result had been waiting to be sent and went ahead of the deal, so the
+  // brawl is on the books when the board asks for it. The board used to deal a
+  // fight of its own, which could not count.
+  test('goes back to the ladder when the brawl to finish is over already', async ({ page }) => {
+    let over = false;
+    await page.route('**/rest/v1/rpc/my_social', (route) => route.fulfill({
+      json: {
+        ...standing,
+        open_match: over ? null : {
+          match_id: '11111111-1111-4111-8111-111111111111', rival_name: 'DreadBear',
+          label: 'Saved deck', deck: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        },
+      },
+    }));
+    await page.route('**/functions/v1/verify-house-reward', (route) => {
+      over = true;
+      return route.fulfill({ json: { ok: false, reason: 'match' } });
+    });
+    await page.getByRole('button', { name: 'Rankings', exact: true }).click();
+    await page.getByRole('button', { name: 'The ladder', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'The ladder' });
+    await dialog.getByRole('tab', { name: 'Brawls' }).click(SLOW);
+    await dialog.getByRole('button', { name: 'Finish it' }).click(SLOW);
+    await expect(dialog.getByText('That brawl is already on the books.')).toBeVisible(SLOW);
+    await dialog.getByRole('tab', { name: 'Brawls' }).click();
+    await expect(dialog.getByRole('button', { name: 'Finish it' })).toBeHidden();
+    await expect(page.getByRole('button', { name: 'End Turn' })).toHaveCount(0);
+    // Once is enough: the next look at the ladder does not say it again.
+    await dialog.getByRole('button', { name: 'Close the ladder' }).click();
+    await page.getByRole('button', { name: 'Rankings', exact: true }).click();
+    await page.getByRole('button', { name: 'The ladder', exact: true }).click();
+    await expect(dialog.getByText('Getting Handsy', { exact: true }).first()).toBeVisible(SLOW);
+    await expect(dialog.getByText('That brawl is already on the books.')).toBeHidden();
+  });
+
   // The card goes out with the dare to fight the deck on the bar: through the
   // share sheet with the drawn card, or, with no sheet, as the line and the
   // link on the clipboard.
