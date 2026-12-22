@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CLOCK_SKEW_MS, TILL_NOTICE, TILL_REACH, addShortfall, anchorEconomy, currentSeasonNumber, lifetimeXp, overlayServerSave,
-  parseStamp, projectEconomy, reconcileEconomy, settleTill, shortfall, stripClientAuthority,
+  parseStamp, projectEconomy, reconcileEconomy, settleTill, shortfall, stillOwed, stripClientAuthority,
 } from './saveEconomy';
 import { ACHIEVEMENTS, DAILY_REWARDS, SHOP_ITEMS } from '@/stores/gameStore';
 import { BATTLE_PASS_REWARDS } from './battlePass';
@@ -397,6 +397,16 @@ describe('settleTill: what this device keeps of an answer', () => {
     it('leaves the season\'s own things in the season they were earned in', () => {
       const back = addShortfall(short({ seasonKey: 'season-5' }), shortfall(sent(), short()));
       expect([back.seasonXP, back.hasBattlePassPremium, back.coins]).toEqual([0, false, 900]);
+    });
+
+    it('is owed only as far as this device still has it, and not what it has earned since', () => {
+      const owed = shortfall(sent(), short());
+      const now = sent({ coins: 300, gems: 90, cardPacks: 1, cardStars: { 1: 2, 2: 1 } });
+      const back = addShortfall(short({ seasonKey: 'season-4' }), stillOwed(owed, shortfall(now, short())));
+      expect([back.coins, back.gems, back.cardPacks]).toEqual([300, 40, 1]);
+      expect([back.ownedCards, back.cardStars]).toEqual([sent().ownedCards, sent().cardStars]);
+      expect(stillOwed(owed, null)).toBeNull();
+      expect(stillOwed(null, owed)).toBeNull();
     });
 
     it('after a reset, brings back only what a reset keeps', () => {
