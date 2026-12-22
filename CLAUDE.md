@@ -2199,14 +2199,14 @@ game beside the shell, 22 December 2026, Vite 7.3.8; Vite's own raw / gzip
 figures). What the page itself loads: `index-*.js` 43.72 / 16.26 kB, with `react`
 142.41 / 45.83 on the modulepreload list, and `index.html` 18.52 / 6.18; CSS is
 159.54 / 27.88. What a returning player then fetches before the menu (the door
-asks for the shell and the game together): `GameShell` 6.37 / 2.58 and `App`
-155.16 / 55.41 with what it imports statically (`gameStore` 117.14 / 39.03,
+asks for the shell and the game together): `GameShell` 6.37 / 2.59 and `App`
+155.22 / 55.43 with what it imports statically (`gameStore` 117.14 / 39.03,
 `animations` 114.76 / 37.92, `ui` 29.55 / 10.04 and small shared chunks such as
 `seasons`, `AuthField`, `medallion`, `NeonSign` and `paymentProvider`, each under
-8 kB), and what the two share: `useSupabaseAuth` 15.12 / 6.51 and `supabase`
+8 kB), and what the two share: `useSupabaseAuth` 15.12 / 6.52 and `supabase`
 128.73 / 32.98.
 
-On demand: `GameBoard` (Howler inside) 193.49 / 65.82, `TheDoor` 7.03 / 3.14
+On demand: `GameBoard` (Howler inside) 193.49 / 65.81, `TheDoor` 7.03 / 3.14
 (only a device with no answer), `SocialHouse` 46.54 / 13.74, `Shop` 35.07 /
 11.34, `Settings` 30.90 / 10.14, `PubBrawl` 15.65 / 5.60, `PurchaseSuccess`
 12.94 / 4.51, `cloudSave` 20.25 / 7.79, `effects` 10.67 / 4.28, the push client
