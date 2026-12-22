@@ -708,9 +708,10 @@ reach a game in progress; `GameBoard.test.jsx` and `e2e/smoke.spec.js` pin it.
 
 **A battle belongs to the account it was dealt for** (`saveStillBelongsTo`,
 asked before anything of it is booked or paid). When another tab signs someone
-else in, the board says so and books nothing; a hidden tab re-reads the save
-before it asks, because its own copy can be older. `GameBoard.twoTabs.test.jsx`
-pins it.
+else in, the board books nothing, and its leave question says so instead of
+naming the streaks in the store, which are the other account's by then; a
+hidden tab re-reads the save before it asks, because its own copy can be
+older. `GameBoard.twoTabs.test.jsx` pins it.
 
 **So does its server ticket.** A fight the server dealt is paid by a replay
 (`src/lib/houseClient.js`), and the server knows a ticket only to the account

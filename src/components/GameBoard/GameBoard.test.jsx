@@ -1755,7 +1755,8 @@ describe('a locked fight whose save another account has taken over', () => {
   };
   const lose = async () => {
     await act(async () => container.querySelector('button[title="Concede"]').click());
-    await act(async () => button('Concede — counts as a loss').click());
+    // With the save in another account's hands, the way out says it is free.
+    await act(async () => (button('Concede — counts as a loss') ?? button('Leave — costs nothing')).click());
   };
   const walkOut = async () => {
     await act(async () => root.unmount());

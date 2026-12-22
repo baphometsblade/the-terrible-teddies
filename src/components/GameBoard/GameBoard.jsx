@@ -548,6 +548,10 @@ function syncLevelToServer() {
     .catch(err => console.error('Level sync failed:', err));
 }
 
+// Whether a save owned by `owner` is the one a game dealt for `dealtFor` came
+// from (saveStillBelongsTo, below, says why it may not be). Pure, for a render.
+const isOwnersGame = (dealtFor, owner) => dealtFor === null || owner === dealtFor;
+
 // Whether the save in the store is still the one a game was dealt from, given
 // the account it was dealt for. Asked before anything of a battle is booked or
 // sent, because a sign-in in another tab binds the device's one save to that
@@ -568,7 +572,7 @@ function saveStillBelongsTo(dealtFor) {
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
     useGameStore.persist?.rehydrate?.();
   }
-  return dealtFor === null || useGameStore.getState().ownerUserId === dealtFor;
+  return isOwnersGame(dealtFor, useGameStore.getState().ownerUserId);
 }
 
 // The result panel's figures, from what recordBattleResult reported (or
@@ -655,6 +659,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     dailyResult,
     dailyStreak,
     dailyBest,
+    ownerUserId: saveOwner,
   } = useGameStore();
 
   // Battle Pass cosmetics: premium card frames on the player's own cards (never
@@ -3589,6 +3594,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
             mode={leaveMode}
             // Its way out is "← Sign in", back to the sign-in screen.
             practice={practice}
+            // Asked of the store as it is drawn: the sign-in that changes the
+            // answer can come from another tab with the question already up.
+            stranded={!isOwnersGame(dealtForRef.current, saveOwner)}
             // A ladder brawl is settled on the ladder (settleBrawl) and never
             // touches the win streak, so its loss ends none.
             streak={brawl ? 0 : currentWinStreak}
