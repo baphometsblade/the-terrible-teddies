@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  captureFriendInvite, claimFriendInvite, clearFriendInvite, inviteUnanswered,
+  captureFriendInvite, claimFriendInvite, clearFriendInvite, inviteUnanswered, readFriendInvite,
 } from '@/lib/social/friends';
 
 // After a try nobody answered, while the tab is in view: again 4, 8 and 12 s
@@ -32,11 +32,11 @@ const dropInviteFromAddress = () => {
  *
  * The code used to outlive that account: App held it for the life of the page
  * and it stayed in the address, so the next player to sign in on the device
- * was befriended too, with someone who had never asked for them. Now the
- * account claims it, which writes the account beside it and takes it out of
- * the address. A request that does not get through leaves it claimed, to be
- * tried again for that account: in a moment, when the connection or the tab
- * comes back, after a reload, or the next time they sign in here.
+ * was befriended too, with someone who had never asked for them. Now the tab
+ * takes it out of the address and keeps it, and the account claims it, which
+ * writes the account beside it. A request that does not get through leaves it
+ * claimed, to be tried again for that account: in a moment, when the connection
+ * or the tab comes back, after a reload, or the next time they sign in here.
  *
  * Once it has gone through, `onWelcome` is called on the bare menu, a beat
  * after it is bare. Never as the menu becomes bare: the dialog that just shut
@@ -83,10 +83,21 @@ export function useFriendInvite(userId, onBareMenu, onWelcome) {
     return asking.current;
   }, []);
 
+  // Out of the address as soon as the tab holds it, not at the claim. By then
+  // a practice hand can have put Back's guard on top (historyGuard): the guard
+  // was the entry that got cleaned, and the one under it, which the page is
+  // back on once the hand is over, still named the friend.
+  useEffect(() => {
+    const kept = readFriendInvite(tabStorage());
+    if (kept && kept.code === invite.current?.code) dropInviteFromAddress();
+  }, []);
+
   useEffect(() => {
     const mine = claimFriendInvite(invite.current, userId, tabStorage());
     if (!mine) return undefined;
     invite.current = mine;
+    // Still there where the tab could not hold it: a reload before now had
+    // nothing else to go on.
     dropInviteFromAddress();
 
     let live = true;

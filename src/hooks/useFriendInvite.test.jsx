@@ -6,6 +6,7 @@ vi.mock('@/lib/social/client', () => ({ redeemFriendInvite: vi.fn() }));
 
 import { redeemFriendInvite } from '@/lib/social/client';
 import { FRIEND_INVITE_KEY } from '@/lib/social/friends';
+import { holdBack, resetHistoryGuard } from '@/lib/historyGuard';
 import { INVITE_RETRY_MS, WELCOME_AFTER_MS, useFriendInvite } from './useFriendInvite';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -76,6 +77,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  resetHistoryGuard();
   vi.useRealTimers();
   window.history.replaceState({}, '', '/');
 });
@@ -100,11 +102,40 @@ describe('a friend invite', () => {
     expect(due).toBe(false);
   });
 
-  it('is out of the address once claimed, so a reload does not hand it to the next account', async () => {
+  it('is out of the address at once, so a reload does not hand it to the next account', async () => {
     land(`/?friend=${CODE}&utm_source=share#top`);
-    await as(ADA);
+    await as(null);
     expect(window.location.search).toBe('?utm_source=share');
     expect(window.location.hash).toBe('#top');
+    await as(ADA);
+    await as(null);
+    await reload();
+    await as(BO);
+    expect(askedFor()).toEqual([[CODE, ADA]]);
+  });
+
+  it('is kept by the tab for whoever signs in first, through a reload', async () => {
+    land(`/?friend=${CODE}`);
+    await as(null);
+    await reload();
+    await as(ADA);
+    expect(askedFor()).toEqual([[CODE, ADA]]);
+  });
+
+  // A player from an invite link plays a hand while the sign-up email is on
+  // its way, and the session arrives from the tab that confirmed it. Back is
+  // guarded by an entry of its own during the hand (historyGuard), and the one
+  // under it is the address again once the hand is over.
+  it('is out of the address under a practice hand too', async () => {
+    land(`/?friend=${CODE}`);
+    await as(null);
+    const handOver = holdBack(() => {});
+    await as(ADA);
+    handOver();
+    await wait(10); // jsdom goes back on a timer
+    expect(window.history.state?.tt).toBeUndefined();
+    expect(window.location.search).toBe('');
+
     await as(null);
     await reload();
     await as(BO);
@@ -214,7 +245,10 @@ describe('a friend invite', () => {
     vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(() => { throw new Error('blocked'); });
     land(`/?friend=${CODE}`);
     await as(null);
+    // The address is all a reload would have to go on.
+    expect(window.location.search).toBe(`?friend=${CODE}`);
     await as(ADA);
+    expect(window.location.search).toBe('');
     await as(BO);
     expect(askedFor()).toEqual([[CODE, ADA]]);
   });
