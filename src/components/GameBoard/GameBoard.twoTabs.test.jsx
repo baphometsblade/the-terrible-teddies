@@ -22,7 +22,6 @@ vi.mock('@/lib/replay/client', () => ({
 import GameBoard from './GameBoard';
 import { useGameStore, ALL_CARDS } from '../../stores/gameStore';
 import { useRehydrateOnFocus } from '../../hooks/useRehydrateOnFocus';
-import { takeHouseTape } from '@/lib/replay/houseTape';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -471,18 +470,6 @@ describe('a battle whose save another account has taken over', () => {
     await press(button('Skip'));
     expect(container.querySelector('[data-first-fight]')).toBeNull();
     expect(stored()).toEqual(theirs);
-  });
-
-  // The recording is dropped too. Only a finished battle takes it, and a fight
-  // the server deals starts none of its own, so left where it was it went out
-  // with the newcomer's next one.
-  it('drops the recording of the battle', async () => {
-    await deal();
-    await handOver();
-    await press(button('← Menu'));
-    await press(button('Concede — counts as a loss'));
-    expect(container.textContent).toBe('Menu');
-    expect(takeHouseTape()).toBeNull();
   });
 
   // A walk-away booked while the save was still its own account's, whose page

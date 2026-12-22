@@ -980,10 +980,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const strand = useCallback(() => {
     strandedRef.current = true;
     abandonHandledRef.current = true;
-    // Its recording goes too. Only a finished battle takes it, and a fight the
-    // server deals starts none of its own, so it would have been sent with the
-    // newcomer's next one.
-    takeHouseTape();
   }, []);
   useEffect(() => {
     // Empty deps + reading the action through getState() means this effect never
@@ -1398,6 +1394,12 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     (async () => {
     barRef.current = { playerCut: 0, opponentCut: 0, playerTab: 0, opponentTab: 0 };
     fightRef.current = null;
+    // A recording left over goes first. Only a finished battle takes its own,
+    // so one that was left, taken away or stranded is still there, and a fight
+    // the server deals starts none: it would add its plays to the old one and
+    // send that in as its replay. Every fight begins here, however the last
+    // one ended.
+    takeHouseTape();
     const { currentDeck, difficulty: aiDifficulty, ownerUserId } = useGameStore.getState();
     dealtForRef.current = ownerUserId;
     const brawlSpec = brawlRef.current;
