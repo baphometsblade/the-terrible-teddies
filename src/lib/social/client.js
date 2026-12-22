@@ -143,7 +143,16 @@ export const blockPlayer = (userId) => call('block_player', { p_user: userId });
 export const unblockPlayer = (userId) => call('unblock_player', { p_user: userId });
 export const reportPlayer = (userId, reason) => call('report_player', { p_user: userId, p_reason: reason });
 export const createFriendInvite = () => call('create_friend_invite');
-export const redeemFriendInvite = (code) => call('redeem_friend_invite', { p_code: code });
+/**
+ * Redeem an invite for the account it belongs to. The server befriends
+ * whoever the request is signed as, and the session is looked up as it goes
+ * out, by when someone else may have signed in here: then nothing is sent.
+ */
+export async function redeemFriendInvite(code, forUserId) {
+  const { data } = await supabase.auth.getSession();
+  if (data?.session?.user?.id !== forUserId) return { ok: false, reason: 'unsent' };
+  return call('redeem_friend_invite', { p_code: code });
+}
 export const setAppearOffline = (off) => call('set_appear_offline', { p_off: off });
 
 export async function findPlayers(query) {

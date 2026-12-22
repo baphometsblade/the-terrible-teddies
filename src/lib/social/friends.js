@@ -104,17 +104,49 @@ const storageOp = (storage, fn) => {
   }
 };
 
+// An invite belongs to the first account that signs in after arriving with
+// it. It is kept as the bare code while it is nobody's, and as `code:account`
+// from then on, so that a reload before the server has answered asks again for
+// that account and for no other.
+const keepFriendInvite = ({ code, uid }, storage) => {
+  storageOp(storage, (store) => { store.setItem(FRIEND_INVITE_KEY, uid ? `${code}:${uid}` : code); });
+};
+
+/** The invite this tab holds, `{ code, uid }`, or null. `uid` is '' until it is claimed. */
+export const readFriendInvite = (storage) => {
+  const [kept, uid = ''] = storageOp(storage, (store) => store.getItem(FRIEND_INVITE_KEY)).split(':');
+  const code = cleanInvite(kept);
+  return code ? { code, uid } : null;
+};
+
+/** The invite in this address, which is a new arrival and nobody's yet, or else the one the tab holds. */
 export const captureFriendInvite = (href, storage) => {
   const code = friendCodeFromHref(href);
-  if (code) storageOp(storage, (store) => { store.setItem(FRIEND_INVITE_KEY, code); return code; });
-  return code;
+  if (!code) return readFriendInvite(storage);
+  const invite = { code, uid: '' };
+  keepFriendInvite(invite, storage);
+  return invite;
 };
 
-export const readFriendInvite = (storage) => storageOp(storage, (store) => cleanInvite(store.getItem(FRIEND_INVITE_KEY)));
+/** The invite as `uid`'s own, or null when it is another account's. */
+export const claimFriendInvite = (invite, uid, storage) => {
+  if (!invite || !uid || (invite.uid && invite.uid !== uid)) return null;
+  const mine = { code: invite.code, uid };
+  keepFriendInvite(mine, storage);
+  return mine;
+};
 
 export const clearFriendInvite = (storage) => {
-  storageOp(storage, (store) => { store.removeItem(FRIEND_INVITE_KEY); return 'ok'; });
+  storageOp(storage, (store) => { store.removeItem(FRIEND_INVITE_KEY); });
 };
+
+// Answers that say nothing about the invite itself: the request did not get
+// through or the server failed ('server'), the session had changed before it
+// was sent ('unsent'), or this account has asked too often today ('slow').
+const NO_ANSWER = new Set(['server', 'unsent', 'slow']);
+
+/** Whether an invite is still owed a try after this answer from redeem_friend_invite. */
+export const inviteUnanswered = (answer) => !answer || (!answer.ok && NO_ANSWER.has(answer.reason));
 
 /**
  * Which link buttons to show. Missing or failed settings hide both.

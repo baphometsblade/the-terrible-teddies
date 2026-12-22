@@ -146,8 +146,8 @@ describe('an opening on the room', () => {
     expect(tab()).toBe('Your card');
   });
 
-  // A friend invite is redeemed when the server answers, which can be after a
-  // dare link has opened the ladder: the challenger being read stays.
+  // An address can name a dare and the room at once (?duel=CODE&social=room):
+  // the challenger being read stays.
   it('does not take the challenger off a ladder already open on a dare', async () => {
     await boot(`/?duel=${DARE}`);
     const asked = loadCard.mock.calls.length;

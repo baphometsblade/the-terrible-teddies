@@ -200,6 +200,21 @@ test.describe('the ladder opened by a link', () => {
     await reopen(page);
   });
 
+  test('a friend invite is redeemed for the player signed in, leaves the address, and opens the room once', async ({ page }) => {
+    const redeemed = [];
+    await page.route('**/rest/v1/rpc/redeem_friend_invite', (route) => {
+      redeemed.push(route.request().postDataJSON()?.p_code);
+      return route.fulfill({ json: { ok: true, user_id: '22222222-2222-4222-8222-222222222222', username: 'DreadBear' } });
+    });
+    await page.goto('/?friend=abcdef123456');
+    await expect(ladder(page)).toBeVisible(SLOW);
+    await expectOn(page, 'The room');
+    expect(redeemed).toEqual(['abcdef123456']);
+    expect(new URL(page.url()).search).toBe('');
+    await closeLadder(page);
+    await reopen(page);
+  });
+
   test('a brawl taken from a dare link comes back to the card with its receipt, which is read out once', async ({ page }) => {
     await page.route('**/rest/v1/rpc/open_challenge', (route) => route.fulfill({
       json: {

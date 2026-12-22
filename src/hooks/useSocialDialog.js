@@ -21,8 +21,8 @@ const arrivalOpening = () => {
  * (AnimatePresence) and neither changes tab nor asks for a card on its way out.
  *
  * `openSocial({ code, tab })` while it is already open adds to that opening
- * rather than replacing it: a friend invite is redeemed when the server
- * answers, and must not take away the challenger a dare link is showing.
+ * rather than replacing it: an address can name a dare and the room at once,
+ * and the room must not take away the challenger the dare is showing.
  */
 export function useSocialDialog() {
   const [opening, setOpening] = useState(arrivalOpening);

@@ -20,6 +20,7 @@ import { useGameStore, ALL_CARDS } from './stores/gameStore';
 import { fetchServerGemBalance, ensurePlayerProfile, isSupabaseConfigured } from './utils/supabaseClient';
 import { useRehydrateOnFocus } from './hooks/useRehydrateOnFocus';
 import { useSocialDialog } from './hooks/useSocialDialog';
+import { useFriendInvite } from './hooks/useFriendInvite';
 import { useAnalyticsIdentity } from './hooks/useAnalyticsIdentity';
 import { bindSaveToUser } from './lib/saveBinding';
 
@@ -50,9 +51,7 @@ import { tutorialDue } from './lib/firstNight';
 import { practiceGate } from './lib/practice';
 import { arrivalVia, settledAddress } from './lib/arrival';
 import BarMusic from './components/BarMusic';
-import {
-  captureFriendInvite, clearFriendInvite, presenceForScreen, readFriendInvite,
-} from './lib/social/friends';
+import { presenceForScreen } from './lib/social/friends';
 
 // GameBoard is lazy for the same reason the dialogs are: it is only reachable
 // after tapping Battle, but a static import put it — and its dependency tail,
@@ -313,10 +312,7 @@ function AppScreens() {
   const {
     showSocial, duelCode, socialTab, socialReceipt, openSocial, closeSocial, setSocialReceipt,
   } = useSocialDialog();
-  const [pendingFriend] = useState(() => {
-    if (typeof window === 'undefined') return '';
-    return captureFriendInvite(window.location.href, window.sessionStorage);
-  });
+  const { welcome: friendMade, welcomed: friendWelcomed } = useFriendInvite(userId);
   const [brawl, setBrawl] = useState(null);
   const [showChallenges, setShowChallenges] = useState(false);
   const [showDaily, setShowDaily] = useState(false);
@@ -665,30 +661,6 @@ function AppScreens() {
     window.history.replaceState({}, '', settledAddress(window.location));
   }, [session, navigateTo, openSocial]);
 
-  // An invite link auto-friends once the account exists. The code is captured
-  // before any effect strips the address. A missing migration is a no-op.
-  useEffect(() => {
-    if (!session?.user?.id) return undefined;
-    const code = pendingFriend || readFriendInvite(window.sessionStorage);
-    if (!code) return undefined;
-    let dead = false;
-    import('./lib/social/client.js')
-      .then(({ redeemFriendInvite }) => redeemFriendInvite(code))
-      .then((result) => {
-        if (dead) return;
-        clearFriendInvite(window.sessionStorage);
-        if (!result?.ok) return;
-        openSocial({ tab: 'room' });
-        toast({
-          queue: true,
-          title: 'You are in',
-          description: 'Their deck is one tap away.',
-        });
-      })
-      .catch(() => {});
-    return () => { dead = true; };
-  }, [session?.user?.id, pendingFriend, toast, openSocial]);
-
   // Presence is a separate chunk. It publishes only after the pals migration
   // answers, and only to friends.
   const presenceRef = useRef({ screen: 'menu', social: false });
@@ -773,6 +745,23 @@ function AppScreens() {
   // dialogs and the save change.
   const anyDialogOpen = dialogFlags.some(Boolean);
   const onBareMenu = saveReady && currentScreen === 'menu' && !anyDialogOpen && !purchaseSessionId;
+
+  // A friend invite that has gone through (useFriendInvite) opens the ladder on
+  // the room, where the new pal is. It waits for a bare menu as well, because
+  // the answer can come at any time: a request that did not get through is
+  // sent again when the connection or the tab comes back, which can be in the
+  // middle of a battle. Nor does it cut in between two dialogs (pendingRoute),
+  // where the next one is about to open; it follows that one.
+  useEffect(() => {
+    if (!friendMade || !onBareMenu || pendingRoute.current) return;
+    friendWelcomed();
+    openSocial({ tab: 'room' });
+    toast({
+      queue: true,
+      title: 'You are in',
+      description: 'Their deck is one tap away.',
+    });
+  }, [friendMade, friendWelcomed, onBareMenu, openSocial, toast]);
 
   // Daily Rewards opens by itself once per player per day in a tab, claimed or
   // not. The reward waits for a tap now, so closing the panel unclaimed leaves
