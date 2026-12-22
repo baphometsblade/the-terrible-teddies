@@ -865,7 +865,8 @@ before mid-2026 remembers the failure) the error says `reload` and the notice
 offers one. A reload is only ever a press, never automatic: the notice can
 stand over a payment being checked. Do not add `?retry=` to an import: the
 shared chunks a screen needs fail with it and are not retried, and a second
-copy of App or GameShell is a second store.
+copy of App or GameShell is a second store. The build keeps one stylesheet
+(`cssCodeSplit: false`), because Vite never asks twice for one that failed.
 
 `<Medallion>` (`src/components/ui/medallion.jsx`, on App's level-up toast)
 and `<BrassCoin>` (`src/components/ui/coin.jsx`, on TeddyCard's cost, and
