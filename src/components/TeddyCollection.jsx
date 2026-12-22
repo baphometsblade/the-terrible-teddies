@@ -13,7 +13,7 @@ import { RARITY, RARITY_METAL, RARITY_ORDER as RARITY_ORDER_ASC } from '@/lib/ra
 import { useDialog } from '@/hooks/useDialog';
 import { buildVisibleOrder, staggerDelay } from '@/lib/collectionOrder';
 import { CARD_ZOOM_QUERY, gridArtVariant } from '@/lib/cardZoom';
-import { thumbUrl } from '@/lib/preloadArt';
+import { fullArtUrl, thumbUrl } from '@/lib/preloadArt';
 import { abilityRules } from '@/lib/abilities';
 import { effectLabel, effectRules } from '@/lib/effects';
 import { BUNDLED_SEASON_IDS } from '@/data/seasonsCatalog';
@@ -93,11 +93,12 @@ const HERO_ZOOM = 1.65;
 const useFullArtReady = (id) => {
   const [readyId, setReadyId] = useState(null);
   useEffect(() => {
-    if (!id || typeof Image === 'undefined') return undefined;
+    const src = id && fullArtUrl(id);
+    if (!src || typeof Image === 'undefined') return undefined;
     let live = true;
     const img = new Image();
     img.decoding = 'async';
-    img.src = `/cards/${id}.webp`;
+    img.src = src;
     const done = () => { if (live) setReadyId(id); };
     if (typeof img.decode === 'function') img.decode().then(done, () => {});
     else img.onload = done;

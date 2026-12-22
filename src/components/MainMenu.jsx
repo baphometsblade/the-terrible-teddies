@@ -27,6 +27,7 @@ import { TILE_LINES, streakLine, heroLineForVisit, footerLineForVisit, recordMen
 import { localDateKey, nightlyReturn } from '@/lib/dailyFight';
 import { albumAttention, bookOf } from '@/lib/collectionBook';
 import { evergreenCards } from '@/data/seasonsCatalog';
+import { pictureIsOut } from '@/data/picturesOut';
 import CardFan from './CardFan';
 import NeonSign from './NeonSign';
 import FirstNight from './FirstNight';
@@ -199,13 +200,16 @@ const MainMenu = ({
   const xpProgress = (xp / xpForNext) * 100;
 
   // Rarest three the player owns; rank is RARITY_ORDER's index, so legendary
-  // sorts first. Stable on equal rarity, by catalogue order.
+  // sorts first. Stable on equal rarity, by catalogue order. A card whose
+  // picture is away (picturesOut.js) stands behind any that has one: the fan
+  // is the first thing a player sees, and it should not be a bare card back.
   const heroCards = useMemo(() => {
     const owned = new Set(ownedCards ?? []);
     return ALL_CARDS
       .filter((c) => owned.has(c.id))
       .map((c, i) => ({ c, i }))
-      .sort((a, b) => (RARITY_ORDER.indexOf(b.c.rarity) - RARITY_ORDER.indexOf(a.c.rarity)) || a.i - b.i)
+      .sort((a, b) => (pictureIsOut(a.c.id) - pictureIsOut(b.c.id))
+        || (RARITY_ORDER.indexOf(b.c.rarity) - RARITY_ORDER.indexOf(a.c.rarity)) || a.i - b.i)
       .slice(0, 3)
       .map(({ c }) => c);
   }, [ownedCards]);

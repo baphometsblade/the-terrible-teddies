@@ -2,10 +2,12 @@
 // down, so the first hand is not a row of empty frames. Thumbs only: the
 // board draws those, and the full plates are several times the size.
 
+import { pictureIsOut, pictureTake } from '@/data/picturesOut';
+
 // A card id is a positive integer, or an expansion slug such as ma-1.
 // Anything else (a path, a blank, a joke string) is not a file we will ask for.
 const SLUG = /^[a-z]{2,6}-[a-z0-9-]{1,40}$/;
-const THUMB = /^\/cards\/thumbs\/(\d+|[a-z]{2,6}-[a-z0-9-]{1,40})\.(?:webp|avif)$/;
+const THUMB = /^\/cards\/thumbs\/(\d+|[a-z]{2,6}-[a-z0-9-]{1,40})\.(?:webp|avif)(?:\?take=\d+)?$/;
 
 // Every card picture ships as WebP, and its small sizes also as AVIF
 // (about a fifth smaller at better fidelity; scripts/lib/card-art-variants.mjs).
@@ -51,29 +53,41 @@ export const cardArtId = (id) => {
   return String(n);
 };
 
+// The stem to ask for, or null when there is no picture to ask for: not a card
+// id, or a card whose picture is away being redrawn (src/data/picturesOut.js).
+const pictureStem = (id) => (pictureIsOut(id) ? null : cardArtId(id));
+
 /**
- * The thumb URL for a card id, or null when the id is not a card id. In the
+ * The thumb URL for a card id, or null when it has no picture. In the
  * format this browser's <picture> would choose, unless one is asked for.
  */
 export const thumbUrl = (id, format = preferredArtFormat()) => {
-  const safe = cardArtId(id);
-  return safe ? `/cards/thumbs/${safe}.${format === 'avif' ? 'avif' : 'webp'}` : null;
+  const safe = pictureStem(id);
+  return safe ? `/cards/thumbs/${safe}.${format === 'avif' ? 'avif' : 'webp'}${pictureTake(id)}` : null;
 };
 
 /**
- * Every file for a card id, by size then format, or null when the id is not
- * a card id. The full plate is WebP only (an AVIF of it saved nothing at the
+ * Every file for a card id, by size then format, or null when it has no
+ * picture. The full plate is WebP only (an AVIF of it saved nothing at the
  * same fidelity).
  */
 export const cardArtSources = (id) => {
-  const safe = cardArtId(id);
+  const safe = pictureStem(id);
   if (!safe) return null;
+  const take = pictureTake(id);
   return {
-    thumb: { avif: `/cards/thumbs/${safe}.avif`, webp: `/cards/thumbs/${safe}.webp` },
-    mid: { avif: `/cards/mid/${safe}.avif`, webp: `/cards/mid/${safe}.webp` },
-    full: { webp: `/cards/${safe}.webp` },
+    thumb: { avif: `/cards/thumbs/${safe}.avif${take}`, webp: `/cards/thumbs/${safe}.webp${take}` },
+    mid: { avif: `/cards/mid/${safe}.avif${take}`, webp: `/cards/mid/${safe}.webp${take}` },
+    full: { webp: `/cards/${safe}.webp${take}` },
   };
 };
+
+/**
+ * Whether a path a card spells out for itself (art, artThumb) is the house's
+ * own file. The sets write the plain path; the house address may carry the
+ * take of a redrawn picture, and it is the house address that is asked for.
+ */
+export const isHouseFile = (path, houseUrl) => !path || path === houseUrl.split('?')[0];
 
 // The pixel widths of each size, for srcset.
 export const ART_WIDTHS = { thumb: 192, mid: 480, full: 768 };
@@ -85,9 +99,10 @@ export const THUMB_HEIGHT = 256;
  * jump. A card that names some other thumb keeps that file and no srcset.
  */
 export function responsiveThumb(id, artThumb, sizes = '(min-width: 640px) 140px, 45vw') {
+  if (pictureIsOut(id)) return null;
   const house = cardArtSources(id);
   const houseThumb = house?.thumb.webp;
-  const useHouse = Boolean(house) && (!artThumb || artThumb === houseThumb);
+  const useHouse = Boolean(house) && isHouseFile(artThumb, houseThumb);
   const src = useHouse ? houseThumb : (artThumb || houseThumb);
   if (!src) return null;
   return {
@@ -102,10 +117,10 @@ export function responsiveThumb(id, artThumb, sizes = '(min-width: 640px) 140px,
   };
 }
 
-/** The full-plate URL for a card id, or null when the id is not a card id. */
+/** The full-plate URL for a card id, or null when it has no picture. */
 export const fullArtUrl = (id) => {
-  const safe = cardArtId(id);
-  return safe ? `/cards/${safe}.webp` : null;
+  const safe = pictureStem(id);
+  return safe ? `/cards/${safe}.webp${pictureTake(id)}` : null;
 };
 
 /**

@@ -1,0 +1,14 @@
+{
+  "why": "Pictures taken out of the live game on 2026-12-22 because a character in them can be read as a child, in an 18+ game where the words beside the picture are adult. The cards stay in play with the card back in the art slot (src/data/picturesOut.js). Every redraw must show clearly grown bears only, and stay non-sexual: the caption carries the joke. The old files are in git at the commit below.",
+  "last_commit_with_the_pictures": "f9fb91785fb902e3653d5ab560eedf7f689e8989",
+  "cards": [
+    { "id": "hd-lap", "name": "Lap-Line Lola", "saw": "A pale pink bear in a puff-sleeved baby-blue party dress on a garden swing, rose clip by one ear, legs stuck out like a small girl's doll. Nothing in it is adult.", "needs": "A stout, fifty-something bear holding the swing against all comers: gin glass, reading glasses, shoes off, nobody getting past." },
+    { "id": "91", "name": "Walk of Shame", "saw": "A small slim bear alone on a crossing in a cone birthday hat, a neck bow and a pink tutu. Reads as a little girl from a birthday party.", "needs": "A grown bear at dawn after her own divorce party: smeared mascara, long coat, heels in one paw, sash or takeaway in the other." },
+    { "id": "90", "name": "Cougar Carol", "saw": "Carol is plainly grown, but a tiny leopard-print bear sits in the crook of her arm like a cub.", "needs": "Carol by herself. No second figure, no toy." },
+    { "id": "96", "name": "Quickie Quinn", "saw": "A pink rag-doll bear wearing only an oversized polka-dot hair bow.", "needs": "No hair bow. A grown bear in work clothes with a stopwatch, late for something." },
+    { "id": "hd-honour", "name": "Maid of Honour", "saw": "A bear in a frilly pinafore and a princess tiara, on her tummy on the floor with her chin in her paw.", "needs": "A grown bridesmaid flat out after the reception: sash, one heel on, empty glass, dress not a pinafore." },
+    { "id": "ck-rita", "name": "Regular Rita", "saw": "An embroidered bear in a cardigan, short flared skirt, white ankle socks and round shoes. Reads as a schoolgirl on a nursery sampler.", "needs": "Rita at seventy on her bar stool: perm, glasses on a chain, long skirt, a stout in her paw." },
+    { "id": "8", "name": "Chokehold Cuddles", "saw": "A huge masked wrestler with a small limp bear, half his size, held to his chest. The words beside it are about his wife.", "needs": "Two grown wrestlers of the same size, both in kit, or the big one by himself." },
+    { "id": "27", "name": "Lights-Out Lou", "saw": "Lou swings a fist with a much smaller, frightened bear on the floor in front of him.", "needs": "Lou by himself, or squaring up to a bear his own size." }
+  ]
+}

@@ -7,6 +7,8 @@
 // The house's voice: deadpan, no exclamation marks. pictureCaptions.test.js
 // holds every card in the catalog to one, inside the slot and never repeated.
 // Keyed by card id. Imported by the Collection only, so it stays off the boot path.
+import { PICTURE_OUT_CAPTION, pictureIsOut } from './picturesOut';
+
 export const CAPTION_MAX = 90;
 
 export const PICTURE_CAPTIONS = Object.freeze({
@@ -173,4 +175,9 @@ export const PICTURE_CAPTIONS = Object.freeze({
 });
 
 /** The line under a card's picture, or '' for a card with none. */
-export const pictureCaption = (card) => PICTURE_CAPTIONS[card?.id] || '';
+export const pictureCaption = (card) => {
+  const line = PICTURE_CAPTIONS[card?.id] || '';
+  // A card whose picture is away keeps its line here for the new one. The slot
+  // must not joke about something the player cannot see.
+  return line && pictureIsOut(card.id) ? PICTURE_OUT_CAPTION : line;
+};

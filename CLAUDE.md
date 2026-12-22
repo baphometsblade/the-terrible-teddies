@@ -20,7 +20,7 @@ npm run art:og       # Render public/og-image.jpg, the link-preview picture
 npm run art:icons    # Render the favicons, app icons and apple-touch-icon
 ```
 
-`art:tokens` needs `pip install tokenizers` and is not in CI (it downloads a
+`art:tokens` needs `pip install 'tokenizers<1'` and is not in CI (it downloads a
 model). Run it after editing any `scene` in `src/data/cardArt.js`: CLIP
 silently discards everything past 77 tokens, and what it drops is the tail of
 the prompt — exactly where the staging and the visual punchline live. The
@@ -1139,8 +1139,19 @@ any run. Full details in `public/cards/README.md`.
 and cannot import the store. After any change to a card's name, stats or
 ability, run it and redeploy the functions that import them: `pvp-queue`,
 `pvp-invite`, `pvp-action`, `pvp-timeout`, `replay`, `verify-house-reward`.
-Cards whose picture did not hold up wait in `art/held/` with the reason; none of
-them is in the game.
+New cards whose picture did not hold up wait in `art/held/legacy-wave.json` with
+the reason; none of them is in the game.
+
+**No figure in a picture may read as a child** (the words beside it are
+adult): no party frocks, ankle socks, pinafores or hair bows, and no small
+second bear held, led or cowering beside a big one. Look at every render at
+card size before it ships. A picture that turns out to break this comes down
+at once: add its id to `src/data/picturesOut.js` and its reason to
+`art/held/pictures-out.json`, and delete its files. The card plays on with the
+night-felt back in the art slot, nothing asks for the old file (browsers keep
+card pictures for days, so deleting alone would not take it down), and the
+caption slot says the picture is away. `cardArtAudit.test.js` holds the list,
+the reasons and the files to each other.
 
 `src/stores/cardSchema.test.js` guards the catalog: it fails CI if a card has an
 ability the engine does not implement, an effect `applySpecialEffect` cannot
