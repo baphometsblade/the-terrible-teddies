@@ -707,8 +707,8 @@ in `src/lib/arrival.js` takes out every word the app has acted on and keeps the
 `utm_*` campaign tags, which PostHog reads off the address when it starts, and
 that can be after this). A friend's
 invite arrives as `?friend=<code>`, read before any effect strips the address and
-redeemed once the account exists (`useFriendInvite`, `src/hooks/useFriendInvite.js`;
-see Social identity and data export).
+redeemed for the first account that signs in after it (`useFriendInvite`,
+`src/hooks/useFriendInvite.js`; see Social identity and data export).
 
 **A deploy under an open tab.** Chunk names are hashed and the old ones are gone
 after a deploy, so a lazy import in a tab that predates it fails.
@@ -1093,17 +1093,23 @@ Rules on the client side of the money:
   the difference back through `creditGems` (paying anything owed first), one
   that charged more is the house's to eat, and either way the mark moves by
   what was charged, never to the balance the receipt names (`settleGemSpend`).
+  A replay (a nonce the server had already seen) charged nothing this time:
+  while the charge it repeats is still to reach the mark the quote waits for the
+  reconcile that sees it, and once it has (a save taken from the account carries
+  both) this press would be a second payment, so its price goes back.
   A refusal took nothing, so the quote comes off the pending charges: `owned`
-  (the account already holds the unlock) also gives the quote back through
-  `creditGems`; `short` (the account's purchased pool could not cover it) does
-  the same for Binder space alone, takes `storageUnlocked` back and announces
+  (the account already holds the unlock) also gives the price back
+  (`returnQuote`: through `creditGems`, and only while its quote still waits, so
+  that one a reconcile has already matched to a drop is not paid twice); `short`
+  (the account's purchased pool could not cover it) does the same for Binder
+  space alone, takes `storageUnlocked` back and announces
   `BINDER_REFUSED_NOTICE`. So does any other definite answer for Binder space
   (a limit, a session the account no longer takes, a backend without the
   function) and a call that never went out (`not-sent`), with
   `BINDER_NOT_BOUGHT_NOTICE`, which does not blame the pool: the account records
   the unlock or it does not, and a flag it never recorded is a charge for
   nothing it will honour. Any other refusal of any other shortcut leaves the
-  spend standing, paid with gems the server does not hold. `refusalKind` in `gemCharge.js` tells the
+  spend standing, paid with gems the server does not hold. `refusalReason` in `gemCharge.js` tells the
   two PT403 refusals apart by their message, and a change to those messages has
   to change it and `gemCharge.test.js` together. No answer at all (the call
   went out and nothing came back) leaves the charge, and Binder space, to the
@@ -1207,9 +1213,9 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   streak it makes, at most 1,000, and 50 XP; a loss is 5 coins and 20 XP
   (`HOUSE_BATTLE_XP`); a win counts toward packs up to 48 a UTC day. A ticket
   pays once (a second apply of the same proof returns the stored receipt), not
-  before 15 seconds after it was issued (`early`: the client keeps the log in
-  `terrible-teddies-house-reward`, retries once after 16 seconds and again when
-  the page is hidden), not for a second win inside 2 seconds (`repeat`), and
+  before 15 seconds after it was issued (`early`: the client keeps the result in
+  `terrible-teddies-house-reward` and sends it again, see "So does its server
+  ticket"), not for a second win inside 2 seconds (`repeat`), and
   within 12 results a minute; tickets themselves are 30 in 10 minutes. A ladder
   ticket pays the rating through `ladder_book_result` and leaves the till alone.
   Closed tickets are kept 30 days so that a repeat apply finds its receipt, and
@@ -1370,14 +1376,13 @@ onset and the swing cap), the version is stamped on each deal, and a ticket with
 no stamp or an unknown one replays on the legacy table. The two are never edited
 into each other, because a log only replays on the version that produced it.
 When the function does not answer, the board's own inline rules deal the fight,
-as before, and it has no ticket. The request has a deadline, so that a dead
-connection falls back to the board's own deal instead of an empty felt
-(`ISSUE_TIMEOUT_MS`, 10 s; a replay's call has `VERIFY_TIMEOUT_MS`, 15 s, and one
-that is cut off is queued and tried again, which the server answers with the
-stored receipt), and `requestVerifiedHouseDeal` shares one answer between the
-deal effect's two runs but keeps it only until the fight is dealt: an answer that
-was no deal (nothing, a refusal, no seed) is not handed to the next fight with the
-same deck. The engine plays Chuck's table by the board's own rules (a creature
+as before, and it has no ticket. The board does not wait long for its deal, so
+that a dead connection falls back to the board's own instead of an empty felt
+(`DEAL_WAIT_MS`; see "So does its server ticket" below), and
+`requestVerifiedHouseDeal` shares one answer between the deal effect's two runs
+but keeps it only until the fight is dealt: an answer that was no deal (nothing,
+a refusal, no seed) is not handed to the next fight with the same deck. The
+engine plays Chuck's table by the board's own rules (a creature
 opens, `openerFirst`; his plain specials are spent where they are played, by
 `playPlainSpecial(...) || commitBarSpecial(...)`, and none sits among his bears as
 a target with no health; the player's energy is `playerEnergyForTurn`), and
@@ -1906,24 +1911,26 @@ authenticated only, and an anon bearer is a 401.
   `'export'`, `'delete'` or `'staff'`, and `accountData.test.js` fails a call
   naming none). The shared `slow` line ("The bar needs a minute.") is still
   wrong for an hour or day window outside the invite and account paths (open).
-- **Invites and dares.** `inviteNotice` (`src/lib/social/inviteNotice.js`)
-  decides a `?friend=` link and `useFriendInvite` (`src/hooks/useFriendInvite.js`,
-  called from App) redeems it: a refusal is a queued announcement; an answer that
-  never came (offline, a server error, `unavailable`) says nothing and keeps the
-  code; `redeemOnce` keeps one redemption per account and code in flight. **A
-  ruling spends the link in all three places it is remembered**: the tab's stored
-  code, the address, and the hook's own copy (kept because a browser that refuses
-  storage still has to redeem it), and does so even for an account that signed
-  out while the call was out. App stays mounted across a sign-out, so a copy kept
-  past the ruling was redeemed again at every later sign-in on that page load:
-  the same account was told "You already took that invite" for a link it had not
-  just opened, and a different account was made the inviter's pal.
-  `useFriendInvite.test.jsx` pins each case and `inviteNotice.test.js` reads App
-  and the hook for the wiring. What stays open: a link nobody has ruled on stays
-  for the next sign-in on that page load whoever it is (an unanswered call is
-  retried by design), and a second account that signs in while the first's call
-  is still out has no ruling to stop it. A dare to a pal is only a message
-  (`LIVE_DARE_NOTICE`): nothing fulfils `friend_challenges`.
+- **Invites and dares.** `useFriendInvite` (`src/hooks/useFriendInvite.js`,
+  called from App) takes the `?friend=` link. **The first account that signs in
+  after it claims it, and no one after them is befriended by it**: claiming
+  takes the word out of the address and writes the account beside the copy the
+  tab keeps, so a second player on the same device is never made the inviter's
+  pal for a link they did not open. A request that got no answer (offline, a
+  server error, a pace refusal, a session that changed before it went out:
+  `inviteUnanswered`) leaves it claimed and asks again for that account, at 4, 8
+  and 12 s, when the connection or the tab comes back, after a reload and at the
+  next sign-in; the welcome (the Room opens, "You are in") waits for a bare menu
+  and then for the menu to have been bare for a beat. **A refusal the server ruled
+  on** (their own link, one used up, one the bar has no record of, `capped`) is
+  said once, as a queued announcement ("Invite refused" and the invite's own line
+  from `SOCIAL_CONTEXT_REASONS`; `inviteNotice`, a lazy chunk, whose `notice` the
+  hook gives to App's toast as its fourth argument), and spends the link; an
+  answer that never came says nothing, and a retry that hears `used` after its
+  own lost try landed is a welcome, not a refusal. `useFriendInvite.test.jsx`
+  pins each case and `inviteNotice.test.js` pins the lines and reads App and the
+  hook for the wiring. A dare to a pal is only a message (`LIVE_DARE_NOTICE`):
+  nothing fulfils `friend_challenges`.
 - **The export** (`export_my_data`, `20261212150300`, and whole again in
   `20261222130100`, the one to start a change from) returns every user-keyed
   table's own rows: never a secret or a capability (keys, codes, payment

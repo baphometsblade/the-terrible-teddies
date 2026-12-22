@@ -48,7 +48,7 @@ test('Reset All Progress says what it keeps, in numbers, and keeps it', async ({
   await expect(kept.getByText(`Premium Pass for ${season.name}`)).toBeVisible();
   await expect(kept.getByText('2 Premium packs, unopened')).toBeVisible();
   // A flag, not a counter: the reset used to take it and sell it again.
-  await expect(kept.getByText('Shortcuts: Instant open and Binder space')).toBeVisible();
+  await expect(kept.getByText('Instant open, Binder space', { exact: true })).toBeVisible();
   const deleted = dialog.getByRole('region', { name: 'Deleted' });
   await expect(deleted).toContainText('Level 7');
   await expect(deleted).toContainText('2,345 coins');

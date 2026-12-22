@@ -578,9 +578,11 @@ does not finish pays nothing. One that does is booked by
 `ladder_book_result` (the rating, the win or the loss, the match closed as
 `reported`) and touches no coin. The ticket keeps a hash of the log and not the
 log, so a second post finds the receipt and pays nothing. A result the server
-cannot take yet (`early`, `slow`, or no answer) waits on the device
-(`terrible-teddies-house-reward`, four at most) and is sent again after 16
-seconds and whenever the tab hides.
+cannot take yet (`early`, `slow`, or no answer) waits on the device under the
+account that fought it (`terrible-teddies-house-reward`, four at most for each
+account) and is sent again after 16 seconds, then after a wait that doubles, up
+to an hour, until the server answers, at each sign-in, before the next deal and
+whenever the tab hides.
 
 **Attested.** A client with no locked deal (a bundle from before this path, a
 function that is not deployed or will not lock, a deck the account's save does
