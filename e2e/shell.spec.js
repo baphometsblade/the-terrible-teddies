@@ -230,6 +230,36 @@ test.describe('the system Back', () => {
     await expect(battle(page)).toBeVisible();
   });
 
+  // A connection that stalls sends no failure to put a notice up for, and the
+  // board's loader covers the menu it would be left for.
+  test('a screen slow to load can be given up on from the loader', async ({ page }) => {
+    test.skip(!!process.env.E2E_PREVIEW, 'holds the board back by its source path');
+    await page.setViewportSize({ width: 320, height: 568 });
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    await page.route('**/src/components/GameBoard/GameBoard.jsx*', async (route) => {
+      await held;
+      await route.continue();
+    });
+    await battle(page).click();
+    const loader = page.locator('.dialog-scrim[role="status"]').filter({ hasText: 'Loading' });
+    await expect(loader).toBeVisible(SLOW);
+    const leave = loader.getByRole('button', { name: 'Not now' });
+    await expect(leave).toBeInViewport({ ratio: 1, ...SLOW });
+    expect((await leave.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    const { violations } = await new AxeBuilder({ page }).include('.dialog-scrim').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+    expect(violations).toEqual([]);
+    await leave.click();
+    await expect(loader).toHaveCount(0, SLOW);
+    await expect(battle(page)).toBeVisible();
+    // The board arrives late, and waits to be asked for.
+    release();
+    await page.waitForTimeout(500);
+    await expect(page.locator('html')).not.toHaveAttribute('data-screen', 'battle');
+    await battle(page).click();
+    await expect(page.locator('html')).toHaveAttribute('data-screen', 'battle', SLOW);
+  });
+
   // A reload with a dialog open starts the new page on the old page's guard
   // entry, which it must not mistake for its own.
   test('still closes a dialog after a reload', async ({ page }) => {

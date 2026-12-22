@@ -22,7 +22,7 @@ vi.mock('@/lib/replay/client', () => ({
 import GameBoard from './GameBoard';
 import { useGameStore, ALL_CARDS } from '../../stores/gameStore';
 import { useRehydrateOnFocus } from '../../hooks/useRehydrateOnFocus';
-import { takeHouseTape } from '@/lib/replay/houseTape';
+import { leaveBody } from '@/lib/houseLines';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -294,9 +294,12 @@ describe('a battle whose save another account has taken over', () => {
     expect(useGameStore.getState().ownerUserId).toBe('account-y');
     return theirs;
   };
+  // The leave question's way out: a loss, or on a board whose save has changed
+  // hands, nothing.
+  const confirmLeave = () => press(button('Concede — counts as a loss') ?? button('Leave — costs nothing'));
   const concede = async () => {
     await press(container.querySelector('button[title="Concede"]'));
-    await press(button('Concede — counts as a loss'));
+    await confirmLeave();
   };
   // One swing from over: both sides on 1 HP, a crew that cannot hit back, and
   // a hand of Bar-Fight Barrys.
@@ -354,7 +357,7 @@ describe('a battle whose save another account has taken over', () => {
   it.each([
     ['the player leaves for the menu', async () => {
       await press(button('← Menu'));
-      await press(button('Concede — counts as a loss'));
+      await confirmLeave();
       expect(container.textContent).toBe('Menu');
     }],
     ['the page is reloaded', async () => { await act(async () => { window.dispatchEvent(new Event('pagehide')); }); }],
@@ -365,6 +368,45 @@ describe('a battle whose save another account has taken over', () => {
     await go();
     expect(stored()).toEqual(theirs);
     expect(serverSyncs).toEqual([]);
+  });
+
+  // What leaving costs. The streaks in the store are the newcomer's by now,
+  // and this battle ends neither: the question named them as lost.
+  describe('and the leave question', () => {
+    const asked = () => container.querySelector('[role="dialog"][aria-labelledby="leave-battle-title"]');
+    const saysItIsFree = () => {
+      expect(asked().querySelector('#leave-battle-title').textContent).toBe('Leave this battle?');
+      expect(asked().querySelector('#leave-battle-body').textContent)
+        .toBe(leaveBody({ stranded: true }).map((part) => part.text).join(''));
+      expect(asked().textContent).not.toMatch(/streak|loss|concede/i);
+      expect(button('Leave — costs nothing')).toBeTruthy();
+    };
+
+    it.each([
+      ['← Menu', () => button('← Menu')],
+      ['Concede', () => container.querySelector('button[title="Concede"]')],
+    ])('says it costs nothing when %s asks', async (_what, control) => {
+      await deal({ daily: nightly });
+      await press(control());
+      // The control: while the battle is still its own account's.
+      expect(asked().textContent).toMatch(/It counts as a loss, and your 3-win streak and your 2-night Nightly streak end here/);
+      await press(button('Keep playing'));
+
+      const theirs = await handOver();
+      await press(control());
+      saysItIsFree();
+      await confirmLeave();
+      expect(container.textContent).toBe('Menu');
+      expect(panel()).toBeNull();
+      expect(stored()).toEqual(theirs);
+    });
+
+    it('changes what it says when the save changes hands behind it', async () => {
+      await deal({ daily: nightly });
+      await press(button('← Menu'));
+      await handOver();
+      saysItIsFree();
+    });
   });
 
   // No save has the result, so there is no result to show.
@@ -445,7 +487,7 @@ describe('a battle whose save another account has taken over', () => {
   it.each([
     ['left', async () => {
       await press(button('← Menu'));
-      await press(button('Concede — counts as a loss'));
+      await confirmLeave();
     }],
     ['lost', concede],
   ])('reports no ladder result under the newcomer\'s name when a brawl is %s', async (_how, end) => {
@@ -471,18 +513,6 @@ describe('a battle whose save another account has taken over', () => {
     await press(button('Skip'));
     expect(container.querySelector('[data-first-fight]')).toBeNull();
     expect(stored()).toEqual(theirs);
-  });
-
-  // The recording is dropped too. Only a finished battle takes it, and a fight
-  // the server deals starts none of its own, so left where it was it went out
-  // with the newcomer's next one.
-  it('drops the recording of the battle', async () => {
-    await deal();
-    await handOver();
-    await press(button('← Menu'));
-    await press(button('Concede — counts as a loss'));
-    expect(container.textContent).toBe('Menu');
-    expect(takeHouseTape()).toBeNull();
   });
 
   // A walk-away booked while the save was still its own account's, whose page
@@ -540,7 +570,7 @@ describe('a battle whose save another account has taken over', () => {
       ['left', async () => {
         await lookBack();
         await press(button('← Menu'));
-        await press(button('Concede — counts as a loss'));
+        await confirmLeave();
       }],
       ['lost', async () => {
         await lookBack();

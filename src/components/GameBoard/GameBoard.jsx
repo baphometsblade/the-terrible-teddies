@@ -548,6 +548,10 @@ function syncLevelToServer() {
     .catch(err => console.error('Level sync failed:', err));
 }
 
+// Whether a save owned by `owner` is the one a game dealt for `dealtFor` came
+// from (saveStillBelongsTo, below, says why it may not be). Pure, for a render.
+const isOwnersGame = (dealtFor, owner) => dealtFor === null || owner === dealtFor;
+
 // Whether the save in the store is still the one a game was dealt from, given
 // the account it was dealt for. Asked before anything of a battle is booked or
 // sent, because a sign-in in another tab binds the device's one save to that
@@ -568,7 +572,7 @@ function saveStillBelongsTo(dealtFor) {
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
     useGameStore.persist?.rehydrate?.();
   }
-  return dealtFor === null || useGameStore.getState().ownerUserId === dealtFor;
+  return isOwnersGame(dealtFor, useGameStore.getState().ownerUserId);
 }
 
 // The result panel's figures, from what recordBattleResult reported (or
@@ -655,6 +659,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     dailyResult,
     dailyStreak,
     dailyBest,
+    ownerUserId: saveOwner,
   } = useGameStore();
 
   // Battle Pass cosmetics: premium card frames on the player's own cards (never
@@ -725,7 +730,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         }
       }
       const taunt = tauntRef.current;
-      verifyHouseResult(fight.ticketId, actions).then((receipt) => {
+      verifyHouseResult(fight.ticketId, actions, dealtForRef.current).then((receipt) => {
         if (!receipt || receipt.reason === 'early' || receipt.reason === 'slow') return;
         if (typeof spec.onVerified === 'function') spec.onVerified(receipt, taunt);
       }).catch(() => {});
@@ -980,10 +985,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const strand = useCallback(() => {
     strandedRef.current = true;
     abandonHandledRef.current = true;
-    // Its recording goes too. Only a finished battle takes it, and a fight the
-    // server deals starts none of its own, so it would have been sent with the
-    // newcomer's next one.
-    takeHouseTape();
   }, []);
   useEffect(() => {
     // Empty deps + reading the action through getState() means this effect never
@@ -1012,7 +1013,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       if (settleBrawl(false)) return;
       abandonHandledRef.current = true;
       if (!rewardRef.current.settled) {
-        settleRewardTicket(rewardRef.current, false, (id) => verifyHouseResult(id, []), closeRewardTicket).catch(() => {});
+        settleRewardTicket(rewardRef.current, false, (id) => verifyHouseResult(id, [], dealtForRef.current), closeRewardTicket).catch(() => {});
       }
       settleDaily(false);
       const stats = battleStatsRef.current;
@@ -1402,6 +1403,12 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     (async () => {
     barRef.current = { playerCut: 0, opponentCut: 0, playerTab: 0, opponentTab: 0 };
     fightRef.current = null;
+    // A recording left over goes first. Only a finished battle takes its own,
+    // so one that was left, taken away or stranded is still there, and a fight
+    // the server deals starts none: it would add its plays to the old one and
+    // send that in as its replay. Every fight begins here, however the last
+    // one ended.
+    takeHouseTape();
     const { currentDeck, difficulty: aiDifficulty, ownerUserId } = useGameStore.getState();
     dealtForRef.current = ownerUserId;
     const brawlSpec = brawlRef.current;
@@ -1418,7 +1425,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           difficulty: aiDifficulty,
           rule: ruleNow.id,
           nightly: dailyRef.current?.key || null,
-        }),
+        }, ownerUserId),
       );
     } else if (brawlSpec.matchId) {
       issued = await armRewardTicket(
@@ -1428,7 +1435,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           kind: 'ladder',
           match_id: brawlSpec.matchId,
           player_ids: committed.map((card) => card.id),
-        }),
+        }, ownerUserId),
       );
     }
     if (cancel) return;
@@ -1503,7 +1510,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         return;
       }
       if (brawlSpec && ladderResultPath(issued.deal) === 'verify') {
-        verifyHouseResult(issued.ticket_id, [{ t: 'mulligan', toss: [] }, { t: 'concede' }]).catch(() => {});
+        verifyHouseResult(issued.ticket_id, [{ t: 'mulligan', toss: [] }, { t: 'concede' }], ownerUserId).catch(() => {});
         brawlSettledRef.current = true;
         abandonHandledRef.current = true;
         startBattleLog(['The deck would not lock. The fight is a loss.']);
@@ -1703,7 +1710,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           battleStatsRef.current.cardsPlayed,
           battleStatsRef.current.damageTaken
         );
-        settleRewardTicket(rewardRef.current, true, (id) => verifyHouseResult(id, fightRef.current?.actions || []), closeRewardTicket).catch(() => {});
+        settleRewardTicket(rewardRef.current, true, (id) => verifyHouseResult(id, fightRef.current?.actions || [], dealtForRef.current), closeRewardTicket).catch(() => {});
         settleOneMore(true);
         const { coinsGain } = result;
         setBattleRewards(rewardsFrom(result, battleStatsRef.current));
@@ -1761,7 +1768,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         settleRewardTicket(
           rewardRef.current,
           Boolean(fightRef.current?.ticketId),
-          (id) => verifyHouseResult(id, fightRef.current?.actions || []),
+          (id) => verifyHouseResult(id, fightRef.current?.actions || [], dealtForRef.current),
           closeRewardTicket,
         ).catch(() => {});
         settleOneMore(false);
@@ -3591,6 +3598,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
             mode={leaveMode}
             // Its way out is "← Sign in", back to the sign-in screen.
             practice={practice}
+            // Asked of the store as it is drawn: the sign-in that changes the
+            // answer can come from another tab with the question already up.
+            stranded={!isOwnersGame(dealtForRef.current, saveOwner)}
             // A ladder brawl is settled on the ladder (settleBrawl) and never
             // touches the win streak, so its loss ends none.
             streak={brawl ? 0 : currentWinStreak}

@@ -24,6 +24,8 @@ export function noteHouse(seat, note) {
   tape.notes.push({ s: seat, ...note });
 }
 
+// Hands the recording over and keeps nothing. The board asks when a fight is
+// finished, and again at every deal, to drop one whose fight never was.
 export function takeHouseTape() {
   const current = tape;
   tape = null;

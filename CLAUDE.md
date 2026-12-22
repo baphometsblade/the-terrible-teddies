@@ -427,7 +427,8 @@ Deck Builder's and GameBoard's `requestLeave()`, which ask before dropping
 unsaved deck edits — a deck that is neither the battle deck nor a saved one —
 or a live battle), and `DialogLoader` holds Back and Escape
 for a dialog whose chunk is still in flight, so giving up on the spinner
-closes the dialog it stands for. One entry, never one per layer: per-layer
+closes the dialog it stands for (after 6 s it also shows a "Not now" button,
+over a screen as well as a dialog; never while a payment is being checked). One entry, never one per layer: per-layer
 entries broke on stacked layers (one layer's `history.back()` popstate closed
 the next) and raced pushes against pending backs. Leaving the page from a
 guard (the Shop's Stripe redirect) replaces the guard through the Navigation
@@ -446,7 +447,11 @@ moves toasts off the dialog's controls). `src/lib/screenFocus.js`'s
 the player has put it, and not while a dialog is open. The ladder
 (`SocialHouse`) opens and closes only through `useSocialDialog` (`src/hooks/`):
 a dare, a room link or a brawl's receipt is news for one opening, so closing it
-forgets what it was opened for. `document.title`
+forgets what it was opened for. A receipt goes only once the ladder has drawn it
+(`noteReceiptShown`): one whose ladder failed to load, or was closed while it
+was still counting, waits for the next opening. It is shown only to the account
+whose brawl it was: one still unread, or not in yet, when that account signs out
+is dropped. `document.title`
 follows the screen (`SCREEN_TITLES` in App).
 
 index.html opts into `viewport-fit=cover` with a black-translucent status bar,
@@ -715,9 +720,25 @@ reach a game in progress; `GameBoard.test.jsx` and `e2e/smoke.spec.js` pin it.
 
 **A battle belongs to the account it was dealt for** (`saveStillBelongsTo`,
 asked before anything of it is booked or paid). When another tab signs someone
-else in, the board says so and books nothing; a hidden tab re-reads the save
-before it asks, because its own copy can be older. `GameBoard.twoTabs.test.jsx`
-pins it.
+else in, the board books nothing, and its leave question says so instead of
+naming the streaks in the store, which are the other account's by then; a
+hidden tab re-reads the save before it asks, because its own copy can be
+older. `GameBoard.twoTabs.test.jsx` pins it.
+
+**So does its server ticket.** A fight the server dealt is paid by a replay
+(`src/lib/houseClient.js`), and the server knows a ticket only to the account
+it was issued to. The deal is asked for, and the result sent, for the account
+dealt for, never under another's session. A result is put in localStorage
+(`terrible-teddies-house-reward`) under that account before it is sent, each
+account with its own cap, and goes once the server has answered. Until then it
+is sent again after a wait that doubles, up to an hour, for three days at most
+from when it was put there: the server prunes the ticket by then. A result sent
+twice is paid once (`apply_verified_house_reward` locks the ticket and answers
+with the first receipt). The next fight's deal closes the ticket of the one
+before, so a deal sends what is waiting first (`requestVerifiedHouseDeal`), and
+the sign-in does too (`useHouseRewards`), for a player who opens no fight. The
+Coin Doubler's and the night's share is a second call on the paid ticket; the
+row stays, marked `paid`, until that is answered.
 
 **Summoning sickness.** A creature cannot attack on the turn it arrives. It
 enters stamped `summoningSick` (shown as "Warming Up") and both per-turn flags
@@ -849,17 +870,37 @@ alone. **Howler is deliberately not in it**: its only importer is
 GameBoard chunk; grouped with confetti it downloaded with every dialog that
 celebrates, Daily Rewards' once-a-day auto-open included.
 
-The screens and dialogs are lazy-loaded via `React.lazy()`: `GameBoard`,
+The screens and dialogs are lazy-loaded via `lazyRetry()`: `GameBoard`,
 `DeckBuilder`, `TeddyCollection`, the nine dialogs (`Tutorial`,
 `CardPackOpening`, `PlayerStats`, `Settings`, `DailyRewards`, `Shop`,
 `BattlePass`, `Leaderboard`, `Challenges`) and `PurchaseSuccess`. GameBoard
 matters most: it is only reachable by tapping Battle, but a static import put
 it and its tail on the boot path for everyone, and dragged the `effects` chunk
 into index.html's modulepreload list. Further lazy edges: `cloudSave`
-(App, with the sign-in), `PasswordRecovery` (auth.jsx, a recovery landing
-only), `ForgotPassword` (Auth.jsx), the drawn achievement toast
+(App, with the sign-in), `houseClient` (App, at a sign-in with a fight's
+result still waiting; otherwise with GameBoard), `PasswordRecovery` (auth.jsx,
+a recovery landing only), `ForgotPassword` (Auth.jsx), the drawn achievement toast
 (`src/lib/achievementAnnouncements.js`, with the first unlock), and Daily
 Rewards' card reveal (the Card Packs module, only on a day that draws cards).
+
+**Never a bare `React.lazy`** (`lazyRetry.test.jsx` fails on one): it keeps a
+refused import for the life of the page, so a screen that one dropped request
+kept shut stayed shut. `lazyRetry` (`src/lib/lazyRetry.js`) asks once more by
+itself when the site answers (no step of that waits more than 5 s, since the
+player is behind a spinner; the files `BootScreen` covers are `patient` and
+wait for the second request as long as it takes, because that screen has its
+own hint and Reload), and the boundary that catches what is left
+(`DialogErrorBoundary`, or `ErrorBoundary` for the door and the game itself)
+calls the error's `renew()`, so Try again and the next tap ask afresh. When
+only a reload can bring the file (a deploy took it away, or a browser from
+before mid-2026 remembers the failure) the error says `reload` and the notice
+offers one. A reload is only ever a press, never automatic: the notice can
+stand over a payment being checked. App has taken a link's words off the
+address by then, so a screen opened by one puts them back first (`comeBackTo`
+in App, the boundary's `onReload`). Do not add `?retry=` to an import: the
+shared chunks a screen needs fail with it and are not retried, and a second
+copy of App or GameShell is a second store. The build keeps one stylesheet
+(`cssCodeSplit: false`), because Vite never asks twice for one that failed.
 
 `<Medallion>` (`src/components/ui/medallion.jsx`, on App's level-up toast)
 and `<BrassCoin>` (`src/components/ui/coin.jsx`, on TeddyCard's cost, and
