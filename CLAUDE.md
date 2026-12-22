@@ -711,22 +711,19 @@ redeemed for the first account that signs in after it (`useFriendInvite`,
 `src/hooks/useFriendInvite.js`; see Social identity and data export).
 
 **A deploy under an open tab.** Chunk names are hashed and the old ones are gone
-after a deploy, so a lazy import in a tab that predates it fails.
-`src/lib/chunkRecovery.js` answers Vite's `vite:preloadError` (production only;
-`watchForStaleChunks()` in `main.jsx` registers it before any lazy import) with
-one reload, `reloadForStaleChunk`, which does nothing while a screen holds what
-a reload would lose (`html[data-screen]` is `battle` or `deck`, or a Pub Brawl
-table is up: `PubBrawl` marks its own wrapper `data-screen="pub"`, never
-`<html>`, because `ConsentNotice` and index.css read the attribute there; a
-reload books a live battle's loss, drops an unsaved deck and forfeits a Pub
-Brawl match, whose state lives in the page) or while `navigator.onLine` is
-false, and runs at most once a minute (`CHUNK_RELOAD_GAP_MS`, sessionStorage
-`tt-chunk-reload`) so a chunk that is truly missing cannot loop. Where it holds
-back, `DialogErrorBoundary` shows the failure with "Reload game";
-`ErrorBoundary`'s Try Again cannot recover a failed lazy import. The document
-itself is never cached (`/` and `/index.html` are `no-cache` in `vercel.json`,
-which `cacheHeaders.test.js` holds, and in `netlify.toml`), so a reload after a
-deploy asks for the new chunk names.
+after a deploy, so a lazy import in a tab that predates it fails. `lazyRetry`
+(`src/lib/lazyRetry.js`, see Code Splitting) asks whether the site answers and
+asks for the file once more, and marks what still will not come `reload`: the
+notice (`DialogErrorBoundary`) then offers Reload, and a reload is never taken
+without a press, because a reload books a live battle's loss, drops an unsaved
+deck and forfeits a Pub Brawl match, whose state lives in the page, and the notice
+can stand over a payment being checked. (An earlier version reloaded by itself on
+Vite's `vite:preloadError`, where that cost nothing; it also reloaded a page whose
+connection had only dropped, into the browser's offline page, and was taken out
+for this.) `ErrorBoundary`'s Try Again cannot recover a failed lazy import. The
+document itself is never cached (`/` and `/index.html` are `no-cache` in
+`vercel.json`, which `cacheHeaders.test.js` holds, and in `netlify.toml`), so a
+reload after a deploy asks for the new chunk names.
 
 **A ping's tap.** `public/sw.js` answers `notificationclick` by posting
 `{ type: 'open-url', url }` to the first open window and focusing it, and opens a
@@ -2197,21 +2194,21 @@ Don't re-add either without a consumer.
 
 Where it stands (`npm run build` of the merged tree with the door fetching the
 game beside the shell, 22 December 2026, Vite 7.3.8; Vite's own raw / gzip
-figures). What the page itself loads: `index-*.js` 43.49 / 16.12 kB, with `react`
+figures). What the page itself loads: `index-*.js` 43.72 / 16.26 kB, with `react`
 142.41 / 45.83 on the modulepreload list, and `index.html` 18.52 / 6.18; CSS is
-158.53 / 27.59. What a returning player then fetches before the menu (the door
-asks for the shell and the game together): `GameShell` 6.31 / 2.57 and `App`
-153.48 / 54.98 with what it imports statically (`gameStore` 116.91 / 38.95,
+159.54 / 27.88. What a returning player then fetches before the menu (the door
+asks for the shell and the game together): `GameShell` 6.37 / 2.58 and `App`
+155.16 / 55.41 with what it imports statically (`gameStore` 117.14 / 39.03,
 `animations` 114.76 / 37.92, `ui` 29.55 / 10.04 and small shared chunks such as
 `seasons`, `AuthField`, `medallion`, `NeonSign` and `paymentProvider`, each under
-8 kB), and what the two share: `useSupabaseAuth` 13.39 / 5.74 and `supabase`
+8 kB), and what the two share: `useSupabaseAuth` 15.12 / 6.51 and `supabase`
 128.73 / 32.98.
 
-On demand: `GameBoard` (Howler inside) 194.14 / 65.98, `TheDoor` 7.03 / 3.14
-(only a device with no answer), `SocialHouse` 45.14 / 13.26, `Shop` 35.07 /
-11.33, `Settings` 31.01 / 10.20, `PubBrawl` 15.65 / 5.59, `PurchaseSuccess`
-12.91 / 4.50, `cloudSave` 20.26 / 7.76, `effects` 10.67 / 4.28, the push client
-5.16 / 2.18, `LegalPage` 6.01 / 2.57, `RealtimeClient` 57.29 / 16.89, `sentry`
+On demand: `GameBoard` (Howler inside) 193.49 / 65.82, `TheDoor` 7.03 / 3.14
+(only a device with no answer), `SocialHouse` 46.54 / 13.74, `Shop` 35.07 /
+11.34, `Settings` 30.90 / 10.14, `PubBrawl` 15.65 / 5.60, `PurchaseSuccess`
+12.94 / 4.51, `cloudSave` 20.25 / 7.79, `effects` 10.67 / 4.28, the push client
+5.19 / 2.20, `LegalPage` 6.01 / 2.57, `RealtimeClient` 57.29 / 16.89, `sentry`
 146.69 / 50.73, `web-vitals` 8.92 / 3.36 and `posthogClient` 227.13 / 75.80 (the
 last three behind their gates). The Supabase URL and key are inlined into the
 entry (the feature-flag fetch) and into the chunk that holds the client, so a

@@ -190,11 +190,11 @@ bundle it loaded: a tab, or an installed home-screen window, that was open
 before the deploy can run the old one for days. A page loaded afresh gets the
 new one, because the document is served `no-cache` (`vercel.json`) and the
 service worker is network-first for pages and keeps no bundle (`public/sw.js`).
-A tab that asks for a chunk the new deploy no longer has gets the dialog's
-"Reload game", and the game also reloads itself, at most once a minute, never on
-the battle, deck or Pub Brawl table screens (a reload there would lose the
-battle or the match) and never while the browser is offline
-(`src/lib/chunkRecovery.js`). Plan for both bundles being live at once.
+A tab that asks for a chunk the new deploy no longer has gets a notice that says
+the screen needs a fresh copy of the game, with Reload (`src/lib/lazyRetry.js`):
+the page never reloads by itself, because a reload on the battle, deck or Pub
+Brawl table screens would lose the battle or the match. Plan for both bundles
+being live at once.
 
 | State, and how you get there | What a player sees | Verdict |
 | --- | --- | --- |
