@@ -144,6 +144,32 @@ describe('results waiting for more than one account', () => {
     expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBeNull();
   });
 
+  // The session can change between two of them. The second went out as the
+  // newcomer's and came back "missing", which was put down to the first.
+  it('sends old rows only for the account the sending started with', async () => {
+    localStorage.setItem(HOUSE_QUEUE_KEY, JSON.stringify([
+      { ticketId: 'annas-1', actions: ACTIONS, at: Date.now() },
+      { ticketId: 'annas-2', actions: ACTIONS, at: Date.now() },
+    ]));
+    tickets({ 'annas-1': 'anna', 'annas-2': 'anna' });
+    const server = supabase.functions.invoke.getMockImplementation();
+    supabase.functions.invoke.mockImplementationOnce(async (...args) => {
+      const receipt = await server(...args);
+      signIn('bert');
+      return receipt;
+    });
+    signIn('anna');
+    await flushHouseRewards({ force: true });
+    expect(asked()).toEqual(['annas-1']);
+    expect(queued().map((row) => row.ticketId)).toEqual(['annas-2']);
+
+    signIn('anna');
+    expect(houseRewardsWaiting('anna')).toBe(true);
+    await flushHouseRewards({ force: true });
+    expect(asked()).toEqual(['annas-1', 'annas-2']);
+    expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBeNull();
+  });
+
   // Every try used to restart the three days, and the wait never grew, so one
   // result the server kept failing on was sent every 16 seconds for good.
   it('lets go of a result three days after it was won, however often it was tried', async () => {

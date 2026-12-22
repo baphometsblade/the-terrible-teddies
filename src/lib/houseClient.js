@@ -111,10 +111,12 @@ function retryLater(ticketId) {
 export async function verifyHouseResult(ticketId, actions, forUserId = null) {
   if (!ticketId) return null;
   remember(ticketId, actions, forUserId);
-  return sendResult(ticketId, actions, forUserId);
+  return sendResult({ ticketId, actions, owner: forUserId }, forUserId);
 }
 
-async function sendResult(ticketId, actions, forUserId) {
+// `forUserId` is who the row is sent for: its owner, or for one that names
+// nobody the account that is trying it.
+async function sendResult({ ticketId, actions, owner }, forUserId) {
   let data = null;
   try {
     data = await invoke({ op: 'verify', ticket_id: ticketId, actions }, forUserId);
@@ -128,9 +130,12 @@ async function sendResult(ticketId, actions, forUserId) {
     return data;
   }
   // The server has no such ticket for the account that asked. For a result
-  // that does not say whose it is, that settles only that it is not theirs
-  // (flushHouseRewards notes it), so it stays for the one that earned it.
-  if (data.reason === 'missing' && !forUserId) return data;
+  // that does not say whose it is, that settles only that it is not theirs, so
+  // it stays for the one that earned it.
+  if (data.reason === 'missing' && !owner) {
+    editRow(ticketId, (row) => ({ ...row, notFor: [...(row.notFor || []), forUserId] }));
+    return data;
+  }
   editRow(ticketId, () => null);
   // The replay paid the base. The doubler and the night scale, if either is
   // due, are a second grant that ignores any amount this client would name.
@@ -155,12 +160,9 @@ export async function flushHouseRewards({ force = false } = {}) {
   writeQueue(queue);
   const due = queue.filter((row) => maySendResult(row, uid)
     && (force || Date.now() >= (row.next ?? row.at + REWARD_RETRY_MS)));
-  for (const row of due) {
-    const receipt = await sendResult(row.ticketId, row.actions, row.owner ?? null);
-    if (receipt?.reason === 'missing' && !row.owner) {
-      editRow(row.ticketId, (kept) => ({ ...kept, notFor: [...(kept.notFor || []), uid] }));
-    }
-  }
+  // For the account this started with, all of them: the session can change
+  // between two, and the rest then stay (invoke).
+  for (const row of due) await sendResult(row, row.owner ?? uid);
 }
 
 function bindHideFlush() {
