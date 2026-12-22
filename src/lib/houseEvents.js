@@ -7,7 +7,7 @@ export const HOUSE_EVENTS = Object.freeze([
   {
     id: 'stag_do',
     name: 'Stag Do',
-    blurb: 'His last night of freedom. One fight pays half again.',
+    blurb: 'The groom has lost his trousers and his ring. One fight pays half again.',
     xp: 3,
     xpDen: 2,
     coins: 3,
@@ -17,7 +17,7 @@ export const HOUSE_EVENTS = Object.freeze([
   {
     id: 'ladies_night',
     name: 'Ladies’ Night',
-    blurb: 'The room is theirs. One fight pays double coins.',
+    blurb: 'Bring singles. The firemen are not firemen. One fight pays double coins.',
     xp: 1,
     xpDen: 1,
     coins: 2,
@@ -27,7 +27,7 @@ export const HOUSE_EVENTS = Object.freeze([
   {
     id: 'last_orders',
     name: 'Last Orders',
-    blurb: 'Tuesday belongs to Chuck. One fight pays half again.',
+    blurb: 'Chuck is shirtless and it is only Tuesday. One fight pays half again.',
     xp: 3,
     xpDen: 2,
     coins: 3,
@@ -37,7 +37,7 @@ export const HOUSE_EVENTS = Object.freeze([
   {
     id: 'happy_hour',
     name: 'Happy Hour',
-    blurb: 'Five till eight. One fight pays double XP.',
+    blurb: 'Five till eight. The longest anyone here has lasted. One fight pays double XP.',
     xp: 2,
     xpDen: 1,
     coins: 1,
@@ -54,7 +54,7 @@ export const HOUSE_EVENTS = Object.freeze([
 export const CHRISTMAS_PARTY = Object.freeze({
   id: 'naughty_list',
   name: 'Naughty List Night',
-  blurb: 'The office party took the back room. One fight pays half again.',
+  blurb: 'The stationery cupboard is locked and giggling. One fight pays half again.',
   xp: 3,
   xpDen: 2,
   coins: 3,

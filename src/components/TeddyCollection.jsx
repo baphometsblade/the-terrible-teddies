@@ -23,6 +23,7 @@ import VaultMark from './VaultMark';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { CLEARANCE, isKeyboardFocus, revealBetween } from '@/lib/keepClear';
 import CollectionBook from './CollectionBook';
+import { pictureCaption } from '@/data/pictureCaptions';
 import { cardMatchesQuery } from '@/lib/cardQuery';
 
 // Collection sorts and lists rarest-first.
@@ -213,27 +214,40 @@ const CardDetailDialog = ({ cards, index, onIndex, onClose }) => {
             control, so no hover lift and no pointer. No drop-shadow filter:
             the foil sweeps under it, and a filter over moving content is
             redrawn every frame; the card's own shadow seats it. */}
-        <div
-          aria-hidden="true"
-          data-card-hero=""
-          className="pointer-events-none relative shrink-0"
-          style={{ zoom: HERO_ZOOM }}
-        >
-          <TeddyCard
-            teddy={card}
-            dimmed={!card.owned}
-            lift={false}
-            artVariant={fullArt ? 'full' : 'thumb'}
-            artLoading="eager"
-          />
-          {!card.owned && (
-            <div className="absolute inset-0 grid place-items-center">
-              <span className="grid h-9 w-9 place-items-center rounded-full bg-night-950/85 ring-1 ring-white/15 shadow-[0_6px_14px_-4px_rgba(0,0,0,0.8)]">
-                <Lock className="h-4 w-4 text-plush-200" strokeWidth={2.4} />
-              </span>
-            </div>
-          )}
-        </div>
+        <figure className="flex w-full shrink-0 flex-col items-center sm:w-auto">
+          <div
+            aria-hidden="true"
+            data-card-hero=""
+            className="pointer-events-none relative shrink-0"
+            style={{ zoom: HERO_ZOOM }}
+          >
+            <TeddyCard
+              teddy={card}
+              dimmed={!card.owned}
+              lift={false}
+              artVariant={fullArt ? 'full' : 'thumb'}
+              artLoading="eager"
+            />
+            {!card.owned && (
+              <div className="absolute inset-0 grid place-items-center">
+                <span className="grid h-9 w-9 place-items-center rounded-full bg-night-950/85 ring-1 ring-white/15 shadow-[0_6px_14px_-4px_rgba(0,0,0,0.8)]">
+                  <Lock className="h-4 w-4 text-plush-200" strokeWidth={2.4} />
+                </span>
+              </div>
+            )}
+          </div>
+          {/* The gallery label: a joke about the picture, where the line beside
+              it is about the bear. Real text, so a screen reader gets it too.
+              Beside the stats (sm up) it is zero wide and stretched to the
+              card, so a long one wraps under the picture rather than widening
+              the column. */}
+          <figcaption
+            data-picture-caption=""
+            className="mt-3 max-w-[18rem] text-balance text-center sm:w-0 sm:min-w-full sm:max-w-none text-[13px] italic leading-snug text-plush-300"
+          >
+            {pictureCaption(card)}
+          </figcaption>
+        </figure>
 
         <div className="w-full min-w-0 flex-1">
           <FlavorLine card={card} />

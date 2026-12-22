@@ -4,8 +4,8 @@
 export const PLAQUE_DAILY_COINS = 10;
 
 export const PLAQUES = Object.freeze([
-  { id: 'plaque_10', level: 10, name: 'Third Date', line: 'You came back. The room noticed.', coins: 200 },
-  { id: 'plaque_25', level: 25, name: 'Regular Problem', line: 'They stopped asking if you are lost.', coins: 500 },
+  { id: 'plaque_10', level: 10, name: 'Third Date', line: 'You came back. So did the rash.', coins: 200 },
+  { id: 'plaque_25', level: 25, name: 'Regular Problem', line: 'They stopped asking if you are lost. They ask if you have finished.', coins: 500 },
   { id: 'plaque_50', level: 50, name: 'House Rules', line: 'A rule has your name. In lipstick.', coins: 1000 },
 ].map((row) => Object.freeze(row)));
 

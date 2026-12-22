@@ -128,7 +128,7 @@ const BackRoom = ({ onClose }) => {
           <div className="mt-5 space-y-3">
             <Block title={live ? live.name : 'A quiet night'}>
               <p className="mt-1 text-sm text-plush-200">
-                {live ? live.blurb : 'Nothing special is on. Come back when the room is louder.'}
+                {live ? live.blurb : 'Nothing special is on. Everyone is at home with the person they married.'}
               </p>
               {live?.preview && (
                 <p className="mt-2 text-sm text-plush-300">The room is dressed. The payout waits for the server.</p>

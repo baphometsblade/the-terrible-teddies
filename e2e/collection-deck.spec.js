@@ -243,6 +243,17 @@ test.describe('card detail', () => {
     const flavor = await page.evaluate(async () => (await import('/src/stores/gameStore.js')).ALL_CARDS.find((c) => c.name === 'Shit-Talk Sally').description);
     await expect(d.locator('p', { hasText: flavor })).toHaveText(flavor);
 
+    // The gallery label under the picture: the card's caption, no wider than
+    // the card it belongs to.
+    const caption = await page.evaluate(async () => {
+      const { ALL_CARDS } = await import('/src/stores/gameStore.js');
+      const { pictureCaption } = await import('/src/data/pictureCaptions.js');
+      return pictureCaption(ALL_CARDS.find((c) => c.name === 'Shit-Talk Sally'));
+    });
+    const label = d.locator('[data-picture-caption]');
+    await expect(label).toHaveText(caption);
+    expect((await label.boundingBox()).width).toBeLessThanOrEqual((await hero.boundingBox()).width + 1);
+
     // The blue stat is HP, as the card's own badge names it (and the
     // tutorial and the battle log); the stat sheet called it Defense.
     const hp = d.locator('dt', { hasText: /^HP$/ }).locator('..').locator('dd > span').first();

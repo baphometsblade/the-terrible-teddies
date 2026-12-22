@@ -5,9 +5,9 @@ const KEY = 'terrible-teddies-house-rule';
 
 export const HOUSE_RULES = [
   { id: 'standard', label: 'House', blurb: 'No extras. Just the night.', hp: 0, energy: 0, damage: 0, boss: false, chuckHp: 0 },
-  { id: 'openBar', label: 'Open bar', blurb: 'One more energy. Try to behave.', hp: 0, energy: 1, damage: 0, boss: false, chuckHp: 0 },
-  { id: 'rough', label: 'Rough trade', blurb: 'Every hit lands one harder.', hp: 0, energy: 0, damage: 1, boss: false, chuckHp: 0 },
-  { id: 'twoDrink', label: 'Two drinks', blurb: 'Both of you start on 20.', hp: -10, energy: 0, damage: 0, boss: false, chuckHp: 0 },
+  { id: 'openBar', label: 'Open bar', blurb: 'One more energy. Fewer clothes by nine.', hp: 0, energy: 1, damage: 0, boss: false, chuckHp: 0 },
+  { id: 'rough', label: 'Rough trade', blurb: 'Every hit lands one harder. Moaning is optional.', hp: 0, energy: 0, damage: 1, boss: false, chuckHp: 0 },
+  { id: 'twoDrink', label: 'Two drinks', blurb: 'Both of you start 10 down. Cheap dates.', hp: -10, energy: 0, damage: 0, boss: false, chuckHp: 0 },
   { id: 'boss', label: 'Boss night', blurb: 'Donna works the door, and she mends him.', hp: 0, energy: 0, damage: 0, boss: true, chuckHp: 10 },
 ];
 

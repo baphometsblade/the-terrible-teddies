@@ -47,7 +47,7 @@ export const LAST_ORDERS_CARDS = [
     cost: 3,
     ability: 'rush',
     rarity: 'uncommon',
-    description: 'She sends the last pour down the bar. It arrives already in trouble.',
+    description: 'Long neck, firm grip, finishes with a shake. She also makes cocktails.',
   },
   {
     id: 'lo-on-the-house',
@@ -86,7 +86,7 @@ export const LAST_ORDERS_CARDS = [
     cost: 4,
     ability: 'hungover',
     rarity: 'rare',
-    description: 'One beautiful throw at the door. Then he needs a lie and a minute.',
+    description: 'One beautiful throw at the door. Then he needs ten minutes and a sandwich.',
   },
   {
     id: 'lo-lights-down',
@@ -99,7 +99,7 @@ export const LAST_ORDERS_CARDS = [
     cost: 4,
     ability: 'blackout',
     rarity: 'rare',
-    description: 'The lights drop. She swings at whoever the dark puts under her paws.',
+    description: 'She flagged the saucer down herself, asked for the probe, and gave it three stars.',
   },
   {
     id: 'lo-cut-the-line',
@@ -125,7 +125,7 @@ export const LAST_ORDERS_CARDS = [
     cost: 5,
     ability: 'fury',
     rarity: 'epic',
-    description: 'Every refusal puts a knot in her jaw. By the third, she is smiling.',
+    description: 'Nine rounds upstairs, twelve in the ring. She is the only one still standing.',
   },
   {
     id: 'lo-owners-round',
