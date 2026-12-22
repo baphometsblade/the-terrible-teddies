@@ -56,13 +56,14 @@ looks like. The rest says how to avoid the bad one.
 This is written for someone with the Supabase dashboard, the Vercel dashboard,
 GitHub and a terminal on this repository. It needs no code changes.
 
-**Some of `main`'s work may already be on the project.** `main` kept being
-deployed while the wave was built: if GitHub Actions ran for this account, each
-push to `main` that touched `supabase/migrations/**` or `supabase/functions/**`
-started the Deploy Supabase workflow, which applies every migration the project
-does not list and deploys every function. The project can therefore hold
-`main`'s economy already (its seven migrations and `verify-house-reward`) and
-none of the wave's, or hold none of the 30. The two lines of work meet in one
+**Some of `main`'s work may already be on the project.** Whether `main` was
+deployed while the wave was built is for you to find out (part A). If GitHub
+Actions ran for this account, each push to `main` that touched
+`supabase/migrations/**` or `supabase/functions/**` started the Deploy Supabase
+workflow, which applies every migration the project does not list and deploys
+every function; so does a run of the script by hand. The project can therefore
+hold `main`'s economy already (its seven migrations and `verify-house-reward`)
+and none of the wave's, or hold none of the 30. The two lines of work meet in one
 function, `sync_battle_result`, which both rewrote, and the project ends on the
 right body only if the files it lacks are applied together, in one run. B1 and
 B3 say what the project holds, and part C says what each answer means for the
@@ -200,7 +201,7 @@ battle or the match) and never while the browser is offline
 | 2. Old client (cached bundle), new database and functions. The normal state for days after the client ships. | The Friends search label "A name, or a Discord handle" finds nobody for a partial handle, because a handle now matches only whole, or for a pal (`150200`); suggestion and request rows no longer carry a Discord name, which an old client copes with (no crash). A gang named after the house (The House, Support, Admin) is refused with the server's own sentence, "That name is spoken for" (`170000`). Replay saves from an old client still land, with the nickname cleaned on the server. Pub Brawl moves are unchanged: old clients send intents the new functions accept. A deck the ownership check refuses shows the server's own refusal line; a retryable server error from that check shows the generic line "The queue did not take that." Notification taps from an old service worker only focus the window. | Expected. It fades as bundles refresh. |
 | 3. New functions, old database. You deployed part D before part C. | Pub Brawl: every emote answers "slow" (HTTP 429) until `120300`; an invite is filled by the function as before until `120400`; the sweep reports `orphans: 0` until `120000`. Replays: every save answers "server" and stores nothing, so the player is not offered Watch, until `140100` (the function's log then says `replay_throttle missing: apply 20261212140100 before deploying replay`); Stop sharing answers "server" until `140400`. `verify-house-reward` refuses every deal (there is no `lock_reward_deal`) until `20261214120000`, and every ladder deal until `20261215120000`, and the client then deals the fight itself (row 5). Push: either order is safe. Stripe checkout is shut unless `PAYMENT_PROVIDER` is `stripe`. | Avoid. Part C first. |
 | 4. New database, old functions. Between part C and part D, and the one you want to sit in. | No visible change for an old client. The old Pub Brawl function's second call, to the invite fill, answers "missing" and is ignored; the old function stores each move's intent, which the new size check refuses only above 2048 bytes (ordinary moves are tens of bytes). The old `replay` function never asks for the save pace, so saves work, uncapped by the function but capped by the database's own star and share limits. A new client has no `verify-house-reward` to ask: row 5. | Safe for as long as you like. |
-| 5. The economy, either way round. **a.** A new client over a project that lacks `20261214120000` onward, or `verify-house-reward`. **b.** An old client (a bundle from before `main`'s economy) over the finished server. | **a.** Nothing on screen changes. No deal is ever locked, so every fight is dealt and played on the device and the server replays none. Where the migrations are missing too, the daily and morning bonuses and the Coin Doubler are granted on the device alone (the client keeps its own grant when the call is missing, `src/lib/coinGrantClient.js`), and the account stores each save as the old `put_player_save` receives it. **b.** Its fights carry no locked deal, so they take the older, attested path (the pack-win counter, the ladder's capped report). The coin figure it sends with a result is ignored. Each save it uploads is held to the server's ledgers and the daily allowance, which an honest player does not exceed (`20261215200000`, `20261222120000`). | **a.** Avoid: the economy's point is that the server proves the fight, and until it is in place a result is the client's word. Part C and part D first. **b.** Expected, and it fades as bundles refresh. The older path stays in the SQL until a later release removes it (`TODO(house-reward)` and `TODO(ladder-legacy)` in `20261214120000` and `20261215120000`). Until `20261222120000` is in, the rewards no ledger knows (Battle Pass tiers, challenges, achievements) are missing from the account's copy and so from a second device: apply it with `20261215200000`. |
+| 5. The economy, either way round. **a.** A new client over a project that lacks `20261214120000` onward, or `verify-house-reward`. **b.** An old client (a bundle from before `main`'s economy) over the finished server. | **a.** Nothing on screen changes. No deal is ever locked, so every fight is dealt and played on the device and the server replays none. Where the migrations are missing too, the daily and morning bonuses and the Coin Doubler are granted on the device alone (the client keeps its own grant when the call is missing, `src/lib/coinGrantClient.js`), and the account stores each save as the old `put_player_save` receives it. **b.** Its fights carry no locked deal, so they take the older, attested path (the pack-win counter, the ladder's capped report). The coin figure it sends with a result is ignored. Each save it uploads after the account's first is held to the server's ledgers and the daily allowance, which an honest player does not exceed (`20261215200000`, `20261222120000`). | **a.** Avoid: the economy's point is that the server proves the fight, and until it is in place a result is the client's word. Part C and part D first. **b.** Expected, and it fades as bundles refresh. The older path stays in the SQL until a later release removes it (`TODO(house-reward)` and `TODO(ladder-legacy)` in `20261214120000` and `20261215120000`). Until `20261222120000` is in, the rewards no ledger knows (Battle Pass tiers, challenges, achievements) are missing from the account's copy and so from a second device: apply it with `20261215200000`. |
 
 Any other combination is the union of two rows. The unlisted sixth case, a new
 client with new everything, is the goal.
@@ -594,9 +595,12 @@ group by 1;
 
 Stripe checkout session ids begin `cs_`; for a CCBill sale `stripe_session_id`
 holds CCBill's transaction id (the column keeps its Stripe-era name). An empty
-result means nothing has ever been bought, which is also the answer that
-"Keep what players earn on their account" (section 1) asks for before
-`20261222120000` goes in: its gem books assume nobody has bought gems yet.
+result means nothing has ever been bought. `20261222120000` does not need that
+answer: it folds the gems bought since each wallet's mark into that wallet's gem
+books, and what it leaves alone is a refund or reversal from before it ran, so
+the sales to look at before it goes in are those whose status is no longer
+`completed` ("Keep what players earn on their account", section 1, has the
+query).
 
 **B7. The Pub Brawl clock and the extensions it needs.**
 
@@ -655,9 +659,16 @@ header says "coins the account had already uploaded are kept", and from then on
 only a spend lowers them and only a gain the server's ledgers or the daily
 allowance explain raises them. It does not ask whether a balance was earned, so
 a balance typed into a save before the server checked uploads is kept with the
-rest. The first query counts the saves and shows the largest balances; the
-second names the five largest, so you can look at those accounts before the file
-runs. Both only read, and both tolerate a save whose balance is not a number.
+rest. So is the balance in the first save an account uploads after the file has
+run: `put_player_save` takes that upload as the account's baseline too (the
+file's header: the first upload of an account that has never had a server save
+"is the baseline, including its coin balance"). It is clamped only to a ceiling
+for each field (2,000,000,000 coins or gems, 100,000,000 XP, 100,000 of a pack
+tier), and the daily allowance does not cut it. No probe can count those ahead
+of time. The first query counts the saves there are now and shows the largest
+balances; the second names the five largest, so you can look at those accounts
+before the file runs. Both only read, and both tolerate a save whose balance is
+not a number.
 
 ```sql
 select count(*) as saves,
@@ -727,7 +738,7 @@ column says which, and B3b is the check.
 | `20261215120000_ladder_ghost_replay` | Kind `ladder` rides the same ticket, lock and apply functions: a ladder fight against a saved deck is paid after `verify-house-reward` replays it from the seed and the ghost deck the database locked, and `ladder_book_result` books the rating. A client that sends no locked deal still reports on its word (`report_ladder_result`, with the same floor, 24-win cap and daily rating cap; `TODO(ladder-legacy)` in the file). Schedules `reward-ticket-prune` (04:40 UTC). | Not at apply. The nightly prune deletes closed tickets older than 30 days and open tickets with no receipt after two. Replaces the `reward_tickets_kind` check so that it allows `ladder`. | After `20261214120000`, and with `20261215130000`, without which every verified ladder result fails. Run alone over a finished project it puts an older `ladder_book_result` back (below). |
 | `20261215130000_ladder_book_rate_limit_user` | Hotfix: `ladder_book_result` limits against the player it is booking and not `auth.uid()`, which is empty when the replay books it as the service role. Before it, every verified ladder result raised "not signed in" and the function answered `pay`. | No. | Straight after `20261215120000`. |
 | `20261215190000_server_coin_grants` | The database works out the coins. `sync_battle_result` still takes the client's coin argument so a cached client matches, and ignores it: the coins are the fight formula, doubled only inside a Coin Doubler span the database sold, and scaled by a night once per player per period. New `claim_daily_bonus`, `claim_morning_bonus` and `claim_verified_fight_bonus` (none takes an amount) and `extend_coin_doubler` (25 gems for 24 hours, from bought gems only: earned gems that exist only in a save cannot open a span). Three tables for them (`coin_grant_state`, `timed_coin_grants`, `coin_doubler_spans`), none readable by a client role. It redefines `sync_battle_result`: see below this table. | No. | Before the client that calls the new functions (the file says so). A cached client keeps working: it is never given these coins, and its battle sync no longer adds the amount it asked for. |
-| `20261215200000_server_save_economy` | The cloud save stops trusting the browser's amounts. `put_player_save` cuts every upload down to what the server's ledgers explain (battles, verified fights, purchases, daily grants, pack receipts), logs what it cut in `save_tamper_log`, and keeps an HMAC of the accepted amounts in `economy_wallet`, with a key in `economy_mac_key` that no client role can read and no function returns. At most 30 saves a minute (`PT429`), 64 KiB each. A client that sends no mark, as the old ones do, is not treated as tampering. The daily and morning grants now credit `players.coins` through a trigger on `timed_coin_grants`. | Adds rows: one `economy_wallet` baseline for every existing cloud save, taking its amounts as they are now (B10). Changes no existing row. | After `20261215190000`. Apply `20261222120000` with it: the client this merge ships is written against both. The key is made once, inside the database (the file creates `pgcrypto` if it is missing), so it is a row that a dump or a restore of the database carries. |
+| `20261215200000_server_save_economy` | The cloud save stops trusting the browser's amounts. `put_player_save` cuts every upload after an account's first (that one is its baseline, B10) down to what the server's ledgers explain (battles, verified fights, purchases, daily grants, pack receipts), logs what it cut in `save_tamper_log`, and keeps an HMAC of the accepted amounts in `economy_wallet`, with a key in `economy_mac_key` that no client role can read and no function returns. At most 30 saves a minute (`PT429`), 64 KiB each. A client that sends no mark, as the old ones do, is not treated as tampering. The daily and morning grants now credit `players.coins` through a trigger on `timed_coin_grants`. | Adds rows: one `economy_wallet` baseline for every existing cloud save, taking its amounts as they are now (B10). Changes no existing row. | After `20261215190000`. Apply `20261222120000` with it: the client this merge ships is written against both. The key is made once, inside the database (the file creates `pgcrypto` if it is missing), so it is a row that a dump or a restore of the database carries. |
 | `20261222120000_save_allowance` | A daily allowance per account (`economy_allowance()`: 100,000 coins, 1,500 gems, 25,000 XP, 500 of each pack tier and 20 cards, among others) for the gains no ledger explains (Battle Pass tiers, challenges, level and plaque rewards, achievements, card stars), set above every reward in the game added together, so those rewards stay on the account and reach a second device. The gem books follow the save, and reading a save settles its gems and answers `gems_settled`. `writes` names each device's last upload, which is how a page that closed mid-send learns that it landed. What an upload loses over the allowance is logged as `allowance`. | Rewrites the gem books (`accepted`, the purchase mark and the gem bank) of the `economy_wallet` rows whose account has a `user_gems` row, once. No other table. | After `20261215200000`, which it alters. Before the gem shop opens for real money, and after the `purchases` check in section 1. Rewritten in place twice: an earlier text in the history is skipped for good (B3b). |
 | `20261222130000_sync_battle_result_keeps_its_brakes` | The one body of `sync_battle_result` that has everything: `20261215190000`'s locked-deal hold and server-computed coins and `20261212110200`'s two brakes (one counted result per 20 seconds, 200 in a 24-hour window), in the same places. Written for this merge: `main` never held it. | No. | Last of the four files that define `sync_battle_result`; the function is right only once it is in (below). Safe to run again alone. |
 | `20261222130100_export_server_economy` | `export_my_data` gains `rewards.coin_grants` (the coin grants, the streak and the Coin Doubler windows, without the nonce that made them) and `rewards.server_economy` (the accepted amounts and when they were anchored). `save_tamper_log`, the integrity mark and the clamp offsets stay out on purpose, and `left_out` says so; `scripts/check-migrations.sh` fails when a table keyed to an account is neither exported nor named as left out. | No. | After `20261212150300`, whose body it extends: run alone, `150300` puts the older export back (below). Safe to run again alone. |
@@ -1193,8 +1204,11 @@ first fights paid by `verify-house-reward`.
   `20261214120000`. This counts the last day's tickets by kind: `dealt` is the
   tickets whose deal was locked, `replayed` those the function accepted and paid,
   `dealt_not_replayed` those dealt and never paid (a fight still in play, or a
-  proof that never came or was refused), and `attested` those paid by the older
-  path, with no locked deal:
+  proof that never came or was refused), and `attested` the wins the older path
+  took on the client's word: a ticket with no locked deal that closed as a win.
+  Closing alone would not say so, because a ticket with no deal also closes
+  without a win, when a client closes it (`close_reward_ticket`) and when the
+  next fight's ticket supersedes it (`issue_reward_ticket`):
 
   ```sql
   select kind,
@@ -1203,7 +1217,7 @@ first fights paid by `verify-house-reward`.
          count(*) filter (where proof_hash is not null)                   as replayed,
          count(*) filter (where proof_hash is not null and won)           as replayed_wins,
          count(*) filter (where deal is not null and proof_hash is null)  as dealt_not_replayed,
-         count(*) filter (where deal is null and redeemed_at is not null) as attested
+         count(*) filter (where deal is null and won)                     as attested
   from public.reward_tickets
   where created_at > now() - interval '1 day'
   group by kind
@@ -1213,11 +1227,17 @@ first fights paid by `verify-house-reward`.
   `dealt` at 0 while players are fighting means no deal is being locked: the
   function or `20261214120000` is missing (part A, row 5a). `replayed` far below
   `dealt` means proofs are being refused; read `dealt_not_replayed` against
-  `dealt`, since an open fight is in it too. `attested` is the traffic of cached
-  clients (part A, row 5b), and the number to watch before the older paths are
-  removed (`TODO(house-reward)` and `TODO(ladder-legacy)` in `20261214120000` and
-  `20261215120000`). `reward-ticket-prune` deletes tickets past their windows
-  every night, so this table is a few days' record and not a ledger.
+  `dealt`, since an open fight is in it too. `attested` counts the wins sent
+  through `record_pack_win`, so it is the traffic of cached clients (part A, row
+  5b): the current client never calls it, and reports a fight with a locked deal
+  through `verify-house-reward`. It is the number to watch before the older house
+  path is removed (`TODO(house-reward)` in `20261214120000`), but it sees nothing
+  else of that path: a loss, a current client's fight whose deal never locked and
+  a ladder result with no locked deal (`TODO(ladder-legacy)` in
+  `20261215120000`, booked by `report_ladder_result`) leave no won ticket to
+  count. `reward-ticket-prune` deletes tickets past their windows every night, a
+  closed one 30 days after it closed and an open one with no receipt after two
+  days, so the table is about a month's record and not a ledger.
 - **The save economy's log.** `put_player_save` writes what it cut from an upload
   to `save_tamper_log`, with the reason `economy`, `timestamp`, `integrity` or
   `replay`, and since `20261222120000` `allowance`:
@@ -1232,10 +1252,14 @@ first fights paid by `verify-house-reward`.
 
   Read `allowance` first. An honest player does not reach it (it is set above
   every reward in the game added together), so rows from many accounts are not
-  expected, and rows from one account are an upload that asked for more than a
-  day of every reward at once. `economy` rows were written for ordinary rewards
-  too before that migration, so they say less. The table is the house's own
-  record and stays out of the data export on purpose.
+  expected. A row is one upload that asked for more than the day's cap of at
+  least one thing, and its `detail` lists what was held back under `refused`:
+  `coins`, `xp`, `seasonXP`, `cardPacks`, `premiumPacks`, `legendaryPacks` or
+  `gems` past their figures in `economy_allowance()`, `ownedCards` past 20 new
+  cards, `hasBattlePassPremium` when the day's gems had no room for the pass, or
+  `coinDoublerExpiresAt` more than 60 days out. `economy` rows were written for
+  ordinary rewards too before that migration, so they say less. The table is the
+  house's own record and stays out of the data export on purpose.
 - **The nightly jobs.** After the first night, pg_cron's own record says whether
   the three that prune ran:
 
@@ -1511,16 +1535,20 @@ header of `20261222130000` works the numbers out). What is left is the path with
 no locked deal, which a cached client takes. Decide when it goes: its branches
 carry `TODO(house-reward)` and `TODO(ladder-legacy)` and wait for "every shipped
 client locks a deal and cached copies of the old bundle are gone", and part H
-shows how much traffic still takes it (`attested`).
+counts the wins a cached client still sends through `record_pack_win`
+(`attested`), which is the part of that path a ticket shows.
 
 **The save's daily allowance.** `20261222120000` lets an upload gain, beyond
 what the ledgers explain, up to a day's worth of every reward in the game
 (`economy_allowance()`: 100,000 coins, 1,500 gems, 25,000 XP, 500 of each pack
 tier and 20 cards, among others). That keeps honest rewards on the account and
-brings them to a second device. Its price, as section 1 puts it, is that a
-balance typed into the browser gains at most a day's allowance a day, where the
-rule before gave it nothing, and that nothing worth money may be granted from a
-save alone. Earned gems cannot open a Coin Doubler span or buy Binder space
+brings them to a second device. Its price, as section 1 puts it, is that once an
+account has a first save, a balance typed into the browser gains at most a day's
+allowance a day, where the rule before gave it nothing, and that nothing worth
+money may be granted from a save alone. The first save is outside it: an
+account's first upload is its baseline and is kept as it is, up to a ceiling for
+each field, and so is the save an account already held when `20261215200000`
+ran (B10). Earned gems cannot open a Coin Doubler span or buy Binder space
 (both draw on bought gems), but they buy what the server does not see (the
 Battle Pass's Premium unlock is recorded only in the save). Decide whether that
 size and that day are the right trade; the way to shrink it is to give a reward
@@ -1809,19 +1837,21 @@ rather than overwriting another device's progress.
 Two limits worth knowing:
 
 - The save is the client's own state, but the server no longer stores it as
-  sent. Since `20261215200000` `put_player_save` cuts every upload down to what
-  the server's own ledgers explain (battles, verified fights, purchases, daily
-  grants, pack receipts), and `20261222120000` adds a daily allowance for the
-  gains no ledger knows (the next two sections); what it cuts is logged in
-  `save_tamper_log`. Paid gems are still minted only by the payment webhooks
+  sent. Since `20261215200000` `put_player_save` cuts every upload after an
+  account's first (which is the baseline, B10) down to what the server's own
+  ledgers explain (battles, verified fights, purchases, daily grants, pack
+  receipts), and `20261222120000` adds a daily allowance for the gains no ledger
+  knows (the next two sections); what it cuts is logged in `save_tamper_log`.
+  Paid gems are still minted only by the payment webhooks
   (Stripe's and CCBill's), in `user_gems`; the earned gems in a save are held to
   the ledgers and the allowance, not proved. Besides that correction the server
   reads the save for two deck checks, both believing it only so far: Pub Brawl's,
   as far as the account's age allows (`supabase/functions/_shared/pvpOwnership.js`),
   and `verify-house-reward`'s, which lets a player's side of a house or ladder
   fight hold the starter cards and the cards the save names. The server charges
-  the gems of a shortcut (`buy_convenience`); the other spends, such as the
-  Battle Pass's Premium unlock, are recorded only in the save.
+  the gems of a shortcut (`buy_convenience`) and of a Coin Doubler day
+  (`extend_coin_doubler`, 25 gems from bought gems); the other spends, such as
+  the Battle Pass's Premium unlock, are recorded only in the save.
 - The gem re-credit on a fresh browser is closed for an account once its
   save row exists. An account that has never synced (its first sign-in after
   this migration lands, on a fresh browser) still reconciles against a mark
@@ -1839,22 +1869,25 @@ clients fall back to local-only saves at their next sign-in, and the rows in
 **Apply this before opening the gem shop for real money.** The client may be
 deployed before or after it.
 
-`20261215200000_server_save_economy.sql` corrects every uploaded save to what
-the server's own ledgers can explain. They know battles, purchases, daily
-grants and pack receipts, but not Battle Pass tiles, challenges, level and
-plaque rewards, achievements or card stars, so all of those are missing from
-the account's copy. The client keeps them on the device that earned them; a
-second device never sees them, and a lost or cleared device loses them.
+`20261215200000_server_save_economy.sql` corrects every uploaded save after an
+account's first to what the server's own ledgers can explain. They know
+battles, purchases, daily grants and pack receipts, but not Battle Pass tiles,
+challenges, level and plaque rewards, achievements or card stars, so all of
+those are missing from the account's copy. The client keeps them on the device
+that earned them; a second device never sees them, and a lost or cleared device
+loses them.
 
 This migration lets the account keep them:
 
 - **A daily allowance per account** (`economy_allowance()`: 100,000 coins,
   1,500 gems, 25,000 XP, 500 of each pack, 20 cards) for gains the ledgers
   cannot explain, set above every reward in the game put together. An honest
-  player never meets it. A typed-in balance gets at most one day's worth a
-  day, where the rule before gave it nothing: that is the price of keeping
-  honest rewards, and the reason nothing worth money may be granted from a
-  save alone.
+  player never meets it. After an account's first save, a typed-in balance gets
+  at most one day's worth a day, where the rule before gave it nothing: that is
+  the price of keeping honest rewards, and the reason nothing worth money may be
+  granted from a save alone. The first save is not held to it: it is the
+  baseline the allowance is measured from, and the file's header says "a new
+  account's first save is taken as it is", up to a ceiling for each field (B10).
 - **Gem books that follow the save.** Purchases, shortcut charges, refunds and
   disputes are settled once, on the account, and `get_player_save()` /
   `put_player_save()` answer `gems_settled: true`. Before it, a chargeback's
@@ -1874,15 +1907,19 @@ migration also wrote for ordinary rewards.
 `scripts/check-migrations.sh` replays it on a scratch PostgreSQL 16 and asserts
 the behaviour above, forged balances included.
 
-First make sure nobody has bought gems yet:
+First look at how the sales stand:
 
 ```sql
-SELECT count(*) FROM public.purchases;
+SELECT status, count(*) FROM public.purchases GROUP BY 1;
 ```
 
-It should say 0. If it does not, look at any purchase that is no longer
-`completed` before going on: gems refunded before this migration are only taken
-back once the device that bought them opens the game again.
+Nothing has to be 0. The file's one-time update folds the gems bought since each
+wallet's mark into the gem books of the accounts that have a `user_gems` row, so
+a `completed` sale is counted. What it leaves alone is a refund or reversal from
+before it ran (`refunded` or `disputed`): nothing says whether the save had
+counted it, and counting it twice would be worse. Gems refunded before this
+migration are therefore only taken back once the device that bought them opens
+the game again, and a count of those above 0 is what to weigh before going on.
 
 To apply it, paste the whole file into the SQL editor and run it once, or use
 `npm run deploy:supabase -- --dry-run` and then the same without `--dry-run`
@@ -2205,9 +2242,14 @@ Point `ALLOWED_ORIGIN` (Supabase secret) at the deployed domain.
     no row, open the browser's network panel and read the answer to the call to
     `verify-house-reward`: `{"ok":false,"reason":...}` with `issue`, `lock` or
     `pay` usually means a migration of part C is missing (`pay` is what every
-    verified ladder result answered until `20261215130000`), and `deck` means the
-    account's save does not name a card in the deck (an account with no cloud
-    save yet can field starter cards only).
+    verified ladder result answered until `20261215130000`). `deck` is the
+    function refusing the cards, and it has more than one cause: a card that
+    neither the starter set nor the account's cloud save names (an account with
+    no cloud save yet can field starter cards only); a deck of fewer than 5 or
+    more than 30 cards, or a card the function's catalogue does not know (or,
+    in a house, practice or nightly deal, one it keeps for the house); a ladder
+    fight whose saved deck does not resolve to ten known cards; and, when it
+    replays a fight, a locked deal naming a card that its own catalogue lacks.
 
 ---
 
@@ -2275,15 +2317,18 @@ Point `ALLOWED_ORIGIN` (Supabase secret) at the deployed domain.
   unaffected; they come only from the webhooks. A fight the server dealt is the
   case that cannot be scripted this way, since it is paid only after the replay.
 - The cloud save is corrected on the server. `put_player_save` cuts each upload
-  down to what the account's ledgers explain, plus a daily allowance
-  (`economy_allowance()`), keeps the accepted amounts with an HMAC under a key in
-  `economy_mac_key` that no client role can read, and logs what it cut in
-  `save_tamper_log`. Editing a save therefore raises coins, gems, cards, XP and
-  packs by at most a day's allowance a day, and bought gems live in `user_gems`,
-  which no save write touches. The daily, morning and night coin grants and the
-  Coin Doubler are database rows (`timed_coin_grants`, `coin_doubler_spans`),
-  claimed with no amount in the call (`claim_daily_bonus`,
-  `claim_morning_bonus`, `claim_verified_fight_bonus`, `extend_coin_doubler`).
+  after an account's first down to what the account's ledgers explain, plus a
+  daily allowance (`economy_allowance()`), keeps the accepted amounts with an
+  HMAC under a key in `economy_mac_key` that no client role can read, and logs
+  what it cut in `save_tamper_log`. An account's first upload is its baseline,
+  clamped only to a ceiling for each field, so what a save held before then,
+  typed in or earned, is kept (B10). After it, editing a save raises coins, gems,
+  cards, XP and packs by at most a day's allowance a day, and bought gems live
+  in `user_gems`, which no save write touches. The daily, morning and night
+  coin grants and the Coin Doubler are database rows (`timed_coin_grants`,
+  `coin_doubler_spans`), claimed with no amount in the call
+  (`claim_daily_bonus`, `claim_morning_bonus`, `claim_verified_fight_bonus`,
+  `extend_coin_doubler`).
 - The rate limiter's `check_rate_limit` accepts only actions the system uses
   (`checkout`, `battle_result`, `level_sync`, the platform actions
   `admin_stats`, `activity_ping`, `match_log`, `data_export` and
