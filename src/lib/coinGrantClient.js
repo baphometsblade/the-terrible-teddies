@@ -4,24 +4,24 @@
 // that spends, and tells a refusal from no answer.
 
 import { supabase } from '@/utils/supabaseClient';
-import { askToCharge } from '@/lib/gemCharge';
+import { askToCharge, sessionIsFor } from '@/lib/gemCharge';
 
-async function withSession(run) {
+async function withSession(run, forUserId = null) {
   try {
     if (!supabase?.auth?.getSession || typeof supabase.rpc !== 'function') return null;
     const { data } = await supabase.auth.getSession();
-    if (!data?.session) return null;
+    if (!sessionIsFor(data?.session, forUserId)) return null;
     return await run();
   } catch {
     return null;
   }
 }
 
-const call = (fn, args) => withSession(async () => {
+const call = (fn, args, forUserId = null) => withSession(async () => {
   const { data, error } = await supabase.rpc(fn, args);
   if (error) return null;
   return data ?? null;
-});
+}, forUserId);
 
 export const claimDailyBonus = () => call('claim_daily_bonus');
 
@@ -32,7 +32,11 @@ export const extendCoinDoubler = (nonce, forUserId = null) => (
   askToCharge('extend_coin_doubler', { p_nonce: nonce }, forUserId)
 );
 
-export const claimVerifiedFightBonus = (ticketId) => {
+/**
+ * The doubler and the night on one paid fight, for `forUserId`, whose ticket
+ * it was. The server knows it to nobody else.
+ */
+export const claimVerifiedFightBonus = (ticketId, forUserId = null) => {
   if (!ticketId) return Promise.resolve(null);
-  return call('claim_verified_fight_bonus', { p_ticket: ticketId });
+  return call('claim_verified_fight_bonus', { p_ticket: ticketId }, forUserId);
 };

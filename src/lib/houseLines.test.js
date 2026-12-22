@@ -251,6 +251,17 @@ describe('leaveBody', () => {
     expect(said({ practice: true })).toBe('It counts as a loss.');
   });
 
+  // A battle whose save another account has taken over is booked for nobody,
+  // and the streaks at hand are that account's.
+  it('says a battle nobody can lose costs nothing, whatever the streaks', () => {
+    expect(said({ stranded: true, winStreak: 4, nightlyStreak: 6 }))
+      .toBe('Another account has signed in on this device, so this battle counts for nobody. You’ll go back to the menu.');
+    expect(said({ stranded: true, practice: true })).toMatch(/counts for nobody\. You’ll go back to the sign-in screen\.$/);
+    for (const practice of [false, true]) {
+      expect(said({ stranded: true, practice }).length).toBeLessThanOrEqual(LEAVE_BODY_MAX);
+    }
+  });
+
   it('marks the streaks, and only them, for the brass', () => {
     expect(leaveBody({ winStreak: 4, nightlyStreak: 6 }).filter((part) => part.streak).map((part) => part.text))
       .toEqual(['4-win streak', '6-night Nightly streak']);

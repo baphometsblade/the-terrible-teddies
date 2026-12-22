@@ -206,7 +206,17 @@ export const LEAVE_ASIDE = {
 // where the player goes: the menu, or for a practice hand (a guest's, drawn
 // while there is no session) the sign-in screen. Parts rather than one
 // string, so the dialog can set each streak in brass (`streak: true`).
-export const leaveBody = ({ leaving = false, practice = false, winStreak = 0, nightlyStreak = 0 } = {}) => {
+//
+// `stranded` is a battle whose save another account has taken over since the
+// deal. The board books it for nobody, so it says that, and names no streak:
+// the ones at hand are the other account's.
+export const leaveBody = ({
+  leaving = false, practice = false, stranded = false, winStreak = 0, nightlyStreak = 0,
+} = {}) => {
+  const where = { text: practice ? ' You’ll go back to the sign-in screen.' : ' You’ll go back to the menu.' };
+  if (stranded) {
+    return [{ text: 'Another account has signed in on this device, so this battle counts for nobody.' }, where];
+  }
   const streaks = [
     winStreak > 0 && `${winStreak}-win streak`,
     nightlyStreak > 0 && `${nightlyStreak}-night Nightly streak`,
@@ -222,6 +232,6 @@ export const leaveBody = ({ leaving = false, practice = false, winStreak = 0, ni
     });
     parts.push({ text: streaks.length > 1 ? ' end here.' : ' ends here.' });
   }
-  if (leaving) parts.push({ text: practice ? ' You’ll go back to the sign-in screen.' : ' You’ll go back to the menu.' });
+  if (leaving) parts.push(where);
   return parts;
 };

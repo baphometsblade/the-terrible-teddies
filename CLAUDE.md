@@ -715,9 +715,25 @@ reach a game in progress; `GameBoard.test.jsx` and `e2e/smoke.spec.js` pin it.
 
 **A battle belongs to the account it was dealt for** (`saveStillBelongsTo`,
 asked before anything of it is booked or paid). When another tab signs someone
-else in, the board says so and books nothing; a hidden tab re-reads the save
-before it asks, because its own copy can be older. `GameBoard.twoTabs.test.jsx`
-pins it.
+else in, the board books nothing, and its leave question says so instead of
+naming the streaks in the store, which are the other account's by then; a
+hidden tab re-reads the save before it asks, because its own copy can be
+older. `GameBoard.twoTabs.test.jsx` pins it.
+
+**So does its server ticket.** A fight the server dealt is paid by a replay
+(`src/lib/houseClient.js`), and the server knows a ticket only to the account
+it was issued to. The deal is asked for, and the result sent, for the account
+dealt for, never under another's session. A result is put in localStorage
+(`terrible-teddies-house-reward`) under that account before it is sent, each
+account with its own cap, and goes once the server has answered. Until then it
+is sent again after a wait that doubles, up to an hour, for three days at most
+from when it was put there: the server prunes the ticket by then. A result sent
+twice is paid once (`apply_verified_house_reward` locks the ticket and answers
+with the first receipt). The next fight's deal closes the ticket of the one
+before, so a deal sends what is waiting first (`requestVerifiedHouseDeal`), and
+the sign-in does too (`useHouseRewards`), for a player who opens no fight. The
+Coin Doubler's and the night's share is a second call on the paid ticket; the
+row stays, marked `paid`, until that is answered.
 
 **Summoning sickness.** A creature cannot attack on the turn it arrives. It
 enters stamped `summoningSick` (shown as "Warming Up") and both per-turn flags
@@ -856,8 +872,9 @@ The screens and dialogs are lazy-loaded via `lazyRetry()`: `GameBoard`,
 matters most: it is only reachable by tapping Battle, but a static import put
 it and its tail on the boot path for everyone, and dragged the `effects` chunk
 into index.html's modulepreload list. Further lazy edges: `cloudSave`
-(App, with the sign-in), `PasswordRecovery` (auth.jsx, a recovery landing
-only), `ForgotPassword` (Auth.jsx), the drawn achievement toast
+(App, with the sign-in), `houseClient` (App, at a sign-in with a fight's
+result still waiting; otherwise with GameBoard), `PasswordRecovery` (auth.jsx,
+a recovery landing only), `ForgotPassword` (Auth.jsx), the drawn achievement toast
 (`src/lib/achievementAnnouncements.js`, with the first unlock), and Daily
 Rewards' card reveal (the Card Packs module, only on a day that draws cards).
 

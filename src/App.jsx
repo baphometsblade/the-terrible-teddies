@@ -21,6 +21,7 @@ import { fetchServerGemBalance, ensurePlayerProfile, isSupabaseConfigured } from
 import { useRehydrateOnFocus } from './hooks/useRehydrateOnFocus';
 import { useSocialDialog } from './hooks/useSocialDialog';
 import { useAnalyticsIdentity } from './hooks/useAnalyticsIdentity';
+import { useHouseRewards } from './hooks/useHouseRewards';
 import { bindSaveToUser } from './lib/saveBinding';
 import { lazyRetry } from './lib/lazyRetry';
 
@@ -533,6 +534,9 @@ function AppScreens() {
   // Tie analytics events to the signed-in user, once auth has settled (see
   // the hook), so purchases and funnels are measured per-user.
   useAnalyticsIdentity(session, loading);
+
+  // A fight whose result never reached the server is sent now (see the hook).
+  useHouseRewards(session);
 
   // Sign-in: claim the save, sync it with the account's, then credit gems.
   // Re-runs on every session change (supabase-js replaces the session on each

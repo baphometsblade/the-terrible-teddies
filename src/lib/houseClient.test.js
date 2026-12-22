@@ -1,13 +1,19 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '@/utils/supabaseClient';
-import { flushHouseRewards, verifyHouseResult } from './houseClient';
+import { flushHouseRewards, requestVerifiedHouseDeal, verifyHouseResult } from './houseClient';
+import { HOUSE_QUEUE_KEY, houseRewardsWaiting, REWARD_RETRY_MS } from './rewardTicket';
 
 vi.mock('@/utils/supabaseClient', () => ({
   supabase: {
     auth: { getSession: vi.fn() },
     functions: { invoke: vi.fn() },
+    rpc: vi.fn(),
   },
 }));
+
+beforeEach(() => {
+  supabase.rpc.mockResolvedValue({ data: { ok: true, coins: 0 }, error: null });
+});
 
 afterEach(() => {
   localStorage.clear();
@@ -49,5 +55,437 @@ describe('flushHouseRewards', () => {
     expect(supabase.functions.invoke).toHaveBeenCalledTimes(1);
     await flushHouseRewards({ force: true });
     expect(supabase.functions.invoke).toHaveBeenCalledTimes(2);
+  });
+});
+
+// One device, two accounts. Tickets are the account's they were issued to,
+// and the server answers "missing" to anyone else's session, which used to
+// drop the row: the fight then counted for nobody.
+describe('results waiting for more than one account', () => {
+  const ACTIONS = [{ t: 'end' }];
+  const signIn = (id) => supabase.auth.getSession.mockResolvedValue({
+    data: { session: id ? { access_token: `token-${id}`, user: { id } } : null },
+  });
+  const queued = () => JSON.parse(localStorage.getItem(HOUSE_QUEUE_KEY) || '[]');
+  const asked = () => supabase.functions.invoke.mock.calls.map(([, { body }]) => body.ticket_id);
+  // The row outlives the receipt by one call, the bonus.
+  const settled = () => vi.waitFor(() => expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBeNull());
+  const answer = (data) => supabase.functions.invoke.mockResolvedValue({ data, error: null });
+  // A server that pays each ticket to the account it was issued to.
+  const tickets = (owners) => {
+    supabase.functions.invoke.mockImplementation(async (_fn, { body }) => {
+      const { data } = await supabase.auth.getSession();
+      const mine = owners[body.ticket_id] === data.session.user.id;
+      return { data: mine ? { ok: true, replay: false } : { ok: false, reason: 'missing' }, error: null };
+    });
+  };
+
+  it('keeps an account\'s result until that account is signed in again', async () => {
+    signIn('anna');
+    supabase.functions.invoke.mockResolvedValueOnce({ data: null, error: new Error('offline') });
+    await verifyHouseResult('annas', ACTIONS, 'anna');
+    expect(queued()).toMatchObject([{ ticketId: 'annas', owner: 'anna' }]);
+
+    tickets({ annas: 'anna' });
+    supabase.functions.invoke.mockClear();
+    signIn('bert');
+    await flushHouseRewards({ force: true });
+    signIn(null);
+    await flushHouseRewards({ force: true });
+    expect(asked()).toEqual([]);
+    expect(queued()).toHaveLength(1);
+
+    signIn('anna');
+    await flushHouseRewards({ force: true });
+    expect(asked()).toEqual(['annas']);
+    // Paid, so nothing is left to send, and nothing says there is.
+    await settled();
+  });
+
+  // The session can change hands while the fight is being settled.
+  it('sends no result under another account\'s session, and keeps it for its own', async () => {
+    signIn('bert');
+    await expect(verifyHouseResult('annas', ACTIONS, 'anna')).resolves.toBeNull();
+    expect(asked()).toEqual([]);
+    expect(queued()).toMatchObject([{ ticketId: 'annas', owner: 'anna' }]);
+  });
+
+  it('keeps each account its own newest four', async () => {
+    signIn('anna');
+    answer({ ok: false, reason: 'early' });
+    await verifyHouseResult('annas', ACTIONS, 'anna');
+    signIn('bert');
+    for (const n of [1, 2, 3, 4, 5]) await verifyHouseResult(`berts-${n}`, ACTIONS, 'bert');
+    expect(queued().map((row) => row.ticketId)).toEqual(['annas', 'berts-2', 'berts-3', 'berts-4', 'berts-5']);
+  });
+
+  // The server throws a ticket nobody redeemed away after two days, at the
+  // next nightly prune. A row of an account that never comes back goes too.
+  it('lets go of a result once its ticket must be gone', async () => {
+    const day = 24 * 60 * 60_000;
+    localStorage.setItem(HOUSE_QUEUE_KEY, JSON.stringify([
+      { ticketId: 'stale', actions: ACTIONS, owner: 'anna', at: Date.now() - 4 * day },
+      { ticketId: 'fresh', actions: ACTIONS, owner: 'anna', at: Date.now() - day },
+    ]));
+    signIn('bert');
+    await flushHouseRewards({ force: true });
+    expect(queued().map((row) => row.ticketId)).toEqual(['fresh']);
+  });
+
+  // Rows from before they named an account. Whoever is signed in may ask; a
+  // "missing" only says that the fight was not theirs.
+  it('tries an old row for each account that signs in, once, until one is paid', async () => {
+    localStorage.setItem(HOUSE_QUEUE_KEY, JSON.stringify([{ ticketId: 'annas', actions: ACTIONS, at: Date.now() }]));
+    tickets({ annas: 'anna' });
+    signIn('bert');
+    expect(houseRewardsWaiting('bert')).toBe(true);
+    await flushHouseRewards({ force: true });
+    await flushHouseRewards({ force: true });
+    expect(asked()).toEqual(['annas']);
+    expect(houseRewardsWaiting('bert')).toBe(false);
+
+    signIn('anna');
+    expect(houseRewardsWaiting('anna')).toBe(true);
+    await flushHouseRewards({ force: true });
+    expect(asked()).toEqual(['annas', 'annas']);
+    await settled();
+  });
+
+  // The session can change between two of them. The second went out as the
+  // newcomer's and came back "missing", which was put down to the first.
+  it('sends old rows only for the account the sending started with', async () => {
+    localStorage.setItem(HOUSE_QUEUE_KEY, JSON.stringify([
+      { ticketId: 'annas-1', actions: ACTIONS, at: Date.now() },
+      { ticketId: 'annas-2', actions: ACTIONS, at: Date.now() },
+    ]));
+    tickets({ 'annas-1': 'anna', 'annas-2': 'anna' });
+    const server = supabase.functions.invoke.getMockImplementation();
+    supabase.functions.invoke.mockImplementationOnce(async (...args) => {
+      const receipt = await server(...args);
+      signIn('bert');
+      return receipt;
+    });
+    signIn('anna');
+    await flushHouseRewards({ force: true });
+    expect(asked()).toEqual(['annas-1']);
+    expect(queued().find((row) => row.ticketId === 'annas-2')).not.toHaveProperty('notFor');
+
+    signIn('anna');
+    expect(houseRewardsWaiting('anna')).toBe(true);
+    await flushHouseRewards({ force: true });
+    expect(asked()).toEqual(['annas-1', 'annas-2']);
+    await settled();
+  });
+
+  // Every try used to restart the three days, and the wait never grew, so one
+  // result the server kept failing on was sent every 16 seconds for good.
+  it('lets go of a result three days after it was won, however often it was tried', async () => {
+    vi.useFakeTimers();
+    try {
+      const hour = 60 * 60_000;
+      signIn('anna');
+      supabase.functions.invoke.mockResolvedValue({ data: null, error: new Error('500') });
+      localStorage.setItem(HOUSE_QUEUE_KEY, JSON.stringify([
+        { ticketId: 'annas', actions: ACTIONS, owner: 'anna', at: Date.now() - 71 * hour },
+      ]));
+      await flushHouseRewards({ force: true });
+      expect(asked()).toEqual(['annas']);
+      expect(houseRewardsWaiting('anna')).toBe(true);
+      await vi.advanceTimersByTimeAsync(hour);
+      expect(houseRewardsWaiting('anna')).toBe(false);
+      await flushHouseRewards({ force: true });
+      expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('waits longer after each send that fails, up to an hour', async () => {
+    vi.useFakeTimers();
+    try {
+      signIn('anna');
+      const sent = [];
+      supabase.functions.invoke.mockImplementation(async () => {
+        sent.push(Date.now());
+        return { data: null, error: new Error('500') };
+      });
+      await verifyHouseResult('annas', ACTIONS, 'anna');
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+      const waits = sent.slice(1).map((at, i) => at - sent[i]);
+      expect(waits.slice(0, 4)).toEqual([1, 2, 4, 8].map((n) => n * REWARD_RETRY_MS));
+      expect(Math.max(...waits)).toBe(60 * 60_000);
+      expect(sent.length).toBeLessThan(40);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // A page closed while the first send was still out used to leave nothing
+  // here, and a request that never reached the server was a win lost.
+  it('puts a result away before it is sent, so closing the page cannot lose it', async () => {
+    signIn('anna');
+    supabase.functions.invoke.mockReturnValueOnce(new Promise(() => {}));
+    verifyHouseResult('annas', ACTIONS, 'anna');
+    expect(queued()).toMatchObject([{ ticketId: 'annas', actions: ACTIONS, owner: 'anna' }]);
+    await vi.waitFor(() => expect(asked()).toEqual(['annas']));
+
+    tickets({ annas: 'anna' });
+    window.dispatchEvent(new Event('pagehide'));
+    await vi.waitFor(() => expect(asked()).toEqual(['annas', 'annas']));
+    await settled();
+  });
+
+  it('leaves nothing waiting once the first send is answered', async () => {
+    signIn('anna');
+    for (const data of [
+      { ok: true, replay: false },
+      { ok: true, reason: 'capped' },
+      { ok: false, won: false, replay: false },
+      { ok: false, reason: 'missing' },
+      { ok: false, reason: 'pay' },
+      { ok: false, reason: 'unfinished' },
+    ]) {
+      answer(data);
+      await expect(verifyHouseResult('annas', ACTIONS, 'anna')).resolves.toEqual(data);
+      await settled();
+    }
+  });
+
+  // The page hides while the first send is out, so the ticket goes twice. The
+  // server pays it once and hands the second the same receipt. An answer that
+  // comes late must not put a settled result back.
+  it('is not put back by a send that fails after another was answered', async () => {
+    signIn('anna');
+    let fail;
+    supabase.functions.invoke.mockReturnValueOnce(new Promise((resolve) => {
+      fail = () => resolve({ data: null, error: new Error('gone') });
+    }));
+    const first = verifyHouseResult('annas', ACTIONS, 'anna');
+    await vi.waitFor(() => expect(asked()).toEqual(['annas']));
+    tickets({ annas: 'anna' });
+    await flushHouseRewards({ force: true });
+    await settled();
+    fail();
+    await expect(first).resolves.toBeNull();
+    expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBeNull();
+  });
+
+  it('is sent once and leaves nothing behind when the browser stores nothing', async () => {
+    vi.useFakeTimers();
+    const before = JSON.stringify([{ ticketId: 'berts', actions: ACTIONS, owner: 'bert', at: Date.now() }]);
+    localStorage.setItem(HOUSE_QUEUE_KEY, before);
+    const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+    try {
+      signIn('anna');
+      answer({ ok: true, replay: false });
+      await expect(verifyHouseResult('paid', ACTIONS, 'anna')).resolves.toMatchObject({ ok: true });
+      supabase.functions.invoke.mockResolvedValue({ data: null, error: new Error('offline') });
+      await expect(verifyHouseResult('lost', ACTIONS, 'anna')).resolves.toBeNull();
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+      expect(asked()).toEqual(['paid', 'lost']);
+      expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBe(before);
+    } finally {
+      refuse.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  // The other half of the pay: the Coin Doubler and the night, a second call
+  // on the same ticket. It used to go out under whoever was signed in by then,
+  // once, with the row already gone.
+  describe('the bonus', () => {
+    const PAID = { ok: true, replay: false };
+    const claimed = () => supabase.rpc.mock.calls.map(([fn, args]) => [fn, args.p_ticket]);
+
+    it('is asked for only as the account that fought, and waits for it', async () => {
+      signIn('anna');
+      supabase.functions.invoke.mockImplementationOnce(async () => {
+        signIn('bert');
+        return { data: PAID, error: null };
+      });
+      await expect(verifyHouseResult('annas', ACTIONS, 'anna')).resolves.toEqual(PAID);
+      await flushHouseRewards({ force: true });
+      expect(claimed()).toEqual([]);
+      expect(queued()).toMatchObject([{ ticketId: 'annas', owner: 'anna', paid: true }]);
+
+      signIn('anna');
+      expect(houseRewardsWaiting('anna')).toBe(true);
+      await flushHouseRewards({ force: true });
+      await settled();
+      expect(claimed()).toEqual([['claim_verified_fight_bonus', 'annas']]);
+      // The fight itself is not sent again.
+      expect(asked()).toEqual(['annas']);
+    });
+
+    it('is asked for again when it did not get through', async () => {
+      vi.useFakeTimers();
+      try {
+        signIn('anna');
+        answer(PAID);
+        supabase.rpc.mockResolvedValueOnce({ data: null, error: new Error('offline') });
+        await verifyHouseResult('annas', ACTIONS, 'anna');
+        await vi.advanceTimersByTimeAsync(REWARD_RETRY_MS - 1);
+        expect(claimed()).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(claimed()).toHaveLength(2);
+        expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBeNull();
+        expect(asked()).toEqual(['annas']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('is settled by a refusal', async () => {
+      signIn('anna');
+      answer({ ok: false, replay: true, mismatch: true, won: false });
+      supabase.rpc.mockResolvedValue({ data: { ok: false, reason: 'unverified' }, error: null });
+      await verifyHouseResult('annas', ACTIONS, 'anna');
+      await settled();
+      expect(claimed()).toHaveLength(1);
+    });
+
+    // An old row does not say whose it is, but the account it paid is known.
+    it('of an old row waits for the account that was paid', async () => {
+      localStorage.setItem(HOUSE_QUEUE_KEY, JSON.stringify([{ ticketId: 'annas', actions: ACTIONS, at: Date.now() }]));
+      signIn('anna');
+      answer(PAID);
+      supabase.rpc.mockResolvedValueOnce({ data: null, error: new Error('offline') });
+      await flushHouseRewards({ force: true });
+      await vi.waitFor(() => expect(claimed()).toHaveLength(1));
+      expect(houseRewardsWaiting('bert')).toBe(false);
+      expect(houseRewardsWaiting('anna')).toBe(true);
+    });
+
+    it('is still asked for when the browser stores nothing', async () => {
+      const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+      try {
+        signIn('anna');
+        answer(PAID);
+        await verifyHouseResult('annas', ACTIONS, 'anna');
+        await vi.waitFor(() => expect(claimed()).toHaveLength(1));
+        expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBeNull();
+      } finally {
+        refuse.mockRestore();
+      }
+    });
+  });
+
+  it('says whether an account has a result waiting', async () => {
+    expect(houseRewardsWaiting('anna')).toBe(false);
+    signIn('anna');
+    answer({ ok: false, reason: 'early' });
+    await verifyHouseResult('annas', ACTIONS, 'anna');
+    expect(houseRewardsWaiting('anna')).toBe(true);
+    expect(houseRewardsWaiting('bert')).toBe(false);
+    localStorage.setItem(HOUSE_QUEUE_KEY, '{nonsense');
+    expect(houseRewardsWaiting('anna')).toBe(false);
+  });
+
+  it('asks again after the wait, and only while the account is still the one signed in', async () => {
+    vi.useFakeTimers();
+    try {
+      signIn('anna');
+      answer({ ok: false, reason: 'early' });
+      await verifyHouseResult('annas', ACTIONS, 'anna');
+      signIn('bert');
+      await vi.advanceTimersByTimeAsync(REWARD_RETRY_MS + 1);
+      expect(asked()).toEqual(['annas']);
+      await verifyHouseResult('berts', ACTIONS, 'bert');
+      await vi.advanceTimersByTimeAsync(REWARD_RETRY_MS + 1);
+      expect(asked()).toEqual(['annas', 'berts', 'berts']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // The server keeps one ticket open, so a new one closes the last
+  // (issue_reward_ticket). Play Again after a send that failed did just that,
+  // and the win was then answered as a fight nobody had finished.
+  describe('and a new deal', () => {
+    const input = (n) => ({ kind: 'house', player_ids: [n], difficulty: 'easy' });
+    let log;
+    let open;
+    // One ticket already played, and what the server does with each request.
+    const serve = (failing = []) => {
+      log = [];
+      open = 't1';
+      supabase.functions.invoke.mockImplementation(async (_fn, { body }) => {
+        if (body.op === 'issue') {
+          if (open) log.push(`close ${open}`);
+          open = 't2';
+          log.push('issue t2');
+          return { data: { ok: true, ticket_id: 't2' }, error: null };
+        }
+        if (failing.length > 0) {
+          log.push(`verify ${body.ticket_id} ${failing.shift()}`);
+          return { data: null, error: new Error('offline') };
+        }
+        const paid = open === body.ticket_id;
+        if (paid) open = null;
+        log.push(`verify ${body.ticket_id} ${paid ? 'paid' : 'closed'}`);
+        return { data: { ok: paid, replay: !paid }, error: null };
+      });
+    };
+
+    it('is asked for once what is waiting has been sent', async () => {
+      signIn('anna');
+      serve(['failed']);
+      await verifyHouseResult('t1', ACTIONS, 'anna');
+      await expect(requestVerifiedHouseDeal(input(1), 'anna')).resolves.toMatchObject({ ticket_id: 't2' });
+      expect(log).toEqual(['verify t1 failed', 'verify t1 paid', 'issue t2']);
+      await settled();
+    });
+
+    // A board left by Menu and opened again has a slot of its own, and does
+    // not wait for the send the last one left in flight.
+    it('waits for a result whose first send is still out', async () => {
+      signIn('anna');
+      serve();
+      supabase.functions.invoke.mockReturnValueOnce(new Promise(() => {}));
+      verifyHouseResult('t1', ACTIONS, 'anna');
+      await requestVerifiedHouseDeal(input(2), 'anna');
+      expect(log).toEqual(['verify t1 paid', 'issue t2']);
+    });
+
+    it('comes all the same when what is waiting fails again', async () => {
+      signIn('anna');
+      serve(['failed', 'failed']);
+      await verifyHouseResult('t1', ACTIONS, 'anna');
+      await expect(requestVerifiedHouseDeal(input(3), 'anna')).resolves.toMatchObject({ ticket_id: 't2' });
+      expect(log).toEqual(['verify t1 failed', 'verify t1 failed', 'close t1', 'issue t2']);
+    });
+
+    it('is not held up by another account\'s result, nor by a bonus', async () => {
+      const waiting = [
+        { ticketId: 'berts', actions: ACTIONS, owner: 'bert', at: Date.now() },
+        { ticketId: 't0', owner: 'anna', at: Date.now(), paid: true },
+      ];
+      localStorage.setItem(HOUSE_QUEUE_KEY, JSON.stringify(waiting));
+      signIn('anna');
+      serve();
+      open = null;
+      supabase.rpc.mockReturnValue(new Promise(() => {}));
+      await requestVerifiedHouseDeal(input(4), 'anna');
+      expect(log).toEqual(['issue t2']);
+      expect(queued()).toEqual(waiting);
+    });
+  });
+
+  // The deal asked for is kept until a board takes it, so that a remount gets
+  // the same one. Left by one account and found by the next, whose starter
+  // deck is the same, it dealt the newcomer a fight on the first one's ticket.
+  it('never hands one account the deal another asked for', async () => {
+    const input = { kind: 'house', player_ids: [1, 2, 3], difficulty: 'easy' };
+    signIn('anna');
+    answer({ ok: true, ticket_id: 'annas' });
+    const first = requestVerifiedHouseDeal(input, 'anna');
+    expect(requestVerifiedHouseDeal(input, 'anna')).toBe(first);
+    await expect(first).resolves.toMatchObject({ ticket_id: 'annas' });
+
+    signIn('bert');
+    answer({ ok: true, ticket_id: 'berts' });
+    await expect(requestVerifiedHouseDeal(input, 'bert')).resolves.toMatchObject({ ticket_id: 'berts' });
+    // Nor a ticket to anyone but the account whose save is being dealt.
+    await expect(requestVerifiedHouseDeal({ ...input, difficulty: 'hard' }, 'anna')).resolves.toBeNull();
   });
 });
