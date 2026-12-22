@@ -37,6 +37,8 @@ top of it.
 An existing project that already applied `supabase/migrations/` in order
 should keep using `npx supabase db push` and leave `bootstrap.sql` alone.
 
+Apply `supabase/migrations/20261222120000_legacy_wave_pack_catalog.sql` before deploying the client that publishes ladder ids 201–225.
+
 ### Cloud saves and the server-side rank (`20261023000000_cloud_saves_and_rank.sql`)
 
 This migration moves each player's progress onto their account and ranks the
