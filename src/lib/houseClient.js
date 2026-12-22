@@ -11,6 +11,10 @@ import { sessionIsFor } from '@/lib/gemCharge';
 
 // How many waiting results each account keeps on this device.
 const QUEUE_MAX = 4;
+// The wait doubles with every send that fails, up to this. The first is just
+// past the server's floor, for a fight that was over too soon to be paid.
+const RETRY_MAX_MS = 60 * 60_000;
+const retryWait = (tries) => Math.min(REWARD_RETRY_MS * 2 ** (tries - 1), RETRY_MAX_MS);
 
 let inflight = null;
 
@@ -65,11 +69,14 @@ function remember(ticketId, actions, owner) {
   // results never push out what another has waiting here.
   const theirs = rows.filter((row) => (row.owner ?? null) === owner);
   const over = theirs.slice(0, Math.max(0, theirs.length + 1 - QUEUE_MAX));
+  const tries = (before?.tries || 0) + 1;
+  const wait = retryWait(tries);
   writeQueue([
     ...rows.filter((row) => !over.includes(row)),
-    { ...before, ticketId, actions, at: Date.now(), owner },
+    // `at` stays the first time, since the three days are counted from it.
+    { ...before, ticketId, actions, at: before?.at ?? Date.now(), owner, tries, next: Date.now() + wait },
   ]);
-  setTimeout(() => { flushHouseRewards().catch(() => {}); }, REWARD_RETRY_MS);
+  setTimeout(() => { flushHouseRewards().catch(() => {}); }, wait);
 }
 
 /**
@@ -117,7 +124,7 @@ export async function flushHouseRewards({ force = false } = {}) {
   // What has expired is not read back, so it goes here.
   writeQueue(queue);
   const due = queue.filter((row) => maySendResult(row, uid)
-    && (force || Date.now() - row.at >= REWARD_RETRY_MS));
+    && (force || Date.now() >= (row.next ?? row.at + REWARD_RETRY_MS)));
   for (const row of due) {
     const receipt = await verifyHouseResult(row.ticketId, row.actions, row.owner ?? null);
     if (receipt?.reason === 'missing' && !row.owner) {

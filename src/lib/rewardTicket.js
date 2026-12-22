@@ -7,10 +7,12 @@ export const REWARD_RETRY_MS = 16_000;
 export const LADDER_RETRY_MS = 16_000;
 
 // The results the server has not answered for yet: { ticketId, actions, at,
-// owner }, `owner` being the account the fight was dealt for. houseClient.js
-// writes and sends them. The reading is here because this module is on the
-// boot path anyway (the store imports packSync), so a sign-in can tell whether
-// there is anything to send before it fetches the code that sends it.
+// owner, tries, next }. `owner` is the account the fight was dealt for, `at`
+// when the result was first put here, and `next` when it may be sent again
+// after `tries` that failed. houseClient.js writes and sends them. The reading
+// is here because this module is on the boot path anyway (the store imports
+// packSync), so a sign-in can tell whether there is anything to send before it
+// fetches the code that sends it.
 export const HOUSE_QUEUE_KEY = 'terrible-teddies-house-reward';
 // The server throws a ticket nobody redeemed away after two days, at its next
 // nightly prune, so a result older than three has nothing left to be paid by.

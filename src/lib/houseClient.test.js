@@ -144,6 +144,49 @@ describe('results waiting for more than one account', () => {
     expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBeNull();
   });
 
+  // Every try used to restart the three days, and the wait never grew, so one
+  // result the server kept failing on was sent every 16 seconds for good.
+  it('lets go of a result three days after it was won, however often it was tried', async () => {
+    vi.useFakeTimers();
+    try {
+      const hour = 60 * 60_000;
+      signIn('anna');
+      supabase.functions.invoke.mockResolvedValue({ data: null, error: new Error('500') });
+      localStorage.setItem(HOUSE_QUEUE_KEY, JSON.stringify([
+        { ticketId: 'annas', actions: ACTIONS, owner: 'anna', at: Date.now() - 71 * hour },
+      ]));
+      await flushHouseRewards({ force: true });
+      expect(asked()).toEqual(['annas']);
+      expect(houseRewardsWaiting('anna')).toBe(true);
+      await vi.advanceTimersByTimeAsync(hour);
+      expect(houseRewardsWaiting('anna')).toBe(false);
+      await flushHouseRewards({ force: true });
+      expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('waits longer after each send that fails, up to an hour', async () => {
+    vi.useFakeTimers();
+    try {
+      signIn('anna');
+      const sent = [];
+      supabase.functions.invoke.mockImplementation(async () => {
+        sent.push(Date.now());
+        return { data: null, error: new Error('500') };
+      });
+      await verifyHouseResult('annas', ACTIONS, 'anna');
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+      const waits = sent.slice(1).map((at, i) => at - sent[i]);
+      expect(waits.slice(0, 4)).toEqual([1, 2, 4, 8].map((n) => n * REWARD_RETRY_MS));
+      expect(Math.max(...waits)).toBe(60 * 60_000);
+      expect(sent.length).toBeLessThan(40);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('says whether an account has a result waiting', async () => {
     expect(houseRewardsWaiting('anna')).toBe(false);
     signIn('anna');
