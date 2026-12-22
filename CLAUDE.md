@@ -1080,6 +1080,14 @@ picks up automatically, falling back to emoji when a file is missing.
 `scripts/art-monitor.mjs` serves a live progress dashboard, forced on during
 any run. Full details in `public/cards/README.md`.
 
+`src/lib/combat/catalog.js` and `src/data/cardRarity.js` are generated from
+`ALL_CARDS` (`npm run cards:catalog`), because the edge functions replay fights
+and cannot import the store. After any change to a card's name, stats or
+ability, run it and redeploy the functions that import them: `pvp-queue`,
+`pvp-invite`, `pvp-action`, `pvp-timeout`, `replay`, `verify-house-reward`.
+Cards whose picture did not hold up wait in `art/held/` with the reason; none of
+them is in the game.
+
 `src/stores/cardSchema.test.js` guards the catalog: it fails CI if a card has an
 ability the engine does not implement, an effect `applySpecialEffect` cannot
 resolve, or a missing/duplicate `visual` or `scene`.

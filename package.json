@@ -17,6 +17,7 @@
     "test:e2e": "playwright test",
     "ci:local": "bash scripts/ci-local.sh",
     "deploy:supabase": "bash scripts/deploy-supabase.sh",
+    "cards:catalog": "vite-node scripts/build-combat-catalog.mjs",
     "art:generate": "vite-node scripts/generate-card-art.mjs",
     "art:fooocus": "node scripts/run-python.mjs scripts/generate-card-art-fooocus.py",
     "art:inpaint": "node scripts/run-python.mjs scripts/inpaint-card-art-fooocus.py",

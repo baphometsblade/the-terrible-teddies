@@ -3206,6 +3206,284 @@
       "gag": "fanning exactly four playing cards in bed at dawn while four unsent paper planes lie crashed around her, one kissed in lipstick",
       "painterly": false,
       "negative_extra": "wooden bar, bottle shelves, amber light, human face"
+    },
+    "lg-cuddle": {
+      "name": "Counterfeit Cuddle",
+      "kind": "trap",
+      "name_gag": "Counterfeit Cuddle: a magnifying glass finds shoddy stitching and a hurry-made tag",
+      "medium": "pawn-shop loupe photograph",
+      "medium_detail": "harsh loupe circle, loose thread, price stub",
+      "styles": [],
+      "palette": [
+        "loupe brass",
+        "thread grey",
+        "stub cream"
+      ],
+      "fur": "faded bargain fur",
+      "outfit": "no clothes, a hurry-made tag on one arm",
+      "prop": "a brass loupe over shoddy stitching",
+      "setting": "pawn-shop counter under a loupe",
+      "lighting": "hard loupe spotlight",
+      "camera": "macro through the loupe",
+      "pose": "arm held still while the loupe hunts the seam",
+      "gag": "a faded plush teddy arm under a brass loupe, shoddy stitching and a hurry-made tag in the circle",
+      "painterly": false
+    },
+    "lg-betrayal": {
+      "name": "Sudden Betrayal",
+      "kind": "trap",
+      "name_gag": "Sudden Betrayal: an ornate dagger with a teddy pommel in a velvet cushion",
+      "medium": "boudoir chiaroscuro oil",
+      "medium_detail": "one hard lamp, drifting feathers, wet velvet",
+      "styles": [],
+      "palette": [
+        "dagger steel",
+        "cushion wine",
+        "lamp gold"
+      ],
+      "fur": "cushion-wine fur",
+      "outfit": "no clothes",
+      "prop": "an ornate dagger with a teddy pommel",
+      "setting": "velvet chaise under one hard lamp",
+      "lighting": "single hard lamp",
+      "camera": "low close on the blade",
+      "pose": "dagger standing in the cushion",
+      "gag": "an ornate dagger with a small teddy pommel plunged into a wine velvet cushion, feathers drifting",
+      "painterly": true
+    },
+    "lg-butler": {
+      "name": "Butler Bear",
+      "name_gag": "Butler Bear: stiff in a candlelit hall with a silver tray and one ear on a closed door",
+      "medium": "candlelit manor portrait",
+      "medium_detail": "oil glaze, tall candles, closed oak door",
+      "styles": [],
+      "palette": [
+        "ink coat",
+        "silver tray",
+        "candle gold"
+      ],
+      "fur": "ink black formal fur",
+      "outfit": "butler coat and white gloves",
+      "prop": "a polished silver tray",
+      "setting": "candlelit manor hall",
+      "lighting": "tall candle gold",
+      "camera": "full figure, slight low angle",
+      "pose": "standing stiff, one ear turned to a closed door",
+      "gag": "an ink-black adult plush teddy in a butler coat holding a silver tray, one ear turned toward a closed door",
+      "painterly": true
+    },
+    "lg-duke": {
+      "name": "Debaucherous Duke",
+      "name_gag": "Debaucherous Duke: slumped on a banquet chair amid overturned goblets",
+      "medium": "debauched court oil painting",
+      "medium_detail": "loose brush, wine rings, undone waistcoat",
+      "styles": [],
+      "palette": [
+        "burgundy fur",
+        "wine red",
+        "banquet cream"
+      ],
+      "fur": "burgundy regal fur",
+      "outfit": "duke coat, waistcoat undone",
+      "prop": "an overturned wine goblet",
+      "setting": "banquet chair after the party",
+      "lighting": "dying chandelier",
+      "camera": "seated three-quarter",
+      "pose": "slumped, goblet tipped",
+      "gag": "a burgundy adult plush teddy in a duke coat, waistcoat undone, slumped on a banquet chair amid overturned goblets",
+      "painterly": true
+    },
+    "lg-bodyguard": {
+      "name": "Fluffy Bodyguard",
+      "name_gag": "Fluffy Bodyguard: filling a club doorway, velvet rope slack beside him",
+      "medium": "club-door sodium photograph",
+      "medium_detail": "sodium glare, suit shoulders, slack rope",
+      "styles": [],
+      "palette": [
+        "slate fur",
+        "suit black",
+        "rope crimson"
+      ],
+      "fur": "slate massive fur",
+      "outfit": "dark suit and glasses",
+      "prop": "a slack velvet rope",
+      "setting": "club doorway at night",
+      "lighting": "sodium door glare",
+      "camera": "low, filling the door",
+      "pose": "arms folded, blocking the door",
+      "gag": "a slate adult plush teddy in a dark suit and glasses filling a club doorway, arms folded, a velvet rope slack beside him",
+      "painterly": false
+    },
+    "lg-knight": {
+      "name": "Knight of the Boudoir",
+      "name_gag": "Knight of the Boudoir: charging a bedroom doorway on a hobby horse, visor up",
+      "medium": "boudoir heraldry panel",
+      "medium_detail": "flat heraldic colour, gold leaf edge, visor up",
+      "styles": [],
+      "palette": [
+        "silver fur",
+        "plate blue",
+        "door rose"
+      ],
+      "fur": "silver gallant fur",
+      "outfit": "bright plate, visor up",
+      "prop": "a hobby horse",
+      "setting": "bedroom doorway",
+      "lighting": "hall torch",
+      "camera": "charging toward the door",
+      "pose": "charging on the hobby horse, visor up",
+      "gag": "a silver adult plush teddy in bright plate charging through a bedroom doorway on a hobby horse, visor up",
+      "painterly": true
+    },
+    "lg-consort": {
+      "name": "The Consort",
+      "name_gag": "The Consort: offering a comforting paw, a purse of coins open on the chaise",
+      "medium": "allowance portrait pastel",
+      "medium_detail": "soft pastel, open purse, chaise cushion",
+      "styles": [],
+      "palette": [
+        "honey blonde fur",
+        "purse green",
+        "chaise peach"
+      ],
+      "fur": "honey blonde well-kept fur",
+      "outfit": "well-dressed jacket",
+      "prop": "an open purse of coins",
+      "setting": "chaise with a purse on the cushion",
+      "lighting": "soft window",
+      "camera": "seated portrait",
+      "pose": "offering a comforting paw",
+      "gag": "a honey-blonde adult plush teddy in a well-dressed jacket offering a comforting paw, a purse of coins open on the chaise",
+      "painterly": true
+    },
+    "lg-lord": {
+      "name": "Lord of Indulgence",
+      "name_gag": "Lord of Indulgence: lounging on a pillow throne, grapes and coins spilling",
+      "medium": "throne-room decadence oil",
+      "medium_detail": "heavy impasto, spilling coins, pillow throne",
+      "styles": [],
+      "palette": [
+        "gold cream fur",
+        "coin yellow",
+        "grape violet"
+      ],
+      "fur": "gold cream overstuffed fur",
+      "outfit": "open silk robe",
+      "prop": "a pillow throne",
+      "setting": "throne room of pillows",
+      "lighting": "warm feast light",
+      "camera": "lounging wide",
+      "pose": "lounging, grapes in one paw",
+      "gag": "a gold-cream adult plush teddy lounging on a throne of pillows, grapes and coins spilling around him",
+      "painterly": true
+    },
+    "lg-wretch": {
+      "name": "Whispering Wretch",
+      "name_gag": "Whispering Wretch: rising from a discard pile, chains slack, whispering",
+      "medium": "discard-pile etching",
+      "medium_detail": "crosshatch, slack chains, face-down cards",
+      "styles": [],
+      "palette": [
+        "soot grey fur",
+        "chain iron",
+        "card back green"
+      ],
+      "fur": "soot grey gaunt fur",
+      "outfit": "slack chains",
+      "prop": "slack chains",
+      "setting": "heap of face-down cards",
+      "lighting": "single low lamp",
+      "camera": "rising from the pile",
+      "pose": "half buried, whispering",
+      "gag": "a soot-grey adult plush teddy half buried in a discard pile of face-down cards, slack chains, whispering",
+      "painterly": true
+    },
+    "lg-stiff": {
+      "name": "A Stiff Drink",
+      "kind": "special",
+      "name_gag": "A Stiff Drink: a plush paw holding a crystal tumbler of amber liquor",
+      "medium": "dark bar-rail product photograph",
+      "medium_detail": "single ice cube, no label, wet rail",
+      "styles": [],
+      "palette": [
+        "amber liquor",
+        "rail black",
+        "ice clear"
+      ],
+      "fur": "dark paw fur",
+      "outfit": "no clothes",
+      "prop": "a crystal tumbler of amber liquor",
+      "setting": "dark bar rail",
+      "lighting": "low bar lamp",
+      "camera": "close on the glass",
+      "pose": "paw holding the tumbler",
+      "gag": "a plush paw holding a crystal tumbler of amber liquor on a dark bar rail, one ice cube, no label",
+      "painterly": false
+    },
+    "lg-remark": {
+      "name": "A Pointed Remark",
+      "kind": "trap",
+      "name_gag": "A Pointed Remark: a quill dripping one dark drop onto a folded note",
+      "medium": "writing-desk ink photograph",
+      "medium_detail": "spreading blot, folded note, still quill",
+      "styles": [],
+      "palette": [
+        "ink black drop",
+        "note ivory",
+        "desk oak"
+      ],
+      "fur": "no fur, the quill only",
+      "outfit": "no clothes",
+      "prop": "a quill dripping one dark drop",
+      "setting": "writing desk",
+      "lighting": "desk lamp",
+      "camera": "close on the blot",
+      "pose": "drop falling onto the note",
+      "gag": "a quill dripping one dark drop onto a folded note, the blot spreading across the paper",
+      "painterly": false
+    },
+    "lg-hush": {
+      "name": "Hush Money",
+      "kind": "special",
+      "name_gag": "Hush Money: a suitcase of button coins open on a hotel bed",
+      "medium": "hotel-bed overhead photograph",
+      "medium_detail": "open case, sliding coins, tied ribbon",
+      "styles": [],
+      "palette": [
+        "coin brass",
+        "sheet white",
+        "ribbon red"
+      ],
+      "fur": "no fur, coins only",
+      "outfit": "no clothes",
+      "prop": "a suitcase of button coins",
+      "setting": "hotel bed",
+      "lighting": "flat hotel light",
+      "camera": "overhead",
+      "pose": "case open, coins sliding",
+      "gag": "a suitcase overflowing with button coins and a tied ribbon, open on a hotel bed, coins sliding onto the sheet",
+      "painterly": false
+    },
+    "lg-dominator": {
+      "name": "Velvet Dominator",
+      "name_gag": "Velvet Dominator: standing over a velvet chair, one paw raised to halt you",
+      "medium": "velvet command portrait",
+      "medium_detail": "deep velvet, raised paw, arranged room",
+      "styles": [],
+      "palette": [
+        "deep violet fur",
+        "velvet black",
+        "chair plum"
+      ],
+      "fur": "deep violet tall fur",
+      "outfit": "velvet coat",
+      "prop": "a velvet chair",
+      "setting": "arranged velvet room",
+      "lighting": "hard side light",
+      "camera": "low, looking up",
+      "pose": "standing, one paw raised to halt",
+      "gag": "a deep-violet adult plush teddy in a velvet coat standing over a velvet chair, one paw raised to halt you",
+      "painterly": false
     }
   }
 }
