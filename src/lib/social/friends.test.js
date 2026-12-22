@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   DISCORD_SCOPES, LIVE_SEAM, X_SCOPES,
-  applyFriendAction, canSeePresence, challengePlan, cleanGuildIds, cleanInvite,
-  enabledPlatforms, friendCodeFromHref, friendInviteUrl, guildIdsFromPayload,
+  FRIEND_INVITE_KEY,
+  applyFriendAction, canSeePresence, captureFriendInvite, challengePlan, claimFriendInvite, cleanGuildIds,
+  cleanInvite, clearFriendInvite, enabledPlatforms, friendCodeFromHref, friendInviteUrl, guildIdsFromPayload,
+  inviteUnanswered, readFriendInvite,
   presenceForScreen, presenceHidden, rankSearch, readPresence, setPresenceHidden,
   suggestFriends, xIntentUrl,
 } from './friends.js';
@@ -113,5 +115,51 @@ describe('friend and suggestion rules', () => {
       a: [{ status: 'online' }, { status: 'match' }],
       b: [{ status: 'asleep' }],
     })).toEqual({ a: 'match' });
+  });
+});
+
+// What the tab keeps of an invite. Who asks the server and when is
+// useFriendInvite.test.jsx.
+describe('an invite kept by the tab', () => {
+  const CODE = 'abcdef123456';
+  const LINK = `https://terribleteddies.vercel.app/?friend=${CODE}`;
+  afterEach(() => sessionStorage.clear());
+
+  it('is nobody\'s on arrival, and one account\'s from the first claim', () => {
+    const arrived = captureFriendInvite(LINK, sessionStorage);
+    expect(arrived).toEqual({ code: CODE, uid: '' });
+    expect(claimFriendInvite(arrived, undefined, sessionStorage)).toBeNull();
+    expect(readFriendInvite(sessionStorage)).toEqual({ code: CODE, uid: '' });
+
+    expect(claimFriendInvite(arrived, 'ada', sessionStorage)).toEqual({ code: CODE, uid: 'ada' });
+    const kept = captureFriendInvite('https://terribleteddies.vercel.app/', sessionStorage);
+    expect(kept).toEqual({ code: CODE, uid: 'ada' });
+    expect(claimFriendInvite(kept, 'bo', sessionStorage)).toBeNull();
+    expect(claimFriendInvite(kept, 'ada', sessionStorage)).toEqual(kept);
+
+    clearFriendInvite(sessionStorage);
+    expect(readFriendInvite(sessionStorage)).toBeNull();
+  });
+
+  it('reads the bare code an earlier build left, and drops what is not a code', () => {
+    sessionStorage.setItem(FRIEND_INVITE_KEY, CODE);
+    expect(readFriendInvite(sessionStorage)).toEqual({ code: CODE, uid: '' });
+    sessionStorage.setItem(FRIEND_INVITE_KEY, 'nope:ada');
+    expect(readFriendInvite(sessionStorage)).toBeNull();
+  });
+
+  it('holds without storage', () => {
+    expect(captureFriendInvite(LINK, null)).toEqual({ code: CODE, uid: '' });
+    expect(claimFriendInvite({ code: CODE, uid: '' }, 'ada', null)).toEqual({ code: CODE, uid: 'ada' });
+    expect(readFriendInvite(null)).toBeNull();
+  });
+
+  it('is owed another try only when nobody answered about it', () => {
+    expect(inviteUnanswered(null)).toBe(true);
+    for (const reason of ['server', 'unsent', 'slow']) expect(inviteUnanswered({ ok: false, reason })).toBe(true);
+    for (const reason of ['used', 'missing', 'self', 'no', 'capped', 'unavailable']) {
+      expect(inviteUnanswered({ ok: false, reason })).toBe(false);
+    }
+    expect(inviteUnanswered({ ok: true })).toBe(false);
   });
 });

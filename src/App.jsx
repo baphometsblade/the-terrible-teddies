@@ -20,6 +20,7 @@ import { useGameStore, ALL_CARDS } from './stores/gameStore';
 import { fetchServerGemBalance, ensurePlayerProfile, isSupabaseConfigured } from './utils/supabaseClient';
 import { useRehydrateOnFocus } from './hooks/useRehydrateOnFocus';
 import { useSocialDialog } from './hooks/useSocialDialog';
+import { useFriendInvite } from './hooks/useFriendInvite';
 import { useAnalyticsIdentity } from './hooks/useAnalyticsIdentity';
 import { useHouseRewards } from './hooks/useHouseRewards';
 import { bindSaveToUser } from './lib/saveBinding';
@@ -52,9 +53,7 @@ import { tutorialDue } from './lib/firstNight';
 import { practiceGate } from './lib/practice';
 import { addressBackTo, arrivalVia, settledAddress } from './lib/arrival';
 import BarMusic from './components/BarMusic';
-import {
-  captureFriendInvite, clearFriendInvite, presenceForScreen, readFriendInvite,
-} from './lib/social/friends';
+import { presenceForScreen } from './lib/social/friends';
 
 // lazyRetry is React.lazy that can be asked again: a chunk that did not arrive
 // is fetched afresh by the notice's Try again and by the next tap.
@@ -322,14 +321,11 @@ function AppScreens() {
   const [showBattlePass, setShowBattlePass] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   // The ladder, and what this opening of it is for (a dare link's challenger,
-  // the room, a brawl's receipt): closed through closeSocial, which forgets it.
+  // the room, a brawl's receipt): closed through closeSocial, which forgets it
+  // (a receipt only once it has been read).
   const {
-    showSocial, duelCode, socialTab, socialReceipt, openSocial, closeSocial, setSocialReceipt,
-  } = useSocialDialog();
-  const [pendingFriend] = useState(() => {
-    if (typeof window === 'undefined') return '';
-    return captureFriendInvite(window.location.href, window.sessionStorage);
-  });
+    showSocial, duelCode, socialTab, socialReceipt, openSocial, closeSocial, setSocialReceipt, noteReceiptShown,
+  } = useSocialDialog(userId);
   const [brawl, setBrawl] = useState(null);
   const [showChallenges, setShowChallenges] = useState(false);
   const [showDaily, setShowDaily] = useState(false);
@@ -374,19 +370,21 @@ function AppScreens() {
 
   // A ladder result is attested once. The import stays off the boot path.
   // A locked deal is already paid by the replay; that receipt is shown here
-  // and is not reported again.
+  // and is not reported again. startBrawl takes both of these as the brawl
+  // starts, so `userId` is the account that fought it, whoever is here by the
+  // time the receipt is.
   const reportBrawl = useCallback((matchId, won, taunt) => {
     import('./lib/social/client')
       .then(({ reportLadderResult }) => reportLadderResult(matchId, won, undefined, taunt))
-      .then((receipt) => { if (receipt) setSocialReceipt(receipt); })
-      .catch(() => setSocialReceipt({ ok: false, reason: 'unreachable' }));
-  }, [setSocialReceipt]);
+      .then((receipt) => { if (receipt) setSocialReceipt(receipt, userId); })
+      .catch(() => setSocialReceipt({ ok: false, reason: 'unreachable' }, userId));
+  }, [setSocialReceipt, userId]);
   const noteVerifiedBrawl = useCallback((matchId, receipt, taunt) => {
     import('./lib/social/client')
       .then(({ finishVerifiedLadder }) => finishVerifiedLadder(matchId, receipt, taunt))
-      .then((row) => { if (row) setSocialReceipt(row); })
-      .catch(() => setSocialReceipt({ ok: false, reason: 'unreachable' }));
-  }, [setSocialReceipt]);
+      .then((row) => { if (row) setSocialReceipt(row, userId); })
+      .catch(() => setSocialReceipt({ ok: false, reason: 'unreachable' }, userId));
+  }, [setSocialReceipt, userId]);
   // A fight with Chuck. Every way into a battle says which fight it is (this,
   // startBrawl, the Nightly's onStart), because one whose board never opened
   // can still be in state: Battle once dealt the ranked brawl just turned
@@ -398,6 +396,9 @@ function AppScreens() {
   }, [navigateTo]);
   const startBrawl = useCallback((spec) => {
     closeSocial();
+    // The ladder reopens as this brawl ends, a moment before its receipt
+    // arrives. An older one still unread would be taken for it.
+    setSocialReceipt(null, userId);
     setShowLeaderboard(false);
     setDailySpec(null);
     setBrawl({
@@ -409,7 +410,7 @@ function AppScreens() {
       onVerified: (receipt, taunt) => noteVerifiedBrawl(spec.matchId, receipt, taunt),
     });
     navigateTo('game');
-  }, [navigateTo, closeSocial, reportBrawl, noteVerifiedBrawl, duelCode]);
+  }, [navigateTo, closeSocial, setSocialReceipt, userId, reportBrawl, noteVerifiedBrawl, duelCode]);
   const leaveBrawl = useCallback(() => {
     const wasBrawl = Boolean(brawl);
     setBrawl(null);
@@ -693,30 +694,6 @@ function AppScreens() {
     window.history.replaceState({}, '', settledAddress(window.location));
   }, [session, fightChuck, openSocial]);
 
-  // An invite link auto-friends once the account exists. The code is captured
-  // before any effect strips the address. A missing migration is a no-op.
-  useEffect(() => {
-    if (!session?.user?.id) return undefined;
-    const code = pendingFriend || readFriendInvite(window.sessionStorage);
-    if (!code) return undefined;
-    let dead = false;
-    import('./lib/social/client.js')
-      .then(({ redeemFriendInvite }) => redeemFriendInvite(code))
-      .then((result) => {
-        if (dead) return;
-        clearFriendInvite(window.sessionStorage);
-        if (!result?.ok) return;
-        openSocial({ tab: 'room' });
-        toast({
-          queue: true,
-          title: 'You are in',
-          description: 'Their deck is one tap away.',
-        });
-      })
-      .catch(() => {});
-    return () => { dead = true; };
-  }, [session?.user?.id, pendingFriend, toast, openSocial]);
-
   // Presence is a separate chunk. It publishes only after the pals migration
   // answers, and only to friends.
   const presenceRef = useRef({ screen: 'menu', social: false });
@@ -802,6 +779,23 @@ function AppScreens() {
   const anyDialogOpen = dialogFlags.some(Boolean);
   const onBareMenu = saveReady && currentScreen === 'menu' && !anyDialogOpen && !purchaseSessionId;
 
+  // A friend invite that has gone through opens the ladder on the room, where
+  // the new pal is (useFriendInvite). It waits for the bare menu as those two
+  // do, because the answer can come at any time: a request that did not get
+  // through is sent again when the connection or the tab comes back, which can
+  // be in the middle of a battle. They wait for it in turn: counting from the
+  // same bare menu, it and Daily Rewards opened one on top of the other.
+  const welcomeFriend = useCallback(() => {
+    openSocial({ tab: 'room' });
+    toast({
+      queue: true,
+      title: 'You are in',
+      description: 'Their deck is one tap away.',
+    });
+  }, [openSocial, toast]);
+  const welcomeDue = useFriendInvite(userId, onBareMenu, welcomeFriend);
+  const menuIsFree = onBareMenu && !welcomeDue;
+
   // Daily Rewards opens by itself once per player per day in a tab, claimed or
   // not. The reward waits for a tap now, so closing the panel unclaimed leaves
   // lastLoginDate behind, and this effect re-runs whenever the session object
@@ -819,11 +813,11 @@ function AppScreens() {
   useEffect(() => {
     const today = new Date().toDateString();
     const key = `${userId}|${today}`;
-    if (onBareMenu && lastLoginDate !== today && dailyAutoOpened.current !== key) {
+    if (menuIsFree && lastLoginDate !== today && dailyAutoOpened.current !== key) {
       const timer = setTimeout(() => setShowDailyRewards(true), 500);
       return () => clearTimeout(timer);
     }
-  }, [userId, session, lastLoginDate, onBareMenu]);
+  }, [userId, session, lastLoginDate, menuIsFree]);
 
   // The gem shop's opening night (tillWatch): a device that met the shop
   // closed hears once, on the bare menu, that card payments are open, and the
@@ -860,14 +854,14 @@ function AppScreens() {
   }, [showTutorial, tutorialOwed, userId]);
   const tutorialAutoOpened = useRef(false);
   useEffect(() => {
-    if (onBareMenu && tutorialOwed && !tutorialShownTo.current.has(userId)) {
+    if (menuIsFree && tutorialOwed && !tutorialShownTo.current.has(userId)) {
       const timer = setTimeout(() => {
         tutorialAutoOpened.current = true;
         setShowTutorial(true);
       }, 1000);
       return () => clearTimeout(timer);
     }
-  }, [onBareMenu, tutorialOwed, userId]);
+  }, [menuIsFree, tutorialOwed, userId]);
   useEffect(() => {
     if (!showTutorial) tutorialAutoOpened.current = false;
     else if (!tutorialOwed && tutorialAutoOpened.current) setShowTutorial(false);
@@ -1125,6 +1119,7 @@ function AppScreens() {
                     initialCode={duelCode}
                     initialTab={socialTab}
                     receipt={socialReceipt}
+                    onReceiptShown={noteReceiptShown}
                   />
                 )}
                 {/* Take a fight closes the dialog and opens the battle in

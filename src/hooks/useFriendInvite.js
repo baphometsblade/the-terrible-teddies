@@ -1,0 +1,142 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  captureFriendInvite, claimFriendInvite, clearFriendInvite, inviteUnanswered, readFriendInvite,
+} from '@/lib/social/friends';
+
+// After a try nobody answered, while the tab is in view: again 4, 8 and 12 s
+// later, then when the connection or the tab comes back. Not a loop.
+export const INVITE_RETRY_MS = Object.freeze([4_000, 8_000, 12_000]);
+
+// How long the menu has been bare when the welcome opens. Daily Rewards' beat.
+export const WELCOME_AFTER_MS = 500;
+
+// Reading `sessionStorage` itself throws where the browser blocks it. The
+// invite then lives in the hook, for the page.
+const tabStorage = () => {
+  try { return window.sessionStorage; } catch { return null; }
+};
+
+// Only this word goes: the address can still hold a dare, a replay or a
+// purchase that App has not acted on yet. The entry's state stays, since it
+// may be historyGuard's.
+const dropInviteFromAddress = () => {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('friend')) return;
+  url.searchParams.delete('friend');
+  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+};
+
+/**
+ * The friend invite this visit arrived with (?friend=CODE), redeemed for the
+ * first account that signs in after it, and for no other.
+ *
+ * The code used to outlive that account: App held it for the life of the page
+ * and it stayed in the address, so the next player to sign in on the device
+ * was befriended too, with someone who had never asked for them. Now the tab
+ * takes it out of the address and keeps it, and the account claims it, which
+ * writes the account beside it. A request that does not get through leaves it
+ * claimed, to be tried again for that account: in a moment, when the connection
+ * or the tab comes back, after a reload, or the next time they sign in here.
+ *
+ * Once it has gone through, `onWelcome` is called on the bare menu, a beat
+ * after it is bare. Never as the menu becomes bare: the dialog that just shut
+ * can be the ladder the welcome opens, and opened again before it has left,
+ * it stays as it was and its Close looks dead.
+ *
+ * @param {string | undefined} userId the signed-in account
+ * @param {boolean} onBareMenu whether a dialog may open by itself
+ * @param {() => void} onWelcome opens the room (the same function each render)
+ * @returns {boolean} whether a welcome is waiting to open
+ */
+export function useFriendInvite(userId, onBareMenu, onWelcome) {
+  // Read in the first render, before any effect strips the address.
+  const invite = useRef(undefined);
+  if (invite.current === undefined) invite.current = captureFriendInvite(window.location.href, tabStorage());
+  // One request at a time, whoever is waiting on it: StrictMode's second
+  // effect pass, and an account that signed out and in while it was out.
+  const asking = useRef(null);
+  // A try was lost on the way there or back. It may have landed all the same.
+  const unsure = useRef(false);
+  const [welcomeUid, setWelcomeUid] = useState(null);
+
+  // Whether the invite is settled, one way or the other.
+  const ask = useCallback(() => {
+    if (!invite.current) return Promise.resolve(true);
+    if (!asking.current) {
+      const { code, uid } = invite.current;
+      asking.current = import('@/lib/social/client')
+        .then(({ redeemFriendInvite }) => redeemFriendInvite(code, uid))
+        .catch(() => null)
+        .then((answer) => {
+          asking.current = null;
+          if (inviteUnanswered(answer)) {
+            if (answer?.reason === 'server') unsure.current = true;
+            return false;
+          }
+          invite.current = null;
+          clearFriendInvite(tabStorage());
+          // 'used' after a try that was lost is that try, landed.
+          if (answer.ok || (unsure.current && answer.reason === 'used')) setWelcomeUid(uid);
+          return true;
+        });
+    }
+    return asking.current;
+  }, []);
+
+  // Out of the address as soon as the tab holds it, not at the claim. By then
+  // a practice hand can have put Back's guard on top (historyGuard): the guard
+  // was the entry that got cleaned, and the one under it, which the page is
+  // back on once the hand is over, still named the friend.
+  useEffect(() => {
+    const kept = readFriendInvite(tabStorage());
+    if (kept && kept.code === invite.current?.code) dropInviteFromAddress();
+  }, []);
+
+  useEffect(() => {
+    const mine = claimFriendInvite(invite.current, userId, tabStorage());
+    if (!mine) return undefined;
+    invite.current = mine;
+    // Still there where the tab could not hold it: a reload before now had
+    // nothing else to go on.
+    dropInviteFromAddress();
+
+    let live = true;
+    let tries = 0;
+    let timer = 0;
+    const tryNow = () => {
+      clearTimeout(timer);
+      ask().then((settled) => {
+        if (settled || !live || document.visibilityState !== 'visible' || tries >= INVITE_RETRY_MS.length) return;
+        clearTimeout(timer);
+        timer = window.setTimeout(tryNow, INVITE_RETRY_MS[tries]);
+        tries += 1;
+      });
+    };
+    const onReturn = () => {
+      if (document.visibilityState !== 'visible') return;
+      tries = 0;
+      tryNow();
+    };
+    tryNow();
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('online', onReturn);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('online', onReturn);
+    };
+  }, [userId, ask]);
+
+  const due = Boolean(userId) && welcomeUid === userId;
+  useEffect(() => {
+    if (!due || !onBareMenu) return undefined;
+    const timer = window.setTimeout(() => {
+      setWelcomeUid(null);
+      onWelcome();
+    }, WELCOME_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [due, onBareMenu, onWelcome]);
+
+  return due;
+}
