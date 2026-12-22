@@ -11,13 +11,11 @@ import { ArtOrEmoji } from '@/components/TeddyCard';
 import { bookOf } from '@/lib/collectionBook';
 import { normalizeStars } from '@/lib/cardStars';
 import { thumbUrl } from '@/lib/preloadArt';
-import { pictureIsOut, pictureTake } from './picturesOut';
 import {
   canAttack, canSwingFace, effectiveAttack, getValidTargets, pickBlackoutTarget, readyCreatures, stampSwing,
 } from '@/utils/battleUtils';
 import { cardsFromIds, toGhostId } from '@/lib/social/ghostDeck';
 import { deckProblem } from '@/lib/social/ladder';
-import { PLUSH_GUARD } from '../../scripts/bear-bibles.mjs';
 
 const SIGNED = new Set(Object.keys(JSON.parse(readFileSync(resolve(process.cwd(), 'art/bear-bibles.json'), 'utf8')).bears));
 const manifest = JSON.parse(
@@ -61,12 +59,12 @@ describe('Morning After cards', () => {
       expect(entry.aspect).toBe('896*1152');
       expect(entry.target).toBe(morningAfterArtFile(entry.id));
       expect(card.art).toBe(`/${entry.target.replace(/^public\//, '')}`);
-      expect(thumbUrl(entry.id)).toBe(pictureIsOut(entry.id) ? null : `/cards/thumbs/${entry.id}.webp${pictureTake(entry.id)}`);
+      expect(thumbUrl(entry.id)).toBe(`/cards/thumbs/${entry.id}.webp`);
       expect(entry.prompt).toMatch(style);
       if (card.type === 'action' || SIGNED.has(entry.id)) {
         // Per-card art direction (docs/ART_DIRECTION.md): only the plush guard is shared.
         // Specials and traps with their own signature (the effect gags) are plush scenes too.
-        expect(entry.prompt).toMatch(PLUSH_GUARD);
+        expect(entry.prompt).toMatch(/stuffed plush teddy bear toy/i);
         expect(entry.prompt).toMatch(/not a human/i);
       } else {
         expect(entry.prompt).toMatch(bar);

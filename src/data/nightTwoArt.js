@@ -32,7 +32,7 @@ export const NIGHT_TWO_ART = {
   27: {
     medium: 'thermal camera image',
     fur: 'heat-map orange',
-    visual: 'hulking middle-aged ex-boxer bear glowing white-hot, broken nose, boxing trunks and open robe',
-    scene: 'Alone in a pitch-dark corridor, flicking off the lights, fist cocked at the viewer, walls cold purple.',
+    visual: 'adult hulking bear glowing white-hot, paw on the light switch, haymaker punch',
+    scene: 'In a pitch-dark corridor flicking off the lights mid-punch, a cold blue startled teddy in front of him.',
   },
 };

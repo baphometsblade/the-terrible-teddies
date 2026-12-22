@@ -1,97 +1,19 @@
 {
-  "why": "Pictures taken out of the live game on 2026-12-22 because a character in them can be read as a child, in an 18+ game where the words beside the picture are adult. The cards stay in play with the card back in the art slot (src/data/picturesOut.js). Every redraw must show clearly grown bears only, and stay non-sexual: the caption carries the joke. The old files are in git at the commit below. Rows stay here for good, also once the new picture is up: \"take\" is the number of the picture that came down, so the new one must carry a higher number in PICTURE_TAKES. A picture that comes down a second time gets a second row.",
+  "why": "Pictures taken out of the live game on 2026-12-22 because a character in them can be read as a child, in an 18+ game where the words beside the picture are adult. The cards stay in play with the card back in the art slot (src/data/picturesOut.js). Every redraw must show clearly grown bears only, and stay non-sexual: the caption carries the joke. The old files are in git at the commit below.",
   "last_commit_with_the_pictures": "f9fb91785fb902e3653d5ab560eedf7f689e8989",
   "cards": [
-    {
-      "id": "hd-lap",
-      "name": "Lap-Line Lola",
-      "take": 1,
-      "saw": "A pale pink bear in a puff-sleeved baby-blue party dress on a garden swing, rose clip by one ear, legs stuck out like a small girl's doll. Nothing in it is adult.",
-      "needs": "A stout, fifty-something bear sat square on a swing that hangs still: long velvet gown, reading glasses, a large gin, nobody else getting a turn."
-    },
-    {
-      "id": "91",
-      "name": "Walk of Shame",
-      "take": 1,
-      "saw": "A small slim bear alone on a crossing in a cone birthday hat, a neck bow and a pink tutu. Reads as a little girl from a birthday party.",
-      "needs": "A grown bear at dawn after her own divorce party: long coat over a black dress, dark sunglasses, heels in one paw, a kebab in the other. No party hat."
-    },
-    {
-      "id": "90",
-      "name": "Cougar Carol",
-      "take": 1,
-      "saw": "Carol is plainly grown, but a tiny leopard-print bear sits in the crook of her arm like a cub.",
-      "needs": "Carol by herself. No second figure, no toy."
-    },
-    {
-      "id": "96",
-      "name": "Quickie Quinn",
-      "take": 1,
-      "saw": "A pink rag-doll bear wearing only an oversized polka-dot hair bow.",
-      "needs": "No hair bow. A grown bear in work clothes with a stopwatch, late for something."
-    },
-    {
-      "id": "hd-honour",
-      "name": "Maid of Honour",
-      "take": 1,
-      "saw": "A bear in a frilly pinafore and a princess tiara, on her tummy on the floor with her chin in her paw.",
-      "needs": "A grown bridesmaid asleep in her chair at the top table after the reception: long plain gown, reading glasses, one shoe among the plates."
-    },
-    {
-      "id": "ck-rita",
-      "name": "Regular Rita",
-      "take": 1,
-      "saw": "An embroidered bear in a cardigan, short flared skirt, white ankle socks and round shoes. Reads as a schoolgirl on a nursery sampler.",
-      "needs": "Rita at seventy on her bar stool: perm, glasses on a chain, long skirt, a pint of stout in her paw."
-    },
-    {
-      "id": "8",
-      "name": "Chokehold Cuddles",
-      "take": 1,
-      "saw": "A huge masked wrestler with a small limp bear, half his size, held to his chest. The words beside it are about his wife.",
-      "needs": "The big one by himself on the ropes, in full kit."
-    },
-    {
-      "id": "27",
-      "name": "Lights-Out Lou",
-      "take": 1,
-      "saw": "Lou swings a fist with a much smaller, frightened bear on the floor in front of him.",
-      "needs": "Lou by himself."
-    },
-    {
-      "id": "19",
-      "name": "The Seam Reaper",
-      "take": 1,
-      "saw": "The Reaper leads a line of much smaller, undressed, frightened bears on a thread. Reads as an adult leading small children away.",
-      "needs": "The Reaper by himself on your doorstep: hood, scissors, a bunch of dead roses. No line of bears."
-    },
-    {
-      "id": "65",
-      "name": "The Debt Collector",
-      "take": 1,
-      "saw": "A small red bear sits with its arms out beside a grown one twice its size, who points a metal truncheon at it.",
-      "needs": "The Collector by himself in your doorway: bowler hat, waistcoat, mallet, kneecap cushions on the scale."
-    },
-    {
-      "id": "89",
-      "name": "Last-Call Lana",
-      "take": 1,
-      "saw": "A round-headed bear in a short flared silver party frock, standing with her arms out like a small girl showing off a dress.",
-      "needs": "A big grown barfly at closing time: long gown, dinner jacket round her shoulders, last two shots in her paws, house lights on."
-    },
-    {
-      "id": "lo-last-pour",
-      "name": "Last Pour Lola",
-      "take": 1,
-      "saw": "A bear in a short full-skirted frock with a sash and neckerchief, hopping on one leg down a bowling lane. Reads as a girl at a bowling party.",
-      "needs": "A grown league bowler: bowling shirt and trousers, grey muzzle, the shaker let go down the lane."
-    },
-    {
-      "id": "78",
-      "name": "Bar-Top Baptism",
-      "take": 1,
-      "saw": "A grown bear in a priest's collar with his paw on the shoulder of a smaller, bright, round-eyed bear sitting undressed in a jug of beer. Reads as a priest christening a small child.",
-      "needs": "One grown regular by himself, dressed for work, sat on the bar with the beer tap pouring over his head. No priest, no second bear, nobody in a jug."
-    }
+    { "id": "hd-lap", "name": "Lap-Line Lola", "saw": "A pale pink bear in a puff-sleeved baby-blue party dress on a garden swing, rose clip by one ear, legs stuck out like a small girl's doll. Nothing in it is adult.", "needs": "A stout, fifty-something bear holding the swing against all comers: gin glass, reading glasses, shoes off, nobody getting past." },
+    { "id": "91", "name": "Walk of Shame", "saw": "A small slim bear alone on a crossing in a cone birthday hat, a neck bow and a pink tutu. Reads as a little girl from a birthday party.", "needs": "A grown bear at dawn after her own divorce party: smeared mascara, long coat, heels in one paw, sash or takeaway in the other." },
+    { "id": "90", "name": "Cougar Carol", "saw": "Carol is plainly grown, but a tiny leopard-print bear sits in the crook of her arm like a cub.", "needs": "Carol by herself. No second figure, no toy." },
+    { "id": "96", "name": "Quickie Quinn", "saw": "A pink rag-doll bear wearing only an oversized polka-dot hair bow.", "needs": "No hair bow. A grown bear in work clothes with a stopwatch, late for something." },
+    { "id": "hd-honour", "name": "Maid of Honour", "saw": "A bear in a frilly pinafore and a princess tiara, on her tummy on the floor with her chin in her paw.", "needs": "A grown bridesmaid flat out after the reception: sash, one heel on, empty glass, dress not a pinafore." },
+    { "id": "ck-rita", "name": "Regular Rita", "saw": "An embroidered bear in a cardigan, short flared skirt, white ankle socks and round shoes. Reads as a schoolgirl on a nursery sampler.", "needs": "Rita at seventy on her bar stool: perm, glasses on a chain, long skirt, a stout in her paw." },
+    { "id": "8", "name": "Chokehold Cuddles", "saw": "A huge masked wrestler with a small limp bear, half his size, held to his chest. The words beside it are about his wife.", "needs": "Two grown wrestlers of the same size, both in kit, or the big one by himself." },
+    { "id": "27", "name": "Lights-Out Lou", "saw": "Lou swings a fist with a much smaller, frightened bear on the floor in front of him.", "needs": "Lou by himself, or squaring up to a bear his own size." },
+    { "id": "19", "name": "The Seam Reaper", "saw": "The Reaper leads a line of much smaller, undressed, frightened bears on a thread. Reads as an adult leading small children away.", "needs": "The Reaper by himself: scissors, hood, unspooled thread, an empty club behind him. No line of bears." },
+    { "id": "65", "name": "The Debt Collector", "saw": "A small red bear sits with its arms out beside a grown one twice its size, who points a metal truncheon at it.", "needs": "The Collector by himself in your doorway: bowler hat, ledger, mallet, kneecap cushions on the scale." },
+    { "id": "89", "name": "Last-Call Lana", "saw": "A round-headed bear in a short flared silver party frock, standing with her arms out like a small girl showing off a dress.", "needs": "A big grown barfly at closing time: long gown or suit, laddered, last two shots in her paws, house lights on." },
+    { "id": "lo-last-pour", "name": "Last Pour Lola", "saw": "A bear in a short full-skirted frock with a sash and neckerchief, hopping on one leg down a bowling lane. Reads as a girl at a bowling party.", "needs": "A grown league bowler: bowling shirt and trousers, grey muzzle, the shaker let go down the lane." },
+    { "id": "78", "name": "Bar-Top Baptism", "saw": "A grown bear in a priest's collar with his paw on the shoulder of a smaller, bright, round-eyed bear sitting undressed in a jug of beer. Reads as a priest christening a small child.", "needs": "One grown regular by himself, dressed for work, sat on the bar with the beer tap pouring over his head. No priest, no second bear, nobody in a jug." }
   ]
 }

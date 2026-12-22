@@ -22,7 +22,6 @@ import { LAST_ORDERS_ART } from './lastOrdersArt';
 import { MORNING_AFTER_ART } from './morningAfterArt';
 import { CHUCK_ART } from './chuckArt';
 import { NAUGHTY_LIST_ART } from './naughtyListArt';
-import { LEGACY_WAVE_ART } from './legacyWaveArt';
 
 export const CARD_ART = {
   1: { medium: "rubber-hose cartoon cel", fur: "chocolate brown", visual: "adult barrel-chested bear, torn ear, maniac grin, giant cartoon match", scene: "Crouched under a bar stool striking the match on his own backside to light a powder keg, stools wobbling in fear." },
@@ -32,7 +31,7 @@ export const CARD_ART = {
   5: { medium: "16mm police film still", fur: "patchwork plum and grey", visual: "adult scrawny patchwork bear, huge cross-stitches, wire mic taped to his chest", scene: "Leaning across a steel interrogation table to whisper behind his paw, two-way mirror behind, one swinging bulb." },
   6: { medium: "expressionist oil painting", fur: "faded pink", visual: "adult lanky bear, smug raised brow, huge stitched mouth, comedy mic", scene: "Mid-insult at the mic while the swirling club bends away and a front row of teddies reels back." },
   7: { medium: "Technicolor binocular still", fur: "moss green", visual: "adult scrawny moth-eaten bear, lace bra worn as a cap, binoculars to his button eyes", scene: "Peeking out of an overflowing laundry hamper, seen through a double-circle binocular vignette." },
-  8: { medium: "lucha screenprint poster", fur: "charcoal grey", visual: "adult barrel-chested bear, silver-white muzzle, cauliflower ear, sparkly lucha mask, wrestling trunks, heart-shaped champion belt", scene: "On the middle rope with both arms thrown wide, chest out, daring the back row to come and get it." },
+  8: { medium: "lucha screenprint poster", fur: "charcoal grey", visual: "adult barrel-chested bear, cauliflower ear, sparkly lucha mask, heart-shaped champion belt", scene: "In the ring giving a smaller teddy a 'hug' that is plainly a sleeper hold, the victim's eyes rolling." },
   9: { medium: "tattoo flash ink drawing", fur: "dirty white", visual: "adult teddy head and paws sewn onto a fat pillow body, toothbrush shiv in the seam, sleepy smile", scene: "Drawn on yellowed flash paper among inked roses, daggers, a swallow and a bedside alarm clock." },
   10: { medium: "ukiyo-e woodblock print", fur: "mustard yellow", visual: "adult hulking bristling bear tearing a stress ball in half, steam curling from his ears like waves", scene: "Kneeling on a cracked tatami mat by a broken meditation cushion, steam crashing round him like woodblock waves." },
   11: { medium: "courtroom pastel sketch", fur: "slate grey", visual: "adult broad one-eyed bear, neck brace, court papers stapled across his chest, tape measure", scene: "Toes exactly on a taped line in court, stretching a tape measure toward the gallery with a wounded look." },
@@ -43,7 +42,7 @@ export const CARD_ART = {
   16: { medium: "grand-manner oil portrait", fur: "faded ash blonde", visual: "adult moth-eaten aristocrat bear, velvet smoking jacket, lopsided powdered wig, pawn ticket", scene: "Posing proudly before a crumbling country estate, a single lacy garter draped on the balustrade." },
   17: { medium: "embroidered medieval tapestry", fur: "dark auburn", visual: "adult hulking shaggy bear, horned helmet over one eye, drinking horn", scene: "Passed out on the deck of a stitched longship, a gull stealing his snack, embroidered waves below." },
   18: { medium: "chalkboard chalk drawing", fur: "gunmetal silver", visual: "adult stooped old bear, walrus moustache, bedpan helmet, teal cardigan of bottle-cap medals", scene: "Telling a tall war story against a blackboard of wild chalk battle-plan arrows." },
-  19: { medium: "medieval reaper woodcut", fur: "bone pale grey", visual: "tall gaunt grown bear in a floor-length hooded reaper robe, giant sewing scissors on his shoulder, wilted roses", scene: "Alone on a doorstep at night like a last first date, one snipped thread across the step." },
+  19: { medium: "danse-macabre woodcut", fur: "bone pale grey", visual: "adult skeletal-thin hooded reaper bear, giant sewing scissors, pincushion heart", scene: "Leading a conga line of nervous plush teddies, unspooled thread trailing behind." },
   20: { medium: "gilded papier-mache sculpture", fur: "gold leaf", visual: "adult over-stuffed mafia-don bear, striped bow tie, fat gold ring", scene: "Enthroned in a newspaper papier-mache wingback chair on a bright white set." },
   21: { medium: "war-movie film still", fur: "mud black", visual: "adult hulking mud-caked commander bear, cavalry hat, camouflage face paint", scene: "Rising out of a misty jungle river at dawn, helicopter silhouettes in the fog." },
   30: { visual: "a plum plush in a silk gown with his paw snapped in a mousetrap baited with a garter-wrapped honey jar", scene: "Extreme close-up on a motel nightstand under a red lampshade glow, honey splattering." },
@@ -74,7 +73,7 @@ export const CARD_ART = {
   62: { medium: "steampunk boiler-room illustration", fur: "tobacco tan", visual: "adult slick bear in a stoker's cap wrapped in iron chain, a lit cigarette in his mouth", scene: "Chain-lighting the next one in a riveted boiler room, smoke venting from his ears like a steam whistle." },
   63: { medium: "Wild West tintype", fur: "dust brown", visual: "adult wiry bear, cowboy hat, bandana, sheriff's star dangling from her paw", scene: "Flinging bail cash in the air behind a wooden counter, a blank wanted-poster frame behind." },
   64: { medium: "constructivist poster", fur: "olive green", visual: "adult stocky bear in a tunic with medals torn off, lipstick kiss, heart ankle monitor", scene: "Saluting stiffly on bold red and black diagonals." },
-  65: { medium: "crime scraperboard illustration", fur: "gunmetal grey", visual: "gaunt middle-aged bear in a bowler hat, pinstripe waistcoat and sleeve garters, big red rubber mallet", scene: "Filling your front doorway alone at dawn, two kneecap cushions on a brass balance scale." },
+  65: { medium: "papercut shadow-box diorama", fur: "gunmetal grey", visual: "adult gaunt bear in a bowler hat, giant rubber mallet, kneecap-shaped plush pillows", scene: "Looming in a paper doorway in ledger green and red, a nervous little red teddy beside him." },
   66: { medium: "symmetrical pastel film still", fur: "caramel", visual: "adult big over-stuffed bear in a floral apron, rolling pin raised overhead, fierce glare", scene: "Dead centre on a pastel kitchen counter behind a lattice pie, cupboards mirrored either side." },
   67: { medium: "Gothic stained glass", fur: "whiskey amber", visual: "adult portly bear in vestments, bottle-cap rosary, whiskey-glass halo", scene: "Pouring whiskey into a golden chalice inside leaded jewel-glass panes." },
   68: { medium: "metal album airbrush", fur: "scorched punk brown", visual: "adult spiked leather jacket, bottle-cap crown, plunger sceptre", scene: "Enthroned on a flaming dumpster under violet lightning, a fire extinguisher discarded." },
@@ -87,7 +86,7 @@ export const CARD_ART = {
   75: { visual: "a balding honey-blond plush drinking beer with his own fur tuft in it as the bald patch regrows", scene: "Motel bed in cool morning light through net curtains, painkillers and a sock on the lampshade." },
   76: { visual: "a wrecked sky-blue plush on the motel carpet with a miniature bottle taped up as a tiny IV drip", scene: "Low flash shot by an open minibar at 3 a.m., drained miniatures toppled, one ear starting to lift." },
   77: { visual: "a mustard plush plugging a cracked phone that gushes four playing cards like a burst water main", scene: "Hard flash on a steel police desk, spray and blank speech-bubble foam frozen mid-air." },
-  78: { visual: "a broad grown lime plush in a wet work shirt and tie, arms flung wide as a beer tap pours over his head into a foam halo", scene: "Stainless-steel bar top under hot pink neon, foam pouring over the steel, dark tiled wall." },
+  78: { visual: "a battered lime plush dunked in a beer-pitcher font by a plush preacher, rising fluffed with a foam halo", scene: "Stainless-steel bar top under hot pink neon, foam pouring over the steel, dark tiled wall." },
   79: { visual: "a giggling pistachio plush biting a brownie that slides out two cards like a fortune cookie", scene: "Glass pawn-shop counter in a violet haze, sparkles drifting, a rolled receipt beside the plate." },
   80: { medium: "penny-dreadful mezzotint", fur: "navy blue", visual: "adult sleepy bear, striped nightcap, nightgown, candlestick and whisky glass", scene: "Creeping down a creaky staircase while his candle shadow on the wall throws punches." },
   81: { medium: "Technicolor premiere photo", fur: "wine red", visual: "adult statuesque bear in a gown of coiled velvet rope with brass stanchion buttons", scene: "Blocking the red carpet with one paw up in a firm no as flashbulbs pop." },
@@ -98,9 +97,9 @@ export const CARD_ART = {
   86: { medium: "fashion editorial photo", fur: "glossy black", visual: "adult sleek bear in a leather corset vest and long gloves, giant red stop-sign paddle", scene: "Calm and in charge against stark black, one eyebrow raised, red gel light on her edge." },
   87: { medium: "disco mirrorball flash photo", fur: "confetti gold", visual: "adult hulking glittery bear hanging off a ceiling fan by his own shirt, legs still dancing", scene: "Spinning under a mirrorball with confetti and streamers frozen in the flash." },
   88: { medium: "Vegas neon photo", fur: "cash green", visual: "adult squat grinning bear in a shiny tux jacket unrolling an endless receipt", scene: "Receipt spilling down a neon casino staircase among scattered chips, a neon star behind him." },
-  89: { medium: "crime-game loading-screen illustration", fur: "amber", visual: "big middle-aged grey-muzzled bear, floor-length silver sequin gown, dinner jacket round her shoulders, a shot glass in each paw", scene: "Both elbows on an emptied bar at last call, stools up, house lights on, going nowhere." },
-  90: { medium: "telephoto safari photo", fur: "wine red", visual: "adult over-stuffed bear, silver temples, leopard-print robe, lowering her sunglasses, red wine", scene: "Alone on a savannah rock at golden hour, on the prowl, shot through tall grass like big game." },
-  91: { medium: "city-pop airbrush illustration", fur: "dishevelled beige", visual: "tall grown grey-muzzled bear in a long trench coat over a black cocktail dress, dark sunglasses, heels in one paw, kebab in the other", scene: "Trudging over an empty zebra crossing at a hard sunrise, long shadows." },
+  89: { medium: "GTA loading-screen illustration", fur: "amber", visual: "adult tall chunky bear in a silver sequin party dress on a bar table", scene: "Last call under the house lights, a tray of the last shots and a pink cocktail at her feet." },
+  90: { medium: "telephoto safari wildlife photo", fur: "wine red", visual: "adult over-stuffed bear in a leopard-print robe and sunglasses, a younger teddy beside her", scene: "On the prowl on a savannah rock at golden hour, shot through tall grass like big game." },
+  91: { medium: "city-pop anime illustration", fur: "dishevelled beige", visual: "adult messy bear in last night's sparkly dress and boa, party hat on, receipt stuck to her foot", scene: "Strutting sheepishly over an empty city zebra crossing at a pastel sunrise." },
   92: { medium: "punk xerox flyer", fur: "punch red", visual: "adult squat bear with a punchbowl belly, spiky mohawk, studded collar, ladle as a mic", scene: "Screaming into his ladle as ice cubes fly, on torn photocopied collage with safety pins." },
   93: { medium: "Belgian surrealist oil", fur: "hangover grey", visual: "adult bleary bear in a bed floating in the sky under his own raincloud", scene: "A giant aspirin hangs like the moon and a bowler hat sits on the bedpost." },
   94: { medium: "Y2K chrome render", fur: "midnight plum", visual: "adult lean bear in a glossy trench coat holding a chrome boot-shaped flip phone", scene: "Tapping her foot impatiently in a chrome doorway among iridescent bubbles." },
@@ -112,7 +111,6 @@ export const CARD_ART = {
   ...MORNING_AFTER_ART,
   ...CHUCK_ART,
   ...NAUGHTY_LIST_ART,
-  ...LEGACY_WAVE_ART,
 };
 
 export default CARD_ART;

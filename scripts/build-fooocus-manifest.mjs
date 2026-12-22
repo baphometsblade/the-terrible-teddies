@@ -4,12 +4,10 @@
  * Run: npx vite-node scripts/build-fooocus-manifest.mjs
  *
  * Expansion cards from the other agents do not belong here. They go in
- * art/fooocus-manifest.d/*.json so a rebuild of this file cannot wipe them, and
- * a card with a row there is left out of this one: the renderer refuses an id
- * it finds twice.
+ * art/fooocus-manifest.d/*.json so a rebuild of this file cannot wipe them.
  */
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { BEAR_GUARD, bibleFor, composePrompt, composeNegative, apply } from './bear-bibles.mjs';
+import { writeFileSync } from 'node:fs';
+import { BEAR_GUARD, composePrompt, composeNegative } from './bear-bibles.mjs';
 
 globalThis.localStorage ??= {
   getItem: () => null,
@@ -24,8 +22,6 @@ const { BOSS_CARD } = await import('@/lib/houseRules');
 // Bears share only the plush guard. Everything else comes from art/bear-bibles.json.
 const BEAR = BEAR_GUARD;
 const OBJECT = 'RAW photo, photoreal object, cinematic shallow depth of field, on a sticky dive-bar table, warm amber practical light, magenta neon, rich saturated colour, raunchy NSFW';
-const REAL_ANIMALS = 'real bear, wild animal, grizzly bear, brown bear, wildlife, realistic animal, animal claws, sharp teeth';
-const REAL_PEOPLE = 'human, woman, man, human face, human body, human skin, human hands, real person, model';
 const NEGATIVE = 'cartoon, illustration, drawing, anime, 3d render, cgi, plastic, human, person, human skin, child, children, kid, kids, baby, toddler, teen, minor, underage, cub, loli, shota, watermark, text, letters, logo, signature, extra limbs, deformed, blurry, lowres, frame, border';
 const BROWNISH = /brown|tan|chocolate|espresso|caramel|amber|auburn|khaki|russet|beige|oxblood/i;
 
@@ -68,9 +64,7 @@ const cardEntry = (card, art = {}) => {
   const specifics = bear
     ? `${fur} fur, ${visual}. ${scene} Clearly a grown bear.`
     : `${visual}. ${scene}`;
-  // A composed prompt is whole: with a prefix the renderer would put the toy
-  // guard, or the bar style, in front of it (scripts/bear-bibles.mjs).
-  const prefix = bibleFor(card.id) ? '' : bear ? 'bear' : 'object';
+  const prefix = bear ? 'bear' : 'object';
   return {
     id: String(card.id),
     name: card.name,
@@ -81,35 +75,26 @@ const cardEntry = (card, art = {}) => {
     height: 1024,
     aspect_ratio: '896*1152',
     performance: 'Speed',
-    prompt: composePrompt(card.id) || `${bear ? BEAR : OBJECT}, ${specifics}`,
-    negative_prompt: composeNegative(card.id) || negativeFor({ ...card, ...art, fur }),
+    prompt: (bear && composePrompt(card.id)) || `${bear ? BEAR : OBJECT}, ${specifics}`,
+    negative_prompt: (bear && composeNegative(card.id)) || negativeFor({ ...card, ...art, fur }),
     outputs: cardOutputs(card.id),
   };
 };
 
-const EXTRA_DIR = 'art/fooocus-manifest.d';
-const elsewhere = new Set(readdirSync(EXTRA_DIR).filter((name) => name.endsWith('.json')).flatMap((name) => {
-  const rows = JSON.parse(readFileSync(`${EXTRA_DIR}/${name}`, 'utf8'));
-  return (Array.isArray(rows) ? rows : rows.cards).map((row) => String(row.id));
-}));
-
 const cards = [
-  ...ALL_CARDS.filter((card) => !elsewhere.has(String(card.id))).map((card) => cardEntry(card, CARD_ART[card.id])),
+  ...ALL_CARDS.map((card) => cardEntry(card, CARD_ART[card.id])),
   ...GOONS.map((card) => cardEntry(card, card)),
   cardEntry(DONNA, DONNA),
 ];
 
 cards.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
 
-// The icon and the share picture are nobody's portrait, so they have no
-// signature: this is all the plush guard they carry.
-const PLUSH_TAIL = ' Stuffed plush toy teddy: soft plush fabric, visible stitched seams, black glossy button eyes, embroidered nose; a toy, not a real animal.';
-const iconPrompt = `App icon, RAW photo, one adult plush teddy bear bartender, teal shirt, holding a playing card, photoreal worn fur, wood dive bar, warm amber practical light, magenta neon sign, cinematic shallow depth of field, rich saturated colour, tongue-in-cheek, no text, no letters${PLUSH_TAIL}`;
-const scenePrompt = `Wide cinematic RAW photo, adult plush teddy bears closing a dive bar, photoreal worn fur, warm amber practicals, magenta and cyan neon, sticky wood bar, cinematic shallow depth of field, rich saturated colour, raunchy NSFW, tongue-in-cheek, no text, no letters${PLUSH_TAIL}`;
+const iconPrompt = 'App icon, RAW photo, one adult plush teddy bear bartender, teal shirt, holding a playing card, photoreal worn fur, wood dive bar, warm amber practical light, magenta neon sign, cinematic shallow depth of field, rich saturated colour, tongue-in-cheek, no text, no letters';
+const scenePrompt = 'Wide cinematic RAW photo, adult plush teddy bears closing a dive bar, photoreal worn fur, warm amber practicals, magenta and cyan neon, sticky wood bar, cinematic shallow depth of field, rich saturated colour, raunchy NSFW, tongue-in-cheek, no text, no letters';
 
 const manifest = {
   style_prefix: { bear: BEAR, object: OBJECT },
-  negative_prompt: `${REAL_PEOPLE}, ${REAL_ANIMALS}, ${NEGATIVE}`,
+  negative_prompt: NEGATIVE,
   cards: [
     ...cards,
     {
@@ -123,7 +108,7 @@ const manifest = {
       aspect_ratio: '1024*1024',
       performance: 'Quality',
       prompt: iconPrompt,
-      negative_prompt: `${REAL_ANIMALS}, ${NEGATIVE}`,
+      negative_prompt: NEGATIVE,
       outputs: [
         { path: 'public/icon-512.png', width: 512, height: 512, format: 'png' },
         { path: 'public/icon-192.png', width: 192, height: 192, format: 'png' },
@@ -145,7 +130,7 @@ const manifest = {
       aspect_ratio: '1408*704',
       performance: 'Quality',
       prompt: scenePrompt,
-      negative_prompt: `${REAL_ANIMALS}, ${NEGATIVE}`,
+      negative_prompt: NEGATIVE,
       outputs: [
         { path: 'public/og-image.jpg', width: 1200, height: 630, format: 'jpeg', quality: 82 },
       ],
@@ -155,5 +140,3 @@ const manifest = {
 
 writeFileSync('art/fooocus-manifest.json', `${JSON.stringify(manifest, null, 2)}\n`);
 console.log(`wrote ${manifest.cards.length} assets to art/fooocus-manifest.json`);
-// Render settings and styles per bear, the same pass a bible edit takes.
-apply();

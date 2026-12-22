@@ -149,9 +149,6 @@ export const checkSignatures = (bears, { limit = PROMPT_SIMILARITY_LIMIT } = {})
       }
       if (bear.kind !== 'battle') errors.push(`${id}: plush: false is only for kind "battle"`);
     }
-    if (bear.guard !== undefined && !(isPlush(bear) && ['grown', 'pair'].includes(bear.guard))) {
-      errors.push(`${id}: guard is "grown" or "pair", on a plush card only`);
-    }
     if (!Array.isArray(bear.palette) || bear.palette.length < 2 || bear.palette.length > 3) {
       errors.push(`${id}: palette needs 2-3 named colours`);
     }

@@ -45,8 +45,6 @@ Adult, tongue-in-cheek, photographic. Prompts say the bear is an adult. They do 
 
 ## Fooocus prefix and negative
 
-These two lines are only for a row with no signature in `art/bear-bibles.json`. Every card has one, and its row carries an empty `prefix`, so neither line reaches it; `docs/ART_DIRECTION.md` says what does.
-
 Bear prefix, prepended when a manifest row's prompt does not already start with it:
 
 > RAW photo, adult plush teddy bear, photoreal worn fur, cinematic shallow depth of field, moody neon-lit dive bar, warm amber practical light, magenta neon, rich saturated colour, raunchy NSFW, tongue-in-cheek
@@ -81,4 +79,4 @@ python3 scripts/generate-card-art-fooocus.py --base-url http://127.0.0.1:8888 --
 
 Without `--force`, files that are already there are left alone and only missing plates (and missing derived sizes) are written. `--only 22,109` limits the run. The base URL also comes from `FOOOCUS_URL`.
 
-`art/fooocus-manifest.d/*.json` is read after the main file. Each file is either a list of entries or `{ "cards": [ ... ] }`. An entry needs `id`, `type`, `path`, `aspect_ratio`, `prompt`, and `negative_prompt`. A card entry with a signature takes its prompt from it and `prefix: ""` (`node scripts/bear-bibles.mjs`); one without uses `prefix: "bear"` or `"object"`. Either has `aspect_ratio: "896*1152"`, and `outputs` for the 768×1024 plate and the 192×256 thumb. Ids must be unique across the main file and the directory. Rebuild the main list with `npm run art:manifest` after the catalog changes. Do not put the other agents' cards in the main file. Put them in the directory.
+`art/fooocus-manifest.d/*.json` is read after the main file. Each file is either a list of entries or `{ "cards": [ ... ] }`. An entry needs `id`, `type`, `path`, `aspect_ratio`, `prompt`, and `negative_prompt`. A card entry should use `prefix: "bear"` or `"object"`, `aspect_ratio: "896*1152"`, and `outputs` for the 768×1024 plate and the 192×256 thumb. Ids must be unique across the main file and the directory. Rebuild the main list with `npm run art:manifest` after the catalog changes. Do not put the other agents' cards in the main file. Put them in the directory.

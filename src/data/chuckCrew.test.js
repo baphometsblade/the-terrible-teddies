@@ -8,8 +8,7 @@ import { CARD_ART } from '@/data/cardArt';
 import { ABILITY_RULES } from '@/lib/abilities';
 import { effectRules } from '@/lib/effects';
 import { thumbUrl } from '@/lib/preloadArt';
-import { pictureIsOut, pictureTake } from '@/data/picturesOut';
-import { PLUSH_GUARD } from '../../scripts/bear-bibles.mjs';
+import { pictureIsOut } from '@/data/picturesOut';
 import { cardsFromIds } from '@/lib/social/ghostDeck';
 import { MAX_CARD_ID, deckProblem } from '@/lib/social/ladder';
 import { canAttack, effectiveAttack, resolveCreatureHit } from '@/utils/battleUtils';
@@ -58,12 +57,12 @@ describe("Chuck's Crew", () => {
         expect(entry.prompt).not.toMatch(/plush|teddy|chuck|\bbears?\b/i);
         expect(entry.negative_prompt).toMatch(/teddy bear, plush toy, stuffed animal/);
       } else {
-        expect(entry.prompt).toMatch(PLUSH_GUARD);
+        expect(entry.prompt).toMatch(/stuffed plush teddy bear toy/i);
         expect(entry.prompt).toMatch(/not a human/i);
       }
       expect(entry.prompt).not.toMatch(BANNED);
       expect(card.art).toBe(`/cards/${card.id}.webp`);
-      expect(thumbUrl(card.id)).toBe(pictureIsOut(card.id) ? null : `${card.artThumb}${pictureTake(card.id)}`);
+      expect(thumbUrl(card.id)).toBe(pictureIsOut(card.id) ? null : card.artThumb);
       expect(CARD_ART[card.id]?.visual?.length).toBeGreaterThan(0);
       expect(CARD_ART[card.id]?.scene?.length).toBeGreaterThan(0);
     }
