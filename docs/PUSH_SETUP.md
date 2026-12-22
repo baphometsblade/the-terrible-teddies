@@ -115,10 +115,11 @@ npx supabase functions deploy send-push --use-api
 The Deploy Supabase workflow (`.github/workflows/deploy-supabase.yml`) does
 this, after the migrations, on a push to `main` that touches
 `supabase/migrations`, `supabase/functions`, `supabase/config.toml`,
-`scripts/deploy-supabase.sh`, the workflow file itself or one of the thirty
+`scripts/deploy-supabase.sh`, the workflow file itself or one of the forty-two
 `src/` files the functions bundle (the match engine and what it imports, the
-replay codec, the reward table; the workflow lists them under `on.push.paths`,
-and `src/utils/deployScripts.test.js` fails, naming the file, when one the
+replay codec, the reward table, and what `verify-house-reward` replays a fight
+with; the workflow lists them under `on.push.paths`, and
+`src/utils/deployScripts.test.js` fails, naming the file, when one the
 functions import is missing from the list), and on a manual run.
 `npm run deploy:supabase` does the same by hand (it needs `curl`, `jq` and
 `SUPABASE_ACCESS_TOKEN`); add `-- --dry-run` first to list what it would
