@@ -18,7 +18,7 @@ const MORNING_AFTER_LIST = [
     ability: 'stealth',
     epithet: 'Sneak-out',
     rarity: 'common',
-    description: 'One heel, an open coat, and the doorman she will not text back.',
+    description: 'Heels in hand, coat wide open, and nothing else to declare.',
   },
   {
     id: 'ma-2',
@@ -30,7 +30,7 @@ const MORNING_AFTER_LIST = [
     ability: 'hungover',
     epithet: 'Regrets',
     rarity: 'common',
-    description: 'She texted come back. Her head will not let her swing twice.',
+    description: 'She typed it one-handed. Her head will not let her do anything twice today.',
   },
   {
     id: 'ma-3',
@@ -42,7 +42,7 @@ const MORNING_AFTER_LIST = [
     ability: 'smitten',
     epithet: 'Handsy',
     rarity: 'uncommon',
-    description: 'Sauce on the shirt. He hits harder if the booth is still full.',
+    description: "It's garlic sauce. He has told three people it's garlic sauce. Nobody asked.",
   },
   {
     id: 'ma-4',
@@ -66,7 +66,7 @@ const MORNING_AFTER_LIST = [
     ability: 'royal',
     epithet: 'Lecture',
     rarity: 'rare',
-    description: 'The grill\'s philosopher. The queue hits harder while he talks.',
+    description: "Says it's not the size of the skewer. Holds an enormous skewer. The queue hits harder.",
   },
   {
     id: 'ma-6',
@@ -78,7 +78,7 @@ const MORNING_AFTER_LIST = [
     ability: 'blackout',
     epithet: 'No memory',
     rarity: 'epic',
-    description: "Eggs, someone else's shirt, and a swing she does not aim.",
+    description: "Someone else's shirt, nobody's underwear, and a swing she does not aim.",
   },
   {
     id: 'ma-7',
@@ -102,7 +102,7 @@ const MORNING_AFTER_LIST = [
     effect: 'damage',
     amount: 3,
     rarity: 'common',
-    description: 'They opened it. They did not answer. It still lands.',
+    description: 'They opened it. They zoomed in. They did not answer.',
   },
   {
     id: 'ma-9',
@@ -114,7 +114,7 @@ const MORNING_AFTER_LIST = [
     effect: 'heal',
     amount: 4,
     rarity: 'uncommon',
-    description: 'Another pour of the thing that ruined you. Almost decent.',
+    description: "Another go on the thing that ruined you. It's easier if you don't look it in the eye.",
   },
   {
     id: 'ma-10',

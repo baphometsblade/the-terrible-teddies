@@ -5,10 +5,10 @@
 // Names and blurbs are the House, winking. The reward figures stay plain.
 export const COLLECTION_SETS = Object.freeze([
   { id: 'common', name: 'The Easy Yes', blurb: 'They said yes before the drinks landed.', reward: Object.freeze({ coins: 250, packs: 0 }) },
-  { id: 'uncommon', name: 'Second Dates', blurb: 'Back again. Nobody pretends to be surprised.', reward: Object.freeze({ coins: 400, packs: 1 }) },
-  { id: 'rare', name: 'The Back Room', blurb: 'The door opens when they decide they like you.', reward: Object.freeze({ coins: 700, packs: 1 }) },
+  { id: 'uncommon', name: 'Second Dates', blurb: 'Back again, and this time they packed a toothbrush.', reward: Object.freeze({ coins: 400, packs: 1 }) },
+  { id: 'rare', name: 'The Back Room', blurb: 'Knock twice. Somebody needs to find a robe first.', reward: Object.freeze({ coins: 700, packs: 1 }) },
   { id: 'epic', name: 'Private Booking', blurb: 'Reservation only. The curtains do the rest.', reward: Object.freeze({ coins: 1000, packs: 2 }) },
-  { id: 'legendary', name: 'The Owner’s Key', blurb: 'A key to the good room. Try not to lose it.', reward: Object.freeze({ coins: 2000, packs: 3 }) },
+  { id: 'legendary', name: 'The Owner’s Key', blurb: 'A key to the good room. The ceiling is a mirror.', reward: Object.freeze({ coins: 2000, packs: 3 }) },
 ].map((row) => Object.freeze(row)));
 
 const SET_IDS = new Set(COLLECTION_SETS.map((set) => set.id));

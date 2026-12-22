@@ -12,7 +12,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 export const PARTY_KICKER = 'The door, tonight';
 export const PARTY_BUTTON = 'Open the door';
 export const PARTY_PENDING = 'Opening';
-export const PARTY_DONE = 'This door is open. The next one waits for tomorrow.';
+export const PARTY_DONE = 'This door is open. The next one is not decent until tomorrow.';
 export const PARTY_SEE = 'See the door';
 export const PARTY_QUIET = 'The house did not hear that. The door is still shut.';
 

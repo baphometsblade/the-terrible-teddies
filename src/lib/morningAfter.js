@@ -4,7 +4,7 @@
 export const MORNING_AFTER = Object.freeze({
   coins: 40,
   name: 'Hair of the dog',
-  line: 'Your head is writing cheques. The house covers one.',
+  line: 'The house left something on the nightstand. Do not read into it.',
 });
 
 export const morningAfterDue = ({ lastBattleDate = null, morningAfterDate = null } = {}, now = new Date()) => {
