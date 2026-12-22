@@ -427,7 +427,8 @@ Deck Builder's and GameBoard's `requestLeave()`, which ask before dropping
 unsaved deck edits — a deck that is neither the battle deck nor a saved one —
 or a live battle), and `DialogLoader` holds Back and Escape
 for a dialog whose chunk is still in flight, so giving up on the spinner
-closes the dialog it stands for. One entry, never one per layer: per-layer
+closes the dialog it stands for (after 6 s it also shows a "Not now" button,
+over a screen as well as a dialog; never while a payment is being checked). One entry, never one per layer: per-layer
 entries broke on stacked layers (one layer's `history.back()` popstate closed
 the next) and raced pushes against pending backs. Leaving the page from a
 guard (the Shop's Stripe redirect) replaces the guard through the Navigation
@@ -886,7 +887,9 @@ Rewards' card reveal (the Card Packs module, only on a day that draws cards).
 refused import for the life of the page, so a screen that one dropped request
 kept shut stayed shut. `lazyRetry` (`src/lib/lazyRetry.js`) asks once more by
 itself when the site answers (no step of that waits more than 5 s, since the
-player is behind a spinner), and the boundary that catches what is left
+player is behind a spinner; the files `BootScreen` covers are `patient` and
+wait for the second request as long as it takes, because that screen has its
+own hint and Reload), and the boundary that catches what is left
 (`DialogErrorBoundary`, or `ErrorBoundary` for the door and the game itself)
 calls the error's `renew()`, so Try again and the next tap ask afresh. When
 only a reload can bring the file (a deploy took it away, or a browser from

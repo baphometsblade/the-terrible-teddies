@@ -168,6 +168,21 @@ describe('lazyRetry', () => {
     expect(caught.message).toMatch(/dynamically imported/);
     expect(caught.reload).toBe(false);
   });
+
+  // BootScreen says it is slow at 6 s and offers Reload at 20 s. Given up on
+  // at 5 s, a slow start became the crash screen instead.
+  it('goes on waiting for the second request behind a loader with its own way out', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true })));
+    const slow = () => new Promise((resolve) => { setTimeout(resolve, 12000, screen); });
+    const Screen = lazyRetry(vi.fn(slow).mockImplementationOnce(dropped), { patient: true });
+    await show(<Screen />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS * 2); });
+    expect(host.textContent).toBe('Loading');
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(host.textContent).toBe('Open');
+    expect(caught).toBeNull();
+  });
 });
 
 // React.lazy keeps a rejected import for the life of the page, so a bare one
@@ -182,5 +197,14 @@ describe('every lazy screen goes through it', () => {
     const bare = files.filter((f) => /\blazy\s*\(/.test(code(f)));
     expect(bare).toEqual([path.join('lib', 'lazyRetry.js')]);
     expect(files.filter((f) => /\blazyRetry\s*\(/.test(code(f))).length).toBeGreaterThan(5);
+  });
+
+  it('is patient with every file that BootScreen covers', () => {
+    const behindBoot = ['main.jsx', 'components/GameShell.jsx', 'components/DoorGate.jsx']
+      .flatMap((f) => [...code(f).matchAll(/const (\w+) = lazyRetry\((.*)\)/g)])
+      // The house rules pages draw over nothing: no BootScreen, no Reload.
+      .filter(([, name]) => name !== 'LegalPage');
+    expect(behindBoot.map(([, name]) => name)).toEqual(['GameShell', 'App', 'AdminDashboard', 'TheDoor']);
+    expect(behindBoot.filter(([, , args]) => !/patient: true/.test(args))).toEqual([]);
   });
 });

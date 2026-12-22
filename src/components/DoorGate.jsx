@@ -42,7 +42,7 @@ import DoorDeclined from './DoorDeclined';
 // (e2e/password-reset.spec.js). The query string is never touched, so
 // ?action= is still in the address for App to find once the game is up.
 const loadDoor = () => import('./TheDoor');
-const TheDoor = lazyRetry(loadDoor);
+const TheDoor = lazyRetry(loadDoor, { patient: true });
 
 // One door for the page: it holds the answer a blocked localStorage cannot.
 const door = createDoor();

@@ -17,7 +17,7 @@ import { lazyRetry } from './lib/lazyRetry'
 
 // The account client and the game. Fetched by DoorGate when the door is up,
 // or at once for a device that has already passed — not on the public landing.
-const GameShell = lazyRetry(() => import('./components/GameShell'))
+const GameShell = lazyRetry(() => import('./components/GameShell'), { patient: true })
 
 const LegalPage = lazyRetry(() => import('./components/LegalPage'))
 

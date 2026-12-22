@@ -80,6 +80,7 @@ vi.mock('./components/Tutorial', () => ({
 }));
 
 import App from './App';
+import { HINT_AFTER_MS } from './components/BootScreen';
 import { resetHistoryGuard } from './lib/historyGuard';
 import { DOUBLE_PRESS_MS } from './lib/keyRepeat';
 import { useGameStore } from './stores/gameStore';
@@ -197,6 +198,43 @@ describe('a fight whose board did not arrive', () => {
     await act(async () => net.release());
     for (const name of taps) await tap(name);
     expect(board()).toBe(dealt);
+  });
+});
+
+// A connection that stalls refuses nothing, so no notice comes: there was a
+// spinner, and on a screen (whose loader covers its "← Menu") only the
+// system's Back to leave it by.
+describe('a screen still on its way', () => {
+  const loader = () => host.querySelector('.dialog-scrim[role="status"]');
+
+  it.each([
+    ['the board', 'GameBoard', 'Battle', () => board()],
+    ['a dialog', 'Leaderboard', 'Leaderboard', () => button('The ladder')],
+  ])('can be given up on once it is slow: %s', async (_, file, name, isOpen) => {
+    net.held = file;
+    await boot('/');
+    await tap(name);
+    expect(loader()).not.toBeNull();
+    expect(button('Not now')).toBeUndefined();
+    await wait(HINT_AFTER_MS);
+    await tap('Not now');
+    expect(loader()).toBeNull();
+    expect(button('Battle')).toBeTruthy();
+    // The file lands after all, and what it brings stays shut until asked for.
+    await act(async () => net.release());
+    await wait(ARMED_MS);
+    expect(isOpen()).toBeFalsy();
+    await tap(name);
+    expect(isOpen()).toBeTruthy();
+  });
+
+  // Walking away from it would lose the payment's trail.
+  it('offers no way past a payment being checked', async () => {
+    net.held = 'PurchaseSuccess';
+    await boot('/?purchase=success&session_id=cs_test_1');
+    await wait(HINT_AFTER_MS * 2);
+    expect(loader()).not.toBeNull();
+    expect(button('Not now')).toBeUndefined();
   });
 });
 

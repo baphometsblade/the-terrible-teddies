@@ -11,7 +11,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import DialogErrorBoundary from './components/DialogErrorBoundary';
 // Static, not lazy: this IS the boot path, so a chunk for it would be a
 // round-trip in front of the screen whose entire job is covering a round-trip.
-import BootScreen from './components/BootScreen';
+import BootScreen, { HINT_AFTER_MS } from './components/BootScreen';
 import { motion, AnimatePresence } from 'framer-motion';
 import { LookPrefs, MotionPreference } from './components/MotionPreference';
 import { refreshPartyDoor } from './hooks/usePartyDoor';
@@ -95,15 +95,25 @@ const ReplayPlayer = lazyRetry(() => import('./components/ReplayPlayer'));
 // held Back until the dialog mounted, so on a slow connection Back, the
 // natural way to give up on a spinner, left the game from under it. The
 // chunk still arrives, and the dialog it brings does not open. A screen's
-// loader takes no onCancel: the screen already holds Back (App's screen
-// layer), and so does the purchase check, which must not be cancelled.
-const DialogLoader = ({ onCancel }) => {
+// loader takes `onLeave` instead: the screen already holds Back (App's screen
+// layer).
+//
+// Either way a slow one (as slow as BootScreen's own hint) grows a button that
+// leaves. A connection that stalls refuses nothing, so lazyRetry has nothing
+// to report, and the loader covers the "← Menu" of the screen it stands for.
+// The purchase check takes neither, because it must not be cancelled.
+const DialogLoader = ({ onCancel, onLeave = onCancel }) => {
   // Through a ref: App's closeAllDialogs is a new function every render,
   // and holding Back again for each one would step the history each time.
   const cancelRef = useRef(onCancel);
   cancelRef.current = onCancel;
   const cancellable = Boolean(onCancel);
   const [tip] = useState(() => loadingTip());
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(setSlow, HINT_AFTER_MS, true);
+    return () => clearTimeout(timer);
+  }, []);
   useEffect(() => {
     if (!cancellable) return undefined;
     const cancel = () => cancelRef.current?.();
@@ -117,13 +127,23 @@ const DialogLoader = ({ onCancel }) => {
   }, [cancellable]);
   return (
     <div className="fixed inset-0 z-50 dialog-scrim flex items-center justify-center" role="status">
-      <div className="flex flex-col items-center gap-3">
+      <div className="relative flex flex-col items-center gap-3">
         <div className="relative h-16 w-16">
           <div className="absolute inset-0 rounded-full border-2 border-white/10 border-t-brass-300 motion-safe:animate-spin" aria-hidden="true" />
           <div className="absolute inset-0 flex items-center justify-center text-2xl" aria-hidden="true">🧸</div>
         </div>
         <span className="label-caps text-plush-300">Loading</span>
         <p className="max-w-[18rem] px-4 text-center text-sm leading-snug text-plush-200">{tip}</p>
+        {/* Hung below the column, so the spinner does not jump as it comes. */}
+        {slow && onLeave && (
+          <button
+            type="button"
+            onClick={onLeave}
+            className={`btn-glass absolute top-full mt-5 h-11 rounded-xl px-6 text-sm font-semibold ${FOCUS_OUTLINE}`}
+          >
+            Not now
+          </button>
+        )}
       </div>
     </div>
   );
@@ -893,6 +913,9 @@ function AppScreens() {
     return <BootScreen />;
   }
 
+  // The board did not come, or is too slow in coming: the fight goes with it.
+  const giveUpFight = () => { setDailySpec(null); setBrawl(null); navigateTo('menu'); };
+
   const renderScreen = () => {
     switch (currentScreen) {
       case 'game':
@@ -917,10 +940,10 @@ function AppScreens() {
                 (lazyRetry), instead of being stuck on the failure. */}
             <DialogErrorBoundary
               resetKey={currentScreen}
-              onDismiss={() => { setDailySpec(null); setBrawl(null); navigateTo('menu'); }}
+              onDismiss={giveUpFight}
               onReload={() => comeBackTo({ duel: brawl?.dare, [NIGHTLY_PARAM]: dailySpec && '1' })}
             >
-              <Suspense fallback={<DialogLoader />}>
+              <Suspense fallback={<DialogLoader onLeave={giveUpFight} />}>
                 <GameBoard
                   key={brawl?.matchId ?? 'house'}
                   ref={gameBoardRef}
@@ -949,7 +972,7 @@ function AppScreens() {
             />
             <div className="relative pt-14">
               <DialogErrorBoundary resetKey={currentScreen} onDismiss={() => navigateTo('menu')}>
-                <Suspense fallback={<DialogLoader />}>
+                <Suspense fallback={<DialogLoader onLeave={() => navigateTo('menu')} />}>
                   <DeckBuilder ref={deckBuilderRef} onBackToMenu={() => navigateTo('menu')} />
                 </Suspense>
               </DialogErrorBoundary>
@@ -963,7 +986,7 @@ function AppScreens() {
             <BackButton onClick={() => (pubRef.current ? pubRef.current.requestLeave() : navigateTo('menu'))} />
             <div className="relative pt-14">
               <DialogErrorBoundary resetKey={currentScreen} onDismiss={() => navigateTo('menu')}>
-                <Suspense fallback={<DialogLoader />}>
+                <Suspense fallback={<DialogLoader onLeave={() => navigateTo('menu')} />}>
                   <PubBrawl
                     ref={pubRef}
                     initialCode={pubCode}
@@ -984,7 +1007,7 @@ function AppScreens() {
             <BackButton onClick={() => navigateTo('menu')} />
             <div className="relative pt-14">
               <DialogErrorBoundary resetKey={currentScreen} onDismiss={() => navigateTo('menu')}>
-                <Suspense fallback={<DialogLoader />}>
+                <Suspense fallback={<DialogLoader onLeave={() => navigateTo('menu')} />}>
                   <TeddyCollection />
                 </Suspense>
               </DialogErrorBoundary>
@@ -1217,7 +1240,7 @@ function AppScreens() {
           <DialogErrorBoundary resetKey={replayTarget.id || replayTarget.code || 'tape'} onDismiss={() => setReplayTarget(null)}>
             <div className="dialog-scrim fixed inset-0 z-50 overflow-y-auto p-4">
               <div className="mx-auto max-w-3xl dialog-panel rounded-2xl p-4">
-                <Suspense fallback={<DialogLoader />}>
+                <Suspense fallback={<DialogLoader onLeave={() => setReplayTarget(null)} />}>
                   <ReplayPlayer target={replayTarget} onClose={() => setReplayTarget(null)} />
                 </Suspense>
               </div>

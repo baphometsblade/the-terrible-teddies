@@ -69,16 +69,21 @@ const refetchPreloads = async () => {
  * afresh. Not before then: renewed any sooner, React's own second look at
  * the failure would start another request instead of throwing, for ever.
  *
+ * `patient` waits for the second request however long it takes. It is for the
+ * files BootScreen covers: that screen says when it is slow and brings its own
+ * Reload, and what catches their failure is the crash screen.
+ *
  * @param {() => Promise<{ default: any }>} load
+ * @param {{ patient?: boolean }} [options]
  */
-export const lazyRetry = (load) => {
+export const lazyRetry = (load, { patient = false } = {}) => {
   let Screen;
   const arrive = () => load().catch(async (error) => {
     let reload = await siteAnswers();
     if (reload) {
       await refetchPreloads();
       try {
-        const screen = await inTime(load(), null);
+        const screen = await (patient ? load() : inTime(load(), null));
         if (screen) return screen;
         // Slow, not gone: another try takes up the same request.
         reload = false;

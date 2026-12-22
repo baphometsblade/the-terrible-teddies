@@ -11,8 +11,8 @@ import { lazyRetry } from '@/lib/lazyRetry';
 // landing and the door paint without it. App stays a further split so the
 // shell can note a recovery link (auth.jsx, at module load) while the menu
 // chunk is still on its way.
-const App = lazyRetry(() => import('../App.jsx'));
-const AdminDashboard = lazyRetry(() => import('./AdminDashboard'));
+const App = lazyRetry(() => import('../App.jsx'), { patient: true });
+const AdminDashboard = lazyRetry(() => import('./AdminDashboard'), { patient: true });
 
 const GameShell = () => (
   <SupabaseProvider>
