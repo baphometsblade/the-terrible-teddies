@@ -1417,6 +1417,14 @@ describe('resetProgress keeps what the player paid for', () => {
     expect(get().claimedBattlePassRewards).toEqual({ free: [], premium: [] });
   });
 
+  it('keeps the shortcuts that were sold as permanent', () => {
+    const sold = { instantOpen: true, decksUnlocked: true, storageUnlocked: true, bonusDeckSlot: true, firstConvenience: true };
+    useGameStore.setState({ ...sold, streakShields: 1 });
+    get().resetProgress();
+    expect(get()).toMatchObject(sold);
+    expect(get().streakShields).toBe(0); // it guards a streak that is gone
+  });
+
   it('is described by the same object it applies', () => {
     // Settings words its confirmation from keptThroughReset, so what it says
     // survives is exactly what does.

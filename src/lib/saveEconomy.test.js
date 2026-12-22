@@ -414,7 +414,7 @@ describe('settleTill: what this device keeps of an answer', () => {
       expect(back).toMatchObject({
         gems: 40, unlockedCosmetics: ['gold-border'], hasBattlePassPremium: true, coinDoublerExpiresAt: NOW + DAY,
         coins: 100, level: 1, xp: 0, seasonXP: 0, cardPacks: 1, ownedCards: [1, 2, 3], cardStars: { 1: 1 },
-        instantOpen: false, decksUnlocked: false,
+        instantOpen: true, decksUnlocked: true,
       });
     });
   });

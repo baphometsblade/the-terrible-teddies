@@ -562,6 +562,13 @@ export const keptThroughReset = (state, now = new Date()) => {
     legendaryPacks: state.legendaryPacks,
     coinDoublerExpiresAt: doublerRunning ? state.coinDoublerExpiresAt : null,
     unlockedCosmetics: [...state.unlockedCosmetics],
+    // The shortcuts were sold as permanent, and the server neither sells one
+    // twice nor forgets it: wiped here, they came back with the next save.
+    decksUnlocked: state.decksUnlocked === true,
+    storageUnlocked: state.storageUnlocked === true,
+    instantOpen: state.instantOpen === true,
+    bonusDeckSlot: state.bonusDeckSlot === true,
+    firstConvenience: state.firstConvenience === true,
     equippedCardBack: cardBackId(state.equippedCardBack),
     equippedBoard: boardId(state.equippedBoard),
     equippedFinish: finishId(state.equippedFinish),
@@ -770,6 +777,23 @@ const withoutQuote = (state, quoted) => {
   const at = pending.indexOf(quoted);
   if (at >= 0) pending.splice(at, 1);
   return pending;
+};
+
+// The patch that hands the price of one press back, if its quote still waits.
+// Gone already means a reconcile found the drop it was waiting for.
+const returnQuote = (state, quoted) => {
+  const pending = withoutQuote(state, quoted);
+  if (pending.length === (state.pendingGemCharges || []).length) return {};
+  return { ...creditGems(state, quoted), pendingGemCharges: pending };
+};
+
+// Whether the fall from this save's mark to the server's `balance` needs one
+// of `quoted` to explain it.
+const dropStillDue = (state, quoted, balance) => {
+  const pending = state.pendingGemCharges || [];
+  const matched = consumePendingCharges(pending, state.lastSyncedServerGems - balance);
+  const waiting = (list) => list.filter((n) => n === quoted).length;
+  return matched !== null && waiting(matched.left) < waiting(pending);
 };
 
 /**
@@ -2177,20 +2201,25 @@ export const useGameStore = create(
       // No answer leaves the quote pending, for the reconcile that sees the
       // drop if there was one. A refusal took nothing, so there is no drop to
       // wait for: the quote comes off and the local charge stands on its own,
-      // paid with gems the server does not hold.
+      // paid with gems the server does not hold. Unless the account owns the
+      // thing already: it has been paid for, so this press's price goes back.
       adoptConvenienceReceipt: (data, quoted, owner = null) => {
         if (typeof data?.ok !== 'boolean') return false;
         if (!answerIsFor(get, owner)) return false;
         if (!data.ok) {
-          set((s) => ({ pendingGemCharges: withoutQuote(s, quoted) }));
+          set((s) => (data.reason === 'owned' ? returnQuote(s, quoted) : { pendingGemCharges: withoutQuote(s, quoted) }));
           return false;
         }
-        // A replay was charged some time before, perhaps from another device,
-        // and nothing here says whether the mark has seen it. The quote stays
-        // for the reconcile to match.
         if (!data.replay) {
           const charged = Number.isFinite(data.charged) && data.charged >= 0 ? data.charged : quoted;
           set((s) => settleGemSpend(s, quoted, charged));
+        } else if (Number.isFinite(data.balance)) {
+          // A replay was charged some time before, perhaps from another
+          // device. While that charge is still to reach the mark, the quote
+          // waits for the reconcile that sees it. Once it has (a save taken
+          // from the account carries both), nothing is left to match, and
+          // this press would be a second payment.
+          set((s) => (dropStillDue(s, quoted, data.balance) ? {} : returnQuote(s, quoted)));
         }
         return true;
       },

@@ -52,6 +52,15 @@ describe.each([
     expect(await ask('account-a')).toEqual({ ok: false, reason: code });
   });
 
+  // PT403 is also what not having the gems is called. Only the sentence tells
+  // them apart, and only this one means the player has paid before.
+  it('says so when the refusal is that the account has it already', async () => {
+    answers(403, { code: 'PT403', message: 'already owned', details: null, hint: null });
+    expect(await ask('account-a')).toEqual({ ok: false, reason: 'owned' });
+    answers(403, { code: 'PT403', message: 'not enough gems', details: null, hint: null });
+    expect(await ask('account-a')).toEqual({ ok: false, reason: 'PT403' });
+  });
+
   it('is a refusal when something in front of the server turned the call away', async () => {
     answers(403, '<html>Forbidden</html>');
     expect(await ask('account-a')).toEqual({ ok: false, reason: '403' });
