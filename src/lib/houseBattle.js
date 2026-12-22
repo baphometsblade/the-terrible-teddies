@@ -39,8 +39,15 @@ function rngOf(state) {
   return () => roll(state);
 }
 
-function clone(state) {
-  return structuredClone(state);
+// The fight is plain data all the way down. structuredClone does the same job,
+// but Safari only has it from 15.4, and this runs on every move of a fight:
+// on iOS 15.0 to 15.3 the board threw at the first card played.
+function clone(value) {
+  if (Array.isArray(value)) return value.map(clone);
+  if (value === null || typeof value !== 'object') return value;
+  const copy = {};
+  for (const key of Object.keys(value)) copy[key] = clone(value[key]);
+  return copy;
 }
 
 function over(state, winner) {

@@ -9,6 +9,8 @@ import { BATTLE_PASS_REWARDS, premiumTotals, countReadyRewards } from '@/lib/bat
 import { getCurrentSeason, formatSeasonEnd } from '@/utils/season';
 import { DOUBLE_PRESS_MS } from '@/lib/keyRepeat';
 import { cosmeticLabel } from '@/lib/cosmetics';
+import { thumbUrl } from '@/lib/preloadArt';
+import { pictureIsOut } from '@/data/picturesOut';
 
 // What the Battle Pass promises, against what the store and the tables do.
 // Each expectation is derived from the live tables, not restated.
@@ -64,7 +66,9 @@ describe('the reward tiles', () => {
     render();
     const cardIds = BATTLE_PASS_REWARDS.flatMap((r) => [r.free, r.premium]).filter((r) => r.type === 'card').map((r) => r.cardId);
     const art = [...host.querySelectorAll('[data-reward-art="card"] img')].map((img) => img.getAttribute('src'));
-    expect(art).toEqual(cardIds.map((id) => `/cards/thumbs/${id}.webp`));
+    // One whose picture is away being redrawn shows the card back instead.
+    expect(art).toEqual(cardIds.filter((id) => !pictureIsOut(id)).map((id) => thumbUrl(id)));
+    expect(host.querySelectorAll('[data-reward-art="card"] [data-art-frame="out"]').length).toBe(cardIds.filter(pictureIsOut).length);
     expect(host.querySelectorAll('[data-reward-art="border"]').length).toBeGreaterThan(0);
     expect(text()).not.toMatch(/[🪙💎📦🃏✨🎭💠🎉👑]/u);
   });

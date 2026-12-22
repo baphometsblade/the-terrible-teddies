@@ -11,6 +11,7 @@ import {
 import { questReady, questState, questsFor } from '@/lib/seasonQuests';
 import { usePartyDoor } from '@/hooks/usePartyDoor';
 import PartyDoor from './PartyDoor';
+import { CardBack } from './TeddyCard';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { Progress } from '@/components/ui/progress';
@@ -138,6 +139,7 @@ const SeasonFloor = ({ season, comingSoon }) => {
             return (
               <li key={id} className="overflow-hidden rounded-xl bg-night-950/50 ring-1 ring-inset ring-white/10">
                 <div className="relative aspect-[3/4] bg-night-950">
+                  {!art && <CardBack className="absolute inset-0 h-full w-full" mini framed="out" />}
                   {art && (
                     <picture className="contents">
                       {art.avifSrcSet && (

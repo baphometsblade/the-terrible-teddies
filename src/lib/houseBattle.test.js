@@ -60,6 +60,15 @@ describe('house fight replay', () => {
     expect(replay.hash).toBe(houseHash(ended.state));
   });
 
+  it('leaves the state it was given alone, down to the cards in it', () => {
+    const start = createHouseFight(setup());
+    const before = JSON.stringify(start);
+    const { state } = applyHouseIntent(start, { t: 'mulligan', toss: [] });
+    state.player.hand.forEach((card) => { card.defense = -99; });
+    state.opponent.field.forEach((card) => { card.defense = -99; });
+    expect(JSON.stringify(start)).toBe(before);
+  });
+
   it('rejects a card that was not in the hand', () => {
     let state = createHouseFight(setup());
     state = applyHouseIntent(state, { t: 'mulligan', toss: [] }).state;
