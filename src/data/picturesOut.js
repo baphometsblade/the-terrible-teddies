@@ -34,6 +34,6 @@ export const PICTURE_TAKES = Object.freeze({
 
 /** '' for a first picture, '?take=2' for a redrawn one. */
 export const pictureTake = (id) => {
-  const take = Object.hasOwn(PICTURE_TAKES, String(id)) ? PICTURE_TAKES[String(id)] : 1;
+  const take = Object.prototype.hasOwnProperty.call(PICTURE_TAKES, String(id)) ? PICTURE_TAKES[String(id)] : 1;
   return take > 1 ? `?take=${take}` : '';
 };
