@@ -25,13 +25,22 @@ import { createElement, forwardRef, lazy } from 'react';
 // a dead connection drops them together), and a second copy of App or
 // GameShell under another address is a second store and a second session.
 
-/** The longest the site is given to answer before it counts as unreachable. */
+/**
+ * The longest each step after a refusal is waited for. A connection that has
+ * just dropped one file is the likeliest to stall the next, and the player is
+ * behind a spinner with nothing to press.
+ */
 export const ANSWER_WAIT_MS = 5000;
 
-const siteAnswers = () => Promise.race([
-  fetch('/', { method: 'HEAD', cache: 'no-store' }).then((res) => res.ok, () => false),
-  new Promise((resolve) => { setTimeout(resolve, ANSWER_WAIT_MS, false); }),
+const inTime = (step, late) => Promise.race([
+  step,
+  new Promise((resolve) => { setTimeout(resolve, ANSWER_WAIT_MS, late); }),
 ]);
+
+const siteAnswers = () => inTime(
+  fetch('/', { method: 'HEAD', cache: 'no-store' }).then((res) => res.ok, () => false),
+  false,
+);
 
 // Two browsers keep a failure past the page as well, where a reload alone
 // would meet it again. Safari 17 to 26 holds on to a preload whose connection
@@ -39,12 +48,19 @@ const siteAnswers = () => Promise.race([
 // And the host sends its 404s with the year-long cache of the files they stand
 // in for, so a rolled-back deploy can bring back a name the browser has filed
 // as missing. Fetching each one again clears both; the ones that did arrive
-// come out of the cache.
-const refetchPreloads = () => Promise.all(
-  [...document.querySelectorAll('link[rel="modulepreload"]')].map(({ href }) => fetch(href)
-    .then((res) => res.ok || fetch(href, { cache: 'reload' }))
-    .catch(() => {})),
-);
+// come out of the cache. One that is late is let go of as well as given up on:
+// still in flight, it would hold up the next request for the same file.
+const refetchPreloads = async () => {
+  const late = new AbortController();
+  const { signal } = late;
+  const timer = setTimeout(() => late.abort(), ANSWER_WAIT_MS);
+  await Promise.all(
+    [...document.querySelectorAll('link[rel="modulepreload"]')].map(({ href }) => fetch(href, { signal })
+      .then((res) => res.ok || fetch(href, { cache: 'reload', signal }))
+      .catch(() => {})),
+  );
+  clearTimeout(timer);
+};
 
 /**
  * React.lazy, except that a failure can be got over. The error it throws
@@ -58,10 +74,15 @@ const refetchPreloads = () => Promise.all(
 export const lazyRetry = (load) => {
   let Screen;
   const arrive = () => load().catch(async (error) => {
-    const reload = await siteAnswers();
+    let reload = await siteAnswers();
     if (reload) {
       await refetchPreloads();
-      try { return await load(); } catch { /* the first refusal is the one to report */ }
+      try {
+        const screen = await inTime(load(), null);
+        if (screen) return screen;
+        // Slow, not gone: another try takes up the same request.
+        reload = false;
+      } catch { /* the first refusal is the one to report */ }
     }
     throw Object.assign(error, { reload, renew });
   });

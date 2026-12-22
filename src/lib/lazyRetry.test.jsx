@@ -31,6 +31,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  document.head.querySelectorAll('link').forEach((el) => el.remove());
   window.removeEventListener('error', swallow);
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -39,6 +40,13 @@ afterEach(() => {
 
 const screen = { default: () => <p>Open</p> };
 const dropped = () => Promise.reject(new TypeError('Failed to fetch dynamically imported module'));
+const never = () => new Promise(() => {});
+const preload = (name) => {
+  const el = document.head.appendChild(document.createElement('link'));
+  el.rel = 'modulepreload';
+  el.href = `/assets/${name}.js`;
+  return el;
+};
 
 describe('lazyRetry', () => {
   it('asks once, and never for the site, when the chunk arrives', async () => {
@@ -98,13 +106,7 @@ describe('lazyRetry', () => {
   // Safari keeps a preload that failed, and any browser may keep a 404, across
   // the reload the notice offers (see refetchPreloads).
   it('fetches the preloaded files again before it asks for another try or a reload', async () => {
-    const link = (name) => {
-      const el = document.head.appendChild(document.createElement('link'));
-      el.rel = 'modulepreload';
-      el.href = `/assets/${name}.js`;
-      return el;
-    };
-    const links = [link('Shop-1'), link('kept-404')];
+    const links = [preload('Shop-1'), preload('kept-404')];
     const fetch = vi.fn((url) => Promise.resolve({ ok: !url.includes('kept-404') }));
     vi.stubGlobal('fetch', fetch);
     const load = vi.fn(() => {
@@ -113,21 +115,57 @@ describe('lazyRetry', () => {
     });
     const Screen = lazyRetry(load);
     await show(<Screen />);
-    links.forEach((el) => el.remove());
     expect(load).toHaveBeenCalledTimes(2);
-    expect(fetch.mock.calls.slice(1)).toEqual([
-      [links[0].href], [links[1].href], [links[1].href, { cache: 'reload' }],
+    expect(fetch.mock.calls.slice(1).map(([url, init]) => [url, init?.cache])).toEqual([
+      [links[0].href, undefined], [links[1].href, undefined], [links[1].href, 'reload'],
     ]);
     expect(caught.reload).toBe(true);
   });
 
   it('stops waiting for a site that never answers', async () => {
     vi.useFakeTimers();
-    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+    vi.stubGlobal('fetch', vi.fn(never));
     const Screen = lazyRetry(vi.fn(dropped));
     await show(<Screen />);
     expect(caught).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS); });
+    expect(caught.reload).toBe(false);
+  });
+
+  // The connection that dropped one file is the likeliest to stall another,
+  // and behind the board's spinner there is nothing to press meanwhile.
+  it('stops waiting for a preloaded file that never answers, and lets go of it', async () => {
+    vi.useFakeTimers();
+    const [here, stalled] = [preload('Shop-1'), preload('react-1')];
+    let signal;
+    vi.stubGlobal('fetch', vi.fn((url, init) => {
+      if (url !== stalled.href) return Promise.resolve({ ok: true });
+      signal = init.signal;
+      return new Promise((_, reject) => { signal.addEventListener('abort', () => reject(signal.reason)); });
+    }));
+    const load = vi.fn(() => Promise.resolve(screen)).mockImplementationOnce(dropped);
+    const Screen = lazyRetry(load);
+    await show(<Screen />);
+    expect(fetch.mock.calls.map(([url]) => url)).toContain(here.href);
+    expect(load).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS); });
+    // Left in flight it would hold up the screen's own request for it.
+    expect(signal.aborted).toBe(true);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toBe('Open');
+  });
+
+  // It may still be on its way, so this is no case for a reload.
+  it('stops waiting for the second request too, and says another try can work', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true })));
+    const load = vi.fn(never).mockImplementationOnce(dropped);
+    const Screen = lazyRetry(load);
+    await show(<Screen />);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(caught).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS); });
+    expect(caught.message).toMatch(/dynamically imported/);
     expect(caught.reload).toBe(false);
   });
 });
