@@ -14,6 +14,8 @@ import { cardsFromIds } from '@/lib/social/ghostDeck';
 import { simulateField } from '@/utils/battleSim';
 import { thumbUrl } from '@/lib/preloadArt';
 import { normalizeStars, starCost } from '@/lib/cardStars';
+import { pictureIsOut, pictureTake } from '@/data/picturesOut';
+import { PLUSH_GUARD } from '../../scripts/bear-bibles.mjs';
 
 const BANNED = /\b(child|children|kid|kids|cubs?|minor|minors|school|teen|teens|underage|loli|shota|toddler|infant|preteen|jailbait|ageplay|incest|daddy|mommy|non-?consent|bestiality)\b/i;
 
@@ -45,12 +47,12 @@ describe('The Naughty List', () => {
       });
       expect(entry.prompt).toMatch(/adult/i);
       // Per-bear art direction (docs/ART_DIRECTION.md): no shared bar or neon, only the plush guard.
-      expect(entry.prompt).toMatch(/stuffed plush teddy bear toy/i);
+      expect(entry.prompt).toMatch(PLUSH_GUARD);
       expect(entry.prompt).toMatch(/not a human/i);
       expect(entry.negative_prompt).toMatch(/minor/i);
       expect(entry.prompt).not.toMatch(BANNED);
       expect(card.art).toBe(`/cards/${card.id}.webp`);
-      expect(thumbUrl(card.id)).toBe(`/cards/thumbs/${card.id}.webp`);
+      expect(thumbUrl(card.id)).toBe(pictureIsOut(card.id) ? null : `/cards/thumbs/${card.id}.webp${pictureTake(card.id)}`);
       expect(CARD_ART[card.id].visual.length).toBeGreaterThan(0);
       expect(CARD_ART[card.id].scene.length).toBeGreaterThan(0);
     }

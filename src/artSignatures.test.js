@@ -15,7 +15,7 @@ import {
   PROMPT_SIMILARITY_LIMIT, PLUSH_ONLY_FIELDS,
 } from '../scripts/bear-signatures.mjs';
 import {
-  composePrompt, composeNegative, stylesFor, BEAR_GUARD, PLUSH_GUARD, guardOf, promptFrom, negativeFrom, MEDIUM_WEIGHT, GAG_WEIGHT,
+  composePrompt, composeNegative, stylesFor, BEAR_GUARD, PLUSH_GUARD, bodyOf, guardOf, promptFrom, negativeFrom, MEDIUM_WEIGHT, GAG_WEIGHT,
 } from '../scripts/bear-bibles.mjs';
 import { COMBAT_CATALOG } from './lib/combat/catalog.js';
 import { PICTURES_OUT } from './data/picturesOut.js';
@@ -192,23 +192,49 @@ describe('pictures that have to be drawn again', () => {
   // A picture comes down, or a card is held, because the bear in it could be
   // taken for a child's. Drawing it again with the toy guard asks for the
   // same bear, so those signatures carry the grown one.
+  //
+  // By name, and for good: once a redraw is up its card has left both lists,
+  // and a later edit could quietly hand it the toy guard back. lg-blast is held
+  // too, but there is no bear in it.
+  const SIGNATURES = { ...BEARS, ...Object.fromEntries(HELD.map(({ card, signature }) => [card.id, signature])) };
+  const REDRAWS = [
+    '8', '19', '27', '65', '89', '90', '91', '96', 'ck-rita', 'hd-honour', 'hd-lap', 'lo-last-pour',
+    'lg-affair', 'lg-nap', 'lg-baron', 'lg-honey', 'lg-pillow', 'lg-veteran', 'lg-assassin', 'lg-viscount', 'lg-photo', 'lg-seducer', 'lg-gossip',
+  ];
+
   it('ask for a grown bear, never a stuffed toy', () => {
-    const redraws = [
-      ...PICTURES_OUT.map((id) => [id, BEARS[id]]),
-      ...HELD.map(({ card, signature }) => [card.id, signature]),
-    ].filter(([, bear]) => isPlush(bear));
-    expect(redraws.length).toBeGreaterThan(0);
-    for (const [id, bear] of redraws) {
+    const { cards: record } = JSON.parse(readFileSync(join(ROOT, 'art/held/pictures-out.json'), 'utf8'));
+    const ids = new Set([...REDRAWS, ...PICTURES_OUT, ...record.map((row) => row.id), ...HELD.map(({ card }) => card.id)]);
+    for (const id of ids) {
+      const bear = SIGNATURES[id];
+      expect(bear, `${id} has no signature`).toBeTruthy();
+      if (!isPlush(bear)) continue;
       expect(bear.guard, id).toMatch(/^(grown|pair)$/);
+      const prompt = promptFrom(id, bear);
+      // What makes the bear grown goes right behind the gag, not last.
+      expect(prompt, id).toContain(`:${GAG_WEIGHT}), ${bodyOf(bear)}, `);
+      expect(bodyOf(bear), id).toMatch(/adult body proportions/);
       expect(promptFrom(id, bear), id).not.toMatch(/stuffed plush teddy bear toy|button eyes/);
       expect(promptFrom(id, bear), id).toMatch(PLUSH_GUARD);
       expect(negativeFrom(bear), id).toMatch(/baby proportions/);
+      expect(negativeFrom(bear), id).toMatch(/\(nude, lingerie, pin-up pose:/);
     }
   });
 
-  it('keep the toy guard from coming back through the renderer', () => {
+  it('say what the bear is doing once', () => {
+    for (const id of REDRAWS) expect(SIGNATURES[id].gag, `${id}: the pose is not a piece of the gag, so it is sent twice`).toContain(SIGNATURES[id].pose);
+  });
+
+  it('refuse a guard nobody has written', () => {
+    const typo = { ...BEARS['hd-lap'], guard: 'grow' };
+    expect(() => promptFrom('hd-lap', typo)).toThrow(/unknown guard "grow"/);
+    expect(checkSignatures({ 'hd-lap': typo }).errors.join('\n')).toMatch(/hd-lap: guard is "grown" or "pair"/);
+  });
+
+  it('keep the toy guard and the old bar style from coming back through the renderer', () => {
+    // The renderer puts style_prefix[prefix] in front of a prompt that lacks it.
     const { cards } = JSON.parse(readFileSync(join(ROOT, 'art/fooocus-manifest.json'), 'utf8'));
-    for (const row of cards.filter(({ id }) => BEARS[id]?.guard)) expect(row.prefix, row.id).toBe('');
+    for (const row of cards.filter(({ id }) => BEARS[id])) expect(row.prefix, row.id).toBe('');
   });
 
   it('are as unlike each other and the cards in the game as every other bear', () => {

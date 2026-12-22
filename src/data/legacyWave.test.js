@@ -92,7 +92,7 @@ describe('legacy wave', () => {
 
   it('keeps the held cards out of the game, with their numbers still free', () => {
     const { cards } = JSON.parse(readFileSync('art/held/legacy-wave.json', 'utf8'));
-    expect(cards.length).toBeGreaterThan(0);
+    expect(Array.isArray(cards)).toBe(true); // may be empty: a held card leaves when its picture is right
     const live = new Set(ALL_CARDS.map((card) => card.id));
     const used = new Set(LEGACY_WAVE_CARDS.map((card) => card.ladderId));
     for (const { card, hold } of cards) {

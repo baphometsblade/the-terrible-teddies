@@ -41,6 +41,7 @@ import http from 'node:http';
 import sharp from 'sharp';
 import { startMonitor, statusWriter, openInBrowser } from './art-monitor.mjs';
 import { writeCardVariants } from './lib/card-art-variants.mjs';
+import { bibleFor } from './bear-bibles.mjs';
 
 // The game store touches localStorage at import time (zustand persist);
 // stub it before pulling in ALL_CARDS.
@@ -306,12 +307,21 @@ async function main() {
       /^[1-9]\d*$/.test(part) ? Number(part) : part
     ))
     : null;
-  const todo = cards.filter((c) => !only || only.includes(c.id));
+  const asked = cards.filter((c) => !only || only.includes(c.id));
 
   if (has('--dry-run')) {
-    for (const c of todo) console.log(`#${c.id} [seed ${seedFor(c.id)}] ${promptFor(c)}\n`);
-    console.log(`${todo.length} cards.`);
+    for (const c of asked) console.log(`#${c.id} [seed ${seedFor(c.id)}] ${promptFor(c)}\n`);
+    console.log(`${asked.length} cards.`);
     return;
+  }
+
+  // A card with a guard is one whose first picture read as a child's toy. The
+  // short prompts here cannot carry what the redraw needs (docs/ART_DIRECTION.md,
+  // "The grown guard"), so only art:fooocus draws it.
+  const guarded = asked.filter((c) => bibleFor(c.id)?.guard);
+  const todo = asked.filter((c) => !guarded.includes(c));
+  if (guarded.length) {
+    console.log(`left out ${guarded.length}: npm run art:fooocus -- --force --only ${guarded.map((c) => c.id).join(',')} --out-root ../art-preview`);
   }
 
   // Machine-readable prompt manifest, so external backends (e.g. a python

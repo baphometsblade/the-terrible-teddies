@@ -25,11 +25,23 @@ export const BEAR_GUARD = BIBLES.shared;
 // a grown bear made of plush instead, and "pair" for exactly two of them.
 // `guard_eyes` replaces the eyes where the scene shuts or covers one.
 const EYES = 'small dark eyes under a heavy brow';
+export const GROWN_GUARDS = ['grown', 'pair'];
+const isGrown = (b) => {
+  if (!b.guard) return false;
+  // A typo here would fall back to the toy guard without a word.
+  if (!GROWN_GUARDS.includes(b.guard)) throw new Error(`unknown guard "${b.guard}": ${GROWN_GUARDS.join(' or ')}`);
+  return true;
+};
+// The half that makes the bear a grown-up, sent right behind the gag: at the
+// end of a long prompt CLIP hears it last and least.
+export const bodyOf = (b) => {
+  if (!isGrown(b)) return '';
+  return b.guard === 'pair' ? BIBLES.shared_pair : BIBLES.shared_grown.replace('{eyes}', clean(b.guard_eyes) || EYES);
+};
 export const guardOf = (b) => {
   if (b.plush === false) return b.guard_text || OBJECT_GUARD;
-  if (b.guard === 'grown') return BIBLES.shared_grown.replace('{eyes}', clean(b.guard_eyes) || EYES);
-  if (b.guard === 'pair') return BIBLES.shared_pair;
-  return BEAR_GUARD;
+  if (!isGrown(b)) return BEAR_GUARD;
+  return b.guard === 'pair' ? BIBLES.shared_pair_tail : BIBLES.shared_grown_tail;
 };
 // What every plush prompt says, whichever guard it carries.
 export const PLUSH_GUARD = /\((?:stuffed plush teddy bear toy|grown adult bear character made of plush fabric|two grown adult bears made of plush fabric):1\.2\)/;
@@ -64,6 +76,7 @@ export const promptFrom = (id, b) => {
   const parts = [
     `(${medium}:${MEDIUM_WEIGHT})`,
     `(${clean(b.gag)}:${GAG_WEIGHT})`,
+    ...(plush && b.guard ? [bodyOf(b)] : []),
     // The pose leads the gag in most bibles; it is only repeated when new.
     ...(clean(b.gag).includes(clean(b.pose)) ? [] : [clean(b.pose)]),
     ...(plush ? [`wearing ${clean(b.outfit)}`] : []),
@@ -121,7 +134,7 @@ export const stylesFor = (id) => {
 // guidance a notch above Fooocus's default so the medium and gag hold.
 export const BEAR_RENDER = { performance: 'Quality', guidance_scale: 6 };
 
-const apply = () => {
+export const apply = () => {
   let count = 0;
   const mainPath = join(ROOT, 'art/fooocus-manifest.json');
   const main = JSON.parse(readFileSync(mainPath, 'utf8'));
@@ -130,9 +143,10 @@ const apply = () => {
     const prompt = composePrompt(entry.id);
     if (!prompt) continue;
     Object.assign(entry, { prompt, negative_prompt: composeNegative(entry.id), styles: stylesFor(entry.id), ...BEAR_RENDER });
-    // The renderer puts the prefix in front of a prompt that lacks it, which
-    // would hand a grown bear the toy guard back, first in line.
-    entry.prefix = bibleFor(entry.id).guard ? '' : entry.prefix || 'bear';
+    // The renderer puts the prefix in front of a prompt that lacks it. A
+    // composed prompt is whole: the prefix would hand a grown bear the toy
+    // guard back, first in line, and give a trap the old bar style.
+    entry.prefix = '';
     count += 1;
   }
   writeFileSync(mainPath, `${JSON.stringify(main, null, 2)}\n`);
