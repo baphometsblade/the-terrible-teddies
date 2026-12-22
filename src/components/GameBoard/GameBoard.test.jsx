@@ -26,14 +26,19 @@ vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
 import { trackProduct } from '@/lib/productEvents';
 // A finished fight posts its tape. There is no backend here, and the client
 // reads a session off supabase, which the store mock above does not export.
+// What was posted is kept, for the tests about whose recording a fight sends.
+const tapes = vi.hoisted(() => []);
 vi.mock('@/lib/replay/client', () => ({
-  saveReplay: () => Promise.resolve(null),
+  saveReplay: (log) => { tapes.push(log); return Promise.resolve(null); },
   openReplay: () => {},
 }));
 // Null until a test locks a seed. The other fights stay on the legacy deal.
-const houseDeal = vi.hoisted(() => ({ current: null, verified: [] }));
+const houseDeal = vi.hoisted(() => ({ current: null, askedFor: [], verified: [] }));
 vi.mock('@/lib/houseClient', () => ({
-  requestVerifiedHouseDeal: () => Promise.resolve(houseDeal.current),
+  requestVerifiedHouseDeal: (_input, forUserId) => {
+    houseDeal.askedFor.push(forUserId);
+    return Promise.resolve(houseDeal.current);
+  },
   consumeHouseDeal: () => {},
   verifyHouseResult: (...args) => {
     houseDeal.verified.push(args);
@@ -110,7 +115,9 @@ const keepHand = async () => {
 beforeEach(() => {
   localStorage.clear();
   serverSyncs.length = 0;
+  tapes.length = 0;
   houseDeal.current = null;
+  houseDeal.askedFor.length = 0;
   houseDeal.verified.length = 0;
   const fresh = useGameStore.getInitialState();
   useGameStore.setState({
@@ -1748,7 +1755,8 @@ describe('a locked fight whose save another account has taken over', () => {
   };
   const lose = async () => {
     await act(async () => container.querySelector('button[title="Concede"]').click());
-    await act(async () => button('Concede — counts as a loss').click());
+    // With the save in another account's hands, the way out says it is free.
+    await act(async () => (button('Concede — counts as a loss') ?? button('Leave — costs nothing')).click());
   };
   const walkOut = async () => {
     await act(async () => root.unmount());
@@ -1767,10 +1775,12 @@ describe('a locked fight whose save another account has taken over', () => {
     const onBackToMenu = vi.fn();
     await renderBoard({ onBackToMenu, ...props });
 
-    // The control: a fight still its own account's is sent in.
+    // The control: a fight still its own account's is sent in, as that
+    // account's, which is also the one its deal was asked for.
     await end();
     await act(async () => { await Promise.resolve(); });
-    expect(houseDeal.verified.map(([ticket]) => ticket)).toEqual([`${kind}-ticket`]);
+    expect(houseDeal.verified.map(([ticket, , whose]) => [ticket, whose])).toEqual([[`${kind}-ticket`, 'account-x']]);
+    expect(new Set(houseDeal.askedFor)).toEqual(new Set(['account-x']));
 
     houseDeal.verified.length = 0;
     props.brawl?.onVerified.mockClear();
@@ -1785,6 +1795,142 @@ describe('a locked fight whose save another account has taken over', () => {
       expect(props.brawl.onSettled).not.toHaveBeenCalled();
     }
     expect(container.querySelector('[role="dialog"][aria-label="Defeat"]')).toBeNull();
+  });
+});
+
+// "Finish it" on a brawl whose result had been waiting to be sent: the deal
+// sends that first, which books the match, and is then refused. The board
+// dealt a fight of its own all the same, and its result could never count.
+describe('a brawl the server will not deal', () => {
+  const brawl = () => ({
+    matchId: '11111111-1111-4111-8111-111111111111', rivalName: 'Ada', label: 'Saved deck',
+    cards: ALL_CARDS.slice(0, 8), onSettled: vi.fn(), onVerified: vi.fn(), onOver: vi.fn(),
+  });
+
+  it('is not fought when it is over, and nothing is reported for it', async () => {
+    houseDeal.current = { ok: false, reason: 'match' };
+    const spec = brawl();
+    await renderBoard({ onBackToMenu: () => {}, brawl: spec }, { keep: false });
+    expect(spec.onOver).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[role="log"]')?.textContent ?? '').not.toMatch(/Ada/);
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    expect(spec.onSettled).not.toHaveBeenCalled();
+    expect(spec.onVerified).not.toHaveBeenCalled();
+  });
+
+  // Any other refusal says nothing about the brawl, which is still to be
+  // fought and is reported as one the server did not lock.
+  it('is still fought when it is only the deal that failed', async () => {
+    houseDeal.current = { ok: false, reason: 'slow' };
+    const spec = brawl();
+    await renderBoard({ onBackToMenu: () => {}, brawl: spec });
+    expect(spec.onOver).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="log"]')?.textContent).toMatch(/Ada/);
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+    expect(spec.onSettled).toHaveBeenCalledWith(false, null);
+  });
+});
+
+// The recording is one per page (houseTape.js), started by a fight the board
+// deals itself and taken when a fight is finished. A fight the server deals
+// starts none. So one that was left unfinished stayed where it was, and the
+// next fight the server dealt added its own plays to it and sent it in: a
+// replay of another fight, between other decks, filed under this one.
+describe('the recording of a fight that was never finished', () => {
+  const locked = () => ({
+    ticket_id: 'next-ticket',
+    seed: 11,
+    deal: {
+      player_ids: Array(10).fill(80), opponent_ids: [101, 102, 103, 104, 105, 106, 108, 101],
+      difficulty: 'easy', rule: 'standard', crew: 'the Proof Crew',
+    },
+  });
+  const ghost = () => ({
+    brawl: {
+      rivalName: 'Ada', label: 'Saved deck', cards: ALL_CARDS.slice(0, 8), onSettled: vi.fn(), onVerified: vi.fn(),
+    },
+  });
+  const takeAway = async () => {
+    await act(async () => root.unmount());
+    root = createRoot(container);
+  };
+  const leave = async (props) => {
+    await act(async () => button(props?.practice ? PRACTICE.leave : '← Menu').click());
+    await act(async () => button('Concede — counts as a loss')?.click());
+    await takeAway();
+  };
+  const concede = async () => {
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+  };
+  const playATurn = async () => {
+    await act(() => new Promise((resolve) => { setTimeout(resolve, 700); }));
+    await act(async () => { button('End Turn').click(); });
+  };
+  // A recording is sent only when both decks are cards a player can own, as a
+  // brawl's saved deck and a Nightly's crew are. Chuck's goons are not, so he
+  // is given such a crew here.
+  beforeEach(() => {
+    fixedCrew.cards = ALL_CARDS.filter((card) => card.type === 'action').slice(0, 8)
+      .map((card, idx) => ({ ...card, instanceId: `o-${card.id}-${idx}` }));
+  });
+  afterEach(() => {
+    fixedCrew.cards = null;
+    useGameStore.setState({ ownerUserId: null });
+  });
+
+  it.each([
+    ['left for the menu', {}, async () => { await playATurn(); await leave(); }],
+    ['left before the first hand was kept', {}, leave, { keep: false }],
+    ['a brawl that was left', ghost(), async () => { await playATurn(); await leave(); }],
+    ['a practice hand that was left', { practice: true }, () => leave({ practice: true })],
+    ['a practice hand whose guest signed in', { practice: true }, takeAway],
+    ['left with the save in another account\'s hands', {}, async () => {
+      useGameStore.setState({ ownerUserId: 'account-y' });
+      await takeAway();
+    }],
+  ])('is not sent in as the next fight\'s: %s', async (_what, props, end, options) => {
+    useGameStore.setState({ firstFightSeen: true, ownerUserId: 'account-x' });
+    await renderBoard({ onBackToMenu: () => {}, ...props }, options);
+    await end();
+    expect(tapes).toEqual([]);
+
+    houseDeal.current = locked();
+    await renderBoard({ onBackToMenu: () => {} });
+    expect(container.querySelector('[role="log"]')?.textContent).toMatch(/the Proof Crew/);
+    await concede();
+    expect(container.querySelector('[role="dialog"][aria-label="Defeat"]')).not.toBeNull();
+    expect(tapes).toEqual([]);
+  });
+
+  // pagehide books the walk-away as the page goes into the back/forward
+  // cache, and the restored board shows that defeat without taking the
+  // recording. Play Again then deals on the same page.
+  it('is not sent in by Play Again after the walk-away a restored page shows', async () => {
+    useGameStore.setState({ firstFightSeen: true });
+    await renderBoard({ onBackToMenu: () => {} });
+    await act(async () => { window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })); });
+    await act(async () => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); });
+    houseDeal.current = locked();
+    await act(async () => button('Play Again').click());
+    await keepHand();
+    await concede();
+    expect(tapes).toEqual([]);
+  });
+
+  // The control: a fight that is finished sends its own, once.
+  it('leaves the next fight its own', async () => {
+    useGameStore.setState({ firstFightSeen: true });
+    await renderBoard({ onBackToMenu: () => {} });
+    await playATurn();
+    await leave();
+    await renderBoard({ onBackToMenu: () => {} });
+    await concede();
+    expect(tapes).toHaveLength(1);
+    // Two hands kept, and none of the turn the first fight ended.
+    expect(tapes[0].intents).toHaveLength(2);
   });
 });
 

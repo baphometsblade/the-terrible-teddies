@@ -255,7 +255,10 @@ three seconds after they were earned. So now (`src/lib/saveEconomy.js`):
 - **The device keeps its own amounts** (`settleTill`) and gives up only a gain
   no play could make since the last save the two agreed on (`TILL_REACH`, set
   above every reward in the game put together; `saveEconomy.test.js` adds them
-  up). The claim dates, the season and the gem books are always its own.
+  up). The claim dates, the season and the gem books are always its own. What
+  the answer can add is a shortcut the server has sold (`SOLD_FLAGS`): a device
+  that took the account's save before its own had gone up has paid for one and
+  lost it, and that is how it comes back.
 - **It remembers what the account's copy lacks** (`shortfall`, in the
   `cloud-synced:<uid>` record), and when it takes the account's save after
   play on another device, puts that back on top (`addShortfall`): never more
@@ -424,7 +427,8 @@ Deck Builder's and GameBoard's `requestLeave()`, which ask before dropping
 unsaved deck edits — a deck that is neither the battle deck nor a saved one —
 or a live battle), and `DialogLoader` holds Back and Escape
 for a dialog whose chunk is still in flight, so giving up on the spinner
-closes the dialog it stands for. One entry, never one per layer: per-layer
+closes the dialog it stands for (after 6 s it also shows a "Not now" button,
+over a screen as well as a dialog; never while a payment is being checked). One entry, never one per layer: per-layer
 entries broke on stacked layers (one layer's `history.back()` popstate closed
 the next) and raced pushes against pending backs. Leaving the page from a
 guard (the Shop's Stripe redirect) replaces the guard through the Navigation
@@ -443,7 +447,11 @@ moves toasts off the dialog's controls). `src/lib/screenFocus.js`'s
 the player has put it, and not while a dialog is open. The ladder
 (`SocialHouse`) opens and closes only through `useSocialDialog` (`src/hooks/`):
 a dare, a room link or a brawl's receipt is news for one opening, so closing it
-forgets what it was opened for. `document.title`
+forgets what it was opened for. A receipt goes only once the ladder has drawn it
+(`noteReceiptShown`): one whose ladder failed to load, or was closed while it
+was still counting, waits for the next opening. It is shown only to the account
+whose brawl it was: one still unread, or not in yet, when that account signs out
+is dropped. `document.title`
 follows the screen (`SCREEN_TITLES` in App).
 
 index.html opts into `viewport-fit=cover` with a black-translucent status bar,
@@ -613,7 +621,10 @@ Rules on the client side of the money:
   local gems at the press and waits as a quote in `pendingGemCharges` until
   the server's answer is known, and `askToCharge` (`src/lib/gemCharge.js`)
   keeps its three answers apart: charged, refused, or nobody knows. A refusal
-  drops the quote. A fall in the server's balance that matches quotes still
+  drops the quote, and gives the price back when the reason is that the
+  account owns the shortcut already ('owned'); so does the receipt of an
+  earlier charge that is in the gem books by now. A fall in the server's
+  balance that matches quotes still
   waiting is those charges arriving, so it only moves the mark and is never
   taken twice; any other fall is a reversal. `sessionIsFor` stops a press made
   for one account from charging the next one signed in here.
@@ -623,7 +634,8 @@ Rules on the client side of the money:
   purchase screen and `settlePendingPurchase` sees it complete first.
 - **Reset All Progress keeps what was paid for** (`keptThroughReset`: gems,
   gems owed, Premium and Legendary packs, a running Coin Doubler, cosmetics,
-  this season's Premium Pass) and the claim ledgers that would otherwise let
+  the permanent shortcuts, this season's Premium Pass) and the claim ledgers
+  that would otherwise let
   the same tiers and challenges be claimed again. Settings words its
   confirmation from the same object (`src/lib/resetSummary.js`), so the copy
   cannot promise more or less than the reset does.
@@ -708,9 +720,31 @@ reach a game in progress; `GameBoard.test.jsx` and `e2e/smoke.spec.js` pin it.
 
 **A battle belongs to the account it was dealt for** (`saveStillBelongsTo`,
 asked before anything of it is booked or paid). When another tab signs someone
-else in, the board says so and books nothing; a hidden tab re-reads the save
-before it asks, because its own copy can be older. `GameBoard.twoTabs.test.jsx`
-pins it.
+else in, the board books nothing, and its leave question says so instead of
+naming the streaks in the store, which are the other account's by then; a
+hidden tab re-reads the save before it asks, because its own copy can be
+older. `GameBoard.twoTabs.test.jsx` pins it.
+
+**So does its server ticket.** A fight the server dealt is paid by a replay
+(`src/lib/houseClient.js`), and the server knows a ticket only to the account
+it was issued to. The deal is asked for, and the result sent, for the account
+dealt for, never under another's session. A result is put in localStorage
+(`terrible-teddies-house-reward`) under that account before it is sent, each
+account with its own cap, and goes once the server has answered. Until then it
+is sent again after a wait that doubles, up to an hour, for three days at most
+from when it was put there: the server prunes the ticket by then. A result sent
+twice is paid once (`apply_verified_house_reward` locks the ticket and answers
+with the first receipt). The next fight's deal closes the ticket of the one
+before, so a deal sends what is waiting first (`requestVerifiedHouseDeal`), and
+the sign-in does too (`useHouseRewards`), for a player who opens no fight. The
+board is an empty table until its deal comes, so neither the send
+(`SEND_FIRST_MS`) nor the deal (`DEAL_WAIT_MS`) is waited for longer than that:
+the board deals its own fight instead. Only a brawl's deal is waited out, since
+it locks its match and a fight dealt here would then not count, and a brawl the
+server says is over (`reason: 'match'`) is not dealt at all: the player goes
+back to the ladder, which says so. The
+Coin Doubler's and the night's share is a second call on the paid ticket; the
+row stays, marked `paid`, until that is answered.
 
 **Summoning sickness.** A creature cannot attack on the turn it arrives. It
 enters stamped `summoningSick` (shown as "Warming Up") and both per-turn flags
@@ -842,17 +876,37 @@ alone. **Howler is deliberately not in it**: its only importer is
 GameBoard chunk; grouped with confetti it downloaded with every dialog that
 celebrates, Daily Rewards' once-a-day auto-open included.
 
-The screens and dialogs are lazy-loaded via `React.lazy()`: `GameBoard`,
+The screens and dialogs are lazy-loaded via `lazyRetry()`: `GameBoard`,
 `DeckBuilder`, `TeddyCollection`, the nine dialogs (`Tutorial`,
 `CardPackOpening`, `PlayerStats`, `Settings`, `DailyRewards`, `Shop`,
 `BattlePass`, `Leaderboard`, `Challenges`) and `PurchaseSuccess`. GameBoard
 matters most: it is only reachable by tapping Battle, but a static import put
 it and its tail on the boot path for everyone, and dragged the `effects` chunk
 into index.html's modulepreload list. Further lazy edges: `cloudSave`
-(App, with the sign-in), `PasswordRecovery` (auth.jsx, a recovery landing
-only), `ForgotPassword` (Auth.jsx), the drawn achievement toast
+(App, with the sign-in), `houseClient` (App, at a sign-in with a fight's
+result still waiting; otherwise with GameBoard), `PasswordRecovery` (auth.jsx,
+a recovery landing only), `ForgotPassword` (Auth.jsx), the drawn achievement toast
 (`src/lib/achievementAnnouncements.js`, with the first unlock), and Daily
 Rewards' card reveal (the Card Packs module, only on a day that draws cards).
+
+**Never a bare `React.lazy`** (`lazyRetry.test.jsx` fails on one): it keeps a
+refused import for the life of the page, so a screen that one dropped request
+kept shut stayed shut. `lazyRetry` (`src/lib/lazyRetry.js`) asks once more by
+itself when the site answers (no step of that waits more than 5 s, since the
+player is behind a spinner; the files `BootScreen` covers are `patient` and
+wait for the second request as long as it takes, because that screen has its
+own hint and Reload), and the boundary that catches what is left
+(`DialogErrorBoundary`, or `ErrorBoundary` for the door and the game itself)
+calls the error's `renew()`, so Try again and the next tap ask afresh. When
+only a reload can bring the file (a deploy took it away, or a browser from
+before mid-2026 remembers the failure) the error says `reload` and the notice
+offers one. A reload is only ever a press, never automatic: the notice can
+stand over a payment being checked. App has taken a link's words off the
+address by then, so a screen opened by one puts them back first (`comeBackTo`
+in App, the boundary's `onReload`). Do not add `?retry=` to an import: the
+shared chunks a screen needs fail with it and are not retried, and a second
+copy of App or GameShell is a second store. The build keeps one stylesheet
+(`cssCodeSplit: false`), because Vite never asks twice for one that failed.
 
 `<Medallion>` (`src/components/ui/medallion.jsx`, on App's level-up toast)
 and `<BrassCoin>` (`src/components/ui/coin.jsx`, on TeddyCard's cost, and
@@ -923,11 +977,12 @@ compare like with like. Re-measure and read the gzip column; a new chunk in
 index.html's modulepreload list, or a lazy module's code turning up in
 `index-*.js`, is the thing to look for.
 
-**Dependency advisories.** As of 22 December 2026 `npm audit` reports 2 high,
-both one advisory: parse5's denial of service on malformed text
-(GHSA-wp8c-jm64-5g84), reached through jsdom 25. jsdom only runs the unit
-tests, on this repo's own markup, so exposure is nil; clearing it means jsdom
-31, a breaking change. Before treating a new advisory as player-facing, check
+**Dependency advisories.** As of 22 December 2026 `npm audit` reports none.
+package.json's `overrides` holds one of them down: jsdom 25 asks for parse5 7,
+whose denial of service on malformed text (GHSA-wp8c-jm64-5g84) is fixed only
+in 8.1.1, so parse5 is pinned to 8 for it. jsdom 31 carries the fix itself but
+drops Node 20, which CI still runs, and breaks three tests; drop the override
+when the project moves there. Before treating a new advisory as player-facing, check
 whether it reaches `dist/`: dompurify and fflate looked like they did, arriving
 through posthog-js, but no emitted chunk contains either. Not reaching `dist/`
 is not the same as harmless, though: Vite before 7.3.8 let anyone who could
@@ -1099,6 +1154,9 @@ Deploy with `supabase functions deploy <name>`. Required secrets:
 - `ALLOWED_ORIGIN` (production domain for CORS/redirect validation)
 - `DENO_ENV=production` (without it `create-checkout-session` also accepts
   the localhost dev origins)
+- `GEMINI_API_KEY` (optional, `booth-remark` only). Never prefix with `VITE_`.
+  Unset, the booth stays canned. That function is not deployed and has not
+  been run against the real model; what to settle first is in DEPLOYMENT.md.
 
 ### Environment Variables
 
@@ -1117,6 +1175,10 @@ Frontend (Vite, must be prefixed with `VITE_`):
 - `VITE_SUPPORT_EMAIL` (optional): set, the purchase screens offer a mailto
   carrying the checkout reference; unset, they offer no address rather than
   an invented one (`src/lib/support.js`).
+- `VITE_BOOTH_HEAT` (optional): `nasty` selects the rougher booth pool.
+  Unset uses naughty.
+- `VITE_BOOTH_AI` (optional): `1` makes the booth ask `booth-remark` for a line
+  each turn (`src/lib/boothAi.js`). Unset, the request is not in the build.
 
 For local edge-function development, also set `SUPABASE_SERVICE_ROLE_KEY` and
 deploy the webhook with JWT verification disabled —

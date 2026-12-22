@@ -5,7 +5,8 @@
 // that can have happened are kept apart:
 //
 //   { ok: true, charged, balance, replay }  the server took the gems
-//   { ok: false, reason }                   the server took nothing
+//   { ok: false, reason }                   the server took nothing; 'owned'
+//                                           when the account has it already
 //   null                                    nobody knows
 //
 // Refusals and lost answers used to come back alike, as null. A player paying
@@ -37,6 +38,8 @@ export const sessionIsFor = (session, userId) => {
 const readAnswer = ({ data, error, status }) => {
   if (!error) return data ?? null;
   if (status >= 400 && status < 500 && status !== 408) {
+    // buy_convenience's own words. Its code is the one for too few gems as well.
+    if (error.message === 'already owned') return { ok: false, reason: 'owned' };
     return { ok: false, reason: String(error.code || status) };
   }
   return null;

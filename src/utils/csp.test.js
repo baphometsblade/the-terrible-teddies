@@ -146,6 +146,17 @@ describe('CSP script-src hash matches the actual inline script in index.html', (
     }
   });
 
+  it('does not let the browser call Google for the booth commentator', () => {
+    const vercelConfig = JSON.parse(readFileSync(resolve(process.cwd(), 'vercel.json'), 'utf8'));
+    const cspHeader = vercelConfig.headers
+      .flatMap((h) => h.headers)
+      .find((h) => h.key === 'Content-Security-Policy')?.value;
+    const connect = cspHeader.split(';').map((d) => d.trim()).find((d) => d.startsWith('connect-src'));
+    expect(connect).not.toMatch(/googleapis|generativelanguage/);
+    const boothAi = readFileSync(resolve(process.cwd(), 'src/lib/boothAi.js'), 'utf8');
+    expect(boothAi).not.toMatch(/generativelanguage\.googleapis\.com|VITE_GEMINI_API_KEY/);
+  });
+
   it('stays strict: the US Sentry ingest host and worker-src are both present', () => {
     // connect-src may name the ingest host the US DSN uses, and nothing
     // broader on sentry.io (no UI host, no blanket *.sentry.io). worker-src

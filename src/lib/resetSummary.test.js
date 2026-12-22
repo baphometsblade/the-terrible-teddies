@@ -31,6 +31,14 @@ describe('the reset confirmation', () => {
     ]);
   });
 
+  // Sold as permanent, and the server will not sell one twice.
+  it('names the shortcuts bought with gems, which a reset leaves alone', () => {
+    useGameStore.setState({ instantOpen: true, storageUnlocked: true });
+    expect(describeReset(get(), NOW).keeps).toContain('Instant open, Binder space');
+    useGameStore.setState({ instantOpen: false, storageUnlocked: false, bonusDeckSlot: true });
+    expect(describeReset(get(), NOW).keeps).toContain('Extra saved-deck slot');
+  });
+
   // resetProgress keeps the cloud save's bookkeeping (cloudRev and the synced
   // fingerprint) precisely so that the reset reaches the account as an
   // ordinary change, and cloudSave.test.js pins that it is sent. So while the

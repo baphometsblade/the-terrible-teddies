@@ -119,9 +119,11 @@ serve(async (req) => {
       const matchId = typeof body.match_id === "string" ? body.match_id : "";
       const loaded = await service.from("ladder_matches").select("id, deck, status").eq("id", matchId).eq("challenger_id", user).maybeSingle();
       const match = loaded.data as { id?: string; deck?: unknown; status?: string } | null;
-      if (loaded.error || !match || match.status !== "open" || !Array.isArray(match.deck)) {
-        return json({ ok: false, reason: "match" }, 200, headers);
-      }
+      // "match" says the brawl is over, and the board then deals nothing. A
+      // read that failed says nothing about the brawl.
+      if (loaded.error) return json({ ok: false, reason: "slow" }, 200, headers);
+      if (!match || match.status !== "open") return json({ ok: false, reason: "match" }, 200, headers);
+      if (!Array.isArray(match.deck)) return json({ ok: false, reason: "deck" }, 200, headers);
       const probe = prepareLadderDeal({
         matchId,
         playerIds,
@@ -202,7 +204,9 @@ serve(async (req) => {
       return json({ ok: false, reason: "body" }, 200, headers);
     }
     const loaded = await service.from("reward_tickets").select("*").eq("id", ticketId).eq("user_id", user).maybeSingle();
-    if (loaded.error || !loaded.data) return json({ ok: false, reason: "missing" }, 200, headers);
+    // "slow" is asked again. "missing" is not, and the result goes unpaid.
+    if (loaded.error) return json({ ok: false, reason: "slow" }, 200, headers);
+    if (!loaded.data) return json({ ok: false, reason: "missing" }, 200, headers);
     const ticket = loaded.data;
     const deal = ticket.deal;
     if (!deal?.opponent_ids || !deal?.player_ids) return json({ ok: false, reason: "unlocked" }, 200, headers);
@@ -248,7 +252,7 @@ serve(async (req) => {
       p_damage: played.state.stats.damageDealt,
       p_healing: played.state.stats.healingDone,
     });
-    if (applied.error) return json({ ok: false, reason: "pay" }, 200, headers);
+    if (applied.error) return json({ ok: false, reason: "slow" }, 200, headers);
     return json(applied.data, 200, headers);
   }
 

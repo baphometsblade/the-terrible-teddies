@@ -7,7 +7,7 @@
 // so a test can fail when the two drift. The SQL assertions in
 // scripts/check-migrations.sh pin the same boundaries and the same Elo steps.
 
-import { toGhostId } from './ghostDeck.js';
+import { fromGhostId, toGhostId } from './ghostDeck.js';
 
 export const LADDER_START = 1000;
 export const LADDER_FLOOR = 100;
@@ -132,10 +132,11 @@ export const deckProblem = (ids, known) => {
   if (!Array.isArray(ids) || ids.length !== DECK_SIZE) return 'A published deck is 10 cards.';
   const counts = new Map();
   for (const id of ids) {
-    // Prefixed ids file as the integer the deck column already accepts.
-    // The catalog check stays on the id the player actually owns.
+    // Prefixed ids file as the integer the deck column already accepts. The
+    // server is sent those integers, so one that stands for a catalog id is as
+    // good as that id. One that stands for nothing is still unknown.
     const filed = toGhostId(id);
-    const listed = known ? known.has(id) : filed != null;
+    const listed = known ? known.has(id) || known.has(fromGhostId(id)) : filed != null;
     if (!listed || filed == null || filed < 1 || filed > MAX_CARD_ID) {
       return 'That deck has a card the bar does not serve.';
     }

@@ -1,6 +1,7 @@
 import { keptThroughReset, FRESH_START } from '@/stores/gameStore';
 import { getCurrentSeason } from '@/utils/season';
 import { tutorialDue } from '@/lib/firstNight';
+import { convenienceById } from '@/lib/convenience';
 
 const count = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -76,6 +77,14 @@ export function describeReset(state, now = new Date(), { onAccount = false } = {
     keeps.push(`Coin Doubler, ${hours}h left`);
   }
   if (kept.unlockedCosmetics.length) keeps.push(count(kept.unlockedCosmetics.length, 'cosmetic'));
+  const shortcuts = [
+    kept.instantOpen && convenienceById('instant_open').name,
+    kept.decksUnlocked && convenienceById('deck_slots').name,
+    kept.storageUnlocked && convenienceById('storage').name,
+  ].filter(Boolean);
+  if (shortcuts.length) keeps.push(shortcuts.join(', '));
+  // Past the whole shelf, one more slot is nothing to name.
+  if (kept.bonusDeckSlot && !kept.decksUnlocked) keeps.push('Extra saved-deck slot');
 
   return {
     deletes,

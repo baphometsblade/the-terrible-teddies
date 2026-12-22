@@ -1,7 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { contentMode, createDoor, DOOR_KEY } from '@/lib/door';
 import { startPostHogAfterBoot } from '@/utils/analytics';
 import { initializeSentry } from '@/lib/sentry';
+import { lazyRetry } from '@/lib/lazyRetry';
 // Static, as App imports it: BootScreen covers the door's chunk, and a chunk
 // for the thing that covers a round-trip would be a round-trip.
 import BootScreen from './BootScreen';
@@ -41,7 +42,7 @@ import DoorDeclined from './DoorDeclined';
 // (e2e/password-reset.spec.js). The query string is never touched, so
 // ?action= is still in the address for App to find once the game is up.
 const loadDoor = () => import('./TheDoor');
-const TheDoor = lazy(loadDoor);
+const TheDoor = lazyRetry(loadDoor, { patient: true });
 
 // One door for the page: it holds the answer a blocked localStorage cannot.
 const door = createDoor();

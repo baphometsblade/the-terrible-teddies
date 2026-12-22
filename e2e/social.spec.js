@@ -66,6 +66,41 @@ test.describe('house ladder', () => {
     expect(overflow).toBe(false);
   });
 
+  // Its result had been waiting to be sent and went ahead of the deal, so the
+  // brawl is on the books when the board asks for it. The board used to deal a
+  // fight of its own, which could not count.
+  test('goes back to the ladder when the brawl to finish is over already', async ({ page }) => {
+    let over = false;
+    await page.route('**/rest/v1/rpc/my_social', (route) => route.fulfill({
+      json: {
+        ...standing,
+        open_match: over ? null : {
+          match_id: '11111111-1111-4111-8111-111111111111', rival_name: 'DreadBear',
+          label: 'Saved deck', deck: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        },
+      },
+    }));
+    await page.route('**/functions/v1/verify-house-reward', (route) => {
+      over = true;
+      return route.fulfill({ json: { ok: false, reason: 'match' } });
+    });
+    await page.getByRole('button', { name: 'Rankings', exact: true }).click();
+    await page.getByRole('button', { name: 'The ladder', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'The ladder' });
+    await dialog.getByRole('tab', { name: 'Brawls' }).click(SLOW);
+    await dialog.getByRole('button', { name: 'Finish it' }).click(SLOW);
+    await expect(dialog.getByText('That brawl is already on the books.')).toBeVisible(SLOW);
+    await dialog.getByRole('tab', { name: 'Brawls' }).click();
+    await expect(dialog.getByRole('button', { name: 'Finish it' })).toBeHidden();
+    await expect(page.getByRole('button', { name: 'End Turn' })).toHaveCount(0);
+    // Once is enough: the next look at the ladder does not say it again.
+    await dialog.getByRole('button', { name: 'Close the ladder' }).click();
+    await page.getByRole('button', { name: 'Rankings', exact: true }).click();
+    await page.getByRole('button', { name: 'The ladder', exact: true }).click();
+    await expect(dialog.getByText('Getting Handsy', { exact: true }).first()).toBeVisible(SLOW);
+    await expect(dialog.getByText('That brawl is already on the books.')).toBeHidden();
+  });
+
   // The card goes out with the dare to fight the deck on the bar: through the
   // share sheet with the drawn card, or, with no sheet, as the line and the
   // link on the clipboard.
@@ -182,6 +217,10 @@ test.describe('the ladder opened by a link', () => {
     await expectOn(page, 'Brawls');
     await expect(ladder(page).getByLabel('Their code')).toHaveValue(DARE, SLOW);
     await expect.poll(() => asked).toContain(DARE);
+    // Who left it, and the one button that takes them on.
+    const challenger = ladder(page).getByRole('region', { name: 'The challenger' });
+    await expect(challenger.getByRole('heading', { name: 'DreadBear' })).toBeVisible(SLOW);
+    await expect(challenger.getByRole('button', { name: 'Have a go' })).toBeVisible();
 
     await closeLadder(page);
     const before = asked.length;
@@ -198,6 +237,68 @@ test.describe('the ladder opened by a link', () => {
     await page.keyboard.press('Escape');
     await expect(ladder(page)).toHaveCount(0);
     await reopen(page);
+  });
+
+  test('a friend invite is redeemed for the player signed in, leaves the address, and opens the room once', async ({ page }) => {
+    const redeemed = [];
+    await page.route('**/rest/v1/rpc/redeem_friend_invite', (route) => {
+      redeemed.push(route.request().postDataJSON()?.p_code);
+      return route.fulfill({ json: { ok: true, user_id: '22222222-2222-4222-8222-222222222222', username: 'DreadBear' } });
+    });
+    await page.goto('/?friend=abcdef123456');
+    await expect(ladder(page)).toBeVisible(SLOW);
+    await expectOn(page, 'The room');
+    expect(redeemed).toEqual(['abcdef123456']);
+    expect(new URL(page.url()).search).toBe('');
+    await closeLadder(page);
+    await reopen(page);
+  });
+
+  // A friend invite that is answered while the ladder is open on a dare. Its
+  // welcome waits for the bare menu, and leaving the ladder is what makes it bare.
+  const answerOverDare = async (page) => {
+    let answer;
+    const answered = new Promise((resolve) => { answer = resolve; });
+    await page.route('**/rest/v1/rpc/redeem_friend_invite', async (route) => {
+      await answered;
+      await route.fulfill({ json: { ok: true, user_id: '22222222-2222-4222-8222-222222222222', username: 'DreadBear' } });
+    });
+    await page.goto(`/?duel=${DARE}&friend=abcdef123456`);
+    await expectOn(page, 'Brawls');
+    const landed = page.waitForResponse('**/rest/v1/rpc/redeem_friend_invite');
+    answer();
+    await landed;
+    await page.waitForTimeout(300); // the app has read it by now
+    await expectOn(page, 'Brawls');
+  };
+
+  // Opened in the moment the ladder shut, the room kept the ladder that was
+  // leaving: it stayed up on the dare, and Back looked dead.
+  test('a friend invite answered while the ladder is open lets Back close it, then opens the room', async ({ page }) => {
+    await answerOverDare(page);
+    await page.goBack();
+    await expect(ladder(page)).toHaveCount(0);
+    await expectOn(page, 'The room');
+    await closeLadder(page);
+    await reopen(page);
+  });
+
+  // Daily Rewards waits for the same bare menu, on a day not claimed yet.
+  test('a friend invite opens the room before Daily Rewards, never with it', async ({ page }) => {
+    await page.addInitScript(() => {
+      const save = JSON.parse(localStorage.getItem('terrible-teddies-storage'));
+      save.state.lastLoginDate = null;
+      localStorage.setItem('terrible-teddies-storage', JSON.stringify(save));
+    });
+    await answerOverDare(page);
+    await closeLadder(page);
+    await expectOn(page, 'The room');
+    const daily = page.getByRole('dialog', { name: 'Daily Rewards' });
+    await page.waitForTimeout(700); // longer than Daily Rewards waits
+    await expect(daily).toHaveCount(0);
+    await closeLadder(page);
+    await expect(daily).toBeVisible(SLOW);
+    await expect(ladder(page)).toHaveCount(0);
   });
 
   test('a brawl taken from a dare link comes back to the card with its receipt, which is read out once', async ({ page }) => {

@@ -37,6 +37,10 @@ class ErrorBoundary extends React.Component {
     // console no one is watching.
     analytics.trackError(error, 'react-error-boundary', true);
     captureSentry(error, 'react-error-boundary');
+
+    // The door's chunk and the game's own fail up to here. Try Again asks for
+    // them afresh (src/lib/lazyRetry.js).
+    error?.renew?.();
   }
 
   // A crash replaces the whole tree, so whatever had focus is destroyed and

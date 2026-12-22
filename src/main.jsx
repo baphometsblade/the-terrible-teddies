@@ -1,4 +1,4 @@
-import React, { lazy, Suspense } from 'react'
+import React, { Suspense } from 'react'
 import ReactDOM from 'react-dom/client'
 import '@fontsource/baloo-2/latin-600.css'
 import '@fontsource/baloo-2/latin-800.css'
@@ -13,12 +13,13 @@ import FrontOfHouse from './components/FrontOfHouse'
 import BootScreen from './components/BootScreen'
 import { legalKind } from './lib/legalRoutes'
 import { detectAvif } from './lib/preloadArt'
+import { lazyRetry } from './lib/lazyRetry'
 
 // The account client and the game. Fetched by DoorGate when the door is up,
 // or at once for a device that has already passed — not on the public landing.
-const GameShell = lazy(() => import('./components/GameShell'))
+const GameShell = lazyRetry(() => import('./components/GameShell'), { patient: true })
 
-const LegalPage = lazy(() => import('./components/LegalPage'))
+const LegalPage = lazyRetry(() => import('./components/LegalPage'))
 
 // Whether this visit came through a link a player shared, read before App's
 // effects strip the address. Memory only; see lib/arrival.js.

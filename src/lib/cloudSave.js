@@ -9,7 +9,7 @@ import {
 import { getPlayerSave, putPlayerSave, putPlayerSaveKeepalive, readServerGems } from '@/utils/supabaseClient';
 import { toast } from '@/components/ui/use-toast';
 import {
-  ACCOUNT_FIELDS, HELD_ONCE, SERVER_FIELDS, TILL_BUSY, TILL_NOTICE, addShortfall, settleTill, shortfall, stillOwed,
+  ACCOUNT_FIELDS, HELD_ONCE, SERVER_FIELDS, SOLD_FLAGS, TILL_BUSY, TILL_NOTICE, addShortfall, settleTill, shortfall, stillOwed,
 } from '@/lib/saveEconomy';
 
 /**
@@ -92,9 +92,9 @@ const FRESH_PROGRESS = progressOf(normalizeSave({}));
 /**
  * Whether a save holds anything a reset keeps beyond what a new save starts
  * with (keptThroughReset): gems above the starting ones, unopened Premium or
- * Legendary packs, a running Coin Doubler, cosmetics, this season's Premium
- * Pass. A wiped save can still hold these, and they were paid for, so it is
- * never thrown away as if it were empty.
+ * Legendary packs, a running Coin Doubler, cosmetics, shortcuts, this
+ * season's Premium Pass. A wiped save can still hold these, and they were paid
+ * for, so it is never thrown away as if it were empty.
  */
 export const holdsPaidItems = (save, now = new Date()) => {
   const kept = keptThroughReset(normalizeSave(save), now);
@@ -103,6 +103,7 @@ export const holdsPaidItems = (save, now = new Date()) => {
     || kept.legendaryPacks > 0
     || kept.coinDoublerExpiresAt !== null
     || kept.unlockedCosmetics.length > 0
+    || SOLD_FLAGS.some((key) => kept[key])
     || kept.hasBattlePassPremium === true;
 };
 
@@ -696,8 +697,8 @@ function acceptPut(c, res, payload, hash, before) {
       // One number in two fields.
       && ((k !== 'level' && k !== 'xp') || (asSent('level') && asSent('xp'))));
     if (corrected.length > 0) quietly(() => useGameStore.setState(pick(kept, corrected)));
-    // The one thing the server gives, rather than takes, is nothing to announce.
-    if (corrected.some((k) => k !== 'bonusDeckSlot')) {
+    // What the server gives, rather than takes, is nothing to announce.
+    if (corrected.some((k) => !SOLD_FLAGS.includes(k))) {
       toast({ queue: true, title: 'Till corrected', description: res.notice || TILL_NOTICE });
     }
   }
