@@ -16,6 +16,10 @@
 #   SUPABASE_ACCESS_TOKEN=... ./scripts/deploy-supabase.sh --no-functions
 #   SUPABASE_ACCESS_TOKEN=... ./scripts/deploy-supabase.sh --no-migrations
 #
+# A migration with a line starting `-- HOLD:` is named and left alone: it has
+# to wait for the client and the functions, and this script runs before both.
+# Once they are live, --include-held applies it.
+#
 # On Windows, run from Git Bash or WSL.
 set -euo pipefail
 
@@ -27,6 +31,7 @@ DEFAULT_REF="wqdrbywcktxgytkyqcco"
 DRY_RUN=0
 NO_FUNCTIONS=0
 NO_MIGRATIONS=0
+INCLUDE_HELD=0
 
 usage() {
   cat <<'USAGE'
@@ -41,6 +46,8 @@ Options:
                    do not POST anything or deploy functions
   --no-functions   Skip `supabase functions deploy` after migrations
   --no-migrations  Skip applying migrations (functions only)
+  --include-held   Also apply migrations marked `-- HOLD:`, once what they
+                   wait for is live
   -h, --help       Show this help
 
 Environment:
@@ -57,6 +64,7 @@ while [ $# -gt 0 ]; do
     --dry-run)        DRY_RUN=1 ;;
     --no-functions)   NO_FUNCTIONS=1 ;;
     --no-migrations)  NO_MIGRATIONS=1 ;;
+    --include-held)   INCLUDE_HELD=1 ;;
     -h|--help)        usage; exit 0 ;;
     *)
       echo "Unknown option: $1" >&2
@@ -160,6 +168,10 @@ else
     fi
     if grep -qxF "$name" applied.txt; then
       echo "skip $base (already applied)"
+      continue
+    fi
+    if [ "$INCLUDE_HELD" -eq 0 ] && grep -q '^-- HOLD:' "$f"; then
+      echo "hold $base ($(grep -m1 '^-- HOLD:' "$f" | sed 's/^-- HOLD: *//'))"
       continue
     fi
 

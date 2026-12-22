@@ -1,3 +1,4 @@
+-- HOLD: apply last, once the site and the six functions that know these cards are live
 -- The thirteen legacy-wave cards that are in the game (src/data/legacyWave.js).
 -- From this moment packs can hold them, and a page still running an older build
 -- would drop one it does not know while the server counts it as owned. So apply
