@@ -712,6 +712,16 @@ else in, the board says so and books nothing; a hidden tab re-reads the save
 before it asks, because its own copy can be older. `GameBoard.twoTabs.test.jsx`
 pins it.
 
+**So does its server ticket.** A fight the server dealt is paid by a replay
+(`src/lib/houseClient.js`), and the server knows a ticket only to the account
+it was issued to. The deal is asked for, and the result sent, for the account
+dealt for, never under another's session. A result the server has not answered
+waits in localStorage (`terrible-teddies-house-reward`) under that account,
+each account with its own cap, for three days at most: the server prunes the
+ticket by then. The next fight's deal closes the ticket of the one before, so
+what is waiting goes out at the sign-in (`useHouseRewards`), not when the
+board's chunk loads.
+
 **Summoning sickness.** A creature cannot attack on the turn it arrives. It
 enters stamped `summoningSick` (shown as "Warming Up") and both per-turn flags
 — `summoningSick` and `hasAttacked` — are lifted together by `readyCreatures()`
@@ -849,8 +859,9 @@ The screens and dialogs are lazy-loaded via `React.lazy()`: `GameBoard`,
 matters most: it is only reachable by tapping Battle, but a static import put
 it and its tail on the boot path for everyone, and dragged the `effects` chunk
 into index.html's modulepreload list. Further lazy edges: `cloudSave`
-(App, with the sign-in), `PasswordRecovery` (auth.jsx, a recovery landing
-only), `ForgotPassword` (Auth.jsx), the drawn achievement toast
+(App, with the sign-in), `houseClient` (App, at a sign-in with a fight's
+result still waiting; otherwise with GameBoard), `PasswordRecovery` (auth.jsx,
+a recovery landing only), `ForgotPassword` (Auth.jsx), the drawn achievement toast
 (`src/lib/achievementAnnouncements.js`, with the first unlock), and Daily
 Rewards' card reveal (the Card Packs module, only on a day that draws cards).
 

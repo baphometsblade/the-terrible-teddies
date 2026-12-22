@@ -6,6 +6,39 @@ export const REWARD_FLOOR_MS = 15_000;
 export const REWARD_RETRY_MS = 16_000;
 export const LADDER_RETRY_MS = 16_000;
 
+// The results the server has not answered for yet: { ticketId, actions, at,
+// owner }, `owner` being the account the fight was dealt for. houseClient.js
+// writes and sends them. The reading is here because this module is on the
+// boot path anyway (the store imports packSync), so a sign-in can tell whether
+// there is anything to send before it fetches the code that sends it.
+export const HOUSE_QUEUE_KEY = 'terrible-teddies-house-reward';
+// The server throws a ticket nobody redeemed away after two days, at its next
+// nightly prune, so a result older than three has nothing left to be paid by.
+// Without an end, one of an account that never came back stayed for good.
+const HOUSE_QUEUE_LIFE_MS = 3 * 24 * 60 * 60_000;
+
+export function readHouseQueue() {
+  try {
+    const rows = JSON.parse(localStorage.getItem(HOUSE_QUEUE_KEY) || '[]');
+    if (!Array.isArray(rows)) return [];
+    return rows.filter((row) => row?.ticketId && Date.now() - row.at < HOUSE_QUEUE_LIFE_MS);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Whether `uid` may send this result. One queued before results named their
+ * account is anyone's to try, except those the server has already told that
+ * it is not theirs (`notFor`).
+ */
+export const maySendResult = (row, uid) => (
+  row.owner ? row.owner === uid : !(row.notFor || []).includes(uid)
+);
+
+/** Whether a result `uid` may send is waiting on this device. */
+export const houseRewardsWaiting = (uid) => readHouseQueue().some((row) => maySendResult(row, uid));
+
 export function createRewardSlot() {
   return { current: null, settled: null };
 }

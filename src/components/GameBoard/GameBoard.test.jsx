@@ -33,9 +33,12 @@ vi.mock('@/lib/replay/client', () => ({
   openReplay: () => {},
 }));
 // Null until a test locks a seed. The other fights stay on the legacy deal.
-const houseDeal = vi.hoisted(() => ({ current: null, verified: [] }));
+const houseDeal = vi.hoisted(() => ({ current: null, askedFor: [], verified: [] }));
 vi.mock('@/lib/houseClient', () => ({
-  requestVerifiedHouseDeal: () => Promise.resolve(houseDeal.current),
+  requestVerifiedHouseDeal: (_input, forUserId) => {
+    houseDeal.askedFor.push(forUserId);
+    return Promise.resolve(houseDeal.current);
+  },
   consumeHouseDeal: () => {},
   verifyHouseResult: (...args) => {
     houseDeal.verified.push(args);
@@ -114,6 +117,7 @@ beforeEach(() => {
   serverSyncs.length = 0;
   tapes.length = 0;
   houseDeal.current = null;
+  houseDeal.askedFor.length = 0;
   houseDeal.verified.length = 0;
   const fresh = useGameStore.getInitialState();
   useGameStore.setState({
@@ -1770,10 +1774,12 @@ describe('a locked fight whose save another account has taken over', () => {
     const onBackToMenu = vi.fn();
     await renderBoard({ onBackToMenu, ...props });
 
-    // The control: a fight still its own account's is sent in.
+    // The control: a fight still its own account's is sent in, as that
+    // account's, which is also the one its deal was asked for.
     await end();
     await act(async () => { await Promise.resolve(); });
-    expect(houseDeal.verified.map(([ticket]) => ticket)).toEqual([`${kind}-ticket`]);
+    expect(houseDeal.verified.map(([ticket, , whose]) => [ticket, whose])).toEqual([[`${kind}-ticket`, 'account-x']]);
+    expect(new Set(houseDeal.askedFor)).toEqual(new Set(['account-x']));
 
     houseDeal.verified.length = 0;
     props.brawl?.onVerified.mockClear();

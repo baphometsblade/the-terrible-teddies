@@ -725,7 +725,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         }
       }
       const taunt = tauntRef.current;
-      verifyHouseResult(fight.ticketId, actions).then((receipt) => {
+      verifyHouseResult(fight.ticketId, actions, dealtForRef.current).then((receipt) => {
         if (!receipt || receipt.reason === 'early' || receipt.reason === 'slow') return;
         if (typeof spec.onVerified === 'function') spec.onVerified(receipt, taunt);
       }).catch(() => {});
@@ -1008,7 +1008,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       if (settleBrawl(false)) return;
       abandonHandledRef.current = true;
       if (!rewardRef.current.settled) {
-        settleRewardTicket(rewardRef.current, false, (id) => verifyHouseResult(id, []), closeRewardTicket).catch(() => {});
+        settleRewardTicket(rewardRef.current, false, (id) => verifyHouseResult(id, [], dealtForRef.current), closeRewardTicket).catch(() => {});
       }
       settleDaily(false);
       const stats = battleStatsRef.current;
@@ -1416,7 +1416,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           difficulty: aiDifficulty,
           rule: ruleNow.id,
           nightly: dailyRef.current?.key || null,
-        }),
+        }, ownerUserId),
       );
     } else if (brawlSpec.matchId) {
       issued = await armRewardTicket(
@@ -1426,7 +1426,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           kind: 'ladder',
           match_id: brawlSpec.matchId,
           player_ids: committed.map((card) => card.id),
-        }),
+        }, ownerUserId),
       );
     }
     if (cancel) return;
@@ -1501,7 +1501,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         return;
       }
       if (brawlSpec && ladderResultPath(issued.deal) === 'verify') {
-        verifyHouseResult(issued.ticket_id, [{ t: 'mulligan', toss: [] }, { t: 'concede' }]).catch(() => {});
+        verifyHouseResult(issued.ticket_id, [{ t: 'mulligan', toss: [] }, { t: 'concede' }], ownerUserId).catch(() => {});
         brawlSettledRef.current = true;
         abandonHandledRef.current = true;
         startBattleLog(['The deck would not lock. The fight is a loss.']);
@@ -1701,7 +1701,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           battleStatsRef.current.cardsPlayed,
           battleStatsRef.current.damageTaken
         );
-        settleRewardTicket(rewardRef.current, true, (id) => verifyHouseResult(id, fightRef.current?.actions || []), closeRewardTicket).catch(() => {});
+        settleRewardTicket(rewardRef.current, true, (id) => verifyHouseResult(id, fightRef.current?.actions || [], dealtForRef.current), closeRewardTicket).catch(() => {});
         settleOneMore(true);
         const { coinsGain } = result;
         setBattleRewards(rewardsFrom(result, battleStatsRef.current));
@@ -1759,7 +1759,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         settleRewardTicket(
           rewardRef.current,
           Boolean(fightRef.current?.ticketId),
-          (id) => verifyHouseResult(id, fightRef.current?.actions || []),
+          (id) => verifyHouseResult(id, fightRef.current?.actions || [], dealtForRef.current),
           closeRewardTicket,
         ).catch(() => {});
         settleOneMore(false);
