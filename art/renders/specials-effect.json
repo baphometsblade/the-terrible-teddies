@@ -790,6 +790,150 @@
     "public/cards/mid/ma-10.avif"
    ],
    "ingested": "2026-11-20"
+  },
+  {
+   "id": "lg-cuddle",
+   "name": "Counterfeit Cuddle",
+   "type": "trap",
+   "effect": "Trap: springs for 3 damage.",
+   "gag": "That new arrival seems... familiar. And awfully cheap. Send it back from whence it came.",
+   "generator": "local diffusers fallback, stabilityai/sdxl-turbo on CPU",
+   "reference_image": null,
+   "files": [
+    "public/cards/lg-cuddle.webp",
+    "public/cards/thumbs/lg-cuddle.webp",
+    "public/cards/thumbs/lg-cuddle.avif",
+    "public/cards/mid/lg-cuddle.webp",
+    "public/cards/mid/lg-cuddle.avif"
+   ]
+  },
+  {
+   "id": "lg-betrayal",
+   "name": "Sudden Betrayal",
+   "type": "trap",
+   "effect": "Trap: springs for 4 damage.",
+   "gag": "The attack was swift, but the knife in the back was swifter. A classic tale of ambition.",
+   "generator": "local diffusers fallback, stabilityai/sdxl-turbo on CPU",
+   "reference_image": null,
+   "files": [
+    "public/cards/lg-betrayal.webp",
+    "public/cards/thumbs/lg-betrayal.webp",
+    "public/cards/thumbs/lg-betrayal.avif",
+    "public/cards/mid/lg-betrayal.webp",
+    "public/cards/mid/lg-betrayal.avif"
+   ]
+  },
+  {
+   "id": "lg-photo",
+   "name": "Embarrassing Photo",
+   "type": "trap",
+   "effect": "Trap: springs for 3 damage.",
+   "gag": "A picture is worth a thousand words. This one mostly says 'blackmail'.",
+   "generator": "local diffusers fallback, stabilityai/sdxl-turbo on CPU",
+   "reference_image": null,
+   "files": [
+    "public/cards/lg-photo.webp",
+    "public/cards/thumbs/lg-photo.webp",
+    "public/cards/thumbs/lg-photo.avif",
+    "public/cards/mid/lg-photo.webp",
+    "public/cards/mid/lg-photo.avif"
+   ]
+  },
+  {
+   "id": "lg-remark",
+   "name": "A Pointed Remark",
+   "type": "trap",
+   "effect": "Trap: springs for 3 damage.",
+   "gag": "Words can hurt more than swords. Especially when they're true.",
+   "generator": "local diffusers fallback, stabilityai/sdxl-turbo on CPU",
+   "reference_image": null,
+   "files": [
+    "public/cards/lg-remark.webp",
+    "public/cards/thumbs/lg-remark.webp",
+    "public/cards/thumbs/lg-remark.avif",
+    "public/cards/mid/lg-remark.webp",
+    "public/cards/mid/lg-remark.avif"
+   ]
+  },
+  {
+   "id": "lg-affair",
+   "name": "An Illicit Affair",
+   "type": "trap",
+   "effect": "Trap: springs for 5 damage.",
+   "gag": "Thrilling, dangerous, and utterly worth it.",
+   "generator": "local diffusers fallback, stabilityai/sdxl-turbo on CPU",
+   "reference_image": null,
+   "files": [
+    "public/cards/lg-affair.webp",
+    "public/cards/thumbs/lg-affair.webp",
+    "public/cards/thumbs/lg-affair.avif",
+    "public/cards/mid/lg-affair.webp",
+    "public/cards/mid/lg-affair.avif"
+   ]
+  },
+  {
+   "id": "lg-blast",
+   "name": "Total Annihilation",
+   "type": "trap",
+   "effect": "Trap: springs for 6 damage.",
+   "gag": "Some situations require a... permanent solution.",
+   "generator": "local diffusers fallback, stabilityai/sdxl-turbo on CPU",
+   "reference_image": null,
+   "files": [
+    "public/cards/lg-blast.webp",
+    "public/cards/thumbs/lg-blast.webp",
+    "public/cards/thumbs/lg-blast.avif",
+    "public/cards/mid/lg-blast.webp",
+    "public/cards/mid/lg-blast.avif"
+   ]
+  },
+  {
+   "id": "lg-stiff",
+   "name": "A Stiff Drink",
+   "type": "special",
+   "effect": "Special: draw 2.",
+   "gag": "Sometimes, one must fortify the spirit before the debauchery.",
+   "generator": "local diffusers fallback, stabilityai/sdxl-turbo on CPU",
+   "reference_image": null,
+   "files": [
+    "public/cards/lg-stiff.webp",
+    "public/cards/thumbs/lg-stiff.webp",
+    "public/cards/thumbs/lg-stiff.avif",
+    "public/cards/mid/lg-stiff.webp",
+    "public/cards/mid/lg-stiff.avif"
+   ]
+  },
+  {
+   "id": "lg-hush",
+   "name": "Hush Money",
+   "type": "special",
+   "effect": "Special: cutOff 2.",
+   "gag": "Every bear has a price. It's usually not very high.",
+   "generator": "local diffusers fallback, stabilityai/sdxl-turbo on CPU",
+   "reference_image": null,
+   "files": [
+    "public/cards/lg-hush.webp",
+    "public/cards/thumbs/lg-hush.webp",
+    "public/cards/thumbs/lg-hush.avif",
+    "public/cards/mid/lg-hush.webp",
+    "public/cards/mid/lg-hush.avif"
+   ]
+  },
+  {
+   "id": "lg-nap",
+   "name": "Restorative Nap",
+   "type": "special",
+   "effect": "Special: heal 3.",
+   "gag": "One must be well-rested for a night of scandal.",
+   "generator": "local diffusers fallback, stabilityai/sdxl-turbo on CPU",
+   "reference_image": null,
+   "files": [
+    "public/cards/lg-nap.webp",
+    "public/cards/thumbs/lg-nap.webp",
+    "public/cards/thumbs/lg-nap.avif",
+    "public/cards/mid/lg-nap.webp",
+    "public/cards/mid/lg-nap.avif"
+   ]
   }
  ]
 }

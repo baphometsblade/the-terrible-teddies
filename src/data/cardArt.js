@@ -22,6 +22,7 @@ import { LAST_ORDERS_ART } from './lastOrdersArt';
 import { MORNING_AFTER_ART } from './morningAfterArt';
 import { CHUCK_ART } from './chuckArt';
 import { NAUGHTY_LIST_ART } from './naughtyListArt';
+import { LEGACY_WAVE_ART } from './legacyWaveArt';
 
 export const CARD_ART = {
   1: { medium: "rubber-hose cartoon cel", fur: "chocolate brown", visual: "adult barrel-chested bear, torn ear, maniac grin, giant cartoon match", scene: "Crouched under a bar stool striking the match on his own backside to light a powder keg, stools wobbling in fear." },
@@ -111,6 +112,7 @@ export const CARD_ART = {
   ...MORNING_AFTER_ART,
   ...CHUCK_ART,
   ...NAUGHTY_LIST_ART,
+  ...LEGACY_WAVE_ART,
 };
 
 export default CARD_ART;

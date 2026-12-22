@@ -3981,8 +3981,8 @@ server_ids="$(psql "$DB" -tA -c "SELECT id FROM public.pack_catalog ORDER BY id"
 missing="$(comm -23 <(printf '%s\n' "$client_ids") <(printf '%s\n' "$server_ids"))"
 client_count="$(printf '%s\n' "$client_ids" | grep -c .)"
 server_count="$(psql "$DB" -tA -c "SELECT count(*) FROM public.pack_catalog")"
-if [ "$client_count" -ne 140 ] || [ "$server_count" -ne 140 ]; then
-  echo "pack_catalog should hold all 140 client card ids (client ${client_count}, server ${server_count})" >&2
+if [ "$client_count" -ne 165 ] || [ "$server_count" -ne 165 ]; then
+  echo "pack_catalog should hold all 165 client card ids (client ${client_count}, server ${server_count})" >&2
   exit 1
 fi
 if [ -n "$missing" ]; then
@@ -3990,4 +3990,4 @@ if [ -n "$missing" ]; then
   printf '%s\n' "$missing" >&2
   exit 1
 fi
-echo "==> pack_catalog holds all 140 client card ids"
+echo "==> pack_catalog holds all 165 client card ids"
