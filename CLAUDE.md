@@ -245,6 +245,39 @@ before, Settings says "Saved on this device only", and the gems are
 reconciled on every session change as they were before cloud saves. If the
 chunk itself fails to load, App reconciles and plays the save in hand.
 
+**Amounts: the account holds less than the player.** The server corrects every
+upload to what its own ledgers can explain
+(`20261215200000_server_save_economy.sql`), and those know battles, purchases,
+daily grants and pack receipts. They have never heard of a Battle Pass tile, a
+challenge, a level or plaque reward, an achievement or a card's stars. The
+client used to lay that answer over the store, which took those rewards away
+three seconds after they were earned. So now (`src/lib/saveEconomy.js`):
+- **The device keeps its own amounts** (`settleTill`) and gives up only a gain
+  no play could make since the last save the two agreed on (`TILL_REACH`, set
+  above every reward in the game put together; `saveEconomy.test.js` adds them
+  up). The claim dates, the season and the gem books are always its own.
+- **It remembers what the account's copy lacks** (`shortfall`, in the
+  `cloud-synced:<uid>` record), and when it takes the account's save after
+  play on another device, puts that back on top (`addShortfall`): never more
+  than it still holds itself (`stillOwed`), or what was spent since would come
+  back; and after a reset (`resetCount` moved on), only what a reset keeps.
+  Rewards the account lacks do not reach a *second* device until the server
+  keeps them (`20261222120000_save_allowance.sql`).
+- **Whose write is on the account is asked of the write, not the content.**
+  Every upload carries a `writeId`, noted as seen before it is sent, because
+  the server's corrected copy no longer matches the fingerprint of what was
+  sent. A page that closes mid-battle never hears its answer: its last sends
+  wait in `cloud-sent:<uid>`, and when the server lists one among its `writes`
+  (same migration) `landedUnheard` counts it as synced. Without that the
+  player was told "Two saves didn't match" and the held rewards were paid
+  again. When the same write is there and this device has nothing newer, the
+  decision is `keep`: both stay as they are.
+- **Bought gems are counted by whoever says so.** A server with the allowance
+  migration settles gems and mark together and answers `gems_settled`. The
+  older one counts every purchase in the gems but hands back a stale mark, so
+  taking its save sets the mark to the balance (`countedGems`). Apply that
+  migration before opening the gem till.
+
 Invariants that are easy to break:
 - **(a)** A new `initialState` field travels unless it is in `DEVICE_FIELDS`
   or `BOOKKEEPING` (saveBinding.js). See State Management.
@@ -274,8 +307,10 @@ The rest are localStorage keys beside the save — `terrible-teddies-` +
 `cloud-seen` (the lineage; inside the save, a tab holding an old copy would
 write old lineage back, since every tab writes the whole save),
 `cloud-synced:<uid>` (the last synced save, which rule 4 rolls forward; kept
-out so the save does not carry a copy of itself), `backup:<uid>` and
-`parked:<uid>`. `resetProgress` keeps the three in-save fields, so a reset
+out so the save does not carry a copy of itself; with it, what the account's
+copy lacked), `cloud-sent:<uid>` (sends not answered yet), `backup:<uid>` and
+`parked:<uid>` (kept whenever the account has not got all of that save).
+`resetProgress` keeps the three in-save fields, so a reset
 reaches the account as an ordinary change rather than reading as a
 never-synced empty save that rule 5 would replace with the pre-reset one.
 
@@ -347,10 +382,11 @@ verification**, and no copy claims otherwise. `main.jsx` is
   strand it on the crash screen. The door is deliberately not inside a
   DialogErrorBoundary: a dismissible notice would be a way in.
 - **What it holds back**: nothing of the game mounts (no sign-in, no Daily
-  Rewards, no tutorial) and **PostHog starts only after a pass**: in the
-  `useState` initializer for a stored pass (so a first-render crash is still
-  reported) and in an effect for a first-ever one. What it does *not* hold
-  back: the game's modules are in the entry chunk and still load, so
+  Rewards, no tutorial) and **PostHog starts only after a pass**
+  (`startPostHogAfterBoot`): asked for in the `useState` initializer for a
+  stored pass (so a first-render crash is still reported) and in an effect for
+  a first-ever one; when it then loads is under Code Splitting. What it does
+  *not* hold back: the game's modules are in the entry chunk and still load, so
   supabase-js restores or refreshes a stored session at import. Making that
   strict would mean lazy-loading App, costing every returning player a request;
   it was decided against. `?action=` and a password-recovery link survive the
@@ -404,7 +440,10 @@ moves toasts off the dialog's controls). `src/lib/screenFocus.js`'s
 `focusWhenReady` does the same between screens: onto the new screen's `h1`
 (`[data-screen-root]`), or back on the menu onto the tile it was left by
 (`[data-dest]`) — only when the focus has been lost, never taken from where
-the player has put it, and not while a dialog is open. `document.title`
+the player has put it, and not while a dialog is open. The ladder
+(`SocialHouse`) opens and closes only through `useSocialDialog` (`src/hooks/`):
+a dare, a room link or a brawl's receipt is news for one opening, so closing it
+forgets what it was opened for. `document.title`
 follows the screen (`SCREEN_TITLES` in App).
 
 index.html opts into `viewport-fit=cover` with a black-translucent status bar,
@@ -570,6 +609,15 @@ Rules on the client side of the money:
   server), applies a fall as a reversal, and drops a balance read for an
   account the save no longer belongs to (sign-out and sign-in mid-request on
   a shared device).
+- **A shortcut's receipt is a delta, never a balance.** The price leaves the
+  local gems at the press and waits as a quote in `pendingGemCharges` until
+  the server's answer is known, and `askToCharge` (`src/lib/gemCharge.js`)
+  keeps its three answers apart: charged, refused, or nobody knows. A refusal
+  drops the quote. A fall in the server's balance that matches quotes still
+  waiting is those charges arriving, so it only moves the mark and is never
+  taken twice; any other fall is a reversal. `sessionIsFor` stops a press made
+  for one account from charging the next one signed in here.
+  `gemReceipts.test.js` pins all of it.
 - **The revenue event fires once per checkout session**
   (`trackPurchaseOnce`, a localStorage mark per session id), whichever of the
   purchase screen and `settlePendingPurchase` sees it complete first.
@@ -600,8 +648,10 @@ Rules on the client side of the money:
   built on and which every other gem spend uses too: the Shop's Shortcuts
   (`BarTab.jsx`), a paid quest reroll (`Challenges.jsx`) and the Back Room's
   skip. A new gem spend goes through it; none spends on a single press.
-  When the server charges other than the quote, `adoptConvenienceReceipt`
-  takes the difference by the debt rules (a refund through `creditGems`).
+  **The player never pays more than the price they confirmed**: when the
+  server charges less than the quote, the difference comes back through
+  `creditGems`, and when it charges more, the house eats it
+  (`adoptConvenienceReceipt`).
 - **Quest rerolls stack.** The free swap and each paid one are kept in order
   per period (`questRerolls`: `dailySwap` plus `dailyPaid`, the same weekly;
   `src/lib/questReroll.js`) and applied in order wherever a board is shown,
@@ -655,6 +705,12 @@ and return to the tab) puts a freshly parsed array there: one alt-tab re-dealt
 the game in progress — a new hand, Chuck's crew at full HP, the log
 restarted — under the same table and turn. Nothing the store does mid-game may
 reach a game in progress; `GameBoard.test.jsx` and `e2e/smoke.spec.js` pin it.
+
+**A battle belongs to the account it was dealt for** (`saveStillBelongsTo`,
+asked before anything of it is booked or paid). When another tab signs someone
+else in, the board says so and books nothing; a hidden tab re-reads the save
+before it asks, because its own copy can be older. `GameBoard.twoTabs.test.jsx`
+pins it.
 
 **Summoning sickness.** A creature cannot attack on the turn it arrives. It
 enters stamped `summoningSick` (shown as "Warming Up") and both per-turn flags
@@ -813,7 +869,13 @@ peril:
   It is ~225 kB and does nothing without `VITE_POSTHOG_KEY`, so a static import
   shipped a quarter-megabyte of inert SDK to every visitor. Because the import
   now races startup, sends go through a bounded 50-entry buffer that flushes on
-  load — events fired before it arrives are queued, not dropped. A queued
+  load — events fired before it arrives are queued, not dropped. For a
+  returning player the import itself waits until the page is past its boot
+  (`startPostHogAfterBoot`: the `load` event, 2 s, then an idle moment, and
+  never more than 6 s after the door): beside the game's own chunks it cost
+  about half a second of a cold start on a throttled phone. A crash, a
+  checkout and a purchase cut the wait short (`hurryPostHog`); a visit that
+  ends before the SDK is up is not counted, which is the price. A queued
   event is not a sent one: `trackEvent`'s optional `onSent` runs only once
   the SDK has it, and anything that tells a player a count was made (the
   closed till's poll) waits for that. Every event passes `before_send`
@@ -821,7 +883,9 @@ peril:
   `posthogClient` chunk), which cuts every address and referrer to its
   origin, first path segment and `utm_*` (another site: its origin), so
   invite, dare, replay and slip codes and a confirmation link's tokens never
-  leave the device. `/flags` is off (`advanced_disable_flags`): it sent the
+  leave the device. posthog-js also keeps the first address of a visit in its
+  own storage and cookie; `scrubStoredAddresses` cuts those the same way each
+  time the SDK starts. `/flags` is off (`advanced_disable_flags`): it sent the
   first address without passing `before_send`. Who PostHog is told the
   player is follows the account (`useAnalyticsIdentity`, decided in
   `src/lib/analyticsIdentity.js` against what the SDK already holds), never
