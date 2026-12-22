@@ -313,7 +313,6 @@ function AppScreens() {
   const {
     showSocial, duelCode, socialTab, socialReceipt, openSocial, closeSocial, setSocialReceipt, noteReceiptShown,
   } = useSocialDialog(userId);
-  const { welcome: friendMade, welcomed: friendWelcomed } = useFriendInvite(userId);
   const [brawl, setBrawl] = useState(null);
   const [showChallenges, setShowChallenges] = useState(false);
   const [showDaily, setShowDaily] = useState(false);
@@ -750,22 +749,22 @@ function AppScreens() {
   const anyDialogOpen = dialogFlags.some(Boolean);
   const onBareMenu = saveReady && currentScreen === 'menu' && !anyDialogOpen && !purchaseSessionId;
 
-  // A friend invite that has gone through (useFriendInvite) opens the ladder on
-  // the room, where the new pal is. It waits for a bare menu as well, because
-  // the answer can come at any time: a request that did not get through is
-  // sent again when the connection or the tab comes back, which can be in the
-  // middle of a battle. Nor does it cut in between two dialogs (pendingRoute),
-  // where the next one is about to open; it follows that one.
-  useEffect(() => {
-    if (!friendMade || !onBareMenu || pendingRoute.current) return;
-    friendWelcomed();
+  // A friend invite that has gone through opens the ladder on the room, where
+  // the new pal is (useFriendInvite). It waits for the bare menu as those two
+  // do, because the answer can come at any time: a request that did not get
+  // through is sent again when the connection or the tab comes back, which can
+  // be in the middle of a battle. They wait for it in turn: counting from the
+  // same bare menu, it and Daily Rewards opened one on top of the other.
+  const welcomeFriend = useCallback(() => {
     openSocial({ tab: 'room' });
     toast({
       queue: true,
       title: 'You are in',
       description: 'Their deck is one tap away.',
     });
-  }, [friendMade, friendWelcomed, onBareMenu, openSocial, toast]);
+  }, [openSocial, toast]);
+  const welcomeDue = useFriendInvite(userId, onBareMenu, welcomeFriend);
+  const menuIsFree = onBareMenu && !welcomeDue;
 
   // Daily Rewards opens by itself once per player per day in a tab, claimed or
   // not. The reward waits for a tap now, so closing the panel unclaimed leaves
@@ -784,11 +783,11 @@ function AppScreens() {
   useEffect(() => {
     const today = new Date().toDateString();
     const key = `${userId}|${today}`;
-    if (onBareMenu && lastLoginDate !== today && dailyAutoOpened.current !== key) {
+    if (menuIsFree && lastLoginDate !== today && dailyAutoOpened.current !== key) {
       const timer = setTimeout(() => setShowDailyRewards(true), 500);
       return () => clearTimeout(timer);
     }
-  }, [userId, session, lastLoginDate, onBareMenu]);
+  }, [userId, session, lastLoginDate, menuIsFree]);
 
   // The gem shop's opening night (tillWatch): a device that met the shop
   // closed hears once, on the bare menu, that card payments are open, and the
@@ -814,14 +813,14 @@ function AppScreens() {
   const tutorialOwed = tutorialDue({ tutorialCompleted, totalBattles });
   const tutorialAutoOpened = useRef(false);
   useEffect(() => {
-    if (onBareMenu && tutorialOwed) {
+    if (menuIsFree && tutorialOwed) {
       const timer = setTimeout(() => {
         tutorialAutoOpened.current = true;
         setShowTutorial(true);
       }, 1000);
       return () => clearTimeout(timer);
     }
-  }, [onBareMenu, tutorialOwed]);
+  }, [menuIsFree, tutorialOwed]);
   useEffect(() => {
     if (!showTutorial) tutorialAutoOpened.current = false;
     else if (!tutorialOwed && tutorialAutoOpened.current) setShowTutorial(false);

@@ -19,6 +19,7 @@ vi.mock('@/lib/social/client', () => ({
   loadCard: vi.fn(() => Promise.resolve({ card: { username: 'DreadBear' } })),
   reasonText: vi.fn(() => 'unavailable'),
   slipUrl: vi.fn(() => ''),
+  redeemFriendInvite: vi.fn(),
 }));
 vi.mock('@/lib/replay/client', () => ({ openReplay: vi.fn(), replayForMatch: vi.fn() }));
 vi.mock('@/components/SocialRoom', () => ({ default: () => null }));
@@ -26,7 +27,9 @@ vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
 
 import DialogErrorBoundary from '@/components/DialogErrorBoundary';
 import SocialHouse from '@/components/SocialHouse';
-import { loadCard, loadSocial } from '@/lib/social/client';
+import { resetHistoryGuard } from '@/lib/historyGuard';
+import { loadCard, loadSocial, redeemFriendInvite } from '@/lib/social/client';
+import { WELCOME_AFTER_MS, useFriendInvite } from './useFriendInvite';
 import { useSocialDialog } from './useSocialDialog';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -47,8 +50,10 @@ const Ladder = (props) => {
   if (chunkFails) throw new Error('Failed to fetch dynamically imported module');
   return <SocialHouse {...props} />;
 };
+const openRoom = () => social.openSocial({ tab: 'room' });
 const Shell = ({ uid = 'ada' }) => {
   social = useSocialDialog(uid);
+  useFriendInvite(uid, !social.showSocial, openRoom);
   return (
     <DialogErrorBoundary resetKey={String(social.showSocial)} onDismiss={social.closeSocial}>
       <AnimatePresence>
@@ -104,6 +109,8 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  resetHistoryGuard();
+  window.sessionStorage.clear();
   HTMLCanvasElement.prototype.getContext = realGetContext;
   window.history.replaceState({}, '', '/');
 });
@@ -168,6 +175,44 @@ describe('an opening on the room', () => {
     expect(theirCode()).toBe(DARE);
     expect(social.duelCode).toBe(DARE);
     expect(loadCard).toHaveBeenCalledTimes(asked);
+  });
+});
+
+// The answer to a friend invite can come while the ladder is open, and its
+// welcome then waits for the menu. It used to open the room in the commit that
+// shut the ladder, which kept the leaving one: it stayed up on the tab it was
+// on, and Close, Escape and Back all looked dead.
+describe("a friend's welcome that comes while the ladder is open", () => {
+  const ways = {
+    Close: pressClose,
+    Escape: () => run(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))),
+    // The browser takes a moment to go back, as it does on a phone.
+    Back: async () => {
+      const gone = new Promise((resolve) => { window.addEventListener('popstate', resolve, { once: true }); });
+      window.history.back();
+      await gone;
+      await flush();
+    },
+  };
+
+  it.each(Object.keys(ways))('lets %s shut it, then opens the room as an opening of its own', async (way) => {
+    let answer;
+    vi.mocked(redeemFriendInvite).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    await boot(`/?duel=${DARE}&friend=abcdef123456`);
+    await vi.waitFor(() => expect(redeemFriendInvite).toHaveBeenCalled());
+    await run(() => answer({ ok: true }));
+    expect(tab()).toBe('Brawls');
+    const first = dialog();
+
+    await ways[way]();
+    expect(dialog()).toBeNull();
+
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, WELCOME_AFTER_MS); }); });
+    await flush();
+    expect(tab()).toBe('The room');
+    expect(dialog()).not.toBe(first);
+    await pressClose();
+    expect(dialog()).toBeNull();
   });
 });
 

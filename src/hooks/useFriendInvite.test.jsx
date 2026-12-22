@@ -6,7 +6,7 @@ vi.mock('@/lib/social/client', () => ({ redeemFriendInvite: vi.fn() }));
 
 import { redeemFriendInvite } from '@/lib/social/client';
 import { FRIEND_INVITE_KEY } from '@/lib/social/friends';
-import { INVITE_RETRY_MS, useFriendInvite } from './useFriendInvite';
+import { INVITE_RETRY_MS, WELCOME_AFTER_MS, useFriendInvite } from './useFriendInvite';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -18,9 +18,12 @@ const OFFLINE = { ok: false, reason: 'server', message: 'Couldn’t reach the se
 
 let host;
 let root;
-let invite;
-const Shell = ({ uid }) => {
-  invite = useFriendInvite(uid);
+// Whether a welcome is due, and the room opening for it. The menu is not bare
+// unless a test says so, which leaves the welcome due.
+let due;
+const openRoom = vi.fn();
+const Shell = ({ uid, onBareMenu }) => {
+  due = useFriendInvite(uid, onBareMenu, openRoom);
   return null;
 };
 
@@ -36,8 +39,8 @@ const settle = () => act(async () => {
   await vi.dynamicImportSettled();
   await vi.advanceTimersByTimeAsync(0);
 });
-const as = async (uid) => {
-  await act(async () => root.render(<StrictMode><Shell uid={uid} /></StrictMode>));
+const as = async (uid, onBareMenu = false) => {
+  await act(async () => root.render(<StrictMode><Shell uid={uid} onBareMenu={onBareMenu} /></StrictMode>));
   await settle();
 };
 const wait = async (ms) => {
@@ -64,6 +67,7 @@ beforeEach(() => {
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
   redeemFriendInvite.mockReset();
   redeemFriendInvite.mockResolvedValue({ ok: true });
+  openRoom.mockReset();
   window.sessionStorage.clear();
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -83,9 +87,7 @@ describe('a friend invite', () => {
     expect(redeemFriendInvite).not.toHaveBeenCalled();
     await as(ADA);
     expect(askedFor()).toEqual([[CODE, ADA]]);
-    expect(invite.welcome).toBe(true);
-    await act(async () => invite.welcomed());
-    expect(invite.welcome).toBe(false);
+    expect(due).toBe(true);
     expect(window.sessionStorage.getItem(FRIEND_INVITE_KEY)).toBeNull();
   });
 
@@ -95,7 +97,7 @@ describe('a friend invite', () => {
     await as(null);
     await as(BO);
     expect(askedFor()).toEqual([[CODE, ADA]]);
-    expect(invite.welcome).toBe(false);
+    expect(due).toBe(false);
   });
 
   it('is out of the address once claimed, so a reload does not hand it to the next account', async () => {
@@ -117,7 +119,7 @@ describe('a friend invite', () => {
     await wait(INVITE_RETRY_MS[0]);
     await wait(INVITE_RETRY_MS[1]);
     expect(askedFor()).toEqual([[CODE, ADA], [CODE, ADA], [CODE, ADA]]);
-    expect(invite.welcome).toBe(true);
+    expect(due).toBe(true);
     await wait(60_000);
     expect(redeemFriendInvite).toHaveBeenCalledTimes(3);
   });
@@ -141,7 +143,7 @@ describe('a friend invite', () => {
     await act(async () => { window.dispatchEvent(new Event('online')); });
     await settle();
     expect(redeemFriendInvite).toHaveBeenCalledTimes(tries + 2);
-    expect(invite.welcome).toBe(true);
+    expect(due).toBe(true);
   });
 
   it('that failed stays with its account through a sign-out, another account and a reload', async () => {
@@ -161,7 +163,7 @@ describe('a friend invite', () => {
     redeemFriendInvite.mockResolvedValue({ ok: true });
     await as(ADA);
     expect(askedFor()).toEqual([[CODE, ADA], [CODE, ADA]]);
-    expect(invite.welcome).toBe(true);
+    expect(due).toBe(true);
   });
 
   it('answered after its account signed out welcomes that account, and not the next', async () => {
@@ -172,9 +174,9 @@ describe('a friend invite', () => {
     await as(BO);
     await act(async () => answer({ ok: true }));
     await settle();
-    expect(invite.welcome).toBe(false);
+    expect(due).toBe(false);
     await as(ADA);
-    expect(invite.welcome).toBe(true);
+    expect(due).toBe(true);
     expect(redeemFriendInvite).toHaveBeenCalledTimes(1);
   });
 
@@ -185,7 +187,7 @@ describe('a friend invite', () => {
     land(`/?friend=${CODE}`);
     await as(ADA);
     await wait(INVITE_RETRY_MS[0]);
-    expect(invite.welcome).toBe(true);
+    expect(due).toBe(true);
   });
 
   it.each(['used', 'missing', 'self', 'no', 'capped', 'unavailable'])('refused as %s is over', async (reason) => {
@@ -195,7 +197,7 @@ describe('a friend invite', () => {
     await wait(60_000);
     await show('visible');
     expect(redeemFriendInvite).toHaveBeenCalledTimes(1);
-    expect(invite.welcome).toBe(false);
+    expect(due).toBe(false);
     expect(window.sessionStorage.getItem(FRIEND_INVITE_KEY)).toBeNull();
   });
 
@@ -215,5 +217,36 @@ describe('a friend invite', () => {
     await as(ADA);
     await as(BO);
     expect(askedFor()).toEqual([[CODE, ADA]]);
+  });
+});
+
+// As Daily Rewards and the tutorial open by themselves (App): onto the bare
+// menu, after a beat, which anything else opening calls off.
+describe('the welcome', () => {
+  it('waits for the bare menu, then opens the room once', async () => {
+    land(`/?friend=${CODE}`);
+    await as(ADA);
+    await wait(60_000);
+    expect(openRoom).not.toHaveBeenCalled();
+    await as(ADA, true);
+    expect(openRoom).not.toHaveBeenCalled();
+    expect(due).toBe(true);
+    await wait(WELCOME_AFTER_MS);
+    expect(openRoom).toHaveBeenCalledTimes(1);
+    expect(due).toBe(false);
+    await wait(60_000);
+    expect(openRoom).toHaveBeenCalledTimes(1);
+  });
+
+  it('is put off, and not lost, by a menu that is bare only for a moment', async () => {
+    land(`/?friend=${CODE}`);
+    await as(ADA, true);
+    await wait(WELCOME_AFTER_MS - 1);
+    await as(ADA, false);
+    await wait(60_000);
+    expect(openRoom).not.toHaveBeenCalled();
+    await as(ADA, true);
+    await wait(WELCOME_AFTER_MS);
+    expect(openRoom).toHaveBeenCalledTimes(1);
   });
 });

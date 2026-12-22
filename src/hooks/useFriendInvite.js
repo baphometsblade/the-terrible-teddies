@@ -7,6 +7,9 @@ import {
 // later, then when the connection or the tab comes back. Not a loop.
 export const INVITE_RETRY_MS = Object.freeze([4_000, 8_000, 12_000]);
 
+// How long the menu has been bare when the welcome opens. Daily Rewards' beat.
+export const WELCOME_AFTER_MS = 500;
+
 // Reading `sessionStorage` itself throws where the browser blocks it. The
 // invite then lives in the hook, for the page.
 const tabStorage = () => {
@@ -35,12 +38,17 @@ const dropInviteFromAddress = () => {
  * tried again for that account: in a moment, when the connection or the tab
  * comes back, after a reload, or the next time they sign in here.
  *
- * `welcome` is true once the invite has gone through for this account, until
- * `welcomed()` is called.
+ * Once it has gone through, `onWelcome` is called on the bare menu, a beat
+ * after it is bare. Never as the menu becomes bare: the dialog that just shut
+ * can be the ladder the welcome opens, and opened again before it has left,
+ * it stays as it was and its Close looks dead.
  *
  * @param {string | undefined} userId the signed-in account
+ * @param {boolean} onBareMenu whether a dialog may open by itself
+ * @param {() => void} onWelcome opens the room (the same function each render)
+ * @returns {boolean} whether a welcome is waiting to open
  */
-export function useFriendInvite(userId) {
+export function useFriendInvite(userId, onBareMenu, onWelcome) {
   // Read in the first render, before any effect strips the address.
   const invite = useRef(undefined);
   if (invite.current === undefined) invite.current = captureFriendInvite(window.location.href, tabStorage());
@@ -109,8 +117,15 @@ export function useFriendInvite(userId) {
     };
   }, [userId, ask]);
 
-  return {
-    welcome: Boolean(userId) && welcomeUid === userId,
-    welcomed: useCallback(() => setWelcomeUid(null), []),
-  };
+  const due = Boolean(userId) && welcomeUid === userId;
+  useEffect(() => {
+    if (!due || !onBareMenu) return undefined;
+    const timer = window.setTimeout(() => {
+      setWelcomeUid(null);
+      onWelcome();
+    }, WELCOME_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [due, onBareMenu, onWelcome]);
+
+  return due;
 }
