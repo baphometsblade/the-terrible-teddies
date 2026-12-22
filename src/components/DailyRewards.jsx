@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Gift, Coins, Gem, Package, GalleryVerticalEnd, Check, Flame, Sparkles, Clock } from 'lucide-react';
 import { useGameStore, DAILY_REWARDS, ALL_CARDS, dailyClaimDay } from '../stores/gameStore';
@@ -17,6 +17,7 @@ import { comebackFor } from '@/lib/comeback';
 import { hasAuthSession, parseCoinGrant } from '@/lib/coinGrants';
 import { collectiblePool } from '@/lib/seasons';
 import { plaqueBonus } from '@/lib/plaques';
+import { lazyRetry } from '@/lib/lazyRetry';
 
 // The pack opening's own card reveal, loaded only when a claim draws cards.
 // Its module is the whole Card Packs dialog (with its store tiles, pack art and
@@ -25,7 +26,7 @@ import { plaqueBonus } from '@/lib/plaques';
 // players get on their first launch of the day, download all of it. A card day
 // fetches it ahead of the tap (see the prefetch below).
 const loadRevealCard = () => import('./CardPackOpening');
-const RevealCard = lazy(() => loadRevealCard().then((m) => ({ default: m.RevealCard })));
+const RevealCard = lazyRetry(() => loadRevealCard().then((m) => ({ default: m.RevealCard })));
 
 // The four things a day can hand out, in display order. lucide icons rather
 // than emoji (a different drawing on every platform); the nouns are for

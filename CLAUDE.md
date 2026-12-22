@@ -842,7 +842,7 @@ alone. **Howler is deliberately not in it**: its only importer is
 GameBoard chunk; grouped with confetti it downloaded with every dialog that
 celebrates, Daily Rewards' once-a-day auto-open included.
 
-The screens and dialogs are lazy-loaded via `React.lazy()`: `GameBoard`,
+The screens and dialogs are lazy-loaded via `lazyRetry()`: `GameBoard`,
 `DeckBuilder`, `TeddyCollection`, the nine dialogs (`Tutorial`,
 `CardPackOpening`, `PlayerStats`, `Settings`, `DailyRewards`, `Shop`,
 `BattlePass`, `Leaderboard`, `Challenges`) and `PurchaseSuccess`. GameBoard
@@ -853,6 +853,19 @@ into index.html's modulepreload list. Further lazy edges: `cloudSave`
 only), `ForgotPassword` (Auth.jsx), the drawn achievement toast
 (`src/lib/achievementAnnouncements.js`, with the first unlock), and Daily
 Rewards' card reveal (the Card Packs module, only on a day that draws cards).
+
+**Never a bare `React.lazy`** (`lazyRetry.test.jsx` fails on one): it keeps a
+refused import for the life of the page, so a screen that one dropped request
+kept shut stayed shut. `lazyRetry` (`src/lib/lazyRetry.js`) asks once more by
+itself when the site answers, and the boundary that catches what is left
+(`DialogErrorBoundary`, or `ErrorBoundary` for the door and the game itself)
+calls the error's `renew()`, so Try again and the next tap ask afresh. When
+only a reload can bring the file (a deploy took it away, or a browser from
+before mid-2026 remembers the failure) the error says `reload` and the notice
+offers one. A reload is only ever a press, never automatic: the notice can
+stand over a payment being checked. Do not add `?retry=` to an import: the
+shared chunks a screen needs fail with it and are not retried, and a second
+copy of App or GameShell is a second store.
 
 `<Medallion>` (`src/components/ui/medallion.jsx`, on App's level-up toast)
 and `<BrassCoin>` (`src/components/ui/coin.jsx`, on TeddyCard's cost, and

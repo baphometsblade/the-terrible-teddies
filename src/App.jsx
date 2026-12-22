@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef, useCallback, Suspense } from 'react';
 import { useSupabaseAuth } from './hooks/useSupabaseAuth';
 import Auth from './components/Auth';
 import MainMenu from './components/MainMenu';
@@ -22,6 +22,7 @@ import { useRehydrateOnFocus } from './hooks/useRehydrateOnFocus';
 import { useSocialDialog } from './hooks/useSocialDialog';
 import { useAnalyticsIdentity } from './hooks/useAnalyticsIdentity';
 import { bindSaveToUser } from './lib/saveBinding';
+import { lazyRetry } from './lib/lazyRetry';
 
 // The cloud save's controller (the decision, the sending, Settings' status)
 // loads with the sign-in it serves rather than on first paint, as the dialogs
@@ -54,31 +55,34 @@ import {
   captureFriendInvite, clearFriendInvite, presenceForScreen, readFriendInvite,
 } from './lib/social/friends';
 
+// lazyRetry is React.lazy that can be asked again: a chunk that did not arrive
+// is fetched afresh by the notice's Try again and by the next tap.
+//
 // GameBoard is lazy for the same reason the dialogs are: it is only reachable
 // after tapping Battle, but a static import put it — and its dependency tail,
 // including Howler and canvas-confetti — on the boot path for every visitor.
 // Measured: this moves 83 kB (25 kB gzip) off first paint, because it also
 // drops the whole `effects` chunk out of index.html's modulepreload list.
-const GameBoard = lazy(() => import('./components/GameBoard/GameBoard'));
+const GameBoard = lazyRetry(() => import('./components/GameBoard/GameBoard'));
 // The two card screens likewise: each is one tile tap away, and imported
 // statically they carried their whole UI (and its icons) in the entry chunk.
-const DeckBuilder = lazy(() => import('./components/DeckBuilder'));
-const TeddyCollection = lazy(() => import('./components/TeddyCollection'));
-const Tutorial = lazy(() => import('./components/Tutorial'));
-const CardPackOpening = lazy(() => import('./components/CardPackOpening'));
-const PlayerStats = lazy(() => import('./components/PlayerStats'));
-const Settings = lazy(() => import('./components/Settings'));
-const DailyRewards = lazy(() => import('./components/DailyRewards'));
-const Shop = lazy(() => import('./components/Shop'));
-const BattlePass = lazy(() => import('./components/BattlePass'));
-const Leaderboard = lazy(() => import('./components/Leaderboard'));
-const SocialHouse = lazy(() => import('./components/SocialHouse'));
-const Challenges = lazy(() => import('./components/Challenges'));
-const DailyFight = lazy(() => import('./components/DailyFight'));
-const PurchaseSuccess = lazy(() => import('./components/PurchaseSuccess'));
-const Wardrobe = lazy(() => import('./components/Wardrobe'));
-const PubBrawl = lazy(() => import('./components/PubBrawl'));
-const ReplayPlayer = lazy(() => import('./components/ReplayPlayer'));
+const DeckBuilder = lazyRetry(() => import('./components/DeckBuilder'));
+const TeddyCollection = lazyRetry(() => import('./components/TeddyCollection'));
+const Tutorial = lazyRetry(() => import('./components/Tutorial'));
+const CardPackOpening = lazyRetry(() => import('./components/CardPackOpening'));
+const PlayerStats = lazyRetry(() => import('./components/PlayerStats'));
+const Settings = lazyRetry(() => import('./components/Settings'));
+const DailyRewards = lazyRetry(() => import('./components/DailyRewards'));
+const Shop = lazyRetry(() => import('./components/Shop'));
+const BattlePass = lazyRetry(() => import('./components/BattlePass'));
+const Leaderboard = lazyRetry(() => import('./components/Leaderboard'));
+const SocialHouse = lazyRetry(() => import('./components/SocialHouse'));
+const Challenges = lazyRetry(() => import('./components/Challenges'));
+const DailyFight = lazyRetry(() => import('./components/DailyFight'));
+const PurchaseSuccess = lazyRetry(() => import('./components/PurchaseSuccess'));
+const Wardrobe = lazyRetry(() => import('./components/Wardrobe'));
+const PubBrawl = lazyRetry(() => import('./components/PubBrawl'));
+const ReplayPlayer = lazyRetry(() => import('./components/ReplayPlayer'));
 
 // Shown for the moment a lazy dialog or the board chunk is in flight. A CSS
 // spin (transform only, on the compositor) rather than the Framer Motion
@@ -343,8 +347,8 @@ function AppScreens() {
   }, []);
 
   // Close every dialog at once — used by DialogErrorBoundary to return the app
-  // to a usable state when a dialog chunk fails to load. Its result also keys
-  // the boundary's reset, so opening any dialog re-attempts the chunk.
+  // to a usable state when a dialog chunk fails to load. The flags also key
+  // the boundary's reset, so opening any dialog asks for its chunk again.
   const dialogFlags = [
     showTutorial, showCardPacks, showPlayerStats, showSettings, showDailyRewards,
     showShop, showBattlePass, showLeaderboard, showSocial, showChallenges, showDaily, showWardrobe,
@@ -878,10 +882,10 @@ function AppScreens() {
                 fails to arrive (flaky network, stale hash after a deploy)
                 would throw all the way to the app-level ErrorBoundary and
                 replace the entire app with the fatal crash screen. Scoped
-                here, a failed Battle tap is a dismissible notice that drops
-                the player back on the menu. resetKey is the screen, so
-                navigating away and tapping Battle again refetches the chunk
-                instead of being stuck on the failure. */}
+                here, a failed Battle tap is a notice that tries again, or
+                drops the player back on the menu. Tapping Battle again from
+                there asks for the chunk afresh too (lazyRetry), instead of
+                being stuck on the failure. */}
             <DialogErrorBoundary resetKey={currentScreen} onDismiss={() => navigateTo('menu')}>
               <Suspense fallback={<DialogLoader />}>
                 <GameBoard
@@ -1157,7 +1161,18 @@ function AppScreens() {
             refund or duplicate notice), but not the gems: the login
             reconcile credits them. */}
         {purchaseSessionId && (
-          <DialogErrorBoundary resetKey={purchaseSessionId} onDismiss={() => setPurchaseSessionId(null)}>
+          <DialogErrorBoundary
+            resetKey={purchaseSessionId}
+            onDismiss={() => setPurchaseSessionId(null)}
+            // The reload that fetches this screen has to find the payment
+            // again, so the address Stripe returned the buyer to is put back.
+            onReload={() => {
+              const back = new URL(window.location.href);
+              back.searchParams.set('purchase', 'success');
+              back.searchParams.set('session_id', purchaseSessionId);
+              window.history.replaceState({}, '', back);
+            }}
+          >
             <Suspense fallback={<DialogLoader />}>
               <PurchaseSuccess
                 sessionId={purchaseSessionId}
