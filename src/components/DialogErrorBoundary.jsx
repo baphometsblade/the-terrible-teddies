@@ -93,7 +93,8 @@ const LoadFailure = ({ reload, onRetry, onReload, onDismiss }) => {
 // This keeps the failure scoped: a small notice that tries again, reloads if
 // only that can help, or closes the dialog (`onDismiss`), so the rest of the
 // app stays usable. `onReload` runs just before a reload, for a screen with
-// something to leave for the next page load.
+// something to leave for the next page load. `fallback` is shown instead of
+// the notice, by a part of a screen with something plainer to put in its place.
 class DialogErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
@@ -137,6 +138,7 @@ class DialogErrorBoundary extends React.Component {
 
   render() {
     if (!this.state.hasError) return this.props.children;
+    if (this.props.fallback) return this.props.fallback;
     return (
       <LoadFailure
         reload={this.state.reload}

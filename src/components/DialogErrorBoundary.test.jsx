@@ -190,6 +190,25 @@ describe('the notice as a dialog', () => {
   });
 });
 
+// Part of a screen, with something plainer of its own to show in its place.
+describe('a part with a fallback', () => {
+  it('shows it instead of the notice, and is asked for again the next time', async () => {
+    const { net, Screen } = chunk();
+    const page = (key) => act(async () => root.render(
+      <DialogErrorBoundary key={key} fallback={<p data-plain="">Plain</p>}><Suspense fallback={null}><Screen /></Suspense></DialogErrorBoundary>,
+    ));
+    await page('today');
+    await settle();
+    expect(notice()).toBeNull();
+    expect(host.querySelector('[data-plain]')).not.toBeNull();
+    net.up = true;
+    await page('tomorrow');
+    await settle();
+    expect(host.querySelector('[data-plain]')).toBeNull();
+    expect(screen()).not.toBeNull();
+  });
+});
+
 describe('an error that is not a chunk', () => {
   it('is caught too, and Try again draws the screen again', async () => {
     let broken = true;
