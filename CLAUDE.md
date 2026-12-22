@@ -122,9 +122,13 @@ and `TILL_REACH`), all in `src/lib/`. `scripts/check-migrations.sh` applies
 every file and asserts the save economy, the allowance, the battle brakes, the
 export and the idle clock against a real Postgres, but it does not call
 `apply_verified_house_reward`, `lock_reward_deal` or the daily, morning and
-Doubler claims: those bodies are held by the four tests above and, for their
-grants, by `scripts/house-reward-smoke.sql`, which is run by hand against a
-database the migration has been applied to.
+Doubler claims: those bodies are held by the four tests above, which read the
+SQL as text. `scripts/house-reward-smoke.sql` looks at a real database, run by
+hand once the migration is applied, but only at `apply_verified_house_reward`,
+`lock_reward_deal` and `issue_reward_ticket` (who may execute each, and a few
+probes of what the first, `record_pack_win` and `sync_battle_result` contain); it
+never touches the three claims, whose grants only the text matches of
+`coinGrantSql.test.js` hold.
 
 For Social and Push: `social/hiddenCharacters.test.js`, `AccountData.test.jsx`,
 `social/refusalCopy.test.js`, `accountData.test.js` and
@@ -224,8 +228,9 @@ that.
   too (see Code Splitting)
 - **The door, the account and the game are separate chunks.** `src/main.jsx`
   mounts the legal pages, the landing and the door; `GameShell` (the account
-  provider and its notices) is a lazy chunk, and the game, `App`, a further lazy
-  chunk inside it (see Authentication Flow and Code Splitting)
+  provider and its notices) is a lazy chunk, and the game, `App`, another, which
+  the shell renders and the door fetches beside it (see Authentication Flow and
+  Code Splitting)
 
 Battle sound effects live in `src/utils/sounds.js`, served from
 `public/sounds/` — **never hotlinked**. They used to point at a third-party
@@ -596,21 +601,23 @@ now, and the door carries its own.
   Splitting). `captureSentry` drops every error until `initializeSentry` has
   run, because `ErrorBoundary` sits outside the door and a device that was
   turned away would otherwise report itself. What it does *not* hold back: the
-  account client. `GameShell` and the `supabase` chunk it imports are fetched
-  while the door is up, and at once for a device that has passed, so
-  supabase-js restores or refreshes a stored session at import then, before the
-  answer. `?action=` and a password-recovery link survive the
-  door (authLanding and supabase-js read the address at module load; a
-  recovery landing also writes its resume marker then, so a reload at the door
+  account client and the game's code. `GameShell`, the `supabase` chunk it
+  imports and `App` are fetched while the door is up, and at once for a device
+  that has passed, so supabase-js restores or refreshes a stored session at
+  import then, before the answer. `?action=` and a password-recovery link
+  survive the door (authLanding and supabase-js read the address at module load;
+  a recovery landing also writes its resume marker then, so a reload at the door
   still shows the set-password panel). The crash screen's "Clear Data" keeps
   the door record (`ErrorBoundary.handleClearData`).
-- **The shell and the game are two chunks behind the gate.** While the door is
-  up (state `ask`, never under test) DoorGate starts fetching `GameShell`, so it
-  is usually parsed before the swing ends; a stored pass starts the same fetch as
-  DoorGate itself is evaluated (not under test either), and the shell asks for
-  `App` when it renders, which is after the pass. A declined device fetches
-  neither the door nor the shell, and the public landing, which stands in front
-  of all of this, fetches neither.
+- **The shell and the game are two chunks behind the gate, fetched together.**
+  While the door is up (state `ask`, never under test) DoorGate starts fetching
+  `GameShell` and `App` (`warmTheGame`), so both are usually parsed before the
+  swing ends; a stored pass starts the same two fetches as DoorGate itself is
+  evaluated (not under test either). The shell still renders `App` itself, but
+  left to ask for it only then, the answer at the door waited on a second round
+  trip (`e2e/door.spec.js`, "no ceremony at all", holds the hand-over to 700 ms).
+  A declined device fetches none of the door, the shell and the game, and the
+  public landing, which stands in front of all of this, fetches none of them.
 - **SFW until let in.** DoorGate sets `html[data-content]` before its children
   render (`contentMode`): `nsfw` only for a pass, `sfw` for the landing, the
   swing, a decline, the legal pages and the staff desk. While it is `sfw`
@@ -1024,18 +1031,19 @@ Rules on the client side of the money:
   what the replay says happened (see The server's economy). What a client with no
   locked deal reports still goes to `sync_battle_result`, which takes `won` from
   the browser and so is braked, not proved: five results a minute, then one
-  counted result per 20 seconds and 200 per 24 hours
+  counted result per 20 seconds and 200 per 24-hour window
   (`20261212110200_battle_result_brakes.sql`, through `consume_rate_limit`). What
   it pays is the server's own formula, since `p_coins_earned` is no longer read
-  (`20261215190000_server_coin_grants.sql`), and the 20-second gap and the daily
+  (`20261215190000_server_coin_grants.sql`), and the 20-second gap and the
   ceiling survive that rewrite only in
   `20261222130000_sync_battle_result_keeps_its_brakes.sql`, the one body that has
   both. That matters because the save economy counts the coins a result pays as
   explained: without the brakes a signed-in loop could bank 7,200 results a day,
-  with them a day pays at most 200. A forger can still report a win nobody
-  played, up to those brakes and the fight formula; the ticket is what ends that,
-  and the legacy branch stays for as long as a bundle without it can be open
-  (`TODO(house-reward)` in the SQL).
+  with them a window pays at most 200. The window opens at the first counted
+  result and lasts 24 hours, so up to twice that can land across one boundary. A
+  forger can still report a win nobody played, up to those brakes and the fight
+  formula; the ticket is what ends that, and the legacy branch stays for as long
+  as a bundle without it can be open (`TODO(house-reward)` in the SQL).
 
 ### Store & progression
 
@@ -1157,12 +1165,15 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   `supabase/functions/verify-house-reward/`; `src/lib/houseClient.js`,
   `houseBattle.js`, `houseDeal.js`, `ladderDeal.js`). When a house, practice,
   nightly or ladder fight starts, the board asks the function for a ticket (op
-  `issue`). It checks the deck (a starter, or a card the account's stored save
-  names), has `issue_reward_ticket` draw the seed under the player's own token,
-  deals the opponent from that seed (`prepareHouseDeal`; a ladder ghost comes
-  from the match's own ten-id snapshot, `prepareLadderDeal`) and locks the deal
-  on the ticket with `lock_reward_deal`, which only the service role can call, so
-  the client never chooses its opponent. At the end `verifyHouseResult` sends
+  `issue`). It checks the deck (every card on the house's own list of ten,
+  `HOUSE_STARTER_IDS` in `houseDeal.js`, or named by the account's stored save;
+  that list is not the account's starting collection, so with no save row yet the
+  starting deck is refused as `deck`), has `issue_reward_ticket` draw the seed
+  under the player's own token, deals the opponent from that seed
+  (`prepareHouseDeal`; a ladder ghost comes from the match's own ten-id
+  snapshot, `prepareLadderDeal`) and locks the deal on the ticket with
+  `lock_reward_deal`, which only the service role can call, so the client never
+  chooses its opponent. At the end `verifyHouseResult` sends
   the log of moves (op `verify`, at most 400); the function replays it from the
   seed and the locked deal (`replayHouseFight`), refuses a log that is illegal or
   unfinished, and calls `apply_verified_house_reward` with what the replay found
@@ -1179,13 +1190,18 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   Closed tickets are kept 30 days so that a repeat apply finds its receipt, and
   open ones with no receipt go after 2 days (`reward-ticket-prune`, 04:40 UTC,
   scheduled by the migration where `pg_cron` is installed). A walk-away (the page
-  closing, or leaving by "← Menu" or Back) closes the ticket as not won
-  (`close_reward_ticket`) and books nothing on the account: the
-  `sync_battle_result` report that follows returns at its locked-deal check, so
-  only the device books that loss. A concede is an ordinary defeat, replayed and
-  paid as one. A fight the function does not deal (no
-  session, offline, the function down or refusing the deck) has no ticket at all:
-  the board plays it on its own rules and the server counts only the braked
+  closing, or leaving by "← Menu" or Back) from a house, practice or nightly
+  fight is left as Concede leaves it: the log so far and a concede
+  (`walkAwayLog`) go to the replay, which pays a loss and breaks the server's
+  streak with the local one, and the `sync_battle_result` report that follows
+  returns at its locked-deal check, so it pays nothing on top. A ticket with no
+  fight behind it (a deal that never came) is only closed, as not won
+  (`close_reward_ticket`). From a ladder fight with a locked deal it is conceded
+  into the replay in the same way (`settleBrawl`), and the ladder books one loss
+  (see The ghost ladder is settled apart from the live game). A concede is an
+  ordinary defeat, replayed and paid as one. A fight the function does not deal
+  (no session, offline, the function down or refusing the deck) has no ticket at
+  all: the board plays it on its own rules and the server counts only the braked
   `sync_battle_result` report of it.
 - **Coins are the database's own** (`20261215190000_server_coin_grants.sql`;
   `src/lib/coinGrants.js`, `coinGrantClient.js`). `sync_battle_result` keeps its
@@ -1212,18 +1228,25 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   `coinGrantSql.test.js` fails if they drift.
 - **The save is corrected on the way in**
   (`20261215200000_server_save_economy.sql`, `20261222120000_save_allowance.sql`;
-  `src/lib/saveEconomy.js`). `put_player_save` stores a copy cut down to what the
-  account's ledgers explain: `players.coins` (battles, verified fights, and the
-  daily and morning grants, which a deferred trigger credits there), party doors,
-  pack receipts, `user_gems.total_purchased`, `convenience_unlocks` and
-  `coin_doubler_spans`, with claim dates held to the server's day. An account's
-  first upload is its baseline. What no ledger knows (Battle Pass tiles,
-  challenges, level and plaque rewards, achievements, card stars, and whatever a
-  device works out by its own arithmetic) is covered by a daily allowance per
-  account (`economy_allowance()`: 100,000 coins, 1,500 gems, 25,000 XP, 500 of
-  each pack and 20 cards, set above every reward in the game put together;
-  `TILL_REACH` in `saveEconomy.js` holds the same numbers and
-  `saveEconomySql.test.js` fails if they differ). `economy_wallet` holds the
+  `src/lib/saveEconomy.js`). `put_player_save` first cuts the upload down to what
+  the account's ledgers explain (`reconcile_uploaded_save`): `players.coins`
+  (battles, verified fights, and the daily and morning grants, which a deferred
+  trigger credits there), party doors, pack receipts, `user_gems.total_purchased`,
+  `convenience_unlocks` and `coin_doubler_spans`, with claim dates held to the
+  server's day. An account's first upload is its baseline. What no ledger knows
+  (Battle Pass tiles, challenges, level and plaque rewards, achievements, card
+  stars, Shortcuts and Coin Doubler windows bought with earned gems, and
+  whatever a device works out by its own arithmetic) `economy_take_upload` then
+  gives back, up to a daily allowance per account (`economy_allowance()`:
+  100,000 coins, 1,500 gems, 25,000 XP and 25,000 season XP, 500 of each pack,
+  the Premium Pass at 500 of the day's gems, a Doubler end up to 60 days ahead,
+  and 20 cards, because a brawl checks a deck against the save's cards and the
+  rest follow the next day). The coin, gem, XP and pack figures are set above
+  every reward in the game put together. `TILL_REACH` and `PREMIUM_PASS_GEMS` in
+  `saveEconomy.js` hold those, the pass's 500 and the Doubler's 60 days
+  (`doublerMs`), and `saveEconomySql.test.js` fails if they differ; the 20 cards
+  have no client figure, and only `scripts/check-migrations.sh` holds them,
+  against a real Postgres. `economy_wallet` holds the
   accepted copy and an HMAC of it under `economy_mac_key`, and `save_tamper_log`
   records what was cut (`economy`, `timestamp`, `integrity`, `replay`,
   `allowance`); no client role can read any of the three. `get_player_save`
@@ -1244,15 +1267,21 @@ How it meets the rules around it:
   a span the server sold doubles what the server pays.
 - **The brakes.** The coins a legacy result pays are the server's own and the
   save counts them as explained, so `sync_battle_result` keeps its minute limit,
-  its 20-second gap and its 200-a-day ceiling (`20261222130000`, held by the
-  harness section "battle results are spaced and capped per account"). The
-  replay's path has its own: the floor, the repeat collapse, 12 a minute and 48
-  counted wins a day, and for a ladder win 24 a day.
+  its 20-second gap and its ceiling of 200 counted results a window
+  (`20261222130000`, held by the harness section "battle results are spaced and
+  capped per account"). The window is a fixed 24 hours from the first counted
+  result (`consume_rate_limit`), so up to twice the ceiling can land across one
+  boundary. The replay's path has its own: the floor, the repeat collapse, 12 a
+  minute and 48 counted wins a day, and for a ladder win 24 a day.
 - **Paid items.** What `holdsPaidItems` counts (Cloud save, rule 5) is what the
-  correction has to leave alone, and does: the Shortcut flags follow
-  `convenience_unlocks` (a flag no record explains is cut), the Doubler's end is
-  held to what `coin_doubler_spans` sold, and gems are `user_gems` plus what the
-  day's allowance covers.
+  correction has to leave alone, and does. A Shortcut the server sold
+  (`convenience_unlocks`; the bonus deck slot follows a gem purchase) is set
+  whatever the upload says, and a Shortcut flag the save claims is kept with no
+  record behind it, because one bought with earned gems has none. A claimed
+  Doubler end is kept up to 60 days ahead whether or not `coin_doubler_spans`
+  holds a span (further, it is refused and logged as `allowance`): the spans
+  decide what the server pays, not what the copy keeps (see the pool, above).
+  Gems are `user_gems` plus what the day's allowance covers.
 - **The export.** Every table above is keyed to the account, so
   `delete_my_account` removes it and `export_my_data` holds it:
   `rewards.coin_grants` and `rewards.server_economy` (`20261222130100`), with
@@ -1927,26 +1956,30 @@ dialog that celebrates, Daily Rewards' once-a-day auto-open included. Source
 maps are built hidden and moved to `sourcemaps/` beside `dist/` (gitignored,
 never served; `hideSourceMaps()` in `vite.config.js`).
 
-**The account and the game are lazy chunks, one behind the other.**
+**The account and the game are lazy chunks, asked for side by side.**
 `src/main.jsx` carries the legal pages, the landing, the door gate and
 `BootScreen`, and mounts `GameShell` (`src/components/GameShell.jsx`) as
 `lazy(() => import('./components/GameShell'))`: `SupabaseProvider` (`auth.jsx`,
 which brings supabase-js with it) around the notices, `PlatformRuntime` and a
 `Suspense` holding `lazy(() => import('../App.jsx'))` (the store, the menu and the
 card catalog) or, by address, `AdminDashboard`.
-`App` stays a further split so that the shell can note a recovery link
+`App` stays a split of its own so that the shell can note a recovery link
 (`auth.jsx` reads the address at module load) while the menu chunk is still on
 its way. `index.html` preloads one chunk, `react`: `modulePreloadDeps` in
 `vite.config.js` keeps only `react-*.js` for the document, and for a chunk's own
 preload list drops the `sentry`, `web-vitals` and `webVitals` chunks (all fetched
 on demand) and keeps the rest, so the shell's `supabase` chunk still starts with
-the shell. A
-device with no answer at the door starts fetching the shell while the door is on
-screen (`DoorGate`, state `ask`, not under test); a stored pass starts the same
-fetch as `DoorGate` is evaluated (not under test either), so the chunk is
-requested at once and `BootScreen` covers the wait; a declined device fetches
-neither the door nor the shell, and the public landing fetches neither, since the
-shell once delayed its first paint. The entry carries a budget:
+the shell. A device with no answer at the door starts fetching the shell and the
+game while the door is on screen (`DoorGate`, `warmTheGame`, state `ask`, not
+under test); a stored pass starts the same two fetches as `DoorGate` is
+evaluated (not under test either), so both are requested at once and
+`BootScreen` covers the wait; a declined device fetches none of the door, the
+shell and the game, and the public landing fetches none of them, since the shell
+once delayed its first paint. The door asks for `App` as well as the shell
+because, left to the shell, the game was a second round trip behind the answer
+at the door; with both asked for from the entry, the modules the two share (the
+account hook, `useSupabaseAuth.js`, among them) are a chunk of their own,
+`useSupabaseAuth` (see Where it stands). The entry carries a budget:
 `ENTRY_GZIP_BUDGET` in `src/lib/entryBudget.js` is 18 KiB gzipped, and
 `entryBudgetPlugin` in `vite.config.js` fails `npm run build` when the entry
 chunk is over it (`node scripts/check-entry-budget.mjs` reads the same number out
@@ -2057,21 +2090,23 @@ anywhere — navigation is the `currentScreen` state in `App`) and
 `auth.jsx` could `invalidateQueries('user')`, a key nothing had registered).
 Don't re-add either without a consumer.
 
-Where it stands (`npm run build` of the merged tree, 22 December 2026, Vite
-7.3.8; Vite's own raw / gzip figures). What the page itself loads: `index-*.js`
-43.78 / 16.25 kB, with `react` 142.41 / 45.83 on the modulepreload list, and
-`index.html` 18.52 / 6.18; CSS is 158.48 / 27.58. What a returning player then
-fetches before the menu: the shell, `GameShell` 19.34 / 7.75 with `supabase`
-128.73 / 32.98 behind it, and then `App` 153.47 / 54.98 and what it imports
-statically (`gameStore` 114.39 / 37.62, `animations` 114.76 / 37.92, `ui` 29.55 /
-10.04 and small shared chunks such as `seasons`, `AuthField`, `medallion`,
-`NeonSign` and `paymentProvider`, each under 8 kB).
+Where it stands (`npm run build` of the merged tree with the door fetching the
+game beside the shell, 22 December 2026, Vite 7.3.8; Vite's own raw / gzip
+figures). What the page itself loads: `index-*.js` 44.09 / 16.39 kB, with `react`
+142.41 / 45.83 on the modulepreload list, and `index.html` 18.52 / 6.18; CSS is
+158.48 / 27.58. What a returning player then fetches before the menu (the door
+asks for the shell and the game together): `GameShell` 6.31 / 2.57 and `App`
+153.48 / 54.99 with what it imports statically (`gameStore` 114.40 / 37.63,
+`animations` 114.76 / 37.92, `ui` 29.55 / 10.04 and small shared chunks such as
+`seasons`, `AuthField`, `medallion`, `NeonSign` and `paymentProvider`, each under
+8 kB), and what the two share: `useSupabaseAuth` 13.38 / 5.74 and `supabase`
+128.73 / 32.98.
 
-On demand: `GameBoard` (Howler inside) 193.77 / 65.77, `TheDoor` 7.03 / 3.14
-(only a device with no answer), `SocialHouse` 45.14 / 13.26, `Shop` 35.06 /
-11.34, `Settings` 31.00 / 10.20, `PubBrawl` 15.65 / 5.59, `PurchaseSuccess`
-12.90 / 4.50, `cloudSave` 20.19 / 7.76, `effects` 10.67 / 4.28, the push client
-5.15 / 2.18, `LegalPage` 6.01 / 2.57, `RealtimeClient` 57.29 / 16.89, `sentry`
+On demand: `GameBoard` (Howler inside) 193.78 / 65.77, `TheDoor` 7.03 / 3.14
+(only a device with no answer), `SocialHouse` 45.14 / 13.26, `Shop` 35.07 /
+11.33, `Settings` 31.01 / 10.19, `PubBrawl` 15.65 / 5.59, `PurchaseSuccess`
+12.91 / 4.49, `cloudSave` 20.19 / 7.75, `effects` 10.67 / 4.28, the push client
+5.16 / 2.18, `LegalPage` 6.01 / 2.57, `RealtimeClient` 57.29 / 16.89, `sentry`
 146.69 / 50.73, `web-vitals` 8.92 / 3.36 and `posthogClient` 227.13 / 75.80 (the
 last three behind their gates). The Supabase URL and key are inlined into the
 entry (the feature-flag fetch) and into the chunk that holds the client, so a
@@ -2376,21 +2411,27 @@ select to_regclass('public.pvp_matches') is not null as past_economy,
 
 The last four true: nothing to do. Any of them false with `past_economy` false:
 apply those files by hand, in filename order, then run the script. Measured on a
-scratch Postgres 16: a database built from the older bootstrap and taken by the
-script as far as `20261110120000`, then given the four by hand and every later
-file, matched a straight-through migration in its catalogue (functions with
-their grants, policies, indexes and constraints).
+scratch Postgres 16 with the series as it stood at `20261212180000` (the files
+from `20261214120000` on were not in that run): a database built from the older
+bootstrap and taken by the script as far as `20261110120000`, then given the
+four by hand and every later file, matched a straight-through migration in its
+catalogue (functions with their grants, policies, indexes and constraints).
 
 Any false with `past_economy` true: stop and compare each file's objects with
 the live catalogue, because **a baseline-era file must never be run whole over
-later migrations**. Measured on this tree over a fully migrated scratch
-database, `20261107140000` fails (`cannot change return type of existing
+later migrations**. Measured over a fully migrated scratch database with the
+series as it stood at `20261212180000` (the files from `20261214120000` on were
+not in that run), `20261107140000` fails (`cannot change return type of existing
 function`), while `120000`, `130000` and `160000` apply cleanly and put older
 bodies of six functions back: `set_house_title`, `ladder_touch`, `publish_ghost`,
 `report_ladder_result`, `social_rate_limit` and `claim_retention_mark`. They lose
 the fixes of `20261205191000_atomic_rate_limits` and
 `20261205210000_server_reward_proof` and, for `publish_ghost`, the reserved-label
-rule of `20261212170000` (a deck can go on the bar as "Admin" again). `150000` is
+rule of `20261212170000` (a deck can go on the bar as "Admin" again). Of the six,
+`report_ladder_result` has one more definition since, `20261215120000`'s (found
+by reading the files, not by a replay): `20261107130000` would put back a body
+with no locked-deal branch, which books a client's attested win even where the
+server locked the deal, where `20261215120000` answers `unverified`. `150000` is
 no safer: it puts back older `check_rate_limit`, `delete_my_account` and
 `export_my_data`. Only on a database holding nothing past the baseline (no
 `public.pack_catalog`) do these files change nothing.
@@ -2540,7 +2581,7 @@ it is applied.
 | Binder refusal: `20261205191100_pack_spend_races.sql` | Before relying on the refusal path in the live game. | Until applied the client keeps its earlier behaviour, which is safe. |
 | House and ladder rewards: `20261214120000`, `20261215120000`, `20261215130000`, then `verify-house-reward` | SQL first, in filename order, all three: `20261215130000` repairs `ladder_book_result` for the verified path (from `20261215120000` alone every verified ladder result raised "not signed in" and the function answered `pay`). Then the function: it calls `issue_reward_ticket`, `lock_reward_deal` and `apply_verified_house_reward`, the workflow's filter gained twelve `src/` files for it, and it needs `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY` and `ALLOWED_ORIGIN` (the secrets table above). A cached client keeps working against the new SQL: the old branches of `record_pack_win`, `sync_battle_result`, `sync_player_level` and `report_ladder_result` stay (`TODO(house-reward)`, `TODO(ladder-legacy)`). | Function before the SQL, or the client before the function: the deal fails (`lock` or `pay` from the function, `issue` for a ladder ticket before `20261215120000`) or never arrives, so the board deals the fight itself with no ticket and the server counts only the braked `sync_battle_result` report of it. No win is then counted toward packs, and a ladder fight falls back to the attested report. Nothing is paid twice, since a locked deal is never paid by both paths. |
 | Server coin grants and the save's correction: `20261215190000`, `20261215200000`, `20261222120000` | In filename order, in the one run (above). `20261215190000` before a client that calls `claim_daily_bonus`, `claim_morning_bonus` or `extend_coin_doubler`; `20261222120000` before the gem till opens, and only after checking that nobody has bought gems (DEPLOYMENT.md, "Keep what players earn on their account"). `20261215200000` corrects every upload to the ledgers and `20261222120000` gives back what no ledger can know (a day's allowance, and the gem books and first-save marks that follow the save): from `20261215200000` alone the account's copy lacks Battle Pass tiles and challenge, level and plaque rewards, and a second device never sees them. No function redeploys with these. | SQL before the client: a tab still on an old bundle lays the corrected copy over its store and loses what the account could not explain, three seconds after earning it; the new client keeps its own amounts (`settleTill`). Client before the SQL: it degrades to what it was. A missing coin-grant function leaves the local grant (`coinGrantClient.js`), and a save the server does not correct is kept as sent. |
-| Where the two lines meet: `20261222130000` and `20261222130100` | In the same run as the files before them, last (their names sort last). No function redeploys with either. `20261222130000` is `sync_battle_result` with both lines' rules; `20261222130100` puts `coin_grant_state`, `timed_coin_grants`, `coin_doubler_spans` and `economy_wallet` in the account file and names `save_tamper_log` as left out. | Without `20261222130000`, a project that took `20261215190000` has no 20-second gap and no 200-a-day ceiling on results (`scripts/check-migrations.sh` asserts both), and where `20261212110200` runs after `20261215190000` the client's coins are read again and a verified fight is paid twice. Without `20261222130100`, the account file leaves out rows that deleting the account removes (the harness refuses exactly that). |
+| Where the two lines meet: `20261222130000` and `20261222130100` | In the same run as the files before them, last (their names sort last). No function redeploys with either. `20261222130000` is `sync_battle_result` with both lines' rules; `20261222130100` puts `coin_grant_state`, `timed_coin_grants`, `coin_doubler_spans` and `economy_wallet` in the account file and names `save_tamper_log` as left out. | Without `20261222130000`, a project that took `20261215190000` has no 20-second gap and no ceiling of 200 results a 24-hour window (`scripts/check-migrations.sh` asserts both), and where `20261212110200` runs after `20261215190000` the client's coins are read again and a verified fight is paid twice. Without `20261222130100`, the account file leaves out rows that deleting the account removes (the harness refuses exactly that). |
 | The idle clock: `20261214235900` | After the functions and the two Vault secrets, any time. With `pg_cron` installed it schedules `pvp-timeout`, `replay-prune` and `cron-detail-prune` itself; otherwise apply `supabase/ops/pub_brawl_schedule.sql`. No function changes: the early return is SQL. | Not exercised out of order. Before the Vault secrets exist, a due match logs `pvp cron vault secrets missing` and is not posted. |
 | Anything an edge function imports from `src/`: the 42 files in the workflow's `on.push.paths` (the engine and what it imports, the card tables it deals from, the replay codec, `pvp/*.js`, `houseEvents.js`, `houseRules.js`, `social/ladder.js`, `dailyRewardTable.js`, `loginStreak.js`, `data/seasonsCatalog.js`, and for `verify-house-reward` the house engine and what it deals and replays with: `houseBattle.js`, `houseDeal.js`, `houseCards.js`, `houseEngine.js`, `ladderDeal.js`, `dailyFight.js`, `opponentAI.js`, `opponentMind.js`, `opponentRoster.js`, `cardRarity.js`, `battleCoins.js`, `teddyTalk.js`; `grep -rn "from .*src/" supabase/functions --include=*.ts --include=*.js`, tests aside, lists the direct imports) | Each function bakes the files in at deploy. The importers are `pvp-queue`, `pvp-action`, `pvp-invite` and `pvp-timeout` (through `_shared/pvp.ts`), `replay` (through `replay/guards.js`) and `verify-house-reward` (six direct imports); `send-push`, `replay-prune` and the checkout and webhook functions import nothing from `src/`. A merge that changes one of the 42 starts the workflow, which redeploys every function together, so that one version of the code runs; with Actions locked, do it by hand with `npm run deploy:supabase -- --no-migrations`. | From the web client going live until that run has finished (and for good if it stops, the `functions` job never starting after a migration the database refuses) the functions run the code they were deployed with: a retuned engine rule or reward table (and with it K, Pub Brawl's ownership allowance) is not in force on the server, and a replay recorded by one version and walked by the other fails the server's re-walk (`playLog` answers `hash` when the walked hash differs, `incompatible` when `v` differs). A house or ladder fight in flight meets the same split: its log is replayed by the copy of the house engine the function was deployed with, which may refuse a move the client's copy allowed (`illegal`) or end the fight another way, and the replay is what is paid. A changed result for an existing input needs an `ENGINE_VERSION` decision (Pub Brawl, replays) or a `HOUSE_ENGINE_VERSION` one (the house table; the modules it shares with the board and Pub Brawl are not versioned) or an opt-in option that defaults to the old result; an additive export is safe. |
 
