@@ -156,6 +156,20 @@ export const PICTURE_CAPTIONS = Object.freeze({
   'xm-mistletoe': 'He asked for one on each cheek. That’s the top two done.', // Mistletoe Mandy
   'xm-list': 'The scroll is one man’s December. She has asked him to attend in person.', // The Naughty List
   'xm-santa': 'The sack’s still full. He says he’s been saving it since last Christmas.', // Sleazy Santa
+  // The legacy wave
+  'lg-cuddle': 'Exhibit C. Customs opened every seam and found a smaller, angrier bear inside.', // Counterfeit Cuddle
+  'lg-betrayal': 'Two blades, one chair and no witnesses. The throw has asked for both their numbers.', // Sudden Betrayal
+  'lg-butler': 'The candles aren’t for dinner. He’ll ask how hot, how slow and whose chest.', // Butler Bear
+  'lg-duke': 'Table for one. The other four are under the cloth, seeing to the second course.', // Debaucherous Duke
+  'lg-bodyguard': 'The chain was a condition of the job. It was his condition. He keeps the spare key.', // Fluffy Bodyguard
+  'lg-knight': 'That isn’t the lance. He turned it himself, sanded it twice and brought his own oil.', // Knight of the Boudoir
+  'lg-consort': 'The jacket stays on. The trousers were never booked. The bag is charged separately.', // The Consort
+  'lg-lord': 'The painter begged him to put something on. He chose the necklace.', // Lord of Indulgence
+  'lg-wretch': 'Strip poker. He lost the shirt on the first hand and has been losing on purpose since.', // Whispering Wretch
+  'lg-stiff': 'The ice is fake. So is the confidence. Both wear off at about the same time.', // A Stiff Drink
+  'lg-remark': 'The nib is tiny. It’s what she wrote about his that ended the marriage.', // A Pointed Remark
+  'lg-hush': 'All in coins, and all still warm. The bank hasn’t asked where the dancer kept them.', // Hush Money
+  'lg-dominator': 'Velvet shows every handprint. That’s how he keeps count.', // Velvet Dominator
 });
 
 /** The line under a card's picture, or '' for a card with none. */
