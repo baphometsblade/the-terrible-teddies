@@ -17,9 +17,14 @@ const server = {
     this.calls = [];
     this.clampSave = null;   // the save as the server keeps it
     this.projectSave = null; // and as it reads it back
+    this.gems = 500;         // bought gems on the account's books (user_gems)
   },
-  // Another device writing to the account, through the same rules.
+  // Another device writing to the account, through the same rules, under a
+  // name of its own.
   write(uid, save) {
+    return this.store(uid, { ...save, writeId: `other-${(this.rows.get(uid)?.rev ?? 0) + 1}` });
+  },
+  store(uid, save) {
     const row = this.rows.get(uid);
     const rev = (row?.rev ?? 0) + 1;
     this.rows.set(uid, { rev, save: JSON.parse(JSON.stringify(save)), updated_at: new Date().toISOString() });
@@ -63,7 +68,7 @@ const server = {
       answer = { ok: false, rev: current, updated_at: row?.updated_at ?? null };
     } else {
       const stored = this.clampSave ? this.clampSave(save) : save;
-      const rev = this.write(this.as, stored);
+      const rev = this.store(this.as, stored);
       answer = { ok: true, rev, updated_at: this.rows.get(this.as).updated_at };
       if (this.clampSave) {
         answer.save = stored;
@@ -75,6 +80,10 @@ const server = {
     if (this.mode === 'lose-answer') return { data: null, error: { code: '', message: 'TypeError: Failed to fetch' }, status: 0 };
     return { data: answer, error: null, status: 200 };
   },
+  readGems() {
+    this.calls.push({ fn: 'gems' });
+    return this.failure() ? { ok: false, gems: null } : { ok: true, gems: this.gems };
+  },
   puts() {
     return this.calls.filter((c) => c.fn === 'put');
   },
@@ -82,6 +91,7 @@ const server = {
 
 vi.mock('@/utils/supabaseClient', () => ({
   getPlayerSave: vi.fn(async () => server.get()),
+  readServerGems: vi.fn(async () => server.readGems()),
   // `gate`: a plain (not keepalive) write waits on it before it reaches the
   // server, as one still out when the page goes.
   putPlayerSave: vi.fn(async (save, base) => {
@@ -200,8 +210,11 @@ describe('the decision table', () => {
     expect(decideSync({ local: local({ ...same, hash: 'X' }), server: remote({ updatedAt: 1000 }) }))
       .toEqual({ action: 'keep', baseRev: 5, rule: 3 });
     // This device's own write, whose answer never came.
-    expect(decideSync({ local: local(), server: remote({ landed: true }) }))
+    expect(decideSync({ local: local(), server: remote({ writeId: 'w1' }), seen: new Set(['w1']) }))
       .toEqual({ action: 'push', baseRev: 5, rule: 3 });
+    expect(decideSync({ local: local(), server: remote({ writeId: 'w2' }), seen: new Set(['w1']) }).rule).toBe(6);
+    // An older client's write carries no name, which is nobody's.
+    expect(decideSync({ local: local(), server: remote({ writeId: null }), seen: new Set(['w1']) }).rule).toBe(6);
   });
 
   it('3: the account holds a save this device sent (an answer it never got) → send on top, no backup', () => {
@@ -214,9 +227,6 @@ describe('the decision table', () => {
     // Changed only by the calendar: the last synced save, rolled forward to today.
     expect(decideSync({ local: local({ hash: 'S+today', rolledHashes: ['S+today'] }), server: remote({ progress: 1 }) }))
       .toEqual({ action: 'adopt', rule: 4 });
-    // The account was left holding less than this device: nothing is thrown away unasked.
-    expect(decideSync({ local: local({ hash: 'S', short: true }), server: remote({ progress: 2000 }) }))
-      .toEqual({ action: 'adopt', backup: 'local', rule: 6 });
     // Anything else is a change of this device's own.
     expect(decideSync({ local: local({ hash: 'L', rolledHashes: ['S+today'] }), server: remote({ progress: 1 }) }).rule).toBe(6);
   });
@@ -338,6 +348,7 @@ describe('a return to the game', () => {
     useGameStore.setState({ ownerUserId: A, level: 2 });
     await signIn(A);
     server.write(A, played({ level: 9 }));
+    server.gems = null; // nothing bought: nothing more to ask
     toasts.length = 0;
     await vi.advanceTimersByTimeAsync(RECHECK_MIN_MS);
     server.calls = [];
@@ -401,7 +412,7 @@ describe('signing in', () => {
     const { out, settled } = await signIn(A);
     expect(out).toBe('pushed');
     expect(server.rows.get(A).rev).toBe(1);
-    expect(saveHash(server.rows.get(A).save)).toBe(saveHash(payloadNow()));
+    expect(saveHash(cloudPayload(server.rows.get(A).save))).toBe(saveHash(payloadNow()));
     expect(get().cloudRev).toBe(1);
     expect(phase()).toBe('saved');
     expect(settled).toEqual(['pushed']);
@@ -1066,24 +1077,6 @@ describe('an account that keeps only what its ledgers explain', () => {
     expect(toasts).toEqual([]);
   });
 
-  it('another device having played on does not wipe them unseen: more progress wins, the other is kept aside', async () => {
-    useGameStore.setState({ ...start, ...stampedToday() });
-    keepLedgers();
-    await signIn(A);
-    earn();
-    await saveNow();
-    const mine = rewards();
-    server.clampSave = null;
-    server.write(A, played({ level: 9, totalBattles: 60 }));
-    stopCloudSync();
-    await signIn(A);
-    expect(get().level).toBe(9);
-    const kept = readBackup(A).save;
-    expect({ coins: kept.coins, gems: kept.gems, instantOpen: kept.instantOpen })
-      .toEqual({ coins: mine.coins, gems: mine.gems, instantOpen: true });
-    expect(toasts.map((t) => t.title)).toEqual(['Two saves didn’t match']);
-  });
-
   it('come back after someone else has signed in on the same device', async () => {
     useGameStore.setState({ ...start, ...stampedToday() });
     keepLedgers();
@@ -1133,6 +1126,236 @@ describe('an account that keeps only what its ledgers explain', () => {
     expect(get().lastSyncedServerGems).toBe(420);
     get().reconcileServerGems(420, A);
     expect(get().gems).toBe(430);
+  });
+});
+
+// Two devices on one account that keeps only what its ledgers explain: each
+// has its own localStorage, and the player goes from one to the other.
+describe('two devices', () => {
+  let shelf;
+  let wallet;
+  const start = { level: 6, xp: 0, gems: 120, coins: 400, seasonXP: 600, totalBattles: 20, tutorialCompleted: true };
+
+  // The live rules' own shape: it answers with the ledgers' amounts, freezes
+  // the gem mark at the first save's, and reads bought gems back into `gems`.
+  const liveRules = () => {
+    wallet = null;
+    server.gems = null;
+    server.clampSave = (save) => {
+      const ledger = { purchasedGems: server.gems ?? 0, battles: save.totalBattles };
+      wallet = (wallet ? reconcileEconomy({ accepted: wallet, incoming: save, ledger }) : anchorEconomy(save, ledger)).accepted;
+      return { ...overlayServerSave(save, wallet), lastSyncedServerGems: 0, claimedPlaques: [], cardStars: {} };
+    };
+    server.projectSave = (save) => ({
+      ...save, gems: wallet.gems + wallet.gemBank + Math.max(0, (server.gems ?? 0) - wallet.purchasedGemsMark),
+    });
+  };
+  const putDown = (name) => {
+    stopCloudSync();
+    shelf[name] = Object.entries({ ...localStorage });
+  };
+  const pickUp = async (name) => {
+    localStorage.clear();
+    useGameStore.setState(useGameStore.getInitialState(), true);
+    localStorage.clear();
+    for (const [k, v] of shelf[name] ?? []) localStorage.setItem(k, v);
+    await useGameStore.persist.rehydrate();
+    toasts.length = 0;
+    // As App does: the reconcile runs on what the server's books say then.
+    bindSaveToUser(A);
+    return startCloudSync({
+      userId: A, accessToken: 'token-1',
+      onSettled: () => { if (server.gems !== null) get().reconcileServerGems(server.gems, A); },
+    });
+  };
+  const win = () => {
+    get().addXP(25);
+    useGameStore.setState({ totalBattles: get().totalBattles + 1, totalWins: get().totalWins + 1 });
+  };
+  const titles = () => toasts.map((t) => t.title);
+
+  beforeEach(async () => {
+    shelf = {};
+    liveRules();
+    useGameStore.setState({ ownerUserId: A, ...start, ...stampedToday() });
+    await signIn(A);
+    putDown('phone');
+  });
+
+  it('play on the laptop is picked up by the phone, on top of what only the phone had', async () => {
+    await pickUp('phone');
+    expect(get().claimBattlePassTier(4, 'free').ok).toBe(true);
+    get().addCoins(300);
+    useGameStore.setState({ ownedCards: [...get().ownedCards, 66], cardStars: { 1: 2 }, claimedPlaques: ['plaque_10'] });
+    expect(get().buyConvenience('instant_open')).toMatchObject({ ok: true });
+    await saveNow();
+    const phone = get();
+    putDown('phone');
+
+    await pickUp('laptop');
+    expect(get().instantOpen).toBe(false);     // the account has not got them
+    const before = get().coins;
+    win();
+    win();
+    get().spendCoins(150);
+    await saveNow();
+    const laptop = get();
+    putDown('laptop');
+
+    expect(await pickUp('phone')).toBe('adopted');
+    expect(titles()).toEqual(['Save loaded from your account']);
+    expect(readBackup(A)).toBeNull();
+    expect(get().totalBattles).toBe(22);
+    expect(get().coins).toBe(phone.coins + laptop.coins - before);
+    expect(get().ownedCards).toContain(66);
+    expect(get().cardStars).toEqual({ 1: 2 });
+    expect(get().claimedPlaques).toEqual(['plaque_10']);
+    expect(get().instantOpen).toBe(true);
+    expect(get().gems).toBe(phone.gems);
+    const life = (save) => progressOf({ ...save, ownedCards: [], totalBattles: 0 });
+    expect(life(get()) - life(phone)).toBe(50);
+    expect(get().claimedBattlePassRewards).toEqual(laptop.claimedBattlePassRewards);
+
+    // And again, back and forth: nothing is lost, doubled or argued over.
+    const held = { coins: get().coins, cards: get().ownedCards.length, gems: get().gems, level: get().level, xp: get().xp };
+    putDown('phone');
+    for (let i = 0; i < 3; i += 1) {
+      for (const device of ['laptop', 'phone']) {
+        await pickUp(device);
+        expect(titles().filter((t) => t !== 'Save loaded from your account')).toEqual([]);
+        putDown(device);
+      }
+    }
+    await pickUp('phone');
+    expect({ coins: get().coins, cards: get().ownedCards.length, gems: get().gems, level: get().level, xp: get().xp }).toEqual(held);
+  });
+
+  it('a reset on one device holds on the other, which keeps only what a reset keeps', async () => {
+    await pickUp('phone');
+    get().addCoins(5000);
+    get().addGems(30);
+    get().addXP(900);
+    useGameStore.setState({ unlockedCosmetics: ['gold-border'] });
+    await saveNow();
+    putDown('phone');
+
+    await pickUp('laptop');
+    get().resetProgress();
+    get().addXP(700);                         // and played on, past where the phone left off
+    await saveNow();
+    putDown('laptop');
+
+    expect(await pickUp('phone')).toBe('adopted');
+    expect(titles()).toEqual(['Save loaded from your account']);
+    const account = server.rows.get(A).save;
+    expect(account.coins).toBeLessThan(1500);
+    expect([get().coins, get().level, get().xp]).toEqual([account.coins, account.level, account.xp]);
+    expect(get().gems).toBe(account.gems + 30);
+    expect(get().unlockedCosmetics).toEqual(['gold-border']);
+  });
+
+  it('a purchase is credited once, however many devices the account is opened on', async () => {
+    server.gems = 500;
+    await pickUp('phone');
+    expect(get().gems).toBe(620);
+    await saveNow();
+    putDown('phone');
+    for (const device of ['laptop', 'tablet', 'work']) {
+      await pickUp(device);
+      expect([device, get().gems, get().lastSyncedServerGems]).toEqual([device, 620, 500]);
+      putDown(device);
+    }
+    // Another one lands while the laptop is away.
+    server.gems = 550;
+    await pickUp('laptop');
+    expect(get().gems).toBe(670);
+  });
+
+  it('a purchase landing while a new device takes the save is still credited, once', async () => {
+    server.gems = 500;
+    await pickUp('phone');
+    await saveNow();
+    putDown('phone');
+    const read = server.readGems.bind(server);
+    vi.spyOn(server, 'readGems').mockImplementationOnce(() => { server.gems = 660; return read(); });
+    expect(await pickUp('laptop')).toBe('offline'); // it could not tell, so it asks again
+    await vi.advanceTimersByTimeAsync(RETRY_BASE_MS * 1.25);
+    expect([get().gems, get().lastSyncedServerGems]).toEqual([780, 660]);
+  });
+
+  it('nothing done here while the books were being read is written over', async () => {
+    await pickUp('phone');
+    putDown('phone');
+    await pickUp('laptop');
+    win();
+    await saveNow();
+    putDown('laptop');
+    vi.spyOn(server, 'readGems').mockImplementationOnce(() => { get().addCoins(77); return { ok: true, gems: null }; });
+    await pickUp('phone');
+    expect(titles()).toEqual(['Two saves didn’t match']);
+    expect(readBackup(A).save.coins).toBe(477);
+  });
+
+  it('a send that never arrived is not mistaken for the other device\'s', async () => {
+    await pickUp('phone');
+    server.mode = 'offline';
+    get().addCoins(90);
+    await saveNow();
+    putDown('phone');
+    server.mode = 'ok';
+    await pickUp('laptop');
+    get().spendCoins(100);                     // nothing but an amount moves
+    await saveNow();
+    putDown('laptop');
+    await pickUp('phone');
+    expect(titles()).toEqual(['Two saves didn’t match']);
+    expect(readBackup(A)).not.toBeNull();
+  });
+
+  it('a send whose answer was lost is this device\'s own at the retry, and leaves the backup alone', async () => {
+    await pickUp('phone');
+    localStorage.setItem(`terrible-teddies-backup:${A}`, JSON.stringify({ savedAt: 1, level: 9, cards: 20, save: played({ level: 9 }) }));
+    server.mode = 'lose-answer';
+    win();
+    expect(await saveNow()).toBe('offline');
+    server.mode = 'ok';
+    win();                                     // and played on before the retry
+    await vi.advanceTimersByTimeAsync(RETRY_BASE_MS * 1.25);
+    expect(phase()).toBe('saved');
+    expect(get().totalBattles).toBe(22);
+    expect(cloudPayload(server.rows.get(A).save).totalBattles).toBe(22);
+    expect(titles()).toEqual([]);
+    expect(readBackup(A).level).toBe(9);
+  });
+
+  it('a claim date the account holds from another time zone is not claimed again and again', async () => {
+    await pickUp('phone');
+    const refuse = server.clampSave;
+    server.clampSave = (save) => ({ ...refuse(save), lastLoginDate: 'Fri Jan 01 2100', clamped: true });
+    const today = new Date().toDateString();
+    useGameStore.setState({ lastLoginDate: today });
+    await saveNow();
+    expect(get().lastLoginDate).toBe(today);
+    expect(titles()).toEqual([]);
+    server.calls = [];
+    await vi.advanceTimersByTimeAsync(PUSH_DEBOUNCE_MS * 2);
+    expect(server.puts()).toHaveLength(0);
+  });
+
+  it('the old save a player goes back to after a reset is not taken for a jump', async () => {
+    await pickUp('phone');
+    useGameStore.setState({ level: 16, coins: 400_000, gems: 5_000 });
+    await saveNow(); // from here on it is the save both had
+    const big = payloadNow();
+    get().resetProgress();
+    await saveNow();
+    localStorage.setItem(`terrible-teddies-backup:${A}`, JSON.stringify({ savedAt: 1, level: 16, cards: 6, save: big }));
+    toasts.length = 0;
+    expect(switchToBackupSave()).toBe(true);
+    await vi.advanceTimersByTimeAsync(PUSH_DEBOUNCE_MS);
+    expect(phase()).toBe('saved');
+    expect([get().level, get().coins, get().gems]).toEqual([big.level, big.coins, big.gems]);
+    expect(titles()).toEqual([]);
   });
 });
 

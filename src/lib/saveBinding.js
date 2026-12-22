@@ -97,8 +97,9 @@ export const writeJSON = (key, value) => {
   }
 };
 
-// Fingerprints of the saves this device's current save grew from, per
-// account, newest last: the ones it sent, and the one it took. When a write
+// The saves this device's current save grew from, per account, newest last:
+// the write ids of the ones it sent, and the fingerprint of the one it took.
+// When a write
 // is refused, the save the server holds is very often one this device sent
 // itself (from another tab, or a keepalive whose answer never arrived), and
 // then this device's save already contains it (rule 3), rather than being a
@@ -130,8 +131,9 @@ export const remember = (uid, hash) => {
 // A different save is in the store now: it grew from `from` (if anything).
 export const newLineage = (uid, from = []) => writeSeen(uid, from);
 
-// The save as this device last synced it, per account: { hash, save, short }.
-// cloudSave.js writes it and reads it back.
+// The save as this device last synced it, per account: { hash, save }, and,
+// when the account was left holding less than that, `short` and `account` (its
+// copy of the fields it corrects). cloudSave.js writes it and reads it back.
 export const syncedKey = (uid) => `terrible-teddies-cloud-synced:${uid}`;
 
 /**

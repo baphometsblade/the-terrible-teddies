@@ -736,6 +736,12 @@ export const TILL_REACH = Object.freeze({
   doublerMs: 60 * 24 * 3600 * 1000,
 });
 
+const AMOUNTS = ['coins', 'gems', 'seasonXP', 'cardPacks', 'premiumPacks', 'legendaryPacks'];
+const KEPT_THROUGH_RESET = [
+  'gems', 'premiumPacks', 'legendaryPacks', 'coinDoublerExpiresAt', 'unlockedCosmetics', 'hasBattlePassPremium',
+];
+const amount = (save, key) => Math.max(0, whole(save?.[key], 0, 2_000_000_000) ?? 0);
+const life = (save) => (save ? lifetimeXp(save.level, save.xp) : 0);
 const doublerEnd = (save) => whole(save?.coinDoublerExpiresAt ?? 0, 0, Number.MAX_SAFE_INTEGER) ?? 0;
 
 /**
@@ -753,35 +759,36 @@ const doublerEnd = (save) => whole(save?.coinDoublerExpiresAt ?? 0, 0, Number.MA
  * there and not from the server's amounts, because what the ledgers miss adds
  * up from one upload to the next.
  *
- *  - The gem books (lastSyncedServerGems, pendingGemCharges, gemDebt) are
- *    always the device's. They say which purchases these gems already count,
- *    and with the server's older mark the next reconcile credits a purchase
- *    twice, or takes it for a chargeback.
- *  - So is the season, which the device rolls by its own clock, and the walk's
- *    wait, which a paid skip clears.
- *  - The claim dates are the server's: they stop a day being claimed twice.
+ * Everything else is the device's own:
+ *  - The gem books (lastSyncedServerGems, pendingGemCharges, gemDebt). They
+ *    say which purchases these gems already count, and with the server's
+ *    older mark the next reconcile credits a purchase twice, or takes it for
+ *    a chargeback.
+ *  - The claim dates. The server refuses one it thinks is in the wrong day (a
+ *    flight west, a clock set wrong) and answers with an older or a later
+ *    one. Put back on the store, that opened the same day's rewards again
+ *    after every save.
+ *  - The season, which the device rolls by its own clock, and the walk's wait,
+ *    which a paid skip clears.
  */
 export function settleTill(payload, serverSave, before = null, now = Date.now()) {
   const next = { ...(payload || {}) };
   if (!serverSave || typeof serverSave !== 'object') return next;
-  for (const key of CLAIM_STAMPS) {
-    if (has(serverSave, key)) next[key] = serverSave[key];
-  }
   if (serverSave.bonusDeckSlot === true) next.bonusDeckSlot = true;
 
-  const amount = (save, key) => Math.max(0, whole(save?.[key], 0, 2_000_000_000) ?? 0);
   const base = (key) => Math.max(amount(before, key), amount(serverSave, key));
-  // A purchase the server has on its books is no gain to be doubted, however big.
-  const mark = Math.min(amount(payload, 'lastSyncedServerGems'), amount(serverSave, 'lastSyncedServerGems'));
-  const bought = before ? Math.max(0, mark - amount(before, 'lastSyncedServerGems')) : 0;
-  for (const key of ['coins', 'gems', 'seasonXP', 'cardPacks', 'premiumPacks', 'legendaryPacks']) {
+  // Bought gems are no gain to be doubted, however many. The mark moves only
+  // when the device has read the server's own balance.
+  const bought = before
+    ? Math.max(0, amount(payload, 'lastSyncedServerGems') - amount(before, 'lastSyncedServerGems'))
+    : 0;
+  for (const key of AMOUNTS) {
     if (!has(serverSave, key)) continue;
     const reach = TILL_REACH[key] + (key === 'gems' ? bought : 0);
     if (amount(payload, key) > base(key) + reach) next[key] = base(key);
   }
 
   if (has(serverSave, 'level') && has(serverSave, 'xp')) {
-    const life = (save) => (save ? lifetimeXp(save.level, save.xp) : 0);
     const from = life(before) > life(serverSave) ? before : serverSave;
     if (life(payload) > life(from) + TILL_REACH.xp) {
       next.level = from.level;
@@ -793,5 +800,77 @@ export function settleTill(payload, serverSave, before = null, now = Date.now())
     const ends = Math.max(now, doublerEnd(before), doublerEnd(serverSave));
     if (doublerEnd(payload) > ends + TILL_REACH.doublerMs) next.coinDoublerExpiresAt = serverSave.coinDoublerExpiresAt;
   }
+  return next;
+}
+
+// What the server writes over an upload with its own copy.
+export const ACCOUNT_FIELDS = Object.freeze([...SERVER_FIELDS, 'claimedPlaques']);
+
+const FLAGS = ['decksUnlocked', 'storageUnlocked', 'bonusDeckSlot', 'instantOpen', 'hasBattlePassPremium'];
+const LISTS = ['ownedCards', 'unlockedCosmetics', 'claimedPlaques'];
+const list = (save, key) => (Array.isArray(save?.[key]) ? save[key] : []);
+const missing = (from, than) => {
+  const held = new Set(than.map(String));
+  return from.filter((item) => !held.has(String(item)));
+};
+
+/**
+ * What `mine` holds that `account`, the server's copy of it, does not: the
+ * rewards settleTill kept on this device. Null when it lacks nothing.
+ *
+ * This device has the only record of these, so when another device's play
+ * comes back from the account they are added on top of it (addShortfall).
+ */
+export function shortfall(mine, account) {
+  const amounts = {};
+  for (const key of AMOUNTS) {
+    const more = amount(mine, key) - amount(account, key);
+    if (more > 0) amounts[key] = more;
+  }
+  const xp = Math.max(0, life(mine) - life(account));
+  const lists = {};
+  for (const key of LISTS) {
+    const more = missing(list(mine, key), list(account, key));
+    if (more.length > 0) lists[key] = more;
+  }
+  const flags = FLAGS.filter((key) => mine?.[key] === true && account?.[key] !== true);
+  const known = starMap(account?.cardStars);
+  const stars = Object.fromEntries(
+    Object.entries(starMap(mine?.cardStars)).filter(([id, n]) => n > (known[id] ?? 0)),
+  );
+  const doubler = doublerEnd(mine) > doublerEnd(account) ? doublerEnd(mine) : 0;
+  const nothing = xp === 0 && doubler === 0 && flags.length === 0
+    && [amounts, lists, stars].every((part) => Object.keys(part).length === 0);
+  return nothing ? null : { amounts, xp, lists, flags, stars, doubler, seasonKey: mine?.seasonKey ?? null };
+}
+
+/**
+ * `save`, with a shortfall put back on top. Season XP and the Premium Pass go
+ * only onto the season they were earned in. `afterReset`: the save has been
+ * reset since, so only what a reset keeps comes back (keptThroughReset in
+ * gameStore.js): the rest is what the player asked to be rid of.
+ */
+export function addShortfall(save, owed, { afterReset = false } = {}) {
+  const next = { ...(save || {}) };
+  if (!owed) return next;
+  const sameSeason = (next.seasonKey ?? null) === owed.seasonKey;
+  const kept = (key) => (
+    (sameSeason || (key !== 'seasonXP' && key !== 'hasBattlePassPremium'))
+    && (!afterReset || KEPT_THROUGH_RESET.includes(key))
+  );
+  for (const [key, more] of Object.entries(owed.amounts)) {
+    if (kept(key)) next[key] = amount(next, key) + more;
+  }
+  if (owed.xp > 0 && kept('xp')) Object.assign(next, levelFromLifetime(life(next) + owed.xp));
+  for (const [key, more] of Object.entries(owed.lists)) {
+    if (kept(key)) next[key] = [...list(next, key), ...missing(more, list(next, key))];
+  }
+  for (const key of owed.flags) if (kept(key)) next[key] = true;
+  if (kept('cardStars') && Object.keys(owed.stars).length > 0) {
+    const stars = { ...(next.cardStars || {}) };
+    for (const [id, n] of Object.entries(owed.stars)) stars[id] = Math.max(n, stars[id] ?? 0);
+    next.cardStars = stars;
+  }
+  if (owed.doubler > doublerEnd(next)) next.coinDoublerExpiresAt = owed.doubler;
   return next;
 }

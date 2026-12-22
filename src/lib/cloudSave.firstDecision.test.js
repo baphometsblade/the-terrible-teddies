@@ -23,6 +23,7 @@ vi.mock('@/utils/supabaseClient', () => ({
     if (server.held) await server.held;
     return server.answer;
   }),
+  readServerGems: vi.fn(async () => ({ ok: true, gems: null })),
   putPlayerSave: vi.fn(async () => ({ data: { ok: true, rev: 1, updated_at: null }, error: null, status: 200 })),
   putPlayerSaveKeepalive: vi.fn(async () => ({ data: { ok: true, rev: 1, updated_at: null }, error: null, status: 200 })),
 }));

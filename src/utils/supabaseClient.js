@@ -46,7 +46,14 @@ const resolveUserId = async (userId) => {
 export const fetchServerGemBalance = async (userId = null) => {
   const uid = await resolveUserId(userId);
   if (!uid) return null;
+  return (await readServerGems(uid)).gems;
+};
 
+/**
+ * The same balance as { ok, gems }: `gems` null with `ok` true is an account
+ * with no purchase on its books, which is not the same as a read that failed.
+ */
+export const readServerGems = async (uid) => {
   const { data, error } = await supabase
     .from('user_gems')
     .select('gems')
@@ -55,9 +62,9 @@ export const fetchServerGemBalance = async (userId = null) => {
 
   if (error) {
     console.error('Error fetching gem balance:', error);
-    return null;
+    return { ok: false, gems: null };
   }
-  return data?.gems ?? null;
+  return { ok: true, gems: data?.gems ?? null };
 };
 
 export const ensurePlayerProfile = async (username = null, userId = null) => {

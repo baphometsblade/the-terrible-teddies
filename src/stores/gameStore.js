@@ -309,6 +309,8 @@ const initialState = {
   // Coins already credited from claim_daily_bonus / claim_morning_bonus.
   // Only the rise above this is added, so a repeated receipt cannot pay twice.
   lastSyncedGrantCoins: 0,
+  // How many times this save has been reset (resetProgress).
+  resetCount: 0,
   // Which account this save belongs to. The persisted store is one device-wide
   // localStorage key, so without an owner stamp a second account signing in on
   // the same device inherits the first player's coins, cards, level AND their
@@ -673,7 +675,7 @@ export const normalizeSave = (persisted) => {
     'lastSyncedServerGems', 'lastSyncedPartyCoins', 'lastSyncedGrantCoins', 'cloudRev', 'gemDebt', 'dailyStreak', 'dailyBest',
     'comebackWins', 'streakShields', 'weekBattles', 'weekDamage', 'weekCards',
     'packPity', 'packOpens', 'packCoinSpent', 'packCoinBack', 'sellbackToday',
-    'earnedOpensToday', 'skipsToday', 'paidRerollsToday', 'crawlGateUntil', 'weekPvpWins']) {
+    'earnedOpensToday', 'skipsToday', 'paidRerollsToday', 'crawlGateUntil', 'weekPvpWins', 'resetCount']) {
     if (typeof s[k] !== 'number' || Number.isNaN(s[k])) s[k] = initialState[k];
   }
   s.comebackWins = Math.max(0, Math.floor(s.comebackWins));
@@ -2389,6 +2391,10 @@ export const useGameStore = create(
         cloudRev: get().cloudRev,
         cloudSyncedHash: get().cloudSyncedHash,
         cloudSyncedAt: get().cloudSyncedAt,
+        // Tells the player's other devices that this was a reset, so they do
+        // not put back what they were still holding for the account
+        // (addShortfall in src/lib/saveEconomy.js).
+        resetCount: get().resetCount + 1,
         pendingAchievements: [],
         pendingLevelUps: [],
         pendingSeasonDeliveries: [],

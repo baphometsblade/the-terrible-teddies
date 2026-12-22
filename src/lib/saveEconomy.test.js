@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CLOCK_SKEW_MS, TILL_NOTICE, TILL_REACH, anchorEconomy, currentSeasonNumber, overlayServerSave,
-  parseStamp, projectEconomy, reconcileEconomy, settleTill, stripClientAuthority,
+  CLOCK_SKEW_MS, TILL_NOTICE, TILL_REACH, addShortfall, anchorEconomy, currentSeasonNumber, lifetimeXp, overlayServerSave,
+  parseStamp, projectEconomy, reconcileEconomy, settleTill, shortfall, stripClientAuthority,
 } from './saveEconomy';
 import { ACHIEVEMENTS, DAILY_REWARDS, SHOP_ITEMS } from '@/stores/gameStore';
 import { BATTLE_PASS_REWARDS } from './battlePass';
@@ -312,10 +312,10 @@ describe('settleTill: what this device keeps of an answer', () => {
     expect(settleTill(sent(), short(), null, NOW)).toEqual(sent());
   });
 
-  it('takes the claim dates, so a day is not claimed twice', () => {
-    const kept = settleTill(sent({ lastLoginDate: null }), short(), null, NOW);
+  it('keeps the claim dates the device claimed on, so a date refused by the server is not claimed again', () => {
+    const kept = settleTill(sent(), short({ lastLoginDate: 'Wed Dec 15 2100', dailyKey: '2100-12-15' }), null, NOW);
     expect(kept.lastLoginDate).toBe(TODAY);
-    expect(kept.coins).toBe(900);
+    expect(kept.dailyKey).toBeUndefined();
   });
 
   it('gives up only the balance that jumped past anything play can earn', () => {
@@ -338,12 +338,12 @@ describe('settleTill: what this device keeps of an answer', () => {
     expect(settleTill(sent({ coins: 5_000_400 }), short(), null, NOW).coins).toBe(100);
   });
 
-  it('never doubts a purchase the server has on its own books', () => {
-    const before = sent({ gems: 40, lastSyncedServerGems: 0 });
-    const bought = sent({ gems: 3790, lastSyncedServerGems: 3750 });
-    expect(settleTill(bought, short({ lastSyncedServerGems: 3750 }), before, NOW).gems).toBe(3790);
-    // A mark the server does not confirm buys nothing.
-    expect(settleTill(bought, short({ lastSyncedServerGems: 0 }), before, NOW).gems).toBe(40);
+  it('never doubts bought gems, on top of earned ones the ledgers have not heard of', () => {
+    const before = sent({ gems: 1810, lastSyncedServerGems: 0 });
+    const bought = sent({ gems: 5560, lastSyncedServerGems: 3750 });
+    // The server's copy of the mark stays where the account's first save had it.
+    expect(settleTill(bought, short({ lastSyncedServerGems: 0 }), before, NOW).gems).toBe(5560);
+    expect(settleTill({ ...bought, gems: 5560 + 1501 }, short(), before, NOW).gems).toBe(1810);
   });
 
   it('changes nothing when the server sends no save back', () => {
@@ -370,5 +370,42 @@ describe('settleTill: what this device keeps of an answer', () => {
     expect(TILL_REACH.premiumPacks).toBeGreaterThanOrEqual(TILL_REACH.gems / price('premium_pack'));
     expect(TILL_REACH.legendaryPacks).toBeGreaterThanOrEqual(TILL_REACH.gems / price('legendary_pack'));
     expect(TILL_REACH.doublerMs / DAY).toBeGreaterThanOrEqual(TILL_REACH.gems / price('coin_doubler'));
+  });
+
+  describe('what the account lacks', () => {
+    it('is nothing for two saves that hold the same, or an account that holds more', () => {
+      expect(shortfall(sent(), sent())).toBeNull();
+      expect(shortfall(short({ seasonKey: 'season-4' }), sent())).toBeNull();
+    });
+
+    it('put back on the account\'s copy, gives this device\'s save again', () => {
+      const back = addShortfall(short({ seasonKey: 'season-4' }), shortfall(sent(), short()));
+      for (const key of ['coins', 'gems', 'level', 'xp', 'seasonXP', 'cardPacks', 'premiumPacks', 'legendaryPacks',
+        'ownedCards', 'cardStars', 'instantOpen', 'decksUnlocked', 'hasBattlePassPremium', 'unlockedCosmetics',
+        'coinDoublerExpiresAt']) expect(back[key], key).toEqual(sent()[key]);
+    });
+
+    it('goes on top of what another device has done since, and gives no card or star twice', () => {
+      const since = short({
+        seasonKey: 'season-4', coins: 20, gems: 60, level: 2, xp: 10, ownedCards: [1, 2, 3, 66, 70], cardStars: { 1: 3, 2: 1 },
+      });
+      const back = addShortfall(since, shortfall(sent(), short()));
+      expect(back).toMatchObject({ coins: 820, gems: 90, ownedCards: [1, 2, 3, 66, 70], cardStars: { 1: 3, 2: 1 } });
+      expect(lifetimeXp(back.level, back.xp)).toBe(lifetimeXp(2, 10) + lifetimeXp(6, 30));
+    });
+
+    it('leaves the season\'s own things in the season they were earned in', () => {
+      const back = addShortfall(short({ seasonKey: 'season-5' }), shortfall(sent(), short()));
+      expect([back.seasonXP, back.hasBattlePassPremium, back.coins]).toEqual([0, false, 900]);
+    });
+
+    it('after a reset, brings back only what a reset keeps', () => {
+      const back = addShortfall(short({ seasonKey: 'season-4' }), shortfall(sent(), short()), { afterReset: true });
+      expect(back).toMatchObject({
+        gems: 40, unlockedCosmetics: ['gold-border'], hasBattlePassPremium: true, coinDoublerExpiresAt: NOW + DAY,
+        coins: 100, level: 1, xp: 0, seasonXP: 0, cardPacks: 1, ownedCards: [1, 2, 3], cardStars: { 1: 1 },
+        instantOpen: false, decksUnlocked: false,
+      });
+    });
   });
 });
