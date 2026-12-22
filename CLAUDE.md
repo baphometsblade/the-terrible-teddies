@@ -1056,7 +1056,14 @@ loop over the table itself, at 320px, in e2e. Existing claims-against-reality
 guards (Tutorial, shopCopy, supportCopy, cosmetics) win over any line.
 `FlavorLine.jsx` is the one style for a card's flavor line, shown in the
 Collection, the pack reveal, the Deck Builder's rows and the battle preview
-(`FLAVOR_MAX` is 100). Not built, on purpose: a Language (Uncut/Bleeped)
+(`FLAVOR_MAX` is 100). **Every card's picture has a caption too**
+(`src/data/pictureCaptions.js`, keyed by card id, `CAPTION_MAX` 90), drawn as a
+gallery label under the card in the Collection's detail: the description is
+about the bear, the caption is about the picture, and the art itself stays
+clean, so the caption is what makes it dirty. `pictureCaptions.test.js` fails a
+card without one, two alike, or one that repeats a description or a booth line;
+a card whose art changes needs its caption looked at again. Not built, on
+purpose: a Language (Uncut/Bleeped)
 control, a randomised default player name (it would touch the cloud save's
 fresh-save detection), and any rename of a live season.
 

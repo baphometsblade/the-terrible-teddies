@@ -40,7 +40,7 @@ export const WARDROBE = Object.freeze([
     price: 20,
     currency: 'gems',
     label: 'Brass Frame',
-    blurb: 'A frame. The card inside is the same card.',
+    blurb: 'Brass, like the bed, but it rattles less. The card inside is the same card.',
     swatch: '#d6b25e',
   },
   {
@@ -58,7 +58,7 @@ export const WARDROBE = Object.freeze([
     price: 0,
     currency: 'coins',
     label: 'Open Table',
-    blurb: 'The green everyone learns on. Nobody stays green.',
+    blurb: 'The free one. Everybody has been on it and nobody ever wipes it down.',
     swatch: '#163423',
   },
   {
@@ -94,7 +94,7 @@ export const WARDROBE = Object.freeze([
     price: 1100,
     currency: 'coins',
     label: 'Dive Bar',
-    blurb: 'Sticky floor, warm beer, and a light that flatters nobody.',
+    blurb: 'Warm beer, a sticky floor, and nobody will say which came first.',
     swatch: '#1c140c',
   },
   {
@@ -112,7 +112,7 @@ export const WARDROBE = Object.freeze([
     price: 25,
     currency: 'gems',
     label: 'Last Table',
-    blurb: 'A cloth. The rules on it do not change.',
+    blurb: 'The table everyone ends up on. A cloth. The rules on it do not change.',
     swatch: '#3f2a4a',
   },
   {
@@ -121,7 +121,7 @@ export const WARDROBE = Object.freeze([
     price: 50,
     currency: 'gems',
     label: 'The Casino',
-    blurb: 'Green that costs gems. The house still wins.',
+    blurb: 'Costs gems, feels like silk. The house still finishes on top.',
     swatch: '#0e2418',
   },
   {
@@ -130,7 +130,7 @@ export const WARDROBE = Object.freeze([
     price: 0,
     currency: 'coins',
     label: 'Matte',
-    blurb: 'No shine. The honest way to be looked at.',
+    blurb: 'No shine, no filter, lights on. Brave.',
     swatch: '#524368',
   },
   {
@@ -148,7 +148,7 @@ export const WARDROBE = Object.freeze([
     price: 0,
     currency: 'coins',
     label: 'Bare Ring',
-    blurb: 'Brass, and nothing else on it.',
+    blurb: 'Nothing on but the brass. Most people leave here in less.',
     swatch: '#fbbf24',
   },
   {
@@ -166,7 +166,7 @@ export const WARDROBE = Object.freeze([
     price: 25,
     currency: 'gems',
     label: 'High Roller',
-    blurb: 'The frame they notice from the door.',
+    blurb: 'They notice it from the door. They ask which room later.',
     swatch: '#e9d5ff',
   },
   {
