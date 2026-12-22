@@ -24,9 +24,10 @@ export const requestPackRoll = async (nonce, source, forUserId = null) => {
 /**
  * Buy one shortcut for `forUserId`. A receipt, a refusal, or null (gemCharge.js):
  * `{ ok: true, charged, balance, replay }` when the server took the gems,
- * `{ ok: false, reason }` when it took nothing (with `kind: 'owned'` when the
- * account already holds the unlock and `kind: 'short'` when the purchased pool
- * could not cover the price), and null when nobody knows.
+ * `{ ok: false, reason }` when it took nothing, where `reason` is 'owned' (the
+ * account already holds the unlock), 'short' (the purchased pool could not
+ * cover the price), 'not-sent' (no call went out) or else the error's own code,
+ * and null when nobody knows.
  */
 export const syncConvenience = (nonce, sku, forUserId = null) => (
   askToCharge('buy_convenience', { p_nonce: nonce, p_sku: sku }, forUserId)

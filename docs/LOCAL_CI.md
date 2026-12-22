@@ -22,8 +22,8 @@ deployed functions bundle (the match engine and the card tables it deals from,
 the Pub Brawl views, lines and timing, the replay codec, the daily reward table,
 the login streak, the season catalogue, and what `verify-house-reward` replays a
 house or ladder fight with: the house fight engine and its deal, the ladder
-deal, the opponent's mind and roster, the card rarity and battle coin tables):
-a function keeps running the copy it was deployed with, so a push that changes
+deal, the opponent's mind and roster, the card rarity and battle coin tables,
+and the booth's line filter): a function keeps running the copy it was deployed with, so a push that changes
 one of them redeploys all thirteen functions although nothing under `supabase/`
 moved. The list is exact and is not `src/**`, so a change to the interface
 alone starts nothing, and neither does a change under `supabase/ops/` or to

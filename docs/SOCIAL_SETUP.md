@@ -41,8 +41,8 @@ Three things ship by three routes, and they do not arrive together.
 The workflow runs on a push to `main` that touches `supabase/migrations/**`,
 `supabase/functions/**`, `supabase/config.toml`, `scripts/deploy-supabase.sh`,
 the workflow file or one of the forty-five `src/` files the functions bundle (the
-match engine and what it imports, the replay codec, the reward table, and what
-`verify-house-reward` replays a fight with; the workflow lists them under
+match engine and what it imports, the replay codec, the reward table, what
+`verify-house-reward` replays a fight with, and the booth's line filter; the workflow lists them under
 `on.push.paths`, and `src/utils/deployScripts.test.js` fails, naming the file,
 when one the functions import is missing from the list), and on a manual
 dispatch. Its `migrate` job runs first and its
@@ -610,8 +610,8 @@ results in 10 minutes (`social_result`), asked of `consume_rate_limit` for the
 player being booked (`20261215130000`): the replayed path reaches the function
 as the service role, where `auth.uid()` is null, and `20261215120000` as it
 stands asks `social_rate_limit`, which reads it, so a project that holds that
-file and not the hotfix refuses every replayed result (the function answers
-`pay`).
+file and not the hotfix refuses every replayed result (the function answers `slow`, and the client
+sends the result again until the hotfix lands).
 
 `verify-house-reward` has `verify_jwt = true` and no secret of its own: it reads
 `ALLOWED_ORIGIN` and `DENO_ENV`, the two the Pub Brawl functions read, and what
@@ -625,7 +625,7 @@ a NOTICE that it did not when it is not.
 | File or function | Missing, new client live | Applied, old tab still open |
 | --- | --- | --- |
 | `verify-house-reward`, or `20261214120000` and `20261215120000` | No ticket can be issued, so the board plays the ghost cards it was given and reports its own result: the attested path, with its limits. Nothing in the game says so. | The old tab never asks the function. It reports its own result, which pays as the attested path for a match with no locked deal. |
-| `20261215130000`, with `20261215120000` applied | A locked deal is replayed and then refused (`pay`), so the fight books nothing and the ladder shows no receipt. The match stays open until it expires or the player walks away from it. | No change. |
+| `20261215130000`, with `20261215120000` applied | A locked deal is replayed and then refused (the function answers `slow` for any error of the apply, and the client sends the result again), so the fight books nothing and the ladder shows no receipt until the hotfix is applied; the next send then books it, while its ticket stands (open tickets with no receipt go after 2 days). The match stays open until it expires or the player walks away from it. | No change. |
 
 Which of the two files the project holds, read-only. The first column reads `t`
 once `20261215120000` is in. The second reads `t` once `20261215130000` is too,
@@ -1046,11 +1046,13 @@ account taken off it (`purchases.user_id` is `ON DELETE SET NULL`).
 Windows are fixed, per player and action. A window starts at the first counted
 call and a refused call does not move it, so a player who hits a limit waits
 for that window to end, not for a sliding hour. A pace refusal is `slow`, and
-the game words it "The bar needs a minute." whatever the window, with two
-exceptions that name their own figure: redeeming an invite ("Only 10 tries a
-day. Open the link again later.") and the data download ("Downloads are limited
-to 3 an hour. Wait up to an hour, then try again."). A refused Block or search is
-worded with no context, so it gets the plain line.
+the game words it "The bar needs a minute." whatever the window, with one
+exception that names its own figure: the data download ("Downloads are limited
+to 3 an hour. Wait up to an hour, then try again."). Redeeming an invite has a
+line of its own in the table too ("Only 10 tries a day. Open the link again
+later."), but the game never says it: an invite refused for pace is asked for
+again and nothing is shown. A refused Block or search is worded with no
+context, so it gets the plain line.
 
 A cap (`capped`) is another refusal, and one code is answered in several
 places, so the game words it by where the player asked
@@ -1073,8 +1075,8 @@ those functions and fails when a migration moves a figure, or when the server
 learns to refuse somewhere nobody has worded, so these lines are retuned with
 the cap. The other refusals of an invite redemption, shown under the title
 "Invite refused", are "The bar has no invite by that code.", "That is your own
-invite.", "That invite is not open to you." (a blocked pair), "You already took
-that invite." and, for the pace, the line above; a server newer than the client
+invite.", "That invite is not open to you." (a blocked pair) and "You already took
+that invite."; a server newer than the client
 that answers a reason it has no line for gets "The bar would not take that
 invite."
 
@@ -1127,13 +1129,13 @@ that carries its own figures calls it directly, as `ladder_book_result` and
 | A pal says a dare never reached them | Their Pings or Dares switch is off, or they have no saved notification settings. The row is written either way. |
 | Follow answers "That challenge is not on the bar." | The code is dead (mistyped, or the owner took the deck off the bar) or the two players are blocked. The answers are the same on purpose. |
 | Follow answers "You follow 40 players or more, the most the bar allows. Drop some first." | The player holds 40 follows or more (pals count). Drop some from "Who you follow" in the Room. |
-| Opening `/?friend=<code>` says "Invite refused" and a reason | The server ruled on the link: "The bar has no invite by that code." (an unknown code), "That is your own invite.", "That invite is not open to you." (a blocked pair), "You already took that invite.", "Used 40 times. Ask them for a new one." or "Only 10 tries a day. Open the link again later." A link the server ruled on is spent: the code is cleared from the tab's storage, from the address and from the page's memory, so signing in again on the same page load, as the same account or another, does not take it again. |
-| Opening `/?friend=<code>` shows nothing | It worked (the toast "You are in" is brief and the Room opens), or the server gave no answer (a server error, the function missing, no network): then nothing is said and the code is kept for the next start of the game in that tab. An open tab that predates the notice says nothing for a refusal either. |
+| Opening `/?friend=<code>` says "Invite refused" and a reason | The server ruled on the link: "The bar has no invite by that code." (an unknown code), "That is your own invite.", "That invite is not open to you." (a blocked pair), "You already took that invite.", "Used 40 times. Ask them for a new one." A pace refusal ("Only 10 tries a day") is not among these: it says nothing and the link is asked for again. A link the server ruled on is spent: the code is cleared from the tab's storage, from the address and from the page's memory, so signing in again on the same page load, as the same account or another, does not take it again. |
+| Opening `/?friend=<code>` shows nothing | It worked (the toast "You are in" is brief and the Room opens), or the server gave no answer (a server error, a pace refusal, no network): then nothing is said and the link stays claimed by the account that opened it, which asks again after 4, 8 and 12 seconds, when the connection or the tab comes back, and at its next sign-in. A server with no such function (`unavailable`) spends the link without a word. An open tab that predates the notice says nothing for a refusal either. |
 | "Take it off the bar" answers "This server cannot take a deck down yet." | `20261212150000` is not applied. |
 | A gang called "The House", or a deck labelled "Admin", is accepted | `20261212170000` is not applied. |
 | Creating a gang or leaving a deck on the bar answers "The ladder is not open on this server yet." | `20261212170000` was applied without `20261212150100`: it calls `social_name_reserved`, which does not exist, and the client reads the missing function as an unready server. Apply `20261212150100` (a run of the script sends it first; a project that ran `170000` by hand ahead of it needs the earlier file by hand too). |
 | Creating a gang answers "That name is spoken for" | The name passes for the house (see Names). Expected. |
-| A ladder fight ends and the rating did not move | Look at the match in `ladder_matches` (`status`, `won`, `delta`) and its ticket in `reward_tickets` (kind `ladder`, the match id inside `deal`; a `proof_hash` means the replay paid it). The usual causes: the fight was under 15 seconds old (the client sends again after 16); the player's day already held 24 won results (`capped`: the match closes and no rating moves); the replay was refused, either a log that does not play or `pay` (`20261215130000` is not applied); or a win was reported by hand for a match whose deal is locked (`unverified`). See How a ladder fight is paid. |
+| A ladder fight ends and the rating did not move | Look at the match in `ladder_matches` (`status`, `won`, `delta`) and its ticket in `reward_tickets` (kind `ladder`, the match id inside `deal`; a `proof_hash` means the replay paid it). The usual causes: the fight was under 15 seconds old (the client sends again after 16); the player's day already held 24 won results (`capped`: the match closes and no rating moves); the replay was refused, either a log that does not play, or an apply that raised and was answered `slow`, which never clears (`20261215130000` is not applied); or a win was reported by hand for a match whose deal is locked (`unverified`). See How a ladder fight is paid. |
 | Every ladder fight is paid the attested way | No ticket in `reward_tickets` carries a `deal` for the matches: `verify-house-reward` is not deployed, or `20261214120000` and `20261215120000` are not applied, so no ladder ticket can be issued, or the browser's call is refused by CORS because `ALLOWED_ORIGIN` does not name the site, or the player's deck holds a card the account's saved copy does not list (`deck`). The board then plays the ghost cards it was given and reports its own result, within the attested limits, and nothing in the game says so. |
 | A ghost fight ends before it starts with "The deck would not lock. The fight is a loss." | The server locked a deal, and the board could not find every card of it in its own catalogue (a browser still on a bundle older than the server's card tables would do it). The board concedes the fight, and the replay books it as a loss. |
 | Stop sharing answers "The bar could not stop that share." | `20261212140400` is not applied, or the `replay` function is older than it. |

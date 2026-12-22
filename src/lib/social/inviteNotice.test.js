@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '../supabase.js';
 import { latestFunction, reasonsIn, sourceOf } from '../migrationSql.js';
 import { SOCIAL_CONTEXT_REASONS, SOCIAL_REASONS, redeemFriendInvite } from './client.js';
+import { inviteUnanswered } from './friends.js';
 import {
-  INVITE_ACCEPTED, INVITE_LINE_MAX, INVITE_REFUSED_ANY, INVITE_REFUSED_TITLE, INVITE_TITLE_MAX, inviteNotice,
+  INVITE_LINE_MAX, INVITE_REFUSED_ANY, INVITE_REFUSED_TITLE, INVITE_TITLE_MAX, inviteNotice,
 } from './inviteNotice.js';
 
 vi.mock('../supabase.js', () => ({ supabase: { rpc: vi.fn(), auth: { getSession: vi.fn() } } }));
@@ -27,20 +28,17 @@ const redeem = async (response) => {
   return inviteNotice(await redeemFriendInvite('abcdef123456', USER));
 };
 const ruled = (data) => ({ data, error: null });
-const NOTHING = { clear: false, notice: null };
+const NOTHING = { notice: null };
 
 // Every reason redeem_friend_invite can answer, from the newest migration that
 // defines it, less the one that is a success.
 const REFUSALS = [...reasonsIn(latestFunction('redeem_friend_invite').body)].sort();
 
 describe('an invite the server accepted', () => {
-  it('is announced as it always was, and spends the code', async () => {
-    const result = await redeem(ruled({ ok: true, user_id: 'u-1', username: 'Ada' }));
-    expect(result).toEqual({
-      clear: true,
-      notice: { title: 'You are in', description: 'Their deck is one tap away.' },
-    });
-    expect(result.notice).toBe(INVITE_ACCEPTED);
+  // It is the welcome App opens, with its own line (what the Room opening says
+  // is read from App below), so nothing is announced as a refusal.
+  it('is not announced here', async () => {
+    expect(await redeem(ruled({ ok: true, user_id: 'u-1', username: 'Ada' }))).toEqual(NOTHING);
   });
 });
 
@@ -50,10 +48,17 @@ describe('an invite the server refused', () => {
     expect(Object.keys(SOCIAL_CONTEXT_REASONS.invite).sort()).toEqual(REFUSALS);
   });
 
-  it.each(REFUSALS)('announces "%s" in its own words, and spends the code', async (reason) => {
+  // The hook asks again after a pace refusal and says nothing meanwhile
+  // (`inviteUnanswered`), so the line for it is the table's, and never said.
+  const RULINGS = REFUSALS.filter((reason) => !inviteUnanswered({ ok: false, reason }));
+
+  it('is a ruling for every reason but the pace refusal, which is asked again', () => {
+    expect(REFUSALS.filter((reason) => !RULINGS.includes(reason))).toEqual(['slow']);
+  });
+
+  it.each(RULINGS)('announces "%s" in its own words', async (reason) => {
     const result = await redeem(ruled({ ok: false, reason }));
     expect(result).toEqual({
-      clear: true,
       notice: { title: INVITE_REFUSED_TITLE, description: SOCIAL_CONTEXT_REASONS.invite[reason] },
     });
     // Not the line every other place shares: that one is about decks and
@@ -74,13 +79,11 @@ describe('an invite the server refused', () => {
   });
 
   it('says what a reason it has no line for is, not that the server could not be reached', async () => {
-    const { clear, notice } = await redeem(ruled({ ok: false, reason: 'from-a-newer-server' }));
-    expect(clear).toBe(true);
+    const { notice } = await redeem(ruled({ ok: false, reason: 'from-a-newer-server' }));
     expect(notice).toEqual({ title: INVITE_REFUSED_TITLE, description: INVITE_REFUSED_ANY });
     expect(notice.description).not.toBe(SOCIAL_REASONS.unreachable);
     // A refusal with no reason at all is still a refusal.
     expect(inviteNotice({ ok: false })).toEqual({
-      clear: true,
       notice: { title: INVITE_REFUSED_TITLE, description: INVITE_REFUSED_ANY },
     });
   });
@@ -93,9 +96,10 @@ describe('an invite the server refused', () => {
 });
 
 describe('an invite the server did not rule on', () => {
-  // The code stays, so the next start in this tab tries again, and nothing is
-  // announced: the offline line and the backend notice say the rest.
-  it('is kept when the network is down', async () => {
+  // Nothing is announced: the offline line and the backend notice say the rest.
+  // Whether the link stays to be asked again is the hook's call (inviteUnanswered,
+  // pinned in useFriendInvite.test.jsx); here it is only that nothing is said.
+  it('is not announced when the network is down', async () => {
     expect(await redeem({
       data: null,
       error: { name: 'TypeError', message: 'TypeError: Failed to fetch' },
@@ -103,20 +107,22 @@ describe('an invite the server did not rule on', () => {
     })).toEqual(NOTHING);
   });
 
-  it('is kept when the server fails or the session has gone', async () => {
+  it('is not announced when the server fails or the session has gone', async () => {
     expect(await redeem({ data: null, error: { code: 'XX000', message: 'boom' }, status: 500 })).toEqual(NOTHING);
     expect(await redeem({ data: null, error: { code: '', message: 'Bad Gateway' }, status: 502 })).toEqual(NOTHING);
     expect(await redeem({ data: null, error: { code: 'PT401', message: 'not signed in' }, status: 401 })).toEqual(NOTHING);
     expect(await redeem({ data: null, error: { code: 'PT429', message: 'slow down' }, status: 429 })).toEqual(NOTHING);
   });
 
-  it('is kept when the migration is not there yet', async () => {
+  // The hook spends this one (asking a server with no such function again
+  // would be told the same), and says nothing, since nothing was ruled.
+  it('is not announced when the migration is not there yet', async () => {
     for (const [code, status] of [['PGRST202', 404], ['PGRST205', 404], ['42883', 400], ['42P01', 400], ['', 404]]) {
       expect(await redeem({ data: null, error: { code, message: 'no such function' }, status })).toEqual(NOTHING);
     }
   });
 
-  it('is kept when the answer is not an answer', async () => {
+  it('is not announced when the answer is not an answer', async () => {
     expect(await redeem(ruled(null))).toEqual(NOTHING);
     expect(await redeem(ruled('ok'))).toEqual(NOTHING);
     // An array is an object to the client's own check, but it is not a ruling.
@@ -129,30 +135,54 @@ describe('an invite the server did not rule on', () => {
     expect(inviteNotice({ ok: 'yes' })).toEqual(NOTHING);
   });
 
-  it('treats the three codes that mean "no answer" as no answer, whatever else they carry', () => {
-    for (const reason of ['server', 'unavailable', 'unreachable']) {
+  it('says nothing for the codes that mean the call failed, whatever else they carry', () => {
+    for (const reason of ['server', 'unsent', 'slow', 'unavailable', 'unreachable']) {
       expect(inviteNotice({ ok: false, reason, message: 'Whatever it said' })).toEqual(NOTHING);
     }
   });
+
+  // One decision, not two: whatever the hook asks again, this never says.
+  it('agrees with the hook on every reason that is no answer', async () => {
+    for (const reason of [...REFUSALS, 'server', 'unsent', 'unavailable', 'unreachable', 'from-a-newer-server']) {
+      const answer = { ok: false, reason };
+      if (inviteUnanswered(answer)) expect(inviteNotice(answer), reason).toEqual(NOTHING);
+    }
+    expect(inviteUnanswered({ ok: false, reason: 'slow' })).toBe(true);
+  });
 });
+
+// The welcome App opens when the invite is accepted is said in the same spot, so
+// it keeps the same budgets (it is read from App's source: App cannot import
+// this chunk).
+const welcome = (() => {
+  const body = /const welcomeFriend = useCallback\(\(\) => \{([\s\S]*?)\}, \[/.exec(sourceOf('src/App.jsx'))?.[1] ?? '';
+  return {
+    title: /title: '([^']*)'/.exec(body)?.[1],
+    description: /description: '([^']*)'/.exec(body)?.[1],
+  };
+})();
 
 describe('what is said fits a toast', () => {
   const lines = [
     ...Object.entries(SOCIAL_CONTEXT_REASONS.invite),
     ['unknown reason', INVITE_REFUSED_ANY],
-    ['accepted', INVITE_ACCEPTED.description],
+    ['welcome', welcome.description],
   ];
+
+  it('finds the welcome in App', () => {
+    expect(welcome).toEqual({ title: 'You are in', description: 'Their deck is one tap away.' });
+  });
 
   it('keeps every title to one line and every description to two', () => {
     expect(INVITE_REFUSED_TITLE.length).toBeLessThanOrEqual(INVITE_TITLE_MAX);
-    expect(INVITE_ACCEPTED.title.length).toBeLessThanOrEqual(INVITE_TITLE_MAX);
+    expect(welcome.title.length).toBeLessThanOrEqual(INVITE_TITLE_MAX);
     for (const [what, line] of lines) {
       expect(line.length, `${what}: "${line}" is ${line.length}`).toBeLessThanOrEqual(INVITE_LINE_MAX);
     }
   });
 
   it('is the House, plainly: whole sentences, no shouting, no exclamation marks', () => {
-    for (const text of [INVITE_REFUSED_TITLE, INVITE_ACCEPTED.title, ...lines.map(([, line]) => line)]) {
+    for (const text of [INVITE_REFUSED_TITLE, welcome.title, ...lines.map(([, line]) => line)]) {
       expect(text).not.toMatch(/!|\b[A-Z]{2,}\b|\n/);
     }
     for (const [what, line] of lines) expect(line, what).toMatch(/\.$/);
@@ -178,7 +208,12 @@ describe('where the link is redeemed', () => {
   it('says a ruling once, and only one the server gave', () => {
     expect(hook).toMatch(/const \{ notice \} = inviteNotice\(answer\);/);
     // A try nobody answered returns before anything is said.
-    expect(hook.indexOf('if (inviteUnanswered(answer))')).toBeLessThan(hook.indexOf('else saidRefusal(answer, announceRef.current)'));
+    expect(hook.indexOf('if (inviteUnanswered(answer))')).toBeLessThan(hook.indexOf('saidRefusal(answer, announceRef.current)'));
+  });
+
+  it('says a ruling to the account the link was asked for, and no one signed in since', () => {
+    expect(hook).toMatch(/else if \(signedInRef\.current === uid\) saidRefusal\(answer, announceRef\.current\);/);
+    expect(hook).toMatch(/signedInRef\.current = userId;/);
   });
 
   it('loads the client and the notice on demand, never on the boot path', () => {

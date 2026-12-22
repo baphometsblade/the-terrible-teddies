@@ -57,8 +57,11 @@ function saidRefusal(answer, announce) {
  * of) used to vanish without a word, and the player never knew why nobody was
  * there. A ruling is now said once, as an announcement (`announce`, a toast
  * function; src/lib/social/inviteNotice.js, a chunk of its own and never on the
- * boot path). A call that got no answer says nothing: the offline line and the
- * backend notice already say so, and the link is tried again.
+ * boot path), and only while the account it was asked for is still the one
+ * signed in: the link is spent either way, but a ruling that lands after a
+ * sign-out is not the next player's to read. A call that got no answer says
+ * nothing: the offline line and the backend notice already say so, and the link
+ * is tried again.
  *
  * @param {string | undefined} userId the signed-in account
  * @param {boolean} onBareMenu whether a dialog may open by itself
@@ -81,6 +84,11 @@ export function useFriendInvite(userId, onBareMenu, onWelcome, announce) {
   // render would start the request again.
   const announceRef = useRef(announce);
   announceRef.current = announce;
+  // The account signed in when the answer comes, read there. A ruling is the
+  // account's own news: told to whoever is signed in by then, it would be a
+  // refusal of a link they never opened.
+  const signedInRef = useRef(userId);
+  signedInRef.current = userId;
 
   // Whether the invite is settled, one way or the other.
   const ask = useCallback(() => {
@@ -101,7 +109,7 @@ export function useFriendInvite(userId, onBareMenu, onWelcome, announce) {
           // 'used' after a try that was lost is that try, landed.
           const landed = answer.ok || (unsure.current && answer.reason === 'used');
           if (landed) setWelcomeUid(uid);
-          else saidRefusal(answer, announceRef.current);
+          else if (signedInRef.current === uid) saidRefusal(answer, announceRef.current);
           return true;
         });
     }

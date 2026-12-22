@@ -237,8 +237,8 @@ deploys every function, taking each one's `verify_jwt` from
 `scripts/deploy-supabase.sh`, the workflow file or one of the forty-five `src/`
 files the functions bundle (the match engine and the card tables it deals from,
 the Pub Brawl views and lines, the replay codec, the daily reward table and the
-login streak, and what `verify-house-reward` replays a fight with;
-`src/utils/deployScripts.test.js` walks the functions' imports and fails,
+login streak, what `verify-house-reward` replays a fight with, and the booth's
+line filter; `src/utils/deployScripts.test.js` walks the functions' imports and fails,
 naming the file, when one is missing from the workflow's list), and by hand
 from the Actions tab. A push that changes only `docs/`, or `src/` files outside
 that list, starts nothing. The two CCBill functions import nothing from `src/`,

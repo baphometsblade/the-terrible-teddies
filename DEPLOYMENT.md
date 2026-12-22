@@ -740,7 +740,7 @@ column says which, and B3b is the check.
 | `20261214120000_house_reward_replay` | A house, practice or nightly win is paid only after `verify-house-reward` replays the fight from the seed this database drew. `issue_reward_ticket(kind, deal)` replaces the one-argument form and draws the seed; `lock_reward_deal` (service role) stores the dealt cards; `apply_verified_house_reward` (service role) is the only writer of the win, the pack-wallet count, the leaderboard coins and the battle XP, and works the coins and XP out itself. `record_pack_win` stops counting a ticket with a locked deal (it answers `unverified` until the replay has paid), `sync_battle_result` returns before writing for such a fight, and `sync_player_level` holds the experience under the replay's `battle_xp`. A ticket with no locked deal still takes the old attested path (`TODO(house-reward)` in the file). It redefines `sync_battle_result`: see below this table. | No. New columns on `reward_tickets` (`seed`, `deal`, `proof_hash`, `coins`, `xp`) and on `players` (`battle_xp`); the one-argument `issue_reward_ticket(text)` is dropped. | Before `verify-house-reward` and the client that calls it (part A, row 5). Needs `reward_tickets` from `20261205210000`, which B1 expects. |
 | `20261214235900_pvp_timeout_cheap_cron` | `private.pvp_cron_call('pvp-timeout')` returns before Vault and the network when no active match is past its deadline (`private.pvp_timeout_due()`; `20261222130200` adds "and nobody is in the queue", below); `replay-prune` is unchanged. Schedules `pvp-timeout` (every minute), `replay-prune` (03:17 UTC) and a new `cron-detail-prune` (04:15 UTC, which deletes `cron.job_run_details` rows older than seven days), unscheduling any job of those three names first. Where `pg_cron` is not installed it prints a notice and schedules nothing. | Not at apply. `cron-detail-prune` deletes the scheduler's own run records, nightly. | No function. The Vault secrets and `PVP_CRON_SECRET` are by hand (part D); with no `pg_cron`, the ops file does the scheduling (B7). Safe to run again alone. |
 | `20261215120000_ladder_ghost_replay` | Kind `ladder` rides the same ticket, lock and apply functions: a ladder fight against a saved deck is paid after `verify-house-reward` replays it from the seed and the ghost deck the database locked, and `ladder_book_result` books the rating. A client that sends no locked deal still reports on its word (`report_ladder_result`, with the same floor, 24-win cap and daily rating cap; `TODO(ladder-legacy)` in the file). Schedules `reward-ticket-prune` (04:40 UTC). | Not at apply. The nightly prune deletes closed tickets older than 30 days and open tickets with no receipt after two. Replaces the `reward_tickets_kind` check so that it allows `ladder`. | After `20261214120000`, and with `20261215130000`, without which every verified ladder result fails. Run alone over a finished project it puts an older `ladder_book_result` back (below). |
-| `20261215130000_ladder_book_rate_limit_user` | Hotfix: `ladder_book_result` limits against the player it is booking and not `auth.uid()`, which is empty when the replay books it as the service role. Before it, every verified ladder result raised "not signed in" and the function answered `pay`. | No. | Straight after `20261215120000`. |
+| `20261215130000_ladder_book_rate_limit_user` | Hotfix: `ladder_book_result` limits against the player it is booking and not `auth.uid()`, which is empty when the replay books it as the service role. Before it, every verified ladder result raised "not signed in" inside the apply, and the function answered `slow` (the client keeps the result and sends it again until it books). | No. | Straight after `20261215120000`. |
 | `20261215190000_server_coin_grants` | The database works out the coins. `sync_battle_result` still takes the client's coin argument so a cached client matches, and ignores it: the coins are the fight formula, doubled only inside a Coin Doubler span the database sold, and scaled by a night once per player per period. New `claim_daily_bonus`, `claim_morning_bonus` and `claim_verified_fight_bonus` (none takes an amount) and `extend_coin_doubler` (25 gems for 24 hours, from bought gems only: earned gems that exist only in a save cannot open a span). Three tables for them (`coin_grant_state`, `timed_coin_grants`, `coin_doubler_spans`), none readable by a client role. It redefines `sync_battle_result`: see below this table. | No. | Before the client that calls the new functions (the file says so). A cached client keeps working: it is never given these coins, and its battle sync no longer adds the amount it asked for. |
 | `20261215200000_server_save_economy` | The cloud save stops trusting the browser's amounts. `put_player_save` cuts every upload after an account's first (that one is its baseline, B10) down to what the server's ledgers explain (battles, verified fights, purchases, daily grants, pack receipts), logs what it cut in `save_tamper_log`, and keeps an HMAC of the accepted amounts in `economy_wallet`, with a key in `economy_mac_key` that no client role can read and no function returns. At most 30 saves a minute (`PT429`), 64 KiB each. A client that sends no mark, as the old ones do, is not treated as tampering. The daily and morning grants now credit `players.coins` through a trigger on `timed_coin_grants`. | Adds rows: one `economy_wallet` baseline for every existing cloud save, taking its amounts as they are now (B10). Changes no existing row. | After `20261215190000`. Apply `20261222120000` with it: the client this merge ships is written against both. The key is made once, inside the database (the file creates `pgcrypto` if it is missing), so it is a row that a dump or a restore of the database carries. |
 | `20261222120000_save_allowance` | A daily allowance per account (`economy_allowance()`: 100,000 coins, 1,500 gems, 25,000 XP, 500 of each pack tier and 20 cards, among others) for the gains no ledger explains (Battle Pass tiers, challenges, level and plaque rewards, achievements, card stars), set above every reward in the game added together, so those rewards stay on the account and reach a second device. The gem books follow the save, and reading a save settles its gems and answers `gems_settled`. `writes` names each device's last upload, which is how a page that closed mid-send learns that it landed. What an upload loses over the allowance is logged as `allowance`. | Rewrites the gem books (`accepted`, the purchase mark and the gem bank) of the `economy_wallet` rows whose account has a `user_gems` row, once. No other table. | After `20261215200000`, which it alters. Before the gem shop opens for real money, and after the `purchases` check in section 1. Rewritten in place twice: an earlier text in the history is skipped for good (B3b). |
@@ -1496,19 +1496,24 @@ asked (`redeem_friend_invite`; a friendship writes a follow each way). The
 screen says "You are in" and "Their deck is one tap away." when it worked. When
 the server refuses, the toast says "Invite refused" with the reason: their own
 invite, one already taken, a code the bar has no record of, one used 40 times,
-a block between the two, or the ten tries a day (`src/lib/social/inviteNotice.js`).
-An answer that never came (offline, a server error, the migration missing) says
-nothing and keeps the code for the next start. `App.jsx` and
+or a block between the two (`src/lib/social/inviteNotice.js`), and only to the
+account the link was asked for. An answer that never came (offline, a server
+error, a pace refusal of ten tries a day) says nothing and keeps the link for
+that account, which asks again at 4, 8 and 12 seconds, when the connection or
+the tab comes back, and at its next sign-in; a server with no such function
+spends the link without a word. `App.jsx` and
 `src/hooks/useFriendInvite.js` document the befriending as the intended
 behaviour. A redeemer can use a code once, and a
 code works for 40 redemptions. The alternative is a card that names the inviter
 and asks "Take it" or "Not now". That reverses documented behaviour, so it needs
 your agreement. What is left open beside it is narrow: a link the server has not
-ruled on (no answer, a server error, the migration missing) stays for the next
-sign-in on that page load, whoever signs in, because retrying is the point; a
-link the server *did* rule on is spent in the tab's storage, in the address and
-in the page's memory (`src/hooks/useFriendInvite.js`), so a later sign-in on the
-same page load, by the same account or another, does not redeem it again.
+ruled on (no answer, a server error, a pace refusal) stays claimed by the first
+account that signed in after the link, and is asked for again for that account
+only, because retrying is the point: no one who signs in after them is
+befriended by it. A link the server *did* rule on is spent in the tab's storage,
+in the address and in the page's memory (`src/hooks/useFriendInvite.js`), so a
+later sign-in on the same page load, by the same account or another, does not
+redeem it again.
 
 **Discord guild lists are the caller's word.** `remember_guilds` stores whatever
 guild ids a signed-in player sends, never checking them with Discord, so
@@ -1659,8 +1664,9 @@ list and decide.
 - The Back Room's paid skip can never succeed on the server:
   `buy_convenience('crawl_skip')` needs `pack_wallet.crawl_gate_until` to be set,
   nothing in SQL ever sets it (only clears it), so the server answers PT403
-  "no walk to skip" and the client's charge waits for a reconcile. Either the
-  server starts the gate when a walk begins, or the skip goes.
+  "no walk to skip", a refusal the client takes at once: it drops the quote and
+  keeps the local spend. Either the server starts the gate when a walk begins,
+  or the skip goes.
 - A CCBill refund, chargeback or void whose first currency field is not USD
   (`webhook.js` reads the billed currency, then the accounting one) is
   acknowledged and reverses nothing: it answers 200 `{"received":true,"ignored":"currency_mismatch"}`.
@@ -1980,9 +1986,10 @@ functions needs what, and which take `--no-verify-jwt`. The standing rules:
   `20260912000000`) has been applied; deployed first, it fails every won-dispute
   event until the database catches up. The same rule is why part C comes before
   part D.
-- Four server modules import from `src/`: `_shared/pvp.ts` (every `pvp-*`
+- Five server modules import from `src/`: `_shared/pvp.ts` (every `pvp-*`
   function), `_shared/pvpOwnership.js` (the deck-ownership check),
-  `replay/guards.js` (`replay`) and `verify-house-reward/index.ts`. A function
+  `replay/guards.js` (`replay`), `verify-house-reward/index.ts` and
+  `booth-remark/boothGuard.js` (the booth's prompt and line filter). A function
   runs the engine, deck rules, clock constants, replay codec, daily-reward and
   login-streak tables, season list, house events and rules, and house fight
   engine and deals that were in the tree when it was last deployed, so a change
@@ -2273,9 +2280,12 @@ Point `ALLOWED_ORIGIN` (Supabase secret) at the deployed domain.
     risen by that many, plus any Coin Doubler or night extra, which
     `claim_verified_fight_bonus` pays after. If `replayed` is false, or there is
     no row, open the browser's network panel and read the answer to the call to
-    `verify-house-reward`: `{"ok":false,"reason":...}` with `issue`, `lock` or
-    `pay` usually means a migration of part C is missing (`pay` is what every
-    verified ladder result answered until `20261215130000`). `deck` is the
+    `verify-house-reward`: `{"ok":false,"reason":...}` with `issue` or `lock`
+    usually means a migration of part C is missing. So does a `slow` that never
+    clears: it is what the function answers when the apply itself raised, and
+    every verified ladder result did until `20261215130000` (the function does
+    not log it, and the client keeps the result and sends it again, so it books
+    once the migration lands, while its ticket still stands). `deck` is the
     function refusing the cards, and it has more than one cause: a card that
     neither the starter set nor the account's cloud save names (an account with
     no cloud save yet can field starter cards only); a deck of fewer than 5 or

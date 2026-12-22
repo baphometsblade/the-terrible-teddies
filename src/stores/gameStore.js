@@ -2305,9 +2305,11 @@ export const useGameStore = create(
       // save has gone to another account is dropped (answerIsFor), because
       // everything below moves the balance and the mark of the save in hand.
       //
-      // No answer at all (null: no session, a call that failed, a gateway that
+      // No answer at all (null: a call that went out and failed, a gateway that
       // gave up) leaves the quote pending, for the reconcile that sees the drop
-      // if there was one.
+      // if there was one. A call that never went out (no session, or another
+      // account's: reason 'not-sent') took nothing, and is a refusal like any
+      // other.
       //
       // A refusal took nothing, so there is no drop to wait for: the quote
       // comes off. What else happens depends on what the refusal says

@@ -224,6 +224,25 @@ describe('a friend invite', () => {
     expect(redeemFriendInvite).toHaveBeenCalledTimes(1);
   });
 
+  // A ruling is the asking account's news. It still spends the link, but it is
+  // not told to the player who signed in while the request was out.
+  it('refused after its account signed out is told to nobody, and not asked again', async () => {
+    let answer;
+    redeemFriendInvite.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    land(`/?friend=${CODE}`);
+    await as(ADA);
+    await as(BO);
+    await act(async () => answer({ ok: false, reason: 'self' }));
+    await settle();
+    expect(announce).not.toHaveBeenCalled();
+    expect(due).toBe(false);
+    await as(ADA);
+    await wait(60_000);
+    expect(announce).not.toHaveBeenCalled();
+    expect(redeemFriendInvite).toHaveBeenCalledTimes(1);
+    expect(window.sessionStorage.getItem(FRIEND_INVITE_KEY)).toBeNull();
+  });
+
   // The server took the first request and its answer was lost on the way
   // back. The second hears that this account has used the code already.
   it('that landed without its answer still says so', async () => {
