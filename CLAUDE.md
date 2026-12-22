@@ -1134,6 +1134,17 @@ picks up automatically, falling back to emoji when a file is missing.
 `scripts/art-monitor.mjs` serves a live progress dashboard, forced on during
 any run. Full details in `public/cards/README.md`.
 
+**No figure in a picture may read as a child** (the words beside it are
+adult): no party frocks, ankle socks, pinafores or hair bows, and no small
+second bear held, led or cowering beside a big one. Look at every render at
+card size before it ships. A picture that turns out to break this comes down
+at once: add its id to `src/data/picturesOut.js` and its reason to
+`art/held/pictures-out.json`, and delete its files. The card plays on with the
+night-felt back in the art slot, nothing asks for the old file (browsers keep
+card pictures for days, so deleting alone would not take it down), and the
+caption slot says the picture is away. `cardArtAudit.test.js` holds the list,
+the reasons and the files to each other.
+
 `src/stores/cardSchema.test.js` guards the catalog: it fails CI if a card has an
 ability the engine does not implement, an effect `applySpecialEffect` cannot
 resolve, or a missing/duplicate `visual` or `scene`.

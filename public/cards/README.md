@@ -7,6 +7,18 @@ no file, or a file that fails to load, keeps the night-felt card back
 instead of a broken image. The age gate still holds the photos and shows
 the emoji cast while `data-content` is `sfw`.
 
+## A picture that has to come down
+
+Add the card's id to `src/data/picturesOut.js` and what is wrong with it to
+`art/held/pictures-out.json`, then delete its five files. The card stays in
+play with the night-felt back in the art slot, and nothing asks for the old
+file, so a copy a browser kept is not shown either. To hang a new picture:
+draw it, look at it at card size, run `npm run art:thumbs`, take the id out of
+both files, and read its line in `src/data/pictureCaptions.js` against it. A
+browser may still hold the old picture under the same name for up to eight
+days after it was last fetched (`vercel.json`), so give a redrawn card's files
+a new address before its id comes off the list.
+
 ## Thumbnails (`thumbs/`)
 
 `thumbs/<cardId>.webp` holds a 192×256 downscale of the matching full-res

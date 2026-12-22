@@ -11,6 +11,7 @@ import { HEN_DO_CARDS, toLadderId, fromLadderId } from '@/data/henDoHavoc';
 import { MAX_CARD_ID, deckProblem } from '@/lib/social/ladder';
 import { cardsFromIds } from '@/lib/social/ghostDeck';
 import { thumbUrl } from '@/lib/preloadArt';
+import { pictureIsOut } from '@/data/picturesOut';
 import { normalizeStars, starCost, nextStarTarget } from '@/lib/cardStars';
 import {
   canAttack, canSwingFace, effectiveAttack, effectiveCost, damageToCreatureHp,
@@ -72,7 +73,7 @@ describe('Hen Do Havoc', () => {
       expect(entry.prompt).toMatch(/not a human/i);
       expect(card.art).toBe(`/${entry.target.replace(/^public\//, '')}`);
       expect(card.artThumb).toBe(`/cards/thumbs/${card.id}.webp`);
-      expect(thumbUrl(card.id)).toBe(card.artThumb);
+      expect(thumbUrl(card.id)).toBe(pictureIsOut(card.id) ? null : card.artThumb);
     }
     document.documentElement.dataset.content = '';
     const open = renderToStaticMarkup(createElement(ArtOrEmoji, { teddy: byId('hd-sash') }));

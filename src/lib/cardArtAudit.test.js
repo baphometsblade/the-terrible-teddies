@@ -5,6 +5,7 @@ import { ALL_CARDS } from '@/stores/gameStore';
 import { OPPONENT_GOONS } from '@/utils/opponentDeck';
 import { BOSS_CARD } from '@/lib/houseRules';
 import { cardArtId, fullArtUrl, thumbUrl } from './preloadArt';
+import { PICTURES_OUT, pictureIsOut } from '@/data/picturesOut';
 
 // Every card the game can put on screen, including modules that export a
 // *Cards array (the lo- / hd- / ma- sets land that way) and the goons and
@@ -23,6 +24,9 @@ const registered = (() => {
   }
   return [...byId.values()];
 })();
+// The ones whose picture is on the wall. A card whose picture is away being
+// redrawn (src/data/picturesOut.js) is held to the opposite, below.
+const hung = registered.filter((card) => !pictureIsOut(card.id));
 
 const root = process.cwd();
 const readManifest = (file) => {
@@ -65,7 +69,7 @@ describe('every registered card resolves to same-origin art', () => {
     expect(registered.some((card) => card.id === 101)).toBe(true);
   });
 
-  it.each(registered.map((card) => [String(card.id), card]))('%s has a safe same-origin path', (id) => {
+  it.each(hung.map((card) => [String(card.id), card]))('%s has a safe same-origin path', (id) => {
     expect(cardArtId(id)).toBe(id);
     expect(thumbUrl(id)).toBe(`/cards/thumbs/${id}.webp`);
     expect(fullArtUrl(id)).toBe(`/cards/${id}.webp`);
@@ -113,12 +117,34 @@ describe('the Fooocus manifest covers the raster set', () => {
   });
 });
 
+describe('a picture that is away being redrawn', () => {
+  it('is a card in the game, with its reason on file', () => {
+    const { cards } = JSON.parse(readFileSync(resolve(root, 'art/held/pictures-out.json'), 'utf8'));
+    expect(cards.map((card) => card.id).sort()).toEqual([...PICTURES_OUT].sort());
+    for (const { id, name, saw, needs } of cards) {
+      expect(registered.find((card) => String(card.id) === id)?.name, id).toBe(name);
+      expect(saw, id).toBeTruthy();
+      expect(needs, id).toBeTruthy();
+    }
+  });
+
+  it('is not served, at any size, and is never asked for', () => {
+    for (const id of PICTURES_OUT) {
+      for (const file of ['%.webp', 'thumbs/%.webp', 'thumbs/%.avif', 'mid/%.webp', 'mid/%.avif']) {
+        expect(existsSync(resolve(root, 'public/cards', file.replace('%', id))), `${id} still ships ${file}`).toBe(false);
+      }
+      expect(thumbUrl(id), id).toBeNull();
+      expect(fullArtUrl(id), id).toBeNull();
+    }
+  });
+});
+
 describe('every card ships real art, including in the build output', () => {
   const dist = resolve(root, 'dist/cards');
   const built = existsSync(dist);
 
   it('checks the files that are already on disk', () => {
-    for (const card of registered) {
+    for (const card of hung) {
       const id = String(card.id);
       const full = resolve(root, 'public/cards', `${id}.webp`);
       const thumb = resolve(root, 'public/cards/thumbs', `${id}.webp`);

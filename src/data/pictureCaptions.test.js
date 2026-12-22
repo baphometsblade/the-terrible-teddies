@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { ALL_CARDS } from '@/stores/gameStore';
 import * as booth from '@/lib/booth';
 import { CAPTION_MAX, PICTURE_CAPTIONS, pictureCaption } from './pictureCaptions';
+import { PICTURE_OUT_CAPTION, PICTURES_OUT, pictureIsOut } from './picturesOut';
 
 // Every picture in the game carries a line (the owner's rule: every card, every
 // picture). A card added without one fails here, not in front of a player.
@@ -25,7 +26,9 @@ describe('picture captions', () => {
   });
 
   it('says each thing once: no two alike, and never the card\'s own line or the booth\'s', () => {
-    const lines = ALL_CARDS.map((card) => flat(pictureCaption(card)));
+    // Every card's own line, a card whose picture is away included: its line
+    // waits in the table for the new one.
+    const lines = ALL_CARDS.map((card) => flat(PICTURE_CAPTIONS[card.id]));
     expect(new Set(lines).size).toBe(lines.length);
     const said = new Set(ALL_CARDS.map((card) => flat(card.description)));
     const walk = (value) => {
@@ -34,6 +37,15 @@ describe('picture captions', () => {
     };
     walk({ ...booth });
     expect(lines.filter((line) => said.has(line))).toEqual([]);
+  });
+
+  it('does not joke about a picture that is away being redrawn', () => {
+    const away = ALL_CARDS.filter((card) => pictureIsOut(card.id));
+    expect(away).toHaveLength(PICTURES_OUT.length);
+    for (const card of away) expect(pictureCaption(card), card.name).toBe(PICTURE_OUT_CAPTION);
+    for (const card of ALL_CARDS) {
+      if (!pictureIsOut(card.id)) expect(pictureCaption(card), card.name).toBe(PICTURE_CAPTIONS[card.id]);
+    }
   });
 
   it('is nothing for no card', () => {

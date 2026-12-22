@@ -13,6 +13,7 @@ import { cardBackId } from '@/lib/wardrobe';
 import { gleamFor, ringId, wearsHolo } from '@/lib/cardFinish';
 import { hasLastOrdersArt, LastOrdersFigure } from './LastOrdersArt';
 import { ART_WIDTHS, cardArtSources } from '@/lib/preloadArt';
+import { pictureIsOut } from '@/data/picturesOut';
 
 // Dark-face fallbacks for cards without a rarity (typed opponent cards).
 const TYPE_STYLES = {
@@ -164,6 +165,10 @@ export const ArtOrEmoji = ({ teddy, emojiClassName = 'text-3xl', imgClassName = 
   if (!teddy.id || !safeId || heldBack) {
     return <div className={emojiClassName}>{getTeddyEmoji(teddy)}</div>;
   }
+  // Away being redrawn: the back is the picture, and nothing is asked for.
+  if (pictureIsOut(teddy.id)) {
+    return <CardBack className="absolute inset-0 h-full w-full" mini framed="out" />;
+  }
   // A Last Orders plate that never arrived still draws. The photo, when the
   // file is there, wins. Both stay behind the age gate above. Every other
   // missing plate keeps the night-felt back instead of the emoji.
@@ -277,7 +282,7 @@ export const CardBack = ({ className = 'w-24 h-36', mini = false, look, framed =
   return (
     <div
       data-card-back={id}
-      data-art-frame={framed ? '' : undefined}
+      data-art-frame={framed === true ? '' : framed || undefined}
       className={`${className} card-back rounded-lg border-2 stitched-plush relative overflow-hidden grid place-items-center shadow-lg shadow-black/40`}
     >
       <div className="card-back-glow absolute inset-0 opacity-10" />
