@@ -398,6 +398,79 @@ describe('results waiting for more than one account', () => {
     }
   });
 
+  // The server keeps one ticket open, so a new one closes the last
+  // (issue_reward_ticket). Play Again after a send that failed did just that,
+  // and the win was then answered as a fight nobody had finished.
+  describe('and a new deal', () => {
+    const input = (n) => ({ kind: 'house', player_ids: [n], difficulty: 'easy' });
+    let log;
+    let open;
+    // One ticket already played, and what the server does with each request.
+    const serve = (failing = []) => {
+      log = [];
+      open = 't1';
+      supabase.functions.invoke.mockImplementation(async (_fn, { body }) => {
+        if (body.op === 'issue') {
+          if (open) log.push(`close ${open}`);
+          open = 't2';
+          log.push('issue t2');
+          return { data: { ok: true, ticket_id: 't2' }, error: null };
+        }
+        if (failing.length > 0) {
+          log.push(`verify ${body.ticket_id} ${failing.shift()}`);
+          return { data: null, error: new Error('offline') };
+        }
+        const paid = open === body.ticket_id;
+        if (paid) open = null;
+        log.push(`verify ${body.ticket_id} ${paid ? 'paid' : 'closed'}`);
+        return { data: { ok: paid, replay: !paid }, error: null };
+      });
+    };
+
+    it('is asked for once what is waiting has been sent', async () => {
+      signIn('anna');
+      serve(['failed']);
+      await verifyHouseResult('t1', ACTIONS, 'anna');
+      await expect(requestVerifiedHouseDeal(input(1), 'anna')).resolves.toMatchObject({ ticket_id: 't2' });
+      expect(log).toEqual(['verify t1 failed', 'verify t1 paid', 'issue t2']);
+      await settled();
+    });
+
+    // A board left by Menu and opened again has a slot of its own, and does
+    // not wait for the send the last one left in flight.
+    it('waits for a result whose first send is still out', async () => {
+      signIn('anna');
+      serve();
+      supabase.functions.invoke.mockReturnValueOnce(new Promise(() => {}));
+      verifyHouseResult('t1', ACTIONS, 'anna');
+      await requestVerifiedHouseDeal(input(2), 'anna');
+      expect(log).toEqual(['verify t1 paid', 'issue t2']);
+    });
+
+    it('comes all the same when what is waiting fails again', async () => {
+      signIn('anna');
+      serve(['failed', 'failed']);
+      await verifyHouseResult('t1', ACTIONS, 'anna');
+      await expect(requestVerifiedHouseDeal(input(3), 'anna')).resolves.toMatchObject({ ticket_id: 't2' });
+      expect(log).toEqual(['verify t1 failed', 'verify t1 failed', 'close t1', 'issue t2']);
+    });
+
+    it('is not held up by another account\'s result, nor by a bonus', async () => {
+      const waiting = [
+        { ticketId: 'berts', actions: ACTIONS, owner: 'bert', at: Date.now() },
+        { ticketId: 't0', owner: 'anna', at: Date.now(), paid: true },
+      ];
+      localStorage.setItem(HOUSE_QUEUE_KEY, JSON.stringify(waiting));
+      signIn('anna');
+      serve();
+      open = null;
+      supabase.rpc.mockReturnValue(new Promise(() => {}));
+      await requestVerifiedHouseDeal(input(4), 'anna');
+      expect(log).toEqual(['issue t2']);
+      expect(queued()).toEqual(waiting);
+    });
+  });
+
   // The deal asked for is kept until a board takes it, so that a remount gets
   // the same one. Left by one account and found by the next, whose starter
   // deck is the same, it dealt the newcomer a fight on the first one's ticket.

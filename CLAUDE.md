@@ -716,12 +716,17 @@ older. `GameBoard.twoTabs.test.jsx` pins it.
 **So does its server ticket.** A fight the server dealt is paid by a replay
 (`src/lib/houseClient.js`), and the server knows a ticket only to the account
 it was issued to. The deal is asked for, and the result sent, for the account
-dealt for, never under another's session. A result the server has not answered
-waits in localStorage (`terrible-teddies-house-reward`) under that account,
-each account with its own cap, for three days at most: the server prunes the
-ticket by then. The next fight's deal closes the ticket of the one before, so
-what is waiting goes out at the sign-in (`useHouseRewards`), not when the
-board's chunk loads.
+dealt for, never under another's session. A result is put in localStorage
+(`terrible-teddies-house-reward`) under that account before it is sent, each
+account with its own cap, and goes once the server has answered. Until then it
+is sent again after a wait that doubles, up to an hour, for three days at most
+from when it was put there: the server prunes the ticket by then. A result sent
+twice is paid once (`apply_verified_house_reward` locks the ticket and answers
+with the first receipt). The next fight's deal closes the ticket of the one
+before, so a deal sends what is waiting first (`requestVerifiedHouseDeal`), and
+the sign-in does too (`useHouseRewards`), for a player who opens no fight. The
+Coin Doubler's and the night's share is a second call on the paid ticket; the
+row stays, marked `paid`, until that is answered.
 
 **Summoning sickness.** A creature cannot attack on the turn it arrives. It
 enters stamped `summoningSick` (shown as "Warming Up") and both per-turn flags

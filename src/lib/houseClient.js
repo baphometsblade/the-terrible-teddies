@@ -2,11 +2,13 @@
 // blocking the table. A result waits on this device, under the account that
 // fought it, from before it is sent until the server has answered: a missing
 // session, a down function, or a ticket still inside the floor is asked again
-// later. The server pays once. A ladder fight that never locked a deal does not
-// come through here: the board falls back to the attested report.
+// later. The server pays once. A ladder fight that never locked a deal does
+// not come through here: the board falls back to the attested report.
 
 import { supabase } from '@/utils/supabaseClient';
-import { HOUSE_QUEUE_KEY, maySendResult, readHouseQueue, REWARD_RETRY_MS } from '@/lib/rewardTicket';
+import {
+  HOUSE_QUEUE_KEY, houseRewardsWaiting, maySendResult, readHouseQueue, REWARD_RETRY_MS,
+} from '@/lib/rewardTicket';
 import { claimVerifiedFightBonus } from '@/lib/coinGrantClient';
 import { sessionIsFor } from '@/lib/gemCharge';
 
@@ -58,11 +60,18 @@ async function invoke(body, forUserId) {
  * being played. The answer is kept until a board takes it (consumeHouseDeal),
  * so a remount gets the same one, but only for the account that asked: two
  * players here can have the same starter deck.
+ *
+ * A new ticket closes the account's last one on the server, unpaid if nobody
+ * has redeemed it, so a result still waiting is sent first. If that fails too
+ * the fight is dealt all the same.
  */
 export function requestVerifiedHouseDeal(input, forUserId = null) {
   const key = JSON.stringify([forUserId, input || {}]);
   if (inflight && inflight.key === key && !inflight.consumed) return inflight.promise;
-  const promise = invoke({ op: 'issue', ...input }, forUserId).catch(() => null);
+  const promise = (async () => {
+    if (houseRewardsWaiting(forUserId)) await flushHouseRewards({ force: true }).catch(() => {});
+    return invoke({ op: 'issue', ...input }, forUserId);
+  })().catch(() => null);
   inflight = { key, consumed: false, promise };
   return promise;
 }
@@ -123,8 +132,8 @@ async function sendResult({ ticketId, actions, owner }, forUserId) {
   } catch {
     data = null;
   }
-  // Not answered, or the fight was over inside the floor: asked again later,
-  // off the path that deals the next fight.
+  // Not answered, or the fight was over inside the floor: asked again after a
+  // wait, and before the next deal.
   if (!data || data.reason === 'early' || data.reason === 'slow') {
     retryLater(ticketId);
     return data;
@@ -161,7 +170,8 @@ function askForBonus(ticketId, forUserId) {
 /**
  * Send what is waiting for the account signed in here, and only that: another
  * account's results stay for its own next sign-in. Called after the retry
- * wait, as the page hides, and at each sign-in (useHouseRewards).
+ * wait, before a deal, as the page hides, and at each sign-in
+ * (useHouseRewards).
  */
 export async function flushHouseRewards({ force = false } = {}) {
   const session = await currentSession();
