@@ -2,7 +2,31 @@ import { describe, it, expect, vi } from 'vitest';
 import { BOOTH, BOOTH_MAX, pickBooth } from './booth';
 import { boothRemark, COMMENTATOR_PROMPT, OPPONENT_PERSONA, noteBooth } from './boothAi';
 
-const BANNED = /no consent|forced entry|forced submission|no safe word|kids go to sleep|children's companion|bearly legal|guard cub/i;
+// Archive floor lines a later import must not land. The live booth is
+// scanned against the same list. Consent-positive copy ("Not without a
+// safe word, honey!") must keep passing, so the check names the punchlines
+// rather than the words "safe word" or "consent" on their own.
+const BANNED = /no[- ]consent|forced entry|forced submission|no safe words?|safety word|safe word stays on the bar|doesn'?t care about consent|takes what it wants|playground to the bedroom|kids go to sleep|children'?s companion|bearly legal|guard cub|\bviolator\b|consensual just went out the window|no safe word will save/i;
+
+const ARCHIVE_FLOOR = [
+  'Taking those bears from the playground to the bedroom!',
+  'Time to show them what those bears do after the kids go to sleep!',
+  "From children's companion to adult entertainment in one mode switch!",
+  "That teddy doesn't care about consent - it takes what it wants!",
+  "That bear knows there's no safe word in this battle!",
+  'No safe words allowed in this mode!',
+  'Taking off the safety word for this round!',
+  'Entering the no-consent zone of battle!',
+  'Safe, sane, and consensual just went out the window!',
+  'No Consent',
+  'Forced Entry',
+  'Forced Submission',
+  'No Safe Word',
+  'Violator',
+  'Bearly Legal',
+  'No safe word will save you from the punishment {name} has planned.',
+  'Guard Cub',
+];
 
 describe('booth lines', () => {
   it('keeps every line short, unique, and clear of the floors', () => {
@@ -17,6 +41,21 @@ describe('booth lines', () => {
         }
       }
     }
+  });
+
+  it('rejects the archive floor phrases a later import could land', () => {
+    for (const line of ARCHIVE_FLOOR) {
+      expect(line, line).toMatch(BANNED);
+    }
+  });
+
+  it('keeps the consent-positive booth lines', () => {
+    expect(BOOTH.naughty.turn).toContain('Not without a safe word, honey!');
+    expect(BOOTH.naughty.turn).toContain('Consent is sexy. So is the uppercut.');
+    expect(BOOTH.nasty.turn).toContain('Marks you asked for. Marks you got.');
+    expect(BOOTH.nasty.turn).not.toContain('Safe word stays on the bar. The rest does not.');
+    expect(BOOTH.nasty.turn).not.toContain('Will make you submit in ways you never thought possible.');
+    expect(BOOTH.nasty.turn).not.toContain("Will tear into you without mercy until you're leaking stuffing everywhere.");
   });
 
   it('still carries lines from both old games', () => {
