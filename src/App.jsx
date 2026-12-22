@@ -19,6 +19,7 @@ import { applyPageTitle } from './lib/pageTitle';
 import { useGameStore, ALL_CARDS } from './stores/gameStore';
 import { fetchServerGemBalance, ensurePlayerProfile, isSupabaseConfigured } from './utils/supabaseClient';
 import { useRehydrateOnFocus } from './hooks/useRehydrateOnFocus';
+import { useSocialDialog } from './hooks/useSocialDialog';
 import { useAnalyticsIdentity } from './hooks/useAnalyticsIdentity';
 import { bindSaveToUser } from './lib/saveBinding';
 
@@ -307,21 +308,16 @@ function AppScreens() {
   const [shopTab, setShopTab] = useState('packs');
   const [showBattlePass, setShowBattlePass] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
-  const [showSocial, setShowSocial] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    return new URLSearchParams(window.location.search).has('duel');
-  });
-  const [socialTab, setSocialTab] = useState('');
+  // The ladder, and what this opening of it is for (a dare link's challenger,
+  // the room, a brawl's receipt): closed through closeSocial, which forgets it.
+  const {
+    showSocial, duelCode, socialTab, socialReceipt, openSocial, closeSocial, setSocialReceipt,
+  } = useSocialDialog();
   const [pendingFriend] = useState(() => {
     if (typeof window === 'undefined') return '';
     return captureFriendInvite(window.location.href, window.sessionStorage);
   });
-  const [duelCode, setDuelCode] = useState(() => {
-    if (typeof window === 'undefined') return '';
-    return new URLSearchParams(window.location.search).get('duel') || '';
-  });
   const [brawl, setBrawl] = useState(null);
-  const [socialReceipt, setSocialReceipt] = useState(null);
   const [showChallenges, setShowChallenges] = useState(false);
   const [showDaily, setShowDaily] = useState(false);
   const seasonSnap = useSeasonSnapshot();
@@ -356,7 +352,7 @@ function AppScreens() {
   const closeAllDialogs = () => {
     setShowTutorial(false); setShowCardPacks(false); setShowPlayerStats(false);
     setShowSettings(false); setShowDailyRewards(false); setShowShop(false);
-    setShowBattlePass(false); setShowLeaderboard(false); setShowSocial(false); setShowChallenges(false); setShowDaily(false);
+    setShowBattlePass(false); setShowLeaderboard(false); closeSocial(); setShowChallenges(false); setShowDaily(false);
     setShowWardrobe(false);
   };
   const [purchaseSessionId, setPurchaseSessionId] = useState(null);
@@ -371,16 +367,15 @@ function AppScreens() {
       .then(({ reportLadderResult }) => reportLadderResult(matchId, won, undefined, taunt))
       .then((receipt) => { if (receipt) setSocialReceipt(receipt); })
       .catch(() => setSocialReceipt({ ok: false, reason: 'unreachable' }));
-  }, []);
+  }, [setSocialReceipt]);
   const noteVerifiedBrawl = useCallback((matchId, receipt, taunt) => {
     import('./lib/social/client')
       .then(({ finishVerifiedLadder }) => finishVerifiedLadder(matchId, receipt, taunt))
       .then((row) => { if (row) setSocialReceipt(row); })
       .catch(() => setSocialReceipt({ ok: false, reason: 'unreachable' }));
-  }, []);
+  }, [setSocialReceipt]);
   const startBrawl = useCallback((spec) => {
-    setSocialReceipt(null);
-    setShowSocial(false);
+    closeSocial();
     setShowLeaderboard(false);
     setDailySpec(null);
     setBrawl({
@@ -389,14 +384,14 @@ function AppScreens() {
       onVerified: (receipt, taunt) => noteVerifiedBrawl(spec.matchId, receipt, taunt),
     });
     navigateTo('game');
-  }, [navigateTo, reportBrawl, noteVerifiedBrawl]);
+  }, [navigateTo, closeSocial, reportBrawl, noteVerifiedBrawl]);
   const leaveBrawl = useCallback(() => {
     const wasBrawl = Boolean(brawl);
     setBrawl(null);
     setDailySpec(null);
     navigateTo('menu');
-    if (wasBrawl) setShowSocial(true);
-  }, [brawl, navigateTo]);
+    if (wasBrawl) openSocial();
+  }, [brawl, navigateTo, openSocial]);
 
   // A route from one dialog to another: close the first, and open the next
   // once the first has finished leaving (the dialogs' AnimatePresence reports
@@ -665,16 +660,10 @@ function AppScreens() {
     else if (action === 'shop') openShop();
     else if (action === 'rewards') setShowDailyRewards(true);
     else if (nightly) setShowDaily(true);
-    if (duel) {
-      setDuelCode(duel);
-      setShowSocial(true);
-    }
-    if (social === 'room') {
-      setSocialTab('room');
-      setShowSocial(true);
-    }
+    if (duel) openSocial({ code: duel });
+    if (social === 'room') openSocial({ tab: 'room' });
     window.history.replaceState({}, '', window.location.pathname);
-  }, [session, navigateTo]);
+  }, [session, navigateTo, openSocial]);
 
   // An invite link auto-friends once the account exists. The code is captured
   // before any effect strips the address. A missing migration is a no-op.
@@ -689,8 +678,7 @@ function AppScreens() {
         if (dead) return;
         clearFriendInvite(window.sessionStorage);
         if (!result?.ok) return;
-        setSocialTab('room');
-        setShowSocial(true);
+        openSocial({ tab: 'room' });
         toast({
           queue: true,
           title: 'You are in',
@@ -699,7 +687,7 @@ function AppScreens() {
       })
       .catch(() => {});
     return () => { dead = true; };
-  }, [session?.user?.id, pendingFriend, toast]);
+  }, [session?.user?.id, pendingFriend, toast, openSocial]);
 
   // Presence is a separate chunk. It publishes only after the pals migration
   // answers, and only to friends.
@@ -943,7 +931,9 @@ function AppScreens() {
                     ref={pubRef}
                     initialCode={pubCode}
                     onLeave={() => { setPubCode(''); navigateTo('menu'); }}
-                    onGhost={(ticket) => startBrawl(ticket)}
+                    // A ghost fight leaves the pub as well: the invite the
+                    // player arrived with goes, as onLeave has it.
+                    onGhost={(ticket) => { setPubCode(''); startBrawl(ticket); }}
                   />
                 </Suspense>
               </DialogErrorBoundary>
@@ -1079,13 +1069,13 @@ function AppScreens() {
                   <Leaderboard
                     key="leaderboard"
                     onClose={() => setShowLeaderboard(false)}
-                    onOpenLadder={() => routeTo(setShowLeaderboard, () => setShowSocial(true))}
+                    onOpenLadder={() => routeTo(setShowLeaderboard, () => openSocial())}
                   />
                 )}
                 {showSocial && (
                   <SocialHouse
                     key="house-ladder"
-                    onClose={() => setShowSocial(false)}
+                    onClose={closeSocial}
                     onStartBrawl={startBrawl}
                     initialCode={duelCode}
                     initialTab={socialTab}

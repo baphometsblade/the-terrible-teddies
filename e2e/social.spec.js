@@ -132,3 +132,100 @@ test.describe('house ladder on a narrow phone', () => {
     expect(overflow).toBe(false);
   });
 });
+
+// A dare link (?duel=CODE), a room link (?social=room) and a brawl's receipt
+// are each what one opening of the ladder is for. They used to stay with it:
+// until a reload, every later opening landed on the old challenger, or in the
+// room, or read the last brawl out again.
+test.describe('the ladder opened by a link', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  const DARE = 'bbbbbbbbbb';
+  const ladder = (page) => page.getByRole('dialog', { name: 'The ladder' });
+  const expectOn = (page, tab) => expect(ladder(page).getByRole('tab', { name: tab, exact: true }))
+    .toHaveAttribute('aria-selected', 'true', SLOW);
+  const closeLadder = async (page) => {
+    await ladder(page).getByRole('button', { name: 'Close the ladder' }).click();
+    await expect(ladder(page)).toHaveCount(0);
+  };
+  // From the menu, the long way round, to the player's own standing.
+  const reopen = async (page) => {
+    await page.getByRole('button', { name: 'Rankings', exact: true }).click();
+    await page.getByRole('button', { name: 'The ladder', exact: true }).click();
+    await expectOn(page, 'Your card');
+    await expect(ladder(page).getByRole('button', { name: 'Show it off' })).toBeVisible(SLOW);
+  };
+
+  // The challengers' cards asked for, by code.
+  let asked;
+  test.beforeEach(async ({ page }) => {
+    asked = [];
+    await stubSupabase(page);
+    await page.route('**/rest/v1/rpc/my_social', (route) => route.fulfill({ json: standing }));
+    await page.route('**/rest/v1/rpc/weekly_board', (route) => route.fulfill({ json: week }));
+    await page.route('**/rest/v1/rpc/public_card', (route) => {
+      asked.push(route.request().postDataJSON()?.p_code);
+      return route.fulfill({
+        json: [{
+          username: 'DreadBear', tier: 'Barfly', rating: 1050, peak_rating: 1100,
+          wins: 3, losses: 2, week_wins: 1, week_losses: 2, week_delta: -8,
+          label: 'Saved deck', is_me: false,
+        }],
+      });
+    });
+    await seedSignedIn(page);
+  });
+
+  test('a dare link opens Brawls on the challenger once, and the next opening is the player\'s own card', async ({ page }) => {
+    await page.goto(`/?duel=${DARE}`);
+    await expect(ladder(page)).toBeVisible(SLOW);
+    await expectOn(page, 'Brawls');
+    await expect(ladder(page).getByLabel('Their code')).toHaveValue(DARE, SLOW);
+    await expect.poll(() => asked).toContain(DARE);
+
+    await closeLadder(page);
+    const before = asked.length;
+    await reopen(page);
+    await ladder(page).getByRole('tab', { name: 'Brawls', exact: true }).click();
+    await expect(ladder(page).getByLabel('Their code')).toHaveValue('');
+    expect(asked).toHaveLength(before);
+  });
+
+  test('a room link opens the room once, and the next opening is the player\'s own card', async ({ page }) => {
+    await page.goto('/?social=room');
+    await expect(ladder(page)).toBeVisible(SLOW);
+    await expectOn(page, 'The room');
+    await page.keyboard.press('Escape');
+    await expect(ladder(page)).toHaveCount(0);
+    await reopen(page);
+  });
+
+  test('a brawl taken from a dare link comes back to the card with its receipt, which is read out once', async ({ page }) => {
+    await page.route('**/rest/v1/rpc/open_challenge', (route) => route.fulfill({
+      json: {
+        ok: true, match_id: '33333333-3333-4333-8333-333333333333', rival_name: 'DreadBear',
+        label: 'Saved deck', deck: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        rival_rating: 1050, your_rating: 1100, kind: 'challenge',
+      },
+    }));
+    await page.route('**/rest/v1/rpc/report_ladder_result', (route) => route.fulfill({
+      json: { ok: true, won: false, delta: -8, tier: 'Getting Handsy', rating: 1092, rival_name: 'DreadBear' },
+    }));
+    await page.goto(`/?duel=${DARE}`);
+    await expect(ladder(page).getByLabel('Their code')).toHaveValue(DARE, SLOW);
+    await ladder(page).getByRole('button', { name: 'Take this code' }).click();
+    await expect(page.getByRole('log').getByText('DreadBear stepped out.')).toBeVisible(SLOW);
+    await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
+
+    await page.getByRole('button', { name: '← Menu' }).click();
+    await page.getByRole('dialog', { name: 'Leave this battle?' })
+      .getByRole('button', { name: 'Concede — counts as a loss' }).click();
+    const receipt = ladder(page).getByText('They finished. -8 on the ladder. Now Getting Handsy, 1092.');
+    await expect(receipt).toBeVisible(SLOW);
+    await expectOn(page, 'Your card');
+
+    await closeLadder(page);
+    await reopen(page);
+    await expect(receipt).toHaveCount(0);
+  });
+});

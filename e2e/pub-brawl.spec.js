@@ -1,7 +1,7 @@
 // Two browsers, one mocked bar. The mock runs the real engine in this process.
 // CI has no local Supabase; the edge-function tests cover admission, and this
 // drives the screens a pair of players actually touch.
-import { expect, test, REF, stubSupabase, seedSignedIn } from './helpers/session.js';
+import { expect, test, REF, stubSupabase, seedSignedIn, SLOW } from './helpers/session.js';
 import { DOOR_KEY, doorRecord } from '../src/lib/door.js';
 import { CONSENT_KEY, consentRecord } from '../src/lib/consent.js';
 import { createMatch, projectFor, replay, stateHash } from '../src/lib/combat/engine.js';
@@ -227,4 +227,42 @@ test('pub brawl lobby is centred on desktop and fits cleanly on a phone', async 
     }
     await ctx.close();
   }
+});
+
+// Leaving the pub drops the invite the player arrived with. A ghost fight is a
+// way out too, and used to leave the old code waiting in the field.
+test('an invite link\'s code is gone from the pub after a ghost fight', async ({ page }) => {
+  await stubSupabase(page);
+  await page.route('**/functions/v1/pvp-queue', (route) => {
+    const { op } = route.request().postDataJSON() || {};
+    return route.fulfill({
+      json: op === 'leave' ? { ok: true } : { ok: true, status: 'waiting', offerGhost: true, rating: 1000 },
+    });
+  });
+  await page.route('**/rest/v1/rpc/draw_ghost', (route) => route.fulfill({
+    json: {
+      ok: true, match_id: '33333333-3333-4333-8333-333333333333', rival_name: 'DreadBear',
+      label: 'Saved deck', deck: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+      rival_rating: 1050, your_rating: 1000, kind: 'ghost',
+    },
+  }));
+  await seedSignedIn(page);
+  await page.goto('/?pub=PUBCODE1');
+  await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible(SLOW);
+
+  await page.getByRole('button', { name: 'Pub Brawl' }).click();
+  await expect(page.getByLabel('Invite code')).toHaveValue('PUBCODE1', SLOW);
+  await page.getByRole('button', { name: 'Take a stool' }).click();
+  await page.getByRole('button', { name: 'Nobody human. Fight a ghost.' }).click(SLOW);
+  await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
+  await page.getByRole('button', { name: '← Menu' }).click();
+  await page.getByRole('dialog', { name: 'Leave this battle?' })
+    .getByRole('button', { name: 'Concede — counts as a loss' }).click();
+
+  // Every ladder brawl ends at the ladder.
+  const ladder = page.getByRole('dialog', { name: 'The ladder' });
+  await ladder.getByRole('button', { name: 'Close the ladder' }).click(SLOW);
+  await expect(ladder).toHaveCount(0);
+  await page.getByRole('button', { name: 'Pub Brawl' }).click();
+  await expect(page.getByLabel('Invite code')).toHaveValue('', SLOW);
 });
