@@ -40,11 +40,12 @@ Three things ship by three routes, and they do not arrive together.
 
 The workflow runs on a push to `main` that touches `supabase/migrations/**`,
 `supabase/functions/**`, `supabase/config.toml`, `scripts/deploy-supabase.sh`,
-the workflow file or one of the thirty `src/` files the functions bundle (the
-match engine and what it imports, the replay codec, the reward table; the
-workflow lists them under `on.push.paths`, and `src/utils/deployScripts.test.js`
-fails, naming the file, when one the functions import is missing from the
-list), and on a manual dispatch. Its `migrate` job runs first and its
+the workflow file or one of the forty-two `src/` files the functions bundle (the
+match engine and what it imports, the replay codec, the reward table, and what
+`verify-house-reward` replays a fight with; the workflow lists them under
+`on.push.paths`, and `src/utils/deployScripts.test.js` fails, naming the file,
+when one the functions import is missing from the list), and on a manual
+dispatch. Its `migrate` job runs first and its
 `functions` job waits for it, so a run that happens puts the SQL in before the
 functions. Its own header warns that GitHub Actions on this account may be
 billing-locked and says to run the script locally when it is; the repository's
@@ -73,7 +74,10 @@ the script runs `functions deploy` with no name, so every directory under
 among them, and so does a run that one of those `src/` files started. `replay`
 is in every such run: it bundles the replay codec and, through it, the match
 engine, so the server walks a stored night with the engine of its last deploy,
-not with the one in a player's open tab. `create-checkout-session` answers 503
+not with the one in a player's open tab. `verify-house-reward` is the same for
+a fight: it replays a ladder fight on the house engine it was deployed with,
+and the deal names the engine version it was dealt on (How a ladder fight is
+paid, below). `create-checkout-session` answers 503
 "Gem shop opening soon" to every Buy unless the project secret
 `PAYMENT_PROVIDER` is `stripe`, so if Stripe is selling today, set that secret
 before any run that deploys functions (`docs/payments-ccbill.md`, "Stripe is
@@ -88,7 +92,7 @@ one query, in filename order, and skips a file whose name (the part after the
 timestamp) the project has already recorded. The first file the project
 refuses stops the run: the files before it stay applied and the ones after it
 have not run. A file of the series below can be sent again (Running a file
-again, below, has the one trap), so the repair is to fix the cause and run the
+again, below, has the traps), so the repair is to fix the cause and run the
 script again. Whether the dashboard's SQL editor records pasted SQL in the
 migration history is Supabase's behaviour, not this repository's, and nothing
 here confirms it. `--dry-run` prints the names the script would send, and a file
@@ -103,21 +107,38 @@ baseline, in filename order, so a run that reaches the series has first sent
 whatever else is pending before it. Among the files dated `20261212` that are
 not in the series, a run also sends `110000` to `110200` (the unique payment
 reference, restoring exactly what a reversal took, the battle result brakes),
-`120000` to `120400` (Pub Brawl) and `160000` (the push allowlist). A project
-that has not run the script for longer has older files pending too: `--dry-run`
-lists exactly what a run would send.
+`120000` to `120400` (Pub Brawl) and `160000` (the push allowlist). After the
+series it sends the nine files from `20261214120000` to `20261222130100`, the
+server-authoritative economy: house, practice and ladder fights replayed by
+`verify-house-reward`, coins paid by the database, the save held to the
+account's ledgers, the Pub Brawl clock's idle skip, and the export that carries
+what the database now keeps. A project that has not run the script for longer
+has older files pending too: `--dry-run` lists exactly what a run would send.
 
 One of the files outside the series, `20261212110000`, can refuse on live data.
 It builds a unique index over `purchases.payment_intent` and stops if the table
 already repeats a reference; `docs/payments-ccbill.md` section 8 has the
 read-only query to run before the merge. The run stops at the first file the
 project refuses, and the `functions` job needs the `migrate` job, so a refusal
-there leaves `20261212140000` onwards unapplied (`170000` and `180000` with it)
-and no function deployed, `replay` and `send-push` included, while the new
-client is already live; `20261212100000` sorts before it and has gone in. That
+there leaves `20261212140000` onwards unapplied (`170000` and `180000`, and the
+nine economy files, with it) and no function deployed, `replay`, `send-push`
+and `verify-house-reward` included, while the new client is already live;
+`20261212100000` sorts before it and has gone in. That
 is the "missing, new client live" column below, with nothing in the game to say
 why. The repair is to fix the cause and run the workflow or the script again: it
 carries on from the refused file.
+
+The script orders files by name, and the economy files and the files dated
+`20261212` were written apart. A project that holds the economy files up to
+`20261222120000` and none of the files dated `20261212` has those pending, and a
+run applies them on top of the economy files it already holds: `20261212110200`
+puts the older `sync_battle_result` over the one `20261215190000` wrote, until
+`20261222130000` puts the current one back, and `20261212150300` writes an
+export that does not carry the economy until `20261222130100` replaces it. Both
+of those come last in the same run, so a run that finishes ends on the right
+bodies. One that stops in between leaves the older `sync_battle_result`, which
+takes the client's word for the win and for its coins, so finish it rather than
+leave it half done.
 
 The table says what a player meets if a series file is missing while the new
 client is live (the usual order, because Vercel goes first) and what an old tab
@@ -205,14 +226,26 @@ second time, the fill answers `missing`, the function reports that to Sentry as
 
 A person can send a file twice: the repair for a first text above is exactly
 that, and the script sends a pasted file again. Measured on a scratch
-Postgres 16 that held every migration, the twenty-one files dated `20261212`
-run again in filename order left the catalogue (every function body and its
-grants, every policy) as it was, and each of them run alone did the same with
-one exception. `20261212140000` puts its own `replay_share(uuid, text)` back
-over the one `20261212140100` defines, which is the same function without the
-50-night cap, the pace and the `auth` answer for a signed-out caller. So a file
-is run again together with the files after it, in filename order, and
-`140000` is never run on its own; if it was, run `140100` again.
+Postgres 16 that held every migration through `20261212180000`, the
+twenty-one files dated `20261212` run again in filename order left the
+catalogue (every function body and its grants, every policy) as it was, and
+each of them run alone did the same with one exception. `20261212140000` puts
+its own `replay_share(uuid, text)` back over the one `20261212140100` defines,
+which is the same function without the 50-night cap, the pace and the `auth`
+answer for a signed-out caller. So a file is run again together with the files
+after it, in filename order, and `140000` is never run on its own; if it was,
+run `140100` again.
+
+That measurement predates the economy files, and two of the twenty-one now have
+a later definition of a function they write (read from the files, not
+measured). `20261212110200` writes `sync_battle_result`, which `20261214120000`,
+`20261215190000` and `20261222130000` write again, and `20261212150300` writes
+`export_my_data`, which `20261222130100` writes again. Run alone over the whole
+chain, either puts its older body back: for `110200` the one that takes the
+client's word for the win and for its coins, for `150300` an export without
+`rewards.coin_grants` and `rewards.server_economy`. The rule is `140000`'s:
+repeat a range to the end, in filename order, never one of these files by
+itself.
 
 Rows are outside that measurement, and the files that write any are written to
 find nothing the second time: `20261212140000` says in its header that its one
@@ -449,6 +482,18 @@ at runtime with no build error, and nothing tests the list.
 - Dare a pal from the pals list: "Slide into their DMs. Well, their deck."
   deals a ghost brawl now, and "Say it to their face" records a live dare
   (see Dares).
+- Fight a ghost on **Brawls**: "A stranger" draws a saved deck, "Take this
+  code" takes a dare link's, and the pals who left a deck out are listed above
+  them. Pub Brawl offers the same draw ("Nobody human. Fight a ghost.") once its
+  queue has waited 20 seconds with nobody to match, and starts the fight with
+  the deck's cards in hand, as the ladder does. How the result reaches the
+  rating is in How a ladder fight is paid.
+- Arrive at the ladder by a link: a dare link (`/?duel=<code>`) opens
+  **Brawls** on that challenger, and a room link (`/?social=room`, which is also
+  what a ping's tap opens) or a taken invite opens **The room**. The end of a
+  brawl brings its receipt back to **Your card**, shown once. Each is news for
+  one opening (`useSocialDialog`): closing the ladder forgets it, so the next
+  opening, however it is made, lands on the player's own card.
 - Follow someone by their dare code (the Room has a field and a Follow
   button). "Who you follow" lists them, each with a "Drop" button that ends the
   follow, and the nights they have left open to followers appear under "From
@@ -503,6 +548,92 @@ says exactly that, and it must not say live play is closed, because Pub Brawl is
 on the menu. When a live room can be opened from a dare, either fulfil the open
 rows or replace the live branch of `challenge_friend`, and change the notice
 with it.
+
+### How a ladder fight is paid
+
+A ladder fight is a `ladder_matches` row (kind `queue`, `challenge` or `cup`)
+opened against a copy of the ghost's deck. A player has one open at a time, and
+one nobody finished in 45 minutes expires. A match is paid once, by one of two
+paths, and which one is settled when the fight starts, by whether the server
+locked a deal for it.
+
+**Replayed** (`20261215120000_ladder_ghost_replay.sql` and the
+`verify-house-reward` function). The board asks the function for a ticket,
+naming the match and the deck the player sat down with. The function reads the
+match under the caller's id (it has to be theirs, open, and carry its deck
+copy, else `match`), refuses a deck that the starters and the account's cloud
+save do not between them hold (`deck`), has `issue_reward_ticket('ladder')` draw
+a seed as the player, and has `lock_reward_deal` (service role only) store the
+deal: both decks as catalogue ids, the match id, the ghost's deck copy,
+difficulty `normal`, the standard rule and the engine version the fight is dealt
+on. `prepareLadderDeal` (`src/lib/ladderDeal.js`) builds that deal, and the
+function builds it again from the stored copy before it replays, so the
+opposing cards are the copy on the match and never a list the client names; the
+board reads the same file to tell which path a fight is on (`ladderResultPath`).
+The board plays the fight from the seed. When it ends the board posts its
+action log (400 moves at most; walking away is a concede in it) and the
+function plays it again from the locked seed. A log that is not legal or
+does not finish pays nothing. One that does is booked by
+`apply_verified_house_reward`, which for a ladder ticket calls
+`ladder_book_result` (the rating, the win or the loss, the match closed as
+`reported`) and touches no coin. The ticket keeps a hash of the log and not the
+log, so a second post finds the receipt and pays nothing. A result the server
+cannot take yet (`early`, `slow`, or no answer) waits on the device
+(`terrible-teddies-house-reward`, four at most) and is sent again after 16
+seconds and whenever the tab hides.
+
+**Attested.** A client with no locked deal (a bundle from before this path, a
+function that is not deployed or will not lock, a deck the account's save does
+not hold) plays the ghost cards it was given and ends with
+`report_ladder_result(match, won)`, and the server takes its word, within the
+limits below. This is the old report, kept for clients that still send it; the
+SQL marks the branch `TODO(ladder-legacy)` for removal once cached bundles are
+gone. A match whose deal is locked is not paid this way: `report_ladder_result`
+answers `unverified` to any result but a walk-away, books a walk-away
+(`forfeit_open_match`) as one loss and closes the ticket so that the replay
+cannot add a win to it, and answers the receipt of a match already booked.
+
+Both paths book through `ladder_book_result` (service role only), which holds
+the limits. A result counts only once the fight is 15 seconds old, the floor
+(`early` before that, and the client sends again after 16). A forfeit is the
+exception: `report_ladder_result` with its forfeit flag, which is what "Call it a
+loss" sends (`forfeit_open_match`), is booked as a loss at once, with a locked
+deal or without one, because the flag only ever makes a result a loss and so
+cannot skip the floor on a win. A concede inside a replayed log is not a forfeit
+in that sense: the replay books it as an ordinary result, and it waits for the
+floor. A player's 25th won result of a UTC day closes the match `capped` with no
+rating moved. A fight moves a rating by at most 32, a day gains at most 80 and
+loses at most 80, and a rating stays between 100 and 2400. The pace is 10
+results in 10 minutes (`social_result`), asked of `consume_rate_limit` for the
+player being booked (`20261215130000`): the replayed path reaches the function
+as the service role, where `auth.uid()` is null, and `20261215120000` as it
+stands asks `social_rate_limit`, which reads it, so a project that holds that
+file and not the hotfix refuses every replayed result (the function answers
+`pay`).
+
+`verify-house-reward` has `verify_jwt = true` and no secret of its own: it reads
+`ALLOWED_ORIGIN` and `DENO_ENV`, the two the Pub Brawl functions read, and what
+the platform injects. With `ALLOWED_ORIGIN` not naming the site, the browser's
+call is refused by CORS and every ladder fight takes the attested path. Closed
+tickets are kept 30 days, so that a repeat finds its receipt, and open ones
+nobody redeemed go after 2: the nightly `reward-ticket-prune` job (04:40 UTC)
+does it, and the migration schedules it when `pg_cron` is installed and says in
+a NOTICE that it did not when it is not.
+
+| File or function | Missing, new client live | Applied, old tab still open |
+| --- | --- | --- |
+| `verify-house-reward`, or `20261214120000` and `20261215120000` | No ticket can be issued, so the board plays the ghost cards it was given and reports its own result: the attested path, with its limits. Nothing in the game says so. | The old tab never asks the function. It reports its own result, which pays as the attested path for a match with no locked deal. |
+| `20261215130000`, with `20261215120000` applied | A locked deal is replayed and then refused (`pay`), so the fight books nothing and the ladder shows no receipt. The match stays open until it expires or the player walks away from it. | No change. |
+
+Which of the two files the project holds, read-only. The first column reads `t`
+once `20261215120000` is in. The second reads `t` once `20261215130000` is too,
+`f` while only the first file is, and is empty when the function does not exist:
+
+```sql
+SELECT
+  to_regprocedure('public.ladder_book_result(uuid,uuid,boolean,boolean)') IS NOT NULL AS f1215120000_ladder_replay,
+  strpos(pg_get_functiondef(to_regprocedure('public.ladder_book_result(uuid,uuid,boolean,boolean)')), 'consume_rate_limit') > 0 AS f1215130000_book_rate_limit_user;
+```
 
 ### Blocking
 
@@ -609,6 +740,17 @@ with `bad`; before `20261212140000` it was read as public and given a link.
 Followers can watch tells the player "Anyone who follows you can watch this
 from their feed. Your friends follow you, unless they have dropped you."
 
+A failure the bar has no line for (a server error, no network) says what failed
+and no more: "Could not share this night right now." for Followers can watch,
+"Could not create a share link right now." for Share the night, and "Could not
+update star right now." for the star, which changes only when the bar's answer
+is not a refusal. A night that does not open says "That night is not yours to
+watch." for any answer without a log except `incompatible`, which says "This
+night was dealt by an older engine. It will not play back."; "Could not reach
+the bar for that tape. Try again in a moment." is for a call that is rejected
+outright. The player is a modal dialog (`useDialog`): Escape and the system
+Back close it, Tab stays inside it, and focus goes back to where it was.
+
 The shelf and the paces:
 
 | Action | Rule, and what the game says |
@@ -621,12 +763,20 @@ The shelf and the paces:
 
 A night with no star and no code is ordinary. It stays while it is inside the
 last 50 ordinary nights of either player in it, and the nightly `replay-prune`
-sweep removes the rest. The sweep is scheduled by
-`supabase/ops/pub_brawl_schedule.sql`, which is not a migration, so the deploy
-script does not run it. If `pg_cron` is installed,
-`SELECT jobname, schedule FROM cron.job;` shows whether it is scheduled. A save
-also prunes the saver's own nights; since `20261212140200` it ranks only those,
-where it used to rank everyone's.
+sweep removes the rest. The sweep is scheduled in two places.
+`20261214235900_pvp_timeout_cheap_cron.sql` schedules it (with `pvp-timeout` and
+the nightly `cron-detail-prune`) when `pg_cron` is installed. When it is not, the
+migration schedules none of the three and says so in one NOTICE, "pg_cron is not
+installed; pvp-timeout and cron-detail-prune were not scheduled", which does not
+name `replay-prune`: the same early return skips it too.
+`supabase/ops/pub_brawl_schedule.sql`, which is not a migration and which the
+deploy script does not run, installs `pg_cron` and `pg_net` and schedules the
+same jobs. Either way the call reads two Vault secrets and posts to the function
+with the cron secret (the ops file's header names them), and without them it
+only logs `pvp cron vault secrets missing`.
+`SELECT jobname, schedule FROM cron.job;` shows whether the jobs are scheduled.
+A save also prunes the saver's own nights; since `20261212140200` it ranks only
+those, where it used to rank everyone's.
 
 ### Taking a deck off the bar
 
@@ -807,7 +957,16 @@ The sections are `account`, `email`, `exported_at`, `player`, `save`, `gems`,
 `discord_servers` (a count), `followers` (a count), `following`,
 `friend_requests`, `friends`, `gangs`, `invites_made`, `invites_taken`,
 `linked_logins`, `referred_by`, `referrals_made` (a count) and
-`reports_filed`. Three rules decide what a row gives:
+`reports_filed`. `rewards` holds the reward `tickets` (kind, when issued and
+redeemed, won, counted), the `retention_marks` and `party_doors` the account has
+claimed, `coin_grants` (what the database has paid: `state`, the daily streak
+and its shield with the last daily and battle dates; `grants`, each daily,
+morning, night or fight grant with its period and coins; `doubler`, the two
+times of each Coin Doubler window) and `server_economy` (`accepted` and
+`anchored_at`: the amounts the account's own books accept, which is the copy of
+the save's amounts the server corrects every upload against).
+
+Three rules decide what a row gives:
 
 1. Never another person's identity. Pals, rivals, opponents and the people a
    request or report names appear by display name only. Rows that exist
@@ -816,9 +975,11 @@ The sections are `account`, `email`, `exported_at`, `player`, `save`, `gems`,
    declined request the player sent is left out too, because the game never
    tells the sender.
 2. Never a secret or a capability. No invite, dare, replay share or referral
-   code, no reward ticket id, queue claim token or pack receipt nonce, no push
-   endpoint beyond its host, no payment-processor reference or checkout link,
-   no Discord server hash (the count stays) and no provider user id.
+   code, no reward ticket id, queue claim token, pack receipt nonce or Coin
+   Doubler nonce, no push endpoint beyond its host, no payment-processor
+   reference or checkout link, no Discord server hash (the count stays), no
+   provider user id and no integrity mark or ledger mark of the server's copy
+   of the save's amounts.
 3. The player's own record in full. A table with only the player's own columns
    goes out as the row less its owner column, so a column added later is
    exported without anyone remembering it. A table that points at other
@@ -830,12 +991,18 @@ The sections are `account`, `email`, `exported_at`, `player`, `save`, `gems`,
 The file says what it leaves out: "Other players appear by display name only.
 Left out on purpose: keys, codes and links that open something (invites,
 dares, replay shares, referral and reward tickets), payment-processor
-references, device endpoints beyond their host, move-by-move replay logs, and
-the identity of anyone who blocked, reported or followed you."
+references, device endpoints beyond their host, move-by-move replay logs, the
+identity of anyone who blocked, reported or followed you, and the house's own
+bookkeeping about the amounts it corrected (integrity marks and its correction
+log)."
 
-Three account-keyed tables are not exported on purpose: `push_debounce`,
-`push_hourly` and `pvp_views` (and the two without a foreign key, `pvp_actions`
-and `rate_limits`). Two guards keep the file complete as the schema grows.
+Four account-keyed tables are not exported on purpose: `push_debounce`,
+`push_hourly`, `pvp_views` and `save_tamper_log` (and the two without a foreign
+key, `pvp_actions` and `rate_limits`). `save_tamper_log` is the house's own
+record of the uploads it corrected and why, which would only show a forger where
+the line is; the amounts it corrected to are exported under
+`rewards.server_economy`. Two guards keep the file complete as the schema
+grows.
 `scripts/check-migrations.sh`, in the CI job `migrations`, fails when a table
 with a foreign key to `auth.users` is neither read by `export_my_data` nor
 named in its `v_skipped` list, when a skipped table is read after all, when a
@@ -852,7 +1019,25 @@ file. A download from a server that lacks `20261212150300` says "Your copy is
 ready. A file download has started, and the same text is below. This copy does
 not hold <the missing parts>, which the server cannot hand over yet.", naming
 the parts of the sentence above the button that the file lacks (`shortOf` in
-`AccountData.jsx`).
+`AccountData.jsx`). It looks only for the sections, so a server that has
+`20261212150300` and not `20261222130100` hands over `rewards` without
+`coin_grants` and `server_economy`, and the page says nothing about it.
+
+Deleting the account (`delete_my_account`, as `20261212120100` defines it) is
+more than removing the sign-in row, because several places hold the player with
+no foreign key behind them. Before the row goes, the function deletes the
+account's `rate_limits` and `pvp_actions` rows and the `push_debounce` rows that
+name it as the actor, clears its id from the `ladder_players` rows that name it
+as a rival and from the stored result of its Pub Brawl matches, and puts "A
+former regular" in its place on the `pvp_slips` of those matches. After the row
+goes, `pvp_close_orphans()` finishes the matches that were left with one seat.
+The foreign keys carry the rest. That includes the reward tickets and, since the
+economy files, the database's own books of the account's economy:
+`coin_grant_state`, `timed_coin_grants`, `coin_doubler_spans`, `economy_wallet`
+and `save_tamper_log` are each keyed to `auth.users` with `ON DELETE CASCADE`.
+`economy_mac_key`, the one row holding the key the server signs its copy with,
+is not an account's, and no client role can read it. A sale stays, with the
+account taken off it (`purchases.user_id` is `ON DELETE SET NULL`).
 
 ### Rate limits
 
@@ -902,6 +1087,8 @@ invite."
 | Report | 5 a day | `social_rate_limit` | `social_report` |
 | Dare (`challenge_friend`) | 12 an hour | `social_rate_limit` | `social_challenge` |
 | Ladder tickets (`ladder_issue`, `draw_ghost`, `open_challenge`) | 8 in 10 minutes | `social_rate_limit` | `social_ticket` |
+| Ladder result (`report_ladder_result`, and the booking of a replayed one) | 10 in 10 minutes | `social_rate_limit` for a match that is not the caller's; `consume_rate_limit`, with the figures written in `ladder_book_result`, for the booking | `social_result` |
+| Reward ticket for a ladder fight (`issue_reward_ticket`) | 30 in 10 minutes, `PT429`. The same count serves house and practice fights. | `consume_rate_limit`, with the figures written in the function | `reward_ticket` |
 | Appear offline | 20 an hour | `social_rate_limit` | `social_presence` |
 | Remember Discord servers | 6 an hour | `social_rate_limit` | `social_guilds` |
 | Publish a deck | 6 an hour | `social_rate_limit` | `social_publish` |
@@ -917,7 +1104,10 @@ taunt, referral, rival, lineup and result limits, and the push ones
 (`docs/PUSH_SETUP.md`); `check_rate_limit` holds the checkout, battle result,
 pack, shortcut and account-data limits, the data download among them.
 `replay_throttle` (`20261212140100_replay_caps.sql`, callable by the service
-role only) holds the two replay keys and answers false for any other.
+role only) holds the two replay keys and answers false for any other. All three
+count through `consume_rate_limit`, which no client role can call. A function
+that carries its own figures calls it directly, as `ladder_book_result` and
+`issue_reward_ticket` do, so these key tables do not grow.
 
 ## 8. If a button is missing or a message looks wrong
 
@@ -941,11 +1131,16 @@ role only) holds the two replay keys and answers false for any other.
 | A gang called "The House", or a deck labelled "Admin", is accepted | `20261212170000` is not applied. |
 | Creating a gang or leaving a deck on the bar answers "The ladder is not open on this server yet." | `20261212170000` was applied without `20261212150100`: it calls `social_name_reserved`, which does not exist, and the client reads the missing function as an unready server. Apply `20261212150100` (a run of the script sends it first; a project that ran `170000` by hand ahead of it needs the earlier file by hand too). |
 | Creating a gang answers "That name is spoken for" | The name passes for the house (see Names). Expected. |
+| A ladder fight ends and the rating did not move | Look at the match in `ladder_matches` (`status`, `won`, `delta`) and its ticket in `reward_tickets` (kind `ladder`, the match id inside `deal`; a `proof_hash` means the replay paid it). The usual causes: the fight was under 15 seconds old (the client sends again after 16); the player's day already held 24 won results (`capped`: the match closes and no rating moves); the replay was refused, either a log that does not play or `pay` (`20261215130000` is not applied); or a win was reported by hand for a match whose deal is locked (`unverified`). See How a ladder fight is paid. |
+| Every ladder fight is paid the attested way | No ticket in `reward_tickets` carries a `deal` for the matches: `verify-house-reward` is not deployed, or `20261214120000` and `20261215120000` are not applied, so no ladder ticket can be issued, or the browser's call is refused by CORS because `ALLOWED_ORIGIN` does not name the site, or the player's deck holds a card the account's saved copy does not list (`deck`). The board then plays the ghost cards it was given and reports its own result, within the attested limits, and nothing in the game says so. |
+| A ghost fight ends before it starts with "The deck would not lock. The fight is a loss." | The server locked a deal, and the board could not find every card of it in its own catalogue (a browser still on a bundle older than the server's card tables would do it). The board concedes the fight, and the replay books it as a loss. |
 | Stop sharing answers "The bar could not stop that share." | `20261212140400` is not applied, or the `replay` function is older than it. |
+| A share or a star answers "Could not share this night right now.", "Could not create a share link right now." or "Could not update star right now." | The bar had no line for what went wrong: the network failed, or the `replay` function answered an error the game does not word (`server`, `auth`, `bad`, `missing`). The two refusals it does word say so (`full` and `slow`, above). |
 | No "Watch it back" on the result slip | The night was not stored: the `replay` function is not deployed, was deployed before the SQL, or refused the save, and the game ignores that. |
 | A star or share answers "The bar will not keep any more nights for you." | The player already keeps 50 nights. Unstar a night that never had a code, or Stop sharing one that is not starred. |
 | The name field snaps back to the old name and an amber line gives a reason, for instance "That name is spoken for" or "Username must be 2 to 20 characters" | The server judged the name and refused it (reserved, or the wrong length or characters). The old name is back on the device too. Pick another. |
 | "Name saved on this device. It has not reached the leaderboard yet. Save it again in a moment to try once more." | Nothing judged the name: the player was signed out or offline, or the server answered with something that is not a rule (a missing function, a rejected token, a failure). The name stays on the device and the leaderboard keeps the old one. Saving again is the retry, and renames are not paced. The console logs "Error setting username:" with the cause. |
 | Download my data says "This copy does not hold" some parts | `20261212150300` is not applied. |
+| The downloaded file has no `coin_grants` or `server_economy` under `rewards`, and the page says nothing | `20261222130100` is not applied (the page checks the sections, not what is inside them). |
 | Download my data answers "Downloads are limited to 3 an hour. Wait up to an hour, then try again." | Three downloads an hour (`data_export`), counted from the first of them. |
 | A player asks to undo a block | **Blocked**, further down the pals panel: "Unblock" beside the name. It lifts the block and nothing else, and the stool and the follows do not come back. No Blocked section means the player has blocked nobody, or `20261212180000` is not applied, or the list could not be read. If both players blocked each other, the pair stays closed until the other lifts theirs too. |

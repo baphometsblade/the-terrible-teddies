@@ -123,7 +123,7 @@ anything.
 | 6 | Prove the address header with the throwaway function: steps 1 to 5. | Section 7 | Nothing. |
 | 7 | Set the salt, the allowlist and `DENO_ENV=production` in one command. | Section 1, second command | Nothing: the form is not live and the web build is not on `ccbill`. |
 | 8 | Prove it on the real function and with a CCBill test sale: steps 6 and 7, and the signed test posts of section 6. | Sections 7 and 6 | Nothing. |
-| 9 | The gate is met (A, or all of B). Promote the FlexForm to live, then build the shop with `VITE_PAYMENT_PROVIDER=ccbill`. | Section 4 step 5, then section 5 | The Buy buttons appear: the till is open. |
+| 9 | The gate is met (A, or all of B), and every migration is in, `20261222120000_save_allowance.sql` among them. Promote the FlexForm to live, then build the shop with `VITE_PAYMENT_PROVIDER=ccbill`. | Section 2 (the table and the query after it), section 4 step 5, then section 5 | The Buy buttons appear: the till is open. |
 | 10 | The live check: the smallest bundle, a real card. | End of section 6 | |
 
 Steps 4 and 5 do not depend on the merge. If step 4 lists `CCBILL_SALT`
@@ -234,15 +234,16 @@ migration files newer than its baseline, its second (which needs the first)
 deploys every function, taking each one's `verify_jwt` from
 `supabase/config.toml`. It starts on a push to `main` that touches
 `supabase/migrations/`, `supabase/functions/`, `supabase/config.toml`,
-`scripts/deploy-supabase.sh`, the workflow file or one of the thirty `src/`
+`scripts/deploy-supabase.sh`, the workflow file or one of the forty-two `src/`
 files the functions bundle (the match engine and the card tables it deals from,
 the Pub Brawl views and lines, the replay codec, the daily reward table and the
-login streak; `src/utils/deployScripts.test.js` walks the functions' imports
-and fails, naming the file, when one is missing from the workflow's list), and
-by hand from the Actions tab. A push that changes only `docs/`, or `src/` files
-outside that list, starts nothing. The two CCBill functions import nothing from
-`src/`, but a run deploys every function, so a change to one of those thirty
-files redeploys `ccbill-webhook` and `ccbill-checkout` unchanged, which changes
+login streak, and what `verify-house-reward` replays a fight with;
+`src/utils/deployScripts.test.js` walks the functions' imports and fails,
+naming the file, when one is missing from the workflow's list), and by hand
+from the Actions tab. A push that changes only `docs/`, or `src/` files outside
+that list, starts nothing. The two CCBill functions import nothing from `src/`,
+but a run deploys every function, so a change to one of those forty-two files
+redeploys `ccbill-webhook` and `ccbill-checkout` unchanged, which changes
 nothing for a buyer. That workflow may be billing-locked, so open the Actions
 tab rather than assuming it ran. From a laptop with
 `SUPABASE_ACCESS_TOKEN` set, `npm run deploy:supabase -- --dry-run` lists what
@@ -258,6 +259,7 @@ What each piece does when it arrives alone, and what a player sees meanwhile:
 | `PAYMENT_PROVIDER=stripe` secret, only if Stripe is selling | Before this version of `create-checkout-session`. Harmless at any time: a version that does not read it ignores it. | Without it that function is shut. | Every Stripe Buy fails with "Gem shop opening soon". Nothing is charged. Payments already taken still settle, since the Stripe webhook does not read it. |
 | Migration `20261212110000`, the unique payment reference | Run the read-only query in section 8 before the merge. The migration refuses to apply over duplicate references and changes nothing, but a refusal stops the whole deploy run at that file (below). Safe before or after either version of the webhook: both answer a refused row with 500. | Not applied: a repeated subscription id credits again. | Nothing. |
 | Migration `20261212110100`, `gems_reversed` and the restore for a deleted account | Safe before or after the functions: both reversal functions keep their signatures and grants. The file was edited after it was first committed (the first text lacked the deleted-account branch of `restore_gem_purchase`), and the deploy script applies a name once and skips it after, so a project that applied the first text keeps it. Check with the read-only query further down this section; if its third column reads `false`, run the current file by hand in the SQL editor. It is one `ADD COLUMN IF NOT EXISTS`, two `CREATE OR REPLACE FUNCTION`s and the same grants, and no later migration defines either function, so running it alone puts nothing older back. | Not applied: a won Stripe dispute restores the whole bundle even if the reversal took less. First text only: a won dispute for a sale whose account was deleted raises 23502 inside `restore_gem_purchase`, `stripe-webhook` answers 500 "Restoration failed" and Stripe sends the event again, while the row stays `disputed`. | Nothing, until a reversal. Nobody is left to see a restore that failed for a deleted account. |
+| Migration `20261222120000`, the gem books follow the save | Before the till opens. It changes no signature (`get_player_save` and `put_player_save` take the arguments they took, `put_player_save` answers what it did, and `get_player_save`'s answer gains `gems_settled` and `writes`), so it is safe before or after the web bundle, and a client from before it keeps working. `DEPLOYMENT.md` has a section for this file, with the check to run first (whether any purchase exists yet). | Not applied: the account's save keeps its gem books (`lastSyncedServerGems`, `pendingGemCharges`, `gemDebt`) as they stood at its first save (the file's header says they were frozen there), so the next device to read it credited old purchases again, and a debt a reversal left on one device did not follow the account. The client works around that (`countedGems` in `src/lib/cloudSave.js` reads the balance after taking the account's save, then the save again to see that nothing landed between), and a server that answers `gems_settled` makes the count unnecessary. | Nothing, until the account is opened on a second device. |
 | `ccbill-webhook`, and the second secrets command of section 1 (the salt, `CCBILL_WEBHOOK_IPS`, `DENO_ENV`) | The function arrives with the deploy, whatever the secrets are. The second command goes on at step 6 of section 7, in one command, so the function is never salted without its allowlist. Check the list's entries before the deploy that carries the entry rule (the paragraphs below this table). | No salt: every post answers 500 `Webhook not configured`. Salt and `DENO_ENV=production` with no list: the same 500. A list holding an entry that is not an IPv4 address or an IPv4 block written address/1-32, in any environment: the same 500, and the log names the entry. A list, with a header the platform does not set: 403 on every post, and the log reads `no client address`. Salt set and neither the list nor `DENO_ENV=production`: the digest alone, as the first version of the function did. A refused post credits nothing; how CCBill redelivers one is its own rule and is not in this repository. | Nothing while the till is shut. With it open, a buyer who paid sees "Still waiting on CCBill" after about ten minutes, and the gems arrive at their next sign-in once a post has landed. |
 | Web build with `VITE_PAYMENT_PROVIDER=ccbill`, and the FlexForm's promotion to live | Last, the form first: after the gate, the secrets and the functions. | Built before them, the Buy buttons show and `ccbill-checkout` cannot sign a link (503). Unset, the Shop says "Gem shop opening soon". | A "Checkout Failed" toast reading "Couldn't start checkout. You haven't been charged — please try again." Nothing is charged. |
 | The return watch (section 4), part of the web bundle | Needs nothing on the server. | A browser still on an older bundle says nothing on a return from CCBill: the gems arrive the same way and are read at its next sign-in. | Nothing, or the notices of section 4. |
@@ -312,11 +314,12 @@ log prints the project's message, then `<file> failed with HTTP <code>`); the
 workflow's `functions` job needs its `migrate` job, so it does not start. A
 refusal at `20261212110000` therefore leaves every later migration unapplied
 (`20261212110100` and `110200`, the Pub Brawl files `120000` to `120400`, the
-replay and social files `140000` to `150300`, the push allowlist `160000`, and
-the last two, `170000` and `180000`) and every function undeployed,
-`ccbill-webhook`, `replay` and `send-push` among them, while the new web bundle
-is already live. The files before it, `20261212100000` among them, stay
-applied.
+replay and social files `140000` to `150300`, the push allowlist `160000`, the
+last two of that day, `170000` and `180000`, and the nine economy files from
+`20261214120000` to `20261222130100`, `20261222120000_save_allowance.sql` among
+them) and every function undeployed, `ccbill-webhook`, `replay`, `send-push` and
+`verify-house-reward` among them, while the new web bundle is already live. The
+files before it, `20261212100000` among them, stay applied.
 After a fix, run the workflow again (it can be started by hand from the Actions
 tab) or `npm run deploy:supabase`: it skips what the project has recorded and
 carries on from the refused file. `docs/SOCIAL_SETUP.md` says what a player
@@ -337,6 +340,13 @@ SELECT
       AND column_name = 'gems_reversed') AS gems_reversed,
   (strpos(pg_get_functiondef(to_regprocedure('public.restore_gem_purchase(text)')),
           'v_user_id IS NOT NULL') > 0) AS restore_for_deleted_account;
+```
+
+And one for `20261222120000`, which the till waits for (step 9 of "The order to
+do it in"). It reads `t` once the file is in and `f` before it:
+
+```sql
+SELECT to_regprocedure('public.economy_settle_gems(jsonb,bigint)') IS NOT NULL AS gem_books_follow_the_save;
 ```
 
 By hand, the functions are deployed with the CLI. `ccbill-webhook` takes
@@ -415,7 +425,8 @@ the smaller of the account's server balance and the gems the purchase granted,
 with the balance row locked so that a shortcut bought at the same moment cannot
 slip between the read and the debit. It writes that figure to
 `purchases.gems_reversed` (migration `20261212110100`). Gems already spent on
-server-recorded shortcuts are not there to take, and the game turns what the
+server-recorded shortcuts, or on a Coin Doubler day (`extend_coin_doubler`, 25
+gems from the same balance), are not there to take, and the game turns what the
 player's save cannot cover into gems owed (`gemDebt`), paid off from the next
 gems that arrive. Only a `disputed` row can be restored, by
 `restore_gem_purchase`, which gives back exactly `gems_reversed`, clears it and
@@ -503,9 +514,10 @@ already has to say. Things that hold, and things that do not:
   received and never promise a time.
 - The watch reads the account's balance, not the payment. Gems that arrive from
   another route in the same ten minutes can be announced as this payment, and a
-  reconcile that credits the purchase first (a Shop shortcut's receipt does)
-  leaves the watch nothing to find, so it can end on "Still waiting" with the
-  gems already on the account.
+  credit that lands first (another tab's reconcile does it, and so can a Shop
+  shortcut's receipt, for the bought gems its own charge went through) leaves
+  the watch nothing to find, so it can end on "Still waiting" with the gems
+  already on the account.
 - A stale visit to a bare `/?purchase=success` (a bookmark, a pasted link, the
   browser history) starts a watch for a payment that never happened: "Checking
   your payment", then "Still waiting on CCBill" about ten minutes later. The
