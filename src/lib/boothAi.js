@@ -1,8 +1,11 @@
-// Optional Gemini remark for the booth. The browser never holds a Gemini
-// key and never calls Google: it asks the booth-remark edge function, which
-// keeps GEMINI_API_KEY on the server. Anything else — no session, a missing
-// function, a refusal, a line that fails the booth floors — returns a canned
-// booth line. A turn never waits on the network.
+// Optional Gemini remark for the booth, in a build made with VITE_BOOTH_AI=1.
+// Any other build sends nothing and does not carry the request at all.
+//
+// The browser never holds a Gemini key and never calls Google: it asks the
+// booth-remark edge function, which keeps GEMINI_API_KEY on the server.
+// Anything else (no session, a missing function, a refusal, a line that fails
+// the booth floors) returns a canned booth line. A turn never waits on the
+// network.
 
 import { pickBooth } from './booth';
 import { acceptBoothLine } from './boothFilter';
@@ -11,18 +14,26 @@ import { COMMENTATOR_PROMPT, OPPONENT_PERSONA } from './boothPrompt';
 export { COMMENTATOR_PROMPT, OPPONENT_PERSONA };
 
 let proxyQuiet = false;
+// Requests in a row that failed without an answer to read.
+let unanswered = 0;
 // Bumped when the fight ends or the board leaves, so a late reply cannot
 // land in the next log.
 let boothEpoch = 0;
 
-function proxyMissing(error) {
+// Whether to stop asking until the page is loaded again. A 404 says the
+// function is not there, but a page seldom hears it: the browser asks first
+// with a preflight, a missing function refuses that, and what is left looks
+// the same as a dropped connection. So two of those in a row will do.
+function shouldGoQuiet(error) {
   const status = error?.context?.status ?? error?.status;
   if (status === 404) return true;
-  const message = String(error?.message || '');
-  return /booth-remark/i.test(message) && /not found|404/i.test(message);
+  unanswered = Number.isFinite(status) ? 0 : unanswered + 1;
+  return unanswered >= 2;
 }
 
 async function defaultInvoke(body) {
+  // Written out in full: Vite only drops what follows if it can read this.
+  if (import.meta.env.VITE_BOOTH_AI !== '1') return null;
   if (proxyQuiet) return null;
   try {
     const { supabase } = await import('../utils/supabaseClient.js');
@@ -34,15 +45,15 @@ async function defaultInvoke(body) {
     if (!sessionData?.session?.access_token) return null;
     const { data, error } = await supabase.functions.invoke('booth-remark', { body });
     if (error) {
-      // A dropped connection, an expired token, or a 5xx is this turn only.
-      // A missing function is the rest of the page.
-      if (proxyMissing(error)) proxyQuiet = true;
+      // An expired token or a 5xx is this turn only.
+      if (shouldGoQuiet(error)) proxyQuiet = true;
       return null;
     }
+    unanswered = 0;
     if (data?.unconfigured) proxyQuiet = true;
     return data ?? null;
   } catch (error) {
-    if (proxyMissing(error)) proxyQuiet = true;
+    if (shouldGoQuiet(error)) proxyQuiet = true;
     return null;
   }
 }
@@ -109,5 +120,6 @@ export function retireBooth() {
 /** Test hook: forget a quiet proxy between cases. */
 export function resetBoothProxy() {
   proxyQuiet = false;
+  unanswered = 0;
   boothEpoch = 0;
 }

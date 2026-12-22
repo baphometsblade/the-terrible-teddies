@@ -188,8 +188,17 @@ npx supabase functions deploy create-checkout-session
 npx supabase functions deploy stripe-webhook --no-verify-jwt
 # Optional booth commentator. JWT stays on. Without GEMINI_API_KEY the
 # function answers { line: null } and the battle log stays on canned lines.
+# The game only asks it when built with VITE_BOOTH_AI=1.
 npx supabase functions deploy booth-remark
 ```
+
+The booth commentator has never been run against the real model. Before
+switching it on: check that `BOOTH_MODEL` (`boothGuard.js`) is a model a new
+Google project may call and that 50 output tokens leave room for a line after
+any thinking it does; put a daily cap on calls per account and in all (the
+function only spaces them 1.5 s apart, per server instance) and a hard budget
+on the Google project; and read Google's use policy on sexual content, which
+is what the brief asks for.
 
 Deploy the migrations **before** the functions. The webhook calls
 `restore_gem_purchase`, which only exists once `20260905000000` (narrowed by
@@ -308,7 +317,8 @@ Set environment variables (Project → Settings → Environment Variables):
 | `VITE_POSTHOG_KEY` | optional analytics |
 | `VITE_SITE_URL` | optional: the site's public address (`https://your-domain.com`), for the link-preview tags |
 | `VITE_SUPPORT_EMAIL` | optional: a support address the purchase screens offer, with the Stripe reference |
-| `VITE_BOOTH_HEAT` | optional: `nasty` selects the rougher booth pool. Unset uses naughty. The commentator stays canned unless `booth-remark` is deployed with `GEMINI_API_KEY`. |
+| `VITE_BOOTH_HEAT` | optional: `nasty` selects the rougher booth pool. Unset uses naughty. |
+| `VITE_BOOTH_AI` | optional: `1` makes the booth ask `booth-remark` for a line each turn. Leave it unset unless that function is deployed with `GEMINI_API_KEY`. Unset, nothing is sent and the booth stays canned. |
 
 `VITE_SITE_URL` is what makes a shared link show its picture: Open Graph and X
 need absolute URLs, so the build writes `og:url`, `og:image` (with its size

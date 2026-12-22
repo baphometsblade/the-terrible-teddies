@@ -10,6 +10,7 @@ import {
   corsHeaders,
   geminiHeaders,
   geminiRequestBody,
+  modelText,
   readRemarkRequest,
   remarkFromModel,
 } from "./boothGuard.js";
@@ -65,10 +66,19 @@ serve(async (req) => {
       body: JSON.stringify(geminiRequestBody(asked.situation, asked.heat)),
       signal: controller.signal,
     });
-    if (!res.ok) return json({ line: null }, 200, headers);
+    if (!res.ok) {
+      console.error(`booth-remark: Gemini answered ${res.status}`);
+      // A key or a model it will not serve is the same next turn: stop asking.
+      const unconfigured = [400, 401, 403, 404].includes(res.status);
+      return json({ line: null, ...(unconfigured ? { unconfigured } : {}) }, 200, headers);
+    }
     const data = await res.json();
+    if (!modelText(data)) {
+      console.error(`booth-remark: no text, finishReason ${data?.candidates?.[0]?.finishReason ?? "none"}`);
+    }
     return json(remarkFromModel(data), 200, headers);
-  } catch {
+  } catch (error) {
+    console.error(`booth-remark: ${error instanceof Error ? error.name : "failed"}`);
     return json({ line: null }, 200, headers);
   } finally {
     clearTimeout(timer);

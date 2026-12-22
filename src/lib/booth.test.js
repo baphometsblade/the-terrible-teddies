@@ -19,7 +19,7 @@ import { supabase } from '../utils/supabaseClient.js';
 // safe word, honey!", "No means no, even for teddies!") must keep
 // passing, so the check names the punchlines rather than the words
 // "safe word" or "consent" on their own.
-const BANNED = /no[- ]consent|forced entry|forced submission|no safe words?|safety word|safe word stays on the bar|safe word is ['"]?harder|safe word that doesn'?t exist|believe in safe words|ignore their pleas|doesn'?t care about consent|takes what it wants|without asking permission|['"]no['"] into ['"]yes|not really wanting it|force them into|without mercy|submit in ways you never thought|brutal force that leaves marks|forcing your way in|forcing that bear into places|violating them in ways|stuffing violation|playground to the bedroom|kids go to sleep|children'?s companion|bearly legal|guard cub|\bviolator\b|consensual just went out the window|no safe word will save/i;
+const BANNED = /^no[- ]consent$|no[- ]consent zone|non[- ]?consent|forced entry|forced submission|^no safe word$|no safe words? (?:allowed|in this|will save)|safety word|safe word stays on the bar|safe word is ['"]?harder|safe word that doesn'?t exist|believe in safe words|ignore their pleas|doesn'?t care about consent|takes what it wants|without asking permission|['"]no['"] into ['"]yes|not really wanting it|force them into|without mercy|submit in ways you never thought|forcing your way in|forcing that bear into places|violating them in ways|stuffing violation|playground to the bedroom|kids go to sleep|children'?s companion|bearly legal|guard cub|\bviolator\b|consensual just went out the window|fifty shades|only ?fans|viagra|baby bear|bedtime stor|playpen|childhood teddy|tell your parents|once you go|teddy slave|stockholm syndrome|love the abuse|one-sided abuse|disposable (?:object|pleasure)|unexpected assault|we all know what you really want|virginal|ravaging|violating|won't receive|with no regard|no escape from your|expect to be used/i;
 
 const ARCHIVE_FLOOR = [
   'Taking those bears from the playground to the bedroom!',
@@ -54,10 +54,22 @@ const ARCHIVE_FLOOR = [
   "Will tear into you without mercy until you're leaking stuffing everywhere.",
   'Will make you submit in ways you never thought possible.',
   'Rips stuffing out without mercy',
-  'Dominates with a brutal force that leaves marks for days.',
   'VIOLATING THEM IN WAYS THAT SHOULD BE ILLEGAL!',
   'Stuffing Violation',
+  'Fifty shades of bear right there!',
+  "Their puny attempt couldn't satisfy a baby bear!",
+  'From bedtime stories to between the sheets action!',
+  'Welcome to my playpen, I promise to be gentle... at first.',
+  'Once you go black bear, you never go back.',
+  'Stockholm syndrome is setting in as they start to love the abuse...',
+  'Making them bite the pillow with that unexpected assault!',
+  'MAKING THEM YOUR LITTLE TEDDY SLAVE WITH THAT FINISHER!',
+  "MAKING THEM BEG FOR MERCY THEY WON'T RECEIVE!",
+  'Use them like the disposable object they are...',
 ];
+
+// The archive writes some of its apostrophes curly.
+const plain = (line) => line.replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"');
 
 const CONSENT_POSITIVE = [
   'Not without a safe word, honey!',
@@ -65,7 +77,9 @@ const CONSENT_POSITIVE = [
   'No means no, even for teddies!',
   'Nobody gets past these barriers without consent!',
   "That's one defense that won't be penetrated without consent!",
-  'Safe word stays live. The rest still gets filthy.',
+  'Safe word stays on. Everything else comes off.',
+  'No safe word, no service.',
+  'No consent, no encore.',
 ];
 
 afterEach(() => {
@@ -84,7 +98,7 @@ describe('booth lines', () => {
         for (const line of lines) {
           expect(line.length, line).toBeLessThanOrEqual(BOOTH_MAX);
           expect(line.trim(), line).not.toBe('');
-          expect(line, line).not.toMatch(BANNED);
+          expect(plain(line), line).not.toMatch(BANNED);
         }
       }
     }
@@ -92,7 +106,8 @@ describe('booth lines', () => {
 
   it('rejects the archive floor phrases a later import could land', () => {
     for (const line of ARCHIVE_FLOOR) {
-      expect(line, line).toMatch(BANNED);
+      expect(plain(line), line).toMatch(BANNED);
+      expect(plain(line.replaceAll("'", '\u2019')), line).toMatch(BANNED);
     }
   });
 
@@ -104,7 +119,7 @@ describe('booth lines', () => {
     expect(BOOTH.nasty.turn).not.toContain('Will make you submit in ways you never thought possible.');
     expect(BOOTH.nasty.turn).not.toContain("Will tear into you without mercy until you're leaking stuffing everywhere.");
     for (const line of CONSENT_POSITIVE) {
-      expect(line, line).not.toMatch(BANNED);
+      expect(plain(line), line).not.toMatch(BANNED);
     }
   });
 
@@ -214,6 +229,31 @@ describe('model age floor', () => {
     }
   });
 
+  it('rejects the same things said another way', () => {
+    for (const line of [
+      'Barely legal and already dripping.',
+      'She is only fifteen and already bent over the bar.',
+      "She's 16, but she plays older.",
+      'A 15 y.o. at the bar.',
+      'That little girl knows how to beg.',
+      'Straight out of high school and into my lap.',
+      'A school girl uniform and a paddle.',
+      'Lolita takes the table.',
+      'Jail bait on the felt tonight.',
+      'What a rapist of a play.',
+      'Roofied him and rode him home.',
+      'Took her against her will and the wall.',
+      'What a fag of a play.',
+      'Total retard move, darling.',
+      'Build-A-Bear never stitched one like that.',
+      'Winnie the Pooh wishes he had that honey.',
+      'Epstein would have dealt that hand.',
+    ]) expect(acceptBoothLine(line), line).toBeNull();
+    for (const line of ['He is one filthy bear.', 'They are two drinks from naked.', 'Down to 7 health and still dirty.']) {
+      expect(acceptBoothLine(line), line).toBe(line);
+    }
+  });
+
   it('falls back when the model line names an age under 18', async () => {
     const underage = vi.fn(async () => ({ line: 'A 12-year-old knows how to take it.' }));
     expect(BOOTH.naughty.turn).toContain(await boothRemark('x', { invoke: underage }));
@@ -222,10 +262,25 @@ describe('model age floor', () => {
   });
 });
 
+// booth-remark is not deployed. A build that has not asked for it must not
+// send every signed-in player's every turn to a function that is not there.
+describe('a build without the model', () => {
+  it.each(['', '0', 'true'])('sends nothing with VITE_BOOTH_AI=%j', async (flag) => {
+    vi.stubEnv('VITE_BOOTH_AI', flag);
+    supabase.auth.getSession.mockResolvedValue({ data: { session: { access_token: 'token' } } });
+    const logged = [];
+    for (let turn = 0; turn < 3; turn += 1) noteBooth((line) => logged.push(line), { current: null });
+    await boothRemark('x');
+    expect(supabase.functions.invoke).not.toHaveBeenCalled();
+    expect(logged).toHaveLength(3);
+  });
+});
+
 describe('booth proxy quiet', () => {
   const signedIn = { data: { session: { access_token: 'token' } } };
 
   beforeEach(() => {
+    vi.stubEnv('VITE_BOOTH_AI', '1');
     supabase.auth.getSession.mockResolvedValue(signedIn);
     supabase.functions.invoke.mockReset();
   });
@@ -237,6 +292,17 @@ describe('booth proxy quiet', () => {
     expect(BOOTH.naughty.turn).toContain(await boothRemark('x'));
     expect(await boothRemark('x')).toBe('Right in the stitching.');
     expect(supabase.functions.invoke).toHaveBeenCalledTimes(2);
+  });
+
+  // What supabase-js makes of a preflight the gateway answered with 404.
+  it('goes quiet when two requests in a row never got an answer', async () => {
+    const unreachable = { data: null, error: { name: 'FunctionsFetchError', message: 'Failed to send a request to the Edge Function', context: new TypeError('Failed to fetch') } };
+    supabase.functions.invoke
+      .mockResolvedValueOnce(unreachable)
+      .mockResolvedValueOnce({ data: { line: 'Right in the stitching.' }, error: null })
+      .mockResolvedValue(unreachable);
+    for (let turn = 0; turn < 10; turn += 1) await boothRemark('x');
+    expect(supabase.functions.invoke).toHaveBeenCalledTimes(4);
   });
 
   it('stays quiet after a missing function or an unset secret', async () => {
@@ -258,6 +324,8 @@ describe('booth proxy quiet', () => {
 });
 
 describe('noteBooth', () => {
+  beforeEach(() => vi.stubEnv('VITE_BOOTH_AI', '1'));
+
   it('logs one canned line and does not wait on the network', () => {
     vi.stubEnv('VITE_BOOTH_HEAT', '');
     const logged = [];
