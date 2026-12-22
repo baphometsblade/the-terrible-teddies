@@ -357,24 +357,26 @@ function AppScreens() {
 
   // A ladder result is attested once. The import stays off the boot path.
   // A locked deal is already paid by the replay; that receipt is shown here
-  // and is not reported again.
+  // and is not reported again. startBrawl takes both of these as the brawl
+  // starts, so `userId` is the account that fought it, whoever is here by the
+  // time the receipt is.
   const reportBrawl = useCallback((matchId, won, taunt) => {
     import('./lib/social/client')
       .then(({ reportLadderResult }) => reportLadderResult(matchId, won, undefined, taunt))
-      .then((receipt) => { if (receipt) setSocialReceipt(receipt); })
-      .catch(() => setSocialReceipt({ ok: false, reason: 'unreachable' }));
-  }, [setSocialReceipt]);
+      .then((receipt) => { if (receipt) setSocialReceipt(receipt, userId); })
+      .catch(() => setSocialReceipt({ ok: false, reason: 'unreachable' }, userId));
+  }, [setSocialReceipt, userId]);
   const noteVerifiedBrawl = useCallback((matchId, receipt, taunt) => {
     import('./lib/social/client')
       .then(({ finishVerifiedLadder }) => finishVerifiedLadder(matchId, receipt, taunt))
-      .then((row) => { if (row) setSocialReceipt(row); })
-      .catch(() => setSocialReceipt({ ok: false, reason: 'unreachable' }));
-  }, [setSocialReceipt]);
+      .then((row) => { if (row) setSocialReceipt(row, userId); })
+      .catch(() => setSocialReceipt({ ok: false, reason: 'unreachable' }, userId));
+  }, [setSocialReceipt, userId]);
   const startBrawl = useCallback((spec) => {
     closeSocial();
     // The ladder reopens as this brawl ends, a moment before its receipt
     // arrives. An older one still unread would be taken for it.
-    setSocialReceipt(null);
+    setSocialReceipt(null, userId);
     setShowLeaderboard(false);
     setDailySpec(null);
     setBrawl({
@@ -383,7 +385,7 @@ function AppScreens() {
       onVerified: (receipt, taunt) => noteVerifiedBrawl(spec.matchId, receipt, taunt),
     });
     navigateTo('game');
-  }, [navigateTo, closeSocial, setSocialReceipt, reportBrawl, noteVerifiedBrawl]);
+  }, [navigateTo, closeSocial, setSocialReceipt, userId, reportBrawl, noteVerifiedBrawl]);
   const leaveBrawl = useCallback(() => {
     const wasBrawl = Boolean(brawl);
     setBrawl(null);

@@ -221,7 +221,7 @@ describe("a brawl's receipt", () => {
     await boot(`/?duel=${DARE}`);
     // Taking the dare closes the ladder; the result comes in while it is shut.
     await run(() => social.closeSocial());
-    await run(() => social.setSocialReceipt(RECEIPT));
+    await run(() => social.setSocialReceipt(RECEIPT, 'ada'));
     await run(() => social.openSocial());
     expect(tab()).toBe('Your card');
     expect(status()).toContain('+12 on the ladder. Now Barfly, 1112.');
@@ -236,7 +236,7 @@ describe("a brawl's receipt", () => {
     await boot('/');
     await run(() => social.openSocial());
     await pressClose();
-    await run(() => social.setSocialReceipt(RECEIPT));
+    await run(() => social.setSocialReceipt(RECEIPT, 'ada'));
     await run(() => social.openSocial());
     expect(status()).toContain('+12 on the ladder.');
   });
@@ -246,7 +246,7 @@ describe("a brawl's receipt", () => {
   it('is kept for the next opening when the ladder failed to load', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     await boot('/');
-    await run(() => social.setSocialReceipt(RECEIPT));
+    await run(() => social.setSocialReceipt(RECEIPT, 'ada'));
     chunkFails = true;
     await run(() => social.openSocial());
     expect(dialog()).toBeNull();
@@ -266,7 +266,7 @@ describe("a brawl's receipt", () => {
     vi.mocked(loadSocial).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }))
       .mockReturnValueOnce(new Promise(() => {}));
     await boot('/');
-    await run(() => social.setSocialReceipt(RECEIPT));
+    await run(() => social.setSocialReceipt(RECEIPT, 'ada'));
     await run(() => social.openSocial());
     expect(status()).toBe('Counting who went home.');
     await pressClose();
@@ -278,20 +278,37 @@ describe("a brawl's receipt", () => {
 
   it('is kept when it lands on a ladder that has shown another, and only the read one goes', async () => {
     await boot('/');
-    await run(() => social.setSocialReceipt(RECEIPT));
+    await run(() => social.setSocialReceipt(RECEIPT, 'ada'));
     await run(() => social.openSocial());
     expect(status()).toContain('+12 on the ladder.');
-    await run(() => { social.closeSocial(); social.setSocialReceipt({ ...RECEIPT, delta: 7, match_id: 'm2' }); });
+    await run(() => { social.closeSocial(); social.setSocialReceipt({ ...RECEIPT, delta: 7, match_id: 'm2' }, 'ada'); });
     await run(() => social.openSocial());
     expect(status()).toContain('+7 on the ladder.');
   });
 
   it('is not read out to the next account', async () => {
     await boot('/');
-    await run(() => social.setSocialReceipt(RECEIPT));
+    await run(() => social.setSocialReceipt(RECEIPT, 'ada'));
     await signInAs(null);
     await signInAs('bo');
     await run(() => social.openSocial());
     expect(status()).toBe('');
+  });
+
+  // The report can be out for a while: a result the server calls early is sent
+  // again after a wait, and a slow connection adds its own.
+  it('that lands after the account has changed is not read out to the next one', async () => {
+    await boot('/');
+    await signInAs(null);
+    await signInAs('bo');
+    await run(() => social.setSocialReceipt(RECEIPT, 'ada'));
+    await run(() => social.openSocial());
+    expect(status()).toBe('');
+    await pressClose();
+
+    await run(() => social.setSocialReceipt({ ...RECEIPT, delta: 7, match_id: 'm2' }, 'bo'));
+    await run(() => social.setSocialReceipt(RECEIPT, 'ada'));
+    await run(() => social.openSocial());
+    expect(status()).toContain('+7 on the ladder.');
   });
 });

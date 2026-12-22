@@ -30,24 +30,33 @@ const arrivalOpening = () => {
  * still counting. It then waits for the next opening. SocialHouse says when
  * it has drawn one (`noteReceiptShown`).
  *
+ * `setSocialReceipt(receipt, forUid)` takes the account whose brawl it was. The
+ * report can be out long enough for someone else to have signed in here, and a
+ * receipt that comes in for an account that has gone is dropped.
+ *
  * @param {string | undefined} userId the signed-in account
  */
 export function useSocialDialog(userId) {
   const [opening, setOpening] = useState(arrivalOpening);
   // Apart from the opening, because a brawl's result comes in while the
   // ladder is shut, or in the moment after it reopens.
-  const [socialReceipt, setSocialReceipt] = useState(null);
+  const [socialReceipt, setReceipt] = useState(null);
   const shownReceipt = useRef(null);
+  const account = useRef(userId);
+  account.current = userId;
 
   const openSocial = useCallback((arrival) => setOpening((now) => ({ ...now, ...arrival })), []);
+  const setSocialReceipt = useCallback((receipt, forUid) => {
+    if (forUid === account.current) setReceipt(receipt);
+  }, []);
   const noteReceiptShown = useCallback((receipt) => { shownReceipt.current = receipt; }, []);
   const closeSocial = useCallback(() => {
     setOpening(null);
     // Only the one that was read: another may have come in since.
-    setSocialReceipt((now) => (now === shownReceipt.current ? null : now));
+    setReceipt((now) => (now === shownReceipt.current ? null : now));
   }, []);
   // An unread one can outlast its account's visit, and it is nobody else's.
-  useEffect(() => () => setSocialReceipt(null), [userId]);
+  useEffect(() => () => setReceipt(null), [userId]);
 
   return {
     showSocial: opening !== null,

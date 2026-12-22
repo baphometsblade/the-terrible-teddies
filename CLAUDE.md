@@ -445,7 +445,9 @@ the player has put it, and not while a dialog is open. The ladder
 a dare, a room link or a brawl's receipt is news for one opening, so closing it
 forgets what it was opened for. A receipt goes only once the ladder has drawn it
 (`noteReceiptShown`): one whose ladder failed to load, or was closed while it
-was still counting, waits for the next opening. `document.title`
+was still counting, waits for the next opening. It is shown only to the account
+whose brawl it was: one still unread, or not in yet, when that account signs out
+is dropped. `document.title`
 follows the screen (`SCREEN_TITLES` in App).
 
 index.html opts into `viewport-fit=cover` with a black-translucent status bar,
