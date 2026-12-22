@@ -69,6 +69,10 @@ verify_jwt = true
 [functions.verify-house-reward]
 verify_jwt = true
 
+# Optional booth commentator. The Gemini key stays on the server.
+[functions.booth-remark]
+verify_jwt = true
+
 # Retention. Same cron secret as the Pub Brawl clock.
 [functions.replay-prune]
 verify_jwt = false

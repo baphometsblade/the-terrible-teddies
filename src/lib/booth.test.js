@@ -1,8 +1,23 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
 import { BOOTH, BOOTH_MAX, pickBooth } from './booth';
-import { boothRemark, COMMENTATOR_PROMPT, OPPONENT_PERSONA, noteBooth } from './boothAi';
+
+vi.mock('../utils/supabaseClient.js', () => ({
+  supabase: {
+    auth: { getSession: vi.fn(async () => ({ data: { session: null } })) },
+    functions: { invoke: vi.fn() },
+  },
+}));
+
+import { boothRemark, COMMENTATOR_PROMPT, OPPONENT_PERSONA, noteBooth, resetBoothProxy } from './boothAi';
 
 const BANNED = /no consent|forced entry|forced submission|no safe word|kids go to sleep|children's companion|bearly legal|guard cub/i;
+
+afterEach(() => {
+  resetBoothProxy();
+  vi.unstubAllEnvs();
+});
 
 describe('booth lines', () => {
   it('keeps every line short, unique, and clear of the floors', () => {
@@ -46,53 +61,56 @@ describe('booth lines', () => {
 });
 
 describe('boothRemark', () => {
-  it('uses a canned line when no key is set and does not call fetch', async () => {
-    const fetch = vi.fn();
-    const line = await boothRemark('a hit landed', { fetch, apiKey: '' });
+  it('uses a canned line when the proxy is skipped and does not call it', async () => {
+    const invoke = vi.fn();
+    const line = await boothRemark('a hit landed', { invoke: null });
     expect(BOOTH.naughty.turn).toContain(line);
-    expect(fetch).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
   });
 
-  it('returns the model line when it fits', async () => {
-    const fetch = vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ candidates: [{ content: { parts: [{ text: '  "Right in the stitching."  ' }] } }] }),
-    }));
-    const line = await boothRemark('a face hit', { fetch, apiKey: 'test-key', heat: 'naughty' });
+  it('returns the model line when it fits the floors', async () => {
+    const invoke = vi.fn(async () => ({ line: '  "Right in the stitching."  ' }));
+    const line = await boothRemark('a face hit', { invoke, heat: 'naughty' });
     expect(line).toBe('Right in the stitching.');
-    expect(fetch).toHaveBeenCalledOnce();
-    const url = fetch.mock.calls[0][0];
-    expect(url).toContain('gemini-2.5-flash');
-    expect(url).toContain('key=test-key');
-    const sent = JSON.parse(fetch.mock.calls[0][1].body);
-    expect(sent.contents[0].parts[0].text).toContain('explicitly sexual with dark humor');
-    expect(sent.contents[0].parts[0].text).toContain('utterly debauched');
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(invoke.mock.calls[0][0]).toEqual({
+      situation: 'a face hit',
+      heat: 'naughty',
+    });
+    expect(JSON.stringify(invoke.mock.calls[0][0])).not.toMatch(/key=/i);
   });
 
-  it('falls back when the model is down, throws, or runs long', async () => {
-    const down = vi.fn(async () => ({ ok: false, json: async () => ({}) }));
-    expect(BOOTH.naughty.turn).toContain(await boothRemark('x', { fetch: down, apiKey: 'k' }));
+  it('falls back when the proxy is down, throws, runs long, or misses a floor', async () => {
+    const down = vi.fn(async () => ({ line: null }));
+    expect(BOOTH.naughty.turn).toContain(await boothRemark('x', { invoke: down }));
 
     const boom = vi.fn(async () => { throw new Error('offline'); });
-    expect(BOOTH.naughty.turn).toContain(await boothRemark('x', { fetch: boom, apiKey: 'k' }));
+    expect(BOOTH.naughty.turn).toContain(await boothRemark('x', { invoke: boom }));
 
     const novel = 'x'.repeat(BOOTH_MAX + 5);
-    const long = vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ candidates: [{ content: { parts: [{ text: novel }] } }] }),
-    }));
-    expect(BOOTH.naughty.turn).toContain(await boothRemark('x', { fetch: long, apiKey: 'k' }));
+    const long = vi.fn(async () => ({ line: novel }));
+    expect(BOOTH.naughty.turn).toContain(await boothRemark('x', { invoke: long }));
+
+    const banned = vi.fn(async () => ({ line: 'Entering the no-consent zone of battle!' }));
+    expect(BOOTH.naughty.turn).toContain(await boothRemark('x', { invoke: banned }));
   });
 
   it('keeps the studio brief and the debauched persona on the module', () => {
     expect(COMMENTATOR_PROMPT).toMatch(/snarky, raunchy/);
     expect(OPPONENT_PERSONA).toMatch(/utterly debauched/);
   });
+
+  it('never puts a Gemini key or a Google URL on the client path', () => {
+    const src = readFileSync(resolve(process.cwd(), 'src/lib/boothAi.js'), 'utf8');
+    expect(src).not.toMatch(/VITE_GEMINI_API_KEY/);
+    expect(src).not.toMatch(/generativelanguage\.googleapis\.com/);
+    expect(src).not.toMatch(/[?&]key=/);
+    expect(src).toContain('booth-remark');
+  });
 });
 
 describe('noteBooth', () => {
-  it('logs one canned line and does not wait on a key', () => {
-    vi.stubEnv('VITE_GEMINI_API_KEY', '');
+  it('logs one canned line and does not wait on the network', () => {
     vi.stubEnv('VITE_BOOTH_HEAT', '');
     const logged = [];
     const last = { current: null };

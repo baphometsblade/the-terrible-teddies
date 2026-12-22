@@ -1092,6 +1092,8 @@ Deploy with `supabase functions deploy <name>`. Required secrets:
 - `ALLOWED_ORIGIN` (production domain for CORS/redirect validation)
 - `DENO_ENV=production` (without it `create-checkout-session` also accepts
   the localhost dev origins)
+- `GEMINI_API_KEY` (optional, `booth-remark` only). Never prefix with `VITE_`.
+  Unset, the booth stays canned.
 
 ### Environment Variables
 
@@ -1110,6 +1112,8 @@ Frontend (Vite, must be prefixed with `VITE_`):
 - `VITE_SUPPORT_EMAIL` (optional): set, the purchase screens offer a mailto
   carrying the checkout reference; unset, they offer no address rather than
   an invented one (`src/lib/support.js`).
+- `VITE_BOOTH_HEAT` (optional): `nasty` selects the rougher booth pool.
+  Unset uses naughty.
 
 For local edge-function development, also set `SUPABASE_SERVICE_ROLE_KEY` and
 deploy the webhook with JWT verification disabled —
