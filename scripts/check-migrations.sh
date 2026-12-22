@@ -2256,12 +2256,12 @@ BEGIN
     RAISE EXCEPTION 'an evergreen card does not weigh 1 in and out of season';
   END IF;
 
-  -- Statistical, on the real catalog: 38 evergreen commons and 4 xm-
-  -- commons. Boosted, xm- is 12/50 = 24% of commons; flat it would be
-  -- 4/42 = 9.5%. 5000 draws: mean 1200, sd 30. Accept +-5 sd.
+  -- Statistical, on the real catalog: 45 evergreen commons and 4 xm-
+  -- commons. Boosted, xm- is 12/57 = 21% of commons; flat it would be
+  -- 4/49 = 8.2%. 5000 draws: mean 1053, sd 29. Accept +-5 sd.
   SELECT count(*) FILTER (WHERE id NOT LIKE 'xm-%'), count(*) FILTER (WHERE id LIKE 'xm-%')
     INTO v_i, v_j FROM public.pack_catalog WHERE rarity = 'common';
-  IF v_i <> 38 OR v_j <> 4 THEN
+  IF v_i <> 45 OR v_j <> 4 THEN
     RAISE EXCEPTION 'common pool changed (% evergreen, % xm); update this test', v_i, v_j;
   END IF;
   v_hits := 0;
@@ -2269,10 +2269,10 @@ BEGIN
     v_pick := public.pack_pick_card('common', v_start + interval '10 days');
     IF v_pick LIKE 'xm-%' THEN v_hits := v_hits + 1; END IF;
   END LOOP;
-  IF v_hits < 1049 OR v_hits > 1351 THEN
-    RAISE EXCEPTION 'in season xm- commons came up %/5000, expected ~1200 (3x boost)', v_hits;
+  IF v_hits < 909 OR v_hits > 1196 THEN
+    RAISE EXCEPTION 'in season xm- commons came up %/5000, expected ~1053 (3x boost)', v_hits;
   END IF;
-  RAISE NOTICE 'in season: xm- commons % of 5000 picks (boosted ~1200, flat ~476)', v_hits;
+  RAISE NOTICE 'in season: xm- commons % of 5000 picks (boosted ~1053, flat ~408)', v_hits;
   v_hits := 0;
   FOR v_i IN 1..5000 LOOP
     v_pick := public.pack_pick_card('common', v_start - interval '1 day');
@@ -2285,10 +2285,10 @@ BEGIN
   END IF;
 
   -- End to end through settle_pack_open, as an authenticated player.
-  -- Legendary-only odds: the pool is 8 evergreen legendaries plus
-  -- xm-santa. Boosted, xm-santa is 3/11 = 27%; flat it is 1/9 = 11%.
-  -- 20 players x 10 legendary packs x 10 cards = 2000 cards: mean 545,
-  -- sd 20. Accept +-5 sd. Fresh players each run, 10 opens each, so the
+  -- Legendary-only odds: the pool is 9 evergreen legendaries plus
+  -- xm-santa. Boosted, xm-santa is 3/12 = 25%; flat it is 1/10 = 10%.
+  -- 20 players x 10 legendary packs x 10 cards = 2000 cards: mean 500,
+  -- sd 19. Accept +-5 sd. Fresh players each run, 10 opens each, so the
   -- pack_open rate limit (30 a minute) never trips.
   CREATE TEMP TABLE boost_odds_bak AS SELECT rarity, weight FROM public.pack_odds;
   UPDATE public.pack_odds SET weight = CASE WHEN rarity = 'legendary' THEN 100 ELSE 0 END;
@@ -2319,10 +2319,10 @@ BEGIN
   IF v_total <> 2000 THEN
     RAISE EXCEPTION 'expected 2000 rolled cards, got %', v_total;
   END IF;
-  IF v_hits < 445 OR v_hits > 645 THEN
-    RAISE EXCEPTION 'in season settle_pack_open rolled xm-santa %/2000, expected ~545 (3x boost)', v_hits;
+  IF v_hits < 404 OR v_hits > 596 THEN
+    RAISE EXCEPTION 'in season settle_pack_open rolled xm-santa %/2000, expected ~500 (3x boost)', v_hits;
   END IF;
-  RAISE NOTICE 'in season: settle_pack_open rolled xm-santa % of 2000 (boosted ~545, flat ~222)', v_hits;
+  RAISE NOTICE 'in season: settle_pack_open rolled xm-santa % of 2000 (boosted ~500, flat ~200)', v_hits;
 
   -- Same pool, season not open yet, then already closed: never rolled.
   v_hits := 0;
@@ -3965,9 +3965,10 @@ echo "==> Migrations apply cleanly and the security properties hold"
 
 # Every card the client can roll has a catalog row. A future set that is
 # only in the client fails here until its migration adds the rows.
+# opponentRoster.js is Chuck's goons, not pack cards, so it is left out.
 client_ids="$(node --input-type=module <<'NODE'
 import { readFileSync, readdirSync } from 'node:fs';
-const files = ['src/stores/gameStore.js', ...readdirSync('src/data').map((n) => `src/data/${n}`)];
+const files = ['src/stores/gameStore.js', ...readdirSync('src/data').filter((n) => n !== 'opponentRoster.js').map((n) => `src/data/${n}`)];
 const ids = new Set();
 const pat = /\{\s*id:\s*(\d+|'[^']+')[\s\S]*?rarity:\s*'(\w+)'/g;
 for (const f of files) {
