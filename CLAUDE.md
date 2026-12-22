@@ -923,16 +923,17 @@ compare like with like. Re-measure and read the gzip column; a new chunk in
 index.html's modulepreload list, or a lazy module's code turning up in
 `index-*.js`, is the thing to look for.
 
-**Dependency advisories.** As of October 2026 `npm audit` reports 4 moderate,
-all one advisory: postcss-selector-parser's quadratic parsing of flat
-selectors (GHSA-rj75-hqrm-r3gf), reached through postcss-nested → tailwindcss
-→ tailwindcss-animate, with no fix in Tailwind v3. It is a CPU-exhaustion bug
-triggered by hostile selectors, the only selectors parsed are this repo's own
-CSS at build time, and no emitted chunk contains the parser, so exposure is
-nil; clearing it means Tailwind v4, which changes how the shipped CSS is
-generated. Before treating a new advisory as player-facing, check whether it
-reaches `dist/`: dompurify and fflate looked like they did, arriving through
-posthog-js, but no emitted chunk contains either.
+**Dependency advisories.** As of 22 December 2026 `npm audit` reports 2 high,
+both one advisory: parse5's denial of service on malformed text
+(GHSA-wp8c-jm64-5g84), reached through jsdom 25. jsdom only runs the unit
+tests, on this repo's own markup, so exposure is nil; clearing it means jsdom
+31, a breaking change. Before treating a new advisory as player-facing, check
+whether it reaches `dist/`: dompurify and fflate looked like they did, arriving
+through posthog-js, but no emitted chunk contains either. Not reaching `dist/`
+is not the same as harmless, though: Vite before 7.3.8 let anyone who could
+reach the dev server run code on the machine (GHSA-p4f5-76q4-ffq7), and
+`npm run dev` listens on every network interface (`host: "::"`), so run it only
+on a network you trust.
 
 Animations: the `animationsEnabled` store flag feeds `MotionConfig`'s
 `reducedMotion` at the root (`src/main.jsx`), so one switch governs every
