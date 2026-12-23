@@ -217,13 +217,21 @@ describe('the page for whoever does not run JavaScript', () => {
 });
 
 describe('what the drawn half may load', () => {
-  const files = ['index.js', 'copy.js', 'bears.jsx', 'TableScene.jsx', 'HouseTour.jsx', 'landing.css'];
+  const files = ['LandingTour.js', 'copy.js', 'bears.jsx', 'TableScene.jsx', 'HouseTour.jsx', 'landing.css'];
 
   it('is no card art and none of the game', () => {
     for (const file of files) {
       const text = source(`src/components/landing/${file}`).replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
       expect(text, file).not.toMatch(/\/cards\/|url\((?!#)|gameStore|TeddyCard|game-chrome|framer-motion|supabase/);
     }
+  });
+
+  // An ordinary CSS import would join the one stylesheet every first paint
+  // waits for, the door's and the game's with it.
+  it('brings its own styles along', () => {
+    const importers = files.filter((file) => source(`src/components/landing/${file}`).includes('landing.css'));
+    expect(importers.filter((file) => file !== 'landing.css')).toEqual(['TableScene.jsx']);
+    expect(source('src/components/landing/TableScene.jsx')).toContain("from './landing.css?inline'");
   });
 
   it('moves transform and opacity only, and stops when it is asked to', () => {

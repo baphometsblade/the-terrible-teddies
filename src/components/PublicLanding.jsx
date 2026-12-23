@@ -7,16 +7,17 @@ import { focusWhenReady } from '@/lib/screenFocus';
 
 const LINK = `inline-flex min-h-11 items-center underline underline-offset-4 decoration-brass-300/70 hover:decoration-brass-300 ${FOCUS_OUTLINE}`;
 
-const loadTour = () => import('./landing');
+const loadTour = () => import('./landing/LandingTour');
 
 // The page a device sees before it has answered the door, and the page a
 // crawler sees. No card art: those pictures are the adult set.
 //
 // This file is in the entry chunk, so it holds only what sells the first
 // second: the name, the line, the button, an empty table. The fight on the
-// table and everything under it (./landing) come after the first paint, into
-// room kept for them, so nothing on screen moves when they land. If they never
-// come the page is still whole: a table nobody has sat down at, and the way in.
+// table and everything under it (./landing/LandingTour) come after the first
+// paint, into room kept for them, so nothing on screen moves when they land.
+// If they never come the page is still whole: a table nobody has sat down at,
+// and the way in.
 const PublicLanding = ({ onEnter }) => {
   // undefined: on its way. null: not coming.
   const [tour, setTour] = useState();

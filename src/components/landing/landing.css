@@ -1,7 +1,9 @@
 /* The fight on the front page (TableScene.jsx) and the three steps under it.
-   Loaded by the lazy landing chunk; the build puts it in the one stylesheet
-   with everything else (cssCodeSplit is off). Unlayered, and every class
-   starts lf-, so nothing here reaches another screen.
+   It travels inside the lazy landing chunk as text (?inline) and TableScene
+   puts it on the page: imported the ordinary way the build would add it to the
+   one stylesheet (cssCodeSplit is off), which every first paint waits for.
+   Unlayered, and every class starts lf-, so nothing here reaches another
+   screen.
 
    One loop, 12 seconds. Every part shares the duration, and each part's own
    keyframes say when its turn comes:

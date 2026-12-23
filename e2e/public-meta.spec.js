@@ -168,7 +168,7 @@ test.describe('the front page', () => {
   test('is readable, and nothing on it moves when the drawn half lands', async ({ page }) => {
     let release;
     const held = new Promise((go) => { release = go; });
-    await page.route('**/components/landing/index.js*', async (route) => { await held; await route.continue(); });
+    await page.route('**/components/landing/LandingTour.js*', async (route) => { await held; await route.continue(); });
     await stubSupabase(page);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/');

@@ -248,7 +248,7 @@ export const DrawnCard = ({ bear, showCost = false, className = '' }) => (
       <rect width="120" height="160" fill={`url(#lf-room-${ROOMS[bear.who]})`} />
       <g transform="translate(-2 14) scale(1.24)"><BearShape who={bear.who} /></g>
       <rect y="96" width="120" height="64" fill="url(#lf-plate)" />
-      <text x="60" y="126" textAnchor="middle" fontSize="13" fontWeight="700" fill="#f7f1e8">{bear.name}</text>
+      <text x="60" y="126" textAnchor="middle" fontSize={bear.name.length > 15 ? 11.8 : 13} fontWeight="700" fill="#f7f1e8">{bear.name}</text>
       <rect x="6" y="133" width="34" height="22" rx="8" fill="url(#lf-attack)" stroke="#fecaca" strokeOpacity="0.4" />
       <text x="23" y="150" textAnchor="middle" fontSize="18" fontWeight="800" fill="#fff">{bear.attack}</text>
       <rect x="80" y="133" width="34" height="22" rx="8" fill="url(#lf-health)" stroke="#bae6fd" strokeOpacity="0.4" />

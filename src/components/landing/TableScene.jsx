@@ -8,7 +8,7 @@ import { Pause, Play } from 'lucide-react';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { BearInk, BearPortrait, DrawnBack, DrawnCard } from './bears';
 import { CAST, FIGHT, FIGHT_WORDS } from './copy';
-import './landing.css';
+import css from './landing.css?inline';
 
 const Bubble = ({ beat, children }) => (
   <span className={`lf-bubble lf-bubble-${beat}`}>{children}</span>
@@ -24,6 +24,7 @@ const TableScene = () => {
   const [paused, setPaused] = useState(false);
   return (
     <>
+      <style>{css}</style>
       <div
         role="img"
         aria-label={FIGHT_WORDS}

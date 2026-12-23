@@ -38,13 +38,13 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   host?.remove();
   root = null;
-  vi.doUnmock('./landing');
+  vi.doUnmock('./landing/LandingTour');
   vi.useRealTimers();
 });
 
 describe('the front page', () => {
   it('has the name, the line and the way in before anything else has loaded', async () => {
-    vi.doMock('./landing', () => new Promise(() => {}));
+    vi.doMock('./landing/LandingTour', () => new Promise(() => {}));
     const { default: PublicLanding } = await import('./PublicLanding');
     const onEnter = vi.fn();
     await mount(PublicLanding, { onEnter });
@@ -71,7 +71,7 @@ describe('the front page', () => {
   it('is still a front page when they never arrive', async () => {
     vi.useFakeTimers();
     const load = vi.fn(() => { throw new Error('gone'); });
-    vi.doMock('./landing', load);
+    vi.doMock('./landing/LandingTour', load);
     const { default: PublicLanding } = await import('./PublicLanding');
     await mount(PublicLanding, { onEnter: vi.fn() });
     await act(async () => { await vi.advanceTimersByTimeAsync(3100); });

@@ -24,8 +24,8 @@ const FrontOfHouse = ({ children }) => {
   }, [entered]);
 
   // The page is long and has a way in at its foot. The door takes its place in
-  // the same document, so the scroll has to go back up first or the door opens
-  // on its own hinges.
+  // the same document, so the scroll goes back up first, or the door would open
+  // part way down.
   const enter = () => {
     window.scrollTo(0, 0);
     setEntered(true);

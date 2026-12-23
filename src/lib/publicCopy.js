@@ -3,8 +3,8 @@
 // sit in a search result. The game behind the door is not this voice.
 //
 // index.html repeats the title and the two descriptions verbatim. publicCopy
-// is the source the React landing renders; src/platform.test.js fails if the
-// document drifts from it.
+// is the source the React landing renders; src/lib/platform.test.js and
+// src/components/landing/landing.test.js fail if the document drifts from it.
 
 export const PUBLIC_SITE_ORIGIN = 'https://terribleteddies.vercel.app';
 
@@ -26,5 +26,5 @@ export const LANDING = Object.freeze({
   facts: 'Free to play · No download · In your browser',
   lede: 'Stuffed animals with late-night habits.',
   body: 'Build a deck of grown bears, pick a fight with Chuck, and keep the jokes where they belong: on the other side of the door.',
-  detail: 'The next screen asks your age. The date is checked on this device and then thrown away. Nothing of the game is shown until that screen lets you in.',
+  detail: 'The next screen asks your age. The date is checked on this device and then thrown away. The game itself stays shut until that screen lets you in.',
 });
