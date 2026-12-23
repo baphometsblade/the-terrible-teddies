@@ -880,6 +880,44 @@ test.describe('deck tools on a phone', () => {
     await expect.poll(() => deckNames(page).then(sorted)).toEqual(sorted(picked));
   });
 
+  // The bar is above the deck panel in the page, and its note comes and goes
+  // with what the player presses in the panel. Given room of its own it moved
+  // the panel 57px each time, and three taps on Undo took back one step.
+  test("the bar's note does not move the deck panel under a finger", async ({ page }) => {
+    await reseed(page, {
+      ownedCards: ids(40),
+      savedDecks: [{ name: 'Shelf', cards: [7, 8, 9, 10, 11, 12, 13, 14, 15, 16] }],
+    });
+    await openDeckBuilder(page);
+    const panel = page.locator('[data-deck-panel]');
+    const undo = panel.locator('[data-undo]');
+    const strip = page.locator('[data-deck-strip]');
+    for (let left = 9; left >= 7; left -= 1) {
+      await removeFirstCard(page);
+      await expect(deckCount(page)).toContainText(`${left}/10`);
+    }
+    await panel.evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 160));
+    const spot = await undo.boundingBox();
+    await expect(strip).toHaveCount(0);
+    for (let count = 8; count <= 10; count += 1) {
+      await page.mouse.click(spot.x + spot.width / 2, spot.y + 8);
+      await expect(deckCount(page)).toContainText(`${count}/10`);
+      await expect(strip).toHaveCount(1);
+      expect((await undo.boundingBox()).y).toBeCloseTo(spot.y, 0);
+    }
+
+    // ...nor when it goes: a deck off the shelf puts one up, and taking a card
+    // out takes it down.
+    await panel.getByRole('button', { name: 'Shelf', exact: true }).click();
+    await expect(strip).toHaveCount(1);
+    await expect.poll(() => deckNames(page).then((n) => n.length)).toBe(10);
+    const top = () => panel.evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
+    const before = await top();
+    await removeFirstCard(page);
+    await expect(strip).toHaveCount(0);
+    expect(await top()).toBeCloseTo(before, 0);
+  });
+
   test("a friend's code says which cards are missing, and fills round them only when asked", async ({ page }) => {
     await reseed(page, { ownedCards: ids(20) });
     await openDeckBuilder(page);
@@ -947,6 +985,54 @@ test.describe('deck tools on a phone', () => {
     expect(copied).toBe((await dialog.locator('[data-deck-code]').textContent()).trim());
     await dialog.getByRole('textbox').fill(copied);
     await expect(dialog.locator('[data-code-answer]')).toContainText('the deck you have out now');
+  });
+});
+
+test.describe('deck tools on the narrowest phone', () => {
+  test.use({ viewport: { width: 320, height: 568 } });
+
+  // Undo went in beside Clear, and the row ran over the panel's padding on a
+  // 360px phone; at Larger it left the page, which then scrolled sideways.
+  for (const textSize of ['default', 'larger']) {
+    test(`Undo and Clear stay in the panel, where they were, at the ${textSize} text size`, async ({ page }) => {
+      await reseed(page, { ownedCards: ids(40), textSize });
+      await openDeckBuilder(page);
+      const panel = page.locator('[data-deck-panel]');
+      const undo = panel.locator('[data-undo]');
+      const clear = panel.getByRole('button', { name: 'Clear', exact: true });
+      const drop = async () => (await undo.boundingBox()).y - (await panel.boundingBox()).y;
+      for (const width of [320, 340, 360, 375, 390, 412]) {
+        await page.setViewportSize({ width, height: 568 });
+        await removeFirstCard(page);
+        await expect(deckCount(page)).toContainText('9/10');
+        const nine = await drop();
+        await undo.click();
+        await expect(deckCount(page)).toContainText('10/10');
+        expect(await drop(), `Undo at ${width}`).toBeCloseTo(nine, 0);
+        const inner = await panel.evaluate((el) => el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight));
+        const box = await clear.boundingBox();
+        expect(box.x + box.width, `Clear at ${width}`).toBeLessThanOrEqual(inner + 0.5);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `page at ${width}`).toBeLessThanOrEqual(0);
+      }
+    });
+  }
+
+  // The box can take twenty letters with no space among them.
+  test("a saved deck's one-word name breaks in the note, clear of Undo", async ({ page }) => {
+    const name = 'ANGERMANAGEMENTGUSSY';
+    await reseed(page, {
+      ownedCards: ids(40),
+      savedDecks: [{ name, cards: [7, 8, 9, 10, 11, 12, 13, 14, 15, 16] }],
+    });
+    await openDeckBuilder(page);
+    await page.getByRole('button', { name, exact: true }).click();
+    for (const line of ['[data-deck-strip] p', '[data-deck-note]']) {
+      const note = page.locator(line);
+      await expect(note).toContainText(name);
+      // The ink, not the box: words that run on leave their box behind.
+      const over = await note.evaluate((el) => el.scrollWidth - el.clientWidth);
+      expect(over, line).toBeLessThanOrEqual(0);
+    }
   });
 });
 
