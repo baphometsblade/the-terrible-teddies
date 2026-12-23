@@ -133,7 +133,7 @@ export const COACH_LINES = {
 
   // Last call: somebody is on 5 or less.
   lastWin: {
-    say: 'Last call: Chuck is on {h}. Tap {n} and swing.',
+    say: 'Chuck is on {h}. Tap {n} and swing.',
     aside: [house('He is nearly out of stuffing. Be thorough.'), chuck('I CAN GO AGAIN. GIVE ME A MINUTE.')],
   },
   lastHeal: {
@@ -141,7 +141,7 @@ export const COACH_LINES = {
     aside: [house('You are leaking on the seat.')],
   },
   lastWall: {
-    say: 'You are on {h}. Play {n}: he must hit it first.',
+    say: 'You are on {h}. Play {n} to block him.',
     aside: [house('Let somebody else take it for a while.')],
   },
 
