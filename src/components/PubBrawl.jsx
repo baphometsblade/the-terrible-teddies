@@ -64,6 +64,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   const [arrived, setArrived] = useState(!!initialCode);
   const [host, setHost] = useState(null);
   const [invite, setInvite] = useState('');
+  const [terms, setTerms] = useState({ rule: '', deck: '' });
   const [linkNote, setLinkNote] = useState('');
   // One line at a time, beside the control it answers.
   const [note, setNote] = useState({ where: '', text: '' });
@@ -419,6 +420,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     }));
     if (result?.code) {
       setInvite(result.code);
+      setTerms({ rule: houseRuleById(rule).label, deck: deck.name });
       setLinkNote('');
     } else say('invite', createNotice(result));
   });
@@ -567,6 +569,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
           rule={rule}
           onRule={setRule}
           invite={invite}
+          terms={terms}
           link={link}
           linkNote={linkNote}
           canShare={canShare}
@@ -628,7 +631,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
         <PubForfeit
           leaving={asking.leaving}
           busy={!!busy}
-          notice={said('table')}
+          notice={said('table') || (slow && busy === 'move' ? TABLE.asking : '')}
           onStay={() => setAsking(null)}
           onGo={forfeit}
         />

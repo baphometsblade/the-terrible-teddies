@@ -60,6 +60,9 @@ export const INVITE = Object.freeze({
   shown: 'Could not copy that. Press and hold the link instead.',
 });
 
+/** What an open invite holds, which stays as it was when the choices above it move on. */
+export const termsLine = ({ rule, deck }) => `House rule: ${rule}. Your deck: ${deck}.`;
+
 // ---- Looking for somebody ------------------------------------------------
 
 export const SEARCH_TITLE = 'Looking for a similar problem';

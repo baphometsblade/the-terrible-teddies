@@ -6,7 +6,7 @@ import { ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { SectionHeading } from '@/components/ui/game-chrome';
 import PubFan from './PubFan';
 import { BTN } from './pubKit';
-import { HOW, INVITE, LOBBY } from './pubLines';
+import { HOW, INVITE, LOBBY, termsLine } from './pubLines';
 import { deckCards, deckSummary, deckWords } from './pubTable';
 
 const RULES = HOUSE_RULES.filter((row) => row.id !== 'boss');
@@ -70,7 +70,7 @@ const Refusal = ({ id, children }) => (
  */
 export default function PubLobby({
   decks, deckIndex, onDeck, cards, deckError, standing, busy, onJoin, joinNote,
-  rule, onRule, invite, link, linkNote, canShare, onInvite, onCopy, onShare, inviteNote,
+  rule, onRule, invite, terms, link, linkNote, canShare, onInvite, onCopy, onShare, inviteNote,
   code, onCode, host, onAccept, codeNote, invited,
 }) {
   const summary = deckSummary(cards);
@@ -80,10 +80,10 @@ export default function PubLobby({
   const mine = (
     <div key="mine" className="contents lg:block lg:min-w-0 lg:space-y-4">
       <section aria-labelledby="pub-deck-title" className="panel-glass min-w-0 rounded-2xl p-4 sm:p-5 order-1">
-        <div className="flex items-start justify-between gap-3">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3">
           <h2 id="pub-deck-title" className="min-w-0 font-display text-xl font-extrabold leading-tight text-white">{LOBBY.deck}</h2>
           {standing && (
-            <p data-pub-standing="" className="shrink-0 text-right">
+            <p data-pub-standing="" className="text-right sm:row-span-2">
               <span className="block font-display text-2xl font-extrabold leading-none tabular-nums text-brass-200">
                 <span className="sr-only">Your rating: </span>
                 {standing.rating}
@@ -91,8 +91,8 @@ export default function PubLobby({
               <span className="mt-1 block text-xs font-semibold text-plush-200">{standing.tier}</span>
             </p>
           )}
+          <p className="col-span-2 mt-0.5 text-[13px] italic text-plush-300 sm:col-span-1">{LOBBY.deckAside}</p>
         </div>
-        <p className="mt-0.5 text-[13px] italic text-plush-300">{LOBBY.deckAside}</p>
 
         <div className="felt-table felt-print relative mt-3 overflow-hidden rounded-xl px-2 pb-2 pt-3">
           <PubFan cards={summary.sorted} loading="eager" />
@@ -219,6 +219,7 @@ export default function PubLobby({
         {invite && (
           <div data-pub-invite="" className="mt-4 rounded-xl bg-night-950/70 p-3 ring-1 ring-brass-300/40">
             <p className="text-sm font-semibold text-white">{INVITE.ready}</p>
+            <p data-pub-terms="" className="mt-1 text-[13px] text-plush-100">{termsLine(terms)}</p>
             <label className="mt-2 block text-[13px] text-plush-200" htmlFor="pub-link">
               Invite link
               <input

@@ -388,7 +388,7 @@ export default function PubTable({
 
         {wide && (
           <aside aria-label="The bar beside the table" className="flex w-56 shrink-0 flex-col gap-3 lg:w-64">
-            {docked && <PubLook look={look} view={view} docked tall={root.h >= 840} />}
+            {docked && <PubLook look={look} view={view} docked tall={root.h >= 960} />}
             <div className="panel-glass flex min-h-0 flex-1 flex-col rounded-2xl p-4">
               <h3 className="label-caps mb-2 text-brass-200">What happened</h3>
               <div tabIndex={0} role="region" aria-label="The log" className={`min-h-0 flex-1 overflow-y-auto rounded-lg ${FOCUS_RING}`}>

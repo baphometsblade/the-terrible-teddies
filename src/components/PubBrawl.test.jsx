@@ -259,6 +259,28 @@ describe('PubBrawl layout', () => {
     expect(net.record.mock.calls[0][0]).toMatchObject({ won: false });
   });
 
+  // The question covers the table's own line, so a forfeit that drags has to
+  // say so on the question itself.
+  it('says a slow forfeit is still on its way', async () => {
+    const game = table();
+    await seated(game);
+    await press('Forfeit');
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 450); }); });
+    vi.useFakeTimers();
+    try {
+      net.answer = (fn, body) => (body.op === 'act' ? new Promise(() => {}) : null);
+      await press('Forfeit. That is a loss');
+      const asked = () => host.querySelector('[role="dialog"]').textContent;
+      expect(asked()).not.toContain(TABLE.asking);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+      expect(asked()).toContain(TABLE.asking);
+      await act(async () => { await vi.advanceTimersByTimeAsync(13_000); });
+      expect(asked()).toContain(TABLE.unsent);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('gives up a place in the queue on the way out, without a question', async () => {
     const onLeave = vi.fn();
     const handle = { current: null };
@@ -351,6 +373,11 @@ describe('PubBrawl layout', () => {
     await press('Friend challenge');
     expect(net.sent.at(-1)).toMatchObject({ fn: 'pvp-invite', op: 'create', kind: 'friend', rule: 'standard', deck: DECK });
     expect(host.querySelector('[data-pub-invite] input').value).toMatch(new RegExp(`/\\?pub=${CODE}$`));
+    // The invite keeps the rule it was made with, whatever is picked after it.
+    const terms = host.querySelector('[data-pub-terms]').textContent;
+    expect(terms).toBe('House rule: House. Your deck: The one you fight with.');
+    await act(async () => { host.querySelectorAll('input[type="radio"]')[1].click(); });
+    expect(host.querySelector('[data-pub-terms]').textContent).toBe(terms);
     await press('Copy link');
     expect(host.textContent).toContain(INVITE.copied);
     net.copied = false;

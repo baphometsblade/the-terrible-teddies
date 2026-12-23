@@ -18,7 +18,7 @@ import { TABLE } from './pubLines';
 export default function PubLook({ look, view, docked = false, tall = false, hint = '', onClose }) {
   if (!look) {
     return docked ? (
-      <div aria-hidden="true" className="panel-glass grid min-h-[184px] shrink-0 place-items-center rounded-2xl p-4 text-center text-sm text-plush-300">
+      <div aria-hidden="true" className={`panel-glass grid shrink-0 ${tall ? 'min-h-[25rem]' : 'min-h-[184px]'} place-items-center rounded-2xl p-4 text-center text-sm text-plush-300`}>
         {TABLE.look}
       </div>
     ) : null;
@@ -34,7 +34,7 @@ export default function PubLook({ look, view, docked = false, tall = false, hint
       data-pub-look=""
       onClick={onClose}
       className={docked
-        ? `panel-glass flex min-h-[184px] shrink-0 items-center rounded-2xl ${tall ? 'flex-col gap-3 p-4' : 'gap-3 p-3'}`
+        ? `panel-glass flex shrink-0 items-center rounded-2xl ${tall ? 'min-h-[25rem] flex-col gap-3 p-4' : 'min-h-[184px] gap-3 p-3'}`
         : `dialog-panel absolute inset-x-1 z-30 flex items-center gap-3 rounded-2xl p-2.5 ${look.where === 'foe' ? 'bottom-1' : 'top-1'}`}
     >
       <div className="shrink-0" style={{ zoom: tall ? 1.35 : 0.95 }}>
