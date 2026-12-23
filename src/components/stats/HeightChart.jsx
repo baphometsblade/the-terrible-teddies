@@ -1,14 +1,14 @@
 import { HOUSE_RANKS } from '@/lib/houseRank';
 
+// How far up the wall a rank's mark is, from 0 at the floor. The chart's marks
+// share its height equally, and the avatar is stood on this one.
+export const rungHeight = (rank) => HOUSE_RANKS.indexOf(rank) / HOUSE_RANKS.length;
+
 // The wall a player is photographed against, on a desktop's Player Stats: the
 // house ranks as the marks of a height chart, with the player's own lit. The
 // rungs above it show the level they start at and not their names, which are
 // the promotion's to tell. A picture of what the rank line under the name
 // already says in words, so it is hidden from a screen reader.
-// How far up the wall a rank's mark is, from 0 at the floor. The chart's marks
-// share its height equally, and the avatar is stood on this one.
-export const rungHeight = (rank) => HOUSE_RANKS.indexOf(rank) / HOUSE_RANKS.length;
-
 const HeightChart = ({ rank }) => {
   const mine = HOUSE_RANKS.indexOf(rank);
   return (
