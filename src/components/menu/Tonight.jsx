@@ -81,8 +81,8 @@ const Tonight = ({ items, go }) => {
                     <Icon className="h-[18px] w-[18px] text-brass-300" strokeWidth={2.2} />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span id={`${headingId}-t${slot}`} className="block font-display text-[15px] font-extrabold leading-tight text-white">{item.title}</span>
-                    <span id={`${headingId}-d${slot}`} className="mt-0.5 block text-xs font-semibold leading-snug text-plush-300">
+                    <span id={`${headingId}-t${slot}`} className="block font-display text-[15px] font-extrabold text-balance leading-tight text-white">{item.title}</span>
+                    <span id={`${headingId}-d${slot}`} className="mt-0.5 block text-xs font-semibold text-pretty leading-snug text-plush-300">
                       {item.pays && <span className="text-brass-200">{item.pays}. </span>}
                       {item.quip}
                     </span>
