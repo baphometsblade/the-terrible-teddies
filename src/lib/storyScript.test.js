@@ -52,7 +52,7 @@ describe('the Back Room script', () => {
   });
 
   it('is told by the House: no shouting, no straight quotes, no dashes, no line twice', () => {
-    const lines = [...pages.flatMap(prose), STORY_LINES.ready, STORY_LINES.done, STORY_LINES.shut('Closing Time')];
+    const lines = [...pages.flatMap(prose), STORY_LINES.ready, STORY_LINES.done, STORY_LINES.wants, STORY_LINES.shut('Closing Time')];
     for (const line of lines) {
       expect(line, line).not.toMatch(/[!'"—–]/);
       expect(line, line).not.toMatch(/\b(?!TV)[A-Z]{3,}\b/);

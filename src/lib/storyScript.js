@@ -130,8 +130,9 @@ export const STORY_LINES = Object.freeze({
   ready: 'Everybody is waiting for you to finish.',
   /** Said once every chapter is closed. */
   done: 'That is the whole story. The toilet is still occupied.',
-  /** Under a beat list whose chapter is shut. */
+  /** On a chapter that is shut: what opens it, and what it will ask for. */
   shut: (name) => `Opens when you close ${name}.`,
+  wants: 'It will want all of this, and what you have done already counts.',
 });
 
 export const scriptFor = (id) => STORY_SCRIPT[id] || null;

@@ -1,49 +1,64 @@
-import { useEffect, useState } from 'react';
-import { DoorOpen, Footprints } from 'lucide-react';
-import { useGameStore } from '../stores/gameStore';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
+import { BookOpen, DoorOpen, Footprints, Hammer, Martini } from 'lucide-react';
+import { ALL_CARDS, useGameStore } from '../stores/gameStore';
 import { displayEvent } from '@/lib/houseEvents';
-import { weekKeyOf } from '@/lib/questReroll';
 import { CRAWL_SKIP, CRAWL_SKIP_REFUSED, CRAWL_SKIPS_PER_DAY, crawlBoard } from '@/lib/convenience';
 import { crawlFacing } from '@/lib/barCrawl';
 import { useVisibleSeasons } from '@/hooks/useSeasonSnapshot';
-import { questReady, questState, questsFor } from '@/lib/seasonQuests';
-import { catchUpFor } from '@/lib/catchUp';
-import { storyChapters } from '@/lib/storyCampaign';
-import { LEVEL_TRACK, levelMark } from '@/lib/levelTrack';
-import { PLAQUES } from '@/lib/plaques';
+import { questState, questsFor } from '@/lib/seasonQuests';
+import { chapterInPlay, storyChapters } from '@/lib/storyCampaign';
+import { STORY_LINES, scriptFor } from '@/lib/storyScript';
+import { partyOf, payoutWords, roomClaims, takeClaim, takenLine } from '@/lib/backRoomClaims';
+import { levelMark } from '@/lib/levelTrack';
 import { houseUnlocks } from '@/lib/milestones';
 import { isRetentionMark } from '@/lib/retentionMarks';
 import { claimRetentionMark } from '@/utils/supabaseClient';
+import { celebrate } from '@/lib/celebrate';
 import { useDialog } from '@/hooks/useDialog';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { SCRIM_PAD } from '@/lib/safeArea';
-import { ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { useToast } from '@/components/ui/use-toast';
-import { DialogClose, Medallion } from '@/components/ui/game-chrome';
+import { DialogClose, Medallion, WalletChips } from '@/components/ui/game-chrome';
 import { useGemConfirm } from './StoreTile';
+import { PayoutFloat } from './backroom/bits';
+import { ClaimTray } from './backroom/ClaimTray';
+import { Chapter, ChapterWall } from './backroom/Story';
+import { Crawl, PartyQuests, TonightEvent } from './backroom/Tonight';
+import { HouseTab, Plaques, StillLocked } from './backroom/Wall';
+
+// The Back Room: the story, tonight, and the wall. Below lg they are three
+// corners of the room behind three keys; from lg they are all in view and the
+// keys go. What can be taken is on the tray at the top of any of them.
+//
+// Every claim is the store's own action and pays by the store's own rules:
+// the tray only gathers them (backRoomClaims.js), and "Take all" presses each
+// one in turn.
+
+const CORNERS = [
+  { id: 'story', label: 'Story', Icon: BookOpen },
+  { id: 'tonight', label: 'Tonight', Icon: Martini },
+  { id: 'wall', label: 'The wall', Icon: Hammer },
+];
+
+const cardById = (id) => ALL_CARDS.find((card) => String(card.id) === String(id));
 
 const noteMark = (mark) => {
   if (isRetentionMark(mark)) claimRetentionMark(mark);
 };
+// The account keeps a mark for a level and a plaque. It pays nothing and a
+// refusal is not a failure: the save holds the claim either way.
+const markFor = { level: (row) => levelMark(row.id), plaque: (row) => row.id };
+const noteClaim = (row) => { if (markFor[row.kind]) noteMark(markFor[row.kind](row)); };
 
-const Block = ({ title, children }) => (
-  <section className="panel-glass rounded-2xl p-4">
-    <h3 className="font-display text-lg font-extrabold leading-tight text-white">{title}</h3>
-    {children}
-  </section>
-);
-
-const Action = ({ children, onClick, onKeyDown, brass = false, pressed = false }) => (
-  <button
-    type="button"
-    onClick={onClick}
-    onKeyDown={onKeyDown}
-    aria-pressed={pressed ? 'true' : undefined}
-    className={`${brass ? 'btn-brass' : 'btn-glass'} mt-3 h-11 rounded-xl px-4 font-display text-sm font-bold ${FOCUS_OUTLINE}`}
-  >
-    {children}
-  </button>
-);
+// A burst from the button that was pressed, not from the middle of nowhere.
+const burst = (from, particleCount) => {
+  const box = from?.getBoundingClientRect?.();
+  const origin = box && box.width
+    ? { x: (box.left + box.width / 2) / window.innerWidth, y: (box.top + box.height / 2) / window.innerHeight }
+    : { y: 0.6 };
+  celebrate({ particleCount, spread: 75, startVelocity: 32, origin, colors: ['#fbbf24', '#fde68a', '#ff2f86', '#34d399'] });
+};
 
 const BackRoom = ({ onClose }) => {
   const dialogRef = useDialog(onClose);
@@ -52,22 +67,118 @@ const BackRoom = ({ onClose }) => {
   // sat open still has last week's numbers until the period sync runs.
   useEffect(() => { useGameStore.getState().syncPeriods(); }, []);
   const [said, setSaid] = useState('');
+  // Once a minute, so a walk that is over says so and its price falls on time.
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => tick((n) => n + 1), 60_000);
+    return () => clearInterval(id);
+  }, []);
+
   const now = new Date();
   const seasons = useVisibleSeasons();
   const live = displayEvent(now, seasons);
-  const weekKey = weekKeyOf(now);
-  const party = seasons.find((season) => season.status === 'active' || season.status === 'preview') || null;
+  const party = partyOf(seasons);
   const crawl = crawlFacing(crawlBoard(store, now), party);
   const quests = party ? questsFor(party.id) : [];
-  const questProgress = questState(store.seasonQuest, party);
+  const partyOn = quests.length > 0;
   const chapters = storyChapters(store);
-  const offer = catchUpFor(store, now, weekKey);
-  const unlocks = houseUnlocks(store);
-  const spent = live && store.eventSpent === `${now.toDateString()}|${live.id}`;
-  const armed = live && store.eventArmed === live.id;
+  const spent = Boolean(live) && store.eventSpent === `${now.toDateString()}|${live.id}`;
+  const armed = Boolean(live) && store.eventArmed === live.id;
+  const claims = roomClaims(store, { now, party });
 
   const say = (line) => setSaid(line);
 
+  // --- the tray ---------------------------------------------------------
+  const [last, setLast] = useState(null);
+  const [paidNow, setPaidNow] = useState(null);
+  const lastRef = useRef(null);
+  // A claimed row leaves with its button, and the focus would leave with it.
+  // It goes to the next row's button that is laid out, or to the line that
+  // says what was paid.
+  const refocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    const next = [...(dialogRef.current?.querySelectorAll('[data-take]') ?? [])].find((el) => el.offsetParent !== null);
+    (next ?? lastRef.current)?.focus({ preventScroll: true });
+  });
+
+  const float = (paid) => setPaidNow((prev) => ({ at: (prev?.at ?? 0) + 1, coins: paid.coins, packs: paid.packs }));
+  const paidOut = (line, paid) => {
+    setLast({ line });
+    float(paid);
+    say(line);
+  };
+  const take = (row, from) => {
+    refocus.current = from === document.activeElement;
+    const paid = takeClaim(useGameStore.getState(), row);
+    if (!paid) { say('Not yet.'); return; }
+    noteClaim(row);
+    burst(from, 80);
+    paidOut(takenLine(row, paid), paid);
+  };
+  const takeAll = (e) => {
+    const from = e.currentTarget;
+    refocus.current = from === document.activeElement;
+    const total = { coins: 0, packs: 0 };
+    for (const row of roomClaims(useGameStore.getState(), { now: new Date(), party })) {
+      const paid = takeClaim(useGameStore.getState(), row);
+      if (!paid) continue;
+      noteClaim(row);
+      total.coins += paid.coins;
+      total.packs += paid.packs;
+    }
+    if (!total.coins && !total.packs) { say('Not yet.'); return; }
+    burst(from, 140);
+    paidOut(`The bar is clear. ${payoutWords(total)}.`, total);
+  };
+
+  // --- the story --------------------------------------------------------
+  // The chapter in play, until another is picked off the wall. A chapter that
+  // has just been closed stays up, or its ending would go by unread.
+  const [picked, setPicked] = useState(null);
+  const [fresh, setFresh] = useState(null);
+  const shownId = picked ?? chapterInPlay(chapters).id;
+  const at = chapters.findIndex((chapter) => chapter.id === shownId);
+  const chapter = chapters[at];
+  const scroller = useRef(null);
+  const headingRef = useRef(null);
+  const closingRef = useRef(null);
+  const focusOn = useRef(null);
+  useLayoutEffect(() => {
+    const ref = focusOn.current;
+    if (!ref) return;
+    focusOn.current = null;
+    const el = ref.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    // Moves the page only when the line that has the focus is out of view:
+    // picked off the wall on a phone, a chapter opens above the finger.
+    const box = el.getBoundingClientRect();
+    const view = scroller.current.getBoundingClientRect();
+    if (box.top < Math.max(0, view.top) || box.bottom > Math.min(window.innerHeight, view.bottom)) {
+      el.closest('article')?.scrollIntoView?.({ block: 'start' });
+    }
+  });
+
+  const pick = (id) => {
+    setPicked(id);
+    setFresh(null);
+    focusOn.current = headingRef;
+  };
+  const closeChapter = (row, from) => {
+    const paid = store.claimStory(row.id);
+    if (!paid) { say('Not yet.'); return; }
+    noteMark(row.id);
+    setPicked(row.id);
+    setFresh(row.id);
+    focusOn.current = closingRef;
+    burst(from, 120);
+    float(paid);
+    say(`${row.name} is closed. ${payoutWords(paid)}.`);
+  };
+
+  // --- the walk ---------------------------------------------------------
   // Skipping the walk spends gems, and gems are bought with real money and a
   // spend cannot be undone: the press only asks, in the store's own gem
   // confirm, and only the confirm's button spends. The price is the board's
@@ -83,9 +194,9 @@ const BackRoom = ({ onClose }) => {
   });
   const skipWalk = () => {
     const state = useGameStore.getState();
-    const at = new Date();
-    const price = crawlBoard(state, at).skipGems;
-    const used = state.skipDay === at.toDateString() ? state.skipsToday : 0;
+    const when = new Date();
+    const price = crawlBoard(state, when).skipGems;
+    const used = state.skipDay === when.toDateString() ? state.skipsToday : 0;
     const refused = price <= 0 ? 'clear'
       : used >= CRAWL_SKIPS_PER_DAY ? 'cap'
         : state.gems < price ? 'short' : null;
@@ -108,6 +219,29 @@ const BackRoom = ({ onClose }) => {
     });
   };
 
+  const arm = () => {
+    const armedNow = store.armHouseEvent();
+    say(armedNow ? `${live.name} is on. One fight, then it is spent.` : 'Not tonight.');
+  };
+
+  // --- the room ---------------------------------------------------------
+  const [corner, setCorner] = useState('story');
+  const closed = chapters.filter((row) => row.claimed).length;
+  // A dot on a key: something behind it is waiting for the player.
+  const waiting = {
+    story: chapters.some((row) => row.ready && !row.claimed) && 'a chapter to close',
+    tonight: Boolean(live) && !live.preview && !spent && !armed && `${live.name} is on`,
+    wall: false,
+  };
+  const goTo = (id) => {
+    setCorner(id);
+    scroller.current?.scrollTo?.({ top: 0 });
+  };
+  // Below lg only the open corner is drawn. From lg the keys are gone and all
+  // three are.
+  const shownIn = (id) => (corner === id ? '' : 'max-lg:hidden');
+  const plaques = (stacked) => <Plaques level={store.level} claimed={store.claimedPlaques} stacked={stacked} />;
+
   return (
     <div
       ref={dialogRef}
@@ -116,203 +250,129 @@ const BackRoom = ({ onClose }) => {
       aria-label="The back room"
       className={`fixed inset-0 z-[60] dialog-scrim flex items-start justify-center overflow-y-auto ${SCRIM_PAD}`}
     >
-      <div className="relative my-auto w-full max-w-lg rounded-2xl dialog-panel">
-        <div className="px-5 pb-6 pt-7 sm:px-6">
-          <div className="flex items-center gap-2">
-            <DoorOpen aria-hidden="true" className="h-5 w-5 text-brass-300" strokeWidth={2.2} />
-            <h2 className="font-display text-3xl font-extrabold leading-tight text-brass-gradient">The back room</h2>
+      {/* Two frames by height, as Challenges has: capped to the screen with
+          the room scrolling under its header, or, on a screen too short for
+          that, the whole dialog scrolling in the scrim. Below lg it hangs from
+          the top rather than the middle: the corners are not one height, and
+          centred, the keys moved from under the finger that pressed them. */}
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96 }}
+        animate={{ opacity: 1, scale: 1 }}
+        className="relative my-auto flex max-h-[calc(100dvh-1.5rem)] max-lg:mt-0 w-full max-w-2xl flex-col overflow-hidden rounded-2xl dialog-panel
+          sm:max-h-[calc(100dvh-3rem)] lg:max-w-6xl [@media(max-height:500px)]:!max-h-none"
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-[radial-gradient(ellipse_55%_100%_at_0%_0%,rgba(251,191,36,0.14),transparent_70%)]"
+        />
+
+        <div className="relative flex flex-wrap items-center gap-x-3 gap-y-2.5 px-4 pb-3 pt-4 sm:px-6 sm:pt-5">
+          <Medallion icon={DoorOpen} />
+          <div className="min-w-0 flex-1">
+            <h2 className="font-display text-xl font-extrabold leading-none text-brass-gradient min-[360px]:text-[1.75rem] sm:text-3xl">The back room</h2>
+            <p className="mt-1 hidden text-sm leading-snug text-plush-200 lg:block">What the house keeps for people who stay.</p>
           </div>
-          <p className="mt-2 text-sm text-plush-300">What the house keeps for people who stay.</p>
-          <div role="status" className="sr-only">{said}</div>
-
-          <div className="mt-5 space-y-3">
-            <Block title={live ? live.name : 'A quiet night'}>
-              <p className="mt-1 text-sm text-plush-200">
-                {live ? live.blurb : 'Nothing special is on. Everyone is at home with the person they married.'}
-              </p>
-              {live?.preview && (
-                <p className="mt-2 text-sm text-plush-300">The room is dressed. The payout waits for the server.</p>
-              )}
-              {live && !live.preview && !spent && (
-                <Action brass={!armed} pressed={armed} onClick={() => {
-                  const armedNow = store.armHouseEvent();
-                  say(armedNow ? `${live.name} is on. One fight, then it is spent.` : 'Not tonight.');
-                }}
-                >
-                  {armed ? 'You are in' : 'I’m in'}
-                </Action>
-              )}
-              {live && spent && <p className="mt-2 text-sm text-plush-300">You already took tonight’s round.</p>}
-            </Block>
-
-            {party && quests.length > 0 && (
-              <Block title={`${party.name} quests`}>
-                <ul className="mt-2 space-y-3">
-                  {quests.map((quest) => {
-                    const done = questProgress.claimed.includes(quest.id);
-                    const ready = party.status === 'active' && questReady(quest, questProgress);
-                    const have = questProgress[quest.stat] || 0;
-                    return (
-                      <li key={quest.id} className="text-sm text-plush-200">
-                        <span className="font-semibold text-white">{quest.name}. </span>
-                        {quest.line} {have}/{quest.target}.
-                        {ready && (
-                          <Action brass onClick={() => {
-                            const paid = store.claimSeasonQuest(quest.id);
-                            say(paid ? `${quest.name} paid.` : 'Not yet.');
-                          }}
-                          >
-                            Take {quest.name}
-                          </Action>
-                        )}
-                        {done && <span className="mt-1 block text-plush-300">Taken.</span>}
-                        {party.status !== 'active' && !done && (
-                          <span className="mt-1 block text-plush-300">The server has not opened this list.</span>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </Block>
-            )}
-
-            <Block title={crawl.title || 'Bar crawl'}>
-              {crawl.unlocked ? (
-                <>
-                  <ul className="mt-2 space-y-1">
-                    {crawl.stops.map((stop) => (
-                      <li key={stop.id} className="text-sm text-plush-200">
-                        {stop.met ? 'Done. ' : 'Next. '}{stop.name}. {stop.line}
-                      </li>
-                    ))}
-                  </ul>
-                  {crawl.waiting && (
-                    <Action onClick={skipWalk} onKeyDown={ignoreKeyRepeat}>
-                      {`Skip the walk · ${crawl.skipGems} gems`}
-                    </Action>
-                  )}
-                  {crawl.done && !crawl.claimed && (
-                    <Action brass onClick={() => {
-                      const paid = store.claimBarCrawl();
-                      say(paid ? `Crawl finished. ${paid.coins} coins and ${paid.packs} card pack.` : 'Not yet.');
-                    }}
-                    >
-                      Take the last stool
-                    </Action>
-                  )}
-                  {crawl.claimed && <p className="mt-2 text-sm text-plush-300">This week’s crawl already bought the round.</p>}
-                </>
-              ) : (
-                <p className="mt-1 text-sm text-plush-200">Three fights, then the crawl. The bars can wait.</p>
-              )}
-            </Block>
-
-            <Block title="The house tab">
-              <ul className="mt-2 space-y-2">
-                {LEVEL_TRACK.map((row) => {
-                  const claimed = store.claimedLevelRewards.includes(row.level);
-                  const ready = store.level >= row.level && !claimed;
-                  return (
-                    <li key={row.level} className="text-sm text-plush-200">
-                      <span className="font-semibold text-white">Level {row.level}. </span>
-                      {row.line}
-                      {ready && (
-                        <Action brass onClick={() => {
-                          const paid = store.claimLevelReward(row.level);
-                          if (paid) noteMark(levelMark(row.level));
-                          say(paid ? `Level ${row.level} taken.` : 'Not yet.');
-                        }}
-                        >
-                          Take level {row.level}
-                        </Action>
-                      )}
-                      {claimed && <span className="mt-1 block text-plush-300">Taken.</span>}
-                    </li>
-                  );
-                })}
-              </ul>
-            </Block>
-
-            <Block title="Plaques">
-              <ul className="mt-2 space-y-2">
-                {PLAQUES.map((plaque) => {
-                  const claimed = store.claimedPlaques.includes(plaque.id);
-                  const ready = store.level >= plaque.level && !claimed;
-                  return (
-                    <li key={plaque.id} className="text-sm text-plush-200">
-                      <span className="font-semibold text-white">{plaque.name}. </span>
-                      {plaque.line}
-                      {ready && (
-                        <Action brass onClick={() => {
-                          const paid = store.claimPlaque(plaque.id);
-                          if (paid) noteMark(plaque.id);
-                          say(paid ? `${plaque.name} is on the wall.` : 'Not yet.');
-                        }}
-                        >
-                          Nail up {plaque.name}
-                        </Action>
-                      )}
-                      {claimed && <span className="mt-1 block text-plush-300">On the wall. The daily is a little sweeter.</span>}
-                      {store.level < plaque.level && <span className="mt-1 block text-plush-300">Level {plaque.level}.</span>}
-                    </li>
-                  );
-                })}
-              </ul>
-            </Block>
-
-            <Block title="After hours">
-              {chapters.map((chapter) => (
-                <div key={chapter.id} className="mt-3 border-t border-white/10 pt-3 first:mt-1 first:border-0 first:pt-0">
-                  <h4 className="font-display font-bold text-white">{chapter.name}</h4>
-                  <p className="mt-1 text-sm text-plush-200">{chapter.claimed ? chapter.closing : chapter.opening}</p>
-                  {chapter.locked && <p className="mt-1 text-sm text-plush-300">The door stays shut until the first round is done.</p>}
-                  {!chapter.locked && (
-                    <ul className="mt-2 space-y-1">
-                      {chapter.beats.map((beat) => (
-                        <li key={beat.id} className="text-sm text-plush-200">{beat.met ? 'Done. ' : 'Still. '}{beat.label}.</li>
-                      ))}
-                    </ul>
-                  )}
-                  {chapter.ready && !chapter.claimed && (
-                    <Action brass onClick={() => {
-                      const paid = store.claimStory(chapter.id);
-                      if (paid) noteMark(chapter.id);
-                      say(paid ? chapter.closing : 'Not yet.');
-                    }}
-                    >
-                      Close {chapter.name}
-                    </Action>
-                  )}
-                </div>
-              ))}
-            </Block>
-
-            {offer && (
-              <Block title="The stool you left">
-                <p className="mt-1 text-sm text-plush-200">{offer.line}</p>
-                <Action brass onClick={() => {
-                  const paid = store.claimCatchUp();
-                  say(paid ? `Catch-up round: ${paid.coins} coins and a card pack.` : 'Not this week.');
-                }}
-                >
-                  Take the round
-                </Action>
-              </Block>
-            )}
-
-            <Block title="Still locked">
-              <ul className="mt-2 space-y-1">
-                {unlocks.map((row) => (
-                  <li key={row.id} className="text-sm text-plush-200">
-                    {row.open ? 'Open. ' : 'Locked. '}{row.name}. {row.need}.
-                  </li>
-                ))}
-              </ul>
-            </Block>
+          <DialogClose label="Close the back room" onClick={onClose} className="sm:order-last" />
+          <div className="relative w-full sm:w-auto">
+            <WalletChips
+              coins={store.coins}
+              gems={store.gems}
+              gemDebt={store.gemDebt}
+              packs={{ regular: store.cardPacks, premium: store.premiumPacks, legendary: store.legendaryPacks }}
+            />
+            <PayoutFloat paid={paidNow} />
           </div>
         </div>
-        <DialogClose label="Close the back room" onClick={onClose} className="absolute right-3 top-3 sm:right-4 sm:top-4" />
-      </div>
+
+        <div role="group" aria-label="Corners of the room" className="seg-well relative mx-4 mb-3 flex gap-1 sm:mx-6 lg:hidden">
+          {CORNERS.map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => goTo(id)}
+              aria-pressed={corner === id}
+              className={`relative flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-1.5 font-display text-[15px] font-bold leading-tight ${FOCUS_OUTLINE} ${corner === id ? 'seg-on' : 'seg-off'}`}
+            >
+              <Icon aria-hidden="true" className="hidden h-4 w-4 shrink-0 min-[360px]:block" strokeWidth={2.2} />
+              {label}
+              {waiting[id] && (
+                <>
+                  <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-brass-300" />
+                  <span className="sr-only">{`, ${waiting[id]}`}</span>
+                </>
+              )}
+            </button>
+          ))}
+        </div>
+
+        <div
+          ref={scroller}
+          role="region"
+          aria-label="In the back room"
+          tabIndex={0}
+          className="relative flex flex-1 flex-col gap-3 overflow-y-auto px-4 pb-5 pt-1 sm:px-6 sm:pb-6 lg:gap-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brass-300
+            [@media(max-height:500px)]:flex-none [@media(max-height:500px)]:overflow-visible"
+        >
+          <ClaimTray ref={lastRef} rows={claims} last={last} onTake={take} onTakeAll={takeAll} />
+
+          <div className={`shrink-0 lg:grid lg:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)] lg:gap-4 ${corner === 'wall' && partyOn ? 'max-lg:hidden' : ''}`}>
+            <div data-corner="story" className={`panel-glass relative overflow-hidden rounded-2xl p-3 sm:p-5 lg:flex ${shownIn('story')}`}>
+              {/* The picture light, spilling onto the wall. */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_22rem_at_50%_0%,rgba(251,191,36,0.13),transparent_70%)] sm:bg-[radial-gradient(ellipse_24rem_26rem_at_9rem_2rem,rgba(251,191,36,0.16),transparent_70%)]"
+              />
+              <div className="relative min-w-0 flex-1 lg:flex lg:flex-col lg:justify-between">
+                <Chapter
+                  key={chapter.id}
+                  chapter={chapter}
+                  page={scriptFor(chapter.id)}
+                  card={cardById(scriptFor(chapter.id).regular)}
+                  total={chapters.length}
+                  before={chapters[at - 1]}
+                  next={chapters[at + 1]}
+                  fresh={fresh === chapter.id}
+                  onClose={closeChapter}
+                  onNext={() => pick(chapters[at + 1].id)}
+                  headingRef={headingRef}
+                  closingRef={closingRef}
+                />
+                <div className="mt-5 border-t border-white/10 pt-4">
+                  <div className="mb-3 flex items-baseline justify-between gap-3">
+                    <h4 className="font-display text-base font-extrabold text-white">The regulars</h4>
+                    <p className="text-sm font-semibold tabular-nums text-plush-200">{`${closed} of ${chapters.length} closed`}</p>
+                  </div>
+                  <ChapterWall
+                    chapters={chapters}
+                    cards={chapters.map((row) => cardById(scriptFor(row.id).regular))}
+                    picked={chapter.id}
+                    onPick={pick}
+                  />
+                  {closed === chapters.length && <p className="mt-3 text-sm text-plush-200">{STORY_LINES.done}</p>}
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:space-y-4">
+              <div data-corner="tonight" className={`space-y-3 lg:space-y-4 ${shownIn('tonight')}`}>
+                <TonightEvent live={live} spent={spent} armed={armed} onArm={arm} />
+                <Crawl crawl={crawl} onSkip={skipWalk} />
+                {partyOn && <PartyQuests party={party} quests={quests} progress={questState(store.seasonQuest, party)} />}
+              </div>
+              {/* With no party on, this column has the room for the plaques. */}
+              {!partyOn && <div data-corner="wall" className={shownIn('wall')}>{plaques(true)}</div>}
+            </div>
+          </div>
+
+          <div data-corner="wall" className={`shrink-0 space-y-3 lg:space-y-4 ${shownIn('wall')}`}>
+            {partyOn && plaques(false)}
+            <HouseTab level={store.level} claimed={store.claimedLevelRewards} />
+            <StillLocked unlocks={houseUnlocks(store)} />
+          </div>
+        </div>
+
+        <div role="status" className="sr-only">{said}</div>
+      </motion.div>
       {confirmNode}
     </div>
   );
