@@ -1,4 +1,4 @@
-import { forwardRef, useState } from 'react';
+import { forwardRef, useLayoutEffect, useRef, useState } from 'react';
 import { Armchair, Award, Check, ChevronDown, Footprints, Gift, Martini } from 'lucide-react';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { Medallion } from '@/components/ui/game-chrome';
@@ -15,6 +15,7 @@ const SAYS = new Set(['catchup', 'crawl']);
 // A player who comes back after a month has a dozen, and laid out they were
 // all a phone showed, whichever corner of the room was open.
 export const TRAY_ROWS = 3;
+const COLUMNS = ['', '', 'lg:grid-cols-2', 'lg:grid-cols-3'];
 
 /**
  * Everything waiting to be taken, at the top of the room whatever part of it
@@ -22,10 +23,24 @@ export const TRAY_ROWS = 3;
  * tray, so there is always something under the finger that says it worked.
  *
  * `rows` are backRoomClaims.js's, `last` is { line } or null. The ref reaches
- * that line, for the focus of a row that has just gone.
+ * that line, for the focus of a row that has just gone. `quiet` keeps the brass
+ * off its keys while the story's own is on the screen: one of them at a time.
  */
-export const ClaimTray = forwardRef(function ClaimTray({ rows, last, onTake, onTakeAll }, lastRef) {
+export const ClaimTray = forwardRef(function ClaimTray({ rows, last, quiet = false, onTake, onTakeAll }, lastRef) {
   const [all, setAll] = useState(false);
+  const list = useRef(null);
+  // The key that shows the rest goes once it has. The focus goes with the
+  // player, to the first row that was not there before.
+  const shownFrom = useRef(null);
+  useLayoutEffect(() => {
+    if (shownFrom.current === null) return;
+    list.current?.querySelectorAll('[data-take]')[shownFrom.current]?.focus();
+    shownFrom.current = null;
+  }, [all]);
+  const showAll = () => {
+    shownFrom.current = list.current?.offsetParent ? TRAY_ROWS : 0;
+    setAll(true);
+  };
   if (rows.length === 0 && !last) return null;
   const shown = all ? rows : rows.slice(0, TRAY_ROWS);
   const more = rows.length - shown.length;
@@ -51,14 +66,14 @@ export const ClaimTray = forwardRef(function ClaimTray({ rows, last, onTake, onT
               On the bar<span className="max-[359px]:sr-only"> for you</span>
             </h3>
             {several && (
-              <RoomButton brass onClick={onTakeAll} data-take-all="">
+              <RoomButton brass={!quiet} onClick={onTakeAll} data-take-all="">
                 Take all {rows.length}
               </RoomButton>
             )}
           </div>
         )}
         {rows.length > 0 && (
-          <ul className={`mt-2 grid gap-2 lg:grid-cols-3 ${folded ? 'max-lg:hidden' : ''}`}>
+          <ul ref={list} className={`mt-2 grid gap-2 ${COLUMNS[Math.min(shown.length, 3)]} ${folded ? 'max-lg:hidden' : ''}`}>
             {shown.map((row) => (
               <li key={row.key} className="flex items-center gap-3 rounded-xl bg-night-950/45 p-2 pl-2.5 ring-1 ring-inset ring-white/[0.07]">
                 <Medallion icon={MARK[row.kind]}>
@@ -75,7 +90,7 @@ export const ClaimTray = forwardRef(function ClaimTray({ rows, last, onTake, onT
                   )}
                 </div>
                 <RoomButton
-                  brass={!several}
+                  brass={!several && !quiet}
                   onClick={(e) => onTake(row, e.currentTarget)}
                   aria-label={row.button}
                   data-take={row.key}
@@ -92,7 +107,7 @@ export const ClaimTray = forwardRef(function ClaimTray({ rows, last, onTake, onT
             <Payout coins={total.coins} packs={total.packs} className="flex-1 lg:hidden" />
             <button
               type="button"
-              onClick={() => setAll(true)}
+              onClick={showAll}
               className={`-mb-1.5 inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 font-display text-sm font-bold text-plush-100 hover:text-white lg:mt-1 ${FOCUS_OUTLINE}`}
             >
               <span className="lg:hidden">{`Show all ${rows.length}`}</span>

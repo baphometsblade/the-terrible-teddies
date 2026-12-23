@@ -110,16 +110,15 @@ const BackRoom = ({ onClose }) => {
     say(line);
   };
   const take = (row, from) => {
-    refocus.current = from === document.activeElement;
     const paid = takeClaim(useGameStore.getState(), row);
     if (!paid) { say('Not yet.'); return; }
+    refocus.current = from === document.activeElement;
     noteClaim(row);
     burst(from, 80);
     paidOut(takenLine(row, paid), paid);
   };
   const takeAll = (e) => {
     const from = e.currentTarget;
-    refocus.current = from === document.activeElement;
     const total = { coins: 0, packs: 0 };
     for (const row of roomClaims(useGameStore.getState(), { now: new Date(), party })) {
       const paid = takeClaim(useGameStore.getState(), row);
@@ -129,6 +128,7 @@ const BackRoom = ({ onClose }) => {
       total.packs += paid.packs;
     }
     if (!total.coins && !total.packs) { say('Not yet.'); return; }
+    refocus.current = from === document.activeElement;
     burst(from, 140);
     paidOut(`The bar is clear. ${payoutWords(total)}.`, total);
   };
@@ -144,6 +144,7 @@ const BackRoom = ({ onClose }) => {
   const scroller = useRef(null);
   const headingRef = useRef(null);
   const closingRef = useRef(null);
+  const stopRef = useRef(null);
   const focusOn = useRef(null);
   useLayoutEffect(() => {
     const ref = focusOn.current;
@@ -213,8 +214,10 @@ const BackRoom = ({ onClose }) => {
         ? () => refuseSkip(refused)
         : () => {
           const skipped = store.skipCrawlTimer();
-          if (skipped.ok) say(`Walk skipped. ${skipped.gems} gems. The stops did not get easier.`);
-          else refuseSkip(skipped.reason);
+          if (!skipped.ok) { refuseSkip(skipped.reason); return; }
+          // The skip goes with the walk, so the focus goes to the stop it was at.
+          focusOn.current = stopRef;
+          say(`Walk skipped. ${skipped.gems} gems. The stops did not get easier.`);
         },
     });
   };
@@ -313,7 +316,14 @@ const BackRoom = ({ onClose }) => {
           className="relative flex flex-1 flex-col gap-3 overflow-y-auto px-4 pb-5 pt-1 sm:px-6 sm:pb-6 lg:gap-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brass-300
             [@media(max-height:500px)]:flex-none [@media(max-height:500px)]:overflow-visible"
         >
-          <ClaimTray ref={lastRef} rows={claims} last={last} onTake={take} onTakeAll={takeAll} />
+          <ClaimTray
+            ref={lastRef}
+            rows={claims}
+            last={last}
+            quiet={corner === 'story' && chapter.ready && !chapter.claimed}
+            onTake={take}
+            onTakeAll={takeAll}
+          />
 
           <div className={`shrink-0 lg:grid lg:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)] lg:gap-4 ${corner === 'wall' && partyOn ? 'max-lg:hidden' : ''}`}>
             <div data-corner="story" className={`panel-glass relative overflow-hidden rounded-2xl p-3 sm:p-5 lg:flex ${shownIn('story')}`}>
@@ -356,7 +366,7 @@ const BackRoom = ({ onClose }) => {
             <div className="lg:space-y-4">
               <div data-corner="tonight" className={`space-y-3 lg:space-y-4 ${shownIn('tonight')}`}>
                 <TonightEvent live={live} spent={spent} armed={armed} onArm={arm} />
-                <Crawl crawl={crawl} onSkip={skipWalk} />
+                <Crawl crawl={crawl} onSkip={skipWalk} hereRef={stopRef} />
                 {partyOn && <PartyQuests party={party} quests={quests} progress={questState(store.seasonQuest, party)} />}
               </div>
               {/* With no party on, this column has the room for the plaques. */}

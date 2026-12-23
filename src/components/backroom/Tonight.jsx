@@ -1,4 +1,5 @@
 import { Check, Clock, Footprints, Gift, Martini } from 'lucide-react';
+import { FOCUS_RING } from '@/lib/focus';
 import { Progress } from '@/components/ui/progress';
 import { CRAWL_UNLOCK_BATTLES } from '@/lib/barCrawl';
 import { questReady } from '@/lib/seasonQuests';
@@ -36,7 +37,7 @@ export const TonightEvent = ({ live, spent, armed, onArm }) => (
 );
 
 /** This week's crawl as a route: where you have been, and where you are. */
-export const Crawl = ({ crawl, onSkip }) => {
+export const Crawl = ({ crawl, onSkip, hereRef }) => {
   const at = crawl.stops.findIndex((stop) => !stop.met);
   const walked = crawl.stops.filter((stop) => stop.met).length;
   return (
@@ -73,7 +74,11 @@ export const Crawl = ({ crawl, onSkip }) => {
                     {stop.met ? <Check className="h-3.5 w-3.5" strokeWidth={3.2} /> : i + 1}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className={`font-display text-[15px] font-bold leading-tight ${here || stop.met ? 'text-white' : 'text-plush-200'}`}>
+                    <p
+                      ref={here ? hereRef : undefined}
+                      tabIndex={here ? -1 : undefined}
+                      className={`rounded font-display text-[15px] font-bold leading-tight ${FOCUS_RING} ${here || stop.met ? 'text-white' : 'text-plush-200'}`}
+                    >
                       {stop.name}
                       <span className="sr-only">{stop.met ? ', done' : here ? ', next' : ''}</span>
                     </p>

@@ -75,20 +75,20 @@ export const PayoutFloat = ({ paid }) => {
     return () => clearTimeout(t);
   }, [paid]);
   if (!shown) return null;
-  const type = 'inline-flex items-center gap-2.5 whitespace-nowrap rounded-xl font-display text-lg font-extrabold tabular-nums max-sm:h-10 max-sm:px-3 sm:text-xl';
+  const type = 'inline-flex items-center gap-2.5 whitespace-nowrap rounded-xl font-display text-lg font-extrabold tabular-nums max-lg:h-10 max-lg:px-3 lg:text-xl';
   const text = PAYS.filter(({ key }) => shown[key] > 0).map(({ key, Icon, tone }) => (
     <span key={key} className="inline-flex items-center gap-1">
       {`+${shown[key].toLocaleString('en-US')}`}
       <Icon className={`h-5 w-5 ${tone}`} strokeWidth={2.4} />
     </span>
   ));
-  // A box as wide as the number, which .fx-float centres itself in. From sm it
-  // has the room before the balances to itself. On a phone it lands on the end
+  // A box as wide as the number, which .fx-float centres itself in. From lg it
+  // has the room before the balances to itself. Below that it lands on the end
   // of them, so there it has a chip of its own to be read on.
   return (
-    <span key={shown.at} aria-hidden="true" className="pointer-events-none absolute right-0 top-0 z-20 sm:right-full sm:top-1 sm:mr-4">
+    <span key={shown.at} aria-hidden="true" className="pointer-events-none absolute right-0 top-0 z-20 lg:right-full lg:top-1 lg:mr-4">
       <span className={`invisible ${type}`}>{text}</span>
-      <span data-payout-float="" className={`fx-float absolute left-1/2 top-1/2 text-white max-sm:bg-night-950 max-sm:ring-1 max-sm:ring-brass-300/60 ${type}`}>{text}</span>
+      <span data-payout-float="" className={`fx-float absolute left-1/2 top-1/2 text-white max-lg:bg-night-950 max-lg:ring-1 max-lg:ring-brass-300/60 ${type}`}>{text}</span>
     </span>
   );
 };

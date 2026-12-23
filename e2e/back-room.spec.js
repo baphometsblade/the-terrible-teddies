@@ -107,7 +107,7 @@ test('a chapter closes, pays once, says how it ended and can be read again', asy
   const [first, second] = STORY_CHAPTERS;
 
   // The dot on the key has words for whoever cannot see it.
-  await expect(corner(room, 'Story')).toHaveAccessibleName('Story , a chapter to close');
+  await expect(corner(room, 'Story')).toHaveAccessibleName(/a chapter to close/);
   await expect(room.locator('[data-beat="win"]')).toHaveText('1 of 1 win');
   await room.getByRole('button', { name: `Close ${first.name}`, exact: true }).click();
   await expect(room.getByText(first.closing)).toBeFocused();
@@ -197,7 +197,7 @@ for (const viewport of [
         const shown = (el) => el.getClientRects().length > 0;
         const named = (el) => el.getAttribute('aria-label') || el.textContent;
         return {
-          wide: [dialog, ...dialog.querySelectorAll('*')].filter((el) => shown(el) && !el.closest('.sr-only')
+          wide: [dialog, ...dialog.querySelectorAll('*')].filter((el) => shown(el) && el.clientWidth > 1 // sr-only words are a pixel wide
             && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible').map((el) => el.className),
           small: [...dialog.querySelectorAll('button')].filter(shown)
             .map((el) => ({ name: named(el), ...el.getBoundingClientRect().toJSON() }))

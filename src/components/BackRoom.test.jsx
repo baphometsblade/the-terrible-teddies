@@ -89,7 +89,7 @@ describe('skipping the walk in the back room', () => {
   });
 
   it('spends once, from the confirm', () => {
-    act(() => skip().click());
+    act(() => { skip().focus(); skip().click(); });
     armed();
     const button = confirmButton();
     act(() => button.click());
@@ -100,6 +100,8 @@ describe('skipping the walk in the back room', () => {
     expect(confirm()).toBeNull();
     expect(skip()).toBeUndefined();
     expect(host.querySelector('[role="status"]').textContent).toBe(`Walk skipped. ${PRICE} gems. The stops did not get easier.`);
+    // The skip went with the walk; the focus is on the stop it was at.
+    expect(document.activeElement.textContent).toMatch(/, next$/);
   });
 
   it('spends nothing on Cancel', () => {
@@ -236,6 +238,15 @@ describe('the back room', () => {
     laidOut.mockRestore();
   });
 
+  it('puts the focus on the first row it lays out when the rest are asked for', () => {
+    open({ level: 10 });
+    press('Show all 6Show 3 more');
+    // jsdom lays nothing out, as a phone does not until it is asked.
+    expect(document.activeElement).toBe(button('Take level 2'));
+    expect(host.querySelectorAll('[data-take]')).toHaveLength(6);
+    expect(button('Show all 6Show 3 more')).toBeUndefined();
+  });
+
   it('takes the lot in one press, and pays exactly what the rows said', () => {
     open({ level: 10, coins: 0, cardPacks: 0 });
     const due = LEVEL_TRACK.filter((row) => row.level <= 10);
@@ -252,6 +263,16 @@ describe('the back room', () => {
     // The account hears of each one, not of the bundle.
     expect(claimRetentionMark.mock.calls.map(([mark]) => mark)).toEqual([...due.map((row) => `level_${row.level}`), PLAQUES[0].id]);
     expect(host.querySelectorAll('[data-take]')).toHaveLength(0);
+  });
+
+  it('lights one brass button at a time', () => {
+    const lit = () => [...host.querySelectorAll('button.btn-brass')].map((b) => b.getAttribute('aria-label') || b.textContent);
+    open({ ...FIRST, level: 3 });
+    expect(lit()).toEqual(['Close The First Round']);
+    press('Close The First Round');
+    expect(lit()).toEqual(['Take all 2']);
+    press('Take level 2');
+    expect(lit()).toEqual(['Take level 3']);
   });
 
   it('shows how far every beat has got', () => {
