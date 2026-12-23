@@ -16,21 +16,25 @@
 //             it is written anyway so the table has no hole.
 //   promotedLong  the same promotion in a roomier line (RANK_PROMOTED_LONG_MAX),
 //             for a slot with room: Player Stats' header. Not for the phone toast.
-//   min       the first level that holds the rank.
+//   min       the first level that holds the rank. A level takes half as much XP
+//             again as the one before it (levelTrack.js has the wins), so the
+//             ladder ends at 14: the last two rungs were 25 and 50, which nobody
+//             could reach. A retune may only lower a rung. A rank is worked out
+//             afresh from the level, so a raised one is taken off whoever has it.
 //
 // Nothing here may read like a paid membership: the game sells a Premium Pass,
 // and a rank called VIP or Gold would be taken for something bought.
 export const HOUSE_RANKS = Object.freeze([
   { min: 1, name: 'Walk-In', promoted: 'Somebody let you in.', promotedLong: 'You walked in. Nobody looked up.' },
   { min: 3, name: 'Regular', promoted: 'You’re a regular. Sorry.', promotedLong: 'Your drink, not your name.' },
-  { min: 5, name: 'Known to Staff', promoted: 'Staff talk. Not kindly.', promotedLong: 'Staff have a name for you.' },
-  { min: 7, name: 'Runs a Tab', promoted: 'A tab. Bold of them.', promotedLong: 'Credit, against everyone’s advice.' },
-  { min: 9, name: 'Cut Off Once', promoted: 'Cut off once. Fair call.', promotedLong: 'The bartender enjoyed it.' },
-  { min: 11, name: 'Number in the Stall', promoted: 'The stall says call you.', promotedLong: 'Your number’s on the stall. Not by you.' },
-  { min: 13, name: 'Has a Key', promoted: 'Nobody gave you a key.', promotedLong: 'Nobody gave it to you. You have it.' },
-  { min: 16, name: 'Mail Comes Here', promoted: 'Mail’s here. Warrants.', promotedLong: 'Mail comes here. Mostly warrants.' },
-  { min: 25, name: 'Part of the Furniture', promoted: 'Comes with the lease.', promotedLong: 'People set their drinks on you.' },
-  { min: 50, name: 'Why There Are Rules', promoted: 'A rule has your name.', promotedLong: 'A rule is named after you.' },
+  { min: 4, name: 'Known to Staff', promoted: 'Staff talk. Not kindly.', promotedLong: 'Staff have a name for you.' },
+  { min: 6, name: 'Runs a Tab', promoted: 'A tab. Bold of them.', promotedLong: 'Credit, against everyone’s advice.' },
+  { min: 7, name: 'Cut Off Once', promoted: 'Cut off once. Fair call.', promotedLong: 'The bartender enjoyed it.' },
+  { min: 9, name: 'Number in the Stall', promoted: 'The stall says call you.', promotedLong: 'Your number’s on the stall. Not by you.' },
+  { min: 10, name: 'Has a Key', promoted: 'Nobody gave you a key.', promotedLong: 'Nobody gave it to you. You have it.' },
+  { min: 12, name: 'Mail Comes Here', promoted: 'Mail’s here. Warrants.', promotedLong: 'Mail comes here. Mostly warrants.' },
+  { min: 13, name: 'Part of the Furniture', promoted: 'Comes with the lease.', promotedLong: 'People set their drinks on you.' },
+  { min: 14, name: 'Why There Are Rules', promoted: 'A rule has your name.', promotedLong: 'A rule is named after you.' },
 ].map((row) => Object.freeze(row)));
 
 // The slots the lines go in. The name is a 21-character label ("Part of the

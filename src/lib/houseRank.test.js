@@ -25,12 +25,16 @@ describe('the table', () => {
   // Changed on purpose when the after-dark copy deck replaced the six-rung
   // provisional ladder with ten rungs: early ones close together (a first
   // promotion inside the first session), the last two for whoever finds them.
+  // Nobody could: the last two were 25 and 50. Retuned so the ladder ends at 14
+  // (about 775 wins), and no rung went up, or it would come off whoever held it.
   it('is the ladder that ships: ten rungs, from Walk-In to Why There Are Rules', () => {
     expect(HOUSE_RANKS.map((r) => [r.min, r.name])).toEqual([
-      [1, 'Walk-In'], [3, 'Regular'], [5, 'Known to Staff'], [7, 'Runs a Tab'], [9, 'Cut Off Once'],
-      [11, 'Number in the Stall'], [13, 'Has a Key'], [16, 'Mail Comes Here'], [25, 'Part of the Furniture'],
-      [50, 'Why There Are Rules'],
+      [1, 'Walk-In'], [3, 'Regular'], [4, 'Known to Staff'], [6, 'Runs a Tab'], [7, 'Cut Off Once'],
+      [9, 'Number in the Stall'], [10, 'Has a Key'], [12, 'Mail Comes Here'], [13, 'Part of the Furniture'],
+      [14, 'Why There Are Rules'],
     ]);
+    const before = [1, 3, 5, 7, 9, 11, 13, 16, 25, 50];
+    HOUSE_RANKS.forEach((row, i) => expect(row.min, `${row.name} moved out of reach of who holds it`).toBeLessThanOrEqual(before[i]));
   });
 
   it('gives every rung a name and a promotion line that fit their slots', () => {
@@ -105,8 +109,10 @@ describe('rankUp', () => {
   it('promotes on the level that reaches a rung, and on no other', () => {
     HOUSE_RANKS.slice(1).forEach((row) => {
       expect(rankUp(row.min - 1, row.min), `reaching ${row.name}`).toBe(row);
-      // One level on from the threshold is a level-up inside the rung.
-      expect(rankUp(row.min, row.min + 1), `leaving ${row.name}'s first level`).toBeNull();
+      // One level on from the threshold is a level-up inside the rung, or on
+      // the next one where a rung is a single level.
+      const next = HOUSE_RANKS.find((r) => r.min === row.min + 1) ?? null;
+      expect(rankUp(row.min, row.min + 1), `leaving ${row.name}'s first level`).toBe(next);
     });
     expect(rankUp(1, 2)).toBeNull();
   });
