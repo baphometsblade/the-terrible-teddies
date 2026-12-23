@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  ASIDE_MAX, COACH_AWAY, COACH_FIGHTS, COACH_KEY, COACH_LAST_CALL, COACH_LINES, SAY_MAX,
+  ASIDE_MAX, COACH_AWAY, COACH_FIGHTS, COACH_KEY, COACH_LAST_CALL, COACH_LINES, SAY_MAX, SHOUT_MAX,
   askForCoach, coachDue, coachLine, coachName, coachStep, noteCoachedFight, readCoach, sendCoachAway,
 } from './coach';
 import { applyHouseIntent, createHouseFight } from './houseBattle';
@@ -318,7 +318,8 @@ describe('the words', () => {
       .map((key) => `${filled(key).say.length}: ${filled(key).say}`);
     expect(over).toEqual([]);
     const asides = Object.values(COACH_LINES).flatMap((row) => row.aside);
-    expect(asides.filter((a) => a.text.length > ASIDE_MAX).map((a) => a.text)).toEqual([]);
+    const room = { house: ASIDE_MAX, chuck: SHOUT_MAX };
+    expect(asides.filter((a) => a.text.length > room[a.voice]).map((a) => a.text)).toEqual([]);
   });
 
   it('keeps the two voices apart, and the instruction in neither', () => {

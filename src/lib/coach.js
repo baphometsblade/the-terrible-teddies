@@ -23,11 +23,13 @@ import { browserLocalStorage } from './safeStorage.js';
 // `say` is the instruction: plain, true, and the only part a screen reader is
 // told about. `aside` is the company it keeps, one voice to a line: the House
 // ('house', deadpan, no exclamation marks) or Chuck ('chuck', the only one with
-// CAPS). An aside never carries a rule, so losing it on a short phone loses
+// CAPS). An aside never carries a rule, so losing it on a small phone loses
 // nothing. The bar gives each a fixed room; coach.test.js measures every line
 // against it with the longest name the catalog can put in it.
-export const SAY_MAX = 74;
+export const SAY_MAX = 68;
 export const ASIDE_MAX = 44;
+// Capitals are wide, and his name goes in front.
+export const SHOUT_MAX = 33;
 
 const house = (text) => ({ voice: 'house', text });
 const chuck = (text) => ({ voice: 'chuck', text });
@@ -35,24 +37,24 @@ const chuck = (text) => ({ voice: 'chuck', text });
 export const COACH_LINES = {
   // The opening hand.
   keep: {
-    say: 'Press Keep hand. You can afford {n} on turn one.',
-    aside: [house('Keep the easy ones. Everybody does.'), chuck("SHOW ME WHAT YOU'RE HOLDING. SLOWER.")],
+    say: 'Press Keep hand. You can afford {n} now.',
+    aside: [house('Keep the easy ones. Everybody does.'), chuck("SHOW ME YOURS. SLOWLY.")],
   },
   keepAny: {
     say: 'Press Keep hand. Nothing here is worth throwing back.',
     aside: [house('Not a looker among them. They try harder.')],
   },
   tossDear: {
-    say: 'Tap {n} to throw it back. It costs too much early.',
+    say: 'Tap {n} to throw it back. It costs too much.',
     aside: [house('High maintenance. You know the type.'), chuck('THROW IT TO ME. I CAN AFFORD IT.')],
   },
   tossIdle: {
-    say: 'Tap {n} to throw it back. You need a bear first.',
+    say: 'Tap {n} to throw it back. Get a bear first.',
     aside: [house('Accessories later. Company first.')],
   },
   swap: {
     say: 'Press Swap {k}. You get to do this once.',
-    aside: [house('Nobody is offended. It happens to everyone.'), chuck('TOO MUCH FOR YOU? I HEAR THAT A LOT.')],
+    aside: [house('Nobody is offended. It happens to everyone.'), chuck('TOO BIG? I HEAR THAT A LOT.')],
   },
 
   // Playing a card.
@@ -66,7 +68,7 @@ export const COACH_LINES = {
     ],
   },
   trap: {
-    say: 'Play {n}. It bites the first one to swing at you.',
+    say: 'Play {n}. It bites the first to swing at you.',
     aside: [house('Legs crossed, teeth out, smiling.'), chuck('THAT LOOKS FUN. WHAT IS IT?')],
   },
   draw: {
@@ -75,7 +77,7 @@ export const COACH_LINES = {
   },
   heal: {
     say: 'Play {n}. You are hurt, and it heals you.',
-    aside: [house('Fresh stuffing. Try to relax.'), chuck("GETTING REFILLED? DON'T MIND ME.")],
+    aside: [house('Fresh stuffing. Try to relax.'), chuck("GETTING FILLED? DON'T MIND ME.")],
   },
   buff: {
     say: 'Play {n}. It makes your bears hit harder.',
@@ -97,14 +99,14 @@ export const COACH_LINES = {
   },
   victim: {
     say: 'Now pick a victim. Tap {t}.',
-    aside: [house('Pick anyone. This is not a relationship.'), chuck("NOT THAT ONE. I'M STILL USING THAT ONE.")],
+    aside: [house('Pick anyone. This is not a relationship.'), chuck("NOT THAT ONE. I'M USING THAT ONE.")],
   },
   bouncer: {
     say: '{t} is guarding the rest. Hit that one first.',
-    aside: [house('Paid by the hour to be in the way.'), chuck('YOU GO THROUGH MY BIG FRIEND FIRST.')],
+    aside: [house('Paid by the hour to be in the way.'), chuck('MY BIG FRIEND GETS YOU FIRST.')],
   },
   blind: {
-    say: '{n} cannot aim. Tap any of them, it picks for itself.',
+    say: '{n} picks its own victim. Tap any of them.',
     aside: [house('Eleven drinks in. Its aim went home at six.')],
   },
   face: {
@@ -116,7 +118,7 @@ export const COACH_LINES = {
     aside: [house('Only teeth. You have paid for worse.')],
   },
   cancelQuick: {
-    say: 'Press Cancel. {n} cannot hit Chuck until next turn.',
+    say: 'Press Cancel. {n} can hit Chuck next turn.',
     aside: [house('Even a Quickie needs a minute for him.')],
   },
   cancelTrap: {
@@ -139,14 +141,14 @@ export const COACH_LINES = {
     aside: [house('You are leaking on the seat.')],
   },
   lastWall: {
-    say: 'You are on {h}. Play {n}: he has to hit that first.',
+    say: 'You are on {h}. Play {n}: he must hit it first.',
     aside: [house('Let somebody else take it for a while.')],
   },
 
   // Nothing (more) to do.
   sat: {
-    say: "{n} just sat down. It can't swing yet. End Turn.",
-    aside: [house('Nobody performs until the seat is warm.'), chuck('MINE NEEDS A MINUTE TOO. A BIG ONE.')],
+    say: '{n} just sat down, no swinging yet. End Turn.',
+    aside: [house('Nobody performs until the seat is warm.'), chuck('MINE NEEDS A MINUTE TOO. OR TEN.')],
   },
   sore: {
     say: '{n} sits this turn out. Press End Turn.',
@@ -164,7 +166,7 @@ export const COACH_LINES = {
     say: "Chuck's turn. Nothing to press, just watch.",
     aside: [
       house('He narrates the whole way through. Sorry.'),
-      chuck('MY TURN. KEEP YOUR EYES UP HERE.'),
+      chuck('MY TURN. EYES UP HERE.'),
       house('Some people pay extra to watch.'),
     ],
   },

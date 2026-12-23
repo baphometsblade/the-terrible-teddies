@@ -68,7 +68,7 @@ const TUTORIAL_STEPS = [
   },
   {
     title: "Rap Sheets (Abilities)",
-    content: "Catcall (Taunt) — talks so much shit, enemies HAVE to hit them first\nUncut (Piercing) — cuts straight through Shield. No foreplay.\nRubber (Shield) — takes 50% less damage, the coward\nPeep (Stealth) — untargetable for a turn (currently hiding in your hamper)\nWhiskey (Fury) — every hit they survive is +1 Attack, up to +3. After that they've peaked, like everyone else in here.\nWingman (Protect) — while they're upright, nothing else on their side can be touched. Getting them horizontal comes first.\nPile-on (Swarm) — costs 1 less once you've already got someone on the table, and its cost disc turns green to say so. Bad decisions are cheaper in groups.\nPatron (Royal) — struts around giving everyone ELSE +1 Attack. Never itself.\nQuickie (Rush) — they can go the moment they sit down, but only with the other bears. The face is a second round.\nHungover — one good swing, then they spend the next turn apologising to the floor.\nSmitten — hits harder once somebody else is on the table. They need an audience.\nBlackout — they pick the bear. You just send them.\nPour — while they are behind the bar, your heals come back 2 HP stronger. He tops you up.\nLast Orders — last call, and suddenly everybody at the bar is flexible. The night gets honest.\nCutoff — he takes the bottle, the stool, and whatever they were about to whisper in your ear.\nTab — she is writing it down. She licks the pencil first, every single time.\nEggnog — goes down warm. So does whoever drew Naughty.\nEncore (Strip) — it all comes off by the second number. The Shield goes first.\nRegift — gives as good as he got, and it was well used when he got it.\nMistletoe — one kiss, some tongue, and they both wake up on the wrong side of the bed.\nNaughty or Nice — both sides of this coin are a good night. One of them ends on somebody's face.\nThe Sack — Sleazy Santa reaches in without looking. He always comes out with a handful.",
+    content: "Catcall (Taunt) — talks so much shit, enemies HAVE to hit them first.\nUncut (Piercing) — cuts straight through Shield. No foreplay.\nRubber (Shield) — takes 50% less damage, the coward\nPeep (Stealth) — untargetable for a turn (currently hiding in your hamper)\nWhiskey (Fury) — every hit they survive is +1 Attack, up to +3. After that they've peaked, like everyone else in here.\nWingman (Protect) — while they're upright, nothing else on their side can be touched. Getting them horizontal comes first.\nPile-on (Swarm) — costs 1 less once you've already got someone on the table, and its cost disc turns green to say so. Bad decisions are cheaper in groups.\nPatron (Royal) — struts around giving everyone ELSE +1 Attack. Never itself.\nQuickie (Rush) — they can go the moment they sit down, but only with the other bears. The face is a second round.\nHungover — one good swing, then they spend the next turn apologising to the floor.\nSmitten — hits harder once somebody else is on the table. They need an audience.\nBlackout — they pick the bear. You just send them.\nPour — while they are behind the bar, your heals come back 2 HP stronger. He tops you up.\nLast Orders — last call, and suddenly everybody at the bar is flexible. The night gets honest.\nCutoff — he takes the bottle, the stool, and whatever they were about to whisper in your ear.\nTab — she is writing it down. She licks the pencil first, every single time.\nEggnog — goes down warm. So does whoever drew Naughty.\nEncore (Strip) — it all comes off by the second number. The Shield goes first.\nRegift — gives as good as he got, and it was well used when he got it.\nMistletoe — one kiss, some tongue, and they both wake up on the wrong side of the bed.\nNaughty or Nice — both sides of this coin are a good night. One of them ends on somebody's face.\nThe Sack — Sleazy Santa reaches in without looking. He always comes out with a handful.",
     icon: ScrollText,
     sheets: true,
   },
@@ -421,10 +421,12 @@ const Tutorial = ({ onClose, onStartGame, onReplayLesson }) => {
                 transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                 className="my-auto w-full px-4 pb-6 pt-3 sm:px-10 [@media(max-height:500px)]:pt-1"
               >
-                {/* Decoration, so it is the first thing a short screen gives up. */}
+                {/* Decoration, so it is the first thing a short screen gives
+                    up, and a page of sheets gives it up on any phone: on the
+                    shortest it left half of one rap sheet in view. */}
                 <div
                   aria-hidden="true"
-                  className="mx-auto mb-3 h-14 w-14 rounded-full p-[3px] shadow-[0_0_30px_rgba(251,191,36,0.28),0_12px_24px_-10px_rgba(0,0,0,0.85)] sm:h-16 sm:w-16 [@media(max-height:500px)]:hidden"
+                  className={`mx-auto mb-3 h-14 w-14 rounded-full p-[3px] shadow-[0_0_30px_rgba(251,191,36,0.28),0_12px_24px_-10px_rgba(0,0,0,0.85)] sm:h-16 sm:w-16 [@media(max-height:500px)]:hidden ${step.sheets ? '[@media(max-height:900px)]:hidden' : ''}`}
                   style={{ background: RARITY_METAL.legendary }}
                 >
                   <div className="grid h-full w-full place-items-center rounded-full bg-night-900">
@@ -444,7 +446,7 @@ const Tutorial = ({ onClose, onStartGame, onReplayLesson }) => {
                     left the top line pale and the bottom one dark. */}
                 <h3
                   id="tutorial-step-title"
-                  className="mb-5 text-center font-display text-[22px] font-extrabold leading-tight min-[360px]:text-2xl sm:text-3xl [@media(max-height:500px)]:mb-3 [@media(max-height:500px)]:text-2xl"
+                  className={`text-center font-display text-[22px] font-extrabold leading-tight min-[360px]:text-2xl sm:text-3xl [@media(max-height:500px)]:mb-3 [@media(max-height:500px)]:text-2xl ${step.sheets ? 'mb-3' : 'mb-5'}`}
                 >
                   <span className="text-brass-gradient [-webkit-box-decoration-break:clone] [box-decoration-break:clone]">{step.title}</span>
                 </h3>
@@ -542,11 +544,11 @@ const Tutorial = ({ onClose, onStartGame, onReplayLesson }) => {
             <button
               type="button"
               onClick={sit}
-              aria-label="Skip the lecture. Sit on Chuck's lap, the coach talks you through it. Start the fight"
+              aria-label="Skip the lecture. Sit on Chuck's lap. The coach comes too. Start the fight"
               className={`${NAV} btn-brass order-first w-full flex-col !gap-0 px-2 leading-none`}
             >
               <span className="text-[15px] leading-[1.125rem]">Skip the lecture</span>
-              <span className="font-sans text-[11px] font-semibold leading-[0.875rem]">Sit on Chuck&apos;s lap, the coach talks you through it</span>
+              <span className="font-sans text-[11px] font-semibold leading-[0.875rem]">Sit on Chuck&apos;s lap. The coach comes too.</span>
             </button>
           ) : (
             <button

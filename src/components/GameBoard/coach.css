@@ -40,16 +40,46 @@
 }
 
 /* The bar keeps one height for the whole fight, so a longer line never resizes
-   the table under a finger. Two lines of instruction always have room; the
-   aside gets the third where the screen is tall enough to spare it. */
-.coach-bar { height: 3rem; }
-.coach-aside { display: none; }
+   the table under a finger. It has two lines on a phone: the instruction takes
+   what it needs and the aside gets the line that is left, or is clipped away
+   whole. A tall phone spares a third line once the hand is kept. */
+.coach-bar { height: 3rem; margin-top: 0.25rem; }
+.coach-words { max-height: 2.125rem; overflow: hidden; }
 
-@media (min-height: 700px) and (max-width: 767px) {
-  .coach-bar { height: 4rem; }
-  .coach-aside { display: block; }
+/* Too narrow for a whole joke, and half a joke is worse than none. */
+@media (max-width: 359px) {
+  [data-coach-aside] { display: none; }
+}
+
+@media (min-width: 640px) {
+  .coach-words { max-height: 2.5rem; }
+}
+
+@media (min-height: 700px) and (max-width: 639px) {
+  .coach-bar:not([data-opening]) { height: 3.5rem; margin-top: 0.375rem; }
+  .coach-bar:not([data-opening]) .coach-words { max-height: 3.125rem; }
 }
 
 @media (min-width: 768px) {
-  .coach-aside { display: block; }
+  .coach-bar { margin-top: 0.625rem; margin-bottom: 0.25rem; }
+  .coach-words { max-height: none; overflow: visible; }
+}
+
+/* What the bar takes from the table on a phone, the small print gives back.
+   In the opening hand the coach is saying what the caption says (which stays
+   for a screen reader), and there is no last round to recap: with both still
+   drawn, the felt is too short for an enlarged card to clear the turn plaque.
+   On a short phone the recap stays away for the fight. */
+@media (max-width: 767px) {
+  [data-coached] [data-mulligan] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  [data-coached] [data-mulligan] + [data-turn-slip] { display: none; }
+}
+@media (max-width: 767px) and (max-height: 699px) {
+  [data-coached] [data-turn-slip] { display: none; }
 }

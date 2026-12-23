@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { Lightbulb, X } from 'lucide-react';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { ignoreKeyRepeat } from '@/lib/keyRepeat';
-import { anchorCoachTarget } from '@/lib/coachAnchor';
+import { anchorCoachTarget, revealCoachTarget } from '@/lib/coachAnchor';
 import {
   COACH_AWAY, coachLine, coachStep, noteCoachedFight, sendCoachAway,
 } from '@/lib/coach';
@@ -32,8 +32,11 @@ const mark = (root, name, target) => {
 };
 
 // Where a keyboard goes when the coach leaves: the turn's own control, or the
-// battle log on Chuck's turn, when there is none.
-const FOCUS_NEXT = '[data-coach-id="end"], [data-coach-id="keep"], [aria-label="Battle log"]';
+// battle log on Chuck's turn, when there is none. In that order, not the
+// page's: a phone has a Battle log button in front of End Turn.
+const FOCUS_NEXT = ['[data-coach-id="end"]', '[data-coach-id="keep"]', '[aria-label="Battle log"]'];
+
+const REVEAL_MS = 350;
 
 /**
  * The first-fights coach: one line above the hand, and a ring on the thing it
@@ -64,23 +67,32 @@ const Coach = ({ boardRef, gameId, table, onAway }) => {
   // After every render, since a card is remounted or leaves without the step
   // changing. Nothing is written when the ring is already where it belongs.
   const placedRef = useRef(null);
+  const revealRef = useRef(0);
   useLayoutEffect(() => {
     const root = boardRef.current;
     if (!root) return;
     const at = mark(root, 'data-coach-target', step?.target);
     mark(root, 'data-coach-about', step?.about);
-    // Bring a card that has scrolled out of its row into view once, as the
-    // line changes. After that the row is the player's to scroll.
-    if (at && at !== placedRef.current) anchorCoachTarget(root);
+    // Bring the card a new line means into view, once: a moment later, when a
+    // card just drawn has landed and the hand has been fitted round it. After
+    // that the row is the player's to scroll.
+    if (at !== placedRef.current) {
+      clearTimeout(revealRef.current);
+      if (at) revealRef.current = setTimeout(() => revealCoachTarget(root), REVEAL_MS);
+    }
     placedRef.current = at;
   });
-  useEffect(() => {
+  useEffect(() => () => clearTimeout(revealRef.current), []);
+  useLayoutEffect(() => {
     const root = boardRef.current;
+    // Tells the board's own small print to make room (coach.css).
+    root?.setAttribute('data-coached', '');
     const place = () => anchorCoachTarget(root);
     window.addEventListener('resize', place);
     return () => {
       window.removeEventListener('resize', place);
       if (!root) return;
+      root.removeAttribute('data-coached');
       mark(root, 'data-coach-target', null);
       mark(root, 'data-coach-about', null);
     };
@@ -91,10 +103,10 @@ const Coach = ({ boardRef, gameId, table, onAway }) => {
   const dismiss = (e) => {
     // A keyboard press would leave the focus on a button that is about to go.
     if (e.detail === 0) {
-      for (const el of boardRef.current?.querySelectorAll(FOCUS_NEXT) ?? []) {
+      FOCUS_NEXT.flatMap((at) => [...(boardRef.current?.querySelectorAll(at) ?? [])]).some((el) => {
         el.focus(); // does nothing on one this width hides
-        if (document.activeElement === el) break;
-      }
+        return document.activeElement === el;
+      });
     }
     sendCoachAway();
     onAway();
@@ -104,15 +116,16 @@ const Coach = ({ boardRef, gameId, table, onAway }) => {
   return (
     <div
       data-coach={shown.id}
-      className="coach-bar mx-3 mb-1 flex shrink-0 items-center gap-2 rounded-xl bg-night-950/95 pl-2.5 ring-1 ring-brass-300/40 sm:mx-6"
+      data-opening={table.mulligan ? '' : undefined}
+      className="coach-bar mx-3 flex shrink-0 items-center gap-2 rounded-xl bg-night-950/95 pl-2.5 ring-1 ring-brass-300/40 sm:mx-6"
     >
       <Lightbulb className="h-4 w-4 shrink-0 text-brass-300" aria-hidden="true" />
-      <div className="min-w-0 flex-1 md:flex md:flex-wrap md:items-baseline md:gap-x-3">
+      <div className="coach-words min-w-0 flex-1 md:flex md:flex-wrap md:items-baseline md:gap-x-3">
         <p role="status" data-coach-say="" className="text-xs font-semibold leading-[1.0625rem] text-plush-100 sm:text-sm sm:leading-5">
           {line.say}
         </p>
         {line.aside && (
-          <p data-coach-aside={line.aside.voice} className="coach-aside truncate text-[11px] leading-4 text-plush-300 sm:text-xs">
+          <p data-coach-aside={line.aside.voice} className="truncate text-[11px] leading-4 text-plush-300 sm:text-xs">
             {line.aside.voice === 'chuck' ? <><span className="font-bold text-brass-200">Chuck: </span>{line.aside.text}</> : <i>{line.aside.text}</i>}
           </p>
         )}
