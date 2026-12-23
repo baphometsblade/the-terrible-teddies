@@ -28,6 +28,8 @@ const LETTER_BITS = 5;
 const GROUP = 4;
 
 const lettersFor = (count) => (COUNT_BITS + CARD_BITS * count + CHECK_BITS) / LETTER_BITS;
+// The longest a code can claim to be, by a count with every bit set.
+const MAX_LETTERS = lettersFor(2 ** COUNT_BITS - 1);
 
 const pushBits = (bits, value, width) => {
   for (let i = width - 1; i >= 0; i -= 1) bits.push((value >> i) & 1);
@@ -76,8 +78,12 @@ const asLetter = (char) => ({ I: '1', L: '1', O: '0' }[char] ?? char);
 
 const readFrom = (rest, catalogById) => {
   // Anything that is not a letter or a digit is packaging: hyphens turned into
-  // dashes, line breaks, quote marks.
-  const chars = (rest.match(/[0-9A-Z]/g) ?? []).map(asLetter);
+  // dashes, line breaks, quote marks. No further than a code can go: read to
+  // the end for every "TT1" in it, a long enough paste froze the page.
+  const chars = [];
+  for (let i = 0; i < rest.length && chars.length < MAX_LETTERS; i += 1) {
+    if (/[0-9A-Z]/.test(rest[i])) chars.push(asLetter(rest[i]));
+  }
   if (chars.length === 0) return { ok: false, reason: 'short' };
   const value = (char) => ALPHABET.indexOf(char);
   if (value(chars[0]) < 0) return { ok: false, reason: 'broken' };
