@@ -70,10 +70,11 @@ const Tile = ({ id, order, quiet, badge, accent = false, action }) => {
             {/* In the flow beside the title, or under it where the tile is too
                 narrow: pinned to the corner it sat on the icon, and the tile
                 clips anything hung over its edge (the sheen needs overflow
-                hidden). Tighter below 360px, where the longest one, a
-                Nightly streak's, has 80-odd pixels (nightly.spec.js). */}
+                hidden). Tighter below 375px, where the longest one, a
+                Nightly streak's, has 80-odd pixels, and 70 at 360 with the
+                text set larger (nightly.spec.js). */}
             {badge && (
-              <span id={`menu-badge-${id}`} className="whitespace-nowrap rounded-full bg-brass-400 px-1.5 py-[1px] text-[10px] font-extrabold leading-tight text-night-950 min-[360px]:px-2">
+              <span id={`menu-badge-${id}`} className="whitespace-nowrap rounded-full bg-brass-400 px-1.5 py-[1px] text-[10px] font-extrabold leading-tight text-night-950 min-[375px]:px-2">
                 {badge}
               </span>
             )}
