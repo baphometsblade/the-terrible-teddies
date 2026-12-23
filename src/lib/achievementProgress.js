@@ -147,7 +147,7 @@ const count = (n) => n.toLocaleString('en-US');
  * Null for an id with no rule.
  */
 export const achievementProgress = (id, state = {}, cards = []) => {
-  if (!Object.hasOwn(ACHIEVEMENT_RULES, id)) return null;
+  if (!Object.prototype.hasOwnProperty.call(ACHIEVEMENT_RULES, id)) return null;
   const rule = ACHIEVEMENT_RULES[id];
   const need = typeof rule.need === 'function' ? rule.need(cards) : rule.need;
   const now = whole(rule.have(state));
