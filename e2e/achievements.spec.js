@@ -46,10 +46,10 @@ test('an old save is paid for what it had already done, once, in one announcemen
   await comeIn(page, oldSave());
   const toasts = page.locator('.toast-viewport > li');
   await expect(toasts.filter({ hasText: '3 achievements backdated' })).toBeVisible(SLOW);
-  await expect(toasts.filter({ hasText: '3 achievements backdated' })).toContainText('+950');
+  await expect(toasts.filter({ hasText: '3 achievements backdated' })).toContainText('+800');
   await expect(toasts).toHaveCount(1);
   // level_10 (level 8 now), nightly_3, packs_50.
-  await expect.poll(async () => (await stored(page)).coins).toBe(1000 + 500 + 150 + 300);
+  await expect.poll(async () => (await stored(page)).coins).toBe(1000 + 500 + 100 + 200);
   const save = await stored(page);
   expect(save.completedAchievements.slice(-3).sort()).toEqual(['level_10', 'nightly_3', 'packs_50']);
   expect(save.feats).toEqual({ hard: 0, clean: 1, brawls: 0, crawls: 0 });
@@ -63,7 +63,7 @@ test('an old save is paid for what it had already done, once, in one announcemen
   await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible(SLOW);
   await page.waitForTimeout(1500);
   await expect(toasts).toHaveCount(0);
-  expect((await stored(page)).coins).toBe(1950);
+  expect((await stored(page)).coins).toBe(1800);
 });
 
 test('a level reward claimed before the levels moved is not offered again, and the new ones are', async ({ page }) => {

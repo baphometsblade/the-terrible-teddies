@@ -1,6 +1,6 @@
 import { beforeEach, describe, it, expect } from 'vitest';
 import { settlePastAchievements } from './settleAchievements';
-import { normalizeSave, useGameStore } from '@/stores/gameStore';
+import { ACHIEVEMENTS, normalizeSave, useGameStore } from '@/stores/gameStore';
 
 const UID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const OTHER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -53,6 +53,6 @@ describe('the sign-in’s look back', () => {
       state: { ...stored, coins: 7000, completedAchievements: [...stored.completedAchievements, 'level_25', 'nightly_3', 'nightly_7'] },
     }));
     expect(settlePastAchievements(UID).map((a) => a.id)).toEqual(['packs_50']);
-    expect(get().coins).toBe(7000 + 300);
+    expect(get().coins).toBe(7000 + ACHIEVEMENTS.find((a) => a.id === 'packs_50').reward);
   });
 });
