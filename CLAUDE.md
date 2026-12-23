@@ -281,10 +281,10 @@ All game state lives in `src/stores/gameStore.js`:
   `completedAchievements`, `feats`, `fightLog`, and `claimedLevelRewards` /
   `claimedPlaques` / `nailedPlaques` (see Store & progression)
 - Daily/weekly challenge stats roll over by date comparison, inline in
-  `recordBattleResult()` and in `syncPeriods()` (on the menu's mount, and on a
-  60 s tick while Challenges is open); the Battle Pass season in `syncSeason()`
-  (from `addXP()` and every pass action, on the menu's mount, and when Card
-  Packs or the Battle Pass opens). The cloud save runs the same two on a save
+  `recordBattleResult()` and in `syncPeriods()` (on the menu's mount and each
+  time its clock turns, and on a 60 s tick while Challenges is open); the Battle Pass season in `syncSeason()`
+  (from `addXP()` and every pass action, on the menu's mount and clock, and when
+  Card Packs or the Battle Pass opens). The cloud save runs the same two on a save
   it has just put in the store
 - Three queues, none persisted (`partialize` drops them): `pendingAchievements`,
   `pendingLevelUps` (from `addXP`) and `pendingSeasonDeliveries` (from
@@ -1285,9 +1285,17 @@ Rules on the client side of the money:
   (`tonightList`), so the two cannot disagree: what midnight takes first, then
   what is owed (largest first), then what there is to do. Each fact comes from the
   helper the screen behind it uses, so neither promises what that screen refuses
-  (a pack counts only while the day will still open it). On the first night
-  `FirstNight` stands in the strip's place. `useNightClock` redraws the menu at
-  midnight and at the hour an event starts or ends. `MENU_GROUPS`
+  (a pack counts only while the day will still open it, and the badge promises
+  tomorrow no more than a day opens; a starred tier is counted over the evergreen
+  cards, in the store, the menu and the album alike). On the first night
+  `FirstNight` stands in the strip's place. `useNightClock` redraws the menu at the
+  player's midnight, at the hour an event starts or ends, and when the pass's
+  season turns, which is midnight UTC and so the middle of the day in Brisbane; a
+  test on a UTC machine cannot tell the two midnights apart. MainMenu then rolls
+  the season and after it the day, in one layout effect, so stale figures are never
+  painted; `rollForward` in the cloud save runs them in the same order. A claim can
+  take away the button that opened its dialog: the strip and the first-night sheet
+  hand the focus on (`focusWhenReady`). `MENU_GROUPS`
   (`menuLines.js`) is the tiles, their order and their headings; every group has
   to fill its own rows (two of four tiles, one of three), `menuLines.test.js`
   fails on a count that leaves a hole, and the arrow keys follow the rows as drawn

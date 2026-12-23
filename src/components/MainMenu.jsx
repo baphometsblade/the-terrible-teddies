@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Swords, Gift, CircleHelp, Settings, Coins, Gem, Flame, ChevronRight } from 'lucide-react';
 import { Progress } from "@/components/ui/progress";
@@ -18,6 +18,7 @@ import { chuckTip } from '@/lib/chuckTips';
 import { pulse } from '@/lib/haptics';
 import { streakLine, heroLineForVisit, footerLineForVisit, recordMenuVisit, SHIPPED_FOOTER } from '@/lib/menuLines';
 import { firstNightSteps } from '@/lib/firstNight';
+import { focusWhenReady } from '@/lib/screenFocus';
 import { menuFacts, tileBadges, tonightList } from '@/lib/tonight';
 import { evergreenCards } from '@/data/seasonsCatalog';
 import { pictureIsOut } from '@/data/picturesOut';
@@ -188,7 +189,20 @@ const MainMenu = ({
   const dailyAvailable = facts.gift || facts.nightstand;
   // On the first night the crib sheet stands where the strip does: one thing
   // at a time telling a new player where to go.
-  const firstNight = firstNightSteps(save) !== null;
+  const steps = firstNightSteps(save);
+  const firstNight = steps !== null;
+  // A step done in a dialog is a tick by the time the dialog closes, so there is
+  // no button to hand the focus back to. It goes to the next step, or to the
+  // strip that takes the sheet's place. Asked here, not in FirstNight, which is
+  // gone with its last step.
+  const stepsLeft = steps?.filter((step) => !step.done).length ?? 0;
+  const stepsDrawn = useRef(stepsLeft);
+  useEffect(() => {
+    const fewer = stepsLeft < stepsDrawn.current;
+    stepsDrawn.current = stepsLeft;
+    if (!fewer || !document.documentElement.hasAttribute('data-dialog')) return undefined;
+    return focusWhenReady(stepsLeft ? '[data-first-night] button' : '[data-tonight-slot="0"], [data-tonight-quiet]');
+  }, [stepsLeft]);
 
   const wornTitle = titleById(equippedTitle);
 

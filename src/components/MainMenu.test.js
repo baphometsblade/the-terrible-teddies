@@ -442,6 +442,32 @@ describe('the first night', () => {
     expect(later.querySelector('[data-first-night]')).toBeNull();
     expect(later.querySelector('[data-tonight]')).not.toBeNull();
   });
+
+  // The step is a tick by the time the dialog it was done in closes, and the
+  // focus fell to the page: a keyboard player began again from the top.
+  it('hands the focus on when a dialog finishes a step, and past the sheet after the last', async () => {
+    const settle = () => act(async () => { await new Promise((done) => { setTimeout(done, 20); }); });
+    const dialog = (open) => document.documentElement.toggleAttribute('data-dialog', open);
+    const step = (host, words) => [...host.querySelectorAll('[data-first-night] button')].find((b) => b.textContent.startsWith(words));
+    useGameStore.setState({
+      tutorialCompleted: true, totalBattles: 1, packOpens: 0, level: 1, lastLoginDate: null, coins: 500,
+    });
+    const host = render(MainMenu);
+    for (const [words, done, next] of [
+      ['Take the stool', { lastLoginDate: new Date().toDateString() }, '[data-first-step="pack"] button'],
+      ['Open one pack', { packOpens: 1 }, '[data-tonight-slot="0"], [data-tonight-quiet]'],
+    ]) {
+      step(host, words).focus();
+      dialog(true);
+      act(() => useGameStore.setState(done));
+      await settle();
+      expect(document.activeElement, 'the dialog has it').toBe(document.body);
+      dialog(false);
+      await settle();
+      expect(document.activeElement).toBe(host.querySelector(next));
+      expect(document.activeElement).not.toBeNull();
+    }
+  });
 });
 
 describe('the groups of tiles', () => {
