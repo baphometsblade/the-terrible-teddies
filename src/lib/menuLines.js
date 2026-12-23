@@ -28,7 +28,7 @@ export const FOOTER_MAX = 44;
 export const SHIPPED_FOOTER = 'Version 1.0 · No teddies were harmed (lie)';
 export const FOOTER_LINES = Object.freeze([SHIPPED_FOOTER, ...FOOTER_NOTES]);
 
-// The destination tiles' one line each (hidden below md). Challenges and the
+// The destination tiles' one line each (drawn from lg up). Challenges and the
 // Deck Builder keep the lines they shipped with.
 export const TILE_MAX = 42;
 export const TILE_LINES = Object.freeze({
@@ -42,7 +42,21 @@ export const TILE_LINES = Object.freeze({
   nightly: 'One sitting. No rematch.',
   wardrobe: 'What you wear when the cards come off',
   pub: 'A live one. Bring a deck.',
+  backroom: 'Knock first. Nobody else does.',
 });
+
+// The menu's tiles, in the order they are read, under a heading each: what
+// there is to play, the cards, and what is only for show. Every group is a
+// full grid of its own (four tiles in twos, three in a row of three), which
+// is what keeps a hole out of the last row at any width: a tile added to one
+// of them has to keep that true (menuLines.test.js). The headings are one
+// line of small caps in half a 768px screen, and in 320px.
+export const GROUP_MAX = 26;
+export const MENU_GROUPS = Object.freeze([
+  { id: 'play', heading: 'Pick a position', tiles: ['nightly', 'pub', 'backroom', 'challenges'], columns: 2 },
+  { id: 'cards', heading: 'What followed you home', tiles: ['packs', 'collection', 'deck', 'shop'], columns: 2 },
+  { id: 'house', heading: 'Showing off', tiles: ['battlepass', 'leaderboard', 'wardrobe'], columns: 3, quiet: true },
+]);
 
 // The streak line under the Battle button, by the running streak: one win, a
 // streak, a long one. From two wins up it keeps "N-win streak" (e2e and the

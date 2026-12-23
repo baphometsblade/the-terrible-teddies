@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
-  HERO_LINES, HERO_MAX, FOOTER_LINES, FOOTER_MAX, SHIPPED_FOOTER, TILE_LINES, TILE_MAX, STREAK_MAX,
+  HERO_LINES, HERO_MAX, FOOTER_LINES, FOOTER_MAX, SHIPPED_FOOTER, TILE_LINES, TILE_MAX, STREAK_MAX, MENU_GROUPS, GROUP_MAX,
   streakLine, heroLineForVisit, footerLineForVisit, recordMenuVisit, resetMenuVisits,
 } from './menuLines';
 
 const allLines = [
-  ...HERO_LINES, ...FOOTER_LINES, ...Object.values(TILE_LINES),
+  ...HERO_LINES, ...FOOTER_LINES, ...Object.values(TILE_LINES), ...MENU_GROUPS.map((g) => g.heading),
   ...[1, 2, 5, 12, 100].map(streakLine),
 ];
 
@@ -37,10 +37,18 @@ describe('every line fits the slot it is written for', () => {
   });
 
   it('the tile lines: 42 characters, and the two that shipped are kept', () => {
-    expect(Object.keys(TILE_LINES)).toHaveLength(10);
+    expect(Object.keys(TILE_LINES)).toHaveLength(11);
     for (const l of Object.values(TILE_LINES)) expect(l.length, l).toBeLessThanOrEqual(TILE_MAX);
     expect(TILE_LINES.challenges).toBe('Prove you have a problem');
     expect(TILE_LINES.deck).toBe('Assemble your goon squad');
+  });
+
+  it('the group headings: 26 characters, and no full stop', () => {
+    for (const { heading } of MENU_GROUPS) {
+      expect(heading.length, heading).toBeLessThanOrEqual(GROUP_MAX);
+      expect(heading).not.toMatch(/\.$/);
+    }
+    expect(new Set(MENU_GROUPS.map((g) => g.heading)).size).toBe(MENU_GROUPS.length);
   });
 
   it('the streak line: 34 characters, in three tiers, "N-win streak" from two up', () => {
@@ -48,6 +56,25 @@ describe('every line fits the slot it is written for', () => {
     expect(new Set([streakLine(1), streakLine(3), streakLine(7)]).size).toBe(3);
     for (const n of [2, 3, 4, 5, 20]) expect(streakLine(n)).toContain(`${n}-win streak`);
     expect(streakLine(4)).toBe(streakLine(2).replace('2-', '4-'));
+  });
+});
+
+// Ten equal tiles in a grid of four left two holes in the last row.
+describe('the groups of tiles', () => {
+  it('hold every destination once, and each one fills its own rows', () => {
+    const ids = MENU_GROUPS.flatMap((g) => g.tiles);
+    expect([...ids].sort()).toEqual(Object.keys(TILE_LINES).sort());
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const g of MENU_GROUPS) expect(g.tiles.length % g.columns, g.id).toBe(0);
+  });
+
+  it('stand side by side in twos of the same height, with the quiet row under them', () => {
+    const loud = MENU_GROUPS.filter((g) => !g.quiet);
+    expect(loud.length % 2).toBe(0);
+    for (let i = 0; i < loud.length; i += 2) {
+      expect(loud[i].tiles.length / loud[i].columns).toBe(loud[i + 1].tiles.length / loud[i + 1].columns);
+    }
+    expect(MENU_GROUPS.at(-1).quiet).toBe(true);
   });
 });
 

@@ -1721,7 +1721,7 @@ html[data-cb="safe"] [data-rarity-gem="legendary"] {
   height: 4.5rem;
   pointer-events: none;
 }
-@media (min-width: 1024px) and (min-height: 700px) {
+@media (min-width: 1440px) and (min-height: 700px) {
   .bar-life { display: block; }
 }
 .bar-bottle {

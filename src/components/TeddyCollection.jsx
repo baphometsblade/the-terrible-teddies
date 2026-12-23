@@ -310,7 +310,9 @@ const CardDetailDialog = ({ cards, index, onIndex, onClose }) => {
   );
 };
 
-const TeddyCollection = () => {
+// `openBook` opens it at the sets, for a visit that is about one (the menu's
+// Tonight strip).
+const TeddyCollection = ({ openBook = false }) => {
   const { ownedCards } = useGameStore();
   // The tiles' entrance is CSS (.collection-tile in index.css), not one
   // Framer Motion component per tile: opening the album mounted ~140 of
@@ -335,7 +337,7 @@ const TeddyCollection = () => {
   const [rarityFilter, setRarityFilter] = useState('all');
   const [showOwned, setShowOwned] = useState(true);
   const [party, setParty] = useState('all');
-  const [bookOpen, setBookOpen] = useState(false);
+  const [bookOpen, setBookOpen] = useState(openBook);
   const artVariant = gridArtVariant(useMediaQuery(CARD_ZOOM_QUERY));
 
   // The filter strip sticks over the top of the page, so a card the keyboard
