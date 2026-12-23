@@ -85,6 +85,7 @@ const Leaderboard = lazyRetry(() => import('./components/Leaderboard'));
 const SocialHouse = lazyRetry(() => import('./components/SocialHouse'));
 const Challenges = lazyRetry(() => import('./components/Challenges'));
 const DailyFight = lazyRetry(() => import('./components/DailyFight'));
+const BackRoom = lazyRetry(() => import('./components/BackRoom'));
 const PurchaseSuccess = lazyRetry(() => import('./components/PurchaseSuccess'));
 const Wardrobe = lazyRetry(() => import('./components/Wardrobe'));
 const PubBrawl = lazyRetry(() => import('./components/PubBrawl'));
@@ -358,6 +359,10 @@ function AppScreens() {
   const seasonSnap = useSeasonSnapshot();
   const nightlyCrew = seasonCrew(seasonSnap);
   const [showWardrobe, setShowWardrobe] = useState(false);
+  const [showBackRoom, setShowBackRoom] = useState(false);
+  // Whether this visit to the Collection opens at its sets (the menu's
+  // Tonight strip) or at the cards (its tile).
+  const [albumFirst, setAlbumFirst] = useState(false);
   const [dailySpec, setDailySpec] = useState(null);
   const [pubCode, setPubCode] = useState(() => {
     if (typeof window === 'undefined') return '';
@@ -383,12 +388,13 @@ function AppScreens() {
   const dialogFlags = [
     showTutorial, showCardPacks, showPlayerStats, showSettings, showDailyRewards,
     showShop, showBattlePass, showLeaderboard, showSocial, showChallenges, showDaily, showWardrobe,
+    showBackRoom,
   ];
   const closeAllDialogs = () => {
     setShowTutorial(false); setShowCardPacks(false); setShowPlayerStats(false);
     setShowSettings(false); setShowDailyRewards(false); setShowShop(false);
     setShowBattlePass(false); setShowLeaderboard(false); closeSocial(); setShowChallenges(false); setShowDaily(false);
-    setShowWardrobe(false);
+    setShowWardrobe(false); setShowBackRoom(false);
   };
   const [purchaseSessionId, setPurchaseSessionId] = useState(null);
 
@@ -1090,7 +1096,7 @@ function AppScreens() {
             <div className="relative pt-14">
               <DialogErrorBoundary resetKey={currentScreen} onDismiss={() => navigateTo('menu')}>
                 <Suspense fallback={<DialogLoader onLeave={() => navigateTo('menu')} />}>
-                  <TeddyCollection />
+                  <TeddyCollection openBook={albumFirst} />
                 </Suspense>
               </DialogErrorBoundary>
             </div>
@@ -1102,7 +1108,8 @@ function AppScreens() {
           <MainMenu
             onStartGame={fightChuck}
             onDeckBuilder={() => navigateTo('deck')}
-            onCollection={() => navigateTo('collection')}
+            onCollection={() => { setAlbumFirst(false); navigateTo('collection'); }}
+            onAlbum={() => { setAlbumFirst(true); navigateTo('collection'); }}
             onTutorial={() => setShowTutorial(true)}
             onCardPacks={() => setShowCardPacks(true)}
             onPlayerStats={() => setShowPlayerStats(true)}
@@ -1117,6 +1124,7 @@ function AppScreens() {
             onNightly={() => setShowDaily(true)}
             onWardrobe={() => setShowWardrobe(true)}
             onPub={() => navigateTo('pub')}
+            onBackRoom={() => setShowBackRoom(true)}
           />
         );
     }
@@ -1189,6 +1197,7 @@ function AppScreens() {
                 {showPlayerStats && <PlayerStats key="player-stats" session={session} onClose={() => setShowPlayerStats(false)} />}
                 {showSettings && <Settings key="settings" onClose={() => setShowSettings(false)} />}
                 {showWardrobe && <Wardrobe key="wardrobe" onClose={() => setShowWardrobe(false)} />}
+                {showBackRoom && <BackRoom key="back-room" onClose={() => setShowBackRoom(false)} />}
                 {showDailyRewards && <DailyRewards key="daily-rewards" onClose={() => setShowDailyRewards(false)} />}
                 {/* The closed gem shop's routes to free gems: each closes the
                     Shop and opens where those gems are paid. */}
