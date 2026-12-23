@@ -1,0 +1,462 @@
+// What a move looks and sounds like, and what the log says about it.
+//
+// One place for both kinds of fight. The board's own rules (a fight the server
+// did not deal) hand over what they just worked out; a fight the server dealt
+// hands over the events the house engine recorded (houseBattle.js). Either way
+// the words, the floating numbers, the sound and the round's tally come from
+// here, so the two cannot drift apart: they did, and the fight most players
+// get was the silent one.
+//
+// Pure: `tell` returns the story and the board does the telling. The House's
+// lists (BOARD_LINES) are reached through `say(key)`, so the board's rule that
+// no line comes up twice running holds here too.
+import { classifyHit, withImpact } from '@/lib/combatJuice';
+import { hitAside, hitFlavor } from '@/lib/critTalk';
+import { COMBO_PLAY, COMBO_SWING } from '@/lib/comboTalk';
+import { emptySlip, foeLine, noteHeal, noteHit, noteHold, notePlay, noteTrap, slipLine } from '@/lib/turnSlip';
+import { fatigueLine } from '@/lib/fatigue';
+import { fillLine } from '@/lib/houseLines';
+import { mulliganOpponentLine } from '@/lib/mulligan';
+import { OPPONENT_NAME } from '@/utils/teddyTalk';
+import { holdLine } from '@/utils/opponentMind';
+import { gainedFuryStack } from '@/utils/battleUtils';
+import { MAX_HAND_SIZE } from './turn';
+
+// The lines only a dealt fight needs. The House's voice, and plain: the first
+// one is the end of a fight (fightStory.test.js holds each to its slot).
+export const STORY_LINES = {
+  limit: `Closing time. {turns} rounds, nobody down. The house gives it to ${OPPONENT_NAME}.`,
+  hurry: 'Hurry him up',
+};
+
+export const RALLY_PARTY = {
+  particleCount: 120,
+  spread: 90,
+  origin: { y: 0.7 },
+  colors: ['#fbbf24', '#f59e0b', '#f97316', '#fde68a'],
+};
+
+const minus = (n) => `−${n}`;
+const plus = (n) => `+${n}`;
+const hpOf = (card) => card.currentHp ?? card.defense ?? 0;
+const other = (side) => (side === 'player' ? 'opponent' : 'player');
+
+const faceHit = (face, amount) => (
+  amount > 0 ? [{ face, hit: true, tone: 'damage', text: minus(amount) }] : []
+);
+const faceHeal = (face, amount) => (
+  amount > 0 ? [{ face, tone: 'heal', text: plus(amount) }] : []
+);
+
+/** What of a fight the numbers are read from: both faces and both rows. */
+export const tableOf = (state) => ({
+  playerHp: state.player.hp,
+  opponentHp: state.opponent.hp,
+  playerField: state.player.field,
+  opponentField: state.opponent.field,
+});
+
+/**
+ * The numbers between two tables: what each face and each creature gained or
+ * lost. For the things that are not a swing (a drink, a coin, a swap, a bill),
+ * where the table is the only account of who got what. A creature is followed
+ * by its id wherever it went, since mistletoe sends one across the felt, and
+ * `arriving` is the one that was not on the table before. Attack that fell is
+ * left to the log: a red number on a card means it was hit.
+ */
+export const tableFx = (before, after, arriving = null) => {
+  if (!before || !after) return [];
+  const was = new Map(
+    [...before.playerField, ...before.opponentField, ...(arriving ? [arriving] : [])]
+      .map((card) => [card.instanceId, card]),
+  );
+  const fx = [];
+  for (const card of [...after.playerField, ...after.opponentField]) {
+    const old = was.get(card.instanceId);
+    // Creatures only: a trap's attack is never shown or used.
+    if (!old || card.type !== 'action') continue;
+    const attack = (card.attack ?? 0) - (old.attack ?? 0);
+    const hp = hpOf(card) - hpOf(old);
+    if (attack > 0) fx.push({ card: card.instanceId, tone: 'buff', text: plus(attack) });
+    if (hp > 0) fx.push({ card: card.instanceId, tone: 'heal', text: plus(hp) });
+    if (hp < 0) fx.push({ card: card.instanceId, hit: true, tone: 'damage', text: minus(-hp) });
+  }
+  for (const [face, key] of [['player', 'playerHp'], ['opponent', 'opponentHp']]) {
+    const moved = after[key] - before[key];
+    fx.push(...(moved < 0 ? faceHit(face, -moved) : faceHeal(face, moved)));
+  }
+  return fx;
+};
+
+const same = (slip) => slip;
+
+/** Nothing happened, in the shape everything that did comes back in. */
+const quiet = () => ({
+  // The log, oldest first. The accessible record: everything else is drawn.
+  lines: [],
+  fx: [],
+  sounds: [],
+  // The round's tally, as a step from one to the next, so it can be handed to
+  // a state setter.
+  note: same,
+  // One of Chuck's pools, or null.
+  speak: null,
+  // His round in one line, for the chip under the controls.
+  foeNote: null,
+  mvp: [],
+  recap: [],
+  toast: null,
+  popup: null,
+  party: null,
+});
+
+const TELL = {
+  mulligan: ({ tossed }) => (tossed > 0 ? { lines: [mulliganOpponentLine(OPPONENT_NAME, tossed)] } : {}),
+
+  draw: ({ side, card, full }) => {
+    if (side !== 'player') return {};
+    if (card) return { lines: [`Drew ${card.name}`], sounds: ['draw'] };
+    return full ? { lines: [`Hand is full (${MAX_HAND_SIZE}) — skipped draw. Put something down.`] } : {};
+  },
+
+  fatigue: ({ side, amount }) => ({
+    lines: [fatigueLine(side, amount, OPPONENT_NAME)],
+    fx: faceHit(side, amount),
+  }),
+
+  play: ({ side, card, arrival, table }, { before, slip, say }) => {
+    const landed = arrival || { logs: [], healing: 0, damage: 0 };
+    const fx = tableFx(before, table, card);
+    if (side === 'opponent') {
+      return {
+        lines: [fillLine(say('chuckPlays'), { card: card.name }), ...landed.logs],
+        fx,
+        sounds: ['cardPlay'],
+        note: (s) => {
+          const played = notePlay(s);
+          const poured = landed.healing ? noteHeal(played, landed.healing) : played;
+          return landed.damage ? noteHit(poured, { damage: landed.damage, swing: false }) : poured;
+        },
+      };
+    }
+    const rule = card.ability && card.ability !== 'none' ? card.ability : null;
+    return {
+      lines: [
+        ...(slip.played + 1 === 2 ? [COMBO_PLAY] : []),
+        `Played ${card.name}${rule ? ` (${rule})` : ''}`,
+        ...landed.logs,
+      ],
+      fx,
+      sounds: ['cardPlay'],
+      note: notePlay,
+      recap: [`Played ${card.name}`],
+      popup: rule ? { name: card.name, ability: rule } : null,
+    };
+  },
+
+  // A special: the bar's own answer in `result` (barService.js), or a plain
+  // heal, draw or buff in `plain`. What it did shows on the board and the log
+  // records it, so none of that gets a toast. A toast is for the case the
+  // board cannot show: a legal play that did nothing.
+  special: ({ side, card, result, plain, table }, { before, slip, say }) => {
+    const did = plain ? plainWords(card, plain, before) : barWords(result);
+    const healed = plain ? plain.healed || 0 : result.healed || 0;
+    const note = (s) => (healed > 0 ? noteHeal(notePlay(s), healed) : notePlay(s));
+    const fx = tableFx(before, table);
+    if (side === 'opponent') {
+      return {
+        lines: [fillLine(say('chuckPlays'), { card: card.name }), ...did.lines],
+        fx,
+        sounds: ['cardPlay', ...(healed > 0 ? ['heal'] : [])],
+        note,
+      };
+    }
+    return {
+      lines: [...did.lines, ...(slip.played + 1 === 2 ? [COMBO_PLAY] : [])],
+      fx,
+      sounds: [...did.sounds, 'cardPlay'],
+      note,
+      recap: [`Played ${card.name}`],
+      toast: did.toast,
+    };
+  },
+
+  // A card whose effect nothing on this side of the bar resolves.
+  spent: ({ side, card }, { slip, say }) => ({
+    lines: [
+      ...(side === 'opponent' ? [fillLine(say('chuckPlays'), { card: card.name })] : []),
+      ...(side === 'player' && slip.played + 1 === 2 ? [COMBO_PLAY] : []),
+      `${card.name} did nothing the bar recognises.`,
+    ],
+    sounds: ['cardPlay'],
+    note: notePlay,
+    recap: side === 'player' ? [`Played ${card.name}`] : [],
+  }),
+
+  hit: ({ side, attacker, target, dmg, overkill, survivor }, { slip, say }) => {
+    const mine = side === 'player';
+    const killed = !survivor;
+    const impact = classifyHit({ dmg, killed, overkill });
+    const flavor = hitFlavor({ dmg, killed, overkill });
+    const mark = (event) => withImpact(flavor ? { ...event, flavor } : event, impact);
+    // On a kill the card shows what it actually lost, and any trample shows on
+    // the face: the two add up to the hit, rather than the hit twice over.
+    const taken = survivor ? dmg : dmg - overkill;
+    const lines = mine && (slip.swings || 0) + 1 === 2 ? [COMBO_SWING] : [];
+    if (survivor) {
+      if (target.ability === 'fury') lines.push(furyLine(side, target, survivor));
+      lines.push(mine
+        ? `${attacker.name} smacked ${target.name} for ${dmg} (${survivor.currentHp} HP left)`
+        : fillLine(say('oppHit'), { attacker: attacker.name, target: target.name, dmg, hp: survivor.currentHp }));
+      if (attacker.ability === 'cutoff' && survivor.hungover) {
+        lines.push(`${attacker.name} cut ${target.name} off. They can watch the next one.`);
+      }
+    } else if (mine) {
+      lines.push(`UNSTUFFED! ${attacker.name} took ${target.name} apart${overkill > 0 ? ` — ${overkill} trampled right into ${OPPONENT_NAME}'s beans` : ''}`);
+    } else {
+      lines.push(`${attacker.name} UNSTUFFED ${target.name}${overkill > 0 ? ` — ${overkill} trampled into your beans` : ''}`);
+    }
+    const aside = hitAside({
+      attacker: attacker.name, target: target.name, killed, overkill, dmg, foe: mine ? OPPONENT_NAME : 'you',
+    });
+    if (aside) lines.push(aside);
+    return {
+      lines,
+      fx: [
+        { card: attacker.instanceId, strike: true },
+        ...(taken > 0 ? [mark({ card: target.instanceId, hit: true, tone: 'damage', text: minus(taken) })] : []),
+        ...(killed ? faceHit(other(side), overkill).map(mark) : []),
+      ],
+      sounds: ['attack'],
+      note: (s) => noteHit(s, { damage: dmg, killed, face: killed ? overkill : 0 }),
+      ...(mine ? credit(attacker, target.name, dmg) : {}),
+      speak: mine && killed ? 'oppLosesCreature' : null,
+    };
+  },
+
+  face: ({ side, attacker, dmg, killed }, { slip, say }) => {
+    const mine = side === 'player';
+    const impact = classifyHit({ dmg, killed, overkill: 0 });
+    const flavor = hitFlavor({ dmg, killed, overkill: 0 });
+    const aside = hitAside({ attacker: attacker.name, dmg, killed, face: true, foe: mine ? OPPONENT_NAME : 'You' });
+    return {
+      lines: [
+        ...(mine && (slip.swings || 0) + 1 === 2 ? [COMBO_SWING] : []),
+        mine
+          ? `${attacker.name} decked ${OPPONENT_NAME} in the face for ${dmg}!`
+          : fillLine(say('oppFace'), { attacker: attacker.name, dmg }),
+        ...(aside ? [aside] : []),
+      ],
+      fx: [
+        { card: attacker.instanceId, strike: true },
+        ...faceHit(other(side), dmg).map((event) => withImpact(flavor ? { ...event, flavor } : event, impact)),
+      ],
+      sounds: ['attack'],
+      note: (s) => noteHit(s, { damage: dmg, face: dmg }),
+      ...(mine ? credit(attacker, OPPONENT_NAME, dmg) : {}),
+      speak: mine && dmg >= 4 ? 'oppTakesFaceHit' : null,
+    };
+  },
+
+  // A swing at the face that walked into a trap: the swinger's side takes it.
+  trap: ({ side, attacker, trap, damage, taxed }) => ({
+    lines: [
+      side === 'player'
+        ? `${trap.name} sprang! ${damage} damage, right in your pride`
+        : `Your ${trap.name} sprang! ${OPPONENT_NAME} ate ${damage} damage. Delicious.`,
+      ...(taxed ? [`${trap.name} takes ${taxed} off ${attacker.name}. The tab collects.`] : []),
+    ],
+    fx: [{ card: attacker.instanceId, strike: true }, ...faceHit(side, damage)],
+    sounds: ['trap'],
+    note: side === 'opponent' ? noteTrap : same,
+  }),
+
+  hold: ({ card }) => ({ lines: [holdLine(card.name)], note: noteHold }),
+
+  rally: ({ table }) => ({
+    lines: ['RALLY! Your teddies scream something unprintable — +1 attack, fully restuffed!'],
+    fx: table.playerField.filter((card) => card.type === 'action')
+      .map((card) => ({ card: card.instanceId, tone: 'buff', text: '+1' })),
+    sounds: ['heal'],
+    speak: 'playerRally',
+    party: RALLY_PARTY,
+  }),
+
+  tip: ({ side, healed }) => ({
+    lines: [side === 'player'
+      ? `The tab tops you up. +${healed} HP.`
+      : `The tab tops ${OPPONENT_NAME} up. +${healed} HP.`],
+    fx: faceHeal(side, healed),
+    note: (s) => noteHeal(s, healed),
+  }),
+
+  mend: ({ healed }) => ({
+    lines: [`Donna is still catcalling. ${OPPONENT_NAME} mends ${healed}.`],
+    fx: faceHeal('opponent', healed),
+    note: (s) => noteHeal(s, healed),
+  }),
+
+  tab: ({ side, paid }) => {
+    if (side === 'player') {
+      return { lines: [`The tab comes due.${paid ? ` -${paid} HP.` : ''}`], fx: faceHit('player', paid) };
+    }
+    return paid ? { lines: [`${OPPONENT_NAME} pays the tab. -${paid} HP.`], fx: faceHit('opponent', paid) } : {};
+  },
+
+  end: (_, { slip, say }) => ({ lines: [slipLine(slip), say('endTurn')] }),
+  'foe-turn': (_, { say }) => ({ lines: [say('chuckTurn')] }),
+  settle: () => ({}),
+  turn: (_, { slip, say, rival }) => {
+    const summary = foeLine(slip, rival);
+    return { lines: [summary, say('yourTurn')], foeNote: summary };
+  },
+  limit: ({ turns }) => ({ lines: [fillLine(STORY_LINES.limit, { turns })] }),
+};
+
+function furyLine(side, target, survivor) {
+  const gained = gainedFuryStack(target, survivor);
+  if (side === 'player') {
+    return gained
+      ? `${target.name}'s fury activated! +1 attack`
+      : `${target.name} is already as furious as they get — capped at +3.`;
+  }
+  return gained
+    ? `${target.name} is FURIOUS now! +1 attack`
+    : `${target.name} is capped out at +3 fury — poke away.`;
+}
+
+/** What one of the player's own hits adds to the night. */
+function credit(attacker, victim, dmg) {
+  return {
+    mvp: [{ id: attacker.instanceId, name: attacker.name, damage: dmg }],
+    recap: [`${attacker.name} hit ${victim} for ${dmg}`],
+  };
+}
+
+function barWords(bar) {
+  const idle = !bar.healed && !bar.topped && !bar.buff && !bar.drawn && !bar.energyCut && !bar.due;
+  return {
+    lines: [bar.log],
+    sounds: [...(bar.healed > 0 ? ['heal'] : []), ...(bar.drawn > 0 ? ['draw'] : [])],
+    toast: idle ? { title: 'Already fully stuffed', description: bar.log } : null,
+  };
+}
+
+function plainWords(card, { healed, drawn, buff }, before) {
+  if (healed !== undefined) {
+    const nothing = `${card.name} did nothing — you were already at full HP.`;
+    return healed > 0
+      ? { lines: [`${card.name}: +${healed} HP. No questions asked.`], sounds: ['heal'], toast: null }
+      : { lines: [nothing], sounds: ['heal'], toast: { title: 'Already fully stuffed', description: nothing } };
+  }
+  if (drawn !== undefined) {
+    return drawn > 0
+      ? { lines: [`${card.name}: drew ${drawn} — the dealer likes you`], sounds: ['draw'], toast: null }
+      : {
+        lines: [`${card.name} drew nothing — your deck is empty.`],
+        sounds: ['draw'],
+        toast: { title: "Keg's empty", description: `${card.name} came up empty — your deck is out of cards.` },
+      };
+  }
+  return before?.playerField.some((row) => row.type === 'action')
+    ? { lines: [`Your whole squad is FIRED UP — +${buff} attack across the board!`], sounds: [], toast: null }
+    : {
+      lines: [`${card.name} did nothing — no teddy of yours on the table to pump.`],
+      sounds: [],
+      toast: { title: 'Nobody to juice', description: `${card.name} did nothing — you have no teddy on the table.` },
+    };
+}
+
+/**
+ * The story of one event. `before` is the table it happened on, `slip` that
+ * side's round so far, `say(key)` a line from one of the House's lists and
+ * `rival` the name the round is summed up under.
+ */
+export const tell = (event, { before = null, slip = emptySlip(), say = () => '', rival = OPPONENT_NAME } = {}) => ({
+  ...quiet(),
+  ...(TELL[event.kind] ? TELL[event.kind](event, { before, slip, say, rival }) : {}),
+});
+
+/**
+ * Several events as one telling: every line in order, every number at once,
+ * each sound once. Hands back the slip and the table it ended on, for the
+ * next part of the same turn.
+ */
+export const tellAll = (events, { before = null, slip = emptySlip(), say, rival } = {}) => {
+  const whole = quiet();
+  let table = before;
+  let round = slip;
+  for (const event of events) {
+    const part = tell(event, { before: table, slip: round, say, rival });
+    round = part.note(round);
+    table = event.table || table;
+    for (const key of ['lines', 'fx', 'sounds', 'mvp', 'recap']) whole[key].push(...part[key]);
+    for (const key of ['speak', 'foeNote', 'toast', 'popup', 'party']) whole[key] = part[key] || whole[key];
+  }
+  whole.sounds = [...new Set(whole.sounds)];
+  return { ...whole, slip: round, table };
+};
+
+// How long each part of Chuck's turn is given, in milliseconds, counted from
+// the part before it. `open`, `breath` and `close` are the waits the board's
+// own rules have always had around his cards and his swings.
+export const BEAT = { open: 1000, play: 450, breath: 900, swing: 550, close: 500, fatal: 700 };
+
+const PLAYS = new Set(['play', 'special', 'spent']);
+const SWINGS = new Set(['hit', 'face', 'trap', 'hold']);
+
+/** One gloat for a wave, best material first: a kill outranks a jab. */
+export const waveQuip = (events) => {
+  const swings = events.filter((event) => event.side === 'opponent' && (event.kind === 'hit' || event.kind === 'face'));
+  if (swings.some((event) => event.kind === 'hit' && !event.survivor)) return 'oppKills';
+  if (swings.some((event) => event.kind === 'face' && event.dmg > 0)) return 'oppHitsFace';
+  return null;
+};
+
+/**
+ * Chuck's turn as the parts it is shown in: what he pays and plays, one card
+ * at a time, then his swings, one at a time, then the hand-over. `events` is
+ * what the engine recorded after the player's own `end`. Each beat is
+ * `{ wait, events, speak }`, and the last one is the hand-over (or the end of
+ * the fight, with nothing in it).
+ *
+ * `still` is the Animations switch or reduced motion: his cards land together
+ * and his swings land together, which is how the board's own rules do it.
+ *
+ * A swing that takes the player's last point takes the rest of the wave with
+ * it: nobody needs to watch the others queue up.
+ */
+export const beatsOf = (events, { still = false } = {}) => {
+  const from = events.findIndex((event) => event.kind === 'turn' || event.kind === 'limit'
+    || (event.kind === 'tab' && event.side === 'player'));
+  const his = from === -1 ? events : events.slice(0, from);
+  const closing = from === -1 ? [] : events.slice(from);
+
+  const opening = his.filter((event) => !PLAYS.has(event.kind) && !SWINGS.has(event.kind)
+    && event.kind !== 'settle' && event.kind !== 'tip');
+  const plays = his.filter((event) => PLAYS.has(event.kind));
+  const swings = his.filter((event) => SWINGS.has(event.kind));
+  const tail = his.filter((event) => event.kind === 'settle' || event.kind === 'tip');
+
+  const beats = [{ wait: BEAT.open, events: [...opening], speak: null }];
+  plays.forEach((event, index) => {
+    if (index === 0 || still) beats[beats.length - 1].events.push(event);
+    else beats.push({ wait: BEAT.play, events: [event], speak: null });
+  });
+  if (plays.length > 0) beats[beats.length - 1].speak = 'oppPlays';
+
+  const pause = still ? BEAT.open : plays.length > 0 ? BEAT.breath : BEAT.swing;
+  let fallen = false;
+  swings.forEach((event, index) => {
+    if (index > 0 && (still || fallen)) beats[beats.length - 1].events.push(event);
+    else beats.push({ wait: index === 0 ? pause : BEAT.swing, events: [event], speak: null });
+    if (event.table?.playerHp <= 0) fallen = true;
+  });
+  if (swings.length > 0) beats[beats.length - 1].speak = waveQuip(swings);
+  beats[beats.length - 1].events.push(...tail);
+
+  const over = !closing.some((event) => event.kind === 'turn');
+  const wait = over && !still ? BEAT.fatal : swings.length > 0 ? BEAT.close : pause;
+  beats.push({ wait, events: closing, speak: null });
+  return beats;
+};
