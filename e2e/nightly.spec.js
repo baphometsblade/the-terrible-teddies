@@ -326,6 +326,29 @@ test('the poster fits every size of screen, open and sat, with the last row in r
   }
 });
 
+// The last row sticks to the bottom of the screen, which on an installed
+// iPhone is under the home indicator (responsive.spec.js has the insets).
+test('installed on an iPhone, Close is below the clock and the seat above the home indicator', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 59, bottom: 34 } });
+  const dialog = await openBriefing(page);
+  const seat = dialog.getByRole('button', { name: 'Take the seat' });
+  const close = await dialog.getByRole('button', { name: 'Close nightly' }).boundingBox();
+  expect(close.y).toBeGreaterThanOrEqual(59);
+  for (const end of [false, true]) {
+    if (end) await dialog.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect.poll(() => inReach(seat)).toBe(true);
+    const box = await seat.boundingBox();
+    expect(box.y + box.height, end ? 'scrolled to the end' : 'as it opens').toBeLessThanOrEqual(844 - 34);
+  }
+  // Nothing of the poster shows through under the button.
+  await dialog.evaluate((el) => { el.scrollTop = 0; });
+  expect(await dialog.evaluate((el) => (
+    el.querySelector('[data-nightly-foot]').contains(document.elementFromPoint(window.innerWidth / 2, window.innerHeight - 4))
+  ))).toBe(true);
+});
+
 test('the run, the clock and the nights to come say what the calendar says', async ({ page }) => {
   await page.route('**/rest/v1/rpc/open_card_pack**', (route) => route.fulfill({
     json: { server_now: NIGHT.toISOString(), seasons: [{ ...NAUGHTY_LIST_SEASON, status: 'active' }] },
