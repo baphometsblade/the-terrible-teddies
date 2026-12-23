@@ -39,6 +39,8 @@ const BEAT_MS = 10000;
 const LIVE_CODE = /^[0-9a-f]{10}$/i;
 
 const inPlay = (view) => !!(view?.matchId && view.phase !== 'over');
+// 'claimed' is a stool whose match is being dealt at this moment.
+const seated = (status) => status.status === 'waiting' || status.status === 'claimed';
 const patiently = (call) => Promise.race([
   call,
   new Promise((resolve) => { setTimeout(() => resolve({ ok: false, error: 'unreachable' }), GIVE_UP_MS); }),
@@ -94,6 +96,10 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   const done = useRef(new Set());
   const booked = useRef(new Set());
   const knowsLast = useRef(false);
+  // A seat was asked for or given up and no answer came back, so the bar may be
+  // holding one.
+  const unsure = useRef(false);
+  const leaveSent = useRef(null);
   viewRef.current = view;
   queueRef.current = queue;
   inviteRef.current = invite;
@@ -137,6 +143,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     }
     setQueue(null);
     queueRef.current = null;
+    unsure.current = false;
     setView(viewRef.current);
     return true;
   }, []);
@@ -166,9 +173,11 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       if (!live || !status?.ok) return;
       if (status.view?.phase === 'over') done.current.add(status.view.matchId);
       knowsLast.current = true;
-      if (viewRef.current || queueRef.current || busyRef.current) return;
+      if (viewRef.current) return;
+      // A match under way is shown whatever was pressed while this was out. A
+      // place in the queue is left to the press.
       if (inPlay(status.view)) keep(status.view);
-      else if (status.status === 'waiting') {
+      else if (!queueRef.current && !busyRef.current && seated(status)) {
         setSince(Date.now() - (Number(status.waitMs) || 0));
         setQueue(status);
       }
@@ -203,6 +212,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     // An invite somebody may take at any moment is heard of on the socket. With
     // the socket down this is the only way the host learns the table is open.
     const hosting = () => !!inviteRef.current && !liveRef.current;
+    const looking = () => unsure.current || hosting();
     const tick = async () => {
       const current = viewRef.current;
       if (inPlay(current)) {
@@ -217,19 +227,30 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
         return;
       }
       const waiting = !!queueRef.current;
-      if (current || !(waiting || hosting())) return;
+      if (current || !(waiting || looking())) return;
       const status = await pvpPost('pvp-queue', { op: 'status' });
-      // Left while the answer was out: whatever it says is about a seat that
-      // has been given up.
-      if (stop || viewRef.current || (waiting && !queueRef.current)) return;
-      setOffline(status?.error === 'unreachable');
+      if (stop || viewRef.current) return;
+      // Left while the answer was out: whatever it says is about a place that
+      // has been given up. Except a match, which leaving the queue does not end.
+      if (waiting && !queueRef.current && !inPlay(status?.view)) return;
+      setOffline(waiting && status?.error === 'unreachable');
       if (!status?.ok) return;
+      const wondered = unsure.current && !busyRef.current;
+      if (wondered) unsure.current = false;
       if (status.view) {
         if (status.view.phase !== 'over' || waiting || knowsLast.current) keep(status.view);
         return;
       }
-      if (!waiting) return;
+      if (!waiting) {
+        if (!wondered || !seated(status)) return;
+        say('', '');
+        setSince(Date.now() - (Number(status.waitMs) || 0));
+        setQueue(status);
+        return;
+      }
       if (status.status === 'empty' || status.status === 'left') {
+        // Given up for the ghost that is on its way, which says how it went.
+        if (busyRef.current === 'ghost') return;
         setQueue(null);
         say('join', QUEUE_LOST);
         return;
@@ -246,7 +267,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       const current = viewRef.current;
       return pollDelay({
         inMatch: inPlay(current),
-        queued: !current && (!!queueRef.current || hosting()),
+        queued: !current && (!!queueRef.current || looking()),
         live: liveRef.current,
         hidden: hidden(),
       });
@@ -372,8 +393,11 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   });
 
   const join = () => ask('join', async () => {
+    // Sent past a leave that is still out, this one would be undone by it.
+    await leaveSent.current;
     say('', '');
     const result = await patiently(pvpPost('pvp-queue', { op: 'join', deck: deckIds, name: playerName }));
+    unsure.current = result?.error === 'unreachable';
     if (result?.view && keep(result.view)) return;
     if (result?.ok) {
       setSince(Date.now() - (Number(result.waitMs) || 0));
@@ -386,15 +410,26 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     setQueue(null);
     queueRef.current = null;
     setOffline(false);
-    const result = await pvpPost('pvp-queue', { op: 'leave' });
-    if (result?.error === 'unreachable') say('join', QUEUE_STUCK);
+    leaveSent.current = patiently(pvpPost('pvp-queue', { op: 'leave' }));
+    const result = await leaveSent.current;
+    if (result?.error !== 'unreachable') return;
+    unsure.current = true;
+    say('join', QUEUE_STUCK);
   };
 
   const ghost = () => ask('ghost', async () => {
-    await pvpPost('pvp-queue', { op: 'leave' });
-    const drawn = await drawGhost();
-    // Somebody sat down while the ghost was being asked for: a live rival wins.
-    if (inPlay(viewRef.current)) return;
+    say('', '');
+    const left = await patiently(pvpPost('pvp-queue', { op: 'leave' }));
+    if (!left?.ok) {
+      // The stool may still be held, and a rival could sit down to it while
+      // the player was away fighting the ghost.
+      say('ghost', QUEUE_STUCK);
+      return;
+    }
+    const drawn = await patiently(drawGhost());
+    // A live rival sat down meanwhile, or the player left the queue or the pub.
+    // The fight is on the ladder, so nobody is put in it who stopped waiting.
+    if (!queueRef.current) return;
     setQueue(null);
     const ticket = ticketFrom(drawn);
     const known = ticket ? cardsFor(ticket.deck) : null;
@@ -430,6 +465,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     const result = await patiently(pvpPost('pvp-invite', {
       op: 'accept', code: codeFrom(code), deck: deckIds, name: playerName,
     }));
+    unsure.current = result?.error === 'unreachable';
     if (result?.view && keep(result.view)) {
       setCode('');
       setArrived(false);
@@ -492,9 +528,10 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     }
     if (!leaving || !result) return;
     // Gone either way: a forfeit that never arrived is a seat left empty, and
-    // the clock ends that one. The loss is booked here because the screen, and
-    // the effect that books it, are about to go.
-    book(result?.view);
+    // the clock ends that one. The result is booked here because the screen, and
+    // the effect that books it, are about to go. It is on the table's own view
+    // when the match had ended before the forfeit got there.
+    book(result?.view || viewRef.current);
     onLeave?.();
   };
 
@@ -506,7 +543,8 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
         setAsking({ leaving: true });
         return;
       }
-      if (queueRef.current) pvpPost('pvp-queue', { op: 'leave' });
+      if (queueRef.current || unsure.current) pvpPost('pvp-queue', { op: 'leave' });
+      queueRef.current = null;
       onLeave?.();
     },
   }), [onLeave]);

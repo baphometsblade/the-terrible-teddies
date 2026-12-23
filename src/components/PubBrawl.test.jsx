@@ -55,7 +55,7 @@ vi.mock('@/lib/social/victoryCard', async (importOriginal) => ({
 import { cardsFor } from '@/lib/pvp/decks';
 import { applyIntent, createMatch, projectFor } from '@/lib/combat/engine';
 import PubBrawl from './PubBrawl';
-import { INVITE, QUEUE_LOST, TABLE } from './pub/pubLines';
+import { INVITE, QUEUE_LOST, QUEUE_STUCK, TABLE } from './pub/pubLines';
 
 const DECK = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const CODE = '0a1b2c3d4e';
@@ -464,6 +464,247 @@ describe('PubBrawl layout', () => {
     expect(card.isConnected).toBe(false);
     expect(document.activeElement).not.toBe(document.body);
     expect(host.querySelector('[data-pub-table]').contains(document.activeElement)).toBe(true);
+  });
+
+  it('books a match that ended before the player got out of it', async () => {
+    const game = table();
+    const onLeave = vi.fn();
+    const handle = { current: null };
+    await seated(game, { onLeave: () => { onLeave(); root.render(<p>menu</p>); }, ref: handle });
+    await act(async () => { handle.current.requestLeave(); });
+    await pause(450);
+    game.move('b', { type: 'forfeit' });
+    net.answer = (fn, body) => {
+      if (body.op === 'act') return { ok: false, error: 'closed' };
+      return body.op === 'sync' ? { ok: true, view: game.view() } : null;
+    };
+    await press('Forfeit. That is a loss');
+    expect(onLeave).toHaveBeenCalledTimes(1);
+    expect(net.record).toHaveBeenCalledTimes(1);
+    expect(net.record.mock.calls[0][0]).toMatchObject({ won: true });
+  });
+
+  it('sits down when the bar had already found somebody as they left the queue', async () => {
+    vi.useFakeTimers();
+    try {
+      net.signedIn = true;
+      const game = table();
+      let land;
+      let calls = 0;
+      net.answer = (fn, { op }) => {
+        if (op === 'join') return { ok: true, status: 'waiting', rating: 1000 };
+        if (op !== 'status') return null;
+        calls += 1;
+        return calls === 1 ? { ok: true, status: 'empty' } : new Promise((resolve) => { land = resolve; });
+      };
+      await draw();
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      await press('Take a stool');
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      expect(land).toBeTruthy();
+      await press('Leave the queue');
+      await act(async () => { land({ ok: true, status: 'active', view: game.view() }); });
+      expect(stage()).toBe('table');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('finds the match it left even when a press got in first', async () => {
+    net.signedIn = true;
+    const game = table();
+    let land;
+    net.answer = (fn, { op }) => {
+      if (op === 'status') return new Promise((resolve) => { land = resolve; });
+      return op === 'create' ? { ok: false, error: 'busy' } : null;
+    };
+    let made;
+    await draw();
+    net.answer = (fn, { op }) => (op === 'create' ? new Promise((resolve) => { made = resolve; }) : null);
+    await press('Friend challenge');
+    await act(async () => { land({ ok: true, view: game.view(), matchId: 'm-1', status: 'active' }); });
+    await act(async () => { made({ ok: false, error: 'busy' }); });
+    expect(stage()).toBe('table');
+  });
+
+  it('finds the match that was being dealt as the page came back', async () => {
+    vi.useFakeTimers();
+    try {
+      net.signedIn = true;
+      const game = table();
+      let answer = { ok: true, status: 'claimed', offerGhost: false, waitMs: 9_000 };
+      net.answer = (fn, { op }) => (op === 'status' ? answer : null);
+      await draw();
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      answer = { ok: true, status: 'active', view: game.view() };
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      expect(stage()).toBe('table');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says nothing about a lost place while the ghost is being fetched', async () => {
+    vi.useFakeTimers();
+    try {
+      net.signedIn = true;
+      let left = false;
+      net.answer = (fn, { op }) => {
+        if (op === 'leave') { left = true; return new Promise(() => {}); }
+        return op === 'status' ? { ok: true, status: left ? 'left' : 'waiting', offerGhost: true, rating: 1000 } : null;
+      };
+      await draw();
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      expect(stage()).toBe('queue');
+      await press('Nobody human. Fight a ghost.');
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      expect(host.textContent).not.toContain(QUEUE_LOST);
+      expect(stage()).toBe('queue');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  describe('while a ghost is being fetched', () => {
+    const GHOST = {
+      ok: true, match_id: 'm-9', rival_name: 'DreadBear', label: 'Saved deck', deck: DECK,
+      rival_rating: 1050, your_rating: 1000, kind: 'ghost',
+    };
+    const fetching = async (props) => {
+      let land;
+      net.ghost = new Promise((resolve) => { land = resolve; });
+      await draw(props);
+      await press('Take a stool');
+      await press('Nobody human. Fight a ghost.');
+      return land;
+    };
+
+    // The fight is on the ladder, and leaving it is a loss.
+    it('starts no fight for a player who has left the queue since', async () => {
+      const onGhost = vi.fn();
+      const land = await fetching({ onGhost });
+      await press('Leave the queue');
+      expect(stage()).toBe('lobby');
+      await act(async () => { land(GHOST); });
+      expect(onGhost).not.toHaveBeenCalled();
+      expect(stage()).toBe('lobby');
+    });
+
+    it('starts no fight for a player who has gone back to the menu', async () => {
+      const onGhost = vi.fn();
+      const handle = { current: null };
+      const land = await fetching({ onGhost, ref: handle, onLeave: () => { root.render(<p>menu</p>); } });
+      await act(async () => { handle.current.requestLeave(); });
+      await act(async () => { land(GHOST); });
+      expect(onGhost).not.toHaveBeenCalled();
+    });
+
+    // A rival could sit down to the stool while the player fought the ghost.
+    it('draws none while the bar may still be holding the stool', async () => {
+      const onGhost = vi.fn();
+      net.answer = (fn, { op }) => (op === 'leave' ? { ok: false, error: 'unreachable' } : null);
+      const land = await fetching({ onGhost });
+      await act(async () => { land(GHOST); });
+      expect(onGhost).not.toHaveBeenCalled();
+      expect(stage()).toBe('queue');
+      expect(host.textContent).toContain(QUEUE_STUCK);
+    });
+
+    it('gives up on one that never comes, and the lobby works again', async () => {
+      vi.useFakeTimers();
+      try {
+        await fetching();
+        await act(async () => { await vi.advanceTimersByTimeAsync(15_100); });
+        expect(stage()).toBe('lobby');
+        await press('Take a stool');
+        expect(stage()).toBe('queue');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  // The lobby is back before the bar has heard of it, and a join sent past the
+  // leave was undone by it.
+  it('takes a new stool only once the old one is given up', async () => {
+    let gone;
+    net.answer = (fn, { op }) => (op === 'leave' ? new Promise((resolve) => { gone = resolve; }) : null);
+    const joins = () => net.sent.filter((row) => row.op === 'join').length;
+    await draw();
+    await press('Take a stool');
+    await press('Leave the queue');
+    await press('Take a stool');
+    expect(joins()).toBe(1);
+    await act(async () => { gone({ ok: true }); });
+    expect(joins()).toBe(2);
+    expect(stage()).toBe('queue');
+  });
+
+  it('gives the place up again on the way out when the bar never heard the first time', async () => {
+    const handle = { current: null };
+    net.answer = (fn, { op }) => (op === 'leave' ? { ok: false, error: 'unreachable' } : null);
+    await draw({ ref: handle });
+    await press('Take a stool');
+    await press('Leave the queue');
+    expect(host.textContent).toContain(QUEUE_STUCK);
+    await act(async () => { handle.current.requestLeave(); });
+    expect(net.sent.filter((row) => row.op === 'leave')).toHaveLength(2);
+  });
+
+  // Told that nothing had arrived, the player walked out of the pub, and the
+  // place the bar had given them was dealt a rated match they never saw.
+  describe('when no answer comes back about a stool', () => {
+    const unanswered = async (state, props) => {
+      net.signedIn = true;
+      net.answer = (fn, { op }) => {
+        if (op === 'join') return new Promise(() => {});
+        return op === 'status' ? state() : null;
+      };
+      await draw(props);
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      await press('Take a stool');
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_100); });
+      expect(host.textContent).toContain(TABLE.unsent);
+    };
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('gives the place up on the way out', async () => {
+      const handle = { current: null };
+      await unanswered(() => ({ ok: false, error: 'unreachable' }), { ref: handle });
+      await act(async () => { handle.current.requestLeave(); });
+      expect(net.sent.at(-1)).toMatchObject({ fn: 'pvp-queue', op: 'leave' });
+    });
+
+    it('looks for the place, and shows the queue when it is there', async () => {
+      let asked = false;
+      await unanswered(() => ({ ok: true, status: asked ? 'waiting' : 'empty', waitMs: 20_000 }));
+      asked = true;
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      expect(stage()).toBe('queue');
+      expect(host.textContent).not.toContain(TABLE.unsent);
+    });
+
+    // 'claimed' is a stool with a match being dealt to it, for a moment.
+    it('stays for a match that is being dealt as it looks', async () => {
+      const game = table();
+      let answer = { ok: true, status: 'empty' };
+      await unanswered(() => answer);
+      answer = { ok: true, status: 'claimed', offerGhost: false };
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      answer = { ok: true, status: 'active', view: game.view() };
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      expect(stage()).toBe('table');
+    });
+
+    it('stops looking once the bar has said there is none', async () => {
+      await unanswered(() => ({ ok: true, status: 'empty' }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      const looked = net.sent.filter((row) => row.op === 'status').length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      expect(net.sent.filter((row) => row.op === 'status')).toHaveLength(looked);
+      expect(stage()).toBe('lobby');
+    });
   });
 
   it('reads out a new line once, and never the last one again with it', async () => {
