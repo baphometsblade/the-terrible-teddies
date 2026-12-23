@@ -26,6 +26,10 @@
   animation: coach-breathe 2.2s ease-in-out infinite;
 }
 
+/* Under the label a lifted card wears ("Tap again to play", z-20), which the
+   ring ran straight through. */
+[data-hand-id][data-coach-target]::before { z-index: 19; }
+
 /* Rally is foil, which clips what leaves its box, so its ring goes inside. */
 .foil[data-coach-target]::before { inset: 2px; border-color: #1c1306; box-shadow: none; }
 

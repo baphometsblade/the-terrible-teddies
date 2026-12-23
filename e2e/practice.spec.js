@@ -322,6 +322,15 @@ test.describe('the coach', () => {
               const r = document.querySelector('[data-coach-target]')?.getBoundingClientRect();
               return !r || (r.left >= -1 && r.right <= window.innerWidth + 1);
             }), { message: `"${id}" rings something cut off by the edge of the screen` }).toBe(true);
+            // Lifted, a card wears "Tap again to play" across its top edge,
+            // where the ring runs: the words go over the ring.
+            if (id === 'again') {
+              const [ring, words] = await page.locator('[data-coach-target]').evaluate((card) => [
+                getComputedStyle(card, '::before').zIndex,
+                getComputedStyle([...card.querySelectorAll('span')].find((el) => el.textContent === 'Tap again to play')).zIndex,
+              ].map(Number));
+              expect(words, 'the ring is drawn through the label').toBeGreaterThan(ring);
+            }
             await page.screenshot({ path: artifactPath(testInfo, 'coach', `${viewport.width}x${viewport.height}-${id}.png`) });
           },
         });
