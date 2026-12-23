@@ -177,8 +177,8 @@
    refinable by a utility, never the other way round.
 
    The pseudo-elements are claimed: .grain, .foil, .sheen, .worn, .felt-print,
-   .end-turn-ready and .deck-slot-new use ::after; .trim-brass, .neon,
-   .stitched, .stitched-plush and [data-coach-target] (GameBoard/coach.css)
+   .end-turn-ready and .deck-slot-new use ::after; [data-coach-target]
+   (GameBoard/coach.css), .trim-brass, .neon, .stitched and .stitched-plush
    use ::before. Never put two classes that
    claim the same pseudo-element on one element. (.steel-door, .peep-slot and
    .note-taped use none: their parts are child elements.)
