@@ -108,6 +108,14 @@ const leaveTitle = () => document.getElementById('leave-battle-title')?.textCont
 // DOM until then).
 const settle = () => act(() => new Promise((resolve) => { setTimeout(resolve, 400); }));
 const button = (name) => [...container.querySelectorAll('button')].find((b) => b.textContent.trim() === name);
+// Chuck's round is played out in front of the player and is as long as what he
+// does in it, so a test waits for the turn to come back, never for a time.
+const yourTurnAgain = async (withinMs = 15_000) => {
+  const until = Date.now() + withinMs;
+  while (!button('End Turn') && !button('Play Again') && Date.now() < until) {
+    await act(() => new Promise((resolve) => { setTimeout(resolve, 50); }));
+  }
+};
 const keepHand = async () => {
   const keep = button('Keep hand');
   if (keep) await act(async () => { keep.click(); });
@@ -1915,7 +1923,7 @@ describe('seeded house fight', () => {
     expect(play).not.toBeNull();
     await act(async () => { play.click(); });
     await act(async () => { button('End Turn').click(); });
-    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 1700); }); });
+    await yourTurnAgain();
 
     const yours = meter('Your health');
     const chuck = meter('Chuck health');
@@ -1974,7 +1982,7 @@ describe('seeded house fight from a deal with no engine field', () => {
     expect(play).not.toBeNull();
     await act(async () => { play.click(); });
     await act(async () => { button('End Turn').click(); });
-    await pause(1700);
+    await yourTurnAgain();
 
     const yours = meter('Your health');
     const chuck = meter('Chuck health');
@@ -2070,7 +2078,7 @@ describe('seeded ladder ghost', () => {
     expect(play).not.toBeNull();
     await act(async () => { play.click(); });
     await act(async () => { button('End Turn').click(); });
-    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 1700); }); });
+    await yourTurnAgain();
 
     const yours = meter('Your health');
     const chuck = meter('Chuck health');
