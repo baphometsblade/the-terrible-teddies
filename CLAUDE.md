@@ -435,6 +435,13 @@ three seconds after they were earned. So now (`src/lib/saveEconomy.js`):
   back; and after a reset (`resetCount` moved on), only what a reset keeps.
   Rewards the account lacks do not reach a *second* device until the server
   keeps them (`20261222120000_save_allowance.sql`).
+- **An older open copy of the game drops what it does not know.** It repairs a save
+  against its own fields and tables, so a field added since comes back missing from
+  the account after a fight on a device whose tab predates the deploy. When a save
+  being taken lacks any of `NEWEST_FIELDS` (`cloudSave.js`; `older` in
+  `describeServer`), `droppedByOlderCopy` puts them and the chapters claimed back
+  from the last save this device synced, unless a reset came after. A new field
+  joins `NEWEST_FIELDS` in the change that adds it.
 - **Whose write is on the account is asked of the write, not the content.**
   Every upload carries a `writeId`, noted as seen before it is sent, because
   the server's corrected copy no longer matches the fingerprint of what was
@@ -544,7 +551,11 @@ door. The hero (wordmark, line, button, an empty table) is in the entry chunk;
 the drawn fight on the table, the three steps, what is in the box and the second
 way in are the lazy `landing/LandingTour.js`, which lands in room kept for it so
 nothing moves, and the page is whole without it. Its bears are drawn
-(`landing/bears.jsx`), never card art, and it names no card. The page stands
+(`landing/bears.jsx`), never card art, and it names no card. Its title never
+wraps, so below lg its size must not have a rem minimum (`public-meta.spec.js` holds
+it at 320 and 360 with larger text). A new card, a retuned difficulty or a second
+season fails `landing.test.js` until the page and index.html's `#seo-landing` are
+changed together. The page stands
 there for a device that has not answered it, unless the `public_landing` flag is
 off (`feature_flags`, readable by clients and cached; a missing table or row
 means on; it is read with a plain `fetch` of the REST endpoint and the anon key,
@@ -684,7 +695,7 @@ open dialog, from the middle of a battle. `src/lib/historyGuard.js` keeps
 a layer and returns its release, and Back goes to the top one. `useDialog`
 holds Back for every dialog (in the same order as its Escape stack, so the two
 agree on the top), App holds it for each screen but the menu (through the
-Deck Builder's and GameBoard's `requestLeave()`, which ask before dropping
+Deck Builder's, GameBoard's and Pub Brawl's `requestLeave()`, which ask before dropping
 unsaved deck edits — a deck that is neither the battle deck nor a saved one —
 or a live battle), and `DialogLoader` holds Back and Escape
 for a dialog whose chunk is still in flight, so giving up on the spinner
@@ -1228,6 +1239,8 @@ Rules on the client side of the money:
 - **Achievements** are paid in one place, `settleAchievements()`, from the rules
   in `src/lib/achievementProgress.js` (what is counted, how many, which group);
   the wall (`AchievementWall.jsx`) draws its progress from the same rules.
+  The login rows and the Login Streak tile show the streak as it stands today
+  (`liveLoginStreak`), not the number last written.
   Anything that moves a counted fact calls it. `feats` keeps the four counts the
   save lacked: hard wins, clean wins, brawls won, crawls finished. One added later
   is paid to players who had already earned it by `settlePastAchievements`, from
@@ -1238,8 +1251,14 @@ Rules on the client side of the money:
   `recordBattleResult` (a concede and a walk-away included), `recordLiveBrawl`
   (Pub Brawl) and `noteFight` (a ladder fight, which touches nothing else). A fact
   the board did not have is left out, never guessed; under `RATE_MIN_FIGHTS` (5)
-  there is no win rate. The server hands the field back as it was sent, and it is
-  not progress (`progressOf` does not read it).
+  there is no win rate. A row's `q` is a concede or a walk-out only: a fight the
+  80-turn limit gives to Chuck, and a Pub Brawl lost on the clock, are plain
+  losses. `facts.difficulty` is what the fight was dealt at, not the setting now. A
+  night runs to 5 am (`nightOf`), and `nightWords` says Tonight and Last night by
+  the same rule, while the list's times use the calendar date. Ladder fights are on
+  the Slate and have never been in the Rap Sheet's totals, so its note reads "All
+  time, ladder apart" while one is listed. The server hands the field back as it was
+  sent, and it is not progress (`progressOf` does not read it).
 - **The Back Room** (`BackRoom.jsx`, parts in `components/backroom/`) holds the
   story, tonight's event, the bar crawl, party quests, the house tab and the
   plaques. `src/lib/backRoomClaims.js` gathers everything that can be taken into
@@ -1257,8 +1276,9 @@ Rules on the client side of the money:
   and `RETENTION_MARKS` takes `MARKED_CHAPTERS` only. The save alone keeps the
   other five. A ledger filtered against a table (`claimedChapters`, the plaque and
   level lists) loses entries an older bundle does not know when that bundle
-  repairs the account's save, so a newly added row can pay twice across a pair of
-  devices on mixed bundles, until the old tab reloads.
+  repairs the account's save. The newer device puts back what it last knew
+  (`droppedByOlderCopy`, under Cloud save); add a new ledger, or a new field, there,
+  or a newly added row can pay twice across a pair of devices on mixed bundles.
 - **The menu.** `src/lib/tonight.js` works out once, from the store and a clock,
   everything waiting for this player (`menuFacts`). The tiles badge from it
   (`tileBadges`) and the Tonight strip (`menu/Tonight.jsx`) takes its best three
@@ -1279,8 +1299,13 @@ Rules on the client side of the money:
   fixed seeds and fails if a style falls below the starter deck; retune
   `DECK_STYLES` only with it. Every change to the editor's deck goes through
   `changeDeck` in `DeckBuilder.jsx`, which keeps the Undo history (30 steps), and
-  none of the tools sets the battle deck. The sort is a device key,
-  `terrible-teddies-deck-sort`, never in the save.
+  none of the tools sets the battle deck (Save As does, and only once the slot is
+  there: `saveDeck` first). The sort is a device key, `terrible-teddies-deck-sort`,
+  never in the save. Two things about the phone's deck bar: a line that comes and
+  goes on it must not change the height of the page above the deck panel, or the
+  cards move under the finger; and "Fill the gaps" and "Deal me a deck" turn into
+  "Set as Current Deck" under the focus, so a control there takes `ignoreKeyRepeat`
+  and the quiet window. Look at its rows at the Larger text size too.
 - **Deck codes** (`src/lib/deckCode.js`): `TT1-` then Crockford base 32 holding
   the count, each card's ladder number (`toGhostId`, 10 bits) and a CRC-16. Codes
   are kept in chats for good, so version 1's format and a shipped card's number
@@ -1765,8 +1790,12 @@ snapshot has loaded and on a night a season opens or shuts part way through. The
 night turns over at the player's own midnight (`NightClock`, `localDateKey`): an
 open poster becomes the new night's, and a press landing after midnight on the old
 one turns it over instead of starting a fight. The seat is dead for
-`DOUBLE_PRESS_MS` after the briefing opens: one sitting a night. Its sticky last
-row reaches over `SCRIM_PAD` (`FOOT`), so a change to one changes the other.
+`DOUBLE_PRESS_MS` after the briefing opens, and again each time an open one turns
+over: one sitting a night. Its sticky last row reaches over `SCRIM_PAD` (`FOOT`),
+so a change to one changes the other; a sticky row cannot rise above its own
+container, which is why the wrapper round it is `contents` below md. In e2e,
+`page.clock.setFixedTime` moves `performance.now` away from the animation
+timeline, so poll for a resting opacity rather than read it once.
 
 ### Pub Brawl: what the server decides
 
@@ -1834,10 +1863,27 @@ its figures held to `src/lib/pvp/timing.js` and the `pvp_rate` windows in the SQ
 by `pubLines.test.js`. PubBrawl must not import GameBoard: it is its own lazy
 chunk. On opening, `pvp-queue` `status` gives back a seat this account already
 has, in the queue or in a match; a finished match it names is remembered and never
-shown or paid again, and a match is booked once (`recordLiveBrawl`). The flag,
-"← Menu" and Back all go through `PubForfeit`, and leaving books the loss before
-the screen goes; a forfeit that gets no answer, or a page that is closed, books
-nothing on the device.
+shown or paid again. The flag, "← Menu" and Back all go through `PubForfeit`, and
+leaving books what the table shows once the forfeit has been answered (an action on
+a match that has already ended answers `closed` with no view); a forfeit that gets
+no answer, or a page that is closed, books nothing on the device.
+
+A match is booked once (`recordLiveBrawl`), and only after `takeMatch`
+(`pub/pubBook.js`) says it may be: the result can reach a tab nobody has touched
+for a while, so that re-reads the save first, refuses a save another tab has since
+signed somebody else into, and leaves a mark beside the save
+(`terrible-teddies-pub-booked`, account and match) so that two tabs on one match
+book it once between them. For the fight log the screen remembers two decks, the
+one it queued with and the one an invite was made or taken up with, and picks by
+`view.kind` (`ladder` is the queue); a match come back to after a reload is filed
+without one.
+
+A new request goes through `ask()` and `patiently()`. **A join, an accept or a
+leave that got no answer leaves the seat unknown** (`unsure`), so the screen keeps
+asking for its status until something definite comes back, and sends a leave again;
+`claimed` counts as a held stool (`seated`). A ghost fight starts only from the
+queue screen, and only once the stool is confirmed given up. A live match does not
+set `html[data-screen="battle"]`, so announcements are not held back during one.
 
 **What the functions answer.** `bad` (400: the body is not a JSON object),
 `slow` (429: the action budget, or the emote budget of 6 in 30 seconds through
