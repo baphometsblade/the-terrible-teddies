@@ -160,7 +160,7 @@ export const winningBear = (rows) => {
   for (const row of seen.values()) {
     if (!best || row.wins > best.wins || (row.wins === best.wins && row.last > best.last)) best = row;
   }
-  return best && { id: best.id, wins: best.wins, named: [...seen.values()].reduce((sum, row) => sum + row.wins, 0) };
+  return best && { id: best.id, wins: best.wins };
 };
 
 /** The evening a moment belongs to, as a local date at midnight. */

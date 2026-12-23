@@ -11,9 +11,9 @@ const remarks = [
   ...Object.values(FORM_LINES).flat(), ...BEAR_LINES, NO_BEAR_LINE, ...Object.values(FIGHT_ASIDES).flat(), EMPTY_SLATE.joke,
 ];
 
-// The slots, measured at 320 (e2e/meta-screens.spec.js draws them there): the
-// remark under the pips is two lines, the bear's is two beside its card, and a
-// fight's is two under its sentence.
+// The slots at 320, where e2e/meta-screens.spec.js puts every line of these
+// tables in place and counts its rows: two under the pips, three beside the
+// bear's card, two under a fight.
 describe('the House fits its slots', () => {
   it.each(Object.entries(FORM_LINES))('on the form, %s', (_mood, pool) => {
     expect(pool.length).toBeGreaterThanOrEqual(3);

@@ -118,8 +118,8 @@ describe('what the slate works out', () => {
   it('names the bear that was best in the most wins, and the latest of two that tie', () => {
     expect(winningBear(run(1, 0))).toBeNull();
     // A bear that is best in a fight you lost has not won you one.
-    expect(winningBear([row(0, { b: 9 }), row(0, { b: 9 }), row(1, { b: 4 })])).toEqual({ id: 4, wins: 1, named: 1 });
-    expect(winningBear([row(1, { b: 4 }), row(1, { b: 'ck-rita' }), row(1, { b: 4 }), row(1)])).toEqual({ id: 4, wins: 2, named: 3 });
+    expect(winningBear([row(0, { b: 9 }), row(0, { b: 9 }), row(1, { b: 4 })])).toEqual({ id: 4, wins: 1 });
+    expect(winningBear([row(1, { b: 4 }), row(1, { b: 'ck-rita' }), row(1, { b: 4 }), row(1)])).toEqual({ id: 4, wins: 2 });
     expect(winningBear([row(1, { b: 4 }), row(1, { b: 5 })]).id).toBe(5);
     expect(winningBear([row(1, { b: 5 }), row(1, { b: 4 }), row(1, { b: 4 }), row(1, { b: 5 }), row(1, { b: 4 }), row(1, { b: 5 })]).id).toBe(5);
   });

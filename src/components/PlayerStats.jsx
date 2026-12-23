@@ -21,6 +21,8 @@ import { houseRank, rankLevels } from '@/lib/houseRank';
 import { openReplay } from '@/lib/replay/client';
 import { useReplayNights } from '@/lib/replay/mine';
 import { nightTitle } from '@/lib/replay/nightTitle';
+import HeightChart, { rungHeight } from './stats/HeightChart';
+import Slate from './stats/Slate';
 
 // What a rename says when the server gave no ruling (offline, or an answer that
 // was not about the name). The name stays on this device, so the line says that
@@ -68,17 +70,20 @@ const StatTile = ({ icon: Icon, label, value, tone = 'text-plush-200', bar, clas
   </div>
 );
 
-const Section = ({ title, children }) => (
+const Section = ({ title, note = null, children }) => (
   <section>
     <div className="mb-3 flex items-center gap-3">
       <h3 className="label-caps shrink-0 text-plush-300">{title}</h3>
       <span aria-hidden="true" className="h-px flex-1 bg-gradient-to-r from-white/10 to-transparent" />
+      {note && <span className="shrink-0 text-xs text-plush-300">{note}</span>}
     </div>
     {children}
   </section>
 );
 
-const PlayerStats = ({ onClose, session = null }) => {
+// `onFight` (from App) closes the file and sits the player down against Chuck:
+// the clean slate's one button. Without it the button is not drawn.
+const PlayerStats = ({ onClose, onFight = null, session = null }) => {
   const {
     playerName, setPlayerName, level, xp, getXPForNextLevel, equippedLine,
     coins, gems, totalWins, totalLosses, currentWinStreak, bestWinStreak,
@@ -219,39 +224,58 @@ const PlayerStats = ({ onClose, session = null }) => {
           200% zoom (about 640x400) — a capped panel left the stats a window of
           0-60px, and the rest could not be scrolled into view at all. Below
           600px the panel takes its natural height instead and the scrim
-          scrolls the whole of it. */}
+          scrolls the whole of it.
+
+          From lg the panel is two columns: the player down the left, like the
+          photograph on the front of a file, and the tabs with their content
+          beside it, which is where a desktop's width goes. Below lg the same
+          pieces stack in the same order. */}
       <motion.div
         initial={{ opacity: 0, y: 24 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-        className="relative my-auto flex w-full max-w-3xl flex-col overflow-hidden rounded-2xl dialog-panel [@media(min-height:600px)]:max-h-[calc(100dvh-1.5rem)] sm:[@media(min-height:600px)]:max-h-[calc(100dvh-3rem)]"
+        className="relative my-auto flex w-full max-w-3xl flex-col overflow-hidden rounded-2xl dialog-panel lg:grid lg:max-w-6xl lg:grid-cols-[19.5rem_minmax(0,1fr)] xl:grid-cols-[17rem_minmax(0,1fr)] lg:grid-rows-[auto_minmax(0,1fr)] [@media(min-height:600px)]:max-h-[calc(100dvh-1.5rem)] sm:[@media(min-height:600px)]:max-h-[calc(100dvh-3rem)]"
       >
         {/* Lamplight over the profile. */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-44 bg-[radial-gradient(ellipse_60%_90%_at_50%_0%,rgba(251,191,36,0.12),transparent_70%)] md:bg-[radial-gradient(ellipse_45%_90%_at_15%_0%,rgba(251,191,36,0.12),transparent_70%)]"
+          className="pointer-events-none absolute inset-x-0 top-0 h-44 bg-[radial-gradient(ellipse_60%_90%_at_50%_0%,rgba(251,191,36,0.12),transparent_70%)] lg:right-auto lg:h-72 lg:w-[19.5rem] xl:w-[17rem] lg:bg-[radial-gradient(ellipse_80%_80%_at_50%_0%,rgba(251,191,36,0.16),transparent_70%)]"
         />
 
-        {/* Profile. Below md it stacks and centres, so the name — and the
-            rename field, which needs room for twenty characters and a Save
-            button — gets the panel's full width rather than what is left
-            beside the avatar and the balances. From md up it is one row. The
-            close control is last in the markup and positioned into the corner,
-            so the dialog's first focus still lands on the name's edit button,
-            as it did. */}
-        <div className="relative px-4 pb-4 pt-5 sm:px-6">
-          <div className="flex flex-col items-center gap-3 text-center md:flex-row md:gap-4 md:pr-14 md:text-left">
-            <div
-              aria-hidden="true"
-              className="avatar-ring h-16 w-16 shrink-0 rounded-full p-[3px] shadow-[0_8px_20px_-8px_rgba(0,0,0,0.8)] md:h-[72px] md:w-[72px]"
-              data-avatar={equippedAvatar}
-            >
-              <div className="grid h-full w-full place-items-center rounded-full bg-night-800 text-3xl md:text-4xl">🧸</div>
+        {/* Profile. It stacks and centres, so the name — and the rename field,
+            which needs room for twenty characters and a Save button — gets the
+            full width rather than what is left beside the avatar and the
+            balances. It was one row from md, but the panel fills a tablet's
+            height now, and that put the pencil under a toast, which over a
+            dialog takes the top left corner (index.css). From lg it is the
+            left-hand column, and wider below xl for the same reason: the first
+            tab starts clear of where a toast ends. The close control comes
+            after it in the markup and sits in the panel's corner, so the
+            dialog's first focus still lands on the name's edit button, as it
+            did. */}
+        <div className="relative px-4 pb-4 pt-5 sm:px-6 lg:row-span-2 lg:flex lg:flex-col lg:overflow-y-auto lg:border-r lg:border-white/[0.06] lg:bg-night-950/25 lg:px-5 lg:pb-6">
+          <div className="flex flex-col items-center gap-3 text-center lg:flex-1">
+            {/* From lg the avatar stands on its rung of the height chart,
+                which takes what height the column has to spare. The top rung
+                has no room over it, so there the bear is held inside. On a
+                short screen the panel is as tall as its figures, and a chart
+                that grew with it put the name's pencil, which has the first
+                focus, a screen down: it opened scrolled past its own Close. */}
+            <div className="shrink-0 lg:relative lg:min-h-[15rem] lg:max-h-[15rem] lg:[@media(min-height:600px)]:max-h-[47rem] lg:w-full lg:flex-1 lg:rounded-xl lg:bg-gradient-to-b lg:from-night-700 lg:to-night-900 lg:ring-1 lg:ring-inset lg:ring-white/10">
+              <HeightChart rank={rank} />
+              <div
+                aria-hidden="true"
+                style={{ '--rung': rungHeight(rank) }}
+                className="avatar-ring relative h-16 w-16 shrink-0 rounded-full p-[3px] shadow-[0_8px_20px_-8px_rgba(0,0,0,0.8)] md:h-[72px] md:w-[72px] lg:absolute lg:bottom-[min(calc(1rem+(100%-1.5rem)*var(--rung)),calc(100%-6rem))] lg:left-3 lg:h-[88px] lg:w-[88px]"
+                data-avatar={equippedAvatar}
+              >
+                <div className="grid h-full w-full place-items-center rounded-full bg-night-800 text-3xl md:text-4xl lg:text-5xl">🧸</div>
+              </div>
             </div>
 
-            <div className="w-full min-w-0 md:flex-1">
+            <div className="w-full min-w-0">
               {editingName ? (
-                <div className="mx-auto flex w-full max-w-xs items-center gap-2 md:mx-0">
+                <div className="mx-auto flex w-full max-w-xs items-center gap-2">
                   {/* A plain input, so its focus may be a ring. */}
                   <input
                     type="text"
@@ -295,7 +319,7 @@ const PlayerStats = ({ onClose, session = null }) => {
                   </button>
                 </div>
               ) : (
-                <div className="flex min-w-0 items-center justify-center gap-2 md:justify-start">
+                <div className="flex min-w-0 items-center justify-center gap-2">
                   {/* text-xl on the narrowest phones, where it keeps a
                       twenty-character name on one line beside its pencil. */}
                   <h2 className="min-w-0 break-words font-display text-xl font-extrabold leading-tight text-white min-[360px]:text-2xl">{playerName}</h2>
@@ -319,24 +343,24 @@ const PlayerStats = ({ onClose, session = null }) => {
                   a rename that silently did not reach the leaderboard is
                   precisely the thing a player cannot otherwise discover. */}
               {nameError && (
-                <p role="alert" className="mx-auto mt-1.5 max-w-xs text-xs text-amber-300 md:mx-0">{nameError}</p>
+                <p role="alert" className="mx-auto mt-1.5 max-w-xs text-xs text-amber-300">{nameError}</p>
               )}
               {/* The house rank for the level, under the name: the rank in
                   brass, then the levels it covers. Worked out from the level
                   (lib/houseRank), so it follows a level-up with nothing to
                   save. A line of small print, never a control. The levels
                   are drawn with the en dash and read out in words. */}
-              <p data-house-rank="" className="label-caps mt-1 flex flex-wrap items-baseline justify-center gap-x-2 md:justify-start">
+              <p data-house-rank="" className="label-caps mt-1 flex flex-wrap items-baseline justify-center gap-x-2">
                 <span className="text-brass-200">{rank.name}</span>
                 <span aria-hidden="true" className="text-plush-300">{levels.label}</span>
                 <span className="sr-only">, {levels.spoken}</span>
               </p>
               {/* The rank's roomy line (promotedLong): the House's remark on
                   where the player now stands. Plain small print. */}
-              <p data-house-rank-line="" className="mx-auto mt-0.5 max-w-xs text-xs text-plush-300 md:mx-0">{rank.promotedLong}</p>
+              <p data-house-rank-line="" className="mx-auto mt-0.5 max-w-xs text-xs text-plush-300">{rank.promotedLong}</p>
               <p data-profile-line="" className="sr-only">{wardrobeItem(equippedLine)?.blurb}</p>
-              <div className="mx-auto mt-2 w-full max-w-[16rem] md:mx-0">
-                <div className="flex items-center justify-center gap-2 text-xs text-plush-200 md:justify-start">
+              <div className="mx-auto mt-2 w-full max-w-[16rem]">
+                <div className="flex items-center justify-center gap-2 text-xs text-plush-200">
                   <span className="btn-brass whitespace-nowrap rounded-md px-1.5 py-[3px] text-[11px] font-extrabold leading-none">Lv. {level}</span>
                   <span className="whitespace-nowrap tabular-nums">{xp.toLocaleString()} / {xpForNext.toLocaleString()} XP</span>
                 </div>
@@ -348,23 +372,18 @@ const PlayerStats = ({ onClose, session = null }) => {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-center gap-2 md:shrink-0">
+            <div className="flex flex-wrap items-center justify-center gap-2">
               <BalanceChip icon={Coins} value={coins.toLocaleString()} tone="text-brass-300" noun="coins" />
               <BalanceChip icon={Gem} value={gems.toLocaleString()} tone="text-fuchsia-300" noun="gems" />
             </div>
           </div>
 
-          {/* Positioned by a wrapper: centred on the row from md up without a
-              translate on the button, whose material owns transform for its
-              press. */}
-          <div className="absolute right-4 top-4 sm:right-6 md:inset-y-0 md:top-0 md:flex md:items-center">
-            <DialogClose label="Close stats" onClick={onClose} />
-          </div>
         </div>
+        <DialogClose label="Close stats" onClick={onClose} className="absolute right-4 top-4 z-10 sm:right-6" />
 
         {/* Tabs: the segmented control's recessed well, the selected tab
             raised out of it as a glass key with a lit brass lip. */}
-        <div className="relative px-4 pb-4 sm:px-6">
+        <div className="relative px-4 pb-4 sm:px-6 lg:pr-20 lg:pt-4">
           {/* Equal halves where they fit, and never narrower than the tab's
               one line (flex-1 with min-w-fit): at 320 "Achievements" and its
               count need more than half the switch, so that segment takes it
@@ -424,6 +443,7 @@ const PlayerStats = ({ onClose, session = null }) => {
         >
           {activeTab === 'stats' && (
             <div className="space-y-5">
+              <Slate onFight={onFight} />
               {nights.length > 0 && (
                 <Section title="The nights">
                   <ul className="max-h-40 space-y-2 overflow-y-auto">
@@ -438,7 +458,7 @@ const PlayerStats = ({ onClose, session = null }) => {
                   </ul>
                 </Section>
               )}
-              <Section title="Rap Sheet">
+              <Section title="Rap Sheet" note="All time">
                 {totalBattles === 0 && <p data-stats-empty="" className="-mt-1 mb-3 text-sm text-plush-300">No priors. Give it a night.</p>}
                 <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
                   <StatTile icon={Gamepad2} label="Battles" value={totalBattles.toLocaleString()} />

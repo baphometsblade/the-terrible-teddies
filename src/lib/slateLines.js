@@ -103,7 +103,7 @@ export const runWords = (run) => {
 export const BEAR_LINE_MAX = 52;
 export const BEAR_LINES = Object.freeze([
   'Does the heavy lifting. You do the pointing.',
-  'Comes through for you. Loudly, and more than once.',
+  'Comes through. Loudly, and more than once.',
   'First one in, last one dressed.',
   'Good with its paws. References on request.',
 ]);
@@ -119,6 +119,7 @@ export const EMPTY_SLATE = Object.freeze({
   // Two plain lines: what goes up here, and, for a save that is older than the
   // slate, where the fights before it are counted.
   plain: 'Finish a fight and it goes up here: who won, how hard it was, and which bear did the damage.',
+  go: 'Start a fight',
   older: 'Fights from before the slate went up are in the totals below.',
 });
 
