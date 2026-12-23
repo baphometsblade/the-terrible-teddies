@@ -9,6 +9,7 @@ import { localDateKey, previousLocalDate } from './dailyFight';
 import { CHRISTMAS_PARTY, HOUSE_EVENTS } from './houseEvents';
 import { LEVEL_TRACK } from './levelTrack';
 import { EARNED_OPENS_PER_DAY } from './packEconomy';
+import { PLAQUES } from './plaques';
 import {
   BACK_ROOM_TITLES, COIN_WORTH, QUIET_LINES, QUIET_MAX, STAR_SET_PAYS, TONIGHT_COPY, TONIGHT_HEADING,
   TONIGHT_QUIP_MAX, TONIGHT_SUB, TONIGHT_TITLE_MAX, menuFacts, msToNextNight, nightKey, nightTerms,
@@ -19,6 +20,8 @@ const get = () => useGameStore.getState();
 const at = (y, m, d, h = 12, min = 0) => new Date(y, m - 1, d, h, min);
 const CARDS = evergreenCards(ALL_CARDS);
 const commons = CARDS.filter((card) => card.rarity === 'common');
+// The first and the last thing a level pays for, wherever they sit.
+const [FIRST_LEVEL, LAST_LEVEL] = [LEVEL_TRACK[0].level, LEVEL_TRACK.at(-1).level];
 
 // A Wednesday at noon: no Stag Do, no Happy Hour, nothing on in the back.
 const NOON = at(2026, 12, 2);
@@ -72,7 +75,7 @@ const CASES = {
     save: { ownedCards: commons.map((c) => c.id), claimedSets: [] }, to: 'album',
     gone: () => get().claimCollectionSet('common'),
   },
-  backroom: { save: { level: 2 }, to: 'backroom', gone: () => get().claimLevelReward(2) },
+  backroom: { save: { level: FIRST_LEVEL }, to: 'backroom', gone: () => get().claimLevelReward(FIRST_LEVEL) },
   pass: { save: { claimedBattlePassRewards: { free: [], premium: [] } }, to: 'battlepass', gone: () => get().claimBattlePassTier(1, 'free') },
   challenges: {
     save: { ...DAILIES, claimedChallenges: getDailyChallenges(NOON).map((c) => c.id) }, to: 'challenges',
@@ -122,7 +125,7 @@ describe('what the strip says', () => {
 describe('the order', () => {
   const everything = () => {
     for (const id of ['gift', 'nightstand', 'streak', 'album', 'pass', 'challenges', 'packs']) useGameStore.setState(CASES[id].save);
-    useGameStore.setState({ level: 2 });
+    useGameStore.setState({ level: FIRST_LEVEL });
   };
 
   it('is three things at most, however much there is', () => {
@@ -145,10 +148,10 @@ describe('the order', () => {
   });
 
   it('puts the bigger claim first', () => {
-    // Level 2 pays coins; the whole track to level 25 pays far more than a finished tier.
-    useGameStore.setState({ ...CASES.album.save, level: 2 });
+    // The first level pays less than a finished tier; the whole track, far more.
+    useGameStore.setState({ ...CASES.album.save, level: FIRST_LEVEL });
     expect(ids()).toEqual(['album', 'backroom']);
-    useGameStore.setState({ level: 25 });
+    useGameStore.setState({ level: LAST_LEVEL });
     expect(ids()).toEqual(['backroom', 'album']);
     const said = tonightAll(facts()).filter((item) => item.kind === 1);
     expect(said.map((item) => item.worth)).toEqual([...said.map((item) => item.worth)].sort((a, b) => b - a));
@@ -159,7 +162,7 @@ describe('the order', () => {
     expect(ids()).toEqual(['gift']);
     const six = at(2026, 12, 2, 18);
     vi.setSystemTime(six);
-    seat({ level: 2 });
+    seat({ level: FIRST_LEVEL });
     expect(tonightAll(facts(six)).map((item) => item.id)).toEqual(['backroom']);
   });
 });
@@ -239,9 +242,10 @@ describe('agrees with the tiles, and with the screens', () => {
     get().claimMorningAfter();
     expect(said).toBe(payWords({ coins: coins() - was }));
     // Everything in the back.
-    seat({ level: 9 });
+    seat({ level: LAST_LEVEL });
     was = coins(); packs = get().cardPacks; said = from('backroom');
     for (const row of LEVEL_TRACK) get().claimLevelReward(row.level);
+    for (const plaque of PLAQUES) get().claimPlaque(plaque.id);
     expect(said).toBe(payWords({ coins: coins() - was, packs: get().cardPacks - packs }));
   });
 
@@ -271,6 +275,20 @@ describe('agrees with the tiles, and with the screens', () => {
     useGameStore.setState({ instantOpen: true });
     expect(tonightAll(facts()).map((item) => item.title)).toEqual(['3 packs to open']);
     expect(get().openCardPack().blocked).toBeUndefined();
+  });
+
+  // One open left and three on the shelf said "3 to open", and the second
+  // tap was refused.
+  it('counts only the packs the day will still open, down to the last', () => {
+    useGameStore.setState({ cardPacks: 3, earnedOpensToday: EARNED_OPENS_PER_DAY - 1, earnedOpensDay: TODAY });
+    expect(tileBadges(facts()).packs).toEqual({ badge: '1 to open', accent: true });
+    expect(tonightAll(facts()).map((item) => item.title)).toEqual(['1 pack to open']);
+    expect(get().openCardPack().blocked).toBeUndefined();
+    expect(get().openCardPack()).toMatchObject({ blocked: 'cap' });
+    expect(tileBadges(facts()).packs).toMatchObject({ badge: `${get().cardPacks} tomorrow`, accent: false });
+    // More held than a whole day will open, from a fresh day.
+    useGameStore.setState({ cardPacks: 40, earnedOpensDay: YESTERDAY, earnedOpensToday: 7 });
+    expect(facts().packs).toEqual({ held: 40, open: EARNED_OPENS_PER_DAY });
   });
 
   it('offers no night the room only previews, and the party while it is on', () => {

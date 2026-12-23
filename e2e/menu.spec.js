@@ -5,7 +5,9 @@ import { test, expect, bootToMainMenu, quietChallenges, SLOW } from './helpers/s
 import { getCurrentSeason } from '../src/utils/season.js';
 import { localDateKey } from '../src/lib/dailyFight.js';
 import { LEVEL_TRACK } from '../src/lib/levelTrack.js';
-import { QUIET_LINES } from '../src/lib/tonight.js';
+import { PLAQUES } from '../src/lib/plaques.js';
+import { STORY_CHAPTERS } from '../src/lib/storyCampaign.js';
+import { payWords, QUIET_LINES } from '../src/lib/tonight.js';
 import { evergreenCards } from '../src/data/seasonsCatalog.js';
 import { CARD_RARITY } from '../src/data/cardRarity.js';
 
@@ -20,7 +22,8 @@ const settled = {
   lastLoginDate: NOON.toDateString(), totalBattles: 9, totalWins: 4, level: 1, packOpens: 1,
   dailyKey: localDateKey(NOON), dailyResult: 'loss', dailyStreak: 0,
   seasonKey: getCurrentSeason(NOON).key, seasonXP: 0, claimedBattlePassRewards: { free: [1], premium: [] },
-  cardPacks: 0, premiumPacks: 0, legendaryPacks: 0, claimedChapters: ['story_first_round', 'story_lock_in'],
+  cardPacks: 0, premiumPacks: 0, legendaryPacks: 0, claimedChapters: STORY_CHAPTERS.map((row) => row.id),
+  claimedPlaques: PLAQUES.map((row) => row.id),
   ...quietChallenges(NOON),
 };
 const boot = async (page, patch = {}) => {
@@ -40,11 +43,12 @@ const coins = (page) => page.evaluate((key) => JSON.parse(localStorage.getItem(k
 
 test('something owed in the back is on the strip and the tile, one press away, and gone once it is taken', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await boot(page, { level: 2 });
+  const first = LEVEL_TRACK[0]; // coins, and no pack to open afterwards
+  await boot(page, { level: first.level });
   const owed = strip(page).getByRole('button');
   await expect(owed).toHaveCount(1);
-  await expect(owed).toHaveAccessibleName('Level 2 pays out back');
-  await expect(owed).toHaveAccessibleDescription(new RegExp(`^${LEVEL_TRACK[0].coins} coins\\. `));
+  await expect(owed).toHaveAccessibleName(`Level ${first.level} pays out back`);
+  await expect(owed).toHaveAccessibleDescription(new RegExp(`^${payWords(first)}\\. `));
   await expect(tile(page, 'Back Room')).toHaveAccessibleDescription('1 ready');
 
   const before = await coins(page);
@@ -52,8 +56,8 @@ test('something owed in the back is on the strip and the tile, one press away, a
   await page.keyboard.press('Enter');
   const room = page.getByRole('dialog', { name: 'The back room' });
   await expect(room).toBeVisible(SLOW);
-  await room.getByRole('button', { name: 'Take level 2', exact: true }).click();
-  await expect.poll(() => coins(page)).toBe(before + LEVEL_TRACK[0].coins);
+  await room.getByRole('button', { name: `Take level ${first.level}`, exact: true }).click();
+  await expect.poll(() => coins(page)).toBe(before + first.coins);
   await page.keyboard.press('Escape');
   await expect(room).toHaveCount(0);
 
@@ -67,7 +71,7 @@ test('something owed in the back is on the strip and the tile, one press away, a
 });
 
 test('the strip has three things at most, the most pressing first, and each opens where it happens', async ({ page }) => {
-  await boot(page, { lastLoginDate: new Date(2026, 11, 1).toDateString(), dailyKey: null, dailyResult: null, level: 5, cardPacks: 1 });
+  await boot(page, { lastLoginDate: new Date(2026, 11, 1).toDateString(), dailyKey: null, dailyResult: null, level: LEVEL_TRACK[2].level, cardPacks: 1 });
   // An unclaimed gift opens Daily Rewards by itself on the way in; the menu
   // has the same thing to say once that is waved away.
   const rewards = page.getByRole('dialog', { name: 'Daily Rewards' });
@@ -208,7 +212,7 @@ for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [1024, 768],
 // title keeps to one line and what is under it to three.
 test('every line the strip can say fits it at 320', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
-  await boot(page, { level: 2 });
+  await boot(page, { level: LEVEL_TRACK[0].level });
   const long = await page.evaluate(async () => {
     const t = await import('/src/lib/tonight.js');
     const { HOUSE_EVENTS, CHRISTMAS_PARTY } = await import('/src/lib/houseEvents.js');

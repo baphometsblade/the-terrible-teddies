@@ -8,6 +8,9 @@ import { getCurrentSeason } from '@/utils/season';
 import { BAR_CLOCK, CLOSED_NOTES } from '@/lib/barClock';
 import { HERO_LINES, FOOTER_LINES, MENU_GROUPS, SHIPPED_FOOTER, TILE_LINES, streakLine, resetMenuVisits } from '@/lib/menuLines';
 import { houseRank } from '@/lib/houseRank';
+import { LEVEL_TRACK } from '@/lib/levelTrack';
+import { PLAQUES } from '@/lib/plaques';
+import { STORY_CHAPTERS } from '@/lib/storyCampaign';
 import { evergreenCards } from '@/data/seasonsCatalog';
 import { localDateKey, nightlyReturn, previousLocalDate } from '@/lib/dailyFight';
 import { getDailyChallenges, weekKeyOf } from '@/stores/challenges';
@@ -472,7 +475,8 @@ describe('the Back Room tile and the Tonight strip', () => {
   const settled = {
     dailyKey: localDateKey(wednesdayNoon), dailyResult: 'loss', lastLoginDate: wednesdayNoon.toDateString(),
     tutorialCompleted: true, totalBattles: 5, cardPacks: 0,
-    claimedBattlePassRewards: { free: [1], premium: [] },
+    claimedBattlePassRewards: { free: [1], premium: [] }, level: 1,
+    claimedPlaques: PLAQUES.map((row) => row.id), claimedChapters: STORY_CHAPTERS.map((row) => row.id),
   };
   const badge = (host, id) => host.querySelector(`#menu-badge-${id}`)?.textContent ?? null;
   const strip = (host) => [...host.querySelectorAll('[data-tonight-item]')].map((el) => el.dataset.tonightItem);
@@ -492,14 +496,14 @@ describe('the Back Room tile and the Tonight strip', () => {
   });
 
   it('say a claim in the back together, and drop it together once it is taken', () => {
-    useGameStore.setState({ level: 2 });
+    useGameStore.setState({ level: LEVEL_TRACK[0].level });
     const onBackRoom = vi.fn();
     const host = render(MainMenu, { onBackRoom });
     expect(badge(host, 'backroom')).toBe('1 ready');
     expect(strip(host)).toEqual(['backroom']);
     act(() => host.querySelector('[data-tonight-slot="0"]').click());
     expect(onBackRoom).toHaveBeenCalledTimes(1);
-    act(() => { useGameStore.getState().claimLevelReward(2); });
+    act(() => { useGameStore.getState().claimLevelReward(LEVEL_TRACK[0].level); });
     expect(badge(host, 'backroom')).toBeNull();
     expect(strip(host)).toEqual([]);
   });

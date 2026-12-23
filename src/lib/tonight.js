@@ -120,6 +120,17 @@ const albumFacts = (state, cards) => {
   return { ready, pays, short: near?.kind === 'one' ? { set: near.name, card: near.card, badge: near.badge } : null };
 };
 
+// How many of the packs held the day will still open. Card Packs asks
+// openAllowed before each one, so this asks it for each one too: with nine
+// opened and three on the shelf, one of them opens and two wait.
+const opensToday = (state, held, today) => {
+  if (state.instantOpen === true) return held;
+  const used = state.earnedOpensDay === today ? state.earnedOpensToday || 0 : 0;
+  let open = 0;
+  while (open < held && openAllowed({ earnedOpensToday: used + open, earnedOpensDay: today, today })) open += 1;
+  return open;
+};
+
 /**
  * Everything waiting for this player, from the store's own state.
  *
@@ -133,12 +144,6 @@ export const menuFacts = (state = {}, { now = new Date(), seasons = [], cards = 
   const tonight = localDateKey(now);
   const booked = state.dailyKey === tonight && Boolean(state.dailyResult);
   const held = (state.cardPacks ?? 0) + (state.premiumPacks ?? 0) + (state.legendaryPacks ?? 0);
-  const canOpen = openAllowed({
-    earnedOpensToday: state.earnedOpensToday,
-    earnedOpensDay: state.earnedOpensDay,
-    today,
-    instant: state.instantOpen === true,
-  });
   return {
     gift: state.lastLoginDate !== today,
     // The other thing Daily Rewards pays: a round for the morning after a fight.
@@ -150,7 +155,7 @@ export const menuFacts = (state = {}, { now = new Date(), seasons = [], cards = 
     },
     challenges: challengeFacts(state),
     pass: passFacts(state),
-    packs: { held, open: canOpen ? held : 0 },
+    packs: { held, open: opensToday(state, held, today) },
     album: albumFacts(state, cards),
     backRoom: { ready: backRoomReady(state, now, seasons), night: openNight(state, now, seasons) },
   };
