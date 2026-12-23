@@ -168,7 +168,7 @@ export async function regular(browser, options = {}) {
  * Sign a page in as one of the two and take it to the menu, with every pvp call
  * answered by `bar`. `refuse(name, body)` may answer first, or return null.
  */
-export async function bootPub(page, id, bar, { save = {}, refuse = null, social = null } = {}) {
+export async function bootPub(page, id, bar, { save = {}, refuse = null, social = null, path = '/' } = {}) {
   await stubSupabase(page);
   await page.route('**/functions/v1/pvp-*', async (route) => {
     const name = route.request().url().split('/functions/v1/')[1].split('?')[0];
@@ -186,7 +186,7 @@ export async function bootPub(page, id, bar, { save = {}, refuse = null, social 
   }, [`sb-${REF}-auth-token`, sessionFor(id, `${id.slice(0, 8)}@example.com`), {
     tutorialCompleted: true, lastLoginDate: new Date().toDateString(), playerName: 'QA Bear', ...save,
   }]);
-  await page.goto('/');
+  await page.goto(path);
   await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible(SLOW);
 }
 

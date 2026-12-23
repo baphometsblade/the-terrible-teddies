@@ -5,7 +5,7 @@ import { describeCard } from '@/lib/abilities';
 import { pressable } from '@/lib/a11y';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { handNameStripStyle } from '@/lib/handNameStrip';
-import { CARD_H, CARD_W, dress, fitHand, handState } from './pubTable';
+import { CARD_H, CARD_W, dress, fitHand, handState, softBreaks } from './pubTable';
 import { keyboardFocus, useBox } from './pubKit';
 
 // Under this many card pixels in view the name does not fit across the top, and
@@ -102,10 +102,10 @@ export default function PubHand({ view, moves, yours, zoom, raisedId, onRaise, o
                   {strip && (
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute left-0 z-20 line-clamp-4 overflow-hidden rounded-r-md bg-night-950/90 px-0.5 py-1 text-center font-display font-extrabold text-white [hyphens:auto] [overflow-wrap:break-word]"
+                      className="pointer-events-none absolute left-0 z-20 line-clamp-4 overflow-hidden rounded-r-md bg-night-950/90 px-0.5 py-1 text-center font-display font-extrabold text-white [hyphens:manual] [overflow-wrap:break-word]"
                       style={{ ...handNameStripStyle(Math.min(step, w)), top: 24 * zoom }}
                     >
-                      {card.name}
+                      {softBreaks(card.name)}
                     </span>
                   )}
                 </div>

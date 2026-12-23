@@ -188,6 +188,15 @@ export const fitHand = (width, count, zoom) => {
   return step >= HAND_STRIP ? { step: round(step), scroll: false } : { step: HAND_STRIP, scroll: true };
 };
 
+/**
+ * A name that may be broken with a hyphen inside a long word, before a
+ * consonant that starts a syllable. The strip on an overlapped card is 44px
+ * wide at its narrowest, where "Consequences" came out as "Consequen" and "ces".
+ */
+export const softBreaks = (name) => String(name ?? '').replace(/[A-Za-z]{9,}/g, (word) => (
+  word.replace(/[^aeiouy](?=[aeiou].)/gi, (letter, at) => (at < 3 ? letter : `\u00AD${letter}`))
+));
+
 // ---- The deck you brought ------------------------------------------------
 
 /** Average cost to one place, how many of each kind, and the cards by cost. */

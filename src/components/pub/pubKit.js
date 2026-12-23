@@ -11,7 +11,9 @@ export const ICON_BTN = `inline-grid h-11 w-11 shrink-0 place-items-center round
 
 /**
  * The size of an element, followed as it changes. Zero until it is measured,
- * and for good where there is no ResizeObserver (jsdom).
+ * and for good where there is no ResizeObserver (jsdom). React calls the ref
+ * with null as the element goes, which is what stops the watching: an effect's
+ * cleanup would stop it for good on StrictMode's second pass.
  */
 export function useBox() {
   const [box, setBox] = useState({ w: 0, h: 0 });
@@ -27,7 +29,6 @@ export function useBox() {
     });
     observer.current.observe(node);
   }, []);
-  useEffect(() => () => observer.current?.disconnect(), []);
   return [ref, box];
 }
 

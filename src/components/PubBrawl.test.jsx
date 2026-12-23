@@ -9,7 +9,7 @@ vi.mock('@/lib/seasons', async (importOriginal) => ({
 }));
 vi.mock('@/utils/supabaseClient', () => ({
   supabase: {
-    auth: { getSession: () => Promise.resolve({ data: { session: null } }) },
+    auth: { getSession: () => Promise.resolve({ data: { session: net.signedIn ? { user: { id: 'me' } } : null } }) },
     channel: () => ({ on: () => ({ subscribe: () => ({}) }), unsubscribe: () => {} }),
     removeChannel: () => {},
   },
@@ -21,27 +21,76 @@ vi.mock('@/stores/gameStore', async (importOriginal) => ({
     ownedCards: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
     currentDeck: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
     savedDecks: [],
-    recordLiveBrawl: vi.fn(),
+    recordLiveBrawl: net.record,
   }),
 }));
 
-const net = vi.hoisted(() => ({ ghost: null }));
+const net = vi.hoisted(() => ({
+  ghost: null, signedIn: false, answer: null, sent: [], push: null, social: null, copied: true, record: null,
+}));
 vi.mock('@/lib/pvp/client', async (importOriginal) => ({
   ...(await importOriginal()),
-  pvpPost: async (fn, { op }) => (op === 'leave' ? { ok: true } : { ok: true, status: 'waiting', offerGhost: true, rating: 1000 }),
+  pvpPost: async (fn, body) => {
+    net.sent.push({ fn, ...body });
+    const own = net.answer?.(fn, body);
+    if (own) return own;
+    return body.op === 'leave' ? { ok: true } : { ok: true, status: 'waiting', offerGhost: true, rating: 1000 };
+  },
+  watchViews: (user, onView, onLive) => {
+    net.push = onView;
+    onLive(true);
+    return () => { net.push = null; };
+  },
 }));
 vi.mock('@/lib/social/client', async (importOriginal) => ({
   ...(await importOriginal()),
   drawGhost: async () => net.ghost,
+  loadSocial: async () => net.social || { ok: false, reason: 'auth' },
+}));
+vi.mock('@/lib/social/victoryCard', async (importOriginal) => ({
+  ...(await importOriginal()),
+  copyText: async () => net.copied,
 }));
 
+import { cardsFor } from '@/lib/pvp/decks';
+import { applyIntent, createMatch, projectFor } from '@/lib/combat/engine';
 import PubBrawl from './PubBrawl';
+import { INVITE, QUEUE_LOST, TABLE } from './pub/pubLines';
+
+const DECK = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+const CODE = '0a1b2c3d4e';
+
+/** A real match, seen from the first seat, as the functions send it. */
+const table = ({ id = 'm-1', kept = true } = {}) => {
+  let state = createMatch({
+    seed: 9, deckA: cardsFor(DECK), deckB: cardsFor(DECK), nameA: 'Fresh Meat', nameB: 'DreadBear',
+    rules: { id: 'standard', hp: 0, energy: 0, damage: 0 }, first: 'a',
+  });
+  const move = (seat, intent) => {
+    const next = applyIntent(state, { seat, intent });
+    if (next.ok) state = next.state;
+    return next;
+  };
+  if (kept) for (const seat of ['a', 'b']) move(seat, { type: 'mulligan', toss: [] });
+  return {
+    move,
+    view: (more) => ({
+      ...projectFor(state, 'a'), matchId: id, kind: 'ladder', night: null, servedAt: Date.now(),
+      deadline: new Date(Date.now() + 60_000).toISOString(), opponentAway: false, yourRating: 1000, opponentRating: 1040,
+      yourDelta: state.phase === 'over' ? (state.winner === 'a' ? 12 : -22) : null, ...more,
+    }),
+  };
+};
 
 describe('PubBrawl layout', () => {
   let host;
   let root;
 
   beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    Object.assign(net, {
+      ghost: null, signedIn: false, answer: null, sent: [], push: null, social: null, copied: true, record: vi.fn(() => null),
+    });
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
@@ -52,7 +101,9 @@ describe('PubBrawl layout', () => {
     host.remove();
   });
 
-  it('centres the lobby surface horizontally with max-w-xl on wide screens', async () => {
+  // It was a column of 36rem on every screen. The lobby and the end use the
+  // width of a desktop now; the table lays itself over the window.
+  it('centres the lobby across a desktop', async () => {
     await act(async () => {
       root.render(<PubBrawl onLeave={() => {}} onGhost={() => {}} />);
     });
@@ -61,7 +112,7 @@ describe('PubBrawl layout', () => {
     const classes = screen.className.split(/\s+/);
     expect(classes).toContain('mx-auto');
     expect(classes).toContain('w-full');
-    expect(classes).toContain('max-w-xl');
+    expect(classes).toContain('max-w-5xl');
     expect(host.querySelector('h1')?.textContent).toBe('Pub Brawl');
   });
 
@@ -85,5 +136,217 @@ describe('PubBrawl layout', () => {
     expect(ticket).toMatchObject({ matchId: 'm-1', rivalName: 'DreadBear' });
     expect(ticket.cards.map((card) => card.id)).toEqual(deck);
     for (const card of ticket.cards) expect(card.name, `card ${card.id}`).toBeTruthy();
+  });
+
+  const draw = (props) => act(async () => {
+    root.render(<PubBrawl onLeave={() => {}} onGhost={() => {}} {...props} />);
+  });
+  const named = (name) => [...document.querySelectorAll('button, [role="button"], a')]
+    .find((node) => (node.getAttribute('aria-label') || node.textContent).trim() === name);
+  const press = (name) => act(async () => {
+    const node = named(name);
+    if (!node) throw new Error(`no control called ${name}`);
+    node.click();
+  });
+  const stage = () => host.querySelector('[data-pub-stage]').dataset.pubStage;
+  const type = (label, value) => act(async () => {
+    const field = [...host.querySelectorAll('label')].find((node) => node.textContent.trim().startsWith(label)).querySelector('input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  /** Signed in, with `game` already on the server, and the first answer read. */
+  const seated = async (game, props) => {
+    net.signedIn = true;
+    net.answer = (fn, body) => (fn === 'pvp-queue' && body.op === 'status' ? { ok: true, view: game.view(), matchId: 'm-1', status: 'active' } : null);
+    await draw(props);
+  };
+
+  it('takes a match up again after a reload, without the introduction', async () => {
+    await seated(table());
+    expect(stage()).toBe('table');
+    expect(host.querySelector('[data-pub-table]').getAttribute('aria-label')).toBe('Match against DreadBear');
+  });
+
+  it('keeps a place in the queue across a reload', async () => {
+    net.signedIn = true;
+    net.answer = (fn, { op }) => (op === 'status' ? { ok: true, status: 'waiting', offerGhost: false, rating: 1100, waitMs: 61_000 } : null);
+    await draw();
+    expect(stage()).toBe('queue');
+    expect(host.querySelector('[data-pub-wait]').textContent).toContain('1:01');
+  });
+
+  // The queue's row goes on naming the last match, so its end was a screen a
+  // player could be shown, and paid for, a second time.
+  it('leaves a finished match alone', async () => {
+    const game = table();
+    game.move('a', { type: 'forfeit' });
+    await seated(game);
+    expect(stage()).toBe('lobby');
+    expect(net.record).not.toHaveBeenCalled();
+    await act(async () => { net.push(game.view()); });
+    expect(stage()).toBe('lobby');
+    expect(net.record).not.toHaveBeenCalled();
+  });
+
+  it('introduces a new match once, however many times it is pushed', async () => {
+    net.signedIn = true;
+    net.answer = (fn, { op }) => (op === 'status' ? { ok: true, status: 'empty' } : null);
+    await draw();
+    const game = table({ kept: false });
+    await act(async () => { net.push(game.view()); });
+    expect(stage()).toBe('reveal');
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 2100); }); });
+    expect(stage()).toBe('table');
+    game.move('b', { type: 'mulligan', toss: [] });
+    await act(async () => { net.push(game.view()); });
+    expect(stage()).toBe('table');
+  });
+
+  it('books a finished match once and shows what it did to the rating', async () => {
+    const game = table();
+    await seated(game);
+    game.move('b', { type: 'forfeit' });
+    net.social = { ok: true, rating: 1012 };
+    const over = game.view();
+    await act(async () => { net.push(over); });
+    await act(async () => { net.push({ ...over, yourDelta: null }); });
+    expect(stage()).toBe('over');
+    expect(net.record).toHaveBeenCalledTimes(1);
+    expect(net.record.mock.calls[0][0]).toMatchObject({ won: true });
+    expect(host.textContent).toContain('+12');
+    expect(host.querySelector('[data-pub-rating]').textContent).toContain('1012');
+  });
+
+  it('ignores a view older than the one on the table', async () => {
+    const game = table();
+    await seated(game);
+    const old = game.view();
+    game.move('a', { type: 'end' });
+    await act(async () => { net.push(game.view()); });
+    expect(host.querySelector('[data-turn]').dataset.turn).toBe('theirs');
+    await act(async () => { net.push(old); });
+    expect(host.querySelector('[data-turn]').dataset.turn).toBe('theirs');
+  });
+
+  it('asks before a forfeit, and Keep your stool sends nothing', async () => {
+    await seated(table());
+    await press('Forfeit');
+    expect(document.querySelector('[role="dialog"]').textContent).toContain('10 ladder points');
+    await press('Keep your stool');
+    expect(document.querySelector('[role="dialog"]')).toBe(null);
+    expect(net.sent.some((row) => row.intent?.type === 'forfeit')).toBe(false);
+  });
+
+  // "← Menu" used to forfeit on the spot, and the loss it caused was never put
+  // on this device's record.
+  it('asks before leaving a live match, then books the loss and goes', async () => {
+    const game = table();
+    const onLeave = vi.fn();
+    const handle = { current: null };
+    await seated(game, { onLeave, ref: handle });
+    await act(async () => { handle.current.requestLeave(); });
+    expect(onLeave).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="dialog"]').textContent).toContain('Leave the match?');
+    net.answer = (fn, { intent }) => {
+      if (intent?.type !== 'forfeit') return null;
+      game.move('a', { type: 'forfeit' });
+      return { ok: true, view: game.view() };
+    };
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 450); }); });
+    await press('Forfeit. That is a loss');
+    expect(onLeave).toHaveBeenCalledTimes(1);
+    expect(net.record).toHaveBeenCalledTimes(1);
+    expect(net.record.mock.calls[0][0]).toMatchObject({ won: false });
+  });
+
+  it('gives up a place in the queue on the way out, without a question', async () => {
+    const onLeave = vi.fn();
+    const handle = { current: null };
+    await draw({ onLeave, ref: handle });
+    await press('Take a stool');
+    await act(async () => { handle.current.requestLeave(); });
+    expect(onLeave).toHaveBeenCalledTimes(1);
+    expect(net.sent.at(-1)).toMatchObject({ fn: 'pvp-queue', op: 'leave' });
+  });
+
+  it('says why a move was refused and looks at the table again', async () => {
+    const game = table();
+    await seated(game);
+    let looked = 0;
+    net.answer = (fn, body) => {
+      if (body.op === 'sync') { looked += 1; return { ok: true, view: game.view() }; }
+      return body.intent?.type === 'end' ? { ok: false, error: 'stale' } : null;
+    };
+    await press('End turn');
+    expect(host.querySelector('[data-pub-table]').textContent).toContain(TABLE.stale);
+    expect(looked).toBe(1);
+    net.answer = () => ({ ok: false, error: 'unreachable' });
+    await press('End turn');
+    expect(host.querySelector('[data-pub-table]').textContent).toContain(TABLE.unsent);
+    expect(stage()).toBe('table');
+  });
+
+  it('sends one move at a time', async () => {
+    const game = table();
+    await seated(game);
+    let land;
+    net.answer = (fn, body) => (body.op === 'act' ? new Promise((resolve) => { land = resolve; }) : null);
+    await press('End turn');
+    await press('End turn');
+    expect(net.sent.filter((row) => row.intent?.type === 'end')).toHaveLength(1);
+    game.move('a', { type: 'end' });
+    await act(async () => { land({ ok: true, view: game.view() }); });
+    expect(host.querySelector('[data-turn]').dataset.turn).toBe('theirs');
+  });
+
+  it('says when the place in the queue is gone', async () => {
+    vi.useFakeTimers();
+    try {
+      net.signedIn = true;
+      let state = 'empty';
+      net.answer = (fn, { op }) => {
+        if (op === 'join') { state = 'waiting'; return { ok: true, status: 'waiting', rating: 1000 }; }
+        return op === 'status' ? { ok: true, status: state } : null;
+      };
+      await draw();
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      await press('Take a stool');
+      expect(stage()).toBe('queue');
+      state = 'empty';
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      expect(stage()).toBe('lobby');
+      expect(host.textContent).toContain(QUEUE_LOST);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('opens an invite with a link to copy, and says so when it cannot', async () => {
+    net.answer = (fn, { op }) => (op === 'create' ? { ok: true, code: CODE, kind: 'friend' } : null);
+    await draw();
+    await press('Friend challenge');
+    expect(net.sent.at(-1)).toMatchObject({ fn: 'pvp-invite', op: 'create', kind: 'friend', rule: 'standard', deck: DECK });
+    expect(host.querySelector('[data-pub-invite] input').value).toMatch(new RegExp(`/\\?pub=${CODE}$`));
+    await press('Copy link');
+    expect(host.textContent).toContain(INVITE.copied);
+    net.copied = false;
+    await press('Copy link');
+    expect(host.textContent).toContain(INVITE.shown);
+  });
+
+  it('takes a whole link in the code box, says whose table it is and sits down', async () => {
+    net.signedIn = true;
+    net.answer = (fn, { op }) => {
+      if (op === 'status') return { ok: true, status: 'empty' };
+      if (op === 'preview') return { ok: true, code: CODE, name: 'DreadBear', rules: { id: 'rough' } };
+      return op === 'accept' ? { ok: false, error: 'taken' } : null;
+    };
+    await draw();
+    await type('Invite code', `https://terribleteddies.vercel.app/?pub=${CODE}`);
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 400); }); });
+    expect(host.querySelector('[data-pub-host]').textContent).toContain('DreadBear is waiting');
+    await press('Sit at their table');
+    expect(net.sent.at(-1)).toMatchObject({ fn: 'pvp-invite', op: 'accept', code: CODE });
+    expect(host.textContent).toContain('Somebody else got to that stool first.');
   });
 });

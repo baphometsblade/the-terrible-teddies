@@ -14,14 +14,19 @@ const GAP = 8;
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 1.7;
 
-/** The widest five cards go across a box, or how many rows they take instead. */
+// What a second row costs. Cards in a line read as a hand, so another row has
+// to buy a card noticeably larger, and three rows with one bear left over never do.
+const ROW_COST = 0.85;
+
+/** How large a hand can be in a box, and in rows of how many. */
 export const mulliganFit = (w, h, count) => {
   if (!w || !h || !count) return { zoom: 0.8, across: 3 };
-  let best = { zoom: 0, across: count };
+  let best = { zoom: 0, across: count, worth: 0 };
   for (let across = 1; across <= count; across += 1) {
     const rows = Math.ceil(count / across);
     const zoom = Math.min(ZOOM_MAX, (w - GAP * (across - 1)) / (across * CARD_W), (h - GAP * (rows - 1)) / (rows * CARD_H));
-    if (zoom > best.zoom) best = { zoom: Math.floor(zoom * 100) / 100, across };
+    const worth = zoom * ROW_COST ** (rows - 1);
+    if (worth > best.worth) best = { zoom: Math.floor(zoom * 100) / 100, across, worth };
   }
   return { zoom: Math.max(ZOOM_MIN, best.zoom), across: best.across };
 };

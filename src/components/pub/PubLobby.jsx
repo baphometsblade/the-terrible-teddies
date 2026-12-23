@@ -7,7 +7,7 @@ import { SectionHeading } from '@/components/ui/game-chrome';
 import PubFan from './PubFan';
 import { BTN } from './pubKit';
 import { HOW, INVITE, LOBBY } from './pubLines';
-import { deckSummary, deckWords } from './pubTable';
+import { deckCards, deckSummary, deckWords } from './pubTable';
 
 const RULES = HOUSE_RULES.filter((row) => row.id !== 'boss');
 
@@ -40,6 +40,23 @@ function Choice({ legend, name, value, options, onPick, className = '', itemClas
   );
 }
 
+/** A deck on the list, with what its cards cost to play. */
+const DeckName = ({ name, cards }) => {
+  const { average } = deckSummary(deckCards(cards));
+  return (
+    <>
+      <span className="min-w-0 flex-1 truncate text-left">{name}</span>
+      {average !== null && (
+        <span className="shrink-0 text-xs font-semibold tabular-nums text-plush-200">
+          <span aria-hidden="true">avg </span>
+          <span className="sr-only">, average cost </span>
+          {average}
+        </span>
+      )}
+    </>
+  );
+};
+
 const Refusal = ({ id, children }) => (
   <p id={id} role="status" className={children ? 'text-sm font-semibold leading-snug text-orange-200' : 'sr-only'}>
     {children}
@@ -64,10 +81,7 @@ export default function PubLobby({
     <div key="mine" className="contents lg:block lg:min-w-0 lg:space-y-4">
       <section aria-labelledby="pub-deck-title" className="panel-glass min-w-0 rounded-2xl p-4 sm:p-5 order-1">
         <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 id="pub-deck-title" className="font-display text-xl font-extrabold text-white">{LOBBY.deck}</h2>
-            <p className="mt-0.5 text-[13px] italic text-plush-300">{LOBBY.deckAside}</p>
-          </div>
+          <h2 id="pub-deck-title" className="min-w-0 font-display text-xl font-extrabold leading-tight text-white">{LOBBY.deck}</h2>
           {standing && (
             <p data-pub-standing="" className="shrink-0 text-right">
               <span className="block font-display text-2xl font-extrabold leading-none tabular-nums text-brass-200">
@@ -78,8 +92,9 @@ export default function PubLobby({
             </p>
           )}
         </div>
+        <p className="mt-0.5 text-[13px] italic text-plush-300">{LOBBY.deckAside}</p>
 
-        <div className="felt-table felt-print relative mt-4 overflow-hidden rounded-xl px-2 pb-2 pt-3">
+        <div className="felt-table felt-print relative mt-3 overflow-hidden rounded-xl px-2 pb-2 pt-3">
           <PubFan cards={summary.sorted} loading="eager" />
         </div>
         <p className="mt-3 text-sm text-plush-100" data-pub-deck-words="">
@@ -98,7 +113,7 @@ export default function PubLobby({
               legend="Deck"
               name="deck"
               value={String(deckIndex)}
-              options={decks.map((row, index) => ({ value: String(index), label: <span className="truncate">{row.name}</span> }))}
+              options={decks.map((row, index) => ({ value: String(index), label: <DeckName name={row.name} cards={row.cards} /> }))}
               onPick={(value) => onDeck(Number(value))}
               className="seg-well grid gap-1 sm:grid-cols-2"
               itemClass="!justify-start"

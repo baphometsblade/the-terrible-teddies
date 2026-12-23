@@ -540,7 +540,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
 
   return (
     <div ref={rootRef} className="game-surface mx-auto w-full max-w-5xl text-white" data-screen="pub" data-pub-stage={stage}>
-      <div className={stage === 'table' ? 'sr-only' : 'text-center lg:text-left'}>
+      <div className={stage === 'table' ? 'sr-only' : `text-center ${stage === 'lobby' ? 'lg:text-left' : ''}`}>
         <h1 tabIndex={-1} data-pub-focus={stage === 'lobby' ? '' : undefined} className="font-display text-3xl font-extrabold text-brass-200 focus:outline-none sm:text-4xl">Pub Brawl</h1>
         {stage === 'lobby' && <p className="mt-1 text-sm leading-snug text-plush-200 sm:text-base">{LOBBY.lede}</p>}
       </div>
