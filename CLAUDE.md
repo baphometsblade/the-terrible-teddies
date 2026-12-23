@@ -175,7 +175,9 @@ installed iPhone's status bar), `targets` (every control a finger can meet is
 between screens, the loader hand-off). The rest are named for the feature they
 exercise (`social`, `friends`, `pub-brawl`, `replay`, `nightly`, `party-door`,
 `practice`, `retention`, `season-banner`, `season-live`, `back-room`,
-`combat-feel`, `card-art`, `house-rules`, `achievements`, `house-reward` (a fight dealt
+`combat-feel`, `card-art`, `house-rules`, `achievements`, `menu` (no hole in a row of tiles from 320 to
+1920, every line the Tonight strip can say measured at 320, each item gone once
+done), `house-reward` (a fight dealt
 from the server's ticket: the request it sends, a round told in the log and
 hurried by pointer and keyboard, leaving mid-swing; the replay itself is left to
 the unit tests), `public-meta` (the front page at every phone size, with and
@@ -1257,9 +1259,19 @@ Rules on the client side of the money:
   level lists) loses entries an older bundle does not know when that bundle
   repairs the account's save, so a newly added row can pay twice across a pair of
   devices on mixed bundles, until the old tab reloads.
-- **Tonight, on the menu** (`src/lib/tonight.js`, drawn by `menu/Tonight.jsx`)
-  names up to three things worth doing now, what is lost at midnight first. Its
-  facts are the ones the tiles' badges read, so the two agree.
+- **The menu.** `src/lib/tonight.js` works out once, from the store and a clock,
+  everything waiting for this player (`menuFacts`). The tiles badge from it
+  (`tileBadges`) and the Tonight strip (`menu/Tonight.jsx`) takes its best three
+  (`tonightList`), so the two cannot disagree: what midnight takes first, then
+  what is owed (largest first), then what there is to do. Each fact comes from the
+  helper the screen behind it uses, so neither promises what that screen refuses
+  (a pack counts only while the day will still open it). On the first night
+  `FirstNight` stands in the strip's place. `useNightClock` redraws the menu at
+  midnight and at the hour an event starts or ends. `MENU_GROUPS`
+  (`menuLines.js`) is the tiles, their order and their headings; every group has
+  to fill its own rows (two of four tiles, one of three), `menuLines.test.js`
+  fails on a count that leaves a hole, and the arrow keys follow the rows as drawn
+  (`menuRows` and `neighborInRows` in `menuKeys.js`).
 - **The Deck Builder's tools.** `src/lib/deckTools.js` is pure: `dealDeck({ pool,
   style, keep })` deals a legal ten in one of three styles or completes `keep`,
   and the same cards always deal the same deck, so a tile in `deck/DealDialog.jsx`
@@ -2236,7 +2248,7 @@ not `game-chrome.jsx`.
 
 Inside App the screens and dialogs are lazy too, through `lazyRetry()` (below): `GameBoard`,
 `DeckBuilder`, `TeddyCollection`, `SocialHouse`, `PubBrawl`, `ReplayPlayer`,
-`Wardrobe`, `DailyFight`, `PurchaseSuccess` and the dialogs `Tutorial`,
+`Wardrobe`, `BackRoom`, `DailyFight`, `PurchaseSuccess` and the dialogs `Tutorial`,
 `CardPackOpening`, `PlayerStats`, `Settings`, `DailyRewards`, `Shop`,
 `BattlePass`, `Leaderboard` and `Challenges`. GameBoard matters most: a static
 import put it and its tail on the boot path for everyone, and dragged
