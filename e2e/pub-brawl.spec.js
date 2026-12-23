@@ -1,242 +1,422 @@
-// Two browsers, one mocked bar. The mock runs the real engine in this process.
-// CI has no local Supabase; the edge-function tests cover admission, and this
-// drives the screens a pair of players actually touch.
-import { expect, test, REF, stubSupabase, seedSignedIn, SLOW } from './helpers/session.js';
-import { DOOR_KEY, doorRecord } from '../src/lib/door.js';
-import { CONSENT_KEY, consentRecord } from '../src/lib/consent.js';
-import { createMatch, projectFor, replay, stateHash } from '../src/lib/combat/engine.js';
-import { acceptAction, freshMatch } from '../src/lib/pvp/authority.js';
-import { cardsFor } from '../src/lib/pvp/decks.js';
+// Two browsers, one mocked bar (helpers/pubRoom.js), which runs the real engine
+// in this process. CI has no local Supabase; the edge-function tests cover
+// admission, and this drives the screens a pair of players actually touch.
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, stubSupabase, seedSignedIn, SLOW } from './helpers/session.js';
+import { A, B, bootPub, CODE, enterPub, HOUSE_DECK, regular, room } from './helpers/pubRoom.js';
+import { replay, stateHash } from '../src/lib/combat/engine.js';
 
-const A = '11111111-1111-4111-8111-111111111111';
-const B = '22222222-2222-4222-8222-222222222222';
+const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
+const OTHER_DECK = [11, 16, 20, 24, 30, 31, 40, 41, 50, 51];
+const SAVE = {
+  ownedCards: [...HOUSE_DECK, ...OTHER_DECK],
+  currentDeck: HOUSE_DECK,
+  savedDecks: [{ name: 'Rough night', cards: OTHER_DECK }],
+};
+const OVER = /drank them under the table|You are under it/;
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const stage = (page, name) => expect(page.locator(`[data-pub-stage="${name}"]`)).toBeAttached(SLOW);
 
-function tokenFor(id) {
-  const b64 = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
-  return [
-    b64({ alg: 'HS256', typ: 'JWT' }),
-    b64({ sub: id, role: 'authenticated', exp: 4102444800 }),
-    'sig',
-  ].join('.');
-}
+/** Both hands kept, so the first seat's first turn is on the table. */
+const dealt = (options) => {
+  const bar = room(options);
+  bar.open();
+  for (const id of [A, B]) bar.move(id, { type: 'mulligan', toss: [] });
+  return bar;
+};
 
-function sessionFor(id, email) {
-  return {
-    access_token: tokenFor(id),
-    token_type: 'bearer',
-    expires_in: 3600 * 24 * 365,
-    expires_at: 4102444800,
-    refresh_token: 'fake-refresh',
-    user: {
-      id, aud: 'authenticated', role: 'authenticated', email,
-      email_confirmed_at: '2026-01-01T00:00:00Z',
-      app_metadata: { provider: 'email' }, user_metadata: {},
-      created_at: '2026-01-01T00:00:00Z',
-    },
-  };
-}
-
-function room() {
-  const queue = [];
-  let match = null;
-  const views = {};
-  const publish = (state, deadline) => {
-    for (const seat of ['a', 'b']) {
-      const player = match.players.find((p) => p.seat === seat);
-      views[player.id] = {
-        ...projectFor(state, seat),
-        matchId: match.id,
-        kind: 'ladder',
-        night: null,
-        deadline: new Date(deadline).toISOString(),
-        servedAt: Date.now(),
-        yourDelta: state.phase === 'over' ? (state.winner === seat ? 12 : -12) : null,
-      };
+/** Play the match on, both sides, until the first seat has something to swing. */
+const untilSwing = (bar) => {
+  for (let turn = 0; turn < 12; turn += 1) {
+    const view = bar.view(A);
+    if (view.turn === view.you && view.legal.attackers.length && view.opponent.field.length) return view;
+    const id = view.turn === view.you ? A : B;
+    for (let next = bar.view(id); next.legal.play.length; next = bar.view(id)) {
+      bar.move(id, { type: 'play', instanceId: next.legal.play[0] });
     }
-  };
-  const open = (a, b) => {
-    const deckA = cardsFor(a.deck);
-    const deckB = cardsFor(b.deck);
-    const setup = {
-      seed: 9, deckA, deckB, nameA: 'QA Bear', nameB: 'Rival Bear', rules: { id: 'standard', hp: 0, energy: 0, damage: 0 }, first: 'a',
-    };
-    const state = createMatch(setup);
-    const now = Date.now();
-    match = {
-      id: '33333333-3333-4333-8333-333333333333',
-      players: [{ id: a.user, seat: 'a' }, { id: b.user, seat: 'b' }],
-      live: freshMatch(state, now, { mulliganMs: 60_000, turnMs: 60_000 }),
-      setup,
-      actions: [],
-    };
-    publish(state, match.live.deadline);
-  };
-  return {
-    handle(user, name, body) {
-      if (name === 'pvp-queue' && body.op === 'join') {
-        if (!queue.find((row) => row.user === user)) queue.push({ user, deck: body.deck });
-        if (!match && queue.length >= 2) open(queue[0], queue[1]);
-        if (match) return { ok: true, view: views[user], matchId: match.id };
-        return { ok: true, status: 'waiting', offerGhost: false, rating: 1000, enqueued_at: new Date().toISOString() };
-      }
-      if (name === 'pvp-queue') {
-        if (match) return { ok: true, view: views[user], matchId: match.id, status: 'active' };
-        return { ok: true, status: queue.find((row) => row.user === user) ? 'waiting' : 'empty', offerGhost: false };
-      }
-      if (!match) return { ok: false, error: 'missing' };
-      const seat = match.players.find((p) => p.id === user)?.seat;
-      if (body.op === 'sync') return { ok: true, view: views[user], matchId: match.id };
-      const admitted = acceptAction(match.live, {
-        id: body.actionId, seat, turn: body.turn, version: body.version, intent: body.intent,
-      }, Date.now(), { turnMs: 60_000, mulliganMs: 60_000 });
-      if (!admitted.ok) return admitted;
-      match.live = admitted.match;
-      if (!admitted.idempotent && !admitted.heartbeat) {
-        match.actions.push({ seat, intent: body.intent, server: body.intent?.type === 'timeout' });
-      }
-      publish(match.live.state, match.live.deadline);
-      return { ok: true, view: views[user], matchId: match.id, hash: stateHash(match.live.state) };
-    },
-    snapshot() {
-      return match;
-    },
-  };
-}
+    bar.move(id, { type: 'end' });
+  }
+  throw new Error('nobody could swing in twelve turns');
+};
 
-async function boot(page, id, bar) {
-  const session = sessionFor(id, `${id.slice(0, 8)}@example.com`);
-  await stubSupabase(page);
-  await page.route('**/functions/v1/pvp-*', async (route) => {
-    const url = route.request().url();
-    const name = url.split('/functions/v1/')[1].split('?')[0];
-    const body = route.request().postDataJSON() || {};
-    await route.fulfill({ json: bar.handle(id, name, body) });
-  });
-  await seedSignedIn(page);
-  await page.addInitScript(([key, value]) => {
-    localStorage.setItem(key, JSON.stringify(value));
-  }, [`sb-${REF}-auth-token`, session]);
-  await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible();
-}
+const seat = async (browser, bar, { id = A, viewport, boot = {}, ...options } = {}) => {
+  const context = await regular(browser, { ...(viewport ? { viewport } : {}), ...options });
+  const page = await context.newPage();
+  await bootPub(page, id, bar, { save: SAVE, ...boot });
+  return page;
+};
 
 test('two players finish a pub brawl', async ({ browser }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(150_000);
   const bar = room();
-  const wire = async (context, id) => {
-    await context.addInitScript(([door, doorValue, consent, consentValue]) => {
-      localStorage.setItem(door, doorValue);
-      localStorage.setItem(consent, consentValue);
-    }, [DOOR_KEY, doorRecord('pass', 0), CONSENT_KEY, consentRecord('granted', 0)]);
-    const page = await context.newPage();
-    await boot(page, id, bar);
-    return page;
-  };
+  const ada = await seat(browser, bar);
+  const bea = await seat(browser, bar, { id: B });
 
-  const left = await browser.newContext();
-  const right = await browser.newContext();
-  const ada = await wire(left, A);
-  const bea = await wire(right, B);
+  await enterPub(ada);
+  await enterPub(bea);
+  await button(ada, 'Take a stool').click();
+  await expect(ada.getByRole('heading', { name: 'Looking for a similar problem' })).toBeVisible(SLOW);
+  await button(bea, 'Take a stool').click();
 
-  await ada.getByRole('button', { name: 'Pub Brawl' }).click();
-  await bea.getByRole('button', { name: 'Pub Brawl' }).click();
-  await ada.getByRole('button', { name: 'Take a stool' }).click();
-  await bea.getByRole('button', { name: 'Take a stool' }).click();
+  // Who sat down, for a moment, and then the opening hand. Two go back, one by
+  // one, and the button says so before it does it.
+  await expect(ada.locator('[data-pub-mulligan]')).toBeVisible(SLOW);
+  const hand = ada.getByRole('button', { name: /^Throw back / });
+  await expect(hand).toHaveCount(5);
+  await hand.nth(0).click();
+  await hand.nth(3).click();
+  await expect(hand.nth(3)).toHaveAttribute('aria-pressed', 'true');
+  await hand.nth(3).click();
+  await hand.nth(4).click();
+  const tossed = bar.view(A).self.hand.filter((card, i) => i === 0 || i === 4).map((card) => card.instanceId);
+  await button(ada, 'Swap 2 cards').click();
+  await expect(ada.getByText('Your hand is set. They are still fondling theirs.').first()).toBeAttached(SLOW);
+  expect(bar.snapshot().actions[0].intent.toss.sort()).toEqual(tossed.sort());
 
   const act = async (page) => {
-    const over = page.getByRole('heading', { name: /drank them under the table|You are under it/ });
+    const over = page.getByRole('heading', { name: OVER });
     if (await over.count() && await over.first().isVisible().catch(() => false)) return 'over';
-    const keep = page.getByRole('button', { name: 'Keep the hand' });
+    // The button unmounts as the mulligan lands. A click that already went
+    // through can still be retrying against the detached node until the whole
+    // test times out. Bound each one, and try again next pass.
+    const tap = (target) => target.click({ timeout: 5_000 }).catch(() => {});
+    const keep = button(page, 'Keep the hand');
     if (await keep.isVisible().catch(() => false)) {
-      // The button unmounts as the mulligan lands. A click that already
-      // went through can still be retrying against the detached node until
-      // the whole test times out. Bound it, and try again next pass.
-      await keep.click({ timeout: 5_000 }).catch(() => {});
+      await tap(keep);
       return 'keep';
     }
-    const face = page.getByRole('button', { name: 'Hit their face' });
-    if (await face.isVisible().catch(() => false)) {
-      await face.click();
-      return 'face';
-    }
-    const swing = page.locator('[data-turn="yours"] button').filter({ hasText: /\// }).first();
-    if (await swing.isVisible().catch(() => false)) {
-      await swing.click();
-      return 'aim';
-    }
-    const play = page.getByRole('button', { name: /^Play / }).first();
-    if (await play.isVisible().catch(() => false)) {
-      await play.click();
-      return 'play';
-    }
-    const end = page.getByRole('button', { name: 'End turn' });
-    if (await end.isVisible().catch(() => false)) {
-      await end.click();
-      return 'end';
+    for (const [move, target] of [
+      ['face', button(page, 'Hit their face')],
+      ['hit', page.locator('[data-turn="yours"] [data-lit="target"]').first()],
+      ['aim', page.locator('[data-turn="yours"] [data-lit="ready"]').first()],
+      ['play', page.locator('[data-turn="yours"] [data-hand-press]').first()],
+      ['end', page.locator('[data-turn="yours"]').getByRole('button', { name: 'End turn' })],
+    ]) {
+      if (await target.isVisible().catch(() => false)) {
+        await tap(target);
+        return move;
+      }
     }
     return 'wait';
   };
 
   let finished = false;
-  for (let i = 0; i < 40 && !finished; i += 1) {
-    const a = await act(ada);
-    const b = await act(bea);
-    finished = a === 'over' || b === 'over';
-    if (a === 'wait' && b === 'wait') await ada.waitForTimeout(400);
+  const did = new Set();
+  const until = Date.now() + 75_000;
+  while (!finished && Date.now() < until) {
+    const round = [await act(ada), await act(bea)];
+    round.forEach((move) => did.add(move));
+    finished = did.has('over');
+    if (round.every((move) => move === 'wait')) await ada.waitForTimeout(300);
   }
+  for (const move of ['play', 'aim', 'end']) expect(did, 'a move nobody could make by hand').toContain(move);
   if (!finished) {
-    const forfeiter = ada.getByRole('button', { name: 'Forfeit' });
-    if (await forfeiter.isVisible().catch(() => false)) await forfeiter.click();
+    await button(ada, 'Forfeit').click();
+    await button(ada, 'Forfeit. That is a loss').click();
   }
-  await expect(ada.getByRole('heading', { name: /drank them under the table|You are under it/ })).toBeVisible({ timeout: 15_000 });
-  await expect(bea.getByRole('heading', { name: /drank them under the table|You are under it/ })).toBeVisible({ timeout: 15_000 });
+  await expect(ada.getByRole('heading', { name: OVER })).toBeVisible({ timeout: 15_000 });
+  await expect(bea.getByRole('heading', { name: OVER })).toBeVisible({ timeout: 15_000 });
   const finishedMatch = bar.snapshot();
   const played = replay(finishedMatch.setup, finishedMatch.actions);
   expect(played.ok, played.error).toBe(true);
   expect(played.hash).toBe(stateHash(finishedMatch.live.state));
-  await left.close();
-  await right.close();
+  await ada.context().close();
+  await bea.context().close();
 });
 
+test('pub brawl lobby is centred on desktop and uses its width', async ({ browser }) => {
+  const page = await seat(browser, room(), { viewport: { width: 1440, height: 900 } });
+  await enterPub(page);
+  const box = await page.locator('[data-screen="pub"]').boundingBox();
+  expect(Math.abs(box.x - (1440 - box.x - box.width)), 'pub brawl lobby is not centred on desktop').toBeLessThanOrEqual(4);
+  expect(box.width).toBeGreaterThan(900);
+  // Side by side, with the deck on the left.
+  const deck = await page.getByRole('heading', { name: 'What you brought' }).boundingBox();
+  const code = await page.getByRole('heading', { name: 'Invited' }).boundingBox();
+  expect(code.x).toBeGreaterThan(deck.x + 300);
+  await page.context().close();
+});
 
-test('pub brawl lobby is centred on desktop and fits cleanly on a phone', async ({ browser }) => {
-  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
-    const ctx = await browser.newContext({ viewport });
-    await ctx.addInitScript(([door, doorValue, consent, consentValue]) => {
-      localStorage.setItem(door, doorValue);
-      localStorage.setItem(consent, consentValue);
-    }, [DOOR_KEY, doorRecord('pass', 0), CONSENT_KEY, consentRecord('granted', 0)]);
-    const page = await ctx.newPage();
-    await boot(page, A, room());
-    await page.getByRole('button', { name: 'Pub Brawl' }).click();
-    const screen = page.locator('[data-screen="pub"]');
-    await expect(screen).toBeVisible({ timeout: 15_000 });
-    const metrics = await page.evaluate(() => {
-      const el = document.querySelector('[data-screen="pub"]');
-      const r = el.getBoundingClientRect();
-      return {
-        left: r.left,
-        rightGap: window.innerWidth - r.right,
-        width: r.width,
-        overflow: document.documentElement.scrollWidth - window.innerWidth,
-      };
-    });
-    expect(metrics.overflow, `horizontal overflow at ${viewport.width}`).toBeLessThanOrEqual(0);
-    if (viewport.width >= 1024) {
-      expect(Math.abs(metrics.left - metrics.rightGap), 'pub brawl lobby is not centred on desktop').toBeLessThanOrEqual(4);
-    }
-    await ctx.close();
+test('the deck is chosen by seeing it, and that is the deck that is sent', async ({ browser }) => {
+  const bar = room();
+  const sent = [];
+  const page = await seat(browser, bar, {
+    boot: { refuse: (name, body) => { if (body.op === 'join') sent.push(body.deck); return null; }, social: { ok: true, rating: 1084, tier: 'Regular' } },
+  });
+  await enterPub(page);
+  await expect(page.locator('[data-pub-standing]')).toContainText('1084', SLOW);
+  const words = page.locator('[data-pub-deck-words]');
+  const before = await words.textContent();
+  await page.getByRole('radio', { name: /^Rough night\s*, average cost \d\.\d$/ }).check();
+  await expect(words).not.toHaveText(before);
+  await expect(words).toContainText(/Average cost \d\.\d\./);
+  await button(page, 'Take a stool').click();
+  await stage(page, 'queue');
+  expect(sent).toEqual([OTHER_DECK]);
+  await button(page, 'Leave the queue').click();
+  await stage(page, 'lobby');
+  await page.context().close();
+});
+
+test('a bear is aimed, its targets light up, and the hit lands', async ({ browser }) => {
+  const bar = dealt({ seed: 21 });
+  const before = untilSwing(bar);
+  const page = await seat(browser, bar);
+  await enterPub(page);
+  await stage(page, 'table');
+  const table = page.locator('[data-pub-table]');
+  await expect(table).toHaveAttribute('data-turn', 'yours', SLOW);
+  await expect(page.locator('[data-lit="ready"]')).toHaveCount(before.legal.attackers.length);
+
+  const swing = page.getByRole('button', { name: /^Swing with / }).first();
+  await swing.click();
+  await expect(swing).toHaveAttribute('aria-pressed', 'true');
+  const aimed = before.self.field.find((card) => card.instanceId === before.legal.attackers[0].id);
+  await expect(page.locator('[data-pub-prompt]')).toContainText(aimed.name);
+  const open = before.legal.attackers[0].targets;
+  await expect(page.locator('[data-lit="target"]')).toHaveCount(open.filter((id) => id !== 'face').length);
+
+  // Escape puts it down again and leaves the match alone.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-lit="target"]')).toHaveCount(0);
+  await stage(page, 'table');
+
+  await swing.click();
+  await page.locator('[data-lit="target"]').first().click();
+  await expect.poll(() => bar.snapshot().actions.at(-1).intent.type).toBe('attack');
+  await expect(page.getByRole('log', { name: 'What just happened' })).not.toBeEmpty();
+  await page.context().close();
+});
+
+test('a match is played from the keyboard, and every card can be read', async ({ browser }) => {
+  const bar = dealt();
+  const page = await seat(browser, bar, { viewport: { width: 390, height: 844 } });
+  await enterPub(page);
+  await stage(page, 'table');
+  await expect(page.locator('[data-pub-focus]')).toBeFocused(SLOW);
+  await page.keyboard.press('i');
+  await expect(page.locator('[data-pub-look]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-pub-look]')).toHaveCount(0);
+
+  const { name } = bar.view(A).self.hand.find((card) => bar.view(A).legal.play.includes(card.instanceId));
+  await page.getByRole('button', { name: `Play ${name}` }).first().focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => bar.snapshot().actions.at(-1).intent.type).toBe('play');
+  // The card has left the hand and the focus is on what is there now.
+  await expect.poll(() => page.evaluate(() => document.activeElement.getAttribute('aria-label') || document.activeElement.textContent)).toMatch(/^Play |^End turn$/);
+  await button(page, 'End turn').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-turn="theirs"]')).toBeVisible(SLOW);
+  await expect(button(page, 'End turn')).toHaveAttribute('aria-disabled', 'true');
+  await page.context().close();
+});
+
+test('a refused move says why and a slow one says it is coming', async ({ browser }) => {
+  const bar = dealt();
+  let mood = 'refuse';
+  const page = await seat(browser, bar, {
+    boot: {
+      refuse: async (name, body) => {
+        if (body.op !== 'act' || body.intent.type !== 'end') return null;
+        if (mood === 'refuse') return { ok: false, error: 'slow' };
+        await new Promise((resolve) => { setTimeout(resolve, 4_000); });
+        return null;
+      },
+    },
+  });
+  await enterPub(page);
+  await stage(page, 'table');
+  await button(page, 'End turn').click();
+  await expect(page.getByText('Easy. Give the bar a moment, then try that again.')).toBeVisible(SLOW);
+  await expect(page.locator('[data-turn="yours"]')).toBeVisible();
+  mood = 'slow';
+  await button(page, 'End turn').click();
+  await expect(page.getByText('Still waiting on the bar. Your move is on its way.')).toBeVisible(SLOW);
+  await expect(page.locator('[data-turn="theirs"]')).toBeVisible(SLOW);
+  await expect(page.getByText('Still waiting on the bar. Your move is on its way.')).toHaveCount(0);
+  await page.context().close();
+});
+
+test('nothing forfeits on one press: not the flag, not the menu, not Back', async ({ browser }) => {
+  const bar = dealt();
+  const page = await seat(browser, bar, { viewport: { width: 390, height: 844 } });
+  await enterPub(page);
+  await stage(page, 'table');
+  const ask = page.getByRole('dialog', { name: 'Forfeit the match?' });
+  const leave = page.getByRole('dialog', { name: 'Leave the match?' });
+
+  await button(page, 'Forfeit').click();
+  await expect(ask).toContainText('10 ladder points');
+  await expect(button(ask, 'Keep your stool')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  await expect(button(page, 'Forfeit')).toBeFocused();
+
+  await button(page, '← Menu').click();
+  await expect(leave).toBeVisible();
+  await button(leave, 'Keep your stool').click();
+  await expect(leave).toHaveCount(0);
+
+  await page.goBack();
+  await expect(leave).toBeVisible();
+  await page.goBack();
+  await expect(leave).toHaveCount(0);
+  expect(bar.view(A).phase).toBe('main');
+  await stage(page, 'table');
+
+  await button(page, '← Menu').click();
+  await button(leave, 'Forfeit. That is a loss').click({ delay: 20 });
+  await expect(button(page, 'Battle')).toBeVisible(SLOW);
+  expect(bar.view(A)).toMatchObject({ phase: 'over', youWon: false });
+  // The loss it caused is on this device's record as well.
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('terrible-teddies-storage')).state.totalBattles)).toBe(1);
+  await page.context().close();
+});
+
+test('an invite is copied, opened from its link and seats two', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const bar = room();
+  const ada = await seat(browser, bar, { permissions: ['clipboard-read', 'clipboard-write'] });
+  await enterPub(ada);
+  await ada.getByRole('group', { name: 'House rule' }).locator('label').nth(1).click();
+  await button(ada, 'Friend challenge').click();
+  await expect(ada.getByLabel('Invite link')).toHaveValue(new RegExp(`\\?pub=${CODE}$`), SLOW);
+  await button(ada, 'Copy link').click();
+  await expect(ada.getByText('Link copied. They meet the door first.')).toBeVisible();
+  expect(await ada.evaluate(() => navigator.clipboard.readText())).toContain(`?pub=${CODE}`);
+  expect(bar.invites.get(CODE).rule).not.toBe('standard');
+
+  const bea = await seat(browser, bar, { id: B, boot: { path: `/?pub=${CODE}` } });
+  await enterPub(bea);
+  await expect(bea.getByLabel('Invite code')).toHaveValue(CODE, SLOW);
+  await expect(bea.locator('[data-pub-host]')).toContainText('QA Bear is waiting', SLOW);
+  await button(bea, 'Sit at their table').click();
+  // The one who sat, and the one who was waiting without pressing anything.
+  await expect(bea.locator('[data-pub-mulligan]')).toBeVisible(SLOW);
+  await expect(ada.locator('[data-pub-mulligan]')).toBeVisible({ timeout: 20_000 });
+  await ada.context().close();
+  await bea.context().close();
+});
+
+test('a used code is refused beside the box it was typed in', async ({ browser }) => {
+  const page = await seat(browser, room());
+  await enterPub(page);
+  await page.getByLabel('Invite code').fill('ffffffffff');
+  await button(page, 'Sit at their table').click();
+  await expect(page.locator('#pub-code-note')).toHaveText('That code is not open. It is used up, or mistyped.');
+  await expect(page.getByLabel('Invite code')).toHaveAttribute('aria-describedby', 'pub-code-note');
+  await page.context().close();
+});
+
+test('a reload in the middle of a match goes straight back to the table', async ({ browser }) => {
+  const bar = dealt();
+  const page = await seat(browser, bar);
+  await enterPub(page);
+  await stage(page, 'table');
+  await page.reload();
+  await expect(button(page, 'Battle')).toBeVisible(SLOW);
+  await enterPub(page);
+  await stage(page, 'table');
+  await expect(page.locator('[data-pub-reveal]')).toHaveCount(0);
+  await page.context().close();
+});
+
+// Every stage at every size it has to work at: nothing runs off the side,
+// every control has 44 pixels for a finger both ways, and axe has no complaint.
+const SIZES = [
+  { width: 320, height: 568 }, { width: 360, height: 640 }, { width: 390, height: 844 },
+  { width: 768, height: 1024 }, { width: 1366, height: 768 },
+];
+// What a finger meets, not the box: a hand overlaps, so each card is measured
+// along a line through the strip of it that shows.
+const shortOf44 = (page) => page.evaluate(() => {
+  // What is open over the table covers what is under it, so it is measured alone.
+  const scope = document.querySelector('[role="dialog"]') || document.querySelector('#pub-taunts') || document.querySelector('[data-screen="pub"]');
+  const short = [];
+  for (const el of scope.querySelectorAll('button, [role="button"][tabindex="0"], a[href], input:not([type="radio"])')) {
+    if (!el.getClientRects().length) continue;
+    el.scrollIntoView({ block: 'center', inline: 'center' });
+    const box = el.getBoundingClientRect();
+    const on = (x, y) => { const hit = document.elementFromPoint(x, y); return !!hit && (hit === el || el.contains(hit)); };
+    const across = [];
+    for (let x = Math.floor(box.left); x <= box.right; x += 1) if (on(x, box.top + box.height / 2)) across.push(x);
+    const wide = across.length;
+    const middle = across[Math.floor(wide / 2)];
+    let tall = 0;
+    if (wide) for (let y = Math.floor(box.top); y <= box.bottom; y += 1) if (on(middle, y)) tall += 1;
+    if (wide < 44 || tall < 44) short.push(`${el.getAttribute('aria-label') || el.textContent.trim()}: ${wide}x${tall}`);
   }
+  window.scrollTo(0, 0);
+  return short;
 });
+const looksRight = async (page, label) => {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow, `${label} runs off the side`).toBeLessThanOrEqual(0);
+  await expect.poll(() => shortOf44(page), { message: `${label}: controls under 44px`, timeout: 5_000 }).toEqual([]);
+  // Settled first: a half-faded line reads as a colour nobody will see.
+  await page.waitForTimeout(700);
+  const { violations } = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+  expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => `${n.html.slice(0, 160)} ${n.failureSummary}`).join(' | ')}`), label).toEqual([]);
+};
+
+for (const viewport of SIZES) {
+  const at = `${viewport.width}x${viewport.height}`;
+  test(`every stage of the pub fits at ${at}`, async ({ browser }) => {
+    test.setTimeout(150_000);
+    const bar = room({ seed: 21 });
+    const page = await seat(browser, bar, { viewport, boot: { social: { ok: true, rating: 1084 } } });
+    await enterPub(page);
+    await button(page, 'Friend challenge').click();
+    await expect(page.locator('[data-pub-invite]')).toBeVisible(SLOW);
+    await looksRight(page, `the lobby at ${at}`);
+    await button(page, 'Take a stool').click();
+    await stage(page, 'queue');
+    await looksRight(page, `the queue at ${at}`);
+
+    bar.handle(B, 'pvp-queue', { op: 'join', deck: HOUSE_DECK });
+    await expect(page.locator('[data-pub-mulligan]')).toBeVisible(SLOW);
+    await looksRight(page, `the opening hand at ${at}`);
+    await button(page, 'Keep the hand').click();
+    await expect.poll(() => bar.view(A).mulliganDone).toBe(true);
+    bar.move(B, { type: 'mulligan', toss: [] });
+    untilSwing(bar);
+    await expect(page.locator('[data-lit="ready"]').first()).toBeVisible(SLOW);
+    await looksRight(page, `the table at ${at}`);
+    // Both rows, the hand and every control are on the screen at once.
+    const outside = await page.evaluate(() => [...document.querySelectorAll('[data-pub-table] li, [data-pub-table] button')]
+      .filter((el) => el.getClientRects().length && !el.closest('[role="region"]'))
+      .filter((el) => { const r = el.getBoundingClientRect(); return r.top < -1 || r.bottom > window.innerHeight + 1; })
+      .map((el) => el.textContent.slice(0, 40)));
+    expect(outside, `off the screen at ${at}`).toEqual([]);
+
+    await page.getByRole('button', { name: /^Swing with / }).first().click();
+    await looksRight(page, `aiming at ${at}`);
+    await page.keyboard.press('Escape');
+    await button(page, 'Taunts').click();
+    await looksRight(page, `the taunts at ${at}`);
+    await page.keyboard.press('Escape');
+    await button(page, 'Forfeit').click();
+    await looksRight(page, `the question at ${at}`);
+    await button(page, 'Forfeit. That is a loss').click();
+    await expect(page.getByRole('heading', { name: OVER })).toBeVisible(SLOW);
+    await looksRight(page, `the end at ${at}`);
+    await page.context().close();
+  });
+}
 
 // Leaving the pub drops the invite the player arrived with. A ghost fight is a
 // way out too, and used to leave the old code waiting in the field.
 test('an invite link\'s code is gone from the pub after a ghost fight', async ({ page }) => {
   await stubSupabase(page);
+  // As the function answers: a seat that was never taken is 'empty'.
+  let waiting = false;
   await page.route('**/functions/v1/pvp-queue', (route) => {
     const { op } = route.request().postDataJSON() || {};
+    if (op === 'join') waiting = true;
+    if (op === 'leave') waiting = false;
     return route.fulfill({
-      json: op === 'leave' ? { ok: true } : { ok: true, status: 'waiting', offerGhost: true, rating: 1000 },
+      json: waiting ? { ok: true, status: 'waiting', offerGhost: true, rating: 1000 } : { ok: true, status: op === 'leave' ? 'left' : 'empty', offerGhost: false },
     });
   });
   await page.route('**/rest/v1/rpc/draw_ghost', (route) => route.fulfill({
