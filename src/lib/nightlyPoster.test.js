@@ -10,8 +10,8 @@ import { fatigueForEmptyDraw } from './fatigue';
 import { playerEnergyForTurn } from '@/components/GameBoard/turn';
 import { NAUGHTY_CREW, NAUGHTY_LIST_SEASON } from '@/data/naughtyList';
 import { PICTURES_OUT } from '@/data/picturesOut';
-import { ALL_CARDS } from '@/stores/gameStore';
-import { createHouseFight } from './houseBattle';
+import { ALL_CARDS, FRESH_START } from '@/stores/gameStore';
+import { applyHouseIntent, createHouseFight } from './houseBattle';
 import {
   COMING_NIGHTS, HEADING_MAX, NIGHT_LOOKS, STAMP_MAX, TICK_FLOOR_MS, billing, billingLine, clockWords, comingNights,
   lookFor, nextTick, nightDay, ruleGlance, runRow, runWords, shiftKey, undercardLine, untilNextNight,
@@ -101,7 +101,9 @@ describe('tonight\'s rule at a glance', () => {
     }
     for (const modifier of MODIFIERS.filter((m) => m.fatigueFromTurn)) {
       const [first, second] = [fatigueForEmptyDraw(0), fatigueForEmptyDraw(1)];
-      expect(ruleGlance(modifier).line).toBe(`The first costs ${first} health. Each one after costs ${second - first} more.`);
+      expect(ruleGlance(modifier).line).toBe(
+        `The first fatigue of the fight costs ${first} health. Each one after costs ${second - first} more.`,
+      );
     }
     for (const modifier of MODIFIERS.filter((m) => m.opponentAttack)) {
       expect(ruleGlance(modifier, lead).line).toBe(`The Lead sits down with ${7 + modifier.opponentAttack} attack, not 7.`);
@@ -131,6 +133,37 @@ describe('what the poster says is what the fight deals', () => {
       expect(fight.player.energy).toBe(nightly.extraEnergy ? meter.tonight : playerEnergyForTurn(1));
       const health = nightly.startingHealth ? meter.tonight : PLAYER_MAX_HEALTH;
       expect([fight.player.hp, fight.opponent.hp]).toEqual([health, health]);
+    }
+  });
+});
+
+// A ten card deck is dry by turn 6, and at two of the three difficulties an
+// empty deck costs fatigue from there, so the night's own turn is not where the
+// count starts: the sentence is about the fight and not about that turn.
+describe('the fatigue line', () => {
+  const deck = FRESH_START.cardIds.slice(0, 10).map((id) => ALL_CARDS.find((card) => card.id === id));
+  const ticks = (nightly, difficulty) => {
+    let state = createHouseFight({ seed: 5, playerCards: deck, opponentCards: resolveCrew(CREWS[0], ALL_CARDS), difficulty, nightly });
+    state = applyHouseIntent({ ...state, player: { ...state.player, hp: 500, maxHp: 500 } }, { t: 'mulligan', toss: [] }).state;
+    const taken = [];
+    while (state.turn < nightly.fatigueFromTurn + 2) {
+      const before = state.stats.fatigueTaken;
+      state = applyHouseIntent(state, { t: 'end' }).state;
+      const cost = state.stats.fatigueTaken - before;
+      if (cost) taken.push({ turn: state.turn, cost });
+    }
+    return taken;
+  };
+
+  it.each(MODIFIERS.filter((m) => m.fatigueFromTurn).map((m) => [m.id, m]))('%s is true at every difficulty', (_id, nightly) => {
+    const nights = ['easy', 'normal', 'hard'].map((difficulty) => ticks(nightly, difficulty));
+    for (const taken of nights) {
+      expect(taken.some(({ turn }) => turn === nightly.fatigueFromTurn), 'the rule itself').toBe(true);
+      expect(taken.map(({ cost }) => cost)).toEqual(taken.map((_, i) => fatigueForEmptyDraw(i)));
+    }
+    const onTheNight = nights.map((taken) => taken.find(({ turn }) => turn === nightly.fatigueFromTurn).cost);
+    if (new Set(onTheNight).size > 1 || onTheNight[0] !== fatigueForEmptyDraw(0)) {
+      expect(ruleGlance(nightly).line).toContain('The first fatigue of the fight');
     }
   });
 });
