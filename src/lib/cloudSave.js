@@ -585,6 +585,27 @@ const countedGems = async (uid, res) => {
   return again.kind === 'ok' && again.rev === res.rev && again.save?.gems === res.save.gems ? gems : null;
 };
 
+// Fields the copies of the game before 23 December 2026 have never heard of. One
+// of those still open on another device sends the account a save without them.
+const NEWEST_FIELDS = ['feats', 'nailedPlaques', 'fightLog'];
+
+// What such a copy dropped from the account's save (`theirs`), put back from the
+// last save the two agreed on (`was`): the counts would start again, and a plaque
+// or a chapter it does not know would be paid a second time. Nothing for a save
+// that has the fields, so one a player went back to on purpose stays as it is.
+const droppedByOlderCopy = (server, was) => {
+  if (!was || !server.older) return {};
+  const theirs = server.payload;
+  const feats = { ...theirs.feats };
+  for (const [key, count] of Object.entries(was.feats ?? {})) feats[key] = Math.max(count, feats[key] ?? 0);
+  return {
+    feats,
+    nailedPlaques: was.nailedPlaques ?? theirs.nailedPlaques,
+    fightLog: was.fightLog ?? theirs.fightLog,
+    claimedChapters: [...new Set([...theirs.claimedChapters, ...(was.claimedChapters ?? [])])],
+  };
+};
+
 // Replace the store's save with the account's, and what it lacked of this one
 // on top. `gemMark`: from countedGems, or null when the save's own gem books
 // are right. Returns the save now in play.
@@ -592,9 +613,11 @@ const adopt = (c, server, gemMark) => {
   const { cloudSyncedHash } = useGameStore.getState();
   const was = lastSyncedSave(c.uid, cloudSyncedHash);
   const owed = owedSinceSync(c.uid, cloudSyncedHash, cloudPayload(useGameStore.getState()));
-  const next = normalizeSave(addShortfall(server.payload, owed, {
-    afterReset: (server.payload.resetCount ?? 0) > (was?.resetCount ?? 0),
-  }));
+  const afterReset = (server.payload.resetCount ?? 0) > (was?.resetCount ?? 0);
+  const next = normalizeSave({
+    ...addShortfall(server.payload, owed, { afterReset }),
+    ...(afterReset ? {} : droppedByOlderCopy(server, was)),
+  });
   if (gemMark !== null) {
     next.lastSyncedServerGems = gemMark;
     next.pendingGemCharges = [];
@@ -628,6 +651,7 @@ const describeServer = (res) => {
     updatedAt: res.updatedAt,
     writeId: res.save.writeId ?? null,
     writes: res.writes,
+    older: NEWEST_FIELDS.some((key) => !Object.prototype.hasOwnProperty.call(res.save, key)),
   };
 };
 

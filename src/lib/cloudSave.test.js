@@ -591,6 +591,52 @@ describe('signing in', () => {
     expect(toasts.map((t) => t.title)).toEqual(['Save loaded from your account']);
   });
 
+  // A phone whose tab has been open since before the last release knows none of
+  // the newest fields, nor the later chapters, and its uploads leave them out.
+  describe('after play on a device with an older copy of the game open', () => {
+    const olderCopy = (over) => {
+      const { feats: _f, nailedPlaques: _n, fightLog: _l, ...rest } = played({ claimedChapters: ['story_first_round'], ...over });
+      return rest;
+    };
+    const mine = {
+      level: 7, claimedChapters: ['story_first_round', 'story_missing_belt'],
+      feats: { hard: 12, clean: 3, brawls: 2, crawls: 1 }, nailedPlaques: ['plaque_10'],
+      fightLog: [{ t: 1797980000, w: 1, m: 'house' }],
+    };
+    const syncedThenPlayedThere = async (theirs) => {
+      useGameStore.setState({ ownerUserId: A, ...stampedToday(), ...mine });
+      const held = payloadNow();
+      await signIn(A);
+      stopCloudSync();
+      server.write(A, theirs);
+      expect((await signIn(A)).out).toBe('adopted');
+      return held;
+    };
+
+    it('keeps the counts, the plaques, the log and the chapters that copy dropped', async () => {
+      const held = await syncedThenPlayedThere(olderCopy({ level: 9 }));
+      const { feats, nailedPlaques, fightLog, claimedChapters, level } = get();
+      expect(level).toBe(9);
+      expect({ feats, nailedPlaques, fightLog }).toEqual({ feats: held.feats, nailedPlaques: held.nailedPlaques, fightLog: held.fightLog });
+      expect([...claimedChapters].sort()).toEqual([...held.claimedChapters].sort());
+      const { coins } = get();
+      get().claimPlaque('plaque_10');
+      expect(get().coins).toBe(coins);
+    });
+
+    it('takes a save from a copy that knows them exactly as it is', async () => {
+      await syncedThenPlayedThere(played({ level: 9, claimedChapters: ['story_first_round'] }));
+      expect(get()).toMatchObject({ nailedPlaques: [], fightLog: [], claimedChapters: ['story_first_round'] });
+      expect(get().feats.hard).toBe(0);
+    });
+
+    it('brings nothing back past a reset made there', async () => {
+      await syncedThenPlayedThere(olderCopy({ level: 9, resetCount: 1, claimedChapters: [] }));
+      expect(get()).toMatchObject({ nailedPlaques: [], fightLog: [], claimedChapters: [] });
+      expect(get().feats.hard).toBe(0);
+    });
+  });
+
   it('keeps this device\'s settings when it takes the account\'s save', async () => {
     useGameStore.setState({ soundEnabled: false, animationsEnabled: false });
     server.write(A, played({ soundEnabled: true, animationsEnabled: true }));
