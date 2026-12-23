@@ -12,6 +12,7 @@ import { HEN_DO_CARDS } from '@/data/henDoHavoc';
 import { CHUCK_CARDS } from '@/data/chuckCrew';
 import { liveNightlyStreak, localDateKey } from './dailyFight';
 import { LEVEL_GOALS } from './levelTrack';
+import { resolveLogin } from './loginStreak';
 import { STAR_CAP } from './cardStars';
 
 const whole = (n) => Math.max(0, Math.floor(Number(n) || 0));
@@ -59,6 +60,9 @@ const ownedOf = (ids) => (s) => list(s.ownedCards).filter((id) => ids.has(id)).l
 const feat = (key) => (s) => whole(s.feats?.[key]);
 const starsGiven = (s) => Object.values(s.cardStars || {})
   .reduce((sum, n) => sum + Math.min(STAR_CAP, whole(n)), 0);
+
+/** Days logged in running, or 0 once a claim today would start the count again. */
+export const liveLoginStreak = (s) => (resolveLogin(s, new Date()).broken ? 0 : whole(s.consecutiveLogins));
 
 // XP it takes to reach a level from nothing, on the store's curve (getXPForLevel:
 // 100 * 1.5^(level-1) each). A level is counted in levels and measured in XP:
@@ -125,8 +129,8 @@ export const ACHIEVEMENT_RULES = Object.freeze({
   level_10: levelGoal(LEVEL_GOALS.level_10),
   level_25: levelGoal(LEVEL_GOALS.level_25),
   level_50: levelGoal(LEVEL_GOALS.level_50),
-  daily_7: { group: 'hours', need: 7, have: (s) => s.consecutiveLogins, words: 'days running' },
-  daily_30: { group: 'hours', need: 30, have: (s) => s.consecutiveLogins, words: 'days running' },
+  daily_7: { group: 'hours', need: 7, have: liveLoginStreak, best: (s) => s.consecutiveLogins, words: 'days running' },
+  daily_30: { group: 'hours', need: 30, have: liveLoginStreak, best: (s) => s.consecutiveLogins, words: 'days running' },
 });
 
 /** The wall's parts, in the order they hang. `line` is the House's, beside the name. */
