@@ -8,7 +8,7 @@ import { CRAWL_REWARD } from './barCrawl';
 import { weekKeyOf } from './questReroll';
 import { SEASON_QUESTS } from './seasonQuests';
 import { applySeasonSnapshot, resetSeasonSnapshot } from './seasons';
-import { useGameStore } from '@/stores/gameStore';
+import { ACHIEVEMENTS, useGameStore } from '@/stores/gameStore';
 
 const get = () => useGameStore.getState();
 const NOW = new Date(2026, 10, 18, 12, 0); // a Wednesday
@@ -31,8 +31,17 @@ describe('what is waiting in the back room', () => {
 
   it('lists every level reached and not taken, and every plaque with its daily', () => {
     const rows = roomClaims({ ...get(), level: 10, claimedLevelRewards: [2, 5] }, { now: NOW });
-    expect(rows.map((row) => row.button)).toEqual(['Take level 3', 'Take level 8', 'Take level 10', `Nail up ${PLAQUES[0].name}`]);
+    expect(rows.map((row) => row.button)).toEqual(['Take level 3', 'Take level 8', 'Take level 9', 'Take level 10', `Nail up ${PLAQUES[0].name}`]);
     expect(rows.at(-1)).toMatchObject({ kind: 'plaque', coins: PLAQUES[0].coins, daily: 10 });
+  });
+
+  // The room may only offer what the store will pay, and the store takes a claim
+  // held under either of a row's two names (levelTrack.js, plaques.js).
+  it('does not offer a level or a plaque the save holds under its other name', () => {
+    const moved = LEVEL_TRACK.find((row) => row.mark !== row.level);
+    const others = LEVEL_TRACK.filter((row) => row !== moved).map((row) => row.level);
+    const held = { ...get(), level: 14, claimedLevelRewards: [...others, moved.mark], claimedPlaques: [], nailedPlaques: PLAQUES.map((row) => row.id) };
+    expect(roomClaims(held, { now: NOW })).toEqual([]);
   });
 
   it('puts what runs out first', () => {
@@ -60,7 +69,7 @@ describe('what is waiting in the back room', () => {
   it('offers only what the store pays, says what it pays, and pays once', () => {
     applySeasonSnapshot({ seasons: [party] });
     useGameStore.setState({
-      level: 50, coins: 0, cardPacks: 0,
+      level: 50, coins: 0, cardPacks: 0, completedAchievements: ACHIEVEMENTS.map((a) => a.id),
       firstSeenDate: new Date(2026, 0, 1).toDateString(),
       totalBattles: 9, weekBattles: 3, weekWins: 2, weekDamage: 90, weekCards: 12,
       seasonQuest: { seasonId: party.id, wins: 9, cards: 99, packs: 9, claimed: [] },

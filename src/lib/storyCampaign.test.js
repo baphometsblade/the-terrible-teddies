@@ -3,7 +3,7 @@ import {
   MARKED_CHAPTERS, STORY_CHAPTERS, beatProgress, chapterInPlay, storyChapters,
 } from './storyCampaign';
 import { STAR_CAP, STAR_UNLOCK_CARDS } from './cardStars';
-import { ALL_CARDS, FRESH_START, getXPForLevel, normalizeSave, useGameStore } from '@/stores/gameStore';
+import { ACHIEVEMENTS, ALL_CARDS, FRESH_START, getXPForLevel, normalizeSave, useGameStore } from '@/stores/gameStore';
 
 const IDS = STORY_CHAPTERS.map((row) => row.id);
 const LINE_MAX = 80;
@@ -150,7 +150,9 @@ describe('closing the story in the store', () => {
   });
 
   it('pays every chapter once, in order, start to finish', () => {
-    useGameStore.setState({ ...PLENTY, coins: 0, cardPacks: 0 });
+    // The achievements a save like this has earned are paid already, so what is
+    // counted here is the story's.
+    useGameStore.setState({ ...PLENTY, coins: 0, cardPacks: 0, completedAchievements: ACHIEVEMENTS.map((a) => a.id) });
     expect(get().claimStory(IDS[1])).toBeNull();
     let coins = 0;
     let packs = 0;

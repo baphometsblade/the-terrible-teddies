@@ -11,6 +11,7 @@ import { chapterInPlay, storyChapters } from '@/lib/storyCampaign';
 import { STORY_LINES, scriptFor } from '@/lib/storyScript';
 import { partyOf, payoutWords, roomClaims, takeClaim, takenLine } from '@/lib/backRoomClaims';
 import { levelMark } from '@/lib/levelTrack';
+import { nailedUp } from '@/lib/plaques';
 import { houseUnlocks } from '@/lib/milestones';
 import { isRetentionMark } from '@/lib/retentionMarks';
 import { claimRetentionMark } from '@/utils/supabaseClient';
@@ -249,7 +250,7 @@ const BackRoom = ({ onClose }) => {
   // Below lg only the open corner is drawn. From lg the keys are gone and all
   // three are.
   const shownIn = (id) => (corner === id ? '' : 'max-lg:hidden');
-  const plaques = (stacked) => <Plaques level={store.level} claimed={store.claimedPlaques} stacked={stacked} />;
+  const plaques = (stacked) => <Plaques level={store.level} claimed={nailedUp(store.claimedPlaques, store.nailedPlaques)} stacked={stacked} />;
 
   return (
     <div

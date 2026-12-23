@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import BackRoom from './BackRoom';
-import { useGameStore } from '@/stores/gameStore';
+import { ACHIEVEMENTS, useGameStore } from '@/stores/gameStore';
 import { useToast, resetToasts } from '@/components/ui/use-toast';
 import { REPEAT_BUY_MS } from './StoreTile';
 import { CRAWL_SKIPS_PER_DAY, CRAWL_SKIP_REFUSED, skipGemPrice } from '@/lib/convenience';
@@ -183,7 +183,8 @@ describe('the back room', () => {
     claimRetentionMark.mockClear();
     localStorage.clear();
     useGameStore.setState(useGameStore.getInitialState(), true);
-    useGameStore.setState({ firstSeenDate: new Date().toDateString() });
+    // Everything the wall pays is paid, so the coins counted here are the room's.
+    useGameStore.setState({ firstSeenDate: new Date().toDateString(), completedAchievements: ACHIEVEMENTS.map((a) => a.id) });
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
@@ -240,12 +241,14 @@ describe('the back room', () => {
   });
 
   it('puts the focus on the first row it lays out when the rest are asked for', () => {
+    const waiting = LEVEL_TRACK.filter((row) => row.level <= 10).length + PLAQUES.filter((row) => row.level <= 10).length;
+    const more = `Show all ${waiting}Show ${waiting - 3} more`;
     open({ level: 10 });
-    press('Show all 6Show 3 more');
+    press(more);
     // jsdom lays nothing out, as a phone does not until it is asked.
     expect(document.activeElement).toBe(button('Take level 2'));
-    expect(host.querySelectorAll('[data-take]')).toHaveLength(6);
-    expect(button('Show all 6Show 3 more')).toBeUndefined();
+    expect(host.querySelectorAll('[data-take]')).toHaveLength(waiting);
+    expect(button(more)).toBeUndefined();
   });
 
   it('takes the lot in one press, and pays exactly what the rows said', () => {
@@ -262,7 +265,7 @@ describe('the back room', () => {
     expect(status()).toBe(`The bar is clear. ${coins} coins and ${packs} card packs.`);
     expect(celebrate).toHaveBeenCalledTimes(1);
     // The account hears of each one, not of the bundle.
-    expect(claimRetentionMark.mock.calls.map(([mark]) => mark)).toEqual([...due.map((row) => `level_${row.level}`), PLAQUES[0].id]);
+    expect(claimRetentionMark.mock.calls.map(([mark]) => mark)).toEqual([...due.map((row) => `level_${row.mark}`), PLAQUES[0].id]);
     expect(host.querySelectorAll('[data-take]')).toHaveLength(0);
   });
 

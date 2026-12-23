@@ -8,8 +8,8 @@
 import { crawlBoard } from './convenience';
 import { crawlFacing } from './barCrawl';
 import { catchUpFor } from './catchUp';
-import { LEVEL_TRACK } from './levelTrack';
-import { PLAQUES, PLAQUE_DAILY_COINS } from './plaques';
+import { LEVEL_TRACK, rowClaimed } from './levelTrack';
+import { PLAQUES, PLAQUE_DAILY_COINS, nailedUp } from './plaques';
 import { weekKeyOf } from './questReroll';
 import { questReady, questState, questsFor } from './seasonQuests';
 import { chapterInPlay, storyChapters } from './storyCampaign';
@@ -55,16 +55,15 @@ export const roomClaims = (state = {}, { now = new Date(), party = null } = {}) 
   }
 
   const level = Number(state.level) || 1;
-  const taken = state.claimedLevelRewards || [];
   for (const row of LEVEL_TRACK) {
-    if (level < row.level || taken.includes(row.level)) continue;
+    if (level < row.level || rowClaimed(state.claimedLevelRewards, row)) continue;
     rows.push({
       key: `level-${row.level}`, kind: 'level', id: row.level, name: `Level ${row.level}`,
       line: row.line, coins: row.coins, packs: row.packs, button: `Take level ${row.level}`,
     });
   }
 
-  const nailed = state.claimedPlaques || [];
+  const nailed = nailedUp(state.claimedPlaques, state.nailedPlaques);
   for (const plaque of PLAQUES) {
     if (level < plaque.level || nailed.includes(plaque.id)) continue;
     rows.push({

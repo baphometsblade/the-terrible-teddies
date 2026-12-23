@@ -1,6 +1,6 @@
 import { Award, Check, Lock, ScrollText } from 'lucide-react';
 import { RARITY_METAL } from '@/lib/rarity';
-import { LEVEL_TRACK } from '@/lib/levelTrack';
+import { LEVEL_TRACK, rowClaimed } from '@/lib/levelTrack';
 import { PLAQUES, PLAQUE_DAILY_COINS } from '@/lib/plaques';
 import { Block, Payout } from './bits';
 
@@ -69,7 +69,7 @@ export const HouseTab = ({ level, claimed }) => {
     >
       <ul className="mt-3 grid gap-x-3 gap-y-2 sm:grid-cols-2 lg:grid-cols-5">
         {LEVEL_TRACK.map((row) => {
-          const taken = claimed.includes(row.level);
+          const taken = rowClaimed(claimed, row);
           const reached = level >= row.level;
           const here = row === next;
           return (
