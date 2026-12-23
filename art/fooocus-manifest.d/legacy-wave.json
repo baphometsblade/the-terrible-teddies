@@ -1,0 +1,145 @@
+[
+  {
+    "id": "lg-cuddle",
+    "type": "card",
+    "target": "public/cards/lg-cuddle.webp",
+    "aspect": "896*1152",
+    "prompt": "(pawn-shop loupe photograph, harsh loupe circle, loose thread, price stub:1.35), (a faded plush teddy arm under a brass loupe, shoddy stitching and a hurry-made tag in the circle:1.25), arm held still while the loupe hunts the seam, wearing no clothes, a hurry-made tag on one arm, signature prop: a brass loupe over shoddy stitching, setting: pawn-shop counter under a loupe, colour palette of loupe brass, thread grey, stub cream, lighting: hard loupe spotlight, camera: macro through the loupe. (stuffed plush teddy bear toy:1.2), adult plush teddy bear with a plush bear head, round plush ears, button eyes, stitched seams and plush paws, not a human, fur: faded bargain fur. Cheeky adult humour, no text.",
+    "negative_prompt": "(text, lettering, letters, words, typography, title, caption:1.3), (human, man, woman, person, human face, human hands:1.3), human, woman, man, human face, human body, human skin, human hands, real person, real bear, wild animal, grizzly bear, brown bear, wildlife, realistic animal, animal claws, sharp teeth, child, children, kid, kids, baby, toddler, teen, minor, underage, cub, loli, shota, watermark, text, letters, logo, signature, extra limbs, deformed, blurry, lowres, frame, border, costume, mascot suit, person in a bear costume, onesie, kigurumi, human wearing ears, raccoon, cat, dog, fox, skeleton, skull, bones, anime, 3d render, cgi, plastic, brown fur, tan fur, honey fur",
+    "styles": [],
+    "performance": "Quality",
+    "guidance_scale": 6
+  },
+  {
+    "id": "lg-betrayal",
+    "type": "card",
+    "target": "public/cards/lg-betrayal.webp",
+    "aspect": "896*1152",
+    "prompt": "(boudoir chiaroscuro oil, one hard lamp, drifting feathers, wet velvet:1.35), (an ornate dagger with a small teddy pommel plunged into a wine velvet cushion, feathers drifting:1.25), dagger standing in the cushion, wearing no clothes, signature prop: an ornate dagger with a teddy pommel, setting: velvet chaise under one hard lamp, colour palette of dagger steel, cushion wine, lamp gold, lighting: single hard lamp, camera: low close on the blade. (stuffed plush teddy bear toy:1.2), adult plush teddy bear with a plush bear head, round plush ears, button eyes, stitched seams and plush paws, not a human, fur: cushion-wine fur. Cheeky adult humour, no text.",
+    "negative_prompt": "(text, lettering, letters, words, typography, title, caption:1.3), (human, man, woman, person, human face, human hands:1.3), human, woman, man, human face, human body, human skin, human hands, real person, real bear, wild animal, grizzly bear, brown bear, wildlife, realistic animal, animal claws, sharp teeth, child, children, kid, kids, baby, toddler, teen, minor, underage, cub, loli, shota, watermark, text, letters, logo, signature, extra limbs, deformed, blurry, lowres, frame, border, costume, mascot suit, person in a bear costume, onesie, kigurumi, human wearing ears, raccoon, cat, dog, fox, skeleton, skull, bones, photo, photograph, photorealistic, depth of field, bokeh, brown fur, tan fur, honey fur",
+    "styles": [],
+    "performance": "Quality",
+    "guidance_scale": 6
+  },
+  {
+    "id": "lg-butler",
+    "type": "card",
+    "target": "public/cards/lg-butler.webp",
+    "aspect": "896*1152",
+    "prompt": "(candlelit manor portrait, oil glaze, tall candles, closed oak door:1.35), (an ink-black adult plush teddy in a butler coat holding a silver tray, one ear turned toward a closed door:1.25), standing stiff, one ear turned to a closed door, wearing butler coat and white gloves, signature prop: a polished silver tray, setting: candlelit manor hall, colour palette of ink coat, silver tray, candle gold, lighting: tall candle gold, camera: full figure, slight low angle. (stuffed plush teddy bear toy:1.2), adult plush teddy bear with a plush bear head, round plush ears, button eyes, stitched seams and plush paws, not a human, fur: ink black formal fur. Cheeky adult humour, no text.",
+    "negative_prompt": "(text, lettering, letters, words, typography, title, caption:1.3), (human, man, woman, person, human face, human hands:1.3), human, woman, man, human face, human body, human skin, human hands, real person, real bear, wild animal, grizzly bear, brown bear, wildlife, realistic animal, animal claws, sharp teeth, child, children, kid, kids, baby, toddler, teen, minor, underage, cub, loli, shota, watermark, text, letters, logo, signature, extra limbs, deformed, blurry, lowres, frame, border, costume, mascot suit, person in a bear costume, onesie, kigurumi, human wearing ears, raccoon, cat, dog, fox, skeleton, skull, bones, photo, photograph, photorealistic, depth of field, bokeh, brown fur, tan fur, honey fur",
+    "styles": [],
+    "performance": "Quality",
+    "guidance_scale": 6
+  },
+  {
+    "id": "lg-duke",
+    "type": "card",
+    "target": "public/cards/lg-duke.webp",
+    "aspect": "896*1152",
+    "prompt": "(debauched court oil painting, loose brush, wine rings, undone waistcoat:1.35), (a burgundy adult plush teddy in a duke coat, waistcoat undone, slumped on a banquet chair amid overturned goblets:1.25), slumped, goblet tipped, wearing duke coat, waistcoat undone, signature prop: an overturned wine goblet, setting: banquet chair after the party, colour palette of burgundy fur, wine red, banquet cream, lighting: dying chandelier, camera: seated three-quarter. (stuffed plush teddy bear toy:1.2), adult plush teddy bear with a plush bear head, round plush ears, button eyes, stitched seams and plush paws, not a human, fur: burgundy regal fur. Cheeky adult humour, no text.",
+    "negative_prompt": "(text, lettering, letters, words, typography, title, caption:1.3), (human, man, woman, person, human face, human hands:1.3), human, woman, man, human face, human body, human skin, human hands, real person, real bear, wild animal, grizzly bear, brown bear, wildlife, realistic animal, animal claws, sharp teeth, child, children, kid, kids, baby, toddler, teen, minor, underage, cub, loli, shota, watermark, text, letters, logo, signature, extra limbs, deformed, blurry, lowres, frame, border, costume, mascot suit, person in a bear costume, onesie, kigurumi, human wearing ears, raccoon, cat, dog, fox, skeleton, skull, bones, photo, photograph, photorealistic, depth of field, bokeh, brown fur, tan fur, honey fur",
+    "styles": [],
+    "performance": "Quality",
+    "guidance_scale": 6
+  },
+  {
+    "id": "lg-bodyguard",
+    "type": "card",
+    "target": "public/cards/lg-bodyguard.webp",
+    "aspect": "896*1152",
+    "prompt": "(club-door sodium photograph, sodium glare, suit shoulders, slack rope:1.35), (a slate adult plush teddy in a dark suit and glasses filling a club doorway, arms folded, a velvet rope slack beside him:1.25), arms folded, blocking the door, wearing dark suit and glasses, signature prop: a slack velvet rope, setting: club doorway at night, colour palette of slate fur, suit black, rope crimson, lighting: sodium door glare, camera: low, filling the door. (stuffed plush teddy bear toy:1.2), adult plush teddy bear with a plush bear head, round plush ears, button eyes, stitched seams and plush paws, not a human, fur: slate massive fur. Cheeky adult humour, no text.",
+    "negative_prompt": "(text, lettering, letters, words, typography, title, caption:1.3), (human, man, woman, person, human face, human hands:1.3), human, woman, man, human face, human body, human skin, human hands, real person, real bear, wild animal, grizzly bear, brown bear, wildlife, realistic animal, animal claws, sharp teeth, child, children, kid, kids, baby, toddler, teen, minor, underage, cub, loli, shota, watermark, text, letters, logo, signature, extra limbs, deformed, blurry, lowres, frame, border, costume, mascot suit, person in a bear costume, onesie, kigurumi, human wearing ears, raccoon, cat, dog, fox, skeleton, skull, bones, anime, 3d render, cgi, plastic, brown fur, tan fur, honey fur",
+    "styles": [],
+    "performance": "Quality",
+    "guidance_scale": 6
+  },
+  {
+    "id": "lg-knight",
+    "type": "card",
+    "target": "public/cards/lg-knight.webp",
+    "aspect": "896*1152",
+    "prompt": "(boudoir heraldry panel, flat heraldic colour, gold leaf edge, visor up:1.35), (a silver adult plush teddy in bright plate charging through a bedroom doorway on a hobby horse, visor up:1.25), charging on the hobby horse, visor up, wearing bright plate, visor up, signature prop: a hobby horse, setting: bedroom doorway, colour palette of silver fur, plate blue, door rose, lighting: hall torch, camera: charging toward the door. (stuffed plush teddy bear toy:1.2), adult plush teddy bear with a plush bear head, round plush ears, button eyes, stitched seams and plush paws, not a human, fur: silver gallant fur. Cheeky adult humour, no text.",
+    "negative_prompt": "(text, lettering, letters, words, typography, title, caption:1.3), (human, man, woman, person, human face, human hands:1.3), human, woman, man, human face, human body, human skin, human hands, real person, real bear, wild animal, grizzly bear, brown bear, wildlife, realistic animal, animal claws, sharp teeth, child, children, kid, kids, baby, toddler, teen, minor, underage, cub, loli, shota, watermark, text, letters, logo, signature, extra limbs, deformed, blurry, lowres, frame, border, costume, mascot suit, person in a bear costume, onesie, kigurumi, human wearing ears, raccoon, cat, dog, fox, skeleton, skull, bones, photo, photograph, photorealistic, depth of field, bokeh, brown fur, tan fur, honey fur",
+    "styles": [],
+    "performance": "Quality",
+    "guidance_scale": 6
+  },
+  {
+    "id": "lg-consort",
+    "type": "card",
+    "target": "public/cards/lg-consort.webp",
+    "aspect": "896*1152",
+    "prompt": "(allowance portrait pastel, soft pastel, open purse, chaise cushion:1.35), (a honey-blonde adult plush teddy in a well-dressed jacket offering a comforting paw, a purse of coins open on the chaise:1.25), wearing well-dressed jacket, signature prop: an open purse of coins, setting: chaise with a purse on the cushion, colour palette of honey blonde fur, purse green, chaise peach, lighting: soft window, camera: seated portrait. (stuffed plush teddy bear toy:1.2), adult plush teddy bear with a plush bear head, round plush ears, button eyes, stitched seams and plush paws, not a human, fur: honey blonde well-kept fur. Cheeky adult humour, no text.",
+    "negative_prompt": "(text, lettering, letters, words, typography, title, caption:1.3), (human, man, woman, person, human face, human hands:1.3), human, woman, man, human face, human body, human skin, human hands, real person, real bear, wild animal, grizzly bear, brown bear, wildlife, realistic animal, animal claws, sharp teeth, child, children, kid, kids, baby, toddler, teen, minor, underage, cub, loli, shota, watermark, text, letters, logo, signature, extra limbs, deformed, blurry, lowres, frame, border, costume, mascot suit, person in a bear costume, onesie, kigurumi, human wearing ears, raccoon, cat, dog, fox, skeleton, skull, bones, photo, photograph, photorealistic, depth of field, bokeh",
+    "styles": [],
+    "performance": "Quality",
+    "guidance_scale": 6
+  },
+  {
+    "id": "lg-lord",
+    "type": "card",
+    "target": "public/cards/lg-lord.webp",
+    "aspect": "896*1152",
+    "prompt": "(throne-room decadence oil, heavy impasto, spilling coins, pillow throne:1.35), (a gold-cream adult plush teddy lounging on a throne of pillows, grapes and coins spilling around him:1.25), lounging, grapes in one paw, wearing open silk robe, signature prop: a pillow throne, setting: throne room of pillows, colour palette of gold cream fur, coin yellow, grape violet, lighting: warm feast light, camera: lounging wide. (stuffed plush teddy bear toy:1.2), adult plush teddy bear with a plush bear head, round plush ears, button eyes, stitched seams and plush paws, not a human, fur: gold cream overstuffed fur. Cheeky adult humour, no text.",
+    "negative_prompt": "(text, lettering, letters, words, typography, title, caption:1.3), (human, man, woman, person, human face, human hands:1.3), human, woman, man, human face, human body, human skin, human hands, real person, real bear, wild animal, grizzly bear, brown bear, wildlife, realistic animal, animal claws, sharp teeth, child, children, kid, kids, baby, toddler, teen, minor, underage, cub, loli, shota, watermark, text, letters, logo, signature, extra limbs, deformed, blurry, lowres, frame, border, costume, mascot suit, person in a bear costume, onesie, kigurumi, human wearing ears, raccoon, cat, dog, fox, skeleton, skull, bones, photo, photograph, photorealistic, depth of field, bokeh, brown fur, tan fur, honey fur",
+    "styles": [],
+    "performance": "Quality",
+    "guidance_scale": 6
+  },
+  {
+    "id": "lg-wretch",
+    "type": "card",
+    "target": "public/cards/lg-wretch.webp",
+    "aspect": "896*1152",
+    "prompt": "(discard-pile etching, crosshatch, slack chains, face-down cards:1.35), (a soot-grey adult plush teddy half buried in a discard pile of face-down cards, slack chains, whispering:1.25), half buried, whispering, wearing slack chains, signature prop: slack chains, setting: heap of face-down cards, colour palette of soot grey fur, chain iron, card back green, lighting: single low lamp, camera: rising from the pile. (stuffed plush teddy bear toy:1.2), adult plush teddy bear with a plush bear head, round plush ears, button eyes, stitched seams and plush paws, not a human, fur: soot grey gaunt fur. Cheeky adult humour, no text.",
+    "negative_prompt": "(text, lettering, letters, words, typography, title, caption:1.3), (human, man, woman, person, human face, human hands:1.3), human, woman, man, human face, human body, human skin, human hands, real person, real bear, wild animal, grizzly bear, brown bear, wildlife, realistic animal, animal claws, sharp teeth, child, children, kid, kids, baby, toddler, teen, minor, underage, cub, loli, shota, watermark, text, letters, logo, signature, extra limbs, deformed, blurry, lowres, frame, border, costume, mascot suit, person in a bear costume, onesie, kigurumi, human wearing ears, raccoon, cat, dog, fox, skeleton, skull, bones, photo, photograph, photorealistic, depth of field, bokeh, brown fur, tan fur, honey fur",
+    "styles": [],
+    "performance": "Quality",
+    "guidance_scale": 6
+  },
+  {
+    "id": "lg-stiff",
+    "type": "card",
+    "target": "public/cards/lg-stiff.webp",
+    "aspect": "896*1152",
+    "prompt": "(dark bar-rail product photograph, single ice cube, no label, wet rail:1.35), (one single big broad middle-aged charcoal plush teddy bear alone at a dark bar in a rumpled dinner jacket with his bow tie hanging undone, one paw clamped on the brass bar rail and the other lifting a crystal tumbler of amber liquor, the fur on his head standing straight up from the first swallow, one eye squeezed shut:1.25), (grown adult bear character made of plush fabric:1.2), (adult body proportions with a small head, long heavy muzzle, small dark eyes under a heavy brow:1.2), wearing a rumpled dinner jacket, dress shirt open at the collar, bow tie hanging undone, signature prop: a crystal tumbler of amber liquor, setting: dark bar with a polished brass rail along the front, colour palette of amber liquor, rail black, ice clear, lighting: low bar lamp, camera: 85mm across the bar. adult plush teddy bear with round plush ears, stitched seams and plush paws, not a human, fur: dark charcoal fur gone grey at the muzzle, broad shoulders, heavy belly, the fur on his head standing straight up. Cheeky adult humour, no text.",
+    "negative_prompt": "(second bear, two bears, small bear, cub, toy held in arms, group:1.5), (bear behind the glass, bear inside a glass, giant glass:1.4), (three arms, third arm, extra paws, extra legs, duplicate face:1.5), bottle label, human face, (shop teddy, toy on a shelf, big head, baby proportions, big shiny round eyes, sewn label, ear tag:1.4), (nude, lingerie, pin-up pose:1.3), (text, lettering, letters, words, typography, title, caption:1.3), (human, man, woman, person, human face, human hands:1.3), human, woman, man, human face, human body, human skin, human hands, real person, real bear, wild animal, grizzly bear, brown bear, wildlife, realistic animal, animal claws, sharp teeth, child, children, kid, kids, baby, toddler, teen, minor, underage, cub, loli, shota, watermark, text, letters, logo, signature, extra limbs, deformed, blurry, lowres, frame, border, costume, mascot suit, person in a bear costume, onesie, kigurumi, human wearing ears, raccoon, cat, dog, fox, skeleton, skull, bones, anime, 3d render, cgi, plastic, brown fur, tan fur, honey fur",
+    "styles": [],
+    "performance": "Quality",
+    "guidance_scale": 6
+  },
+  {
+    "id": "lg-remark",
+    "type": "card",
+    "target": "public/cards/lg-remark.webp",
+    "aspect": "896*1152",
+    "prompt": "(writing-desk ink photograph, spreading blot, folded note, still quill:1.35), (a quill dripping one dark drop onto a folded note, the blot spreading across the paper:1.25), drop falling onto the note, wearing no clothes, signature prop: a quill dripping one dark drop, setting: writing desk, colour palette of ink black drop, note ivory, desk oak, lighting: desk lamp, camera: close on the blot. (stuffed plush teddy bear toy:1.2), adult plush teddy bear with a plush bear head, round plush ears, button eyes, stitched seams and plush paws, not a human, fur: no fur, the quill only. Cheeky adult humour, no text.",
+    "negative_prompt": "(text, lettering, letters, words, typography, title, caption:1.3), (human, man, woman, person, human face, human hands:1.3), human, woman, man, human face, human body, human skin, human hands, real person, real bear, wild animal, grizzly bear, brown bear, wildlife, realistic animal, animal claws, sharp teeth, child, children, kid, kids, baby, toddler, teen, minor, underage, cub, loli, shota, watermark, text, letters, logo, signature, extra limbs, deformed, blurry, lowres, frame, border, costume, mascot suit, person in a bear costume, onesie, kigurumi, human wearing ears, raccoon, cat, dog, fox, skeleton, skull, bones, anime, 3d render, cgi, plastic, brown fur, tan fur, honey fur",
+    "styles": [],
+    "performance": "Quality",
+    "guidance_scale": 6
+  },
+  {
+    "id": "lg-hush",
+    "type": "card",
+    "target": "public/cards/lg-hush.webp",
+    "aspect": "896*1152",
+    "prompt": "(hotel-bed overhead photograph, open case, sliding coins, tied ribbon:1.35), (a suitcase overflowing with button coins and a tied ribbon, open on a hotel bed, coins sliding onto the sheet:1.25), case open, coins sliding, wearing no clothes, signature prop: a suitcase of button coins, setting: hotel bed, colour palette of coin brass, sheet white, ribbon red, lighting: flat hotel light, camera: overhead. (stuffed plush teddy bear toy:1.2), adult plush teddy bear with a plush bear head, round plush ears, button eyes, stitched seams and plush paws, not a human, fur: no fur, coins only. Cheeky adult humour, no text.",
+    "negative_prompt": "(text, lettering, letters, words, typography, title, caption:1.3), (human, man, woman, person, human face, human hands:1.3), human, woman, man, human face, human body, human skin, human hands, real person, real bear, wild animal, grizzly bear, brown bear, wildlife, realistic animal, animal claws, sharp teeth, child, children, kid, kids, baby, toddler, teen, minor, underage, cub, loli, shota, watermark, text, letters, logo, signature, extra limbs, deformed, blurry, lowres, frame, border, costume, mascot suit, person in a bear costume, onesie, kigurumi, human wearing ears, raccoon, cat, dog, fox, skeleton, skull, bones, anime, 3d render, cgi, plastic, brown fur, tan fur, honey fur",
+    "styles": [],
+    "performance": "Quality",
+    "guidance_scale": 6
+  },
+  {
+    "id": "lg-dominator",
+    "type": "card",
+    "target": "public/cards/lg-dominator.webp",
+    "aspect": "896*1152",
+    "prompt": "(velvet command portrait, deep velvet, raised paw, arranged room:1.35), (a deep-violet adult plush teddy in a velvet coat standing over a velvet chair, one paw raised to halt you:1.25), standing, one paw raised to halt, wearing velvet coat, signature prop: a velvet chair, setting: arranged velvet room, colour palette of deep violet fur, velvet black, chair plum, lighting: hard side light, camera: low, looking up. (stuffed plush teddy bear toy:1.2), adult plush teddy bear with a plush bear head, round plush ears, button eyes, stitched seams and plush paws, not a human, fur: deep violet tall fur. Cheeky adult humour, no text.",
+    "negative_prompt": "(text, lettering, letters, words, typography, title, caption:1.3), (human, man, woman, person, human face, human hands:1.3), human, woman, man, human face, human body, human skin, human hands, real person, real bear, wild animal, grizzly bear, brown bear, wildlife, realistic animal, animal claws, sharp teeth, child, children, kid, kids, baby, toddler, teen, minor, underage, cub, loli, shota, watermark, text, letters, logo, signature, extra limbs, deformed, blurry, lowres, frame, border, costume, mascot suit, person in a bear costume, onesie, kigurumi, human wearing ears, raccoon, cat, dog, fox, skeleton, skull, bones, anime, 3d render, cgi, plastic, brown fur, tan fur, honey fur",
+    "styles": [],
+    "performance": "Quality",
+    "guidance_scale": 6
+  }
+]

@@ -5,7 +5,8 @@ import { ALL_CARDS } from '@/stores/gameStore';
 import { OPPONENT_GOONS } from '@/utils/opponentDeck';
 import { BOSS_CARD } from '@/lib/houseRules';
 import { cardArtId, fullArtUrl, thumbUrl } from './preloadArt';
-import { PICTURES_OUT, pictureIsOut } from '@/data/picturesOut';
+import { PICTURES_OUT, PICTURE_TAKES, pictureIsOut, pictureTake } from '@/data/picturesOut';
+import { isPlushCard } from '../../scripts/bear-bibles.mjs';
 
 // Every card the game can put on screen, including modules that export a
 // *Cards array (the lo- / hd- / ma- sets land that way) and the goons and
@@ -71,8 +72,8 @@ describe('every registered card resolves to same-origin art', () => {
 
   it.each(hung.map((card) => [String(card.id), card]))('%s has a safe same-origin path', (id) => {
     expect(cardArtId(id)).toBe(id);
-    expect(thumbUrl(id)).toBe(`/cards/thumbs/${id}.webp`);
-    expect(fullArtUrl(id)).toBe(`/cards/${id}.webp`);
+    expect(thumbUrl(id)).toBe(`/cards/thumbs/${id}.webp${pictureTake(id)}`);
+    expect(fullArtUrl(id)).toBe(`/cards/${id}.webp${pictureTake(id)}`);
     expect(thumbUrl(id).startsWith('/cards/')).toBe(true);
     expect(fullArtUrl(id).includes('..')).toBe(false);
   });
@@ -100,7 +101,9 @@ describe('the Fooocus manifest covers the raster set', () => {
   });
 
   it('asks for adult bears on character cards', () => {
-    for (const entry of manifest.filter((row) => row.type === 'card' && row.prefix === 'bear')) {
+    // An empty prefix is a prompt composed from a signature. Pure battle cards
+    // have one too, and no bear in them.
+    for (const entry of manifest.filter((row) => row.type === 'card' && (row.prefix === 'bear' || (row.prefix === '' && isPlushCard(row.id))))) {
       expect(entry.prompt.toLowerCase(), entry.id).toContain('adult');
       expect(entry.aspect_ratio, entry.id).toBe('896*1152');
       expect(entry.path, entry.id).toBe(`public/cards/${entry.id}.webp`);
@@ -118,13 +121,30 @@ describe('the Fooocus manifest covers the raster set', () => {
 });
 
 describe('a picture that is away being redrawn', () => {
+  const { cards: record } = JSON.parse(readFileSync(resolve(root, 'art/held/pictures-out.json'), 'utf8'));
+  // Every picture that has ever come down. A row stays when its redraw goes up.
+  const EVER_OUT = ['8', '19', '27', '65', '78', '89', '90', '91', '96', 'ck-rita', 'hd-honour', 'hd-lap', 'lo-last-pour', 'lg-stiff'];
+
   it('is a card in the game, with its reason on file', () => {
-    const { cards } = JSON.parse(readFileSync(resolve(root, 'art/held/pictures-out.json'), 'utf8'));
-    expect(cards.map((card) => card.id).sort()).toEqual([...PICTURES_OUT].sort());
-    for (const { id, name, saw, needs } of cards) {
+    const onFile = record.map((row) => row.id);
+    for (const id of [...EVER_OUT, ...PICTURES_OUT]) expect(onFile, `${id} has no row in art/held/pictures-out.json`).toContain(id);
+    for (const { id, name, take, saw, needs } of record) {
       expect(registered.find((card) => String(card.id) === id)?.name, id).toBe(name);
+      expect(Number.isInteger(take) && take >= 1, `${id}: take ${take}`).toBe(true);
       expect(saw, id).toBeTruthy();
       expect(needs, id).toBeTruthy();
+    }
+    expect(new Set(record.map((row) => `${row.id} take ${row.take}`)).size).toBe(record.length);
+  });
+
+  it('comes back under a new address', () => {
+    // A browser may hold the old file for eight days. A redraw at the same
+    // address would show those players the picture that was taken down.
+    for (const id of new Set(record.map((row) => row.id))) {
+      const last = Math.max(...record.filter((row) => row.id === id).map((row) => row.take));
+      const now = PICTURE_TAKES[id] || 1;
+      if (pictureIsOut(id)) expect(now, `${id}: its last row should name take ${now}, the picture that came down`).toBe(last);
+      else expect(now, `${id}: take ${last} came down, so give it ${last + 1} in PICTURE_TAKES`).toBeGreaterThan(last);
     }
   });
 
@@ -135,6 +155,15 @@ describe('a picture that is away being redrawn', () => {
       }
       expect(thumbUrl(id), id).toBeNull();
       expect(fullArtUrl(id), id).toBeNull();
+    }
+  });
+});
+
+describe('a picture on its second take or later', () => {
+  it('is a card in the game, on a whole number above one', () => {
+    for (const [id, take] of Object.entries(PICTURE_TAKES)) {
+      expect(registered.some((card) => String(card.id) === id), id).toBe(true);
+      expect(Number.isInteger(take) && take > 1, `${id}: ${take}`).toBe(true);
     }
   });
 });
@@ -160,8 +189,11 @@ describe('every card ships real art, including in the build output', () => {
       expect(existsSync(thumb), `${id} thumb`).toBe(true);
       expect(isWebp(thumb), `${id} thumb`).toBe(true);
       if (built) {
-        expect(statSync(resolve(dist, `${id}.webp`)).size, `${id} in dist`).toBeGreaterThan(100);
-        expect(statSync(resolve(dist, 'thumbs', `${id}.webp`)).size, `${id} thumb in dist`).toBeGreaterThan(100);
+        for (const name of [`${id}.webp`, `thumbs/${id}.webp`]) {
+          const file = resolve(dist, name);
+          expect(existsSync(file), `dist/cards/${name} is missing: dist/ is older than public/, run npm run build`).toBe(true);
+          expect(statSync(file).size, `${name} in dist`).toBeGreaterThan(100);
+        }
       }
     }
   });

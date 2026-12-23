@@ -159,6 +159,8 @@ serve(async (req) => {
       return json(locked.data, 200, headers);
     }
     const rows = await seasons();
+    // A tab opened before a card wave shipped sends no list, and is dealt none.
+    const waves = Array.isArray(body.waves) ? body.waves : [];
     const probe = prepareHouseDeal({
       seed: 1,
       playerIds,
@@ -167,6 +169,7 @@ serve(async (req) => {
       nightlyKey,
       catalog,
       seasons: rows,
+      waves,
     });
     if (!probe.ok) return json(probe, 200, headers);
     const owned = await ownedIds(user);
@@ -187,6 +190,7 @@ serve(async (req) => {
       nightlyKey,
       catalog,
       seasons: rows,
+      waves,
     });
     if (!prepared.ok) return json(prepared, 200, headers);
     const locked = await service.rpc("lock_reward_deal", {

@@ -5,7 +5,7 @@ export const QUICKIE_ART = {
   96: {
     medium: 'Italian Futurism painting',
     fur: 'hot pink',
-    visual: 'adult lean bear with a polka-dot bow and a stopwatch, body repeated in motion copies',
+    visual: 'lean middle-aged bear with a grey muzzle, bartender waistcoat and trousers, long necktie flying, silver stopwatch held up',
     scene: 'Sprinting out of a storeroom in a blur of speed lines, a mop and bucket spinning behind.',
   },
   97: {

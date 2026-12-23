@@ -234,7 +234,7 @@ migration files newer than its baseline, its second (which needs the first)
 deploys every function, taking each one's `verify_jwt` from
 `supabase/config.toml`. It starts on a push to `main` that touches
 `supabase/migrations/`, `supabase/functions/`, `supabase/config.toml`,
-`scripts/deploy-supabase.sh`, the workflow file or one of the forty-five `src/`
+`scripts/deploy-supabase.sh`, the workflow file or one of the forty-six `src/`
 files the functions bundle (the match engine and the card tables it deals from,
 the Pub Brawl views and lines, the replay codec, the daily reward table and the
 login streak, what `verify-house-reward` replays a fight with, and the booth's
@@ -242,7 +242,7 @@ line filter; `src/utils/deployScripts.test.js` walks the functions' imports and 
 naming the file, when one is missing from the workflow's list), and by hand
 from the Actions tab. A push that changes only `docs/`, or `src/` files outside
 that list, starts nothing. The two CCBill functions import nothing from `src/`,
-but a run deploys every function, so a change to one of those forty-five files
+but a run deploys every function, so a change to one of those forty-six files
 redeploys `ccbill-webhook` and `ccbill-checkout` unchanged, which changes
 nothing for a buyer. That workflow may be billing-locked, so open the Actions
 tab rather than assuming it ran. From a laptop with
@@ -315,8 +315,8 @@ workflow's `functions` job needs its `migrate` job, so it does not start. A
 refusal at `20261212110000` therefore leaves every later migration unapplied
 (`20261212110100` and `110200`, the Pub Brawl files `120000` to `120400`, the
 replay and social files `140000` to `150300`, the push allowlist `160000`, the
-last two of that day, `170000` and `180000`, and the nine economy files from
-`20261214120000` to `20261222130100`, `20261222120000_save_allowance.sql` among
+last two of that day, `170000` and `180000`, and the ten economy files from
+`20261214120000` to `20261222130200`, `20261222120000_save_allowance.sql` among
 them) and every function undeployed, `ccbill-webhook`, `replay`, `send-push` and
 `verify-house-reward` among them, while the new web bundle is already live. The
 files before it, `20261212100000` among them, stay applied.

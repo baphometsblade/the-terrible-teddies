@@ -15,6 +15,7 @@ import { CHUCK_CATALOG } from '@/data/chuckCrew';
 import { LAST_ORDERS_CARDS } from '@/data/expansion-last-orders';
 import { MORNING_AFTER_CARDS } from '@/data/expansionMorningAfter';
 import { NAUGHTY_LIST_CARDS } from '@/data/naughtyList';
+import { LEGACY_WAVE_CARDS } from '@/data/legacyWave';
 import { resolveLogin } from '@/lib/loginStreak';
 import { DAILY_REWARDS } from '@/lib/dailyRewardTable';
 import { effectiveDailyGrant } from '@/lib/nextStool';
@@ -150,6 +151,7 @@ export const ALL_CARDS = [
   ...MORNING_AFTER_CARDS,
   ...CHUCK_CATALOG,
   ...NAUGHTY_LIST_CARDS,
+  ...LEGACY_WAVE_CARDS,
 ];
 
 // The HP at which the night is nearly over for a side. One number for the

@@ -40,7 +40,7 @@ Three things ship by three routes, and they do not arrive together.
 
 The workflow runs on a push to `main` that touches `supabase/migrations/**`,
 `supabase/functions/**`, `supabase/config.toml`, `scripts/deploy-supabase.sh`,
-the workflow file or one of the forty-five `src/` files the functions bundle (the
+the workflow file or one of the forty-six `src/` files the functions bundle (the
 match engine and what it imports, the replay codec, the reward table, what
 `verify-house-reward` replays a fight with, and the booth's line filter; the workflow lists them under
 `on.push.paths`, and `src/utils/deployScripts.test.js` fails, naming the file,
@@ -108,11 +108,12 @@ whatever else is pending before it. Among the files dated `20261212` that are
 not in the series, a run also sends `110000` to `110200` (the unique payment
 reference, restoring exactly what a reversal took, the battle result brakes),
 `120000` to `120400` (Pub Brawl) and `160000` (the push allowlist). After the
-series it sends the nine files from `20261214120000` to `20261222130100`, the
+series it sends the ten files from `20261214120000` to `20261222130200`, the
 server-authoritative economy: house, practice and ladder fights replayed by
 `verify-house-reward`, coins paid by the database, the save held to the
 account's ledgers, the Pub Brawl clock's idle skip, and the export that carries
-what the database now keeps. A project that has not run the script for longer
+what the database now keeps; and among and after them the first legacy wave's
+`20261222125000` and `20261222140000`. A project that has not run the script for longer
 has older files pending too: `--dry-run` lists exactly what a run would send.
 
 One of the files outside the series, `20261212110000`, can refuse on live data.
@@ -121,7 +122,7 @@ already repeats a reference; `docs/payments-ccbill.md` section 8 has the
 read-only query to run before the merge. The run stops at the first file the
 project refuses, and the `functions` job needs the `migrate` job, so a refusal
 there leaves `20261212140000` onwards unapplied (`170000` and `180000`, and the
-nine economy files, with it) and no function deployed, `replay`, `send-push`
+ten economy files, with it) and no function deployed, `replay`, `send-push`
 and `verify-house-reward` included, while the new client is already live;
 `20261212100000` sorts before it and has gone in. That
 is the "missing, new client live" column below, with nothing in the game to say
@@ -236,14 +237,16 @@ answer for a signed-out caller. So a file is run again together with the files
 after it, in filename order, and `140000` is never run on its own; if it was,
 run `140100` again.
 
-That measurement predates the economy files, and two of the twenty-one now have
+That measurement predates the economy files, and three of the twenty-one now have
 a later definition of a function they write (read from the files, not
 measured). `20261212110200` writes `sync_battle_result`, which `20261214120000`,
-`20261215190000` and `20261222130000` write again, and `20261212150300` writes
-`export_my_data`, which `20261222130100` writes again. Run alone over the whole
-chain, either puts its older body back: for `110200` the one that takes the
+`20261215190000` and `20261222130000` write again, `20261212150300` writes
+`export_my_data`, which `20261222130100` writes again, and `20261212170000`
+writes `publish_ghost`, whose highest card id `20261222140000` raises. Run alone
+over the whole chain, each puts its older body back: for `110200` the one that takes the
 client's word for the win and for its coins, for `150300` an export without
-`rewards.coin_grants` and `rewards.server_economy`. The rule is `140000`'s:
+`rewards.coin_grants` and `rewards.server_economy`, for `170000` a deck limit
+of 200 that refuses the legacy wave's cards. The rule is `140000`'s:
 repeat a range to the end, in filename order, never one of these files by
 itself.
 

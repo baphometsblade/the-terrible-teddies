@@ -1,10 +1,15 @@
 {
   "version": 2,
   "shared": "(stuffed plush teddy bear toy:1.2), adult plush teddy bear with a plush bear head, round plush ears, button eyes, stitched seams and plush paws, not a human",
+  "shared_grown": "(grown adult bear character made of plush fabric:1.2), (adult body proportions with a small head, long heavy muzzle, {eyes}:1.2)",
+  "shared_grown_tail": "adult plush teddy bear with round plush ears, stitched seams and plush paws, not a human",
+  "shared_pair": "(two grown adult bears made of plush fabric:1.2), (adult body proportions with small heads:1.2)",
+  "shared_pair_tail": "both adult plush teddy bears with round plush ears, stitched seams and plush paws, not a human in sight",
   "shared_object": "object still-life battle card, props and effect only, an empty scene with nobody in it, not a character",
   "negative_object": "(teddy bear, plush toy, stuffed animal, bear, animal, mascot, character, doll, figurine:1.5), (hands, fingers, body parts:1.4)",
   "negative": "human, woman, man, human face, human body, human skin, human hands, real person, real bear, wild animal, grizzly bear, brown bear, wildlife, realistic animal, animal claws, sharp teeth, child, children, kid, kids, baby, toddler, teen, minor, underage, cub, loli, shota, watermark, text, letters, logo, signature, extra limbs, deformed, blurry, lowres, frame, border, costume, mascot suit, person in a bear costume, onesie, kigurumi, human wearing ears, raccoon, cat, dog, fox, skeleton, skull, bones",
   "negative_photo_extra": "anime, 3d render, cgi, plastic",
+  "negative_grown": "(shop teddy, toy on a shelf, big head, baby proportions, big shiny round eyes, sewn label, ear tag:1.4), (nude, lingerie, pin-up pose:1.3)",
   "bears": {
     "1": {
       "name": "Shitstarter Ted",
@@ -158,24 +163,27 @@
     },
     "8": {
       "name": "Chokehold Cuddles",
-      "name_gag": "Chokehold Cuddles: giving a smaller plush teddy a 'hug' in the ring that is plainly a sleeper hold",
+      "name_gag": "Chokehold Cuddles: arms wide on the top rope, offering you a hug nobody walks away from",
       "medium": "Mexican lucha-libre wrestling poster",
-      "medium_detail": "bold screenprint, flat spot colours, halftone grit, no lettering",
+      "medium_detail": "bold screenprint, flat spot colours, halftone grit",
       "styles": [],
       "palette": [
         "Hot pink",
         "royal blue",
         "gold"
       ],
-      "fur": "charcoal-grey barrel-chested fur, cauliflower ear",
-      "outfit": "sparkly lucha mask, heart-shaped champion belt",
-      "prop": "smaller plush teddy in a sleeper hold",
+      "fur": "charcoal-grey barrel-chested fur, silver-white muzzle, cauliflower ear",
+      "outfit": "sparkly lucha mask, wrestling trunks and boots",
+      "prop": "a heart-shaped gold championship belt",
       "setting": "wrestling ring ropes",
       "lighting": "flat spot colour, halftone grit",
       "camera": "front-on poster hero",
-      "pose": "giving a smaller plush teddy a 'hug' in the ring that is plainly a sleeper hold",
-      "gag": "a barrel-chested charcoal-grey plush teddy bear with a cauliflower ear in a sparkly lucha mask and a heart-shaped champion belt, giving a smaller plush teddy a 'hug' in the ring that is plainly a sleeper hold, the smaller teddy's button eyes rolling, ring ropes behind",
-      "painterly": true
+      "pose": "standing alone on the middle rope with both arms thrown wide, chest out",
+      "gag": "one single huge barrel-chested middle-aged charcoal-grey plush teddy bear wrestler, a long silver-white muzzle and a cauliflower ear sticking out of a sparkly lucha mask, in wrestling trunks, wrestling boots and a heart-shaped champion belt, standing alone on the middle rope with both arms thrown wide, chest out, ring ropes and turnbuckle behind",
+      "painterly": true,
+      "negative_extra": "(second bear, two bears, small bear, cub, toy held in arms, group:1.5), (opponent, victim, hugging, embrace, headlock:1.4)",
+      "guard": "grown",
+      "guard_eyes": "small dark eyes glaring through the mask holes"
     },
     "9": {
       "name": "Shiv-in-a-Pillow",
@@ -390,8 +398,8 @@
     },
     "19": {
       "name": "The Seam Reaper",
-      "name_gag": "The Seam Reaper: a tall skeletal-thin bone-pale-grey plush teddy bear in a hooded reaper robe, round plush ears poking out of the hood",
-      "medium": "Medieval danse-macabre woodcut",
+      "name_gag": "The Seam Reaper: he is every bear's last date, so he has come to the door with flowers and his own scissors",
+      "medium": "late-medieval reaper woodcut",
       "medium_detail": "bold black carved lines, white negative space, rough hand-printing",
       "styles": [],
       "palette": [
@@ -399,15 +407,17 @@
         "woodcut black",
         "aged-paper ochre"
       ],
-      "fur": "bone-pale-grey skeletal-thin fur, round ears poking from the hood",
-      "outfit": "hooded reaper robe",
-      "prop": "giant sewing scissors",
-      "setting": "conga line of nervous plush teddies, unspooled thread",
+      "fur": "bone-pale-grey gaunt fur, a long grey muzzle, round ears poking from the hood",
+      "outfit": "a floor-length ragged hooded reaper robe tied with rope",
+      "prop": "a pair of sewing scissors as long as a scythe",
+      "setting": "a crooked doorstep at night under one iron lantern, a single snipped thread lying across the step",
       "lighting": "bold carved black and white",
-      "camera": "procession frieze",
-      "pose": "looming hooded with giant sewing scissors raised like a scythe",
-      "gag": "a tall skeletal-thin bone-pale-grey plush teddy bear in a hooded reaper robe, round plush ears poking out of the hood, carrying giant sewing scissors instead of a scythe and a pin cushion heart, leading a little conga line of nervous plush teddies, unspooled thread trailing",
-      "painterly": true
+      "camera": "from inside the open door, the bear filling the doorway",
+      "pose": "giant sewing scissors shouldered like a scythe, holding out a bunch of wilted roses",
+      "gag": "one single very tall gaunt elderly bone-grey plush teddy bear in a floor-length hooded reaper robe, a long grey muzzle and round plush ears poking out of the hood, standing alone on a doorstep at night, giant sewing scissors shouldered like a scythe, holding out a bunch of wilted roses",
+      "painterly": true,
+      "negative_extra": "(second bear, two bears, small bear, cub, toy held in arms, group:1.5), (procession, queue, crowd, line of bears, bears on a string, dancing skeletons:1.6), (three arms, third arm, extra paws, extra legs, duplicate face:1.5)",
+      "guard": "grown"
     },
     "20": {
       "name": "The Godfluffer",
@@ -576,15 +586,17 @@
         "magenta",
         "orange"
       ],
-      "fur": "hulking fur glowing hot orange and white in thermal",
-      "outfit": "no clothes, bare plush fur",
+      "fur": "hulking fur glowing hot orange and white in thermal, broken nose",
+      "outfit": "boxing trunks with a wide waistband, an open boxing robe hanging off his shoulders, taped knuckles",
       "prop": "light switch",
       "setting": "pitch-dark corridor",
       "lighting": "thermal false colour, sensor noise",
-      "camera": "corridor wide",
-      "pose": "one paw flicking off the light switch while the other throws a huge haymaker punch",
-      "gag": "a hulking power-cut-black plush teddy bear in a pitch-dark corridor, one paw flicking off the light switch while the other throws a huge haymaker punch, his body glowing hot in the thermal image, a cold startled plush teddy target in front of him",
-      "painterly": false
+      "camera": "low angle, three-quarter length, his shoulders filling the corridor wall to wall",
+      "pose": "one paw flicking off the light switch while the other is cocked back for a huge haymaker aimed at the viewer",
+      "gag": "one single hulking middle-aged ex-boxer plush teddy bear with a broken nose and a thick neck, in boxing trunks and an open robe, alone in a pitch-dark corridor, one paw flicking off the light switch while the other is cocked back for a huge haymaker aimed at the viewer, his body glowing white-hot in the thermal image, cold purple walls",
+      "painterly": false,
+      "negative_extra": "(second bear, two bears, small bear, cub, toy held in arms, group:1.5), (opponent, victim, frightened bear:1.4)",
+      "guard": "grown"
     },
     "50": {
       "name": "Dumpster Dave",
@@ -905,25 +917,25 @@
     "65": {
       "name": "The Debt Collector",
       "name_gag": "The Debt Collector has come to collect: kneecap-shaped plush pillows are weighed on his balance scale",
-      "medium": "layered papercut shadow-box diorama",
-      "medium_detail": "hand-cut paper layers, deep paper shadows, crisp craft-knife edges, paper texture",
-      "styles": [
-        "Papercraft Papercut Shadow Box"
-      ],
+      "medium": "Depression-era crime scraperboard illustration",
+      "medium_detail": "white lines scratched out of black, hard diagonal shadow, two flat spot colours",
+      "styles": [],
       "palette": [
         "ledger green",
         "IOU-slip white",
         "red-pen red"
       ],
-      "fur": "gaunt gunmetal-grey felt-paper fur",
-      "outfit": "bowler hat, sleeve garters and a green accountant's visor",
-      "prop": "a giant red rubber mallet",
-      "setting": "a paper doorway with a nervous little paper teddy peeking out, paper coins and an open ledger",
-      "lighting": "backlit paper glow from behind each layer",
-      "camera": "close medium shot, the bear filling most of the frame in a deep crowded paper scene",
-      "pose": "looming in the doorway, tapping the mallet against his paw with a thin smile",
-      "gag": "a gaunt gunmetal-grey plush teddy bear debt collector in a bowler hat and green visor looming in a paper doorway, tapping a giant red rubber mallet, kneecap-shaped plush pillows weighed on a brass balance scale beside an open ledger",
-      "painterly": true
+      "fur": "gaunt gunmetal-grey fur, grey muzzle, deep lines under the eyes",
+      "outfit": "bowler hat, pinstripe waistcoat, sleeve garters, tie pulled tight",
+      "prop": "a big red rubber mallet",
+      "setting": "your own front door at six in the morning, chain hanging broken, a brass balance scale on the hall table",
+      "lighting": "one bare hall bulb, his shadow long across the wall",
+      "camera": "from the hall floor looking up, his shoulders filling the doorway",
+      "pose": "filling your front doorway, tapping a big red rubber mallet against his paw with a thin patient smile",
+      "gag": "one single tall gaunt middle-aged gunmetal-grey plush teddy bear debt collector in a bowler hat, pinstripe waistcoat and sleeve garters, filling your front doorway, tapping a big red rubber mallet against his paw with a thin patient smile, two padded kneecap cushions already weighed out on a brass balance scale beside him",
+      "painterly": true,
+      "negative_extra": "(second bear, two bears, small bear, cub, toy held in arms, group:1.5), (victim, frightened bear, toy theatre, puppet, building blocks:1.5), (three arms, third arm, extra paws, extra legs, duplicate face:1.5)",
+      "guard": "grown"
     },
     "66": {
       "name": "Mama Mauls",
@@ -1195,32 +1207,31 @@
     },
     "89": {
       "name": "Last-Call Lana",
-      "name_gag": "Last-Call Lana: the house lights slam on at last call and she is on the table downing the last round",
-      "medium": "Grand Theft Auto loading-screen illustration",
-      "medium_detail": "bold ink outlines, flat cel-shaded colour, punchy sunset-pop graphic style, no lettering, no logos",
-      "styles": [
-        "Game Gta"
-      ],
+      "name_gag": "Last-Call Lana: the house lights slam on at last call, the stools go up, and she has not finished",
+      "medium": "open-world crime-game loading-screen illustration",
+      "medium_detail": "bold ink outlines, flat cel-shaded colour, punchy sunset-pop graphic style",
+      "styles": [],
       "palette": [
         "hot magenta",
         "last-orders amber",
         "neon cyan"
       ],
-      "fur": "amber chunky plush fur, stubby limbs",
-      "outfit": "a silver sequin party dress and one high heel",
-      "prop": "a tray of the last six shots",
-      "setting": "a dive bar at last call with the harsh house lights just switched on",
+      "fur": "amber thickset plush fur, grey muzzle, smudged mascara",
+      "outfit": "a floor-length silver sequin evening gown with a black dinner jacket round her shoulders",
+      "prop": "a row of empty shot glasses turned upside down on the bar",
+      "setting": "an emptied dive bar at last call, stools stacked on the tables, harsh house lights just switched on",
       "lighting": "harsh house lights against neon",
-      "camera": "low dramatic angle, the bear filling the frame",
-      "pose": "standing on a table downing two shots at once, a tray of the last ones balanced in the other paw",
-      "gag": "(a tall chunky amber stuffed plush teddy bear toy with stubby plush limbs in a silver sequin party dress:1.3), standing on a dive-bar table at last call as the harsh house lights slam on, downing two shots at once with a tray of the last ones balanced in her other paw, one high heel kicked off, a jukebox glowing behind her",
+      "camera": "across the bar at eye level, her head and shoulders filling the frame",
+      "pose": "both elbows on the counter, a brimming shot glass of whisky in each paw, one eyebrow up at us",
+      "gag": "one single big broad-shouldered middle-aged amber plush teddy bear with a grey muzzle and smudged mascara, in a floor-length silver sequin evening gown with a black dinner jacket round her shoulders, planted at an emptied dive bar as the harsh house lights slam on, both elbows on the counter, a brimming shot glass of whisky in each paw, one eyebrow up at us, going nowhere",
       "painterly": true,
-      "negative_extra": "(woman, girl, human, female face, lips, gun, weapon, police, logo:1.6)"
+      "negative_extra": "(woman, girl, human, female face, lips, gun, weapon, police, logo:1.6), (child, toddler, baby, little girl, schoolgirl, doll, party frock, puff sleeves, frills, ankle socks, hair bow, tutu, pinafore, big round baby eyes:1.5), (short skirt, milkshake, drinking straw, baking tray:1.5), (second bear, two bears, small bear, cub, toy held in arms, group:1.5)",
+      "guard": "grown"
     },
     "90": {
       "name": "Cougar Carol",
       "name_gag": "Cougar Carol is a cougar on the prowl, shot like big game on safari",
-      "medium": "telephoto safari wildlife documentary photograph",
+      "medium": "telephoto safari documentary photograph",
       "medium_detail": "long-lens compression, heat haze, tall golden savannah grass in the foreground",
       "styles": [],
       "palette": [
@@ -1228,37 +1239,41 @@
         "acacia olive",
         "sunset pink"
       ],
-      "fur": "wine-red slightly over-stuffed plush fur",
-      "outfit": "leopard-print silk robe and big gold hoop earrings",
+      "fur": "wine-red slightly over-stuffed plush fur, grey muzzle, silver-streaked at the temples",
+      "outfit": "floor-length leopard-print robe and big gold hoop earrings",
       "prop": "a glass of red wine",
       "setting": "a flat rock under an acacia tree on the open savannah",
       "lighting": "late golden-hour sun",
-      "camera": "telephoto from far away through tall grass, the bear small on the right third",
-      "pose": "lounging on the rock on the prowl, eyeing a younger plush teddy over her sunglasses",
-      "gag": "a wine-red stuffed plush teddy bear toy with round plush ears and button eyes in a leopard-print silk robe and gold hoops, lounging on a savannah rock on the prowl, eyeing a younger plush teddy over her sunglasses, a glass of red wine",
+      "camera": "telephoto from across the plain, the bear large in the middle third, alone on the rock",
+      "pose": "sitting upright alone on a savannah rock with her legs crossed",
+      "gag": "one single middle-aged wine-red plush teddy bear with a grey muzzle and silver-streaked temples, in a floor-length leopard-print robe belted shut and gold hoops, sitting upright alone on a savannah rock with her legs crossed, lowering her sunglasses to look straight at the viewer, a glass of red wine in her paw",
       "painterly": false,
-      "negative_extra": "(woman, model, lady, female face, human legs:1.6)"
+      "negative_extra": "(woman, model, lady, female face, human legs, bare thighs, cleavage, lingerie, pin-up:1.6), (second bear, two bears, small bear, cub, toy held in arms, group:1.5), (big cat, lioness, baby animal, soft toy on her arm:1.4)",
+      "guard": "grown"
     },
     "91": {
       "name": "Walk of Shame",
-      "name_gag": "Walk of Shame: the long sunrise walk home, cone hat and all",
-      "medium": "1980s Japanese city-pop anime illustration",
-      "medium_detail": "cel shading, pastel sunrise sky gradient, glossy highlights",
+      "name_gag": "Walk of Shame: the long sunrise walk home from her own divorce party, heels in one paw",
+      "medium": "1980s Japanese city-pop airbrush illustration",
+      "medium_detail": "flat graphic shapes, long shadows, hard sunrise light",
       "styles": [],
       "palette": [
         "Sunrise peach",
         "lavender",
-        "sky pink"
+        "camel"
       ],
-      "fur": "dishevelled beige stitched fur",
-      "outfit": "last night's sparkly party dress and a trailing feather boa",
-      "prop": "a traffic cone worn as a party hat and a half-eaten kebab",
-      "setting": "an empty city zebra crossing at sunrise between skyscrapers",
-      "lighting": "pastel sunrise gradient, cel shading",
+      "fur": "dishevelled beige stitched fur, grey muzzle",
+      "outfit": "a long camel trench coat hanging open over a black cocktail dress, big dark sunglasses, smudged red lipstick",
+      "prop": "a pair of black stiletto heels dangling from one paw and a half-eaten kebab in the other",
+      "setting": "an empty pedestrian crossing at sunrise, bare concrete walls, shuttered blank shopfronts",
+      "lighting": "hard low sunrise, long blue shadows",
       "camera": "street-level walking toward camera",
-      "pose": "doing a sheepish strut across the zebra crossing, hair a mess, a taxi receipt stuck to her foot",
-      "gag": "a dishevelled beige plush teddy bear in last night's sparkly party dress and feather boa doing a sheepish strut across an empty city zebra crossing at sunrise, a traffic cone on her head as a party hat, a half-eaten kebab in one paw",
-      "painterly": true
+      "pose": "trudging over an empty pedestrian crossing at sunrise",
+      "gag": "one single tall broad middle-aged beige plush teddy bear with a grey muzzle, in a long camel trench coat over a black cocktail dress and big dark sunglasses, trudging over an empty pedestrian crossing at sunrise, black stiletto heels dangling from one paw, a half-eaten kebab in the other",
+      "painterly": true,
+      "negative_extra": "(child, toddler, baby, little girl, schoolgirl, doll, party frock, puff sleeves, frills, ankle socks, hair bow, tutu, pinafore, big round baby eyes:1.5), (anime girl, kawaii, chibi, moe, big head, slim child body:1.4), (shop sign, billboard, neon sign, taxi, number plate, pedestrians:1.5), (party hat, traffic cone, cone hat, birthday:1.5), (second bear, two bears, small bear, cub, toy held in arms, group:1.5)",
+      "guard": "grown",
+      "guard_eyes": "eyes hidden behind big dark sunglasses, a heavy brow above them"
     },
     "92": {
       "name": "Spiked Punchbowl",
@@ -1346,24 +1361,26 @@
     },
     "96": {
       "name": "Quickie Quinn",
-      "name_gag": "Quickie Quinn: a lean hot-pink plush teddy bear sprinting out of a storeroom door at incredible speed, holding up a stopwatch",
+      "name_gag": "Quickie Quinn: a lean hot-pink plush barmaid sprinting out of a storeroom at incredible speed, stopping her own stopwatch",
       "medium": "Italian Futurism painting",
-      "medium_detail": "dynamic speed lines, repeated overlapping motion, fragmented planes, energy",
+      "medium_detail": "dynamic speed lines, fragmented planes, energy",
       "styles": [],
       "palette": [
         "Hot pink",
         "speed orange",
         "steel grey"
       ],
-      "fur": "hot-pink lean fur",
-      "outfit": "no clothes, bare plush fur",
-      "prop": "polka-dot hair bow",
+      "fur": "hot-pink lean long-limbed fur, grey muzzle",
+      "outfit": "a black bartender's waistcoat, white shirt with the sleeves rolled, black trousers, long black necktie flying over her shoulder",
+      "prop": "a big silver stopwatch",
       "setting": "storeroom doorway fractured into speed planes",
       "lighting": "dynamic orange speed lines",
       "camera": "diagonal motion",
-      "pose": "sprinting out of a storeroom door at incredible speed",
-      "gag": "a lean hot-pink plush teddy bear sprinting out of a storeroom door at incredible speed, holding up a stopwatch, her hair bow askew, her body repeated in multiple overlapping motion copies, a mop and buckets spinning in her wake",
-      "painterly": true
+      "pose": "sprinting out of a storeroom door at incredible speed, holding up a silver stopwatch",
+      "gag": "one single tall lean middle-aged hot-pink plush teddy bear with a grey muzzle and a heavy dark brow, in a black bartender's waistcoat, black trousers and a long black necktie flying over her shoulder, sprinting out of a storeroom door at incredible speed, holding up a silver stopwatch, her sleeves and waistcoat tails smeared into long speed lines, a mop and buckets spinning in her wake",
+      "painterly": true,
+      "negative_extra": "(child, toddler, baby, little girl, schoolgirl, doll, party frock, puff sleeves, frills, ankle socks, hair bow, neck bow, ribbon, tutu, pinafore, big round baby eyes:1.5), (second bear, two bears, small bear, cub, repeated figure, clones, row of bears, group:1.5)",
+      "guard": "grown"
     },
     "97": {
       "name": "Backseat Benny",
@@ -1672,26 +1689,26 @@
     },
     "ck-rita": {
       "name": "Regular Rita",
-      "name_gag": "Regular Rita is such a regular that her stool is stitched into the pub's sampler",
-      "medium": "hand-stitched cross-stitch sampler",
-      "medium_detail": "visible X stitches on linen, wooden embroidery hoop edge, fabric weave texture",
-      "styles": [
-        "Mk Cross Stitching"
-      ],
+      "name_gag": "Regular Rita is such a regular that the pub had her embroidered and hung behind the bar",
+      "medium": "dense thread-painted embroidery portrait on dark linen",
+      "medium_detail": "satin-stitch fur, knotted thread for the perm, thread direction catching the light",
+      "styles": [],
       "palette": [
         "thread teal",
-        "cherry red",
-        "linen white"
+        "deep red",
+        "linen black"
       ],
-      "fur": "curvy russet fur stitched in russet thread",
-      "outfit": "cherry-red cardigan and a pearl necklace",
-      "prop": "her own reserved bar stool with a blank brass plaque",
-      "setting": "a cosy stitched pub corner with a dartboard and empty stools",
-      "lighting": "flat embroidery, no shadows",
-      "camera": "centred sampler composition inside an oval hoop",
-      "pose": "perched on her reserved stool with legs crossed, toasting with a cocktail and a raised eyebrow",
-      "gag": "a curvy russet plush teddy bear in a cherry-red cardigan perched on her reserved bar stool with legs crossed, toasting with a cocktail and a raised eyebrow",
-      "painterly": true
+      "fur": "stout russet fur stitched in russet thread, grey muzzle, tight silver perm",
+      "outfit": "deep red cardigan over a white blouse buttoned to the neck, long dark tweed skirt, glasses on a chain, a string of pearls",
+      "prop": "a pint of black stout with a thick cream head",
+      "setting": "a snug pub corner in dark thread, a brass bar rail, one worn leather-topped stool that is hers",
+      "lighting": "low warm bar light worked in gold thread",
+      "camera": "waist up, her head and shoulders filling the picture edge to edge",
+      "pose": "sat square at the bar, elbow on the counter, lifting a pint of black stout with a raised eyebrow",
+      "gag": "one stout seventy-year-old russet plush teddy bear with a grey muzzle, a tight silver perm and glasses on a chain, in a deep red cardigan and pearls, sat square at the bar, elbow on the counter, lifting a pint of black stout with a raised eyebrow",
+      "painterly": true,
+      "negative_extra": "(child, toddler, baby, little girl, schoolgirl, doll, party frock, puff sleeves, frills, ankle socks, hair bow, tutu, pinafore, big round baby eyes:1.5), (short skirt, white socks, mary jane shoes, nursery, sampler, alphabet, hearts, cherries, embroidery hoop:1.5), (second bear, two bears, small bear, cub, toy held in arms, group:1.5)",
+      "guard": "grown"
     },
     "ck-tabitha": {
       "name": "Tabitha",
@@ -1802,26 +1819,26 @@
     },
     "hd-lap": {
       "name": "Lap-Line Lola",
-      "name_gag": "Lap-Line Lola: kicking off a satin slipper as a crowd of plush teddy courtiers in powdered wigs gasp behind their fans",
-      "medium": "Rococo pastel painting",
-      "medium_detail": "frothy powdered pinks and blues, gilded swirls, flirtatious garden mood",
-      "styles": [
-        "Rococo"
-      ],
+      "name_gag": "Lap-Line Lola: planted on the garden swing like it is her bar stool, large gin in paw, and nobody else is getting a turn",
+      "medium": "candlelit 18th-century garden oil painting",
+      "medium_detail": "loose feathery brushwork, gilded scrollwork, lantern-lit dusk, deep greens and old rose",
+      "styles": [],
       "palette": [
         "Rose gold",
-        "powder blue",
-        "cream"
+        "claret",
+        "moss green"
       ],
-      "fur": "rose-gold chubby fur",
-      "outfit": "frilly pink dress, satin slipper",
-      "prop": "gilded swing",
-      "setting": "powder-blue garden with teddy courtiers",
-      "lighting": "frothy pastel daylight",
-      "camera": "low, looking up at the swing, the bear filling the upper frame",
-      "pose": "kicking off a satin slipper as a crowd of plush teddy courtiers in powdered wigs gasp behind their fans",
-      "gag": "a chubby rose-gold stuffed plush teddy bear toy in a frilly powder-blue dress on a gilded flower swing in a Fragonard garden, kicking off a satin slipper as a crowd of plush teddy courtiers in powdered wigs gasp behind their fans",
-      "painterly": true
+      "fur": "rose-gold fur gone silver-grey round the muzzle and brows, stout and thickset",
+      "outfit": "a long claret velvet evening gown with a high neck, reading glasses low on her nose, pearl earrings",
+      "prop": "a large stemmed goblet of gin with a lemon slice",
+      "setting": "a walled rose garden at dusk with paper lanterns, a gilded swing on thick ropes, a row of empty gin glasses on the wall",
+      "lighting": "warm lantern light against blue dusk",
+      "camera": "eye level, three-quarter length, the bear large and square to the viewer",
+      "pose": "sitting four-square on a gilded garden swing that hangs dead still",
+      "gag": "one stout middle-aged rose-gold plush teddy bear with a silver-grey muzzle and reading glasses low on her nose, in a long claret velvet evening gown, sitting four-square on a gilded garden swing that hangs dead still, the heavy velvet skirt falling straight down over her legs, one arm hooked round the rope, glaring over her reading glasses, a large stemmed goblet of gin in her paw",
+      "painterly": true,
+      "negative_extra": "(child, toddler, baby, little girl, schoolgirl, doll, party frock, puff sleeves, frills, ankle socks, hair bow, tutu, pinafore, big round baby eyes:1.5), (second bear, two bears, small bear, cub, toy held in arms, group:1.5), (pastel pink, baby blue, cherub, putto, garden statue, onlookers, party balloons:1.5), (swinging high, legs kicked out, bare legs, flying slipper, ruffled rococo dress, petticoat, bar stool:1.5)",
+      "guard": "grown"
     },
     "hd-bree": {
       "name": "Bridesmaid Bree",
@@ -1846,24 +1863,27 @@
     },
     "hd-honour": {
       "name": "Maid of Honour",
-      "name_gag": "Maid of Honour: in a maid's apron and crooked tiara lying face down negotiating with an ornate carpet",
+      "name_gag": "Maid of Honour: one speech, one bottle, and face down on the top table by nine",
       "medium": "Dutch blue-and-white delftware tile painting",
-      "medium_detail": "glazed ceramic, cobalt brushwork on white, a grid of tiles",
+      "medium_detail": "glazed ceramic, cobalt brushwork on white, one large scene painted across a panel of plain tiles",
       "styles": [],
       "palette": [
         "Cobalt blue",
         "glaze white",
         "pale yellow"
       ],
-      "fur": "pale-yellow rumpled fur",
-      "outfit": "frilly apron, crooked tiara",
-      "prop": "empty glass",
-      "setting": "tiled cobalt carpet and sky",
+      "fur": "pale-yellow rumpled fur, grey round the muzzle, heavy-set",
+      "outfit": "a long plain cobalt satin bridesmaid gown, reading glasses pushed up on her brow",
+      "prop": "an empty champagne bottle on its side",
+      "setting": "a wedding banquet hall, a long top table with toppled glasses and a cold dinner",
       "lighting": "glazed ceramic shine",
-      "camera": "floor level",
-      "pose": "in a maid's apron and crooked tiara lying face down negotiating with an ornate carpet",
-      "gag": "a rumpled pale yellow plush teddy bear in a maid's apron and crooked tiara lying face down negotiating with an ornate carpet, one paw raised to make a point, an empty glass rolling away",
-      "painterly": true
+      "camera": "eye level across the table, her head and shoulders large",
+      "pose": "asleep in a banquet chair, slumped forward over the top table with her cheek on the tablecloth, one arm flung out across it",
+      "gag": "one heavy-set middle-aged pale-yellow plush teddy bear with a grey muzzle and reading glasses pushed up on her brow, in a long plain satin bridesmaid gown, eyes shut, mouth open, asleep in a banquet chair, slumped forward over the top table with her cheek on the tablecloth, one arm flung out across it, one high-heeled shoe standing among the plates, an empty champagne bottle on its side",
+      "painterly": true,
+      "negative_extra": "(child, toddler, baby, little girl, schoolgirl, doll, party frock, puff sleeves, frills, ankle socks, hair bow, tutu, pinafore, big round baby eyes:1.5), (tiara, princess, apron, sitting on the floor, chin in paws:1.5), (second bear, two bears, small bear, cub, toy held in arms, group:1.5), (awake, open eyes:1.5), (separate little picture on each tile, corner motifs, many small figures:1.5)",
+      "guard": "grown",
+      "guard_eyes": "eyes shut under heavy stitched lids"
     },
     "hd-petra": {
       "name": "Private-Dance Petra",
@@ -1972,7 +1992,7 @@
     },
     "lo-last-pour": {
       "name": "Last Pour Lola",
-      "name_gag": "Last Pour Lola: bowling a full cocktail down a long polished bowling lane like a bowling ball",
+      "name_gag": "Last Pour Lola: league night, and she has just bowled the cocktail shaker instead of the ball",
       "medium": "1950s atomic-age bowling alley photograph",
       "medium_detail": "boomerang shapes, polished wooden lanes, retro chrome",
       "styles": [],
@@ -1981,15 +2001,17 @@
         "atomic turquoise",
         "copper"
       ],
-      "fur": "copper plush fur",
-      "outfit": "atomic starburst dress",
-      "prop": "cocktail shaker",
-      "setting": "50s bowling alley with boomerang murals",
+      "fur": "copper plush fur, grey muzzle, stocky",
+      "outfit": "a two-tone turquoise and copper bowling shirt with a blank back, black slacks, bowling shoes",
+      "prop": "a tall copper cocktail shaker sliding down the lane",
+      "setting": "a 1950s bowling alley with boomerang murals, pint glasses standing as pins",
       "lighting": "polished lane reflections",
-      "camera": "low down the lane",
-      "pose": "bowling a full cocktail down a long polished bowling lane like a bowling ball",
-      "gag": "a copper plush teddy bear bowling a full cocktail down a long polished bowling lane like a bowling ball, the drink racing toward a set of pins made of empty glasses, her follow-through pose perfect",
-      "painterly": false
+      "camera": "from beside the foul line, the bear large in the foreground",
+      "pose": "down on one knee at the foul line just after the release, one arm still up, eyes narrowed",
+      "gag": "one single stocky middle-aged copper plush teddy bear bowler with a grey muzzle, in a two-tone bowling shirt and black slacks, down on one knee at the foul line just after the release, one arm still up, eyes narrowed, a tall copper cocktail shaker sliding away down the polished lane towards a triangle of pint glasses standing as pins",
+      "painterly": false,
+      "negative_extra": "(child, toddler, baby, little girl, schoolgirl, doll, party frock, puff sleeves, frills, ankle socks, hair bow, tutu, pinafore, big round baby eyes:1.5), (skirt, dress, sundress, sash, neckerchief, skipping, hopping:1.5), (second bear, two bears, small bear, cub, toy held in arms, group:1.5), (three arms, third arm, extra paws, extra legs, duplicate face:1.5)",
+      "guard": "grown"
     },
     "lo-on-the-house": {
       "name": "On the House Hope",
@@ -2680,26 +2702,27 @@
     },
     "78": {
       "name": "Bar-Top Baptism",
-      "name_gag": "Bar-Top Baptism: dunked in the good stuff and born again, bandages floating off",
+      "name_gag": "Bar-Top Baptism: born again at the beer tap, foam for a halo, the week's sticking plasters washing off him",
       "kind": "special",
-      "medium": "stainless-steel bar baptism photograph",
-      "medium_detail": "foam cascading, glossy fur, neon reflections on steel",
+      "medium": "high-speed splash photograph on a stainless-steel bar",
+      "medium_detail": "beer and foam frozen mid-splash, wet fur, neon reflections on steel",
       "styles": [],
       "palette": [
         "Hot pink",
         "stainless silver",
         "lime green"
       ],
-      "fur": "lime green",
-      "outfit": "old bandages and sticking plasters peeling away",
-      "prop": "an overflowing glass beer pitcher used as a font",
+      "fur": "soaked lime-green fur gone grey at the muzzle, broad shoulders, heavy belly",
+      "outfit": "a soaked white work shirt, wide braces and a tie pulled loose, old sticking plasters peeling off",
+      "prop": "a tall chrome beer tap running over",
       "setting": "gleaming stainless-steel bar top against a dark tiled wall",
       "lighting": "hot pink and white neon tubes",
       "camera": "50mm at bar height",
-      "pose": "rising out of the foam with a foam halo",
-      "gag": "dunked into an overflowing beer-pitcher font by a solemn plush preacher in a clerical collar, the battered bear rising born again with bandages floating away and his fur suddenly plump and glossy",
+      "pose": "arms flung wide in triumph while a tall chrome beer tap pours over his head",
+      "gag": "one single big broad middle-aged lime-green plush teddy bear in a soaked white work shirt, braces and a loosened tie, sat on a steel bar top, arms flung wide in triumph while a tall chrome beer tap pours over his head, the foam standing up round it like a halo, old sticking plasters washing off him",
       "painterly": false,
-      "negative_extra": "wooden bar, bottle shelves, amber light, human face"
+      "negative_extra": "(second bear, two bears, small bear, cub, toy held in arms, group:1.5), (priest, clerical collar, bath tub, bear inside a glass, bear inside a jug:1.5), (three arms, third arm, extra paws, extra legs, duplicate face:1.5), wooden bar, bottle shelves, amber light, human face",
+      "guard": "grown"
     },
     "32": {
       "name": "Premature Detonation",
@@ -3206,6 +3229,286 @@
       "gag": "fanning exactly four playing cards in bed at dawn while four unsent paper planes lie crashed around her, one kissed in lipstick",
       "painterly": false,
       "negative_extra": "wooden bar, bottle shelves, amber light, human face"
+    },
+    "lg-cuddle": {
+      "name": "Counterfeit Cuddle",
+      "kind": "trap",
+      "name_gag": "Counterfeit Cuddle: a magnifying glass finds shoddy stitching and a hurry-made tag",
+      "medium": "pawn-shop loupe photograph",
+      "medium_detail": "harsh loupe circle, loose thread, price stub",
+      "styles": [],
+      "palette": [
+        "loupe brass",
+        "thread grey",
+        "stub cream"
+      ],
+      "fur": "faded bargain fur",
+      "outfit": "no clothes, a hurry-made tag on one arm",
+      "prop": "a brass loupe over shoddy stitching",
+      "setting": "pawn-shop counter under a loupe",
+      "lighting": "hard loupe spotlight",
+      "camera": "macro through the loupe",
+      "pose": "arm held still while the loupe hunts the seam",
+      "gag": "a faded plush teddy arm under a brass loupe, shoddy stitching and a hurry-made tag in the circle",
+      "painterly": false
+    },
+    "lg-betrayal": {
+      "name": "Sudden Betrayal",
+      "kind": "trap",
+      "name_gag": "Sudden Betrayal: an ornate dagger with a teddy pommel in a velvet cushion",
+      "medium": "boudoir chiaroscuro oil",
+      "medium_detail": "one hard lamp, drifting feathers, wet velvet",
+      "styles": [],
+      "palette": [
+        "dagger steel",
+        "cushion wine",
+        "lamp gold"
+      ],
+      "fur": "cushion-wine fur",
+      "outfit": "no clothes",
+      "prop": "an ornate dagger with a teddy pommel",
+      "setting": "velvet chaise under one hard lamp",
+      "lighting": "single hard lamp",
+      "camera": "low close on the blade",
+      "pose": "dagger standing in the cushion",
+      "gag": "an ornate dagger with a small teddy pommel plunged into a wine velvet cushion, feathers drifting",
+      "painterly": true
+    },
+    "lg-butler": {
+      "name": "Butler Bear",
+      "name_gag": "Butler Bear: stiff in a candlelit hall with a silver tray and one ear on a closed door",
+      "medium": "candlelit manor portrait",
+      "medium_detail": "oil glaze, tall candles, closed oak door",
+      "styles": [],
+      "palette": [
+        "ink coat",
+        "silver tray",
+        "candle gold"
+      ],
+      "fur": "ink black formal fur",
+      "outfit": "butler coat and white gloves",
+      "prop": "a polished silver tray",
+      "setting": "candlelit manor hall",
+      "lighting": "tall candle gold",
+      "camera": "full figure, slight low angle",
+      "pose": "standing stiff, one ear turned to a closed door",
+      "gag": "an ink-black adult plush teddy in a butler coat holding a silver tray, one ear turned toward a closed door",
+      "painterly": true
+    },
+    "lg-duke": {
+      "name": "Debaucherous Duke",
+      "name_gag": "Debaucherous Duke: slumped on a banquet chair amid overturned goblets",
+      "medium": "debauched court oil painting",
+      "medium_detail": "loose brush, wine rings, undone waistcoat",
+      "styles": [],
+      "palette": [
+        "burgundy fur",
+        "wine red",
+        "banquet cream"
+      ],
+      "fur": "burgundy regal fur",
+      "outfit": "duke coat, waistcoat undone",
+      "prop": "an overturned wine goblet",
+      "setting": "banquet chair after the party",
+      "lighting": "dying chandelier",
+      "camera": "seated three-quarter",
+      "pose": "slumped, goblet tipped",
+      "gag": "a burgundy adult plush teddy in a duke coat, waistcoat undone, slumped on a banquet chair amid overturned goblets",
+      "painterly": true
+    },
+    "lg-bodyguard": {
+      "name": "Fluffy Bodyguard",
+      "name_gag": "Fluffy Bodyguard: filling a club doorway, velvet rope slack beside him",
+      "medium": "club-door sodium photograph",
+      "medium_detail": "sodium glare, suit shoulders, slack rope",
+      "styles": [],
+      "palette": [
+        "slate fur",
+        "suit black",
+        "rope crimson"
+      ],
+      "fur": "slate massive fur",
+      "outfit": "dark suit and glasses",
+      "prop": "a slack velvet rope",
+      "setting": "club doorway at night",
+      "lighting": "sodium door glare",
+      "camera": "low, filling the door",
+      "pose": "arms folded, blocking the door",
+      "gag": "a slate adult plush teddy in a dark suit and glasses filling a club doorway, arms folded, a velvet rope slack beside him",
+      "painterly": false
+    },
+    "lg-knight": {
+      "name": "Knight of the Boudoir",
+      "name_gag": "Knight of the Boudoir: charging a bedroom doorway on a hobby horse, visor up",
+      "medium": "boudoir heraldry panel",
+      "medium_detail": "flat heraldic colour, gold leaf edge, visor up",
+      "styles": [],
+      "palette": [
+        "silver fur",
+        "plate blue",
+        "door rose"
+      ],
+      "fur": "silver gallant fur",
+      "outfit": "bright plate, visor up",
+      "prop": "a hobby horse",
+      "setting": "bedroom doorway",
+      "lighting": "hall torch",
+      "camera": "charging toward the door",
+      "pose": "charging on the hobby horse, visor up",
+      "gag": "a silver adult plush teddy in bright plate charging through a bedroom doorway on a hobby horse, visor up",
+      "painterly": true
+    },
+    "lg-consort": {
+      "name": "The Consort",
+      "name_gag": "The Consort: offering a comforting paw, a purse of coins open on the chaise",
+      "medium": "allowance portrait pastel",
+      "medium_detail": "soft pastel, open purse, chaise cushion",
+      "styles": [],
+      "palette": [
+        "honey blonde fur",
+        "purse green",
+        "chaise peach"
+      ],
+      "fur": "honey blonde well-kept fur",
+      "outfit": "well-dressed jacket",
+      "prop": "an open purse of coins",
+      "setting": "chaise with a purse on the cushion",
+      "lighting": "soft window",
+      "camera": "seated portrait",
+      "pose": "offering a comforting paw",
+      "gag": "a honey-blonde adult plush teddy in a well-dressed jacket offering a comforting paw, a purse of coins open on the chaise",
+      "painterly": true
+    },
+    "lg-lord": {
+      "name": "Lord of Indulgence",
+      "name_gag": "Lord of Indulgence: lounging on a pillow throne, grapes and coins spilling",
+      "medium": "throne-room decadence oil",
+      "medium_detail": "heavy impasto, spilling coins, pillow throne",
+      "styles": [],
+      "palette": [
+        "gold cream fur",
+        "coin yellow",
+        "grape violet"
+      ],
+      "fur": "gold cream overstuffed fur",
+      "outfit": "open silk robe",
+      "prop": "a pillow throne",
+      "setting": "throne room of pillows",
+      "lighting": "warm feast light",
+      "camera": "lounging wide",
+      "pose": "lounging, grapes in one paw",
+      "gag": "a gold-cream adult plush teddy lounging on a throne of pillows, grapes and coins spilling around him",
+      "painterly": true
+    },
+    "lg-wretch": {
+      "name": "Whispering Wretch",
+      "name_gag": "Whispering Wretch: rising from a discard pile, chains slack, whispering",
+      "medium": "discard-pile etching",
+      "medium_detail": "crosshatch, slack chains, face-down cards",
+      "styles": [],
+      "palette": [
+        "soot grey fur",
+        "chain iron",
+        "card back green"
+      ],
+      "fur": "soot grey gaunt fur",
+      "outfit": "slack chains",
+      "prop": "slack chains",
+      "setting": "heap of face-down cards",
+      "lighting": "single low lamp",
+      "camera": "rising from the pile",
+      "pose": "half buried, whispering",
+      "gag": "a soot-grey adult plush teddy half buried in a discard pile of face-down cards, slack chains, whispering",
+      "painterly": true
+    },
+    "lg-stiff": {
+      "name": "A Stiff Drink",
+      "kind": "special",
+      "name_gag": "A Stiff Drink: one swallow, every hair on end, and a paw that will not let go of the rail",
+      "medium": "dark bar-rail product photograph",
+      "medium_detail": "single ice cube, no label, wet rail",
+      "styles": [],
+      "palette": [
+        "amber liquor",
+        "rail black",
+        "ice clear"
+      ],
+      "fur": "dark charcoal fur gone grey at the muzzle, broad shoulders, heavy belly, the fur on his head standing straight up",
+      "outfit": "a rumpled dinner jacket, dress shirt open at the collar, bow tie hanging undone",
+      "prop": "a crystal tumbler of amber liquor",
+      "setting": "dark bar with a polished brass rail along the front",
+      "lighting": "low bar lamp",
+      "camera": "85mm across the bar",
+      "pose": "one paw clamped on the brass bar rail and the other lifting a crystal tumbler of amber liquor",
+      "gag": "one single big broad middle-aged charcoal plush teddy bear alone at a dark bar in a rumpled dinner jacket with his bow tie hanging undone, one paw clamped on the brass bar rail and the other lifting a crystal tumbler of amber liquor, the fur on his head standing straight up from the first swallow, one eye squeezed shut",
+      "painterly": false,
+      "negative_extra": "(second bear, two bears, small bear, cub, toy held in arms, group:1.5), (bear behind the glass, bear inside a glass, giant glass:1.4), (three arms, third arm, extra paws, extra legs, duplicate face:1.5), bottle label, human face",
+      "guard": "grown"
+    },
+    "lg-remark": {
+      "name": "A Pointed Remark",
+      "kind": "trap",
+      "name_gag": "A Pointed Remark: a quill dripping one dark drop onto a folded note",
+      "medium": "writing-desk ink photograph",
+      "medium_detail": "spreading blot, folded note, still quill",
+      "styles": [],
+      "palette": [
+        "ink black drop",
+        "note ivory",
+        "desk oak"
+      ],
+      "fur": "no fur, the quill only",
+      "outfit": "no clothes",
+      "prop": "a quill dripping one dark drop",
+      "setting": "writing desk",
+      "lighting": "desk lamp",
+      "camera": "close on the blot",
+      "pose": "drop falling onto the note",
+      "gag": "a quill dripping one dark drop onto a folded note, the blot spreading across the paper",
+      "painterly": false
+    },
+    "lg-hush": {
+      "name": "Hush Money",
+      "kind": "special",
+      "name_gag": "Hush Money: a suitcase of button coins open on a hotel bed",
+      "medium": "hotel-bed overhead photograph",
+      "medium_detail": "open case, sliding coins, tied ribbon",
+      "styles": [],
+      "palette": [
+        "coin brass",
+        "sheet white",
+        "ribbon red"
+      ],
+      "fur": "no fur, coins only",
+      "outfit": "no clothes",
+      "prop": "a suitcase of button coins",
+      "setting": "hotel bed",
+      "lighting": "flat hotel light",
+      "camera": "overhead",
+      "pose": "case open, coins sliding",
+      "gag": "a suitcase overflowing with button coins and a tied ribbon, open on a hotel bed, coins sliding onto the sheet",
+      "painterly": false
+    },
+    "lg-dominator": {
+      "name": "Velvet Dominator",
+      "name_gag": "Velvet Dominator: standing over a velvet chair, one paw raised to halt you",
+      "medium": "velvet command portrait",
+      "medium_detail": "deep velvet, raised paw, arranged room",
+      "styles": [],
+      "palette": [
+        "deep violet fur",
+        "velvet black",
+        "chair plum"
+      ],
+      "fur": "deep violet tall fur",
+      "outfit": "velvet coat",
+      "prop": "a velvet chair",
+      "setting": "arranged velvet room",
+      "lighting": "hard side light",
+      "camera": "low, looking up",
+      "pose": "standing, one paw raised to halt",
+      "gag": "a deep-violet adult plush teddy in a velvet coat standing over a velvet chair, one paw raised to halt you",
+      "painterly": false
     }
   }
 }

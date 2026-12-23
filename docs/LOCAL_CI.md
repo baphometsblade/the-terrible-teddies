@@ -16,8 +16,8 @@ with `--no-functions`, then job `functions` (`needs: migrate`) with
 `--no-migrations`. **It starts by itself** on every push to `main` that
 touches `supabase/migrations/**`, `supabase/functions/**`,
 `supabase/config.toml`, `scripts/deploy-supabase.sh`, the workflow file or one
-of the forty-five `src/` files listed under its `on.push.paths`, and by hand from
-the Actions tab (`workflow_dispatch`). Those forty-five are the `src/` code the
+of the forty-six `src/` files listed under its `on.push.paths`, and by hand from
+the Actions tab (`workflow_dispatch`). Those forty-six are the `src/` code the
 deployed functions bundle (the match engine and the card tables it deals from,
 the Pub Brawl views, lines and timing, the replay codec, the daily reward table,
 the login streak, the season catalogue, and what `verify-house-reward` replays a
@@ -51,7 +51,7 @@ means locked. The two cases differ:
   merge blocker when the local script has passed. Nothing reaches Supabase from
   a merge: the database and the functions go out by hand, with
   `npm run deploy:supabase` below. That includes a merge that changes only one
-  of the forty-five `src/` files and no migration (`npm run deploy:supabase --
+  of the forty-six `src/` files and no migration (`npm run deploy:supabase --
   --no-migrations`): the web client goes live from the same merge, so skipping
   it leaves the new rules in the browser over the old ones on the server.
 - **Running.** The checks run on the pull request, and a merge that touches the
@@ -227,7 +227,9 @@ On Debian/Ubuntu: `sudo apt-get install postgresql-client`.
 The local equivalent of `.github/workflows/deploy-supabase.yml`. It reads the
 project's migration history from the Supabase Management API, applies the
 migration files newer than `BASELINE=20261107160000` that the history does not
-list, then deploys the Edge Functions.
+list, then deploys the Edge Functions. A file with a line starting `-- HOLD:` has to
+wait for the site and the functions, so it is named and left alone until you
+pass `--include-held`.
 
 - Files at or before `BASELINE` are never touched: they were applied by hand
   before the workflow existed, partly through `supabase/bootstrap.sql`, which
@@ -307,7 +309,7 @@ limit GitHub / team admin access accordingly.
 1. Run `npm run ci:local` and keep the pass summary. A `[skip] migrations` line
    is not a pass of that step.
 2. If the change adds or edits a file under `supabase/migrations/` or
-   `supabase/functions/`, or edits one of the forty-five `src/` files the deploy
+   `supabase/functions/`, or edits one of the forty-six `src/` files the deploy
    workflow lists under `on.push.paths` (the code the functions bundle), run
    `npm run deploy:supabase -- --dry-run` and read it (it lists migrations only,
    so a change to `src/` alone shows nothing to apply and still needs the

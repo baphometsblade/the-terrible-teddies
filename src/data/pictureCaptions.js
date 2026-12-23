@@ -86,9 +86,9 @@ export const PICTURE_CAPTIONS = Object.freeze({
   86: 'The sign is blank. She likes you to come up with your own word.', // Safe-Word Sandy
   87: 'The third setting is ‘fast’. He asked if there was a fourth. He always does.', // Afterparty Andre
   88: 'It isn’t the length of the receipt. It’s how many people say they’ve handled it.', // Open-Tab Omar
-  89: 'She got on the tray herself. Table six ordered chips and has stopped asking for them.', // Last-Call Lana
-  90: 'The small leopard came free with the robe. The third divorce cost considerably more.', // Cougar Carol
-  91: 'Her divorce party. It started Friday. This is Sunday, and the hat outlasted the shoes.', // Walk of Shame
+  89: 'House lights on, stools up, one in each paw. She’s never once finished before closing.', // Last-Call Lana
+  90: 'She’s not hiding. The gazelles are forty, divorced and know exactly where she drinks.', // Cougar Carol
+  91: 'Her divorce party. It started Friday. This is Sunday, and the kebab is the rebound.', // Walk of Shame
   92: 'The ladle is in his hand. The punch is still being stirred.', // Spiked Punchbowl
   93: 'The pill is the size of the mistake. The mistake is still in the shower.', // The Morning After
   94: 'The phone is a boot. It only rings after midnight, and it’s never about shoes.', // Booty Call
@@ -110,14 +110,14 @@ export const PICTURE_CAPTIONS = Object.freeze({
   'hd-shot': 'Most of it missed. Four bridesmaids have offered to clean her up, none with a towel.', // Shot-Glass Shannon
   'hd-lap': 'Fifty-one, twice divorced. The swing was in the settlement.', // Lap-Line Lola
   'hd-bree': 'She caught the bouquet. She also caught the groom’s eye, belt and brother.', // Bridesmaid Bree
-  'hd-honour': 'Fully glazed, wipes clean, and on her front by nine. The tile is nice too.', // Maid of Honour
+  'hd-honour': 'Fully glazed, wipes clean, and face down by nine. The tile is nice too.', // Maid of Honour
   'hd-petra': 'The rule is no touching. The rule is for you. She wrote it.', // Private-Dance Petra
   'hd-bride': 'She wore white. The vicar coughed. Three of the ushers had to sit down.', // The Bride Says So
   'hd-luxe': 'The jacket came off in the first verse. There are eleven verses.', // Last-Dance Luxe
   // Last Orders
   'lo-velvet-rope': 'The view through the hole. She says you’re smaller than you sounded.', // Velvet Rope Vera
   'lo-two-for-one': 'One in each hand and neither spilling. It’s why she gets invited to couples’ nights.', // Two-for-One Tess
-  'lo-last-pour': 'Leg up, wrist loose, and the whole back row goes down for her at once.', // Last Pour Lola
+  'lo-last-pour': 'One knee down, wrist loose, and the whole back row goes down for her at once.', // Last Pour Lola
   'lo-on-the-house': 'On the house, literally. Ask her about ‘on the bins’ and ‘on the bonnet’.', // On the House Hope
   'lo-firm-hand': 'Batteries not included. He finds that hurtful. He has never needed them.', // Firm Hand Frankie
   'lo-sorry-mate': 'He has offered to pull the spines out one by one. With his teeth, if it helps.', // Sorry Mate Mack
@@ -158,6 +158,20 @@ export const PICTURE_CAPTIONS = Object.freeze({
   'xm-mistletoe': 'He asked for one on each cheek. That’s the top two done.', // Mistletoe Mandy
   'xm-list': 'The scroll is one man’s December. She has asked him to attend in person.', // The Naughty List
   'xm-santa': 'The sack’s still full. He says he’s been saving it since last Christmas.', // Sleazy Santa
+  // The legacy wave
+  'lg-cuddle': 'Exhibit C. Customs opened every seam and found a smaller, angrier bear inside.', // Counterfeit Cuddle
+  'lg-betrayal': 'Two blades, one chair and no witnesses. The throw has asked for both their numbers.', // Sudden Betrayal
+  'lg-butler': 'The candles aren’t for dinner. He’ll ask how hot, how slow and whose chest.', // Butler Bear
+  'lg-duke': 'Table for one. The other four are under the cloth, seeing to the second course.', // Debaucherous Duke
+  'lg-bodyguard': 'The chain was a condition of the job. It was his condition. He keeps the spare key.', // Fluffy Bodyguard
+  'lg-knight': 'That isn’t the lance. He turned it himself, sanded it twice and brought his own oil.', // Knight of the Boudoir
+  'lg-consort': 'The jacket stays on. The trousers were never booked. The bag is charged separately.', // The Consort
+  'lg-lord': 'The painter begged him to put something on. He chose the necklace.', // Lord of Indulgence
+  'lg-wretch': 'Strip poker. He lost the shirt on the first hand and has been losing on purpose since.', // Whispering Wretch
+  'lg-stiff': 'The ice is fake. So is the confidence. Both wear off at about the same time.', // A Stiff Drink
+  'lg-remark': 'The nib is tiny. It’s what she wrote about his that ended the marriage.', // A Pointed Remark
+  'lg-hush': 'All in coins, and all still warm. The bank hasn’t asked where the dancer kept them.', // Hush Money
+  'lg-dominator': 'Velvet shows every handprint. That’s how he keeps count.', // Velvet Dominator
 });
 
 /** The line under a card's picture, or '' for a card with none. */

@@ -22,7 +22,7 @@ is the Stripe setup, for as long as Stripe is selling.
 | --- | --- | --- | --- |
 | Web client | `src/`, `public/`, `api/`, `vercel.json` | A Vercel build of `main` | At the merge, if the Vercel project builds `main` by itself (`docs/LOCAL_CI.md` says it may not; then `npx vercel --prod`). Variables are read at build time. |
 | Database | `supabase/migrations/` | `npm run deploy:supabase`, the Deploy Supabase workflow, or the SQL editor | Only when one of those runs. |
-| Edge functions | `supabase/functions/` | The same script and workflow, or `npx supabase functions deploy <name>` | Same. The Pub Brawl, replay and reward functions bundle files from `src/` (the match engine, the house fight engine and its deal, deck rules, replay codec, season catalog), so a change there is a function change. The workflow starts for forty-five of those `src/` files (part A); a script run by hand always deploys all thirteen. |
+| Edge functions | `supabase/functions/` | The same script and workflow, or `npx supabase functions deploy <name>` | Same. The Pub Brawl, replay and reward functions bundle files from `src/` (the match engine, the house fight engine and its deal, deck rules, replay codec, season catalog), so a change there is a function change. The workflow starts for forty-six of those `src/` files (part A); a script run by hand always deploys all thirteen. |
 | Function secrets | none, never in git | Dashboard, Edge Functions, Secrets, or `npx supabase secrets set` | By hand. |
 | Pub Brawl clock | `supabase/migrations/20261214235900_pvp_timeout_cheap_cron.sql` and `supabase/ops/pub_brawl_schedule.sql` | The migration schedules the jobs where `pg_cron` is installed. The ops file, in the SQL editor, does it (and enables `pg_cron` and `pg_net`) where it is not | The jobs with the migration. The Vault secrets by hand either way (part D). |
 
@@ -126,8 +126,8 @@ have to check, possibly two more for the database and the functions.
 want it to or not.** `.github/workflows/deploy-supabase.yml` runs on a push to
 `main` that changes `supabase/migrations/**`, `supabase/functions/**`,
 `supabase/config.toml`, `scripts/deploy-supabase.sh`, the workflow file itself or
-one of forty-five files under `src/`, and from the Actions tab's "Run workflow"
-button. The forty-five are the files the functions bundle when they deploy (the
+one of forty-six files under `src/`, and from the Actions tab's "Run workflow"
+button. The forty-six are the files the functions bundle when they deploy (the
 match engine and the card tables it deals from, the Pub Brawl views, lines and
 timing, the replay codec, the daily reward table, the login streak and the
 season catalogue, and what `verify-house-reward` replays a fight with: the house
@@ -167,7 +167,7 @@ the paragraphs above are what happens at the merge. Either way, do parts B to F
 before merging. With Actions working, its run on the merge then finds every
 migration already recorded, skips them, and redeploys the functions you
 deployed a few minutes earlier. While it stays locked, a later change to one of
-the forty-five `src/` files reaches the functions only when you run
+the forty-six `src/` files reaches the functions only when you run
 `npm run deploy:supabase -- --no-migrations` yourself (`docs/LOCAL_CI.md`, "Merge
 rule").
 
@@ -794,10 +794,12 @@ npm run deploy:supabase -- --no-functions   # applies the migrations; stops at t
 The dry-run prints `Project:`, `Baseline:`, `Already recorded on the project: N
 migration name(s).`, one `skip <file> (already applied)` or `would apply <file>`
 per file after the baseline, and `Dry-run: N migration(s) would be applied. None
-were posted.` Expect 14 `skip` lines and 31 `would apply` lines; each of the 31
+were posted.` Expect 14 `skip` lines, 33 `would apply` lines and one `hold`
+line: this series' 31, and the legacy wave's two that go in the same run and the
+one that waits ("The first legacy wave", below). Each of them
 that the project's history already lists (B1, B3b) is one more `skip` and one
 fewer `would apply`. Anything else is a question to answer first (B1): on a
-project that holds `main`'s seven it is 21 `skip` and 24 `would apply`, and the
+project that holds `main`'s seven it is 21 `skip` and 26 `would apply`, and the
 table under "`sync_battle_result` is defined by four files" says what to do. The
 real run prints `apply <file>` per file and `Applied N migration(s).`. It stops
 at the first answer that is not a 2xx, so a failure leaves the earlier files
@@ -814,9 +816,10 @@ never post a file out of order or twice by hand without checking. The 31 can be
 run again together, in filename order: run that way over a scratch database that
 already held them, they raised nothing and changed nothing in its catalogue.
 One file alone from the middle is not always harmless. Run alone over a
-scratch database holding all 30 (the 31st, `20261222130200`, and the eighth row
+scratch database holding all 30 (the 31st, `20261222130200`, and the seventh row
 below were read, not replayed), eight of them put an older body of a function
-back and the other 23 changed nothing:
+back and the other 23 changed nothing. The last two rows came with the legacy
+wave, after that count:
 
 | Run alone | Puts an older body back over |
 | --- | --- |
@@ -827,10 +830,12 @@ back and the other 23 changed nothing:
 | `20261215120000` | `ladder_book_result`, over the one `20261215130000` fixes (until then, every verified ladder result fails) |
 | `20261215200000` | `get_player_save`, `put_player_save` and `project_uploaded_save`, over the ones `20261222120000` defines |
 | `20261214235900` | `private.pvp_timeout_due`, over the one `20261222130200` defines (the gate skips the matchmaker's minute again until it is run) |
+| `20261222120000`, once the legacy wave's `20261222125000` is in | `project_uploaded_save`, without the shortcuts the server has sold (until `20261222125000` is run again) |
+| `20261212170000`, once the legacy wave's `20261222140000` is in | `publish_ghost`, with the deck limit back at 200 (until `20261222140000` is run again) |
 
 So repeat a range in order that runs through the file that supersedes each of
-these (the whole series, to `20261222130200`, always does), and never one of
-these eight by itself. Older files cannot be run again at all (B2).
+these (the whole series, to `20261222140000`, always does), and never one of
+these files by itself. Older files cannot be run again at all (B2).
 
 **The SQL editor instead.** Open each file and paste it whole, in filename
 order, with `begin;` on the line above and `commit;` below, so that it lands as
@@ -1067,7 +1072,7 @@ quick and loses nothing.
   workflow redeploys all thirteen functions from `main`, unattended, on the next
   push to `main` that changes `supabase/migrations/**`, `supabase/functions/**`,
   `supabase/config.toml`, `scripts/deploy-supabase.sh`, the workflow file or any
-  of the forty-five `src/` files it lists (part A), and on any manual run, so it
+  of the forty-six `src/` files it lists (part A), and on any manual run, so it
   puts the wave's functions back, the two gates included. A change to one of
   those `src/` files is enough, with no change under `supabase/`. Until `main`
   and the project agree, either revert the wave's function changes on `main` too,
@@ -1108,7 +1113,7 @@ quick and loses nothing.
   | `export_my_data` | `20261212150300_export_my_data_complete` without the economy's two sections, or `20261107150000_platform_growth` before the wave |
   | `follow_player` | `20261107140000_social_room` |
   | `create_gang` | `20261107140000_social_room` (the 170000 rule goes) |
-  | `publish_ghost` | `20261107130000_social_ladder` (the 170000 rule goes) |
+  | `publish_ghost` | `20261107130000_social_ladder` (the 170000 rule goes; then run `20261222140000` again, or its deck limit goes back to 200 too) |
   | `pvp_rate` | `20261205191000_atomic_rate_limits` |
   | `pvp_open_match`, `pvp_open_direct` | `20261110130000_pvp_matches` |
   | `replay_allowed`, `replay_feed`, `replay_star`, `replay_prune`, `replay_summary` | `20261110160000_match_replays` (`replay_share` was also replaced by `140000`, then by `140100`) |
@@ -1348,7 +1353,7 @@ first fights paid by `verify-house-reward`.
 - [ ] B1 to B10 run; stop conditions clear; B3b shows no row `t t f` or `t f f` (or you ran those files' current text by hand); you know which of `main`'s seven the project holds
 - [ ] Backups looked at (G)
 - [ ] Secrets set (E): `PAYMENT_PROVIDER` if Stripe sells, `DENO_ENV`, `ALLOWED_ORIGIN`, and `PVP_CRON_SECRET` only if the clock does not run yet (D)
-- [ ] Dry-run read (C): 14 skips, 31 to apply (one more skip and one fewer to apply for each of the 31 the history already lists); everything it lists applied in one run
+- [ ] Dry-run read (C): 14 skips, 33 to apply and one hold (one more skip and one fewer to apply for each file the history already lists); everything it lists applied in one run
 - [ ] Migrations applied; stage 1 passes (F), B3's row for `20261222130000` included
 - [ ] Functions deployed, all thirteen; stage 2 passes, `verify-house-reward` included
 - [ ] Clock scheduled, or already running (D); stage 3 passes
@@ -1456,7 +1461,7 @@ CLI. That leaves three things only you can do:
 is, a red or missing check on GitHub is not a code failure and not a reason to
 hold a merge: `npm run ci:local` is the gate. Fixing billing turns every
 workflow back on, including the one that deploys to Supabase on a push to
-`main` that changes any of the paths in part A (one of the forty-five `src/` files
+`main` that changes any of the paths in part A (one of the forty-six `src/` files
 is enough). Decide your answer to the item above first, and read part A before
 the first merge after the lock lifts.
 
@@ -1536,7 +1541,8 @@ Unpublishing leaves the player on the weekly board (`ladder_players` has no
 opt-out), and a ticket already open, for up to 45 minutes, still settles. The
 saved greeting (the taunt a challenger hears when they sit down) is lost when a
 deck is unpublished, because it lives on the deck's row. `publish_ghost` also
-checks a deck's shape only (ten cards, ids 1 to 200, at most two of each), never
+checks a deck's shape only (ten cards, ids 1 to 225, or 1 to 200 before
+`20261222140000`, at most two of each), never
 that the player owns them: a ladder deck can be any list of that shape. Pub
 Brawl is the one place ownership is checked against a ledger the server keeps
 (below); `verify-house-reward` checks the player's side of a fight against the
@@ -1679,9 +1685,6 @@ list and decide.
   time.
 - The push runtime's `channel.subscribe()` has no status callback, so a failed
   Realtime subscription for the in-app toast is silent.
-- `npm run art:generate` and `art:manifest` run `vite-node`, which is not a
-  dependency (no lockfile entry, nothing in `node_modules/.bin`): they fail until
-  it is installed. Declaring it adds a dependency.
 
 **Account deletion and match history.** Deleting an account clears its seats,
 queue row, invites, saves, move log, push debounce rows and ladder rival
@@ -1782,6 +1785,49 @@ this file: part D's per-function deploys, `secrets set`, the curl probes and the
 `tt_functions_url` in Vault. The Deploy Supabase workflow reads the repository
 secret `SUPABASE_PROJECT_REF`; change it too, or its next run (a push that
 changes one of the paths in part A, or a manual one) deploys to the old project.
+
+### The first legacy wave (thirteen `lg-` cards)
+
+Three files, written after the December wave and named after it. In this order:
+
+1. `20261222125000_sold_shortcuts_on_read.sql` and
+   `20261222140000_deck_ids_to_225.sql`. Neither touches a stored row. The
+   first needs `20261222120000_save_allowance.sql` in before it (it redefines a
+   function from that file and calls others). The second needs nothing: it runs
+   over the `publish_ghost` from before the December wave or the one from it.
+2. The client (a merge).
+3. A redeploy of `pvp-queue`, `pvp-invite`, `pvp-action`, `pvp-timeout`,
+   `replay` and `verify-house-reward`, which bundle the card tables.
+4. `20261222140100_legacy_wave_pack_catalog.sql`, last. It puts the cards in
+   packs, and a page still running the older build drops a card it does not
+   know while the server counts it as owned. It is marked `-- HOLD:`, so
+   `scripts/deploy-supabase.sh` and the workflow name it (`hold <file>`) and
+   leave it alone; `--include-held` applies it.
+
+The December wave's dry-run (part C) counts these three: two `would apply` lines
+for step 1 and one `hold` line for step 4.
+
+A tab opened before step 2 has none of these cards, and could not build a fight
+that dealt it one. So a page says in its deal request which card waves it has
+(`waves`, `LEGACY_WAVE` in `src/data/legacyWave.js`), and `verify-house-reward`
+leaves the wave out of the crew it deals to a page that does not.
+
+`20261222140000` raises the highest card id a deck may hold, 200 to 225, inside
+whatever body of `publish_ghost` and `pvp_deck_ok` the project has. If
+`20261212170000_reserved_names_gangs_and_decks.sql` is applied after it, that
+file puts 200 back and a deck holding one of these cards can no longer be put on
+the bar: run `20261222140000` once more (it changes nothing where 225 is already
+in). `20261222125000` stands the same way to `20261222120000_save_allowance.sql`,
+which defines `project_uploaded_save` before it. That one needs care on a project
+where `20261222120000` was run by hand and is missing from the history (B1): the
+script applies it again, so run `20261222125000` once more after that. A run of
+the script over a project that lacks all four is in the right order. The check:
+
+```sql
+select position('> 225' in pg_get_functiondef('public.publish_ghost(integer[], text)'::regprocedure)) > 0 as ghost,
+       position('> 225' in pg_get_functiondef('public.pvp_deck_ok(integer[])'::regprocedure)) > 0 as brawl,
+       position('convenience_unlocks' in pg_get_functiondef('public.project_uploaded_save(uuid, jsonb)'::regprocedure)) > 0 as shortcuts;
+```
 
 ### Cloud saves and the server-side rank (`20261023000000_cloud_saves_and_rank.sql`)
 
@@ -1999,7 +2045,7 @@ functions needs what, and which take `--no-verify-jwt`. The standing rules:
   each pulls in more (the engine reaches `src/components/GameBoard/turn.js`,
   `src/utils/battleUtils.js`, `src/lib/arrivals.js`, `src/lib/fatigue.js` and
   others), and a change to any of those counts too.
-- The workflow (part A) starts for exactly forty-five of those `src/` files, the
+- The workflow (part A) starts for exactly forty-six of those `src/` files, the
   whole of what the functions bundle, and `src/utils/deployScripts.test.js`
   fails the unit run, naming the file, when a function starts importing a
   `src/` file that list lacks. While Actions runs, a merge that changes one of

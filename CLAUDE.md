@@ -39,15 +39,14 @@ and takes `--no-install`, `--quick`, `--skip-e2e` and `--step NAME`
 (`docs/LOCAL_CI.md`). `deploy:supabase` is described under Deploy and drift
 guards.
 
-`art:tokens` needs `pip install tokenizers` and is not in CI (it downloads a
+`art:tokens` needs `pip install 'tokenizers<1'` and is not in CI (it downloads a
 model). Run it after editing any `scene` in `src/data/cardArt.js`: CLIP
 silently discards everything past 77 tokens, and what it drops is the tail of
 the prompt — exactly where the staging and the visual punchline live. The
 script pins the text encoding as UTF-8 on purpose; decoding the em-dash each
 prompt uses as cp1252 inflates counts by ~4 tokens and invents overruns that
-are not there. `art:generate` and `art:manifest` call `vite-node`, which neither
-`package.json` nor `package-lock.json` declares, so on a clean install they stop
-with `vite-node: not found`; declaring it is an open owner decision.
+are not there. `art:generate`, `art:manifest` and `cards:catalog` run through
+`vite-node`, a dev dependency.
 
 `art:og` and `art:icons` draw from the game itself (index.css's backdrop, the
 Baloo 2 wordmark, shipped card art; `scripts/brand/`), photographed in
@@ -2386,6 +2385,14 @@ picks up automatically, falling back to emoji when a file is missing.
 `scripts/art-monitor.mjs` serves a live progress dashboard, forced on during
 any run. Full details in `public/cards/README.md`.
 
+`src/lib/combat/catalog.js` and `src/data/cardRarity.js` are generated from
+`ALL_CARDS` (`npm run cards:catalog`), because the edge functions replay fights
+and cannot import the store. After any change to a card's name, stats or
+ability, run it and redeploy the functions that import them: `pvp-queue`,
+`pvp-invite`, `pvp-action`, `pvp-timeout`, `replay`, `verify-house-reward`.
+New cards whose picture did not hold up wait in `art/held/legacy-wave.json` with
+the reason; none of them is in the game.
+
 **No figure in a picture may read as a child** (the words beside it are
 adult): no party frocks, ankle socks, pinafores or hair bows, and no small
 second bear held, led or cowering beside a big one. Look at every render at
@@ -2469,7 +2476,7 @@ meets new SQL and functions for as long as that lasts. **Secrets and
 `npm run deploy:supabase`. The workflow runs on `workflow_dispatch` and on a
 push to `main` that touches `supabase/migrations/**`, `supabase/functions/**`,
 `supabase/config.toml`, `scripts/deploy-supabase.sh`, the workflow file or one
-of **45 `src/` files**: the files the functions bundle (last row of the
+of **46 `src/` files**: the files the functions bundle (last row of the
 table below), named one by one and never as `src/**`, so a change to a screen
 deploys nothing, and neither do `supabase/bootstrap.sql` and `supabase/ops/`.
 `deployScripts.test.js` walks the functions' static relative imports (tests
@@ -2487,7 +2494,7 @@ first run after a stretch with no deploy ships every change `main` holds**,
 `create-checkout-session` among them (its deploy closes the Stripe till until
 `PAYMENT_PROVIDER=stripe`). GitHub Actions on this account may be billing-locked
 (`docs/LOCAL_CI.md`): look at the repository's Actions tab before assuming a
-merge reached the project; locked, a change to one of the 45 files is
+merge reached the project; locked, a change to one of the 46 files is
 deployed by hand with `npm run deploy:supabase -- --no-migrations`. `--dry-run`
 posts nothing and lists the migrations the project lacks and every function (it
 cannot say which differ from what is live).
@@ -2674,14 +2681,19 @@ built from the earlier texts left a catalogue equal to a clean build's; a re-run
 over a current catalogue changes nothing). DEPLOYMENT.md (B3b) has the
 transaction wrapper and the recheck.
 
-**The series from `20261212100000` is 31 files**: the wave's 21 above, the seven
+**The series from `20261212100000` is 34 files**: the wave's 21 above, the seven
 that came with the server's economy and the idle clock (`20261214120000`,
 `20261214235900`, `20261215120000`, `20261215130000`, `20261215190000`,
-`20261215200000`, `20261222120000`) and three written when the lines were merged
+`20261215200000`, `20261222120000`), three written when the lines were merged
 (`20261222130000_sync_battle_result_keeps_its_brakes.sql`,
 `20261222130100_export_server_economy.sql`,
-`20261222130200_pvp_timeout_due_sees_the_queue.sql`). The re-run measurement
-above is of the wave's 21 files, not of the 31. Only `sync_battle_result` is
+`20261222130200_pvp_timeout_due_sees_the_queue.sql`), and the first legacy
+wave's three: `20261222125000_sold_shortcuts_on_read.sql`,
+`20261222140000_deck_ids_to_225.sql` and
+`20261222140100_legacy_wave_pack_catalog.sql`, which the script holds until the
+client and functions with those cards are out (DEPLOYMENT.md, "The first legacy
+wave"). The re-run measurement
+above is of the wave's 21 files, not of the 34. Only `sync_battle_result` is
 defined by both lines, and `export_my_data` needed the economy's tables put in,
 which is what the first two do; the third closes a gap the idle clock left in the
 matchmaker's minute. The script applies every file the project's history does not list,
@@ -2717,7 +2729,7 @@ it is applied.
 | Server coin grants and the save's correction: `20261215190000`, `20261215200000`, `20261222120000` | In filename order, in the one run (above). `20261215190000` before a client that calls `claim_daily_bonus`, `claim_morning_bonus` or `extend_coin_doubler`; `20261222120000` before the gem till opens, and only after checking that nobody has bought gems (DEPLOYMENT.md, "Keep what players earn on their account"). `20261215200000` corrects every upload to the ledgers and `20261222120000` gives back what no ledger can know (a day's allowance, and the gem books and first-save marks that follow the save): from `20261215200000` alone the account's copy lacks Battle Pass tiles and challenge, level and plaque rewards, and a second device never sees them. No function redeploys with these. | SQL before the client: a tab still on an old bundle lays the corrected copy over its store and loses what the account could not explain, three seconds after earning it; the new client keeps its own amounts (`settleTill`). Client before the SQL: it degrades to what it was. A missing coin-grant function leaves the local grant (`coinGrantClient.js`), and a save the server does not correct is kept as sent. |
 | Where the two lines meet: `20261222130000` and `20261222130100` (and `20261222130200`, the idle clock above) | In the same run as the files before them, last (their names sort last). No function redeploys with either. `20261222130000` is `sync_battle_result` with both lines' rules; `20261222130100` puts `coin_grant_state`, `timed_coin_grants`, `coin_doubler_spans` and `economy_wallet` in the account file and names `save_tamper_log` as left out. | Without `20261222130000`, a project that took `20261215190000` has no 20-second gap and no ceiling of 200 results a 24-hour window (`scripts/check-migrations.sh` asserts both), and where `20261212110200` runs after `20261215190000` the client's coins are read again and a verified fight is paid twice. Without `20261222130100`, the account file leaves out rows that deleting the account removes (the harness refuses exactly that). |
 | The idle clock: `20261214235900`, then `20261222130200` | After the functions and the two Vault secrets, any time; `20261222130200` sorts after the file it redefines, so one run gives the right body. With `pg_cron` installed the first schedules `pvp-timeout`, `replay-prune` and `cron-detail-prune` itself; otherwise apply `supabase/ops/pub_brawl_schedule.sql`, which also schedules `reward-ticket-prune` and carries the second's body. No function changes: the early return is SQL. | Not exercised out of order. Before the Vault secrets exist, a due match logs `pvp cron vault secrets missing` and is not posted. With `20261214235900` alone the gate skips the matchmaker's minute: two stools whose tabs are hidden stay `waiting` until a tab returns to the front and polls. |
-| Anything an edge function imports from `src/`: the 45 files in the workflow's `on.push.paths` (the engine and what it imports, the card tables it deals from, the replay codec, `pvp/*.js`, `houseEvents.js`, `houseRules.js`, `social/ladder.js`, `dailyRewardTable.js`, `loginStreak.js`, `data/seasonsCatalog.js`, and for `verify-house-reward` the house engine and what it deals and replays with: `houseBattle.js`, `houseDeal.js`, `houseCards.js`, `houseEngine.js`, `ladderDeal.js`, `dailyFight.js`, `opponentAI.js`, `opponentMind.js`, `opponentRoster.js`, `cardRarity.js`, `battleCoins.js`, `teddyTalk.js`, and for `booth-remark` the booth's line filter, `booth.js`, `boothFilter.js` and `boothPrompt.js`; `grep -rn "from .*src/" supabase/functions --include=*.ts --include=*.js`, tests aside, lists the direct imports) | Each function bakes the files in at deploy. The importers are `pvp-queue`, `pvp-action`, `pvp-invite` and `pvp-timeout` (through `_shared/pvp.ts`), `replay` (through `replay/guards.js`), `verify-house-reward` (six direct imports) and `booth-remark` (through `booth-remark/boothGuard.js`); `send-push`, `replay-prune` and the checkout and webhook functions import nothing from `src/`. A merge that changes one of the 45 starts the workflow, which redeploys every function together, so that one version of the code runs; with Actions locked, do it by hand with `npm run deploy:supabase -- --no-migrations`. | From the web client going live until that run has finished (and for good if it stops, the `functions` job never starting after a migration the database refuses) the functions run the code they were deployed with: a retuned engine rule or reward table (and with it K, Pub Brawl's ownership allowance) is not in force on the server, and a replay recorded by one version and walked by the other fails the server's re-walk (`playLog` answers `hash` when the walked hash differs, `incompatible` when `v` differs). A house or ladder fight in flight meets the same split: its log is replayed by the copy of the house engine the function was deployed with, which may refuse a move the client's copy allowed (`illegal`) or end the fight another way, and the replay is what is paid. A changed result for an existing input needs an `ENGINE_VERSION` decision (Pub Brawl, replays) or a `HOUSE_ENGINE_VERSION` one (the house table; the modules it shares with the board and Pub Brawl are not versioned) or an opt-in option that defaults to the old result; an additive export is safe. |
+| Anything an edge function imports from `src/`: the 46 files in the workflow's `on.push.paths` (the engine and what it imports, the card tables it deals from, the replay codec, `pvp/*.js`, `houseEvents.js`, `houseRules.js`, `social/ladder.js`, `dailyRewardTable.js`, `loginStreak.js`, `data/seasonsCatalog.js`, `data/legacyWave.js`, and for `verify-house-reward` the house engine and what it deals and replays with: `houseBattle.js`, `houseDeal.js`, `houseCards.js`, `houseEngine.js`, `ladderDeal.js`, `dailyFight.js`, `opponentAI.js`, `opponentMind.js`, `opponentRoster.js`, `cardRarity.js`, `battleCoins.js`, `teddyTalk.js`, and for `booth-remark` the booth's line filter, `booth.js`, `boothFilter.js` and `boothPrompt.js`; `grep -rn "from .*src/" supabase/functions --include=*.ts --include=*.js`, tests aside, lists the direct imports) | Each function bakes the files in at deploy. The importers are `pvp-queue`, `pvp-action`, `pvp-invite` and `pvp-timeout` (through `_shared/pvp.ts`), `replay` (through `replay/guards.js`), `verify-house-reward` (six direct imports) and `booth-remark` (through `booth-remark/boothGuard.js`); `send-push`, `replay-prune` and the checkout and webhook functions import nothing from `src/`. A merge that changes one of the 46 starts the workflow, which redeploys every function together, so that one version of the code runs; with Actions locked, do it by hand with `npm run deploy:supabase -- --no-migrations`. | From the web client going live until that run has finished (and for good if it stops, the `functions` job never starting after a migration the database refuses) the functions run the code they were deployed with: a retuned engine rule or reward table (and with it K, Pub Brawl's ownership allowance) is not in force on the server, and a replay recorded by one version and walked by the other fails the server's re-walk (`playLog` answers `hash` when the walked hash differs, `incompatible` when `v` differs). A house or ladder fight in flight meets the same split: its log is replayed by the copy of the house engine the function was deployed with, which may refuse a move the client's copy allowed (`illegal`) or end the fight another way, and the replay is what is paid. A changed result for an existing input needs an `ENGINE_VERSION` decision (Pub Brawl, replays) or a `HOUSE_ENGINE_VERSION` one (the house table; the modules it shares with the board and Pub Brawl are not versioned) or an opt-in option that defaults to the old result; an additive export is safe. |
 
 ### Environment Variables
 
