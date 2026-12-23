@@ -436,6 +436,23 @@ describe("Chuck's turn, in a fight the server dealt", () => {
     expect(hurryButton()).not.toBeNull();
   });
 
+  it('is one line from the coach, who rings nothing and does not deny the button beside it', async () => {
+    useGameStore.setState({ firstFightSeen: false });
+    await sitDown(LOSING);
+    await showAll((await endTurn()).beats);
+    const { beats } = await endTurn();
+    for (const beat of beats) {
+      expect(hurryButton()).not.toBeNull();
+      expect(container.querySelector('[data-coach]').dataset.coach).toBe('chuck');
+      expect(container.querySelector('[data-coach-say]').textContent).not.toMatch(/nothing to (press|tap|do)/i);
+      expect(container.querySelector('[data-coach-target], [data-coach-about]')).toBeNull();
+      await advance(beat.wait);
+    }
+    await advance(500);
+    expect(container.querySelector('[data-coach]').dataset.coach).not.toBe('chuck');
+    expect(container.querySelectorAll('[data-coach-target]')).toHaveLength(1);
+  });
+
   it('leaves the keys to a control that has them, and to the question that was asked', async () => {
     await sitDown(LOSING);
     await showAll((await endTurn()).beats);

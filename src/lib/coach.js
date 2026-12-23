@@ -163,7 +163,7 @@ export const COACH_LINES = {
     aside: [house('Anticipation. It is most of the fun.')],
   },
   chuck: {
-    say: "Chuck's turn. Nothing to press, just watch.",
+    say: "Chuck's turn. Just watch.",
     aside: [
       house('He narrates the whole way through. Sorry.'),
       chuck('MY TURN. EYES UP HERE.'),
