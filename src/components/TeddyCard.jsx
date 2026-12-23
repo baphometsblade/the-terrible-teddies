@@ -141,7 +141,7 @@ export const ART_INTRINSIC = {
 // around it owns the tap. Hit-testable, a long-press landed on the image and
 // opened the phone's Save Image / Copy callout instead of reaching the card
 // (draggable={false} only stops a desktop drag).
-export const ArtOrEmoji = ({ teddy, emojiClassName = 'text-3xl', imgClassName = '', variant = 'thumb', sizes = '144px', loading = 'lazy' }) => {
+export const ArtOrEmoji = ({ teddy, emojiClassName = 'text-3xl', imgClassName = '', variant = 'thumb', sizes = '144px', loading = 'lazy', miniBack = true }) => {
   // Track which card id failed at which stage (not a boolean): a reused
   // component instance re-rendered with a different teddy must retry that
   // card's art instead of inheriting the previous card's failure, and a
@@ -165,9 +165,11 @@ export const ArtOrEmoji = ({ teddy, emojiClassName = 'text-3xl', imgClassName = 
   if (!teddy.id || !safeId || heldBack) {
     return <div className={emojiClassName}>{getTeddyEmoji(teddy)}</div>;
   }
-  // Away being redrawn: the back is the picture, and nothing is asked for.
+  // Away being redrawn: the back is the picture, and nothing is asked for. On a
+  // whole card (`miniBack` off) it is drawn at the back's own size: the small
+  // mark, made for a row's thumbnail, was 4px tall on a short phone's table.
   if (pictureIsOut(teddy.id)) {
-    return <CardBack className="absolute inset-0 h-full w-full" mini framed="out" />;
+    return <CardBack className="absolute inset-0 h-full w-full" mini={miniBack} framed="out" />;
   }
   // A Last Orders plate that never arrived still draws. The photo, when the
   // file is there, wins. Both stay behind the age gate above. Every other
@@ -493,7 +495,7 @@ const TeddyCard = ({
   // (GameBoard), and the line across the top would be cut by the next card.
   // A card whose picture is away keeps its name at any zoom: with neither, the
   // table drew the same card back for all of them, and there is no picture
-  // under the name to cover.
+  // under the name to cover, so it grows as far as it must to be read.
   const away = pictureIsOut(teddy.id);
   const showName = (away || !(board && nameless)) && !hideName;
   // Use rarity style if available, otherwise fall back to type style
@@ -576,6 +578,7 @@ const TeddyCard = ({
             teddy={teddy}
             variant={artVariant}
             loading={artLoading}
+            miniBack={false}
             emojiClassName="text-[34px] drop-shadow-[0_2px_4px_rgba(0,0,0,0.5)] -mt-2"
             imgClassName="absolute inset-0 w-full h-full object-cover"
           />
@@ -612,10 +615,10 @@ const TeddyCard = ({
             so it starts at the edge and stops short of the corner the target
             crosshair sits on. */}
         {showName && (
-          <div className={`absolute top-[3px] z-10 ${board ? 'left-[5px] right-[16px]' : cost === undefined ? 'left-[5px] right-[22px]' : 'left-[22px] right-[5px]'}`}>
+          <div className={`absolute top-[3px] z-10 ${board && away ? 'left-[4px] right-[3px]' : board ? 'left-[5px] right-[16px]' : cost === undefined ? 'left-[5px] right-[22px]' : 'left-[22px] right-[5px]'}`}>
             <span
-              className={`block font-display font-extrabold leading-[1.1] text-white break-words ${board && away ? 'line-clamp-3' : 'line-clamp-2'} ${board ? 'text-[10px]' : 'text-[9px]'}`}
-              style={{ textShadow: '0 1px 2px rgba(0,0,0,0.9)', ...(board && away && zoom < 1 ? { fontSize: Math.min(legible(10), 14) } : {}) }}
+              className={`block font-display font-extrabold leading-[1.1] text-white break-words ${board && away ? 'line-clamp-4 hyphens-auto tracking-tight' : 'line-clamp-2'} ${board ? 'text-[10px]' : 'text-[9px]'}`}
+              style={{ textShadow: '0 1px 2px rgba(0,0,0,0.9)', ...(board && away && zoom < 1 ? { fontSize: legible(10) } : {}) }}
               title={teddy.name}
             >
               {teddy.name}
