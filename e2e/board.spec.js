@@ -524,6 +524,22 @@ test.describe('with a mouse and a keyboard', () => {
     await expect(preview(page)).toHaveCount(0);
   });
 
+  // Pressing End Turn takes the mouse off the card being read and the focus
+  // off another in the same moment, and the second used to cancel the first
+  // card's goodbye: its preview then stayed over the whole of Chuck's turn.
+  test('a card read with the mouse closes when End Turn takes the focus off another', async ({ page }) => {
+    await toBattle(page);
+    const held = handCards(page).first();
+    await held.focus();
+    await page.mouse.move(0, 0);
+    await page.locator('[data-field="opponent"]').first().hover();
+    await expect(preview(page)).toBeVisible();
+    await expect(held).toBeFocused();
+    await page.getByRole('button', { name: 'End Turn' }).click();
+    await page.mouse.move(0, 0);
+    await expect(preview(page)).toHaveCount(0, { timeout: 2000 });
+  });
+
   // The preview used to sit over the middle of the felt at every phone width:
   // tabbing to a creature put a 2x card on top of the very card that had the
   // focus (WCAG 2.4.11), and nothing but moving focus took it away (1.4.13).
