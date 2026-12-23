@@ -9,6 +9,7 @@ import { getCurrentSeason } from '@/utils/season';
 import { BATTLE_PASS_REWARDS } from './battlePass';
 import { LEVEL_TRACK } from './levelTrack';
 import { PLAQUES } from './plaques';
+import { STORY_CHAPTERS } from './storyCampaign';
 import { CRAWL_REWARD } from './barCrawl';
 
 const NOW = Date.UTC(2026, 11, 15, 12, 0, 0);
@@ -366,6 +367,9 @@ describe('settleTill: what this device keeps of an answer', () => {
     expect(TILL_REACH.coins).toBeGreaterThan(2 * coins);
     expect(TILL_REACH.gems).toBeGreaterThan(2 * gems);
     expect(TILL_REACH.cardPacks).toBeGreaterThan(2 * packs);
+    // The Back Room's story, on top of all of it.
+    expect(TILL_REACH.coins).toBeGreaterThan(2 * (coins + sum(STORY_CHAPTERS, 'coins')));
+    expect(TILL_REACH.cardPacks).toBeGreaterThan(2 * (packs + sum(STORY_CHAPTERS, 'packs')));
     expect(TILL_REACH.seasonXP).toBeGreaterThan(BATTLE_PASS_REWARDS.at(-1).xpRequired);
     // And what those gems buy.
     const price = (id) => SHOP_ITEMS.find((item) => item.id === id).price;
