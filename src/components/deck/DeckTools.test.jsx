@@ -56,6 +56,17 @@ const type = (el, value) => act(() => {
   el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
 });
 
+// Whether the keydown of an auto-repeat is stopped before it can click, and the
+// first press of it is not.
+const heldEnterIsDropped = (el) => {
+  const pressed = (repeat) => {
+    const e = new KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true });
+    act(() => { el.dispatchEvent(e); });
+    return e.defaultPrevented;
+  };
+  return pressed(true) && !pressed(false);
+};
+
 beforeEach(() => {
   localStorage.clear();
   resetSeasonSnapshot();
@@ -167,6 +178,21 @@ describe('Fill the gaps', () => {
     expect(count()).toBe(7);
   });
 
+  // Chrome clicks a focused button on every auto-repeat of a held Enter, and
+  // the button that filled the deck (or opened the dealer, on an empty one) is
+  // the one that sets it a moment later.
+  it('a held Enter on the bar goes no further than the fill', () => {
+    render();
+    press(button(`Remove ${names(DECK)[0]} from deck`, panel()));
+    press(button(`Remove ${names(DECK)[1]} from deck`, panel()));
+    press(button(`Add ${card(7).name} to deck`));
+    const fill = button(TOOL_LABELS.fill, bar());
+    press(fill);
+    expect(fill.isConnected && fill.textContent).toBe('Set as Current Deck');
+    expect(heldEnterIsDropped(fill)).toBe(true);
+    expect(heldEnterIsDropped(panel().querySelector('[data-deck-primary]'))).toBe(true);
+  });
+
   it('is off once the deck is full, and says so when nothing is left to deal', () => {
     render();
     const fill = button(TOOL_LABELS.fill, panel());
@@ -207,6 +233,36 @@ describe('Undo', () => {
     }
     press(undo());
     expect(count()).toBe(10);
+  });
+
+  // The second click of a double click on a tile lands on the dialog on its way
+  // out, drawn from the render before the first.
+  it('is one step back from a double click on a tile, or on a saved deck', async () => {
+    const shelf = [7, 7, 8, 8, 9, 9, 10, 10, 1, 1];
+    render({ savedDecks: [{ name: 'Shelf', cards: shelf }] });
+    await openDeal();
+    const tile = dialog().querySelector('[data-style="stubborn"]');
+    press(tile);
+    expect(tile.isConnected, 'the dialog is still on its way out').toBe(true);
+    press(tile);
+    await settle();
+    press(button('Shelf', panel()));
+    press(button('Shelf', panel()));
+    await settle();
+    expect(deckRows()).toEqual(names(shelf));
+    press(button(TOOL_LABELS.undo, panel()));
+    await settle();
+    expect(deckRows()).toEqual(dealDeck({ pool: POOL, style: 'stubborn' }).map((c) => c.name));
+    press(button(TOOL_LABELS.undo, panel()));
+    await settle();
+    expect(deckRows()).toEqual(names(DECK));
+    expect(button(TOOL_LABELS.undo, panel()).getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('takes one press for one step, however long Enter is held', () => {
+    render();
+    press(button(`Remove ${card(42).name} from deck`, panel()));
+    for (const undo of host.querySelectorAll('[data-undo]')) expect(heldEnterIsDropped(undo)).toBe(true);
   });
 
   it('a row pressed again on its way out changes nothing', () => {

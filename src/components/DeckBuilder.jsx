@@ -333,8 +333,16 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
   );
 
   // The one way the editor's deck changes, so that every change can be undone.
+  // What it goes back to is the deck as it stands, not as this render had it: a
+  // dialog on its way out still takes the second press of a double click, from
+  // the render before the first. And the same ten over themselves (that press,
+  // or a saved deck loaded twice) is no change, so no step for Undo to spend a
+  // press on.
   const changeDeck = (next, words = null) => {
-    setHistory((past) => [...past.slice(1 - HISTORY_MAX), deck]);
+    const now = deckNow.current;
+    if (!sameDeck(next.map((c) => c.id), now.map((c) => c.id))) {
+      setHistory((past) => [...past.slice(1 - HISTORY_MAX), now]);
+    }
     setDeck(next);
     setPulse(null);
     setNote(words);
@@ -519,6 +527,9 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
     <button
       type="button"
       onClick={setAsCurrent}
+      // On the bar this is what "Fill the gaps" and "Deal me a deck" turn into
+      // under the focus: a held Enter that pressed either goes on to press it.
+      onKeyDown={ignoreKeyRepeat}
       aria-disabled={!canSet || undefined}
       data-deck-primary=""
       className={`${compact ? COMPACT_ACTION : `${ACTION} w-full`} ${canSet ? 'btn-brass' : `cursor-not-allowed text-plush-300 ${WELL}`}`}
@@ -545,11 +556,13 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
 
   // Undo, in the deck panel and in the bar's strip: `label` is how each shows
   // its word. aria-disabled at the end of the road, so the focus of whoever is
-  // stepping back stays on it.
+  // stepping back stays on it. One step a press: there is no way forward again,
+  // and a held Enter walked a whole deck away.
   const undoButton = (label) => (
     <button
       type="button"
       onClick={undo}
+      onKeyDown={ignoreKeyRepeat}
       aria-disabled={history.length === 0 || undefined}
       data-undo=""
       className={`btn-glass inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-bold text-plush-100 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 ${FOCUS_OUTLINE}`}
