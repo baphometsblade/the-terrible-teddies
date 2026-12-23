@@ -210,13 +210,18 @@ export const LEAVE_ASIDE = {
 // `stranded` is a battle whose save another account has taken over since the
 // deal. The board books it for nobody, so it says that, and names no streak:
 // the ones at hand are the other account's.
+//
+// `won` is a fight the server dealt that is won already, with Chuck's last
+// turn still being shown. Leaving books that win, so it says that and names no
+// streak: none ends. One already lost needs no line of its own.
 export const leaveBody = ({
-  leaving = false, practice = false, stranded = false, winStreak = 0, nightlyStreak = 0,
+  leaving = false, practice = false, stranded = false, won = false, winStreak = 0, nightlyStreak = 0,
 } = {}) => {
   const where = { text: practice ? ' You’ll go back to the sign-in screen.' : ' You’ll go back to the menu.' };
   if (stranded) {
     return [{ text: 'Another account has signed in on this device, so this battle counts for nobody.' }, where];
   }
+  if (won) return [{ text: 'You have already won this one, so it counts as a win.' }, where];
   const streaks = [
     winStreak > 0 && `${winStreak}-win streak`,
     nightlyStreak > 0 && `${nightlyStreak}-night Nightly streak`,

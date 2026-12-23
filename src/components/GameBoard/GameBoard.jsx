@@ -3760,6 +3760,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
             // Asked of the store as it is drawn: the sign-in that changes the
             // answer can come from another tab with the question already up.
             stranded={!isOwnersGame(dealtForRef.current, saveOwner)}
+            // What leaving books (recordAbandonment): the state behind Chuck's
+            // turn is the last one before the board has shown it.
+            won={fightRef.current?.phase === 'over' && fightRef.current.winner === 'player'}
             // A ladder brawl is settled on the ladder (settleBrawl) and never
             // touches the win streak, so its loss ends none.
             streak={brawl ? 0 : currentWinStreak}

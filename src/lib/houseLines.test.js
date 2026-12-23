@@ -262,6 +262,18 @@ describe('leaveBody', () => {
     }
   });
 
+  // A fight already won, with Chuck's last turn still being shown, is booked as
+  // the win it is. A save that has changed hands still books nothing.
+  it('says a fight already won is a win, and ends no streak', () => {
+    expect(said({ leaving: true, won: true, winStreak: 4, nightlyStreak: 6 }))
+      .toBe('You have already won this one, so it counts as a win. You’ll go back to the menu.');
+    expect(said({ leaving: true, won: true, practice: true })).toMatch(/counts as a win\. You’ll go back to the sign-in screen\.$/);
+    expect(said({ stranded: true, won: true })).toBe(said({ stranded: true }));
+    for (const practice of [false, true]) {
+      expect(said({ leaving: true, won: true, practice }).length).toBeLessThanOrEqual(LEAVE_BODY_MAX);
+    }
+  });
+
   it('marks the streaks, and only them, for the brass', () => {
     expect(leaveBody({ winStreak: 4, nightlyStreak: 6 }).filter((part) => part.streak).map((part) => part.text))
       .toEqual(['4-win streak', '6-night Nightly streak']);
