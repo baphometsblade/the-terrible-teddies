@@ -70,6 +70,7 @@ vi.mock('../../utils/opponentDeck', async (importOriginal) => {
 });
 
 import GameBoard from './GameBoard';
+import { askForCoach, COACH_KEY } from '@/lib/coach';
 import { useGameStore, LAST_CALL_HP } from '../../stores/gameStore';
 import { celebrate } from '@/lib/celebrate';
 import { QUIPS } from '../../utils/teddyTalk';
@@ -175,19 +176,91 @@ describe('GameBoard', () => {
     expect(plaque().className).not.toMatch(/\binvisible\b/);
   });
 
-  it('walks a first easy fight from Warming Up to the first swing, once', async () => {
-    useGameStore.setState({ difficulty: 'easy', firstFightSeen: false, totalBattles: 0 });
-    await renderBoard({ onBackToMenu: () => {} });
-    const tip = container.querySelector('[data-first-fight]');
-    expect(tip?.getAttribute('data-first-fight')).toBe('warming');
-    const hand = container.querySelector('[data-hand-id]')?.closest('[data-coach-scroll]');
-    expect(hand.contains(tip)).toBe(false);
-    expect(tip.compareDocumentPosition(hand) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(container.querySelectorAll('[data-coach-target]')).toHaveLength(1);
-    const skip = [...container.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Skip');
-    await act(async () => { skip.click(); });
-    expect(container.querySelector('[data-first-fight]')).toBeNull();
-    expect(useGameStore.getState().firstFightSeen).toBe(true);
+  // The coach: what it says is src/lib/coach.js's (and its test's). Here, that
+  // the board hands it the table it is really showing, for the right fights.
+  describe('the coach of the first two fights', () => {
+    const coach = () => container.querySelector('[data-coach]');
+    const beat = () => coach()?.getAttribute('data-coach') ?? null;
+    const meant = () => [...container.querySelectorAll('[data-coach-target]')];
+    const away = () => container.querySelector('[aria-label="Send the coach home for good"]');
+    const rookie = (over) => useGameStore.setState({ firstFightSeen: false, totalBattles: 0, ...over });
+    const kept = () => JSON.parse(localStorage.getItem(COACH_KEY));
+
+    it('opens on the hand, then names a card to play, one ring at a time', async () => {
+      rookie({ currentDeck: [4, 4, 4, 4, 4, 4] });
+      await renderBoard({ onBackToMenu: () => {} }, { keep: false });
+      expect(beat()).toBe('keep');
+      expect(meant()).toEqual([button('Keep hand')]);
+      await keepHand();
+      await act(() => new Promise((resolve) => { setTimeout(resolve, 700); }));
+      expect(beat()).toBe('play');
+      expect(meant()).toHaveLength(1);
+      expect(meant()[0].hasAttribute('data-hand-id')).toBe(true);
+      // Said politely, and only the instruction.
+      const said = coach().querySelector('[role="status"]');
+      expect(said.textContent).toBe('Play Bar-Fight Barry. It costs 1, you have 3.');
+      // In the column above the hand, never inside it.
+      const hand = container.querySelector('[data-hand-id]').closest('[data-coach-scroll]');
+      expect(hand.contains(coach())).toBe(false);
+      expect(coach().compareDocumentPosition(hand) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+      // Do as it says until it has nothing left: the board took every play.
+      for (let i = 0; i < 6 && beat() === 'play'; i += 1) {
+        const before = container.querySelectorAll('[data-field="player"]').length;
+        await act(async () => { meant()[0].click(); });
+        expect(container.querySelectorAll('[data-field="player"]').length).toBe(before + 1);
+      }
+      expect(beat()).toBe('sat');
+      expect(meant()).toEqual([button('End Turn')]);
+      expect(container.querySelectorAll('[data-coach-about]')).toHaveLength(1);
+    });
+
+    it('goes for good with one press, and says where it went', async () => {
+      rookie();
+      await renderBoard({ onBackToMenu: () => {} });
+      await act(async () => { away().click(); });
+      expect(coach()).toBeNull();
+      expect(meant()).toEqual([]);
+      expect(kept()).toMatchObject({ off: true });
+      expect(useGameStore.getState().firstFightSeen).toBe(true);
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      rookie();
+      await renderBoard({ onBackToMenu: () => {} });
+      expect(coach()).toBeNull();
+    });
+
+    it('counts a fight once it is past the opening hand, and stops after two', async () => {
+      rookie();
+      await renderBoard({ onBackToMenu: () => {} }, { keep: false });
+      expect(kept()).toBeNull();
+      await keepHand();
+      expect(kept().fights).toBe(1);
+      await act(async () => root.unmount());
+      // The walk-away booked a loss, and this is the second fight.
+      root = createRoot(container);
+      useGameStore.setState({ totalBattles: 1, firstFightSeen: true });
+      await renderBoard({ onBackToMenu: () => {} });
+      expect(coach()).not.toBeNull();
+      expect(kept().fights).toBe(2);
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      rookie();
+      await renderBoard({ onBackToMenu: () => {} });
+      expect(coach()).toBeNull();
+    });
+
+    it('stays out of a regular\'s fight until How to play asks for it', async () => {
+      useGameStore.setState({ firstFightSeen: true, totalBattles: 61, difficulty: 'hard' });
+      await renderBoard({ onBackToMenu: () => {} });
+      expect(coach()).toBeNull();
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      askForCoach();
+      await renderBoard({ onBackToMenu: () => {} });
+      expect(coach()).not.toBeNull();
+      expect(kept().next).toBe(false);
+    });
   });
 
   it('swaps the opening cards you pick, once, and a kept hand starts the fight', async () => {

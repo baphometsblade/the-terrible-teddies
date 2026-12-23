@@ -1,0 +1,55 @@
+/* The coach's light: a brass ring on the one thing its line means. Coach.jsx
+   puts data-coach-target on that element and takes it off again.
+
+   It is ::before on a card's slot or on a control of the board. Neither uses
+   its own ::before (.foil and .end-turn-ready claim ::after), so nothing is
+   lost under it. The ring breathes with opacity alone, and holds still at full
+   strength when the Animations switch or the system asks for less motion: it is
+   information, so it stays. */
+
+@keyframes coach-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+[data-coach-target]:not(.absolute, .relative) { position: relative; }
+
+[data-coach-target]::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  z-index: 25;
+  pointer-events: none;
+  border-radius: 13px;
+  border: 3px solid #fcd34d;
+  box-shadow: 0 0 0 1px rgba(8, 5, 16, 0.85), 0 0 18px 3px rgba(251, 191, 36, 0.6);
+  animation: coach-breathe 2.2s ease-in-out infinite;
+}
+
+/* Rally is foil, which clips what leaves its box, so its ring goes inside. */
+.foil[data-coach-target]::before { inset: 2px; border-color: #1c1306; box-shadow: none; }
+
+/* The bear a line is about while it points somewhere else ("Ted just sat
+   down... End Turn"): its chip, not a second ring. */
+[data-coach-about] [data-status-chip] > span { box-shadow: 0 0 0 2px #fcd34d, 0 2px 6px rgba(0, 0, 0, 0.6); }
+
+[data-motion="off"] [data-coach-target]::before { animation: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-coach-target]::before { animation: none; }
+}
+
+/* The bar keeps one height for the whole fight, so a longer line never resizes
+   the table under a finger. Two lines of instruction always have room; the
+   aside gets the third where the screen is tall enough to spare it. */
+.coach-bar { height: 3rem; }
+.coach-aside { display: none; }
+
+@media (min-height: 700px) and (max-width: 767px) {
+  .coach-bar { height: 4rem; }
+  .coach-aside { display: block; }
+}
+
+@media (min-width: 768px) {
+  .coach-aside { display: block; }
+}
