@@ -10,6 +10,7 @@
 import { LAST_CALL_HP } from '@/stores/gameStore';
 import { PLAYER_MAX_HEALTH } from '@/lib/effects';
 import { houseRuleById } from '@/lib/houseRules';
+import { nightOf } from '@/lib/fightLog';
 
 const pick = (pool, seed) => pool[Math.abs(Math.trunc(Number(seed) || 0)) % pool.length];
 
@@ -164,9 +165,12 @@ export const whenWords = (seconds, now = new Date()) => {
   return `${dayWords(at, now)}, ${at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
 };
 
-/** A night's name, for the busiest one: "Fri 19 Dec". */
+/**
+ * A night's name, for the busiest one: "Fri 19 Dec". Told from the night it is
+ * now, which is still last evening's until the bar shuts (nightOf).
+ */
 export const nightWords = (night, now = new Date()) => {
-  const words = dayWords(night, now);
+  const words = dayWords(night, nightOf(now.getTime() / 1000));
   return words === 'Today' ? 'Tonight' : words === 'Yesterday' ? 'Last night' : words;
 };
 

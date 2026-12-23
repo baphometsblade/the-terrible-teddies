@@ -82,6 +82,15 @@ describe("Player Stats' slate", () => {
     expect(host.querySelector('[data-slate]')).toBeNull();
   });
 
+  // The totals have never counted a ladder fight, and the slate above them does.
+  it('says so when the totals leave out fights that are on the slate', () => {
+    useGameStore.setState({ fightLog: [{ ...fight, m: 'ladder', d: undefined }] });
+    render();
+    const totals = () => [...host.querySelectorAll('h3')].find((h) => h.textContent === 'Rap Sheet').parentElement;
+    expect(totals().textContent).toBe('Rap SheetAll time, ladder apart');
+    expect(host.querySelector('[data-stats-empty]')).toBeNull();
+  });
+
   it('gives a clean slate a way to a fight, when App has given it one', () => {
     const onFight = vi.fn();
     render({ onFight });

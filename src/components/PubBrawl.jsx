@@ -88,9 +88,11 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
 
   const rootRef = useRef(null);
   const titleRef = useRef(null);
-  // The deck this page put on the bar, for the fight log. A match come back to
-  // after a reload does not say which deck it was, and is filed without one.
-  const deckRef = useRef(null);
+  // The decks this page put down, for the fight log: the one it queued with,
+  // and the one an invite was made or taken up with, which stays as it was
+  // while the player does something else. A match come back to after a reload
+  // does not say which deck it was, and is filed without one.
+  const deckRef = useRef({ queue: null, invite: null });
   const viewRef = useRef(null);
   const queueRef = useRef(null);
   const inviteRef = useRef('');
@@ -345,8 +347,8 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       night: over.night,
       // For the fight log. A live turn is one seat's, a turn at home is both.
       turns: Math.ceil((over.turnNumber || 0) / 2),
-      quit: !over.youWon && (over.reason === 'forfeit' || over.reason === 'timeout'),
-      deck: deckRef.current,
+      quit: !over.youWon && over.reason === 'forfeit',
+      deck: deckRef.current[over.kind === 'ladder' ? 'queue' : 'invite'],
     }) || null);
   }, [recordLiveBrawl, playedBy]);
 
@@ -408,7 +410,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     // Sent past a leave that is still out, this one would be undone by it.
     await leaveSent.current;
     say('', '');
-    deckRef.current = deck?.cards || null;
+    deckRef.current.queue = deck?.cards || null;
     const result = await patiently(pvpPost('pvp-queue', { op: 'join', deck: deckIds, name: playerName }));
     unsure.current = result?.error === 'unreachable';
     if (result?.view && keep(result.view)) return;
@@ -463,11 +465,11 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
 
   const createInvite = (kind) => ask('invite', async () => {
     say('', '');
-    deckRef.current = deck?.cards || null;
     const result = await patiently(pvpPost('pvp-invite', {
       op: 'create', deck: deckIds, name: playerName, kind, rule,
     }));
     if (result?.code) {
+      deckRef.current.invite = deck?.cards || null;
       setInvite(result.code);
       setTerms({ rule: houseRuleById(rule).label, deck: deck.name });
       setLinkNote('');
@@ -476,7 +478,9 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
 
   const accept = () => ask('code', async () => {
     say('', '');
-    deckRef.current = deck?.cards || null;
+    // Down before the answer: the socket can bring the table first.
+    const hosting = deckRef.current.invite;
+    deckRef.current.invite = deck?.cards || null;
     const result = await patiently(pvpPost('pvp-invite', {
       op: 'accept', code: codeFrom(code), deck: deckIds, name: playerName,
     }));
@@ -484,7 +488,11 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     if (result?.view && keep(result.view)) {
       setCode('');
       setArrived(false);
-    } else say('code', acceptNotice(result));
+    } else {
+      // Turned away, so an invite of the player's own is still the deck it was.
+      if (result?.ok === false && result.error !== 'unreachable') deckRef.current.invite = hosting;
+      say('code', acceptNotice(result));
+    }
   });
 
   const link = invite ? `${PUBLIC_ORIGIN}/?pub=${invite}` : '';

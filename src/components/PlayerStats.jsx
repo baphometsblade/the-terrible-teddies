@@ -76,7 +76,7 @@ const PlayerStats = ({ onClose, onFight = null, session = null }) => {
     playerName, setPlayerName, level, xp, getXPForNextLevel, equippedLine,
     coins, gems, totalWins, totalLosses, currentWinStreak, bestWinStreak,
     totalDamageDealt, totalHealingDone, totalBattles, ownedCards,
-    completedAchievements, equippedAvatar,
+    completedAchievements, equippedAvatar, fightLog,
   } = useGameStore();
   // No session: the list stays empty and replay_mine is not called. Sign-in
   // refetches; sign-out clears. App passes the session it already holds.
@@ -113,6 +113,7 @@ const PlayerStats = ({ onClose, onFight = null, session = null }) => {
   const levels = rankLevels(level);
   const winRate = totalBattles > 0 ? ((totalWins / totalBattles) * 100).toFixed(1) : 0;
   const completion = (ownedCards.length / ALL_CARDS.length) * 100;
+  const laddered = Array.isArray(fightLog) && fightLog.some((fight) => fight?.m === 'ladder');
 
   const [nameError, setNameError] = useState(null);
   const [backRoom, setBackRoom] = useState(false);
@@ -445,8 +446,10 @@ const PlayerStats = ({ onClose, onFight = null, session = null }) => {
                   </ul>
                 </Section>
               )}
-              <Section title="Rap Sheet" note="All time">
-                {totalBattles === 0 && <p data-stats-empty="" className="-mt-1 mb-3 text-sm text-plush-300">No priors. Give it a night.</p>}
+              {/* A ladder fight is on the slate above and has never been in
+                  these totals, so the two are not left to disagree. */}
+              <Section title="Rap Sheet" note={laddered ? 'All time, ladder apart' : 'All time'}>
+                {totalBattles === 0 && !laddered && <p data-stats-empty="" className="-mt-1 mb-3 text-sm text-plush-300">No priors. Give it a night.</p>}
                 <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
                   <StatTile icon={Gamepad2} label="Battles" value={totalBattles.toLocaleString()} />
                   <StatTile icon={Trophy} label="Victories" value={totalWins.toLocaleString()} tone="text-emerald-300" />

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LAST_CALL_HP } from '@/stores/gameStore';
-import { FIGHT_DIFFICULTIES, FIGHT_MODES } from './fightLog';
+import { FIGHT_DIFFICULTIES, FIGHT_MODES, nightOf } from './fightLog';
 import { HOUSE_RULES } from './houseRules';
 import {
   ASIDE_MAX, asideKind, asidesFor, BEAR_LINE_MAX, BEAR_LINES, DIFFICULTY_LABELS, EMPTY_SLATE, FIGHT_ASIDES, fightWords,
@@ -101,6 +101,14 @@ describe('one fight, in plain words', () => {
     expect(whenWords(at(2025, 11, 14, 21, 0), now)).toMatch(/2025/);
     expect(nightWords(new Date(2026, 11, 20), now)).toBe('Tonight');
     expect(nightWords(new Date(2026, 11, 19), now)).toBe('Last night');
+  });
+
+  it('calls it tonight until the bar shuts, not until midnight', () => {
+    const late = new Date(2026, 11, 21, 0, 40);
+    const fought = new Date(2026, 11, 20, 22, 10).getTime() / 1000;
+    expect(nightWords(nightOf(fought), late)).toBe('Tonight');
+    expect(nightWords(new Date(2026, 11, 19), late)).toBe('Last night');
+    expect(nightWords(nightOf(fought), new Date(2026, 11, 21, 5, 0))).toBe('Last night');
   });
 });
 
