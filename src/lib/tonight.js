@@ -12,12 +12,13 @@
 // store import, because the store is what pays.
 
 import { challengeProgress, challengesReady, allClearReady, ALL_CLEAR_BONUS } from '../stores/challenges';
+import { getCurrentSeason } from '../utils/season';
 import { listOf, passOf, readyRewards } from './battlePass';
 import { albumAttention, bookOf } from './collectionBook';
 import { starSetReady, starringUnlocked } from './cardStars';
 import { liveNightlyStreak, localDateKey, nightlyReturn } from './dailyFight';
 import { morningAfterDue, MORNING_AFTER } from './morningAfter';
-import { openAllowed } from './packEconomy';
+import { EARNED_OPENS_PER_DAY, openAllowed } from './packEconomy';
 import { visibleChallenges } from './questReroll';
 import { backRoomReady, openNight } from './backRoomReady';
 
@@ -180,8 +181,9 @@ export const tileBadges = (facts) => {
   };
   if (facts.packs.open > 0) out.packs = { badge: `${facts.packs.open} to open`, accent: true };
   // Held, with the day's opens used up: Card Packs will not open one until
-  // tomorrow, so the tile does not ask to be tapped for it.
-  else if (facts.packs.held > 0) out.packs = { badge: `${facts.packs.held} tomorrow`, accent: false };
+  // tomorrow, so the tile does not ask to be tapped for it, and says how many
+  // of them tomorrow will open.
+  else if (facts.packs.held > 0) out.packs = { badge: `${Math.min(facts.packs.held, EARNED_OPENS_PER_DAY)} tomorrow`, accent: false };
   return out;
 };
 
@@ -299,15 +301,18 @@ export const tonightList = (facts) => tonightAll(facts).slice(0, TONIGHT_MAX);
 // ---------------------------------------------------------------- the clock
 
 /**
- * What the facts depend on the clock for: the day, and the night that is on.
+ * What the facts depend on the clock for: the day, the night that is on, and
+ * the season the pass is in (which turns at midnight UTC, not the player's).
  * While this is the same, a later reading says nothing new.
  */
-export const nightKey = (now = new Date()) => `${now.toDateString()}|${openNight({}, now)?.id ?? ''}`;
+export const nightKey = (now = new Date()) => (
+  `${now.toDateString()}|${openNight({}, now)?.id ?? ''}|${getCurrentSeason(now).key}`
+);
 
 /**
- * Milliseconds until nightKey next changes: midnight, or the hour a night
- * starts or ends. Found by asking the events table hour by hour, so its hours
- * are written nowhere else.
+ * Milliseconds until nightKey next changes: midnight, the hour a night starts
+ * or ends, or the end of the season. The nights are found by asking the events
+ * table hour by hour, so its hours are written nowhere else.
  */
 export const msToNextNight = (now = new Date()) => {
   const key = nightKey(now);
@@ -317,5 +322,7 @@ export const msToNextNight = (now = new Date()) => {
     at.setHours(at.getHours() + 1);
     if (nightKey(at) !== key) break;
   }
-  return Math.max(1000, at.getTime() - now.getTime());
+  // The season can turn on the half hour, where the clock is set to one.
+  const next = Math.min(at.getTime(), getCurrentSeason(now).endDate.getTime());
+  return Math.max(1000, next - now.getTime());
 };

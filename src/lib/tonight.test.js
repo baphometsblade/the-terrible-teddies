@@ -15,6 +15,7 @@ import {
   TONIGHT_QUIP_MAX, TONIGHT_SUB, TONIGHT_TITLE_MAX, menuFacts, msToNextNight, nightKey, nightTerms,
   payWords, tileBadges, tonightAll, tonightList, worthOf,
 } from './tonight';
+import { getCurrentSeason } from '@/utils/season';
 
 const get = () => useGameStore.getState();
 const at = (y, m, d, h = 12, min = 0) => new Date(y, m - 1, d, h, min);
@@ -289,6 +290,11 @@ describe('agrees with the tiles, and with the screens', () => {
     // More held than a whole day will open, from a fresh day.
     useGameStore.setState({ cardPacks: 40, earnedOpensDay: YESTERDAY, earnedOpensToday: 7 });
     expect(facts().packs).toEqual({ held: 40, open: EARNED_OPENS_PER_DAY });
+    // And with today's used up, the tile promises what tomorrow will open: it
+    // said "40 tomorrow", and "10 to open" in the morning.
+    useGameStore.setState({ earnedOpensDay: TODAY, earnedOpensToday: EARNED_OPENS_PER_DAY });
+    const tomorrow = facts(at(2026, 12, 3)).packs.open;
+    expect(tileBadges(facts()).packs).toEqual({ badge: `${tomorrow} tomorrow`, accent: false });
   });
 
   it('offers no night the room only previews, and the party while it is on', () => {
@@ -394,5 +400,24 @@ describe('the clock', () => {
     expect(wake(at(2026, 12, 1, 3))).toEqual(at(2026, 12, 2, 0));
     // Never now, whatever the clock says.
     for (let h = 0; h < 48; h += 1) expect(msToNextNight(at(2026, 12, 2, h, 59))).toBeGreaterThanOrEqual(1000);
+  });
+
+  // The pass's season turns at midnight UTC, whatever the player's own clock
+  // says: ten in the morning in Brisbane, half past five in Kolkata.
+  it('wakes for the season, in the middle of the player\'s day', () => {
+    const realZone = process.env.TZ;
+    try {
+      for (const zone of ['Australia/Brisbane', 'Asia/Kolkata', 'America/Los_Angeles']) {
+        process.env.TZ = zone;
+        const { endDate } = getCurrentSeason(new Date(Date.UTC(2026, 11, 31, 12)));
+        const before = new Date(endDate.getTime() - 60_000);
+        expect(before.toDateString(), zone).toBe(endDate.toDateString());
+        expect(nightKey(endDate), zone).not.toBe(nightKey(before));
+        expect(msToNextNight(before), zone).toBe(60_000);
+      }
+    } finally {
+      if (realZone === undefined) delete process.env.TZ;
+      else process.env.TZ = realZone;
+    }
   });
 });

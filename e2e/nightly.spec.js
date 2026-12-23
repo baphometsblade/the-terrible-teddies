@@ -58,16 +58,20 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('a live streak is on the line on the menu, and the briefing names the next payout', async ({ page }) => {
-  await page.setViewportSize({ width: 320, height: 568 });
   const tile = page.locator('[data-dest="nightly"]');
   const badge = page.locator('#menu-badge-nightly');
 
   // The live streak, and the widest badges the budget allows in each form
   // ("N on the line" up to 99 nights, "N at stake" past it): each on one
-  // line, inside its tile, at the narrowest phone.
-  for (const streak of [58, 99999, LIVE.dailyStreak]) {
+  // line, inside its tile, at the narrowest phone. And at 360, where a tile
+  // takes its full padding, with the text set to its largest: the longest one
+  // ran past the tile's edge there, which cuts it off.
+  for (const [streak, width, textSize] of [
+    [58, 360, 'larger'], [58, 320, 'default'], [99999, 320, 'default'], [LIVE.dailyStreak, 320, 'default'],
+  ]) {
+    await page.setViewportSize({ width, height: 568 });
     const record = { ...LIVE, dailyStreak: streak, dailyBest: streak };
-    await seed(page, record);
+    await seed(page, { ...record, textSize });
     const said = nightlyReturn(record, TONIGHT).badge;
     expect(said).toContain(String(streak));
     expect(said.length).toBeLessThanOrEqual(NIGHTLY_BADGE_MAX);

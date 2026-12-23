@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { createElement, act } from 'react';
+import { createElement, act, Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MotionGlobalConfig } from 'framer-motion';
 import { ALL_CARDS, useGameStore } from '@/stores/gameStore';
@@ -548,6 +548,49 @@ describe('the Back Room tile and the Tonight strip', () => {
     wait(4 * HOUR);
     // Midnight: a gift, a Nightly, and Thursday is Ladies' Night.
     expect(strip(host)).toEqual(['gift', 'nightly', 'night']);
+  });
+
+  // The new day's boards are dealt by the date, and scored on counters only
+  // syncPeriods zeroes. It ran after the paint, so a menu open over midnight
+  // showed "10 challenge rewards due" for a frame, from yesterday's wins, and
+  // the strip grew and shrank around it. What a layout effect puts right is
+  // never painted, so by the end of each commit (when Profiler reports it) the
+  // day has to be the one the boards were dealt for.
+  it('roll the day over before the new boards are painted, on the way in and at midnight', () => {
+    const stale = { claimedChallenges: [], todayWins: 40, todayBattles: 40, todayDamageDealt: 4000, todayCardsPlayed: 400 };
+    useGameStore.setState({ ...stale, dailyStatsDate: new Date(2026, 11, 1).toDateString() });
+    const commits = [];
+    const onRender = () => commits.push([new Date().toDateString(), useGameStore.getState().dailyStatsDate]);
+    const host = render(() => createElement(Profiler, { id: 'menu', onRender }, createElement(MainMenu)));
+    expect(strip(host)).not.toContain('challenges');
+    act(() => { useGameStore.setState(stale); });
+    expect(strip(host)).toContain('challenges');
+    act(() => { vi.advanceTimersByTime(12 * 3_600_000); });
+    expect(strip(host)).not.toContain('challenges');
+    expect(new Set(commits.map(([day]) => day)).size).toBe(2);
+    for (const [day, counted] of commits) expect(counted).toBe(day);
+  });
+
+  // The pass turns over at midnight UTC, which is ten in the morning in
+  // Brisbane: a menu open through it offered the old season's rewards until
+  // the player's own midnight, and the pass behind the line had none of them.
+  it('let go of the old season\'s rewards when the season turns, not at midnight', () => {
+    const realZone = process.env.TZ;
+    process.env.TZ = 'Australia/Brisbane';
+    try {
+      vi.setSystemTime(new Date(2027, 0, 1, 9, 30));
+      useGameStore.setState({
+        seasonKey: getCurrentSeason().key, seasonXP: 3000, lastLoginDate: new Date().toDateString(), dailyKey: localDateKey(),
+      });
+      const host = render(MainMenu);
+      expect(strip(host)).toContain('pass');
+      act(() => { vi.advanceTimersByTime(31 * 60_000); });
+      expect(useGameStore.getState().seasonKey).toBe(getCurrentSeason().key);
+      expect(passChip(host)).toBe(`${countReadyRewards({ seasonXP: 0, claimed: { free: [], premium: [] }, hasPremium: false })} ready`);
+    } finally {
+      if (realZone === undefined) delete process.env.TZ;
+      else process.env.TZ = realZone;
+    }
   });
 
   it('look again when the tab comes back, whatever the timers did while it slept', () => {
