@@ -32,6 +32,8 @@ const accountSave = (over = {}) => ({
   ...stampedOn(new Date()),
   playerName: 'Phone Bear',
   level: 7, xp: 40, totalBattles: 30, totalWins: 20, coins: 4321,
+  // Paid for its twenty wins: what is still owed goes up as a change of its own.
+  completedAchievements: ['first_win', 'win_10'],
   ownedCards: [1, 2, 3, 4, 5, 6, 30, 31, 40, 41, 42, 7, 8, 9, 10, 11, 12],
   currentDeck: [1, 2, 3, 4, 5, 6, 30, 40, 41, 42],
   // 500 gems bought on the phone (its mark), 210 left after spending.

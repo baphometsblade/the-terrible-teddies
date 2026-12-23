@@ -791,6 +791,23 @@ describe('the calendar\'s own changes', () => {
     expect(toasts.map((t) => t.title)).toEqual(['Save loaded from your account']);
   });
 
+  // The sign-in pays for what this save had done before it counted. The phone
+  // played on before that payment had gone up: nobody played here.
+  it('achievements backdated here are not a change either', async () => {
+    await syncedYesterday({ totalWins: 12 });
+    server.write(A, { ...server.rows.get(A).save, ...stampedToday(), todayWins: 0, todayBattles: 0, level: 8, totalBattles: 30 });
+    openMenu();
+    const before = get().coins;
+    expect(get().settleAchievements({ together: true }).map((a) => a.id)).toEqual(['first_win', 'win_10']);
+    expect(get().coins).toBeGreaterThan(before);
+    toasts.length = 0;
+    const { out } = await signIn(A);
+    expect(out).toBe('adopted');
+    expect(get().level).toBe(8);
+    expect(readBackup(A)).toBeNull();
+    expect(toasts.map((t) => t.title)).toEqual(['Save loaded from your account']);
+  });
+
   it('works the rollover out on a scratch copy: the save in play and the stored one are untouched', () => {
     vi.setSystemTime(day2);
     useGameStore.setState({ ownerUserId: A, level: 4, seasonKey: 'season-2', seasonXP: 300, dailyStatsDate: day1.toDateString(), todayWins: 5 });
