@@ -17,12 +17,12 @@ import { supabase } from '@/utils/supabaseClient';
 // The header's house rank: derived from the level, drawn under the name.
 let host;
 let root;
-const render = () => {
+const render = (props = {}) => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  act(() => root.render(createElement(PlayerStats, { onClose() {} })));
+  act(() => root.render(createElement(PlayerStats, { onClose() {}, ...props })));
 };
 const label = () => host.querySelector('[data-house-rank]');
 
@@ -35,6 +35,65 @@ afterEach(() => {
   act(() => root?.unmount());
   host?.remove();
   vi.restoreAllMocks();
+});
+
+// From lg the avatar stands on its rung of a height chart. It repeats the rank
+// line in a picture, so all of it is kept from a screen reader.
+describe("Player Stats' height chart", () => {
+  const marks = () => [...host.querySelectorAll('[data-mark]')].map((m) => [m.dataset.mark, m.textContent]);
+  const rung = () => Number(host.querySelector('[data-avatar]').style.getPropertyValue('--rung'));
+
+  it('has a mark for every rank, names the ones reached and only the level of the rest', () => {
+    const at = 3;
+    useGameStore.setState({ level: HOUSE_RANKS[at].min });
+    render();
+    expect(marks()).toEqual(HOUSE_RANKS.map((row, i) => (
+      i < at ? ['passed', row.name] : i === at ? ['mine', row.name] : ['ahead', `Level ${row.min}`])));
+    expect(host.querySelector('[data-height-chart]').getAttribute('aria-hidden')).toBe('true');
+    expect(host.querySelectorAll('[data-avatar]')).toHaveLength(1);
+  });
+
+  it('stands the bear on the mark it has reached, from the floor up', () => {
+    const seen = HOUSE_RANKS.map((row) => {
+      useGameStore.setState({ level: row.min });
+      render();
+      const at = rung();
+      act(() => root.unmount());
+      host.remove();
+      return at;
+    });
+    expect(seen).toEqual(HOUSE_RANKS.map((_row, i) => i / HOUSE_RANKS.length));
+  });
+});
+
+// What the Slate says is Slate.test.jsx's; here, that the file opens on it and
+// that its one button goes where App sends it.
+describe("Player Stats' slate", () => {
+  const fight = { t: 1_766_000_000, w: 1, m: 'house', d: 'easy', n: 8, h: 12 };
+
+  it('comes first, over the lifetime totals, and leaves with the tab', () => {
+    useGameStore.setState({ fightLog: [fight], totalBattles: 1, totalWins: 1 });
+    render();
+    const board = host.querySelector('[data-slate]');
+    const totals = [...host.querySelectorAll('h3')].find((h) => h.textContent === 'Rap Sheet');
+    expect(board.compareDocumentPosition(totals) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(totals.parentElement.textContent).toBe('Rap SheetAll time');
+    act(() => host.querySelector('[data-tab="achievements"]').click());
+    expect(host.querySelector('[data-slate]')).toBeNull();
+  });
+
+  it('gives a clean slate a way to a fight, when App has given it one', () => {
+    const onFight = vi.fn();
+    render({ onFight });
+    const go = [...host.querySelectorAll('[data-slate="empty"] button')];
+    expect(go.map((b) => b.textContent)).toEqual(['Start a fight']);
+    act(() => go[0].click());
+    expect(onFight).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+    host.remove();
+    render();
+    expect(host.querySelector('[data-slate="empty"] button')).toBeNull();
+  });
 });
 
 describe("Player Stats' house rank", () => {
@@ -106,10 +165,10 @@ describe("Player Stats' house rank", () => {
 describe("Player Stats' file", () => {
   const tab = (name) => act(() => host.querySelector(`[data-tab="${name}"]`).click());
 
-  it('heads the stats tab Rap Sheet / Bad Habits / Performance Review, and the book The Little Black Book', () => {
+  it('heads the stats tab The Slate / Rap Sheet / Bad Habits / Performance Review, and the book The Little Black Book', () => {
     render();
     const headings = () => [...host.querySelectorAll('h3')].map((h) => h.textContent);
-    expect(headings()).toEqual(['Rap Sheet', 'Bad Habits', 'Performance Review']);
+    expect(headings()).toEqual(['The Slate', 'Rap Sheet', 'Bad Habits', 'Performance Review']);
     tab('achievements');
     expect(headings()).toEqual(['The Little Black Book']);
     // The tab's own accessible name stays plain.

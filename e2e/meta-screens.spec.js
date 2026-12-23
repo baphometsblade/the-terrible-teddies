@@ -540,7 +540,7 @@ test.describe('a toast over a dialog', () => {
   // and Player Stats' pencil, at every width. Raised through the store, so it
   // is App's own copy: the longest season name, a two-digit season, and the
   // three longest card names (the most a summary names) plus a cosmetic.
-  for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }, { width: 640, height: 800 }, { width: 768, height: 1024 }, { width: 1280, height: 800 }]) {
+  for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }, { width: 640, height: 800 }, { width: 768, height: 1024 }, { width: 1024, height: 768 }, { width: 1280, height: 800 }]) {
     test(`a season's delivery clears the dialogs' controls at ${viewport.width}`, async ({ page }) => {
       await page.setViewportSize(viewport);
       await bootToMainMenu(page);
@@ -576,6 +576,24 @@ test.describe('a toast over a dialog', () => {
       }
     });
   }
+});
+
+// Thirty fights for the slate: every kind, every difficulty, two given up, the
+// last one won on one health. An hour apart, ending an hour ago.
+const FIGHTS = Array.from({ length: 30 }, (_, i) => {
+  const mode = ['house', 'house', 'nightly', 'house', 'ladder', 'practice', 'house', 'pub', 'house', 'house'][i % 10];
+  const won = i % 5 !== 1 && i % 7 !== 2;
+  return {
+    t: Math.floor(Date.now() / 1000) - (30 - i) * 3600,
+    w: won ? 1 : 0,
+    m: mode,
+    ...(mode === 'ladder' || mode === 'pub' ? {} : { d: ['easy', 'normal', 'hard'][i % 3] }),
+    ...(i % 6 === 0 ? { r: 'twoDrink' } : {}),
+    n: 4 + ((i * 5) % 13),
+    h: won ? 1 + (((29 - i) * 7) % 29) : i % 10 === 1 ? 17 : 0,
+    b: [4, 'lg-knight', 16, 4][i % 4],
+    ...(!won && i % 10 === 1 ? { q: 1 } : {}),
+  };
 });
 
 // Every achievement id, read from the store's table so a new one is counted.
@@ -639,6 +657,128 @@ test.describe('player stats', () => {
       });
     }
   }
+
+  // The fight log is written where a fight is booked, whichever way it ends.
+  // Both ways of not finishing one, in the real game: Concede, and a page that
+  // goes away with the fight still on it.
+  test('a fight given up and a fight walked out on are both on the slate', async ({ page }) => {
+    const toBattle = async () => {
+      await page.getByRole('button', { name: 'Battle', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
+    };
+    await bootToMainMenu(page);
+    await toBattle();
+    await page.getByRole('button', { name: 'Concede', exact: true }).click();
+    await page.getByRole('button', { name: 'Concede — counts as a loss' }).click();
+    await expect(page.getByRole('dialog', { name: 'Defeat' })).toBeVisible(SLOW);
+    await page.getByRole('dialog', { name: 'Defeat' }).getByRole('button', { name: /Menu/ }).click();
+    await toBattle();
+    // The page goes into the back-forward cache and comes out of it: the one
+    // way to leave a page and still have it here to look at.
+    await page.evaluate(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    });
+    await expect(page.getByRole('dialog', { name: 'Defeat' })).toBeVisible(SLOW);
+    await page.getByRole('dialog', { name: 'Defeat' }).getByRole('button', { name: /Menu/ }).click();
+    await page.getByLabel('View player stats').click();
+    const dialog = page.getByRole('dialog', { name: 'Player stats' });
+    await expect(dialog.locator('[data-pip="lost"]')).toHaveCount(2, SLOW);
+    await expect(dialog.locator('[data-pip="won"]')).toHaveCount(0);
+    const fights = dialog.locator('[data-fight="lost"]');
+    await expect(fights).toHaveCount(2);
+    for (const i of [0, 1]) await expect(fights.nth(i)).toContainText(/^LGave up against Chuck on \w+ on turn 1 with \d+ health left\./);
+  });
+
+  test("a clean slate's button sits the player down to a fight", async ({ page }) => {
+    await bootToMainMenu(page);
+    await page.getByLabel('View player stats').click();
+    const dialog = page.getByRole('dialog', { name: 'Player stats' });
+    await dialog.getByRole('button', { name: 'Start a fight' }).click();
+    await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
+    await expect(dialog).toHaveCount(0);
+  });
+
+  // The whole of Player Stats with a full slate, at every size the game is
+  // played at. A desktop has the player down the left and the figures beside
+  // them; anything narrower stacks. Nothing scrolls sideways, nothing leaves
+  // the panel, and the picture of the ranks is drawn only where it has a wall.
+  for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [1024, 768], [1280, 560], [1366, 768]]) {
+    test(`a full slate is laid out for ${width}x${height}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await bootToMainMenu(page);
+      await seed(page, { fightLog: FIGHTS, level: HOUSE_RANKS[4].min, totalBattles: 61, totalWins: 37 });
+      await page.getByLabel('View player stats').click();
+      const dialog = page.getByRole('dialog', { name: 'Player stats' });
+      await expect(dialog.locator('[data-pip]')).toHaveCount(10, SLOW);
+      // It opens at its top, with the focus on the pencil and Close in reach.
+      await expect(dialog.getByRole('button', { name: 'Edit player name' })).toBeFocused();
+      await expect(dialog.getByRole('button', { name: 'Close stats' })).toBeInViewport({ ratio: 1 });
+      await dialog.getByRole('button', { name: 'Show all 30 fights' }).click();
+      await expect(dialog.locator('[data-fight]')).toHaveCount(30);
+      const seen = await dialog.evaluate((root) => {
+        const panel = root.querySelector('.dialog-panel').getBoundingClientRect();
+        const region = root.querySelector('[role="region"]');
+        const avatar = root.querySelector('[data-avatar]').getBoundingClientRect();
+        const chart = root.querySelector('[data-height-chart]');
+        const mine = root.querySelector('[data-mark="mine"]').getBoundingClientRect();
+        const out = [];
+        for (const el of region.querySelectorAll('*')) {
+          const b = el.getBoundingClientRect();
+          if (b.width > 1 && (b.left < panel.left - 0.5 || b.right > panel.right + 0.5)) out.push(el.textContent.slice(0, 40));
+        }
+        // A label in small caps is one line: two broke in half at 320.
+        const broken = [...region.querySelectorAll('.label-caps')]
+          .filter((el) => el.closest('[data-slate]') && el.getBoundingClientRect().height > 20).map((el) => el.textContent);
+        return {
+          out,
+          broken,
+          sideways: Math.max(region.scrollWidth - region.clientWidth, document.documentElement.scrollWidth - window.innerWidth),
+          beside: avatar.right <= region.getBoundingClientRect().left,
+          chart: chart.getBoundingClientRect().height > 0,
+          standsOn: Math.abs(avatar.bottom - mine.bottom),
+          width: panel.width / window.innerWidth,
+        };
+      });
+      expect(seen.out, 'leaves the panel').toEqual([]);
+      expect(seen.broken, 'a label takes two lines').toEqual([]);
+      expect(seen.sideways, 'scrolls sideways').toBeLessThanOrEqual(0);
+      expect(seen.beside).toBe(width >= 1024);
+      expect(seen.chart).toBe(width >= 1024);
+      if (width >= 1024) {
+        expect(seen.standsOn, 'the bear is not on its rung').toBeLessThanOrEqual(1.5);
+        expect(seen.width, 'the panel leaves a desktop empty').toBeGreaterThan(0.8);
+      }
+      // The figures are under the same scroller as the fights: the button that
+      // opened the list can still be reached under all thirty of them.
+      await dialog.getByRole('button', { name: 'Show the last 10' }).click();
+      await expect(dialog.locator('[data-fight]')).toHaveCount(10);
+    });
+  }
+
+  // On a desktop the bear stands on the mark of its own rank, all of it on the
+  // wall, from the floor to the top rung.
+  test('the bear stands on its own rung, whatever the rank', async ({ page }) => {
+    await bootToMainMenu(page);
+    await page.getByLabel('View player stats').click();
+    await expect(page.locator('[data-height-chart]')).toBeAttached(SLOW);
+    const bad = [];
+    for (const [width, height] of [[1024, 768], [1024, 600], [1280, 560], [1366, 768], [1920, 1080]]) {
+      await page.setViewportSize({ width, height });
+      for (const row of HOUSE_RANKS) {
+        const seen = await page.evaluate(async (level) => {
+          const { useGameStore } = await import('/src/stores/gameStore.js');
+          useGameStore.setState({ level });
+          await new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); });
+          const box = (selector) => document.querySelector(`.dialog-panel ${selector}`).getBoundingClientRect();
+          const bear = box('[data-avatar]');
+          return { off: Math.abs(bear.bottom - box('[data-mark="mine"]').bottom), over: box('[data-height-chart]').top - bear.top };
+        }, row.min);
+        if (seen.off > 1.5 || seen.over > 0) bad.push(`${row.name} at ${width}x${height}: ${JSON.stringify(seen)}`);
+      }
+    }
+    expect(bad).toEqual([]);
+  });
 
   // Escape in the rename field reached the dialog's own Escape and closed
   // Player Stats, dropping the typed name. It cancels the edit now, the way
@@ -805,6 +945,42 @@ test.describe('the House lines fit their slots', () => {
         const lh = parseFloat(getComputedStyle(el).lineHeight) || 20;
         if (el.matches('[data-locked-caption]') && b.height > lh * 2.5) out.push(`"${el.textContent}" takes ${Math.round(b.height)}px`);
       }
+      return out;
+    });
+    expect(bad).toEqual([]);
+  });
+
+  test('every remark on the Slate fits its slot in Player Stats at 320', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await bootToMainMenu(page);
+    await seed(page, { fightLog: FIGHTS });
+    await page.getByLabel('View player stats').click();
+    const dialog = page.getByRole('dialog', { name: 'Player stats' });
+    await expect(dialog.locator('[data-aside]')).toHaveCount(2, SLOW);
+    const bad = await page.evaluate(async () => {
+      const lines = await import('/src/lib/slateLines.js');
+      const { HOUSE_RULES } = await import('/src/lib/houseRules.js');
+      const region = document.querySelector('[role="region"][aria-label="Statistics"]');
+      const out = [];
+      const fits = (selector, text, rows) => {
+        const el = region.querySelector(selector);
+        const was = el.textContent;
+        el.textContent = text;
+        const height = el.getBoundingClientRect().height;
+        const line = parseFloat(getComputedStyle(el).lineHeight);
+        if (height > line * rows + 1) out.push(`"${text}" takes ${Math.round(height / line)} lines, not ${rows}`);
+        if (region.scrollWidth > region.clientWidth) out.push(`"${text}" scrolls the panel sideways`);
+        el.textContent = was;
+      };
+      for (const line of Object.values(lines.FORM_LINES).flat()) fits('[data-form-line]', line, 2);
+      for (const line of lines.BEAR_LINES) fits('[data-bear-line]', line, 3);
+      for (const line of Object.values(lines.FIGHT_ASIDES).flat()) fits('[data-aside]', line, 2);
+      for (const heading of Object.values(lines.SLATE_HEADINGS)) fits('[data-fights] h3', heading, 1);
+      for (const run of [1, 2, 30]) for (const won of [true, false]) fits('[data-figure="Form"] dd', lines.runWords({ run, won }), 1);
+      // The longest sentence a fight can be, with the longest rule under it.
+      const longest = HOUSE_RULES.reduce((a, b) => (b.label.length > a.label.length ? b : a));
+      if (lines.ruleWords({ r: longest.id }) !== longest.label) out.push('a rule is not named by its label');
+      fits('[data-fight] p', lines.fightWords({ w: 0, q: 1, m: 'nightly', d: 'normal', n: 28, h: 30 }), 3);
       return out;
     });
     expect(bad).toEqual([]);

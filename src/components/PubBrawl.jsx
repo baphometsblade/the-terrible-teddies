@@ -82,6 +82,9 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
 
   const rootRef = useRef(null);
   const titleRef = useRef(null);
+  // The deck this page put on the bar, for the fight log. A match come back to
+  // after a reload does not say which deck it was, and is filed without one.
+  const deckRef = useRef(null);
   const viewRef = useRef(null);
   const queueRef = useRef(null);
   const inviteRef = useRef('');
@@ -314,6 +317,10 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       cards: over.self?.cards || 0,
       finalHP: over.self?.health ?? 0,
       night: over.night,
+      // For the fight log. A live turn is one seat's, a turn at home is both.
+      turns: Math.ceil((over.turnNumber || 0) / 2),
+      quit: !over.youWon && (over.reason === 'forfeit' || over.reason === 'timeout'),
+      deck: deckRef.current,
     }) || null);
   }, [recordLiveBrawl]);
 
@@ -373,6 +380,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
 
   const join = () => ask('join', async () => {
     say('', '');
+    deckRef.current = deck?.cards || null;
     const result = await patiently(pvpPost('pvp-queue', { op: 'join', deck: deckIds, name: playerName }));
     if (result?.view && keep(result.view)) return;
     if (result?.ok) {
@@ -415,6 +423,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
 
   const createInvite = (kind) => ask('invite', async () => {
     say('', '');
+    deckRef.current = deck?.cards || null;
     const result = await patiently(pvpPost('pvp-invite', {
       op: 'create', deck: deckIds, name: playerName, kind, rule,
     }));
@@ -427,6 +436,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
 
   const accept = () => ask('code', async () => {
     say('', '');
+    deckRef.current = deck?.cards || null;
     const result = await patiently(pvpPost('pvp-invite', {
       op: 'accept', code: codeFrom(code), deck: deckIds, name: playerName,
     }));

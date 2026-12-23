@@ -725,6 +725,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     if (!spec || brawlSettledRef.current) return false;
     brawlSettledRef.current = true;
     abandonHandledRef.current = true;
+    useGameStore.getState().noteFight(won, slateRef.current.facts(won));
     const fight = fightRef.current;
     // A locked ghost deal is paid by the replay. The attested report would
     // be a second writer, and the server refuses it.
@@ -1076,7 +1077,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       // The local record persists synchronously through the store — that is what
       // closes the streak exploit even mid-unload. The server syncs are best-effort.
       abandonRewardsRef.current = useGameStore.getState()
-        .recordBattleResult(won, stats.damageDealt, stats.healingDone, hp, stats.cardsPlayed, stats.damageTaken);
+        .recordBattleResult(won, stats.damageDealt, stats.healingDone, hp, stats.cardsPlayed, stats.damageTaken, slateRef.current.facts(won));
       // The coins the local save granted. sync_battle_result still takes
       // p_coins_earned so a server that has not applied the grant migration
       // keeps the old credit. Once that migration is on, the argument is
@@ -1484,6 +1485,28 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // all game, so a change in Settings applies from the next deal.
   const dealtDifficultyRef = useRef('normal');
 
+  // What the fight log (src/lib/fightLog.js) keeps about this fight, whichever
+  // way it ends. Through a ref, because the walk-away asks from an effect that
+  // never re-runs. `gaveUpAt` is the health a concede was made at, since the
+  // defeat it is settled as has none left.
+  const slateRef = useRef({ deck: null, gaveUpAt: null });
+  slateRef.current.facts = (won) => {
+    // A fight the server dealt can be over while Chuck's last turn is still
+    // being shown. What is filed is how it ended, not how far the board had got.
+    const ended = fightRef.current?.phase === 'over' ? fightRef.current.player.hp : playerHealth;
+    const health = slateRef.current.gaveUpAt ?? ended;
+    return {
+      mode: brawlRef.current ? 'ladder' : dailyRef.current ? 'nightly' : practiceRef.current ? 'practice' : 'house',
+      difficulty: brawlRef.current ? null : dealtDifficultyRef.current,
+      rule: houseRule.id,
+      turns: turnCount,
+      health,
+      bear: pickMvp(mvpRef.current)?.name,
+      deck: slateRef.current.deck,
+      quit: !won && health > 0,
+    };
+  };
+
   // Deal. From a snapshot of the deck and the difficulty taken here, and once
   // per game (gameId), never again until Play Again or the next battle. It
   // used to depend on the store's currentDeck, and every rehydrate — each
@@ -1508,6 +1531,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     const ruleNow = (dailyRef.current || brawlSpec) ? STANDARD_RULE : readHouseRule();
     let issued = null;
     const committed = cardsForDeck(currentDeck);
+    Object.assign(slateRef.current, { deck: committed.map((card) => card.id), gaveUpAt: null });
     if (!brawlSpec) {
       issued = await armRewardTicket(
         rewardRef.current,
@@ -1828,7 +1852,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           battleStatsRef.current.healingDone,
           playerHealth,
           battleStatsRef.current.cardsPlayed,
-          battleStatsRef.current.damageTaken
+          battleStatsRef.current.damageTaken,
+          slateRef.current.facts(true)
         );
         settleRewardTicket(rewardRef.current, true, (id) => verifyHouseResult(id, fightRef.current?.actions || [], dealtForRef.current), closeRewardTicket).catch(() => {});
         settleOneMore(true);
@@ -1883,7 +1908,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           battleStatsRef.current.damageDealt,
           battleStatsRef.current.healingDone,
           playerHealth,
-          battleStatsRef.current.cardsPlayed
+          battleStatsRef.current.cardsPlayed,
+          0,
+          slateRef.current.facts(false)
         );
         settleRewardTicket(
           rewardRef.current,
@@ -3033,6 +3060,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         publishFight(step.state);
       }
     }
+    slateRef.current.gaveUpAt = liveRef.current.playerHealth;
     setPlayerHealth(0); // routes through the existing defeat flow
   };
 
