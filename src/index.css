@@ -1022,6 +1022,10 @@ html[data-screen="battle"] body { overscroll-behavior: none; }
   [data-screen="deck"] .toast-viewport {
     bottom: calc(5rem + env(safe-area-inset-bottom));
   }
+  /* The bar a line taller, while it says what was just done beside an Undo. */
+  [data-screen="deck"][data-deck-undo] .toast-viewport {
+    bottom: calc(8.75rem + env(safe-area-inset-bottom));
+  }
 }
 
 /* Toasts over a dialog (useDialog sets html[data-dialog] while any is open).
