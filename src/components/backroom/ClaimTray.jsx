@@ -63,7 +63,7 @@ export const ClaimTray = forwardRef(function ClaimTray({ rows, last, quiet = fal
           <div className="flex min-h-11 items-center gap-2.5">
             <Martini aria-hidden="true" className="h-5 w-5 shrink-0 text-brass-300" strokeWidth={2.2} />
             <h3 className="min-w-0 flex-1 font-display text-lg font-extrabold leading-tight text-brass-200">
-              On the bar<span className="max-[359px]:sr-only"> for you</span>
+              On the bar<span className="max-[379px]:sr-only"> for you</span>
             </h3>
             {several && (
               <RoomButton brass={!quiet} onClick={onTakeAll} data-take-all="">
