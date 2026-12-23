@@ -256,17 +256,16 @@ const PlayerStats = ({ onClose, onFight = null, session = null }) => {
         <div className="relative px-4 pb-4 pt-5 sm:px-6 lg:row-span-2 lg:flex lg:flex-col lg:overflow-y-auto lg:border-r lg:border-white/[0.06] lg:bg-night-950/25 lg:px-5 lg:pb-6">
           <div className="flex flex-col items-center gap-3 text-center lg:flex-1">
             {/* From lg the avatar stands on its rung of the height chart,
-                which takes what height the column has to spare. The top rung
-                has no room over it, so there the bear is held inside. On a
-                short screen the panel is as tall as its figures, and a chart
-                that grew with it put the name's pencil, which has the first
-                focus, a screen down: it opened scrolled past its own Close. */}
-            <div className="shrink-0 lg:relative lg:min-h-[15rem] lg:max-h-[15rem] lg:[@media(min-height:600px)]:max-h-[47rem] lg:w-full lg:flex-1 lg:rounded-xl lg:bg-gradient-to-b lg:from-night-700 lg:to-night-900 lg:ring-1 lg:ring-inset lg:ring-white/10">
+                which takes what height the column has to spare. On a short
+                screen the panel is as tall as its figures, and a chart that
+                grew with it put the name's pencil, which has the first focus,
+                a screen down: it opened scrolled past its own Close. */}
+            <div className="shrink-0 lg:relative lg:min-h-[17rem] lg:max-h-[17rem] lg:[@media(min-height:600px)]:max-h-[47rem] lg:w-full lg:flex-1 lg:rounded-xl lg:bg-gradient-to-b lg:from-night-700 lg:to-night-900 lg:ring-1 lg:ring-inset lg:ring-white/10">
               <HeightChart rank={rank} />
               <div
                 aria-hidden="true"
                 style={{ '--rung': rungHeight(rank) }}
-                className="avatar-ring relative h-16 w-16 shrink-0 rounded-full p-[3px] shadow-[0_8px_20px_-8px_rgba(0,0,0,0.8)] md:h-[72px] md:w-[72px] lg:absolute lg:bottom-[min(calc(1rem+(100%-1.5rem)*var(--rung)),calc(100%-6rem))] lg:left-3 lg:h-[88px] lg:w-[88px]"
+                className="avatar-ring relative h-16 w-16 shrink-0 rounded-full p-[3px] shadow-[0_8px_20px_-8px_rgba(0,0,0,0.8)] md:h-[72px] md:w-[72px] lg:absolute lg:bottom-[calc(1rem+(100%-5.75rem)*var(--rung))] lg:left-3 lg:h-[88px] lg:w-[88px]"
                 data-avatar={equippedAvatar}
               >
                 <div className="grid h-full w-full place-items-center rounded-full bg-night-800 text-3xl md:text-4xl lg:text-5xl">🧸</div>

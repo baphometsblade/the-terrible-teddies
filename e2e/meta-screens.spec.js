@@ -749,6 +749,30 @@ test.describe('player stats', () => {
     });
   }
 
+  // On a desktop the bear stands on the mark of its own rank, all of it on the
+  // wall, from the floor to the top rung.
+  test('the bear stands on its own rung, whatever the rank', async ({ page }) => {
+    await bootToMainMenu(page);
+    await page.getByLabel('View player stats').click();
+    await expect(page.locator('[data-height-chart]')).toBeAttached(SLOW);
+    const bad = [];
+    for (const [width, height] of [[1024, 768], [1024, 600], [1280, 560], [1366, 768], [1920, 1080]]) {
+      await page.setViewportSize({ width, height });
+      for (const row of HOUSE_RANKS) {
+        const seen = await page.evaluate(async (level) => {
+          const { useGameStore } = await import('/src/stores/gameStore.js');
+          useGameStore.setState({ level });
+          await new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); });
+          const box = (selector) => document.querySelector(`.dialog-panel ${selector}`).getBoundingClientRect();
+          const bear = box('[data-avatar]');
+          return { off: Math.abs(bear.bottom - box('[data-mark="mine"]').bottom), over: box('[data-height-chart]').top - bear.top };
+        }, row.min);
+        if (seen.off > 1.5 || seen.over > 0) bad.push(`${row.name} at ${width}x${height}: ${JSON.stringify(seen)}`);
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
   // Escape in the rename field reached the dialog's own Escape and closed
   // Player Stats, dropping the typed name. It cancels the edit now, the way
   // Escape backs out of the innermost thing everywhere else.

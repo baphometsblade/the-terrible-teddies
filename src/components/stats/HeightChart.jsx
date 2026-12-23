@@ -9,10 +9,14 @@ export const rungHeight = (rank) => HOUSE_RANKS.indexOf(rank) / HOUSE_RANKS.leng
 // rungs above it show the level they start at and not their names, which are
 // the promotion's to tell. A picture of what the rank line under the name
 // already says in words, so it is hidden from a screen reader.
+//
+// The padding is half of where the avatar stands (PlayerStats: 1rem up, and its
+// share of the rest). The bare wall at the top is the bear's own height, so that
+// the top rung holds one too: with less, it was drawn a rung short of its rank.
 const HeightChart = ({ rank }) => {
   const mine = HOUSE_RANKS.indexOf(rank);
   return (
-    <div data-height-chart="" aria-hidden="true" className="absolute inset-0 hidden flex-col-reverse px-3 pb-4 pt-2 text-right text-[11px] leading-none lg:flex">
+    <div data-height-chart="" aria-hidden="true" className="absolute inset-0 hidden flex-col-reverse px-3 pb-4 pt-[4.75rem] text-right text-[11px] leading-none lg:flex">
       {HOUSE_RANKS.map((row, i) => (
         <div
           key={row.min}
