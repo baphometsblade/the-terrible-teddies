@@ -17,7 +17,7 @@ import { albumAttention, bookOf } from './collectionBook';
 import { starSetReady, starringUnlocked } from './cardStars';
 import { liveNightlyStreak, localDateKey, nightlyReturn } from './dailyFight';
 import { morningAfterDue, MORNING_AFTER } from './morningAfter';
-import { openAllowed } from './packEconomy';
+import { EARNED_OPENS_PER_DAY, openAllowed } from './packEconomy';
 import { visibleChallenges } from './questReroll';
 import { backRoomReady, openNight } from './backRoomReady';
 
@@ -180,8 +180,9 @@ export const tileBadges = (facts) => {
   };
   if (facts.packs.open > 0) out.packs = { badge: `${facts.packs.open} to open`, accent: true };
   // Held, with the day's opens used up: Card Packs will not open one until
-  // tomorrow, so the tile does not ask to be tapped for it.
-  else if (facts.packs.held > 0) out.packs = { badge: `${facts.packs.held} tomorrow`, accent: false };
+  // tomorrow, so the tile does not ask to be tapped for it, and says how many
+  // of them tomorrow will open.
+  else if (facts.packs.held > 0) out.packs = { badge: `${Math.min(facts.packs.held, EARNED_OPENS_PER_DAY)} tomorrow`, accent: false };
   return out;
 };
 

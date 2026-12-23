@@ -289,6 +289,11 @@ describe('agrees with the tiles, and with the screens', () => {
     // More held than a whole day will open, from a fresh day.
     useGameStore.setState({ cardPacks: 40, earnedOpensDay: YESTERDAY, earnedOpensToday: 7 });
     expect(facts().packs).toEqual({ held: 40, open: EARNED_OPENS_PER_DAY });
+    // And with today's used up, the tile promises what tomorrow will open: it
+    // said "40 tomorrow", and "10 to open" in the morning.
+    useGameStore.setState({ earnedOpensDay: TODAY, earnedOpensToday: EARNED_OPENS_PER_DAY });
+    const tomorrow = facts(at(2026, 12, 3)).packs.open;
+    expect(tileBadges(facts()).packs).toEqual({ badge: `${tomorrow} tomorrow`, accent: false });
   });
 
   it('offers no night the room only previews, and the party while it is on', () => {
