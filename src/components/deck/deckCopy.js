@@ -119,13 +119,14 @@ export const CODE_COPY = Object.freeze({
 });
 
 // Why a code was turned away, by readDeckCode's reason. Plain, and each says
-// what to do about it.
+// what to do about it. The deck in the builder lives only on this screen, so a
+// line that sends the player off to reload says what that costs.
 export const CODE_REFUSALS = Object.freeze({
   empty: 'Paste a code first.',
   none: 'No deck code in that. One starts with TT1.',
   short: 'That code is cut short. Copy all of it and try again.',
   broken: 'That code has a letter wrong or missing. Copy it again.',
-  newer: 'That code is from a newer version of the game. Reload the page and try again.',
-  unknown: 'That deck has a card this version of the game does not know. Reload the page and try again.',
+  newer: 'That code is from a newer version of the game. Reload to read it; unsaved changes will be lost.',
+  unknown: 'That deck has a card this version does not know. Reload to read it; unsaved changes will be lost.',
   illegal: 'That code is not a legal deck: ten cards at most, two of a kind at most.',
 });
