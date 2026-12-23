@@ -84,6 +84,9 @@ describe('the clock', () => {
     expect(clockTone(null, true)).toBe('calm');
     const heard = new Set(Array.from({ length: 91 }, (_, s) => clockWords(s, true)).filter(Boolean));
     expect([...heard]).toEqual(['10 seconds left on your turn.', '30 seconds left on your turn.']);
+    // Before the first turn there is no turn to run out of.
+    expect(clockWords(9, true, true)).toBe('10 seconds left on your opening hand.');
+    expect(clockWords(9, false, true)).toBe('');
   });
 });
 

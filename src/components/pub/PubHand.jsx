@@ -61,6 +61,7 @@ export default function PubHand({ view, moves, yours, zoom, raisedId, onRaise, o
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -30 }}
                 transition={{ duration: 0.18 }}
+                data-hand-card={raw.instanceId}
                 className="group relative shrink-0"
                 style={{ width: last ? w : step, height: CARD_H * zoom, zIndex: raised ? 30 : index }}
                 onPointerEnter={(event) => { if (event.pointerType === 'mouse') onLook(raw, 'hand'); }}

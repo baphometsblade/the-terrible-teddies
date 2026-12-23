@@ -42,7 +42,7 @@ function useSaid() {
 /** The clock at thirty seconds and at ten, for a screen reader. Empty otherwise. */
 function ClockWords({ view, yours, skew }) {
   const seconds = useSeconds(view.deadline, skew);
-  return <p role="status" className="sr-only" data-pub-clock-words="">{clockWords(seconds, yours)}</p>;
+  return <p role="status" className="sr-only" data-pub-clock-words="">{clockWords(seconds, yours, view.phase === 'mulligan')}</p>;
 }
 
 /** Clock and turn in one plate. Drawn every second, and spoken by ClockWords twice. */
@@ -108,7 +108,7 @@ export default function PubTable({
   const last = useRef(null);
   const spot = useRef(null);
   const heard = useRef([]);
-  const [spoken, setSpoken] = useState([]);
+  const [spoken, setSpoken] = useState({ at: 0, lines: [] });
 
   const foe = view.opponent || {};
   const self = view.self || {};
@@ -128,19 +128,23 @@ export default function PubTable({
     last.current = view;
     if (!prev || prev.matchId !== view.matchId) {
       heard.current = view.log || [];
-      return undefined;
+      return;
     }
-    if (prev.version === view.version) return undefined;
+    if (prev.version === view.version) return;
     const fresh = newLines(prev.log, view.log);
-    if (fresh.length) setSpoken(fresh);
+    if (fresh.length) setSpoken({ at: view.version, lines: fresh });
     for (const who of ['opponent', 'self']) {
       const seat = view[who];
       const quip = seat?.taunt && (seat.taunt !== prev[who]?.taunt
         || fresh.some((line) => line.startsWith(`${seat.name} says something`)));
       if (quip) say(who === 'self' ? 'self' : 'foe', tauntLine(seat.taunt) || '');
     }
-    setAttackerId(null);
-    setRaisedId(null);
+    // What was picked up goes back down when the table has moved. A line said
+    // across it moves nothing, and it may be said in the middle of an aim.
+    if (JSON.stringify(prev.legal) !== JSON.stringify(view.legal)) {
+      setAttackerId(null);
+      setRaisedId(null);
+    }
     // A card held up goes with its card, and a new turn clears the felt.
     setLook((was) => {
       if (!was || prev.turn !== view.turn) return null;
@@ -149,19 +153,33 @@ export default function PubTable({
       return card ? { ...was, card } : null;
     });
     const rows = changes(prev, view);
-    if (!rows.length) return undefined;
-    setFloats(rows);
+    if (rows.length) setFloats(rows);
+  }, [view, say]);
+
+  // On their own clock: the socket and the poll send the same view again, and
+  // that must neither keep the numbers up nor take them down early.
+  useEffect(() => {
+    if (!floats.length) return undefined;
     const timer = setTimeout(() => setFloats([]), FX_MS);
     return () => clearTimeout(timer);
-  }, [view, say]);
+  }, [floats]);
 
   // A card that was played or a bear that swung takes the keyboard's place with
   // it. The focus goes to what is there now, or to End turn, never to the page.
+  // A card that has gone is drawn for a moment longer, on its way out, and
+  // would keep the focus until it takes it off the page.
   useEffect(() => {
-    if (!spot.current || !focusLost() || !shell.current) return;
+    if (!spot.current || !shell.current) return;
+    const held = (rows, id) => (rows || []).some((card) => String(card.instanceId) === id);
+    const going = (node) => {
+      const { pubCard, handCard } = node?.closest('[data-pub-card], [data-hand-card]')?.dataset || {};
+      if (handCard) return !held(view.self?.hand, handCard);
+      return !!pubCard && !held(view.self?.field, pubCard) && !held(view.opponent?.field, pubCard);
+    };
+    if (!focusLost() && !going(document.activeElement)) return;
     const { kind, index } = spot.current;
     spot.current = null;
-    const found = [...shell.current.querySelectorAll(kind === 'hand' ? '[data-hand-press]' : '[data-lit="ready"]')];
+    const found = [...shell.current.querySelectorAll(kind === 'hand' ? '[data-hand-press]' : '[data-lit="ready"]')].filter((node) => !going(node));
     (found[Math.min(index, found.length - 1)] || endRef.current)?.focus();
   }, [view]);
 
@@ -496,7 +514,7 @@ export default function PubTable({
       {/* For a screen reader: what just happened, and the clock at thirty and at
           ten. The clock on the plate changes every second and says nothing. */}
       <div role="log" aria-label="What just happened" className="sr-only">
-        {spoken.map((entry, index) => <p key={`${view.version}-${index}`}>{entry}</p>)}
+        {spoken.lines.map((entry, index) => <p key={`${spoken.at}-${index}`}>{entry}</p>)}
       </div>
       <ClockWords view={view} yours={yours} skew={skew} />
       {said.foe && <p role="status" className="sr-only">{`${foe.name} says: ${said.foe}`}</p>}

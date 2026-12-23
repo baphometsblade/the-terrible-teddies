@@ -75,10 +75,11 @@ export const clockTone = (seconds, yours) => {
  * every second: once as it passes thirty and once as it passes ten. The text is
  * the same for the whole of a band, so a live region says it once.
  */
-export const clockWords = (seconds, yours) => {
+export const clockWords = (seconds, yours, opening = false) => {
   const tone = clockTone(seconds, yours);
-  if (tone === 'last') return `${LAST_CLOCK} seconds left on your turn.`;
-  if (tone === 'low') return `${LOW_CLOCK} seconds left on your turn.`;
+  const what = opening ? 'opening hand' : 'turn';
+  if (tone === 'last') return `${LAST_CLOCK} seconds left on your ${what}.`;
+  if (tone === 'low') return `${LOW_CLOCK} seconds left on your ${what}.`;
   return '';
 };
 

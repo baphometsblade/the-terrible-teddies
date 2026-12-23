@@ -103,7 +103,7 @@ export const TABLE = Object.freeze({
   offline: 'Connection dropped. Holding your stool. We keep asking.',
   slow: 'Still waiting on the bar. Your move is on its way.',
   asking: 'Still waiting on the bar.',
-  unsent: 'That never reached the bar. Check your connection and try again.',
+  unsent: 'No answer from the bar. Check your connection and try again.',
   signedOut: 'You are signed out. Sign in again to take that seat.',
   stale: 'The stool moved. Look again.',
   outOfTurn: 'Not your turn.',
@@ -127,7 +127,7 @@ export const THEIR_TURN = Object.freeze([
 
 export const MULLIGAN = Object.freeze({
   title: 'Throw any back',
-  body: 'Once only. New ones come off the top.',
+  body: 'Once only. What you throw back can come back.',
   aside: 'You have sent worse home with less.',
   keep: 'Keep the hand',
   costly: 'Pick the costly ones',

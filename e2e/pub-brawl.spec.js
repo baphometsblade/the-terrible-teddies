@@ -190,7 +190,13 @@ test('a bear is aimed, its targets light up, and the hit lands', async ({ browse
 
 test('a match is played from the keyboard, and every card can be read', async ({ browser }) => {
   const bar = dealt();
-  const page = await seat(browser, bar, { viewport: { width: 390, height: 844 } });
+  // With the socket up the next look at the table is seconds away, so nothing
+  // after a move's own answer may be what puts the focus right.
+  let quiet = false;
+  const page = await seat(browser, bar, {
+    viewport: { width: 390, height: 844 },
+    boot: { refuse: (name, body) => (quiet && body.op === 'sync' ? 'handled' : null) },
+  });
   await enterPub(page);
   await stage(page, 'table');
   await expect(page.locator('[data-pub-focus]')).toBeFocused(SLOW);
@@ -199,12 +205,16 @@ test('a match is played from the keyboard, and every card can be read', async ({
   await page.keyboard.press('Escape');
   await expect(page.locator('[data-pub-look]')).toHaveCount(0);
 
-  const { name } = bar.view(A).self.hand.find((card) => bar.view(A).legal.play.includes(card.instanceId));
-  await page.getByRole('button', { name: `Play ${name}` }).first().focus();
+  const { name, instanceId } = bar.view(A).self.hand.find((card) => bar.view(A).legal.play.includes(card.instanceId));
+  const played = page.locator(`[data-hand-card="${instanceId}"]`);
+  quiet = true;
+  await played.getByRole('button', { name: `Play ${name}` }).focus();
   await page.keyboard.press('Enter');
   await expect.poll(() => bar.snapshot().actions.at(-1).intent.type).toBe('play');
-  // The card has left the hand and the focus is on what is there now.
-  await expect.poll(() => page.evaluate(() => document.activeElement.getAttribute('aria-label') || document.activeElement.textContent)).toMatch(/^Play |^End turn$/);
+  // The card has left the hand and the focus is on what is there now. Read once
+  // the card has finished leaving, since it is drawn, focus and all, until then.
+  await expect(played).toHaveCount(0);
+  expect(await page.evaluate(() => document.activeElement.getAttribute('aria-label') || document.activeElement.textContent)).toMatch(/^Play |^End turn$/);
   await button(page, 'End turn').focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('[data-turn="theirs"]')).toBeVisible(SLOW);

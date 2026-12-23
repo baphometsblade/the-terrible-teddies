@@ -74,8 +74,8 @@ const table = ({ id = 'm-1', kept = true } = {}) => {
   if (kept) for (const seat of ['a', 'b']) move(seat, { type: 'mulligan', toss: [] });
   return {
     move,
-    view: (more) => ({
-      ...projectFor(state, 'a'), matchId: id, kind: 'ladder', night: null, servedAt: Date.now(),
+    view: (more, seat = 'a') => ({
+      ...projectFor(state, seat), matchId: id, kind: 'ladder', night: null, servedAt: Date.now(),
       deadline: new Date(Date.now() + 60_000).toISOString(), opponentAway: false, yourRating: 1000, opponentRating: 1040,
       yourDelta: state.phase === 'over' ? (state.winner === 'a' ? 12 : -22) : null, ...more,
     }),
@@ -399,5 +399,93 @@ describe('PubBrawl layout', () => {
     await press('Sit at their table');
     expect(net.sent.at(-1)).toMatchObject({ fn: 'pvp-invite', op: 'accept', code: CODE });
     expect(host.textContent).toContain('Somebody else got to that stool first.');
+  });
+
+  const pause = (ms) => act(async () => { await new Promise((resolve) => { setTimeout(resolve, ms); }); });
+  /** Both sides played on until this seat has a bear that can swing, on its own turn. */
+  const untilSwing = (game) => {
+    for (let turn = 0; turn < 12; turn += 1) {
+      const view = game.view();
+      if (view.turn === 'a' && view.legal.attackers.length) return view;
+      const seat = view.turn;
+      for (let next = game.view(null, seat); next.legal.play.length; next = game.view(null, seat)) {
+        game.move(seat, { type: 'play', instanceId: next.legal.play[0] });
+      }
+      game.move(seat, { type: 'end' });
+    }
+    throw new Error('nobody could swing in twelve turns');
+  };
+
+  // The socket brings every move a second time, and the clear was tied to the
+  // first: the numbers stayed on the cards, and the next hit drew nothing new.
+  it('takes the numbers off the cards again, however often a view is sent', async () => {
+    const game = table();
+    const before = untilSwing(game);
+    await seated(game);
+    const [swing] = before.legal.attackers;
+    game.move('a', { type: 'attack', attackerId: swing.id, targetId: swing.targets[0] });
+    await act(async () => { net.push(game.view()); });
+    expect(host.querySelectorAll('.fx-float').length).toBeGreaterThan(0);
+    await act(async () => { net.push(game.view()); });
+    await pause(1400);
+    expect(host.querySelectorAll('.fx-float')).toHaveLength(0);
+  });
+
+  // Six taunts in thirty seconds is allowed, and each one put the bear down.
+  it('keeps a bear aimed while the other side is only talking', async () => {
+    const game = table();
+    const before = untilSwing(game);
+    await seated(game);
+    const aimed = before.self.field.find((card) => card.instanceId === before.legal.attackers[0].id);
+    const name = `Swing with ${aimed.name}`;
+    await press(name);
+    expect(named(name).getAttribute('aria-pressed')).toBe('true');
+    expect(game.move('b', { type: 'emote', tauntId: 1 }).ok).toBe(true);
+    await act(async () => { net.push(game.view()); });
+    expect(named(name).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('leaves the keyboard on the table after a card is played', async () => {
+    const game = table();
+    for (let i = 0; i < 8 && !(game.view().turn === 'a' && game.view().legal.play.length > 0); i += 1) game.move(game.view().turn, { type: 'end' });
+    await seated(game);
+    net.answer = (fn, { intent }) => {
+      if (!intent || intent.type === 'heartbeat') return null;
+      game.move('a', intent);
+      return { ok: true, view: game.view() };
+    };
+    const card = host.querySelector('[data-hand-press]');
+    await act(async () => {
+      card.focus();
+      card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    expect(net.sent.filter((row) => row.intent?.type === 'play')).toHaveLength(1);
+    await pause(600);
+    expect(card.isConnected).toBe(false);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(host.querySelector('[data-pub-table]').contains(document.activeElement)).toBe(true);
+  });
+
+  it('reads out a new line once, and never the last one again with it', async () => {
+    const game = table();
+    await seated(game);
+    game.move('b', { type: 'emote', tauntId: 1 });
+    await act(async () => { net.push(game.view()); });
+    const log = host.querySelector('[role="log"]');
+    const old = log.textContent;
+    expect(old).toContain('says something');
+    const heard = [];
+    const watcher = new MutationObserver((records) => {
+      for (const { addedNodes } of records) addedNodes.forEach((node) => heard.push(node.textContent));
+    });
+    watcher.observe(log, { childList: true, subtree: true });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+    game.move('a', { type: 'end' });
+    net.push(game.view());
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    watcher.disconnect();
+    expect(log.textContent).not.toBe(old);
+    expect(heard).not.toContain(old);
   });
 });
