@@ -65,6 +65,13 @@ const coachClashes = (page) => page.evaluate(() => {
     const h = Math.min(b.bottom, r.bottom) - Math.max(b.top, r.top);
     if (r.width > 1 && w > 0.5 && h > 0.5) out.push(`it covers ${el.getAttribute('aria-label') || el.dataset.handId || el.textContent.trim().slice(0, 40)}`);
   }
+  // The room it takes comes off the table, whose last row must still end above
+  // the controls.
+  const boxes = (selector) => [...document.querySelectorAll(selector)].map((el) => el.getBoundingClientRect()).filter((r) => r.height);
+  const controls = boxes('[aria-label="Battle actions"] button');
+  if (boxes('[data-card-id]').some((r) => controls.some((c) => (
+    r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top + 1
+  )))) out.push('it has pushed the bears onto the controls');
   const target = document.querySelector('[data-coach-target]');
   if (target) {
     const r = target.getBoundingClientRect();
@@ -304,12 +311,14 @@ test.describe('the coach', () => {
 
   test.describe('on a phone', () => {
     test.use({ hasTouch: true, isMobile: true });
-    for (const viewport of PHONES) {
-      test(`can be obeyed with a thumb, and is never in the way, at ${viewport.width}x${viewport.height}`, async ({ page, pageErrors }, testInfo) => {
+    // And the smallest phone with Settings' biggest text.
+    for (const { text = 'default', ...viewport } of [...PHONES, { ...PHONES[0], text: 'larger' }]) {
+      test(`can be obeyed with a thumb, and is never in the way, at ${viewport.width}x${viewport.height}${text === 'larger' ? ' in larger text' : ''}`, async ({ page, pageErrors }, testInfo) => {
         test.setTimeout(240_000);
         await page.setViewportSize(viewport);
         await page.goto('/');
         await sitDown(page);
+        await page.evaluate((t) => { document.documentElement.dataset.text = t; }, text);
         const seen = await obeyTheCoach(page, {
           touch: true,
           done: lessons,
@@ -331,7 +340,7 @@ test.describe('the coach', () => {
               ].map(Number));
               expect(words, 'the ring is drawn through the label').toBeGreaterThan(ring);
             }
-            await page.screenshot({ path: artifactPath(testInfo, 'coach', `${viewport.width}x${viewport.height}-${id}.png`) });
+            await page.screenshot({ path: artifactPath(testInfo, 'coach', `${viewport.width}x${viewport.height}-${text}-${id}.png`) });
           },
         });
         expect(lessons(seen), `only got as far as: ${[...seen].join(', ')}`).toBe(true);
@@ -363,51 +372,62 @@ test.describe('the coach', () => {
     });
   }
 
-  test('has room for its longest line at every size', async ({ page }) => {
+  // Every name a line can be about, not just the longest: which one wraps worst
+  // depends on where it breaks. And at each of Settings' text sizes.
+  test('has room for every line at every size', async ({ page }) => {
+    test.setTimeout(120_000);
     test.skip(!!process.env.E2E_PREVIEW, 'imports the coach from /src');
     await page.setViewportSize(PHONES[0]);
     await page.goto('/');
     await sitDown(page);
     await expect(page.locator('[data-coach]')).toBeVisible(SLOW);
-    for (const viewport of [...PHONES, { width: 768, height: 1024 }, { width: 1024, height: 600 }, { width: 1366, height: 768 }]) {
+    const sizes = [...PHONES, { width: 768, height: 1024 }, { width: 1024, height: 600 }, { width: 1366, height: 768 }];
+    for (const [viewport, text] of sizes.flatMap((size) => ['default', 'large', 'larger'].map((t) => [size, t]))) {
       await page.setViewportSize(viewport);
+      await page.evaluate((t) => { document.documentElement.dataset.text = t; }, text);
       await settle(page);
       // Measured on a copy standing where the bar stands, so React's own text
       // is left alone.
       const cut = await page.evaluate(async (ids) => {
         const { coachLine, coachName } = await import('/src/lib/coach.js');
         const { ALL_CARDS } = await import('/src/stores/gameStore.js');
-        const n = ALL_CARDS.map(coachName).sort((a, b) => b.length - a.length)[0];
+        const { OPPONENT_GOONS } = await import('/src/data/opponentRoster.js');
+        // The lines about a bear; the rest can be about any card.
+        const bears = ['keep', 'pick', 'victim', 'bouncer', 'blind', 'lastWin', 'lastWall', 'sat', 'sore'];
+        const namesFor = (id) => [...new Set([...ALL_CARDS, ...OPPONENT_GOONS]
+          .filter((card) => (id === 'cancelQuick' ? card.ability === 'rush' : !bears.includes(id) || card.type === 'action'))
+          .map(coachName))];
         const bar = document.querySelector('[data-coach]');
         const copy = bar.cloneNode(true);
         bar.after(copy);
         const was = bar.style.display;
         bar.style.display = 'none';
         const bad = [];
+        const say = copy.querySelector('[data-coach-say]');
+        const aside = copy.querySelector('[data-coach-aside]');
+        const check = (id, beat, n) => {
+          const line = coachLine({ id, beat, words: { n, t: n, c: 10, e: 10, h: 5, k: 10 } });
+          say.textContent = line.say;
+          // His name goes in front of what he shouts, and counts.
+          if (aside && line.aside) aside.textContent = `${line.aside.voice === 'chuck' ? 'Chuck: ' : ''}${line.aside.text}`;
+          const box = copy.getBoundingClientRect();
+          const room = copy.querySelector('.coach-words').getBoundingClientRect();
+          const words = say.getBoundingClientRect();
+          if (words.top < box.top - 0.5 || words.bottom > Math.min(box.bottom, room.bottom) + 0.5) bad.push(`${Math.round(words.height)}px of words in ${Math.round(room.height)}px: ${line.say}`);
+          // The aside: whole, or clipped away whole.
+          const joke = aside?.getBoundingClientRect();
+          if (!joke?.height) return;
+          if (joke.top < room.bottom - 0.5 && joke.bottom > Math.min(box.bottom, room.bottom) + 0.5) bad.push(`${id}: the aside is cut in half`);
+          if (aside.scrollWidth > aside.clientWidth + 1) bad.push(`${id}: the aside is cut short`);
+        };
         for (const id of ids) {
-          for (let beat = 0; beat < 4; beat += 1) {
-            const line = coachLine({ id, beat, words: { n, t: n, c: 10, e: 10, h: 30, k: 10 } });
-            const say = copy.querySelector('[data-coach-say]');
-            const aside = copy.querySelector('[data-coach-aside]');
-            say.textContent = line.say;
-            // His name goes in front of what he shouts, and counts.
-            if (aside && line.aside) aside.textContent = `${line.aside.voice === 'chuck' ? 'Chuck: ' : ''}${line.aside.text}`;
-            const box = copy.getBoundingClientRect();
-            const room = copy.querySelector('.coach-words').getBoundingClientRect();
-            const words = say.getBoundingClientRect();
-            if (words.top < box.top - 0.5 || words.bottom > Math.min(box.bottom, room.bottom) + 0.5) bad.push(`${id}: ${Math.round(words.height)}px of words in ${Math.round(room.height)}px`);
-            // The aside: whole, or clipped away whole.
-            const joke = aside?.getBoundingClientRect();
-            if (!joke?.height) continue;
-            if (joke.top < room.bottom - 0.5 && joke.bottom > Math.min(box.bottom, room.bottom) + 0.5) bad.push(`${id}: the aside is cut in half`);
-            if (aside.scrollWidth > aside.clientWidth + 1) bad.push(`${id}: the aside is cut short`);
-          }
+          namesFor(id).forEach((n, beat) => check(id, beat, n));
         }
         copy.remove();
         bar.style.display = was;
         return [...new Set(bad)];
       }, Object.keys(COACH_LINES));
-      expect(cut, `at ${viewport.width}x${viewport.height}`).toEqual([]);
+      expect(cut, `at ${viewport.width}x${viewport.height}, ${text} text`).toEqual([]);
     }
   });
 
