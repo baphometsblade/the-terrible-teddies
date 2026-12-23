@@ -200,6 +200,9 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       cards: view.self?.cards || 0,
       finalHP: view.self?.health ?? 0,
       night: view.night,
+      // For the fight log. A live turn is one seat's, a turn at home is both.
+      turns: Math.ceil((view.turnNumber || 0) / 2),
+      quit: !view.youWon && (view.reason === 'forfeit' || view.reason === 'timeout'),
     });
   }, [view, recordLiveBrawl]);
 

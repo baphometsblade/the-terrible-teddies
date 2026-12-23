@@ -56,6 +56,7 @@ import { BUNDLED_SEASON_IDS, evergreenCards } from '@/data/seasonsCatalog';
 import { bumpSeasonQuest, normalizeSeasonQuest, questReady, questsFor } from '@/lib/seasonQuests';
 import { PARTY_DOOR_COINS, PARTY_PURSE_CAP } from '@/lib/partyDoor';
 import { GRANT_PURSE_CAP, grantPurseDelta } from '@/lib/coinGrants';
+import { chalkUp, normalizeFightLog } from '@/lib/fightLog';
 
 export const ALL_CARDS = [
   // Common (Starter Cards)
@@ -291,6 +292,14 @@ const getWeekKey = () => {
   return new Date(d.getFullYear(), d.getMonth(), diff).toDateString();
 };
 
+// What the board knows about a fight, as the log keeps it. The board tallies
+// its best bear by name; the log keeps a card id, so a card that is renamed
+// keeps its record.
+const fightFacts = (facts) => ({
+  ...facts,
+  bear: facts?.bear ? ALL_CARDS.find((card) => card.name === facts.bear)?.id ?? null : null,
+});
+
 const initialState = {
   playerName: 'Fresh Meat',
   level: 1,
@@ -368,6 +377,10 @@ const initialState = {
   totalDamageDealt: 0,
   totalHealingDone: 0,
   totalBattles: 0,
+  // The last thirty fights, one small row each (src/lib/fightLog.js), for The
+  // Slate in Player Stats. Every way a fight ends writes one, here in the
+  // store: recordBattleResult, recordLiveBrawl, or noteFight for the ladder.
+  fightLog: [],
   // Daily challenge stats (reset each calendar day)
   todayWins: 0,
   todayBattles: 0,
@@ -636,6 +649,7 @@ export const normalizeSave = (persisted) => {
     ? persisted.coinDoublerExpiresAt
     : null;
   s.claimedChallenges = Array.isArray(persisted?.claimedChallenges) ? persisted.claimedChallenges : [];
+  s.fightLog = normalizeFightLog(persisted?.fightLog);
   // Pre-rollover saves have no season stamp — null means "stamp without
   // resetting" on the first syncSeason(), grandfathering their progress.
   s.seasonKey = typeof persisted?.seasonKey === 'string' ? persisted.seasonKey : null;
@@ -1481,7 +1495,8 @@ export const useGameStore = create(
 
       // damageTaken defaults to 0 so existing 5-arg callers keep working; the
       // battle board passes the real figure, which is what 'Flawless' needs.
-      recordBattleResult: (won, damageDealt = 0, healingDone = 0, finalHP = 0, cardsPlayed = 0, damageTaken = 0) => {
+      // `facts` is what the fight log keeps beyond the result (fightFacts).
+      recordBattleResult: (won, damageDealt = 0, healingDone = 0, finalHP = 0, cardsPlayed = 0, damageTaken = 0, facts = null) => {
         const state = get();
 
         // All-time counters
@@ -1591,6 +1606,7 @@ export const useGameStore = create(
           bestWinStreak: newBestStreak,
           totalDamageDealt: newTotalDamage,
           totalHealingDone: newTotalHealing,
+          fightLog: chalkUp(state.fightLog, won, fightFacts({ health: finalHP, ...facts })),
           // Daily
           todayWins: newTodayWins,
           todayBattles: newTodayBattles,
@@ -1652,10 +1668,15 @@ export const useGameStore = create(
         return { xpGain, coinsGain: coinsThisBattle, progress, event: eventApplied ? eventApplied.id : null };
       },
 
+      // A ladder fight's row in the fight log, and nothing else: the ladder
+      // pays its own rating, and the totals, the streak and the challenges
+      // have never counted one (settleBrawl in GameBoard).
+      noteFight: (won, facts) => set((state) => ({ fightLog: chalkUp(state.fightLog, won, fightFacts(facts)) })),
+
       // A finished live brawl. Same week and crawl counters as a house fight.
       // No Coin Doubler and no gem: the deck was the whole argument. A themed
       // night the server named still scales the purse, the way the poster said.
-      recordLiveBrawl: ({ won, damage = 0, healing = 0, cards = 0, finalHP = 30, night = null }) => {
+      recordLiveBrawl: ({ won, damage = 0, healing = 0, cards = 0, finalHP = 30, night = null, turns, quit = false }) => {
         const state = get();
         const now = new Date();
         const today = now.toDateString();
@@ -1685,6 +1706,7 @@ export const useGameStore = create(
           bestWinStreak: Math.max(state.bestWinStreak, newStreak),
           totalDamageDealt: state.totalDamageDealt + damage,
           totalHealingDone: state.totalHealingDone + healing,
+          fightLog: chalkUp(state.fightLog, won, { mode: 'pub', health: finalHP, turns, quit, deck: state.currentDeck }),
           todayWins: (dailyReset ? 0 : state.todayWins) + (won ? 1 : 0),
           todayBattles: (dailyReset ? 0 : state.todayBattles) + 1,
           todayDamageDealt: (dailyReset ? 0 : state.todayDamageDealt) + damage,

@@ -552,6 +552,45 @@ describe('signing in', () => {
     expect(get().lastSyncedServerGems).toBe(800);
   });
 
+  // The fight log (src/lib/fightLog.js) is a field the server has never heard
+  // of. It corrects the amounts round it and hands it back as it was sent.
+  it('carries the fight log to the account, past a corrected till, and on to a second device', async () => {
+    useGameStore.setState({ ownerUserId: A });
+    server.clampSave = (save) => ({ ...save, coins: 100 });
+    await signIn(A);
+    get().recordBattleResult(false, 0, 0, 0, 3, 0, { mode: 'house', difficulty: 'hard', turns: 6, health: 9, quit: true });
+    const { fightLog } = get();
+    expect(fightLog).toHaveLength(1);
+    expect(await saveNow()).toBe('pushed');
+    expect(server.rows.get(A).save.fightLog).toEqual(fightLog);
+    expect(get().fightLog).toEqual(fightLog);
+
+    stopCloudSync();
+    localStorage.clear();
+    useGameStore.setState(useGameStore.getInitialState(), true);
+    expect((await signIn(A)).out).toBe('adopted');
+    expect(get().fightLog).toEqual(fightLog);
+  });
+
+  // A device that last synced on a client without the log holds a record and a
+  // fingerprint with no such field in them. That is not a change it has made.
+  it('is not at odds with the account over a field it has only just learned of', async () => {
+    const before = (save) => { const { fightLog: _new, ...rest } = save; return rest; };
+    useGameStore.setState({ ownerUserId: A, level: 2, ...stampedToday() });
+    await signIn(A);
+    stopCloudSync();
+    const old = before(payloadNow());
+    useGameStore.setState({ cloudSyncedHash: saveHash(old) });
+    localStorage.setItem(`terrible-teddies-cloud-synced:${A}`, JSON.stringify({ hash: saveHash(old), save: old }));
+    server.rows.get(A).save = old;
+    server.write(A, before(played({ level: 9 }))); // the other device has not updated either
+    toasts.length = 0;
+    expect((await signIn(A)).out).toBe('adopted');
+    expect(get()).toMatchObject({ level: 9, fightLog: [] });
+    expect(readBackup(A)).toBeNull();
+    expect(toasts.map((t) => t.title)).toEqual(['Save loaded from your account']);
+  });
+
   it('keeps this device\'s settings when it takes the account\'s save', async () => {
     useGameStore.setState({ soundEnabled: false, animationsEnabled: false });
     server.write(A, played({ soundEnabled: true, animationsEnabled: true }));
