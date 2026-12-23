@@ -198,7 +198,7 @@ A spec that keeps a screenshot for a look writes it through `artifactPath`
 under `E2E_ARTIFACTS` when that is set. `src/lib/e2eArtifacts.test.js` fails if
 an e2e file names a machine-specific directory or a spec makes its own folders.
 
-Two rules for writing them. **Motion is off by default**: playwright.config.js
+Three rules for writing them. **Motion is off by default**: playwright.config.js
 sets `contextOptions: { reducedMotion: 'reduce' }`. A bare
 `use.reducedMotion` is not a Playwright Test option and was silently ignored,
 so for a long time the suite ran with motion on while its comment said
@@ -207,7 +207,9 @@ otherwise; a spec that needs motion opts back in with `contextOptions` or
 an element caught mid-fade reports a blended colour rather than its resting
 one, and an overlap check (a toast over a dialog's controls) is polled
 (`expect.poll`) until the entrance has settled, since on a loaded machine the
-first visible frame can still be moving. An overlap that persists still fails.
+first visible frame can still be moving. An overlap that persists still fails. **A seeded save is paid what it is owed**: the sign-in pays any
+achievement the seed has earned and does not list, so a spec that counts coins
+lists it in `completedAchievements`.
 
 CI (`.github/workflows/node.js.yml`, on every push to and pull request against
 `main`) calls `scripts/ci-local.sh --step <name>` once per step it runs, so a
@@ -1567,7 +1569,11 @@ board's own column above the hand and marks what the line means with
 `data-coach-target` / `data-coach-about` (a control needs a `data-coach-id`).
 Who gets it is `coachDue`: a device key beside the save, `terrible-teddies-coach`,
 plus the save's `totalBattles` and `firstFightSeen`. Its X sends it home for good;
-the tutorial's "Replay the lesson" brings it back for one fight.
+the tutorial's "Replay the lesson" brings it back for one fight. A line has to fit two
+rows at 320px with every name that can fill it (not only the longest: it depends on
+where a name breaks) and at all three of Settings' text sizes, which "has room for
+every line at every size" in `practice.spec.js` measures. The line for Chuck's turn
+has to be true in both kinds of fight: a dealt one has "Hurry him up" on the table.
 
 **A battle belongs to the account it was dealt for** (`saveStillBelongsTo`,
 asked before anything of it is booked or paid). When another tab signs someone

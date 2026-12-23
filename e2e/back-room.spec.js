@@ -3,7 +3,7 @@ import { test, expect, bootToMainMenu, SLOW } from './helpers/session.js';
 import { STORY_CHAPTERS } from '../src/lib/storyCampaign.js';
 import { STORY_LINES, scriptFor } from '../src/lib/storyScript.js';
 import { PLAQUES } from '../src/lib/plaques.js';
-import { LEVEL_TRACK } from '../src/lib/levelTrack.js';
+import { LEVEL_GOALS, LEVEL_TRACK } from '../src/lib/levelTrack.js';
 
 const seed = async (page, patch) => {
   await page.addInitScript((p) => {
@@ -92,8 +92,10 @@ test('hair of the dog pays the morning after a fight', async ({ page }) => {
 });
 
 // Fifteen of the starting cards and some, one win, three fights: enough for
-// the first chapter and not for the second.
+// the first chapter and not for the second. What they have already earned is
+// paid already: the sign-in pays an achievement that is not, and these count coins.
 const FIRST_NIGHT = {
+  completedAchievements: ['first_win'],
   ownedCards: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 30, 31, 40, 41, 42],
   totalWins: 5, totalBattles: 9, totalDamageDealt: 61, level: 2, xp: 0,
   coins: 100, cardPacks: 0, claimedLevelRewards: [2], claimedChapters: [], seasonXP: 0,
@@ -148,7 +150,10 @@ test('a chapter closes, pays once, says how it ended and can be read again', asy
 test('what is waiting is at the top in every corner, and one press takes it all', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await bootToMainMenu(page);
-  await seed(page, { ...FIRST_NIGHT, level: 10, claimedLevelRewards: [], claimedPlaques: [], coins: 0 });
+  await seed(page, {
+    ...FIRST_NIGHT, level: 10, claimedLevelRewards: [], claimedPlaques: [], coins: 0,
+    completedAchievements: ['first_win', ...Object.keys(LEVEL_GOALS).filter((id) => LEVEL_GOALS[id] <= 10)],
+  });
   const room = await enter(page);
   const due = LEVEL_TRACK.filter((row) => row.level <= 10);
   const takeAll = room.getByRole('button', { name: `Take all ${due.length + 1}`, exact: true });
