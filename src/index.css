@@ -178,7 +178,8 @@
 
    The pseudo-elements are claimed: .grain, .foil, .sheen, .worn, .felt-print,
    .end-turn-ready and .deck-slot-new use ::after; .trim-brass, .neon,
-   .stitched and .stitched-plush use ::before. Never put two classes that
+   .stitched, .stitched-plush and [data-coach-target] (GameBoard/coach.css)
+   use ::before. Never put two classes that
    claim the same pseudo-element on one element. (.steel-door, .peep-slot and
    .note-taped use none: their parts are child elements.)
    ========================================================================== */
