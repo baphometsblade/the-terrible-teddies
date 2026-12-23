@@ -23,8 +23,16 @@ const FrontOfHouse = ({ children }) => {
     return () => { live = false; };
   }, [entered]);
 
+  // The page is long and has a way in at its foot. The door takes its place in
+  // the same document, so the scroll has to go back up first or the door opens
+  // on its own hinges.
+  const enter = () => {
+    window.scrollTo(0, 0);
+    setEntered(true);
+  };
+
   if (entered) return children;
-  return <PublicLanding onEnter={() => setEntered(true)} />;
+  return <PublicLanding onEnter={enter} />;
 };
 
 export default FrontOfHouse;

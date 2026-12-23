@@ -1,5 +1,7 @@
-// The public document: what a crawler and a link unfurler read, and the
-// install offer, which waits until a player has actually played.
+// The public document: what a crawler and a link unfurler read, the front page
+// a stranger meets, and the install offer, which waits until a player has
+// actually played.
+import AxeBuilder from '@axe-core/playwright';
 import { test, expect, stubSupabase, seedSignedIn, SLOW } from './helpers/session.js';
 import { artifactPath } from './helpers/artifacts.js';
 
@@ -82,6 +84,194 @@ test.describe('the public document', () => {
       expect(file.status(), shot.src).toBe(200);
       expect(file.headers()['content-type']).toMatch(/image\/jpeg/);
     }
+  });
+});
+
+// The front page itself. Its hero is in the entry chunk; the drawn fight and
+// everything under it (src/components/landing) are a chunk that comes after.
+// What it may claim is pinned in src/components/landing/landing.test.js.
+const SIZES = [[320, 568], [360, 640], [390, 844], [768, 1024], [1366, 768]];
+const ENTER = "I'm old enough. Check the door.";
+const SCENE = '[data-landing-scene]';
+const openLanding = async (page, [width, height] = [390, 844]) => {
+  await stubSupabase(page);
+  await page.setViewportSize({ width, height });
+  await page.goto('/');
+  await expect(page.locator(SCENE)).toBeVisible(SLOW);
+};
+
+test.describe('the front page', () => {
+  test.use({ doorPassed: false });
+
+  for (const size of SIZES) {
+    test(`sells the game before a finger moves at ${size.join('x')}`, async ({ page }, testInfo) => {
+      await openLanding(page, size);
+      const [width, height] = size;
+      const at = async (locator) => {
+        const box = await locator.boundingBox();
+        return { ...box, bottom: box.y + box.height, right: box.x + box.width };
+      };
+      const h1 = await at(page.getByRole('heading', { level: 1 }));
+      expect(h1.y).toBeGreaterThanOrEqual(0);
+      expect(h1.right).toBeLessThanOrEqual(width);
+      const enter = await at(page.getByRole('button', { name: ENTER }));
+      expect(enter.bottom).toBeLessThan(height);
+      // One line: a wrapped label is a label that outgrew its button.
+      const lines = await page.getByRole('button', { name: ENTER }).evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getClientRects().length;
+      });
+      expect(lines).toBe(1);
+      const scene = await at(page.locator(SCENE));
+      expect(scene.bottom, 'the whole table is on the first screen').toBeLessThanOrEqual(height);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: artifactPath(testInfo, 'landing', `${width}.png`), fullPage: true });
+    });
+  }
+
+  test('fits its words on the narrowest phone, with every control a fingertip wide', async ({ page }) => {
+    await openLanding(page, [320, 568]);
+    // Held at the moment each thing is said: a bubble is measured whether or
+    // not it is its turn to talk.
+    const spills = await page.locator(SCENE).evaluate((scene) => {
+      const out = [];
+      const inside = (el, box, what) => {
+        const r = el.getBoundingClientRect();
+        if (r.left < box.left - 1 || r.right > box.right + 1 || r.top < box.top - 1 || r.bottom > box.bottom + 1) out.push(what);
+      };
+      const table = scene.getBoundingClientRect();
+      for (const el of scene.querySelectorAll('.lf-bubble')) {
+        if (el.scrollWidth > el.clientWidth) out.push(el.textContent);
+        el.style.transform = 'none';
+        inside(el, table, el.textContent);
+      }
+      for (const el of scene.querySelectorAll('.lf-turn > span')) if (el.scrollWidth > el.clientWidth) out.push(el.textContent);
+      for (const text of scene.querySelectorAll('svg text')) {
+        const box = text.getBBox();
+        if (box.x < 3 || box.x + box.width > 117) out.push(text.textContent);
+      }
+      return out;
+    });
+    expect(spills).toEqual([]);
+    const small = await page.locator('main').evaluate((main) => [...main.querySelectorAll('button, a')]
+      .filter((el) => el.offsetParent !== null)
+      .map((el) => ({ name: el.textContent, ...el.getBoundingClientRect().toJSON() }))
+      .filter((r) => r.width < 44 || r.height < 44)
+      .map((r) => r.name));
+    expect(small).toEqual([]);
+    const clipped = await page.locator('main').evaluate((main) => [...main.querySelectorAll('h2, h3, p, dt, dd, li, button')]
+      .filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
+    expect(clipped).toEqual([]);
+  });
+
+  test('is readable, and nothing on it moves when the drawn half lands', async ({ page }) => {
+    let release;
+    const held = new Promise((go) => { release = go; });
+    await page.route('**/components/landing/index.js*', async (route) => { await held; await route.continue(); });
+    await stubSupabase(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+    const enter = page.getByRole('button', { name: ENTER });
+    await expect(enter).toBeVisible(SLOW);
+    await page.evaluate(() => document.fonts.ready);
+    const places = () => page.evaluate(() => ['h1', '.btn-brass', '.table-rail'].map((sel) => {
+      const r = document.querySelector(sel).getBoundingClientRect();
+      return [sel, Math.round(r.top), Math.round(r.height), Math.round(r.width)];
+    }));
+    const before = await places();
+    // The small print waits its turn below the screen instead of jumping off it.
+    expect((await page.locator('footer').boundingBox()).y).toBeGreaterThan(844);
+    release();
+    await expect(page.locator(SCENE)).toBeVisible(SLOW);
+    expect(await places()).toEqual(before);
+    const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(axe.violations, axe.violations.map((v) => v.id).join(', ')).toEqual([]);
+  });
+
+  test('carries no card art and none of the game', async ({ page }) => {
+    const asked = [];
+    page.on('request', (r) => asked.push(r.url()));
+    await openLanding(page);
+    await page.locator('footer').scrollIntoViewIfNeeded();
+    await page.waitForLoadState('networkidle');
+    expect(asked.filter((url) => /\/cards\/|GameShell|\/App\.jsx|gameStore|TheDoor|supabase-js|\/sounds\//.test(url))).toEqual([]);
+  });
+
+  test('still has its way in when the drawn half never comes', async ({ page }) => {
+    await page.route('**/components/landing/**', (route) => route.abort());
+    await stubSupabase(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+    const enter = page.getByRole('button', { name: ENTER });
+    await expect(enter).toBeVisible(SLOW);
+    // After its second try it gives the kept room back.
+    await expect.poll(async () => (await page.locator('footer').boundingBox()).y, SLOW).toBeLessThan(844);
+    await expect(page.getByRole('link', { name: 'Privacy' })).toBeVisible();
+    await enter.click();
+    await expect(page.getByRole('heading', { name: 'ID.', level: 1 })).toBeVisible(SLOW);
+  });
+
+  test('has a second way in at its foot, and the door opens at its top', async ({ page }) => {
+    await openLanding(page);
+    // By keyboard, in the order it reads: the title has the focus, then the
+    // way in, then the one at the foot. No stop at a table that holds still.
+    await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: ENTER })).toBeFocused();
+    await page.keyboard.press('Tab');
+    const second = page.getByRole('button', { name: 'Show me the door.' });
+    await expect(second).toBeFocused();
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(500);
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: 'ID.', level: 1 })).toBeVisible(SLOW);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
+  test('holds the fight still for a device that asked for less motion', async ({ page }) => {
+    await openLanding(page);
+    expect(await page.locator(SCENE).evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
+    await expect(page.getByRole('button', { name: 'Pause the fight' })).toHaveCount(0);
+    // The still is a whole picture: Chuck talking, a bear of his, two of yours.
+    await expect(page.getByRole('img', { name: /A fight on a card table/ })).toBeVisible();
+    await expect(page.locator('.lf-bubble-opener')).toHaveCSS('opacity', '1');
+    await expect(page.locator('.lf-hank')).toHaveCSS('opacity', '1');
+  });
+
+  test('plays the fight otherwise, until it is told to stop', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await openLanding(page);
+    const playing = () => page.locator(SCENE).evaluate((el) => el.getAnimations({ subtree: true })
+      .filter((a) => a.effect.getTiming().iterations === Infinity && a.playState === 'running').length);
+    expect(await playing()).toBeGreaterThan(5);
+    const pause = page.getByRole('button', { name: 'Pause the fight' });
+    const box = await pause.boundingBox();
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    await pause.click();
+    await expect.poll(playing).toBe(0);
+    await page.getByRole('button', { name: 'Carry on fighting' }).click();
+    await expect.poll(playing).toBeGreaterThan(5);
+    // Lana lands her five about a third of the way round.
+    await page.locator(SCENE).evaluate((el) => {
+      for (const a of el.getAnimations({ subtree: true })) if (a.effect.getTiming().iterations === Infinity) { a.pause(); a.currentTime = 4400; }
+    });
+    await expect(page.locator('.lf-chuck-hurt')).toHaveCSS('opacity', '1');
+    await expect(page.locator('.lf-chuck-hurt')).toHaveText('31');
+    await expect(page.locator('.lf-chuck-full')).toHaveCSS('opacity', '0');
+  });
+});
+
+test.describe('the front page without JavaScript', () => {
+  test.use({ doorPassed: false, javaScriptEnabled: false });
+
+  test('says the same things in light words on a dark page', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Terrible Teddies', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'How a fight goes' })).toBeVisible();
+    await expect(page.getByText('Adults only. Contains')).toBeVisible();
+    await expect(page.locator('#seo-landing')).toHaveCSS('color', 'rgb(247, 241, 232)');
+    await expect(page.locator('#initial-loader')).toBeHidden();
+    await expect(page.getByRole('link', { name: 'Terms of use' })).toBeVisible();
   });
 });
 
