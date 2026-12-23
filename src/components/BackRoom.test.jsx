@@ -7,6 +7,7 @@ import { useToast, resetToasts } from '@/components/ui/use-toast';
 import { REPEAT_BUY_MS } from './StoreTile';
 import { CRAWL_SKIPS_PER_DAY, CRAWL_SKIP_REFUSED, skipGemPrice } from '@/lib/convenience';
 import { LEVEL_TRACK } from '@/lib/levelTrack';
+import { weekKeyOf } from '@/lib/questReroll';
 import { PLAQUES } from '@/lib/plaques';
 import { STORY_CHAPTERS } from '@/lib/storyCampaign';
 import { scriptFor } from '@/lib/storyScript';
@@ -350,6 +351,45 @@ describe('the back room', () => {
     press('Close The Missing Belt');
     expect(get().claimedChapters).toEqual([...claimed, 'story_missing_belt']);
     expect(claimRetentionMark).not.toHaveBeenCalled();
+  });
+
+  // Every stop of the crawl done this week.
+  const WALKED = { totalBattles: 9, weekBattles: 3, weekWins: 2, weekDamage: 90, weekCards: 12 };
+
+  // Monday clears the week's counters in the store, not on the clock. Until it
+  // did, last week's crawl came back to the bar at midnight, paying nothing.
+  it('does not put last week’s crawl back on the bar when the week turns', () => {
+    vi.setSystemTime(new Date(2026, 10, 22, 23, 58)); // a Sunday
+    get().syncPeriods();
+    open({ ...WALKED, crawlClaimedWeek: weekKeyOf(new Date()) });
+    expect(host.querySelector('[data-claim-tray]')).toBeNull();
+    act(() => { vi.advanceTimersByTime(3 * 60_000); });
+    expect(new Date().getDay()).toBe(1);
+    expect(host.querySelector('[data-claim-tray]')).toBeNull();
+    expect(host.textContent).toContain('0 of 5 stops this week, in order.');
+  });
+
+  it('keeps the focus in the crawl when the walk was all that was left of it', () => {
+    get().syncPeriods();
+    open({ ...WALKED, gems: 50, crawlTimer: true, crawlGateUntil: Date.now() + 2 * HOUR, crawlGatedStop: 'door' });
+    press('Skip the walk · 2 gems');
+    act(() => { vi.advanceTimersByTime(REPEAT_BUY_MS + 1); });
+    press('Skip for 2 gems');
+    expect(get().gems).toBe(48);
+    expect(document.activeElement.textContent).toBe('Walked. Your round is on the bar, at the top.');
+  });
+
+  it('sells no walk that is holding nothing back', () => {
+    get().syncPeriods();
+    // Set late on Sunday, at a stop nobody has reached yet this week.
+    open({ totalBattles: 9, gems: 50, crawlTimer: true, crawlGateUntil: Date.now() + 2 * HOUR, crawlGatedStop: 'door' });
+    expect(host.textContent).toContain('0 of 5 stops this week, in order.');
+    expect(host.textContent).not.toContain('to walk');
+    expect(button('Skip the walk · 2 gems')).toBeUndefined();
+    expect(get().skipCrawlTimer()).toEqual({ ok: false, reason: 'clear' });
+    // Reached this week with the clock still on, it holds the rest back again.
+    act(() => useGameStore.setState({ weekBattles: 1 }));
+    expect(button('Skip the walk · 2 gems')).toBeTruthy();
   });
 
   it('shows one corner at a time below lg, and says which has something waiting', () => {

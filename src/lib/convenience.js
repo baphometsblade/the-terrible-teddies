@@ -145,7 +145,11 @@ export const convenienceById = (id) => CONVENIENCE.find((row) => row.id === id) 
 export const crawlBoard = (state = {}, now = new Date()) => {
   const status = crawlStatus(state, weekKeyOf(now));
   const gate = Number(state.crawlGateUntil) || 0;
-  const waiting = state.crawlTimer === true && gate > now.getTime();
+  // A walk set on Sunday night outlives the week it was set in. Until the stop
+  // it was set at is done again this week it holds nothing back, so there is
+  // nothing to wait for and nothing to sell a skip of.
+  const gated = status.stops.find((stop) => stop.id === state.crawlGatedStop);
+  const waiting = state.crawlTimer === true && gate > now.getTime() && gated?.met !== false;
   if (!waiting) return { ...status, waiting: false, waitMs: 0, skipGems: 0 };
   let locked = false;
   const stops = status.stops.map((stop) => {
