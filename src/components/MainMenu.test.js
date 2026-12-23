@@ -6,7 +6,7 @@ import { ALL_CARDS, useGameStore } from '@/stores/gameStore';
 import { BATTLE_PASS_REWARDS, countReadyRewards } from '@/lib/battlePass';
 import { getCurrentSeason } from '@/utils/season';
 import { BAR_CLOCK, CLOSED_NOTES } from '@/lib/barClock';
-import { HERO_LINES, FOOTER_LINES, SHIPPED_FOOTER, TILE_LINES, streakLine, resetMenuVisits } from '@/lib/menuLines';
+import { HERO_LINES, FOOTER_LINES, MENU_GROUPS, SHIPPED_FOOTER, TILE_LINES, streakLine, resetMenuVisits } from '@/lib/menuLines';
 import { houseRank } from '@/lib/houseRank';
 import { evergreenCards } from '@/data/seasonsCatalog';
 import { localDateKey, nightlyReturn, previousLocalDate } from '@/lib/dailyFight';
@@ -426,5 +426,131 @@ describe('the first night', () => {
     expect(pack.className).toContain('min-h-11');
     useGameStore.setState({ totalBattles: 1, lastLoginDate: 'taken', packOpens: 1 });
     expect(render(MainMenu).querySelector('[data-first-night]')).toBeNull();
+  });
+
+  // One panel at a time telling a new player where to go.
+  it('stands where the Tonight strip does, never beside it', () => {
+    useGameStore.setState({ tutorialCompleted: true, totalBattles: 0, packOpens: 0, level: 1, lastLoginDate: null });
+    const first = render(MainMenu);
+    expect(first.querySelector('[data-first-night]')).not.toBeNull();
+    expect(first.querySelector('[data-tonight]')).toBeNull();
+    useGameStore.setState({ totalBattles: 3 });
+    const later = render(MainMenu);
+    expect(later.querySelector('[data-first-night]')).toBeNull();
+    expect(later.querySelector('[data-tonight]')).not.toBeNull();
+  });
+});
+
+describe('the groups of tiles', () => {
+  it('stand under a heading each, in the order they are read, and hold every tile', () => {
+    const host = render(MainMenu);
+    const nav = host.querySelector('nav[aria-label="Main menu"]');
+    const groups = [...nav.querySelectorAll('[role="group"]')];
+    expect(groups.map((el) => document.getElementById(el.getAttribute('aria-labelledby')).textContent))
+      .toEqual(MENU_GROUPS.map((g) => g.heading));
+    expect(groups.map((el) => [...el.querySelectorAll('[data-dest]')].map((tile) => tile.dataset.dest)))
+      .toEqual(MENU_GROUPS.map((g) => [...g.tiles]));
+  });
+
+  it('take a press to the handler App gave them, the Back Room included', () => {
+    const props = {
+      onNightly: vi.fn(), onPub: vi.fn(), onBackRoom: vi.fn(), onChallenges: vi.fn(), onCardPacks: vi.fn(),
+      onCollection: vi.fn(), onAlbum: vi.fn(), onDeckBuilder: vi.fn(), onShop: vi.fn(), onBattlePass: vi.fn(),
+      onLeaderboard: vi.fn(), onWardrobe: vi.fn(),
+    };
+    const host = render(MainMenu, props);
+    for (const tile of host.querySelectorAll('nav [data-dest]')) act(() => tile.click());
+    const { onAlbum, ...tiles } = props;
+    for (const [name, handler] of Object.entries(tiles)) expect(handler, name).toHaveBeenCalledTimes(1);
+    // The plain tile opens the cards; only the strip asks for the book.
+    expect(onAlbum).not.toHaveBeenCalled();
+  });
+});
+
+describe('the Back Room tile and the Tonight strip', () => {
+  const wednesdayNoon = new Date(2026, 11, 2, 12);
+  const settled = {
+    dailyKey: localDateKey(wednesdayNoon), dailyResult: 'loss', lastLoginDate: wednesdayNoon.toDateString(),
+    tutorialCompleted: true, totalBattles: 5, cardPacks: 0,
+    claimedBattlePassRewards: { free: [1], premium: [] },
+  };
+  const badge = (host, id) => host.querySelector(`#menu-badge-${id}`)?.textContent ?? null;
+  const strip = (host) => [...host.querySelectorAll('[data-tonight-item]')].map((el) => el.dataset.tonightItem);
+  beforeEach(() => vi.useFakeTimers());
+  beforeEach(() => {
+    vi.setSystemTime(wednesdayNoon);
+    useGameStore.setState({ ...settled, seasonKey: getCurrentSeason().key });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('are quiet together', () => {
+    const host = render(MainMenu);
+    expect(strip(host)).toEqual([]);
+    expect(host.querySelector('[data-tonight-quiet]')).not.toBeNull();
+    expect(host.querySelector('nav .trim-brass')).toBeNull();
+    expect(host.querySelector('header .btn-brass[aria-label]')).toBeNull();
+  });
+
+  it('say a claim in the back together, and drop it together once it is taken', () => {
+    useGameStore.setState({ level: 2 });
+    const onBackRoom = vi.fn();
+    const host = render(MainMenu, { onBackRoom });
+    expect(badge(host, 'backroom')).toBe('1 ready');
+    expect(strip(host)).toEqual(['backroom']);
+    act(() => host.querySelector('[data-tonight-slot="0"]').click());
+    expect(onBackRoom).toHaveBeenCalledTimes(1);
+    act(() => { useGameStore.getState().claimLevelReward(2); });
+    expect(badge(host, 'backroom')).toBeNull();
+    expect(strip(host)).toEqual([]);
+  });
+
+  // Hair of the dog is paid in Daily Rewards, and the button that opens it
+  // was dark while it waited there.
+  it('light the gift button for a round the morning after, as the strip does', () => {
+    useGameStore.setState({ lastBattleDate: new Date(2026, 11, 1).toDateString() });
+    const onDailyRewards = vi.fn();
+    const host = render(MainMenu, { onDailyRewards });
+    expect(strip(host)).toEqual(['nightstand']);
+    expect(host.querySelector('header button[aria-label^="Daily rewards"]').className).toContain('btn-brass');
+    act(() => host.querySelector('[data-tonight-slot="0"]').click());
+    expect(onDailyRewards).toHaveBeenCalledTimes(1);
+  });
+
+  it('open the Collection at the sets for a set, and Battle stays the only brass button', () => {
+    useGameStore.setState({ ownedCards: evergreenCards(ALL_CARDS).filter((c) => c.rarity === 'common').map((c) => c.id) });
+    const props = { onAlbum: vi.fn(), onCollection: vi.fn() };
+    const host = render(MainMenu, props);
+    expect(strip(host)).toEqual(['album']);
+    act(() => host.querySelector('[data-tonight-slot="0"]').click());
+    expect(props.onAlbum).toHaveBeenCalledTimes(1);
+    expect(props.onCollection).not.toHaveBeenCalled();
+    expect([...host.querySelectorAll('main .btn-brass')].map((el) => el.getAttribute('aria-label'))).toEqual(['Battle']);
+  });
+
+  // A menu left open past five went on saying nothing about Happy Hour, and
+  // past eight went on offering it.
+  it('follow the clock while the menu is left open: a night starts, ends, and tomorrow comes', () => {
+    const host = render(MainMenu);
+    const wait = (ms) => act(() => { vi.advanceTimersByTime(ms); });
+    const HOUR = 3_600_000;
+    wait(5 * HOUR - 1000);
+    expect(strip(host)).toEqual([]);
+    wait(2000);
+    expect(strip(host)).toEqual(['night']);
+    expect(badge(host, 'backroom')).toBe('On tonight');
+    wait(3 * HOUR);
+    expect(strip(host)).toEqual([]);
+    expect(badge(host, 'backroom')).toBeNull();
+    wait(4 * HOUR);
+    // Midnight: a gift, a Nightly, and Thursday is Ladies' Night.
+    expect(strip(host)).toEqual(['gift', 'nightly', 'night']);
+  });
+
+  it('look again when the tab comes back, whatever the timers did while it slept', () => {
+    const host = render(MainMenu);
+    vi.setSystemTime(new Date(2026, 11, 2, 18));
+    expect(strip(host)).toEqual([]);
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(strip(host)).toEqual(['night']);
   });
 });

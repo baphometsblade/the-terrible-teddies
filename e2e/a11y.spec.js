@@ -66,6 +66,22 @@ test('main menu has no WCAG 2.1 A/AA violations', async ({ page }) => {
   await expectNoViolations(page, 'main menu');
 });
 
+// Past the first night: the Tonight strip at its fullest, and every badge a
+// tile can wear, on a phone and on a desk.
+for (const viewport of [{ width: 390, height: 844 }, { width: 1366, height: 768 }]) {
+  test(`the menu with things to do has no WCAG 2.1 A/AA violations at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.addInitScript(() => {
+      const save = JSON.parse(localStorage.getItem('terrible-teddies-storage'));
+      Object.assign(save.state, { totalBattles: 9, totalWins: 6, currentWinStreak: 3, level: 14, cardPacks: 2 });
+      localStorage.setItem('terrible-teddies-storage', JSON.stringify(save));
+    });
+    await page.reload();
+    await expect(page.locator('[data-tonight-item]')).toHaveCount(3, SLOW);
+    await expectNoViolations(page, `main menu with things to do (${viewport.width}px)`);
+  });
+}
+
 test('collection has no WCAG 2.1 A/AA violations', async ({ page }) => {
   await page.getByRole('button', { name: 'Collection', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Card Collection' })).toBeVisible(SLOW);
@@ -317,6 +333,7 @@ const DIALOGS = [
   { trigger: 'Battle Pass', dialog: 'Battle Pass' },
   { trigger: 'Rankings', dialog: 'Leaderboard' },
   { trigger: 'Card Packs', dialog: 'Card packs' },
+  { trigger: 'Back Room', dialog: 'The back room' },
 ];
 
 test('house ladder dialog has no WCAG 2.1 A/AA violations', async ({ page }) => {

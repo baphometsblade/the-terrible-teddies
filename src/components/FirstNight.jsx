@@ -3,10 +3,10 @@ import { useGameStore } from '@/stores/gameStore';
 import { FIRST_NIGHT_COPY, firstNightSteps } from '@/lib/firstNight';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 
-// The menu's crib sheet after the tutorial, straight under Battle: where the
-// Tonight strip stands from the night after (MainMenu draws one or the
-// other), and where a new player is looking. Each undone step is a control; a finished one is only a
-// tick, because there is nothing left to press.
+// The menu's crib sheet after the tutorial, straight under Battle, where a new
+// player is looking: the Tonight strip has the same place once this is done
+// (MainMenu draws one or the other). Each undone step is a control; a
+// finished one is only a tick, because there is nothing left to press.
 const FirstNight = ({ onFight, onStool, onPacks }) => {
   const tutorialCompleted = useGameStore((s) => s.tutorialCompleted);
   const totalBattles = useGameStore((s) => s.totalBattles);
@@ -29,7 +29,7 @@ const FirstNight = ({ onFight, onStool, onPacks }) => {
         {steps.map((step) => (
           <li key={step.id} data-first-step={step.id} data-done={step.done ? 'yes' : 'no'}>
             {step.done ? (
-              <p className="flex h-full min-h-11 items-center gap-2 rounded-xl px-3 text-sm ring-1 ring-white/10 font-semibold text-plush-200">
+              <p className="flex h-full min-h-11 items-center gap-2 rounded-xl px-3 text-sm font-semibold text-plush-200 ring-1 ring-white/10">
                 <Check aria-hidden="true" className="h-4 w-4 shrink-0 text-emerald-300" strokeWidth={3} />
                 {step.doneLabel}
               </p>

@@ -87,7 +87,8 @@ const Tonight = ({ items, go }) => {
                       {item.quip}
                     </span>
                   </span>
-                  <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-plush-300 md:max-lg:hidden" strokeWidth={2.6} />
+                  {/* Decoration: at the narrowest the width goes to the words. */}
+                  <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-plush-300 max-[359px]:hidden md:max-lg:hidden" strokeWidth={2.6} />
                 </button>
               </li>
             );
