@@ -26,6 +26,7 @@ test.describe('the main menu', () => {
       const tile = page.getByRole('button', { name, exact: true });
       await expect(tile).toBeVisible(SLOW);
       await page.waitForTimeout(1200); // the entrance
+      await tile.scrollIntoViewIfNeeded(); // a pointer only reaches what is on screen
       const rest = await tile.boundingBox();
       const x = rest.x + rest.width / 2;
       const y = rest.y + rest.height - 1;

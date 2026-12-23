@@ -52,14 +52,14 @@ const Tile = ({ id, order, quiet, badge, accent = false, action }) => {
         aria-describedby={badge ? `menu-badge-${id}` : undefined}
         className={`panel-glass sheen relative flex h-full cursor-pointer items-center transition-[filter] hover:brightness-110 ${FOCUS_OUTLINE} ${accent ? 'trim-brass' : ''} ${quiet
           ? 'min-h-[4.25rem] flex-col justify-center gap-1 rounded-xl px-1 py-2 text-center md:min-h-[3.25rem] md:flex-row md:justify-start md:gap-3 md:px-4 md:text-left lg:min-h-[3.75rem]'
-          : 'min-h-[4.25rem] gap-2 rounded-2xl p-2 text-left min-[360px]:gap-3 min-[360px]:p-3 md:max-lg:gap-2.5 lg:min-h-[5.5rem] lg:gap-4 lg:px-4'}`}
+          : 'min-h-[4.25rem] gap-1.5 rounded-2xl p-2 text-left min-[360px]:gap-3 min-[360px]:p-3 md:max-lg:gap-2.5 lg:min-h-[5.5rem] lg:gap-4 lg:px-4'}`}
       >
         {quiet ? (
           <Icon aria-hidden="true" className={`h-5 w-5 shrink-0 ${accent ? 'text-brass-300' : 'text-plush-300'}`} strokeWidth={2} />
         ) : (
           <span
             aria-hidden="true"
-            className={`grid h-9 w-9 shrink-0 place-items-center rounded-full ring-1 min-[360px]:h-10 min-[360px]:w-10 md:max-lg:h-9 md:max-lg:w-9 lg:h-12 lg:w-12 ${accent ? 'bg-brass-400/15 ring-brass-300/40' : 'bg-white/5 ring-white/10'}`}
+            className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ring-1 min-[360px]:h-10 min-[360px]:w-10 md:max-lg:h-9 md:max-lg:w-9 lg:h-12 lg:w-12 ${accent ? 'bg-brass-400/15 ring-brass-300/40' : 'bg-white/5 ring-white/10'}`}
           >
             <Icon className={`h-5 w-5 lg:h-6 lg:w-6 ${accent ? 'text-brass-300' : 'text-plush-200'}`} strokeWidth={2} />
           </span>
@@ -70,9 +70,10 @@ const Tile = ({ id, order, quiet, badge, accent = false, action }) => {
             {/* In the flow beside the title, or under it where the tile is too
                 narrow: pinned to the corner it sat on the icon, and the tile
                 clips anything hung over its edge (the sheen needs overflow
-                hidden). */}
+                hidden). Tighter below 360px, where the longest one, a
+                Nightly streak's, has 80-odd pixels (nightly.spec.js). */}
             {badge && (
-              <span id={`menu-badge-${id}`} className="whitespace-nowrap rounded-full bg-brass-400 px-2 py-[1px] text-[10px] font-extrabold leading-tight text-night-950">
+              <span id={`menu-badge-${id}`} className="whitespace-nowrap rounded-full bg-brass-400 px-1.5 py-[1px] text-[10px] font-extrabold leading-tight text-night-950 min-[360px]:px-2">
                 {badge}
               </span>
             )}
