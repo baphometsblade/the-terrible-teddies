@@ -62,7 +62,7 @@ export const STEPS = Object.freeze([
 
 export const BOX_TITLE = 'What’s in the box';
 export const BOX = Object.freeze([
-  Object.freeze({ id: 'cards', figure: '153', label: 'cards', text: 'Grown bears, dirty tricks and traps. Not one of them is house-trained.' }),
+  Object.freeze({ id: 'cards', figure: '153', label: 'cards', text: 'Grown bears, dirty tricks and traps, not one of them house-trained. Ten only come out at Christmas.' }),
   Object.freeze({ id: 'hard', figure: '3', label: 'ways to have Chuck', text: 'Easy, Normal and Hard. He has already made the joke.' }),
   Object.freeze({ id: 'nightly', figure: '1', label: 'new fight a night', text: 'The Nightly. Everybody gets the same one, so nobody can say theirs was bigger.' }),
   Object.freeze({ id: 'pub', figure: '2', label: 'seats in a Pub Brawl', text: 'You and a stranger, live and rated. Nobody has to call the next day.' }),
