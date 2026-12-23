@@ -123,7 +123,7 @@ describe('the Fooocus manifest covers the raster set', () => {
 describe('a picture that is away being redrawn', () => {
   const { cards: record } = JSON.parse(readFileSync(resolve(root, 'art/held/pictures-out.json'), 'utf8'));
   // Every picture that has ever come down. A row stays when its redraw goes up.
-  const EVER_OUT = ['8', '19', '27', '65', '78', '89', '90', '91', '96', 'ck-rita', 'hd-honour', 'hd-lap', 'lo-last-pour'];
+  const EVER_OUT = ['8', '19', '27', '65', '78', '89', '90', '91', '96', 'ck-rita', 'hd-honour', 'hd-lap', 'lo-last-pour', 'lg-stiff'];
 
   it('is a card in the game, with its reason on file', () => {
     const onFile = record.map((row) => row.id);

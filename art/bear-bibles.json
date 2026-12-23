@@ -3424,7 +3424,7 @@
     "lg-stiff": {
       "name": "A Stiff Drink",
       "kind": "special",
-      "name_gag": "A Stiff Drink: a plush paw holding a crystal tumbler of amber liquor",
+      "name_gag": "A Stiff Drink: one swallow, every hair on end, and a paw that will not let go of the rail",
       "medium": "dark bar-rail product photograph",
       "medium_detail": "single ice cube, no label, wet rail",
       "styles": [],
@@ -3433,15 +3433,17 @@
         "rail black",
         "ice clear"
       ],
-      "fur": "dark paw fur",
-      "outfit": "no clothes",
+      "fur": "dark charcoal fur gone grey at the muzzle, broad shoulders, heavy belly, the fur on his head standing straight up",
+      "outfit": "a rumpled dinner jacket, dress shirt open at the collar, bow tie hanging undone",
       "prop": "a crystal tumbler of amber liquor",
-      "setting": "dark bar rail",
+      "setting": "dark bar with a polished brass rail along the front",
       "lighting": "low bar lamp",
-      "camera": "close on the glass",
-      "pose": "paw holding the tumbler",
-      "gag": "a plush paw holding a crystal tumbler of amber liquor on a dark bar rail, one ice cube, no label",
-      "painterly": false
+      "camera": "85mm across the bar",
+      "pose": "one paw clamped on the brass bar rail and the other lifting a crystal tumbler of amber liquor",
+      "gag": "one single big broad middle-aged charcoal plush teddy bear alone at a dark bar in a rumpled dinner jacket with his bow tie hanging undone, one paw clamped on the brass bar rail and the other lifting a crystal tumbler of amber liquor, the fur on his head standing straight up from the first swallow, one eye squeezed shut",
+      "painterly": false,
+      "negative_extra": "(second bear, two bears, small bear, cub, toy held in arms, group:1.5), (bear behind the glass, bear inside a glass, giant glass:1.4), (three arms, third arm, extra paws, extra legs, duplicate face:1.5), bottle label, human face",
+      "guard": "grown"
     },
     "lg-remark": {
       "name": "A Pointed Remark",

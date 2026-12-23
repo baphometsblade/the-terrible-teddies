@@ -53,8 +53,8 @@ export const LEGACY_WAVE_ART = {
     scene: 'Rising from a heap of face-down cards, chains slack.',
   },
   'lg-stiff': {
-    visual: 'a crystal tumbler of amber liquor beside a small stuffed teddy bear',
-    scene: 'Dark bar rail, one ice cube, no hands, no person, no writing.',
+    visual: 'a broad grown charcoal plush in a dinner jacket, bow tie undone, gripping the bar rail and lifting a crystal tumbler of amber liquor',
+    scene: 'Dark bar under one low lamp, brass rail, fur standing straight up on his head, no writing.',
   },
   'lg-remark': {
     visual: 'a quill dripping one dark drop onto a folded note',

@@ -1,5 +1,5 @@
 {
-  "why": "Pictures taken out of the live game on 2026-12-22 because a character in them can be read as a child, in an 18+ game where the words beside the picture are adult. The cards stay in play with the card back in the art slot (src/data/picturesOut.js). Every redraw must show clearly grown bears only, and stay non-sexual: the caption carries the joke. The old files are in git at the commit below. Rows stay here for good, also once the new picture is up: \"take\" is the number of the picture that came down, so the new one must carry a higher number in PICTURE_TAKES. A picture that comes down a second time gets a second row.",
+  "why": "Pictures taken out of the live game on 2026-12-22 because a character in them can be read as a child, in an 18+ game where the words beside the picture are adult. The cards stay in play with the card back in the art slot (src/data/picturesOut.js). Every redraw must show clearly grown bears only, and stay non-sexual: the caption carries the joke. The old files are in git at the commit below, or at the row's own \"last_commit\". Rows stay here for good, also once the new picture is up: \"take\" is the number of the picture that came down, so the new one must carry a higher number in PICTURE_TAKES. A picture that comes down a second time gets a second row.",
   "last_commit_with_the_pictures": "f9fb91785fb902e3653d5ab560eedf7f689e8989",
   "cards": [
     {
@@ -92,6 +92,14 @@
       "take": 1,
       "saw": "A grown bear in a priest's collar with his paw on the shoulder of a smaller, bright, round-eyed bear sitting undressed in a jug of beer. Reads as a priest christening a small child.",
       "needs": "One grown regular by himself, dressed for work, sat on the bar with the beer tap pouring over his head. No priest, no second bear, nobody in a jug."
+    },
+    {
+      "id": "lg-stiff",
+      "name": "A Stiff Drink",
+      "take": 1,
+      "last_commit": "02fe82e0061fb39127409e4db2ea4872b9d39b37",
+      "saw": "A plain shop teddy sits undressed behind a whisky tumbler as big as he is, arms up. Nothing about him is grown. The owner asked for it to come down on 2026-12-23, before the card went live.",
+      "needs": "One grown bear by himself at the bar: dinner jacket, bow tie undone, grey muzzle, one paw gripping the rail, the drink in the other."
     }
   ]
 }

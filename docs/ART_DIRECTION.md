@@ -10,7 +10,7 @@ The plush guard, so every plate is still unmistakably an adult stuffed teddy and
 
 The negative prompt for every bear keeps the safety terms (humans, real bears and other real animals, anyone under 18, costumes and mascot suits, text and watermarks), with `(text, lettering, ...:1.3)` and `(human, man, woman, person, ...:1.3)` weighted up front because SDXL letters anything that looks like a poster and draws a person under a described costume. Photographic bears also push away `anime, 3d render, cgi, plastic`; painterly bears push away `photo, photograph, photorealistic, depth of field, bokeh` instead, so their medium survives. When a bear's fur isn't brown, `brown fur, tan fur, honey fur` goes in the negative so his colour survives.
 
-**The grown guard (Dec 2026).** Thirteen pictures came out of the game and twelve new cards were held back because the bear could be taken for a child's: button eyes, a big head on a small body, a party frock. Asking again with the guard above asks for the same bear, so a signature drawn for a second time carries `"guard": "grown"`:
+**The grown guard (Dec 2026).** Fourteen pictures came down and twelve new cards were held back because the bear could be taken for a child's: button eyes, a big head on a small body, a party frock. Asking again with the guard above asks for the same bear, so a signature drawn for a second time carries `"guard": "grown"`:
 
 > `(grown adult bear character made of plush fabric:1.2), (adult body proportions with a small head, long heavy muzzle, small dark eyes under a heavy brow:1.2)`
 >

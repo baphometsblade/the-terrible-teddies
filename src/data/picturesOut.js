@@ -15,6 +15,7 @@
 // pictureCaptions.js against the new picture.
 export const PICTURES_OUT = Object.freeze([
   '8', '19', '27', '65', '78', '89', '90', '91', '96', 'ck-rita', 'hd-honour', 'hd-lap', 'lo-last-pour',
+  'lg-stiff',
 ]);
 
 const OUT = new Set(PICTURES_OUT);

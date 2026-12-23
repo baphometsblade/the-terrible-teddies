@@ -198,7 +198,7 @@ describe('pictures that have to be drawn again', () => {
   // too, but there is no bear in it.
   const SIGNATURES = { ...BEARS, ...Object.fromEntries(HELD.map(({ card, signature }) => [card.id, signature])) };
   const REDRAWS = [
-    '8', '19', '27', '65', '78', '89', '90', '91', '96', 'ck-rita', 'hd-honour', 'hd-lap', 'lo-last-pour',
+    '8', '19', '27', '65', '78', '89', '90', '91', '96', 'ck-rita', 'hd-honour', 'hd-lap', 'lo-last-pour', 'lg-stiff',
     'lg-affair', 'lg-nap', 'lg-baron', 'lg-honey', 'lg-pillow', 'lg-veteran', 'lg-assassin', 'lg-viscount', 'lg-photo', 'lg-seducer', 'lg-gossip',
   ];
 
