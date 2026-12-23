@@ -36,7 +36,7 @@ import { applyHouseIntent, createHouseFight, replayHouseFight } from '@/lib/hous
 import { celebrate } from '@/lib/celebrate';
 import { BOARD_LINES } from '@/lib/houseLines';
 import { DOUBLE_PRESS_MS } from '@/lib/keyRepeat';
-import { emptySlip } from '@/lib/turnSlip';
+import { emptySlip, foeLine } from '@/lib/turnSlip';
 import { QUIPS } from '../../utils/teddyTalk';
 import { canAttack, canSwingFace, effectiveCost, getValidTargets } from '../../utils/battleUtils';
 import { BEAT, STORY_LINES, beatsOf, tableOf, tellAll } from './fightStory';
@@ -55,6 +55,7 @@ let onBackToMenu;
 
 const button = (name) => [...container.querySelectorAll('button')].find((b) => b.textContent.trim() === name);
 const hurryButton = () => container.querySelector('[data-hurry]');
+const chip = () => container.querySelector('[data-turn-slip]').textContent;
 const meter = (side) => Number(container
   .querySelector(`[aria-label^="${side === 'player' ? 'Your' : 'Chuck'} health"]`)
   .getAttribute('aria-label').match(/: (\d+) of/)[1]);
@@ -361,12 +362,14 @@ describe("Chuck's turn, in a fight the server dealt", () => {
       if (beat.speak) expect(QUIPS[beat.speak]).toContain(quips[0]);
       expect(floating()).toEqual(expect.arrayContaining(told.fx.filter((fx) => fx.text).map((fx) => fx.text)));
       expectTable(told.table);
+      // The tally under the table is his round so far, once he has done a thing.
+      if (told.slip !== slip) expect(chip()).toBe(foeLine(told.slip));
       ({ table, slip } = told);
     }
     expectTable(tableOf(shadow.state));
     expect(hurryButton()).toBeNull();
     // His round is summed up where the player's was, and the turn is theirs.
-    expect(container.querySelector('[data-turn-slip]').textContent).toContain('Chuck');
+    expect(chip()).toBe(foeLine(slip));
     await advance(500);
     expect(button('End Turn')).toBeTruthy();
     expect(container.textContent).toContain('Turn 3');

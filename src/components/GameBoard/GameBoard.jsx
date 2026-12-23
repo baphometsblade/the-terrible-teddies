@@ -39,7 +39,7 @@ import { OPPONENT_ENERGY_BY_DIFFICULTY } from '../../utils/opponentAI';
 import { planOpponentPlays, planAttackTarget, orderAttackers, mindLine } from '../../utils/opponentMind';
 import { attackLabel, blockedAttackLabel, faceAside, previewStrike, strikeBadge, strikePrompt } from '@/lib/combatPreview';
 import { pulseImpact, motionReduced, strongestShake } from '@/lib/combatJuice';
-import { emptySlip, shownRound } from '@/lib/turnSlip';
+import { emptySlip, foeLine, shownRound } from '@/lib/turnSlip';
 import './combatFeel.css';
 import { buildOpponentDeck, OPPONENT_HEALTH_MOD_BY_DIFFICULTY } from '../../utils/opponentDeck';
 import { TAUNTS, tauntLine } from '@/lib/social/taunts';
@@ -1002,6 +1002,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // blow has been seen, and offers the hurry.
   const foeRunRef = useRef(null);
   const [foeActing, setFoeActing] = useState(false);
+  // His round so far, for the chip under the table, once he has done anything.
+  const [foeTally, setFoeTally] = useState('');
   // Shows the next part, on this render's closures: the timer that calls it
   // was set by an earlier one.
   const foeBeatRef = useRef(null);
@@ -1010,6 +1012,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const dropFoeRun = useCallback(() => {
     foeRunRef.current = null;
     setFoeActing(false);
+    setFoeTally('');
   }, []);
   // Set when the battle was over with the save in another account's hands, so
   // nothing of it was booked or sent, for anyone. No defeat is shown for it on
@@ -2513,9 +2516,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     const beats = run.beats.slice(run.next, run.next + count);
     run.next += beats.length;
     const events = beats.flatMap((beat) => beat.events);
-    const told = tellAll(events, {
-      before: run.table, slip: run.slip, say: boardLine, rival: brawlRef.current?.rivalName || OPPONENT_NAME,
-    });
+    const rival = brawlRef.current?.rivalName || OPPONENT_NAME;
+    const told = tellAll(events, { before: run.table, slip: run.slip, say: boardLine, rival });
+    // The tally is a new one only when something in it moved (tellAll).
+    if (told.slip !== run.slip) setFoeTally(foeLine(told.slip, rival));
     run.slip = told.slip;
     run.table = told.table;
     tellBoard(told);
@@ -3410,9 +3414,12 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   }, []);
   // Take the preview down if it is showing card `id` (any card, without one)
   // and `keep` does not claim it.
+  // The hover's own goodbye (hideAfterHover) is left to run: clicking End Turn
+  // takes the mouse off one card and the focus off another in the same press,
+  // and cancelling it here left the first card's preview up for good, over
+  // whatever Chuck did next.
   const hidePreview = useCallback((id, keep = () => false) => {
     clearTimeout(previewTimerRef.current);
-    clearTimeout(hideTimerRef.current);
     setPreview((cur) => (cur && (id == null || cur.id === id) && !keep(cur) ? null : cur));
   }, []);
   // A mouse leaving a card gets a moment to reach the preview, which then
@@ -4551,7 +4558,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               </p>
             )}
             <p data-turn-slip="" className="max-w-full truncate px-2 text-center text-[11px] leading-4 text-plush-200">
-              {shownRound(turnSlip, foeNote)}
+              {foeTally || shownRound(turnSlip, foeNote)}
             </p>
             <div role="group" aria-label="Battle actions" className="flex min-h-11 flex-row flex-wrap items-center justify-center gap-2 md:flex-col md:items-stretch">
               <button
@@ -4566,7 +4573,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               </button>
               {!gameOver && !playerTurn && (
                 <span
-                  className={`text-xs italic text-plush-300 ${foeActing ? 'line-clamp-2 min-w-0 flex-1 text-center leading-4 md:flex-none' : ''}`}
+                  className={`text-xs italic text-plush-300 ${foeActing ? 'line-clamp-2 min-w-0 max-w-60 flex-1 text-center leading-4 md:max-w-none md:flex-none' : ''}`}
                   aria-hidden="true"
                 >
                   {thinkingLine}
