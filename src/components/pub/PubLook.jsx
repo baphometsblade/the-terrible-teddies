@@ -1,0 +1,59 @@
+import TeddyCard from '../TeddyCard';
+import FlavorLine from '../FlavorLine';
+import { describeCard } from '@/lib/abilities';
+import { effectiveCost } from '@/utils/battleUtils';
+import { dress } from './pubTable';
+import { tableWords } from './PubCard';
+import { TABLE } from './pubLines';
+
+/**
+ * A card held up to the light: the picture, the rules in full and the line that
+ * makes it dirty. Hidden from a screen reader, which already has these words at
+ * the card itself. On a wide screen it has its own place beside the felt
+ * (`docked`, and `tall` where there is height for the flavor line) and keeps
+ * the last card looked at, so the pointer can leave the card and read; on a
+ * phone it lies over the half of the felt the card is not on, until it is
+ * tapped away.
+ */
+export default function PubLook({ look, view, docked = false, tall = false, hint = '', onClose }) {
+  if (!look) {
+    return docked ? (
+      <div aria-hidden="true" className="panel-glass grid min-h-[184px] shrink-0 place-items-center rounded-2xl p-4 text-center text-sm text-plush-300">
+        {TABLE.look}
+      </div>
+    ) : null;
+  }
+  const card = dress(look.card);
+  const held = look.where === 'hand';
+  const side = look.where === 'foe' ? view.opponent : view.self;
+  const { attack, aura } = held ? {} : tableWords(card, side?.field || [], side?.health);
+  const cost = held ? effectiveCost(look.card, view.self?.field || []) : undefined;
+  return (
+    <div
+      aria-hidden="true"
+      data-pub-look=""
+      onClick={onClose}
+      className={docked
+        ? `panel-glass flex min-h-[184px] shrink-0 items-center rounded-2xl ${tall ? 'flex-col gap-3 p-4' : 'gap-3 p-3'}`
+        : `dialog-panel absolute inset-x-1 z-30 flex items-center gap-3 rounded-2xl p-2.5 ${look.where === 'foe' ? 'bottom-1' : 'top-1'}`}
+    >
+      <div className="shrink-0" style={{ zoom: tall ? 1.35 : 0.95 }}>
+        <TeddyCard
+          teddy={card}
+          lift={false}
+          wearRing={false}
+          attackDelta={held ? 0 : attack - card.attack}
+          costDelta={held ? cost - card.cost : 0}
+          artVariant={tall ? 'responsive' : 'thumb'}
+          artLoading="eager"
+        />
+      </div>
+      <div className={`min-w-0 ${tall ? 'w-full text-center' : 'flex-1'}`}>
+        <p className="font-display text-base font-extrabold leading-tight text-white">{card.name}</p>
+        <p className={`mt-1 leading-snug text-plush-100 ${docked && !tall ? 'text-xs' : 'text-[13px]'}`}>{describeCard(card, { attack, aura, cost })}</p>
+        {tall && <FlavorLine card={card} className="mt-2 border-t border-white/10 pt-2" />}
+        {hint && <p className="mt-1.5 text-[13px] font-bold text-brass-200">{hint}</p>}
+      </div>
+    </div>
+  );
+}

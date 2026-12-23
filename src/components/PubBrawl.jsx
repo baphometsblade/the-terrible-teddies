@@ -1,145 +1,248 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { HOUSE_RULES } from '@/lib/houseRules';
-import { mvpLine } from '@/lib/matchNight';
+import {
+  forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
+} from 'react';
+import { houseRuleById } from '@/lib/houseRules';
 import {
   LIVE_POLL_MS, newActionId, pollDelay, pvpPost, watchViews,
 } from '@/lib/pvp/client';
 import { cardsFor, knownDeck } from '@/lib/pvp/decks';
-import { refusalNotice } from '@/lib/pvp/lines';
 import { collectiblePool, isCardAvailable, refreshPackSeasons } from '@/lib/seasons';
 import { cardsFromIds, toGhostId } from '@/lib/social/ghostDeck';
-import { drawGhost, slipUrl, ticketFrom } from '@/lib/social/client';
-import { safeName } from '@/lib/social/ladder';
+import { drawGhost, loadSocial, ticketFrom } from '@/lib/social/client';
+import { PUBLIC_ORIGIN, safeName, tierAt } from '@/lib/social/ladder';
+import { copyText } from '@/lib/social/victoryCard';
 import { openReplay, replayForMatch } from '@/lib/replay/client';
-import { TAUNTS } from '@/lib/social/taunts';
-import { FOCUS_OUTLINE } from '@/lib/focus';
 import { supabase } from '@/utils/supabaseClient';
 import { ALL_CARDS, useGameStore } from '@/stores/gameStore';
+import PubForfeit from './pub/PubForfeit';
+import PubLobby from './pub/PubLobby';
+import PubOver from './pub/PubOver';
+import PubReveal from './pub/PubReveal';
+import PubSearching from './pub/PubSearching';
+import PubTable from './pub/PubTable';
+import { focusLost } from './pub/pubKit';
+import {
+  ACCEPT_REFUSED, GHOST_FALLBACK, GHOST_NONE, INVITE, LOBBY, OVER, QUEUE_FALLBACK, QUEUE_LOST, QUEUE_STUCK, TABLE,
+  unfieldableLine,
+} from './pub/pubLines';
+import {
+  acceptNotice, clockSkew, codeFrom, createNotice, deckCards, faceOf, moveNotice,
+} from './pub/pubTable';
 
-const btn = `inline-flex min-h-11 items-center justify-center rounded-xl px-4 font-display font-bold ${FOCUS_OUTLINE}`;
+const REVEAL_MS = 2000;
+// A move is a round trip. Past the first of these the table says it is still
+// waiting; past the second it stops, so one lost answer cannot hold the match.
+const SLOW_MS = 2500;
+const GIVE_UP_MS = 15000;
+const NOTICE_MS = 6000;
+const BEAT_MS = 10000;
+const LIVE_CODE = /^[0-9a-f]{10}$/i;
 
-function secondsLeft(deadline, now) {
-  if (!deadline) return null;
-  const ms = new Date(deadline).getTime() - now;
-  if (!Number.isFinite(ms)) return null;
-  return Math.max(0, Math.ceil(ms / 1000));
-}
+const inPlay = (view) => !!(view?.matchId && view.phase !== 'over');
+const patiently = (call) => Promise.race([
+  call,
+  new Promise((resolve) => { setTimeout(() => resolve({ ok: false, error: 'unreachable' }), GIVE_UP_MS); }),
+]);
 
+/**
+ * The live rated game. The server decides everything: this asks, keeps the view
+ * it was last sent, and hands it to whichever screen that view belongs to (the
+ * lobby, the queue, who sat down, the table, the end). See src/components/pub.
+ */
 const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLeave }, ref) {
   const playerName = useGameStore((s) => s.playerName);
   const ownedCards = useGameStore((s) => s.ownedCards);
   const currentDeck = useGameStore((s) => s.currentDeck);
   const savedDecks = useGameStore((s) => s.savedDecks);
   const recordLiveBrawl = useGameStore((s) => s.recordLiveBrawl);
-  const decks = useMemo(() => {
-    const rows = [{ name: 'The one you fight with', cards: currentDeck || [] }];
-    for (const saved of savedDecks || []) rows.push(saved);
-    return rows;
-  }, [currentDeck, savedDecks]);
+  const decks = useMemo(() => [{ name: 'The one you fight with', cards: currentDeck || [] }, ...(savedDecks || [])], [currentDeck, savedDecks]);
+
   const [deckIndex, setDeckIndex] = useState(0);
   const [rule, setRule] = useState('standard');
   const [code, setCode] = useState(initialCode || '');
+  const [host, setHost] = useState(null);
   const [invite, setInvite] = useState('');
-  const [notice, setNotice] = useState('');
+  const [linkNote, setLinkNote] = useState('');
+  // One line at a time, beside the control it answers.
+  const [note, setNote] = useState({ where: '', text: '' });
   const [queue, setQueue] = useState(null);
+  const [since, setSince] = useState(0);
   const [view, setView] = useState(null);
   const [reveal, setReveal] = useState(false);
   const [offline, setOffline] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
+  const [busy, setBusy] = useState('');
+  const [slow, setSlow] = useState(false);
+  const [asking, setAsking] = useState(null);
+  const [rating, setRating] = useState(null);
+  const [paid, setPaid] = useState(null);
   const [userId, setUserId] = useState('');
-  const booked = useRef(false);
+
+  const rootRef = useRef(null);
   const viewRef = useRef(null);
   const queueRef = useRef(null);
+  const inviteRef = useRef('');
   const liveRef = useRef(false);
   const seenAtRef = useRef(0);
-  const [attackerId, setAttackerId] = useState(null);
+  const skewRef = useRef(null);
+  const busyRef = useRef('');
+  // Matches this screen is finished with. The queue's own row keeps naming the
+  // last one, so without this it would be shown, and paid, again.
+  const done = useRef(new Set());
+  const booked = useRef(new Set());
+  const knowsLast = useRef(false);
   viewRef.current = view;
   queueRef.current = queue;
+  inviteRef.current = invite;
+
+  const say = useCallback((where, text) => setNote({ where, text: text || '' }), []);
+  const said = (where) => (note.where === where ? note.text : '');
+
+  // ---- The deck ----------------------------------------------------------
 
   const deck = decks[deckIndex] || decks[0];
-  const ownedIds = deck?.cards || [];
-  const filedCards = cardsFor(ownedIds.map((id) => toGhostId(id)).filter((id) => id != null)) || [];
+  const shown = useMemo(() => deckCards(deck?.cards), [deck]);
+  const deckIds = useMemo(() => (deck?.cards || []).map((id) => toGhostId(id)).filter((id) => id != null), [deck]);
   const ownedSet = new Set((ownedCards || []).map(String));
-  const unfieldable = filedCards.some((card) => (
+  const shut = (cardsFor(deckIds) || []).filter((card) => (
     !isCardAvailable(card.id) || !(ownedSet.has(String(card.id)) || (card.filed != null && ownedSet.has(String(card.filed))))
   ));
-  const deckError = knownDeck(ownedIds) || (unfieldable ? 'That deck has a card you cannot field.' : null);
-  const deckIds = ownedIds.map((id) => toGhostId(id)).filter((id) => id != null);
+  const deckError = knownDeck(deck?.cards || []) || (shut.length ? unfieldableLine([...new Set(shut.map((card) => card.name))]) : '');
+  const face = useMemo(() => faceOf(shown), [shown]);
+
+  // ---- What the server says ----------------------------------------------
+
+  /** Keep a view, unless it is of a match this screen is done with or behind the one it has. */
+  const keep = useCallback((next) => {
+    if (!next?.matchId || done.current.has(next.matchId)) return false;
+    const now = viewRef.current;
+    if (inPlay(now) && now.matchId !== next.matchId) return false;
+    skewRef.current = clockSkew(next.servedAt, Date.now(), skewRef.current);
+    if (now?.matchId === next.matchId) {
+      if (Number(next.version) < Number(now.version)) return true;
+      const settled = next.yourDelta ?? now.yourDelta ?? null;
+      viewRef.current = { ...next, yourDelta: settled };
+    } else {
+      viewRef.current = next;
+      // Who sat down, once a match and only as it opens. A seat taken up again
+      // after a reload goes straight back to its table.
+      if (next.phase === 'mulligan' && !next.mulliganDone) setReveal(true);
+      setNote({ where: '', text: '' });
+      setPaid(null);
+      setInvite('');
+      setLinkNote('');
+    }
+    setQueue(null);
+    queueRef.current = null;
+    setView(viewRef.current);
+    return true;
+  }, []);
 
   useEffect(() => {
     let live = true;
     supabase.auth.getSession().then(({ data }) => {
       if (live) setUserId(data.session?.user?.id || '');
     });
+    refreshPackSeasons();
     return () => { live = false; };
   }, []);
 
-  useEffect(() => {
-    refreshPackSeasons();
-  }, []);
+  const readRating = useCallback(() => loadSocial().then((mine) => {
+    const value = Number(mine?.rating);
+    if (mine?.ok && Number.isFinite(value)) setRating(value);
+  }).catch(() => {}), []);
 
+  // A seat this account already has: a match left by a reload or a closed tab,
+  // or a place in the queue. The match before those is remembered so that it is
+  // not taken for a new one.
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 250);
-    return () => clearInterval(timer);
-  }, []);
+    if (!userId) return undefined;
+    let live = true;
+    readRating();
+    pvpPost('pvp-queue', { op: 'status' }).then((status) => {
+      if (!live || !status?.ok) return;
+      if (status.view?.phase === 'over') done.current.add(status.view.matchId);
+      knowsLast.current = true;
+      if (viewRef.current || queueRef.current || busyRef.current) return;
+      if (inPlay(status.view)) keep(status.view);
+      else if (status.status === 'waiting') {
+        setSince(Date.now() - (Number(status.waitMs) || 0));
+        setQueue(status);
+      }
+    });
+    return () => { live = false; };
+  }, [userId, keep, readRating]);
 
   useEffect(() => {
     if (!userId) return undefined;
     const stop = watchViews(userId, (payload) => {
       if (!payload?.matchId) return;
       seenAtRef.current = Date.now();
-      setView((prev) => (prev && prev.matchId !== payload.matchId ? prev : payload));
-      setReveal(true);
+      // Nobody here asked for this match, and it is over: another tab's.
+      if (payload.phase === 'over' && !viewRef.current && !queueRef.current && !inviteRef.current) return;
+      if (keep(payload)) setOffline(false);
     }, (live) => { liveRef.current = live; });
     return () => {
       liveRef.current = false;
       stop();
     };
-  }, [userId]);
+  }, [userId, keep]);
 
-  const revealedId = view?.matchId || '';
+  const matchId = view?.matchId || '';
   useEffect(() => {
-    if (!reveal || !revealedId) return undefined;
-    const timer = setTimeout(() => setReveal(false), 2000);
+    if (!reveal || !matchId) return undefined;
+    const timer = setTimeout(() => setReveal(false), REVEAL_MS);
     return () => clearTimeout(timer);
-  }, [reveal, revealedId]);
+  }, [reveal, matchId]);
 
   useEffect(() => {
     let stop = false;
+    // An invite somebody may take at any moment is heard of on the socket. With
+    // the socket down this is the only way the host learns the table is open.
+    const hosting = () => !!inviteRef.current && !liveRef.current;
     const tick = async () => {
-      if (stop) return;
       const current = viewRef.current;
-      const waiting = queueRef.current;
-      if (current?.matchId && current.phase !== 'over') {
+      if (inPlay(current)) {
         if (liveRef.current && Date.now() - seenAtRef.current < LIVE_POLL_MS) return;
         seenAtRef.current = Date.now();
         const sync = await pvpPost('pvp-action', { op: 'sync', matchId: current.matchId });
         if (stop) return;
         if (sync?.view) {
           setOffline(false);
-          setView(sync.view);
+          keep(sync.view);
         } else if (sync?.error === 'unreachable') setOffline(true);
-      } else if (waiting && !current) {
-        const status = await pvpPost('pvp-queue', { op: 'status' });
-        if (stop) return;
-        setQueue(status);
-        if (status?.view) {
-          setView(status.view);
-          setReveal(true);
-        }
+        return;
       }
+      const waiting = !!queueRef.current;
+      if (current || !(waiting || hosting())) return;
+      const status = await pvpPost('pvp-queue', { op: 'status' });
+      // Left while the answer was out: whatever it says is about a seat that
+      // has been given up.
+      if (stop || viewRef.current || (waiting && !queueRef.current)) return;
+      setOffline(status?.error === 'unreachable');
+      if (!status?.ok) return;
+      if (status.view) {
+        if (status.view.phase !== 'over' || waiting || knowsLast.current) keep(status.view);
+        return;
+      }
+      if (!waiting) return;
+      if (status.status === 'empty' || status.status === 'left') {
+        setQueue(null);
+        say('join', QUEUE_LOST);
+        return;
+      }
+      setQueue((was) => (was ? { ...was, ...status } : was));
     };
     // One look at a time, on the schedule pollDelay sets: the old bare
     // setInterval sent a queue call every 750 ms even while the last one was
     // still out, and kept asking from a hidden tab.
     let timer = null;
-    let busy = false;
+    let out = false;
     const hidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
     const delay = () => {
       const current = viewRef.current;
       return pollDelay({
-        inMatch: !!(current?.matchId && current.phase !== 'over'),
-        queued: !!queueRef.current && !current,
+        inMatch: inPlay(current),
+        queued: !current && (!!queueRef.current || hosting()),
         live: liveRef.current,
         hidden: hidden(),
       });
@@ -150,13 +253,13 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       if (!stop && ms != null) timer = setTimeout(run, ms);
     };
     const run = async () => {
-      if (stop || busy) return;
+      if (stop || out) return;
       if (hidden()) return; // visibilitychange picks it up again
-      busy = true;
+      out = true;
       try {
         await tick();
       } finally {
-        busy = false;
+        out = false;
         schedule(delay());
       }
     };
@@ -171,85 +274,123 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, []);
+  }, [keep, say]);
 
-  useEffect(() => {
-    if (!view?.matchId || view.phase === 'over') return undefined;
-    const beat = setInterval(() => {
-      pvpPost('pvp-action', {
-        op: 'act',
-        matchId: view.matchId,
-        actionId: newActionId(),
-        turn: view.turnNumber,
-        version: view.version,
-        intent: { type: 'heartbeat' },
-      }).then((result) => {
-        if (result?.view) setView(result.view);
-      });
-    }, 10000);
-    return () => clearInterval(beat);
-  }, [view?.matchId, view?.phase, view?.turnNumber, view?.version]);
-
-  useEffect(() => {
-    if (!view || view.phase !== 'over' || booked.current) return;
-    booked.current = true;
-    recordLiveBrawl({
-      won: !!view.youWon,
-      damage: view.self?.damage || 0,
-      healing: view.self?.healing || 0,
-      cards: view.self?.cards || 0,
-      finalHP: view.self?.health ?? 0,
-      night: view.night,
-    });
-  }, [view, recordLiveBrawl]);
-
-  const send = async (intent) => {
-    if (!view?.matchId) return;
-    const result = await pvpPost('pvp-action', {
+  const live = inPlay(view);
+  const act = useCallback((intent) => {
+    const current = viewRef.current;
+    return pvpPost('pvp-action', {
       op: 'act',
-      matchId: view.matchId,
+      matchId: current.matchId,
       actionId: newActionId(),
-      turn: view.turnNumber,
-      version: view.version,
+      turn: current.turnNumber,
+      version: current.version,
       intent,
     });
-    if (result?.error === 'stale' || result?.error === 'out_of_turn') {
-      const sync = await pvpPost('pvp-action', { op: 'sync', matchId: view.matchId });
-      if (sync?.view) setView(sync.view);
-      setNotice(result.error === 'stale' ? 'The stool moved. Look again.' : 'Not your turn.');
-      return;
-    }
-    if (result?.view) {
-      setNotice('');
-      setView(result.view);
-      setAttackerId(null);
-    } else {
-      const line = refusalNotice(result);
-      if (line) setNotice(line);
+  }, []);
+
+  // The seat is kept warm whatever the other side does: this used to start
+  // over at every move, so a quick rival could keep it from ever beating.
+  useEffect(() => {
+    if (!live) return undefined;
+    const beat = setInterval(() => {
+      if (!inPlay(viewRef.current)) return;
+      act({ type: 'heartbeat' }).then((result) => { if (result?.view) keep(result.view); });
+    }, BEAT_MS);
+    return () => clearInterval(beat);
+  }, [live, matchId, act, keep]);
+
+  const book = useCallback((over) => {
+    if (over?.phase !== 'over' || booked.current.has(over.matchId)) return;
+    booked.current.add(over.matchId);
+    setPaid(recordLiveBrawl({
+      won: !!over.youWon,
+      damage: over.self?.damage || 0,
+      healing: over.self?.healing || 0,
+      cards: over.self?.cards || 0,
+      finalHP: over.self?.health ?? 0,
+      night: over.night,
+    }) || null);
+  }, [recordLiveBrawl]);
+
+  const settled = view?.phase === 'over' ? view.yourDelta : undefined;
+  useEffect(() => {
+    if (view?.phase !== 'over') return;
+    book(view);
+    setAsking(null);
+    setReveal(false);
+  }, [view, book]);
+  useEffect(() => {
+    if (settled === null || settled === undefined) return;
+    setRating(null);
+    readRating();
+  }, [settled, matchId, readRating]);
+
+  // ---- What the player asks ----------------------------------------------
+
+  /** One request at a time, with a word when it drags. */
+  const ask = async (what, call) => {
+    if (busyRef.current) return null;
+    busyRef.current = what;
+    setBusy(what);
+    const late = setTimeout(() => setSlow(true), SLOW_MS);
+    try {
+      return await call();
+    } finally {
+      clearTimeout(late);
+      busyRef.current = '';
+      setBusy('');
+      setSlow(false);
     }
   };
 
-  const join = async () => {
-    setNotice('');
-    const result = await pvpPost('pvp-queue', { op: 'join', deck: deckIds, name: playerName });
+  const send = (intent) => ask('move', async () => {
+    if (!inPlay(viewRef.current)) return null;
+    const result = await patiently(act(intent));
     if (result?.view) {
-      setView(result.view);
-      setReveal(true);
-      setQueue(null);
-      return;
+      setOffline(false);
+      say('', '');
+      keep(result.view);
+      return result;
     }
-    if (result?.ok) setQueue(result);
-    else setNotice(result?.message || 'The queue did not take that.');
-  };
+    // The table this move was made on is not the table any more. 'closed' is a
+    // match that ended while it was on its way, and the end speaks for itself.
+    const moved = { stale: TABLE.stale, out_of_turn: TABLE.outOfTurn, closed: '' }[result?.error];
+    if (moved !== undefined) {
+      const sync = await patiently(pvpPost('pvp-action', { op: 'sync', matchId: viewRef.current?.matchId }));
+      if (sync?.view) keep(sync.view);
+      say('table', moved);
+      return result;
+    }
+    say('table', moveNotice(result));
+    return result;
+  });
+
+  const join = () => ask('join', async () => {
+    say('', '');
+    const result = await patiently(pvpPost('pvp-queue', { op: 'join', deck: deckIds, name: playerName }));
+    if (result?.view && keep(result.view)) return;
+    if (result?.ok) {
+      setSince(Date.now() - (Number(result.waitMs) || 0));
+      setQueue(result);
+    } else if (result?.error === 'unreachable' || result?.error === 'auth') say('join', moveNotice(result));
+    else say('join', result?.message || QUEUE_FALLBACK);
+  });
 
   const leaveQueue = async () => {
-    await pvpPost('pvp-queue', { op: 'leave' });
     setQueue(null);
+    queueRef.current = null;
+    setOffline(false);
+    const result = await pvpPost('pvp-queue', { op: 'leave' });
+    if (result?.error === 'unreachable') say('join', QUEUE_STUCK);
   };
 
-  const ghost = async () => {
-    await leaveQueue();
+  const ghost = () => ask('ghost', async () => {
+    await pvpPost('pvp-queue', { op: 'leave' });
     const drawn = await drawGhost();
+    // Somebody sat down while the ghost was being asked for: a live rival wins.
+    if (inPlay(viewRef.current)) return;
+    setQueue(null);
     const ticket = ticketFrom(drawn);
     const known = ticket ? cardsFor(ticket.deck) : null;
     const closed = known && known.some((card) => !isCardAvailable(card.id));
@@ -264,299 +405,225 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
         label: safeName(ticket.label, 'Saved deck'),
         cards,
       });
-    } else setNotice(drawn?.reason === 'empty' || closed ? 'Nobody left a deck that is in season.' : 'No ghost on the bar.');
-  };
+    } else say('join', drawn?.reason === 'empty' || closed ? GHOST_NONE : GHOST_FALLBACK);
+  });
 
-  const createInvite = async (kind) => {
-    const result = await pvpPost('pvp-invite', {
+  const createInvite = (kind) => ask('invite', async () => {
+    say('', '');
+    const result = await patiently(pvpPost('pvp-invite', {
       op: 'create', deck: deckIds, name: playerName, kind, rule,
-    });
-    if (result?.code) setInvite(result.code);
-    else setNotice(result?.message || 'No invite. Check the deck, and the gang.');
+    }));
+    if (result?.code) {
+      setInvite(result.code);
+      setLinkNote('');
+    } else say('invite', createNotice(result));
+  });
+
+  const accept = () => ask('code', async () => {
+    say('', '');
+    const result = await patiently(pvpPost('pvp-invite', {
+      op: 'accept', code: codeFrom(code), deck: deckIds, name: playerName,
+    }));
+    if (result?.view && keep(result.view)) setCode('');
+    else say('code', acceptNotice(result));
+  });
+
+  const link = invite ? `${PUBLIC_ORIGIN}/?pub=${invite}` : '';
+  const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+  const copy = async () => setLinkNote((await copyText(link)) ? INVITE.copied : INVITE.shown);
+  const share = async () => {
+    try {
+      await navigator.share({ title: INVITE.shareTitle, text: INVITE.share, url: link });
+      setLinkNote(INVITE.shared);
+    } catch (error) {
+      // Closing the share sheet is a change of mind, not a failure.
+      if (error?.name !== 'AbortError') await copy();
+    }
   };
 
-  const accept = async () => {
-    const result = await pvpPost('pvp-invite', {
-      op: 'accept', code, deck: deckIds, name: playerName,
-    });
-    if (result?.view) {
-      setView(result.view);
-      setReveal(true);
-    } else setNotice(result?.message || 'That invite is not open.');
+  // Whose table a code is for, before sitting at it. Only a whole code is
+  // looked up, and a used one says so here rather than after the press.
+  const wanted = codeFrom(code);
+  useEffect(() => {
+    setHost(null);
+    if (!userId || !LIVE_CODE.test(wanted)) return undefined;
+    let current = true;
+    const timer = setTimeout(() => {
+      pvpPost('pvp-invite', { op: 'preview', code: wanted }).then((found) => {
+        if (!current) return;
+        if (found?.ok && found.name) setHost({ name: safeName(found.name, 'A rival'), rule: houseRuleById(found.rules?.id) });
+        else if (found?.error === 'missing') say('code', ACCEPT_REFUSED.missing);
+      });
+    }, 350);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [wanted, userId, say]);
+
+  const again = () => {
+    if (view?.matchId) done.current.add(view.matchId);
+    viewRef.current = null;
+    setView(null);
+    setPaid(null);
+    say('', '');
+  };
+
+  const watch = () => replayForMatch(view.matchId).then((found) => {
+    if (found?.id) openReplay({ id: found.id });
+    else say('over', OVER.winding);
+  });
+
+  const forfeit = async () => {
+    const leaving = !!asking?.leaving;
+    let result = await send({ type: 'forfeit' });
+    // The other side moved first, so this one was turned away with the old
+    // table. The player has answered already; ask again on the new one.
+    for (let tries = 0; tries < 2 && result?.error === 'stale' && inPlay(viewRef.current); tries += 1) {
+      result = await send({ type: 'forfeit' });
+    }
+    if (!leaving || !result) return;
+    // Gone either way: a forfeit that never arrived is a seat left empty, and
+    // the clock ends that one. The loss is booked here because the screen, and
+    // the effect that books it, are about to go.
+    book(result?.view);
+    onLeave?.();
   };
 
   useImperativeHandle(ref, () => ({
-    requestLeave: async () => {
-      const current = viewRef.current;
-      if (current?.matchId && current.phase !== 'over') {
-        await pvpPost('pvp-action', {
-          op: 'act',
-          matchId: current.matchId,
-          actionId: newActionId(),
-          turn: current.turnNumber,
-          version: current.version,
-          intent: { type: 'forfeit' },
-        });
-      } else if (queueRef.current) {
-        await pvpPost('pvp-queue', { op: 'leave' });
+    // "← Menu" and the system Back. A live match asks first: it used to forfeit
+    // on the spot, so a tap meant as "back" cost the match and the points.
+    requestLeave: () => {
+      if (inPlay(viewRef.current)) {
+        setAsking({ leaving: true });
+        return;
       }
+      if (queueRef.current) pvpPost('pvp-queue', { op: 'leave' });
       onLeave?.();
     },
   }), [onLeave]);
 
-  const clock = secondsLeft(view?.deadline, now);
-  const yours = view && (view.phase === 'mulligan' ? !view.mulliganDone : view.turn === view.you);
-  const pubLink = invite ? `https://terribleteddies.vercel.app/?pub=${invite}` : '';
+  // ---- Which screen ------------------------------------------------------
 
-  const inMatch = Boolean(view && !reveal && view.phase !== 'over');
+  let stage = 'lobby';
+  if (view) stage = reveal ? 'reveal' : view.phase === 'over' ? 'over' : 'table';
+  else if (queue) stage = 'queue';
+
+  // The control that was pressed goes with the screen it was on. The focus
+  // follows to the new screen's heading, unless the player has put it somewhere.
+  const lastStage = useRef(stage);
+  useEffect(() => {
+    if (lastStage.current === stage) return;
+    lastStage.current = stage;
+    const page = document.scrollingElement;
+    if (page) page.scrollTop = 0;
+    if (focusLost()) rootRef.current?.querySelector('[data-pub-focus]')?.focus({ preventScroll: true });
+  }, [stage]);
+
+  useEffect(() => {
+    if (note.where !== 'table' || !note.text) return undefined;
+    const timer = setTimeout(() => setNote({ where: '', text: '' }), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [note]);
+
+  // A pull to refresh would reload the page in the middle of a turn.
+  useEffect(() => {
+    if (stage !== 'table') return undefined;
+    const { style } = document.documentElement;
+    const was = style.overscrollBehavior;
+    style.overscrollBehavior = 'none';
+    return () => { style.overscrollBehavior = was; };
+  }, [stage]);
+
+  const standing = rating === null ? null : { rating, tier: tierAt(rating).name };
+  const lag = (where) => said(where) || (slow && busy === where ? TABLE.asking : '');
 
   return (
-    <div className={`game-surface mx-auto w-full ${inMatch ? 'max-w-3xl' : 'max-w-xl'} text-white`} data-screen="pub">
-      <h1 className="font-display text-3xl font-extrabold text-brass-200">Pub Brawl</h1>
-      <p className="mt-1 max-w-xl text-sm text-plush-200">
-        Live stools. The deck you saved is the only weapon. Gems stay in your pocket.
-      </p>
-      {notice && <p className="mt-3 text-sm text-orange-200" role="status">{notice}</p>}
-      {offline && (
-        <p className="mt-3 rounded-xl btn-glass px-3 py-2 text-sm" role="status">
-          Connection dropped. Holding your stool. We keep asking.
-        </p>
+    <div ref={rootRef} className="game-surface mx-auto w-full max-w-5xl text-white" data-screen="pub" data-pub-stage={stage}>
+      <div className={stage === 'table' ? 'sr-only' : 'text-center lg:text-left'}>
+        <h1 tabIndex={-1} data-pub-focus={stage === 'lobby' ? '' : undefined} className="font-display text-3xl font-extrabold text-brass-200 focus:outline-none sm:text-4xl">Pub Brawl</h1>
+        {stage === 'lobby' && <p className="mt-1 text-sm leading-snug text-plush-200 sm:text-base">{LOBBY.lede}</p>}
+      </div>
+
+      {stage === 'lobby' && (
+        <PubLobby
+          decks={decks}
+          deckIndex={deckIndex}
+          onDeck={(index) => { setDeckIndex(index); say('', ''); }}
+          cards={shown}
+          deckError={deckError}
+          standing={standing}
+          busy={busy}
+          onJoin={join}
+          joinNote={lag('join')}
+          rule={rule}
+          onRule={setRule}
+          invite={invite}
+          link={link}
+          linkNote={linkNote}
+          canShare={canShare}
+          onInvite={createInvite}
+          onCopy={copy}
+          onShare={share}
+          inviteNote={lag('invite')}
+          code={code}
+          onCode={(value) => { setCode(value); say('', ''); }}
+          host={host}
+          onAccept={accept}
+          codeNote={lag('code')}
+          invited={!!initialCode && !!code}
+        />
       )}
 
-      {!view && !queue && (
-        <section className="mt-6 max-w-xl space-y-4">
-          <label className="block text-sm text-plush-200" htmlFor="pub-deck">Deck
-            <select
-              id="pub-deck"
-              className={`mt-1 w-full min-h-11 rounded-xl bg-night-950 px-3 ${FOCUS_OUTLINE}`}
-              value={deckIndex}
-              onChange={(event) => setDeckIndex(Number(event.target.value))}
-            >
-              {decks.map((row, index) => (
-                <option key={row.name} value={index}>{row.name}</option>
-              ))}
-            </select>
-          </label>
-          {deckError && <p className="text-sm text-orange-200">{deckError}</p>}
-          <button type="button" className={`${btn} btn-brass`} onClick={join} disabled={!!deckError}>
-            Take a stool
-          </button>
-          <div className="panel-glass rounded-2xl p-4 space-y-3">
-            <p className="label-caps text-brass-200">A friend, or the gang</p>
-            <label className="block text-sm text-plush-200" htmlFor="pub-rule">House rule for the invite
-              <select
-                id="pub-rule"
-                className={`mt-1 w-full min-h-11 rounded-xl bg-night-950 px-3 ${FOCUS_OUTLINE}`}
-                value={rule}
-                onChange={(event) => setRule(event.target.value)}
-              >
-                {HOUSE_RULES.filter((row) => row.id !== 'boss').map((row) => (
-                  <option key={row.id} value={row.id}>{row.label}</option>
-                ))}
-              </select>
-            </label>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className={`${btn} btn-glass`} onClick={() => createInvite('friend')} disabled={!!deckError}>
-                Friend challenge
-              </button>
-              <button type="button" className={`${btn} btn-glass`} onClick={() => createInvite('gang')} disabled={!!deckError}>
-                Gang challenge
-              </button>
-            </div>
-            {pubLink && (
-              <p className="break-all text-sm text-plush-100">
-                Send this. <a className="underline" href={pubLink}>{pubLink}</a>
-              </p>
-            )}
-            <label className="block text-sm text-plush-200" htmlFor="pub-code">Invite code
-              <input
-                id="pub-code"
-                value={code}
-                onChange={(event) => setCode(event.target.value)}
-                className={`mt-1 w-full min-h-11 rounded-xl bg-night-950 px-3 ${FOCUS_OUTLINE}`}
-                autoCapitalize="none"
-                autoCorrect="off"
-              />
-            </label>
-            <button type="button" className={`${btn} btn-brass`} onClick={accept} disabled={!!deckError}>
-              Sit at their table
-            </button>
-          </div>
-        </section>
+      {stage === 'queue' && (
+        <PubSearching
+          rating={queue.rating || rating}
+          since={since}
+          offerGhost={!!queue.offerGhost}
+          face={face}
+          busy={busy}
+          notice={offline ? TABLE.offline : lag('ghost')}
+          onGhost={ghost}
+          onLeave={leaveQueue}
+        />
       )}
 
-      {queue && !view && (
-        <section className="mt-6 max-w-xl space-y-3" aria-live="polite">
-          <h2 className="font-display text-2xl font-extrabold">Looking for a similar problem</h2>
-          <p className="text-plush-200">Rated near {queue.rating || 'yours'}. The window gets wider the longer you wait.</p>
-          {queue.offerGhost && (
-            <button type="button" className={`${btn} btn-brass`} onClick={ghost}>
-              Nobody human. Fight a ghost.
-            </button>
-          )}
-          <button type="button" className={`${btn} btn-glass`} onClick={leaveQueue}>Leave the queue</button>
-        </section>
+      {stage === 'reveal' && <PubReveal view={view} face={face} />}
+
+      {stage === 'table' && (
+        <PubTable
+          key={view.matchId}
+          view={view}
+          skew={skewRef.current || 0}
+          notice={said('table')}
+          offline={offline}
+          slow={slow && busy === 'move'}
+          busy={!!busy}
+          onSend={send}
+          onForfeit={() => setAsking({ leaving: false })}
+        />
       )}
 
-      {view && reveal && (
-        <section className="mt-6 max-w-xl panel-glass rounded-2xl p-5">
-          <p className="label-caps text-brass-200">They sat down</p>
-          <h2 className="font-display text-3xl font-extrabold">{view.opponent?.name}</h2>
-          <p className="text-plush-200">Try to behave. The clock starts when the cards do.</p>
-        </section>
+      {stage === 'over' && (
+        <PubOver
+          view={view}
+          paid={paid}
+          rating={rating}
+          notice={said('over')}
+          onAgain={again}
+          onLeave={onLeave}
+          onReplay={watch}
+        />
       )}
 
-      {view && !reveal && view.phase !== 'over' && (
-        <section className="mt-4 max-w-3xl" data-turn={yours ? 'yours' : 'theirs'}>
-          {(view.opponentAway || offline) && (
-            <p className="mb-3 rounded-xl btn-glass px-3 py-2 text-sm" role="status">
-              {offline
-                ? 'You are back the moment this line goes. The hand stayed.'
-                : 'They stepped out. The stool is held.'}
-            </p>
-          )}
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <div className="font-display text-xl font-extrabold">{view.opponent?.name}</div>
-              <div className="text-sm text-plush-200">{view.opponent?.health} / {view.opponent?.maxHealth} · hand {view.opponent?.handCount}</div>
-            </div>
-            <div className="text-right">
-              <div className="label-caps text-brass-200">{yours ? 'Your stool' : 'Their stool'}</div>
-              <div className="font-display text-2xl tabular-nums" aria-live="polite">
-                {clock === null ? '' : `${clock}s`}
-              </div>
-            </div>
-          </div>
-          <ul className="mt-3 flex flex-wrap gap-2">
-            {(view.opponent?.field || []).map((card) => (
-              <li key={card.instanceId}>
-                <button
-                  type="button"
-                  className={`${btn} btn-glass`}
-                  disabled={!attackerId}
-                  onClick={() => send({ type: 'attack', attackerId, targetId: card.instanceId })}
-                >
-                  Hit {card.name}
-                </button>
-              </li>
-            ))}
-            {attackerId && (
-              <li>
-                <button
-                  type="button"
-                  className={`${btn} btn-glass`}
-                  onClick={() => send({ type: 'attack', attackerId, targetId: 'face' })}
-                >
-                  Hit their face
-                </button>
-              </li>
-            )}
-          </ul>
-          <ul className="mt-4 flex flex-wrap gap-2">
-            {(view.self?.field || []).map((card) => (
-              <li key={card.instanceId}>
-                <button
-                  type="button"
-                  className={`${btn} ${attackerId === card.instanceId ? 'btn-brass' : 'btn-glass'}`}
-                  onClick={() => setAttackerId(card.instanceId)}
-                >
-                  {card.name} {card.attack}/{card.currentHp}
-                </button>
-              </li>
-            ))}
-          </ul>
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <span className="text-sm text-plush-200">Energy {view.self?.energy}. Momentum {view.self?.momentum}.</span>
-            {view.phase === 'mulligan' && yours && (
-              <>
-                <button type="button" className={`${btn} btn-brass`} onClick={() => send({ type: 'mulligan', toss: [] })}>
-                  Keep the hand
-                </button>
-                <button
-                  type="button"
-                  className={`${btn} btn-glass`}
-                  onClick={() => send({
-                    type: 'mulligan',
-                    toss: (view.self?.hand || []).filter((card) => card.cost > 4).map((card) => card.instanceId),
-                  })}
-                >
-                  Throw back the costly ones
-                </button>
-              </>
-            )}
-            {view.phase === 'main' && yours && (
-              <button type="button" className={`${btn} btn-brass`} onClick={() => send({ type: 'end' })}>
-                End turn
-              </button>
-            )}
-            {view.legal?.rally && (
-              <button type="button" className={`${btn} btn-glass`} onClick={() => send({ type: 'rally' })}>Rally</button>
-            )}
-            <button type="button" className={`${btn} btn-glass`} onClick={() => send({ type: 'forfeit' })}>
-              Forfeit
-            </button>
-          </div>
-          <ul className="mt-3 flex flex-wrap gap-2">
-            {(view.self?.hand || []).map((card) => (
-              <li key={card.instanceId}>
-                <button type="button" className={`${btn} btn-glass`} onClick={() => send({ type: 'play', instanceId: card.instanceId })}>
-                  Play {card.name}
-                </button>
-              </li>
-            ))}
-          </ul>
-          <div className="mt-4 flex flex-wrap gap-2" aria-label="Taunts">
-            {TAUNTS.map((taunt) => (
-              <button
-                key={taunt.id}
-                type="button"
-                className={`${btn} btn-glass`}
-                onClick={() => send({ type: 'emote', tauntId: taunt.id })}
-              >
-                {taunt.short}
-              </button>
-            ))}
-          </div>
-          {view.opponent?.taunt && (
-            <p className="mt-3 text-sm text-plush-100" role="status">
-              {TAUNTS.find((taunt) => taunt.id === view.opponent.taunt)?.line}
-            </p>
-          )}
-          <ol className="mt-4 space-y-1 text-sm text-plush-300">
-            {(view.log || []).map((line, index) => <li key={`${index}-${line}`}>{line}</li>)}
-          </ol>
-        </section>
-      )}
-
-      {view && view.phase === 'over' && !reveal && (
-        <section className="mt-6 max-w-xl space-y-3">
-          <h2 className="font-display text-3xl font-extrabold">{view.youWon ? 'You drank them under the table.' : 'You are under it.'}</h2>
-          <p>{mvpLine(view.mvp)}</p>
-          {view.yourDelta !== null && view.yourDelta !== undefined && (
-            <p className="text-plush-100">Ladder {view.yourDelta > 0 ? `+${view.yourDelta}` : view.yourDelta}.</p>
-          )}
-          <ol className="space-y-1 text-sm text-plush-300">
-            {(view.log || []).slice(-6).map((line, index) => <li key={`${index}-${line}`}>{line}</li>)}
-          </ol>
-          {view.matchId && (
-            <p className="break-all text-sm">
-              <a className="underline" href={slipUrl(view.matchId)}>The slip</a>
-            </p>
-          )}
-          {view.matchId && (
-            <button
-              type="button"
-              className={`${btn} btn-glass`}
-              onClick={() => replayForMatch(view.matchId).then((found) => {
-                if (found?.id) openReplay({ id: found.id });
-                else setNotice('The tape is still being wound.');
-              })}
-            >
-              Watch it back
-            </button>
-          )}
-          <button type="button" className={`${btn} btn-brass`} onClick={onLeave}>Back to the bar</button>
-        </section>
+      {asking && live && (
+        <PubForfeit
+          leaving={asking.leaving}
+          busy={!!busy}
+          notice={said('table')}
+          onStay={() => setAsking(null)}
+          onGo={forfeit}
+        />
       )}
     </div>
   );
