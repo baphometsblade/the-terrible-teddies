@@ -130,5 +130,31 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 360, height: 640 }
 
     const { violations } = await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
     expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join('\n')}`)).toEqual([]);
+
+    // With the whole book done, every title's button is one line inside its row,
+    // worn or not: the longest names used to break in two beside the reward.
+    const broken = await page.evaluate(async () => {
+      const { useGameStore, ACHIEVEMENTS } = await import('/src/stores/gameStore.js');
+      const { TITLES } = await import('/src/lib/titles.js');
+      const painted = () => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); });
+      useGameStore.setState({ completedAchievements: ACHIEVEMENTS.map((a) => a.id), equippedTitle: null });
+      await painted();
+      const out = [];
+      for (const title of TITLES) {
+        const row = document.querySelector(`li[data-achievement="${title.achievementId}"]`);
+        for (const worn of [null, title.id]) {
+          useGameStore.setState({ equippedTitle: worn });
+          await painted();
+          const button = row.querySelector('button');
+          const text = document.createRange();
+          text.selectNodeContents(button);
+          const right = button.getBoundingClientRect().right;
+          if (text.getClientRects().length !== 1) out.push(`"${button.textContent}" takes ${text.getClientRects().length} lines`);
+          if (right > row.getBoundingClientRect().right - 8) out.push(`"${button.textContent}" leaves its row`);
+        }
+      }
+      return out;
+    });
+    expect(broken).toEqual([]);
   });
 }

@@ -22,14 +22,14 @@ const FILLED_RING = '#fbbf24';
 // the progress: it fills clockwise, and turns to brass metal with a tick on it
 // when the entry is done. Decoration, all of it: the count and the state are in
 // words beside it.
-const Medal = ({ achievement, done, ratio, small = false }) => {
+const Medal = ({ achievement, done, ratio, small = false, className = '' }) => {
   const Icon = achievementIcon(achievement);
   const filled = `${Math.round(ratio * 100)}%`;
   return (
     <div
       aria-hidden="true"
       data-ring={done ? 'done' : filled}
-      className={`relative shrink-0 rounded-full p-[3px] ${small ? 'h-10 w-10' : 'h-12 w-12'}`}
+      className={`relative shrink-0 rounded-full p-[3px] ${small ? 'h-10 w-10' : 'h-12 w-12'} ${className}`}
       style={{ background: done ? RARITY_METAL.legendary : `conic-gradient(${FILLED_RING} ${filled}, ${EMPTY_RING} ${filled})` }}
     >
       <div className="grid h-full w-full place-items-center rounded-full bg-night-900">
@@ -72,7 +72,7 @@ const WearTitle = ({ title }) => {
         // applied, the save stands.
         setHouseTitle(next);
       }}
-      className={`mt-2 h-11 rounded-lg px-3 font-display text-sm font-bold ${FOCUS_OUTLINE} ${wearing ? 'btn-brass' : 'btn-glass'}`}
+      className={`col-span-2 col-start-2 h-11 justify-self-start rounded-lg max-[359px]:col-span-3 max-[359px]:col-start-1 max-[359px]:justify-self-stretch px-3 font-display text-sm font-bold ${FOCUS_OUTLINE} ${wearing ? 'btn-brass' : 'btn-glass'}`}
     >
       {wearing ? `Wearing ${title.name}` : `Wear ${title.name}`}
     </button>
@@ -82,6 +82,7 @@ const WearTitle = ({ title }) => {
 const Row = ({ row: { achievement, done, progress } }) => {
   const title = titleForAchievement(achievement.id);
   const counted = !done && progress.text;
+  const wearable = done && title;
   return (
     <li
       data-achievement={achievement.id}
@@ -91,7 +92,7 @@ const Row = ({ row: { achievement, done, progress } }) => {
         done ? 'bg-brass-400/[0.06] ring-brass-300/20' : 'bg-white/[0.03] ring-white/[0.06]'
       } ${counted ? 'grid-rows-[1fr_auto]' : 'content-center'}`}
     >
-      <Medal achievement={achievement} done={done} ratio={progress.ratio} />
+      <Medal achievement={achievement} done={done} ratio={progress.ratio} className={wearable ? 'row-span-2' : ''} />
       <div className={`min-w-0 ${counted ? 'col-span-2 self-start' : 'max-[359px]:col-span-2'}`}>
         <div className="font-display font-bold leading-tight text-plush-100">
           {achievement.name}
@@ -105,7 +106,6 @@ const Row = ({ row: { achievement, done, progress } }) => {
         {title && !done && (
           <div className="mt-0.5 text-sm leading-snug text-brass-200">Title: “{title.name}”</div>
         )}
-        {title && done && <WearTitle title={title} />}
       </div>
       {counted && (
         // Under the badge as well on a narrow phone, where the text column
@@ -119,6 +119,9 @@ const Row = ({ row: { achievement, done, progress } }) => {
         done={done}
         className={`col-start-3 justify-self-end ${counted ? '' : 'max-[359px]:col-start-2 max-[359px]:justify-self-start'}`}
       />
+      {/* On a line of its own: beside the reward the longer titles broke in two.
+          At 320 they need the badge's column as well. */}
+      {wearable && <WearTitle title={title} />}
     </li>
   );
 };
