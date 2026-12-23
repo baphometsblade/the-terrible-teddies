@@ -2,8 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ChevronLeft, ChevronRight, Swords, Target, RefreshCw, Layers, Zap, ScrollText, Rocket, Trophy,
-  Bomb, Sparkles, Shield, Crosshair, ShieldHalf, Ghost, Flame, Castle, Bug, Crown, Rabbit, Beer, Heart, Moon,
-  Wine, Clock, Ban, Receipt,
+  Bomb, Sparkles,
 } from 'lucide-react';
 import TeddyCard from './TeddyCard';
 import { ALL_CARDS } from '../stores/gameStore';
@@ -15,6 +14,9 @@ import { BrassCoin } from '@/components/ui/coin';
 import { DialogClose } from '@/components/ui/game-chrome';
 import { useGameStore } from '@/stores/gameStore';
 import { pulse } from '@/lib/haptics';
+import { askForCoach, coachDue } from '@/lib/coach';
+import { ABILITY_LABELS } from '@/lib/abilities';
+import RapSheets from './RapSheets';
 
 // Presentation only — every `content` string is the copy as written, and
 // Tutorial.test.js reads it from this file.
@@ -30,11 +32,10 @@ import { pulse } from '@/lib/haptics';
 // `icon` is the step's medallion (`mascot` puts the bear himself in it). A
 // `list` step draws one row per line of its content, the words before the
 // line's first em dash as the row's heading; its `icons` run in the same order
-// as those lines. They are the icons the cards themselves wear (see
-// TeddyCard), so what is taught here is what the player then sees on the
-// table. Kept positional on purpose: keyed by name, the map would spell out
-// every mechanic in code, and the test that checks the copy names each one
-// would pass on the map alone.
+// as those lines. A `sheets` step is the abilities: each line is the name the
+// card prints (with the rules' older word for it in brackets where a rule still
+// says it), then the joke. RapSheets draws them, a drawer at a time, with the
+// plain rule from abilities.js over each joke.
 const TUTORIAL_STEPS = [
   {
     title: "Welcome to Terrible Teddies",
@@ -67,11 +68,9 @@ const TUTORIAL_STEPS = [
   },
   {
     title: "Rap Sheets (Abilities)",
-    content: "Catcall (Taunt) — talks so much shit, enemies HAVE to hit them first\nUncut (Piercing) — cuts straight through Shield. No foreplay.\nRubber (Shield) — takes 50% less damage, the coward\nPeep (Stealth) — untargetable for a turn (currently hiding in your hamper)\nWhiskey (Fury) — every hit they survive is +1 Attack, up to +3. After that they've peaked, like everyone else in here.\nWingman (Protect) — while they're upright, nothing else on their side can be touched. Getting them horizontal comes first.\nPile-on (Swarm) — costs 1 less once you've already got someone on the table, and its cost disc turns green to say so. Bad decisions are cheaper in groups.\nPatron (Royal) — struts around giving everyone ELSE +1 Attack. Never itself.\nQuickie (Rush) — they can go the moment they sit down, but only with the other bears. The face is a second round.\nHungover — one good swing, then they spend the next turn apologising to the floor.\nSmitten — hits harder once somebody else is on the table. They need an audience.\nBlackout — they pick the bear. You just send them.\nPour — while they are behind the bar, your heals come back 2 HP stronger. He tops you up.\nOrders — +2 attack once you are at 5 HP or under. The night gets honest.\nCutoff — a bear that lives through the hit sits the next one out. He took the bottle.\nTab — at the end of your turn you gain 1 HP. She is writing it down.\nEggnog — flips a coin. Naughty sits a random enemy out. Nice, and he gets +1 attack.\nStrip — ignores Shield, and a Shield that lives through the hit comes off.\nRegift — on arrival, swaps attack with a random enemy.\nMistletoe — kisses the bear opposite, and the two trade seats.\nNaughty — flips a coin. Nice is +2 attack. Naughty is 2 to the face.\nSack — Sleazy Santa's coin. Nice heals you 3. Naughty deals 3 to the face.",
+    content: "Catcall (Taunt) — talks so much shit, enemies HAVE to hit them first.\nUncut (Piercing) — cuts straight through Shield. No foreplay.\nRubber (Shield) — takes 50% less damage, the coward\nPeep (Stealth) — untargetable for a turn (currently hiding in your hamper)\nWhiskey (Fury) — every hit they survive is +1 Attack, up to +3. After that they've peaked, like everyone else in here.\nWingman (Protect) — while they're upright, nothing else on their side can be touched. Getting them horizontal comes first.\nPile-on (Swarm) — costs 1 less once you've already got someone on the table, and its cost disc turns green to say so. Bad decisions are cheaper in groups.\nPatron (Royal) — struts around giving everyone ELSE +1 Attack. Never itself.\nQuickie (Rush) — they can go the moment they sit down, but only with the other bears. The face is a second round.\nHungover — one good swing, then they spend the next turn apologising to the floor.\nSmitten — hits harder once somebody else is on the table. They need an audience.\nBlackout — they pick the bear. You just send them.\nPour — while they are behind the bar, your heals come back 2 HP stronger. He tops you up.\nLast Orders — last call, and suddenly everybody at the bar is flexible. The night gets honest.\nCutoff — he takes the bottle, the stool, and whatever they were about to whisper in your ear.\nTab — she is writing it down. She licks the pencil first, every single time.\nEggnog — goes down warm. So does whoever drew Naughty.\nEncore (Strip) — it all comes off by the second number. The Shield goes first.\nRegift — gives as good as he got, and it was well used when he got it.\nMistletoe — one kiss, some tongue, and they both wake up on the wrong side of the bed.\nNaughty or Nice — both sides of this coin are a good night. One of them ends on somebody's face.\nThe Sack — Sleazy Santa reaches in without looking. He always comes out with a handful.",
     icon: ScrollText,
-    list: true,
-    icons: [Shield, Crosshair, ShieldHalf, Ghost, Flame, Castle, Bug, Crown, Rabbit, Beer, Heart, Moon, Wine, Clock, Ban, Receipt],
-    columns: true,
+    sheets: true,
   },
   {
     title: "Violence 101",
@@ -95,6 +94,17 @@ const parseLine = (line) => {
   const m = line.match(/^(?:(\d+)\.\s*)?(.+?) — (.+)$/);
   return m ? { number: m[1], term: m[2], text: m[3] } : { text: line };
 };
+
+// "Encore (Strip) — it all…" → { key: 'strip', name: 'Encore', engine: 'Strip', joke }
+// Keyed by the label on the card, so a heading no card prints has no key and
+// RapSheets.test.jsx fails on it.
+const KEY_BY_LABEL = new Map(Object.entries(ABILITY_LABELS).map(([key, label]) => [label, key]));
+export const sheetsFrom = (content) => content.split('\n').map((line) => {
+  const { term, text } = parseLine(line);
+  const [, name, engine] = term.match(/^(.+?)(?: \((.+)\))?$/);
+  return { key: KEY_BY_LABEL.get(name), name, engine, joke: text.charAt(0).toUpperCase() + text.slice(1) };
+});
+export const ABILITY_SHEETS = sheetsFrom(TUTORIAL_STEPS.find((s) => s.sheets).content);
 
 // Real cards from the set, resolved by name so ids (and therefore shipped
 // card art) stay canonical.
@@ -187,6 +197,15 @@ const Tutorial = ({ onClose, onStartGame, onReplayLesson }) => {
   const step = TUTORIAL_STEPS[currentStep];
   const dialogRef = useDialog(onClose);
   const bodyRef = useRef(null);
+  // A new player's next fight comes with the coach (src/lib/coach.js), so the
+  // way past these nine pages is the brass button and says who it takes them
+  // to. Everybody else gets the plain seat, and the lesson only if they ask.
+  // Asked once, as the dialog opens.
+  const [coached] = useState(() => coachDue({ save: useGameStore.getState() }));
+  const replay = () => {
+    askForCoach();
+    onReplayLesson();
+  };
   const sit = () => {
     pulse('fight', useGameStore.getState().hapticsEnabled);
     onStartGame();
@@ -402,10 +421,12 @@ const Tutorial = ({ onClose, onStartGame, onReplayLesson }) => {
                 transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                 className="my-auto w-full px-4 pb-6 pt-3 sm:px-10 [@media(max-height:500px)]:pt-1"
               >
-                {/* Decoration, so it is the first thing a short screen gives up. */}
+                {/* Decoration, so it is the first thing a short screen gives
+                    up, and a page of sheets gives it up on any phone: on the
+                    shortest it left half of one rap sheet in view. */}
                 <div
                   aria-hidden="true"
-                  className="mx-auto mb-3 h-14 w-14 rounded-full p-[3px] shadow-[0_0_30px_rgba(251,191,36,0.28),0_12px_24px_-10px_rgba(0,0,0,0.85)] sm:h-16 sm:w-16 [@media(max-height:500px)]:hidden"
+                  className={`mx-auto mb-3 h-14 w-14 rounded-full p-[3px] shadow-[0_0_30px_rgba(251,191,36,0.28),0_12px_24px_-10px_rgba(0,0,0,0.85)] sm:h-16 sm:w-16 [@media(max-height:500px)]:hidden ${step.sheets ? '[@media(max-height:900px)]:hidden' : ''}`}
                   style={{ background: RARITY_METAL.legendary }}
                 >
                   <div className="grid h-full w-full place-items-center rounded-full bg-night-900">
@@ -425,13 +446,13 @@ const Tutorial = ({ onClose, onStartGame, onReplayLesson }) => {
                     left the top line pale and the bottom one dark. */}
                 <h3
                   id="tutorial-step-title"
-                  className="mb-5 text-center font-display text-[22px] font-extrabold leading-tight min-[360px]:text-2xl sm:text-3xl [@media(max-height:500px)]:mb-3 [@media(max-height:500px)]:text-2xl"
+                  className={`text-center font-display text-[22px] font-extrabold leading-tight min-[360px]:text-2xl sm:text-3xl [@media(max-height:500px)]:mb-3 [@media(max-height:500px)]:text-2xl ${step.sheets ? 'mb-3' : 'mb-5'}`}
                 >
                   <span className="text-brass-gradient [-webkit-box-decoration-break:clone] [box-decoration-break:clone]">{step.title}</span>
                 </h3>
 
-                {step.list ? (
-                  <ul className={`grid gap-2 text-left ${step.columns ? 'sm:grid-cols-2' : ''}`}>
+                {step.sheets ? <RapSheets sheets={ABILITY_SHEETS} /> : step.list ? (
+                  <ul className="grid gap-2 text-left">
                     {step.content.split('\n').map((line, i) => (
                       <ListRow key={line} line={line} icon={step.icons?.[i]} />
                     ))}
@@ -472,9 +493,10 @@ const Tutorial = ({ onClose, onStartGame, onReplayLesson }) => {
           />
         </div>
 
-        {/* Navigation. Glass back, brass forward. Below 360px Previous keeps
-            its name for a screen reader but shows only its chevron, so the
-            brass button can take the row. On a short screen it sticks to the
+        {/* Navigation. Glass both ways: the brass is the way to the table,
+            above them. Below 360px Previous keeps its name for a screen reader
+            but shows only its chevron, so its neighbour can take the row. On a
+            short screen it sticks to the
             bottom of the screen over the scrolling step, on the panel's own
             bottom colour (night-900), so it is opaque there and seamless at
             the panel's foot. A sticky box keeps clear of its scroller's
@@ -506,7 +528,7 @@ const Tutorial = ({ onClose, onStartGame, onReplayLesson }) => {
             <button
               type="button"
               onClick={nextStep}
-              className={`${NAV} btn-brass min-w-0 flex-1 px-5 min-[360px]:min-w-[8.5rem] min-[360px]:flex-none`}
+              className={`${NAV} btn-glass min-w-0 flex-1 px-5 min-[360px]:min-w-[8.5rem] min-[360px]:flex-none`}
             >
               Next
               <ChevronRight aria-hidden="true" className="-mr-1 h-4 w-4" strokeWidth={2.6} />
@@ -516,8 +538,19 @@ const Tutorial = ({ onClose, onStartGame, onReplayLesson }) => {
           {/* Painted above Previous, but after it in the tab order. Shift+Tab
               from Previous has to reach the step: the focus ring is measured
               there, and a stop between them stole it. order-first is visual
-              only. The last step's own button is the same door. */}
-          {!isLastStep && (
+              only. It is the one brass button until the last step, whose own
+              is the same door, so Next is glass. */}
+          {!isLastStep && (coached ? (
+            <button
+              type="button"
+              onClick={sit}
+              aria-label="Skip the lecture. Sit on Chuck's lap. The coach comes too. Start the fight"
+              className={`${NAV} btn-brass order-first w-full flex-col !gap-0 px-2 leading-none`}
+            >
+              <span className="text-[15px] leading-[1.125rem]">Skip the lecture</span>
+              <span className="font-sans text-[11px] font-semibold leading-[0.875rem]">Sit on Chuck&apos;s lap. The coach comes too.</span>
+            </button>
+          ) : (
             <button
               type="button"
               onClick={sit}
@@ -526,12 +559,14 @@ const Tutorial = ({ onClose, onStartGame, onReplayLesson }) => {
             >
               Sit on Chuck&apos;s lap
             </button>
-          )}
+          ))}
           {/* After Previous in the tab order, so Shift+Tab from Previous still
               reaches the step. In the footer, not the header: a toast over a
-              dialog owns the top-left corner, and this button sat in it. */}
-          {onReplayLesson && (
-            <button type="button" onClick={onReplayLesson} className={`${NAV} btn-glass w-full px-3 text-xs sm:text-sm`}>
+              dialog owns the top-left corner, and this button sat in it. Not
+              for a player whose next fight is coached anyway: it is the same
+              fight as the button above. */}
+          {onReplayLesson && !coached && (
+            <button type="button" onClick={replay} className={`${NAV} btn-glass w-full px-3 text-xs sm:text-sm`}>
               Replay the lesson
             </button>
           )}

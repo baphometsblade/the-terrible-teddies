@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { anchorCoachTarget, coachTargetClipped } from './coachAnchor';
+import { anchorCoachTarget, coachTargetClipped, revealCoachTarget } from './coachAnchor';
 
 const rect = (el, box) => {
   el.getBoundingClientRect = () => box;
@@ -36,5 +36,26 @@ describe('coach ring anchor', () => {
   it('does nothing when the lesson has no card yet', () => {
     expect(anchorCoachTarget(document.createElement('div'))).toBe(false);
     expect(anchorCoachTarget(null)).toBe(false);
+  });
+
+  it('shows the whole of a newly marked card in a hand that scrolls, and only there', () => {
+    const root = document.createElement('div');
+    root.innerHTML = '<div data-coach-scroll=""><div data-coach-target=""></div></div>';
+    const [scroller, card] = [root.firstChild, root.firstChild.firstChild];
+    card.scrollIntoView = vi.fn();
+    const sized = (wide) => {
+      Object.defineProperty(scroller, 'scrollWidth', { value: wide, configurable: true });
+      Object.defineProperty(scroller, 'clientWidth', { value: 200, configurable: true });
+    };
+    rect(scroller, { left: 0, right: 200, top: 0, bottom: 100, width: 200, height: 100 });
+    rect(card, { left: 150, right: 230, top: 10, bottom: 50, width: 80, height: 40 });
+    sized(200);
+    expect(revealCoachTarget(root)).toBe(false);
+    sized(260);
+    expect(revealCoachTarget(root)).toBe(true);
+    expect(card.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'center' });
+    rect(card, { left: 110, right: 190, top: 10, bottom: 50, width: 80, height: 40 });
+    expect(revealCoachTarget(root)).toBe(false);
+    expect(revealCoachTarget(null)).toBe(false);
   });
 });

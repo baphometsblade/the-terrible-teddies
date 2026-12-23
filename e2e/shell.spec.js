@@ -738,11 +738,11 @@ test.describe('announcements', () => {
     });
   });
 
-  // Play Again while the first is up: the new game's turn banner clears the
-  // spot. The one it cut short comes back whole once the banner has gone,
-  // and the other two follow.
-  test('earned in a battle survive Play Again pressed during the first', async ({ page }) => {
-    test.setTimeout(60_000);
+  // Play Again while the first is up: it is a fight again, and news waits for
+  // the end of one. The one cut short goes back to the front of the line, and
+  // all three are said over the next result, whole and in their own order.
+  test('earned in a battle wait out the next one when Play Again cuts them short', async ({ page }) => {
+    test.setTimeout(90_000);
     await bootToMainMenu(page);
     await seedSave(page, oneShort);
     await watchToasts(page);
@@ -750,20 +750,23 @@ test.describe('announcements', () => {
     await concede(page, { threeAtOnce: true });
     const first = page.locator('.toast-viewport > li').filter({ hasText: ACHIEVEMENTS[0] });
     await expect(first).toBeVisible(SLOW);
-    // Stamped BEFORE the click: the turn banner starts after the press, so the
-    // gap to the first returning toast is at least 1.3 s however long the click
-    // takes to return. Stamped after it, a loaded machine ate the margin (the
-    // click returned ~70 ms late and 1.23 s read as "too early").
-    const playAgainAt = await page.evaluate(() => performance.now());
     await page.getByRole('button', { name: 'Play Again' }).click();
     await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
-    await expect.poll(async () => (await achievementLog(page)).filter((t) => t.goneAt).length, { timeout: 30_000 }).toBe(4);
-    const log = await achievementLog(page);
+    // Longer than the turn banner (1.3 s) and the hold after a cleared spot,
+    // which is when the line used to start again, across the new fight.
+    await page.waitForTimeout(3_000);
+    expect((await achievementLog(page)).length, 'said in the middle of a fight').toBe(1);
+    await page.getByRole('button', { name: 'Concede', exact: true }).click();
+    await page.getByRole('button', { name: 'Concede — counts as a loss' }).click();
+    await expect(page.getByRole('dialog', { name: 'Defeat' })).toBeVisible(SLOW);
+    await expect.poll(async () => (await achievementLog(page)).filter((t) => t.goneAt).length, { timeout: 40_000 }).toBeGreaterThanOrEqual(4);
+    const log = (await achievementLog(page)).slice(0, 4);
     const names = log.map((t) => ACHIEVEMENTS.find((name) => t.text.includes(name)));
     expect(names).toEqual([ACHIEVEMENTS[0], ...ACHIEVEMENTS]);
-    // Shown again only after the turn banner (1.3 s) has had the table.
-    expect(log[1].shownAt - playAgainAt).toBeGreaterThan(1300);
-    for (const t of log.slice(1)) expect(t.goneAt - t.shownAt, `${t.text} is cut short`).toBeGreaterThan(3500);
+    for (const t of log.slice(1)) {
+      expect(t.over).toBe('Defeat');
+      expect(t.goneAt - t.shownAt, `${t.text} is cut short`).toBeGreaterThan(3500);
+    }
   });
 
   // Drawn as the result panel draws a level-up: the level on a medallion and

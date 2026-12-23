@@ -239,4 +239,102 @@ describe('the toast line', () => {
     wait(400);
     expect(onScreen()).toBe('Third');
   });
+
+  // The battle board sets this on <html> while a fight is in play, and takes
+  // it off at the result and when it is left. The line reads it through a
+  // MutationObserver, whose answer comes a microtask later.
+  describe('while a fight is in play', () => {
+    const screen = (name) => act(async () => {
+      if (name) document.documentElement.dataset.screen = name;
+      else delete document.documentElement.dataset.screen;
+    });
+    afterEach(() => screen(null));
+
+    it('holds two announcements raised mid-fight, and shows both in turn once the result is up', async () => {
+      await screen('battle');
+      act(() => { toast({ queue: true, title: 'First Blood' }); });
+      wait(60_000);
+      act(() => { toast({ queue: true, title: 'Season 2 rewards' }); });
+      wait(60_000);
+      expect(seen).toEqual([]);
+
+      // Game over: the board gives the attribute up and clears the spot.
+      await act(async () => {
+        delete document.documentElement.dataset.screen;
+        api.dismiss();
+      });
+      wait(1499);
+      expect(onScreen()).toBeNull();
+      wait(1);
+      expect(onScreen()).toBe('First Blood');
+      timeUp();
+      wait(400);
+      expect(onScreen()).toBe('Season 2 rewards');
+      expect(seen).toEqual(['First Blood', 'Season 2 rewards']);
+    });
+
+    it('lets them go when the fight is left by the menu, which clears nothing', async () => {
+      await screen('battle');
+      act(() => {
+        toast({ queue: true, title: 'First' });
+        toast({ queue: true, title: 'Second' });
+      });
+      wait(5000);
+      expect(onScreen()).toBeNull();
+      await screen(null);
+      wait(400);
+      expect(onScreen()).toBe('First');
+      timeUp();
+      wait(400);
+      expect(onScreen()).toBe('Second');
+    });
+
+    it('still says at once that a move was refused, and leaves the line where it was', async () => {
+      await screen('battle');
+      act(() => { toast({ queue: true, title: 'Achievement' }); });
+      act(() => { toast({ title: 'Not enough energy!' }); });
+      expect(onScreen()).toBe('Not enough energy!');
+      timeUp();
+      wait(5000);
+      expect(onScreen()).toBeNull();
+      // A turn boundary clears the spot, and its hold runs out mid-fight.
+      act(() => api.dismiss());
+      wait(5000);
+      expect(onScreen()).toBeNull();
+      await screen(null);
+      wait(400);
+      expect(onScreen()).toBe('Achievement');
+    });
+
+    it('takes an announcement off the table when a fight starts under it, and shows it whole later', async () => {
+      act(() => { toast({ queue: true, title: 'Season 1 rewards' }); });
+      wait(400);
+      expect(onScreen()).toBe('Season 1 rewards');
+      await screen('battle');
+      expect(onScreen()).toBeNull();
+      wait(60_000);
+      expect(onScreen()).toBeNull();
+      await screen(null);
+      wait(400);
+      expect(onScreen()).toBe('Season 1 rewards');
+    });
+
+    it('catches one that was a beat from showing when the fight began', async () => {
+      act(() => { toast({ queue: true, title: 'Level 2!' }); });
+      wait(200);
+      await screen('battle');
+      wait(5000);
+      expect(onScreen()).toBeNull();
+      await screen(null);
+      wait(400);
+      expect(onScreen()).toBe('Level 2!');
+    });
+
+    it('is not held by the other screens that mark the page', async () => {
+      await screen('deck');
+      act(() => { toast({ queue: true, title: 'Achievement' }); });
+      wait(400);
+      expect(onScreen()).toBe('Achievement');
+    });
+  });
 });

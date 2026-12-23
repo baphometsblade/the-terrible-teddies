@@ -21,11 +21,11 @@ import { RESULT_NUDGE } from '@/lib/oneMoreLines';
 import { paymentProvider } from '@/lib/paymentProvider';
 import { LAST_CALL_BANNER, lastCallLog, BOARD_LINES, pickLine } from '@/lib/houseLines';
 import { noteBooth, retireBooth } from '@/lib/boothAi';
-import { FIRST_FIGHT, firstFightStep } from '@/lib/firstFight';
+import { coachDue } from '@/lib/coach';
+import Coach from './Coach';
 import { PRACTICE, practiceResult } from '@/lib/practice';
 import { fatigueForEmptyDraw } from '@/lib/fatigue';
 import { applyMulligan, mulliganKeptLine, mulliganOpponentDeck, mulliganOpponentLine, mulliganSwapLine } from '@/lib/mulligan';
-import { anchorCoachTarget } from '@/lib/coachAnchor';
 import { MODIFIERS, liveNightlyStreak, nightlyReturn } from '@/lib/dailyFight';
 import { syncBattleResult, syncPlayerLevel } from '../../utils/supabaseClient';
 import { closeRewardTicket } from '@/lib/packSync';
@@ -489,12 +489,12 @@ const RaisedHint = ({ children }) => (
 // too, in a longer line, and by data-status-chip, since a rush card's
 // ability badge reads "Quickie" as well. `zoom` is the row's: the words grow to stay at 8px
 // on screen (legibleSize), onto two lines where one no longer fits.
-const StatusChip = ({ children, zoom = 1, marked = false }) => {
+const StatusChip = ({ children, zoom = 1 }) => {
   const size = legibleSize(10, zoom);
   return (
     <div aria-hidden="true" data-status-chip="" className="pointer-events-none absolute inset-x-0 bottom-[37px] z-10 flex justify-center">
       <span
-        className={`max-w-full rounded-full bg-night-950/90 px-2 py-0.5 text-center text-[10px] leading-[14px] font-semibold text-plush-100 shadow-[0_2px_6px_rgba(0,0,0,0.6)] ${marked ? 'ring-2 ring-brass-300' : 'ring-1 ring-white/15'}`}
+        className="max-w-full rounded-full bg-night-950/90 px-2 py-0.5 text-center text-[10px] leading-[14px] font-semibold text-plush-100 shadow-[0_2px_6px_rgba(0,0,0,0.6)] ring-1 ring-white/15"
         // Grown, it gives up most of its side padding, so "Warming Up" keeps
         // to one line down to 0.64 (87px of text on a 96px card).
         style={size > 10 ? { fontSize: size, lineHeight: `${Math.round(size * 1.15)}px`, paddingInline: 3 } : undefined}
@@ -850,9 +850,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const [opponentFatigue, setOpponentFatigue] = useState(0);
   const playerFatigueRef = useRef(0);
   const opponentFatigueRef = useRef(0);
-  // Armed at the deal for an easy fight the player has not had the lesson
-  // for. Stays on for this battle even after the flag is saved, so both
-  // beats can finish; a later battle sees the flag and stays quiet.
+  // Armed at the deal for a player's first two fights (coachDue), and for the
+  // whole of each: Coach.jsx says one line at a time until the result is up or
+  // the player sends it away.
   const [coachArmed, setCoachArmed] = useState(false);
   // The opening hand, before turn 1's draw. One decision a fight: keep, or
   // throw some back. deckReady stays false until it is made, so the draw
@@ -1573,7 +1573,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         const coach = useGameStore.getState();
         if (coach.coachNextFight) useGameStore.setState({ coachNextFight: false });
         const ghost = Boolean(brawlSpec);
-        setCoachArmed(!ghost && !dailyRef.current && ((issued.deal.difficulty === 'easy' && !coach.firstFightSeen) || coach.coachNextFight === true));
+        setCoachArmed(coachDue({ save: coach, ghost }));
         dealtDifficultyRef.current = ghost ? 'normal' : (issued.deal.difficulty || aiDifficulty);
         const crewName = ghost ? (brawlSpec.label || 'a saved deck') : (issued.deal.crew || 'the crew');
         setHouseRule(nightly ? STANDARD_RULE : houseRuleById(issued.deal.rule));
@@ -1740,12 +1740,12 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     setMulliganPicks(new Set());
     setMulliganOpen(true);
     setDeckReady(false);
-    // The lesson is for a first easy fight, or the one How to play just
-    // asked to replay. Read the flag here, at the deal. coachNextFight is
-    // this fight only, and it is not part of the save.
-    const { firstFightSeen, coachNextFight } = useGameStore.getState();
-    if (coachNextFight) useGameStore.setState({ coachNextFight: false });
-    setCoachArmed(!spec && !brawlSpec && ((aiDifficulty === 'easy' && !firstFightSeen) || coachNextFight === true));
+    // The coach is for the first two fights, or the one How to play just
+    // asked for. Read here, at the deal. coachNextFight is this fight only,
+    // and it is not part of the save.
+    const coach = useGameStore.getState();
+    if (coach.coachNextFight) useGameStore.setState({ coachNextFight: false });
+    setCoachArmed(coachDue({ save: coach, ghost: Boolean(brawlSpec) }));
 
     // A fresh log at every deal, rather than appending to whatever is there.
     // Everything above replaces state, so this effect can run twice and end
@@ -2232,9 +2232,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
 
   // Pick an attacker. At any point in the player's turn: there is no separate
   // battle phase, so cards can be played before and after attacking.
+  // The first swing is the lesson had, on whatever device the save goes to
+  // next. The coach itself stays for the rest of its two fights (see coachDue).
   const finishFirstFight = () => {
     if (!coachArmed) return;
-    setCoachArmed(false);
     // The lesson was the dealt-for account's. Another one that has the save
     // now has not had it.
     if (saveStillBelongsTo(dealtForRef.current)) markFirstFightSeen();
@@ -3130,44 +3131,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // read the same helper, so the maximum cannot fall short of what was dealt.
   const energyMax = playerEnergyForTurn(turnCount, { modifier: daily?.modifier, rule: houseRule });
   const playerTurn = currentTurn === 'player';
-  const coachStep = firstFightStep({
-    armed: coachArmed && !gameOver && !mulliganOpen,
-    readyAttacker: playerTurn && playerField.some((card) => canAttack(card)),
-  });
-  const coachCopy = coachStep ? FIRST_FIGHT[coachStep] : null;
-  const coachCardId = (() => {
-    if (coachStep === 'attack') return playerField.find((card) => canAttack(card))?.instanceId ?? null;
-    if (coachStep === 'warming') {
-      return playerField.find((card) => card.summoningSick)?.instanceId
-        ?? opponentField.find((card) => card.summoningSick)?.instanceId
-        ?? null;
-    }
-    return null;
-  })();
-
-  // The ring is painted on the card, so a scroll moves it with the card.
-  // A resize that pushes the card out of its row brings the card back.
-  useEffect(() => {
-    const root = boardRef.current;
-    if (!root || !coachCardId) return undefined;
-    const place = () => anchorCoachTarget(root);
-    place();
-    if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', place);
-      return () => window.removeEventListener('resize', place);
-    }
-    const ro = new ResizeObserver(place);
-    ro.observe(root);
-    root.querySelectorAll('[data-coach-scroll]').forEach((el) => ro.observe(el));
-    const onScroll = () => place();
-    root.addEventListener('scroll', onScroll, true);
-    window.addEventListener('resize', place);
-    return () => {
-      ro.disconnect();
-      root.removeEventListener('scroll', onScroll, true);
-      window.removeEventListener('resize', place);
-    };
-  }, [coachCardId]);
   // The player's turn proper: their card has arrived, and they can play cards
   // and attack with ready creatures in any order until they end it.
   const playerMove = playerTurn && phase === 'main' && !gameOver;
@@ -4099,7 +4062,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                       initial={{ y: -40, opacity: 0 }}
                       animate={{ y: 0, opacity: 1 }}
                       data-field="opponent"
-                      data-coach-target={coachCardId === card.instanceId ? '' : undefined}
                       className={`relative rounded-[10px] ${FOCUS_OUTLINE} ${hittable ? 'cursor-crosshair' : ''}`}
                       press={press}
                       {...inspect}
@@ -4116,9 +4078,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                         data-target-ring={hittable ? '' : undefined}
                         className={`relative rounded-[10px] transition-shadow ${hittable
                           ? 'ring-2 ring-red-400 shadow-[0_0_22px_4px_rgba(248,113,113,0.55)]'
-                          : coachCardId === card.instanceId
-                            ? 'ring-2 ring-brass-300 shadow-[0_0_18px_2px_rgba(251,191,36,0.55)]'
-                            : ''}`}
+                          : ''}`}
                       >
                         {/* Only the card dims for stealth; the band and tags
                             stay at full strength so they keep their contrast.
@@ -4144,7 +4104,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                             half of the table. */}
                         {card.hungover && <StatusChip zoom={fieldZoom}>Hungover</StatusChip>}
                         {card.summoningSick && !card.hungover && (
-                          <StatusChip zoom={fieldZoom} marked={coachCardId === card.instanceId && coachStep === 'warming'}>{arrivalChip(card)}</StatusChip>
+                          <StatusChip zoom={fieldZoom}>{arrivalChip(card)}</StatusChip>
                         )}
                         <CardWords id={`desc-field-${card.instanceId}`} card={card} press={press}>
                           {describeCard(card, { attack: effectiveAttack(card, opponentField, { health: opponentHealth }), aura: attackAuraNote(card, opponentField, { health: opponentHealth }) })}
@@ -4319,16 +4279,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                       className={`relative rounded-[10px] ${FOCUS_OUTLINE} ${ready ? 'cursor-pointer' : ''}`}
                       press={press}
                       data-field="player"
-                      data-coach-target={coachCardId === card.instanceId ? '' : undefined}
                       {...inspectHandlers({ id: card.instanceId, from: 'player' }, { hold: 'preview' })}
                     >
                       <div
                         data-target-ring={selected || ready ? '' : undefined}
                         className={`relative rounded-[10px] transition-shadow ${selected
                           ? 'ring-2 ring-brass-300 shadow-[0_0_24px_4px_rgba(251,191,36,0.55)]'
-                          : coachCardId === card.instanceId
-                            ? 'ring-2 ring-brass-300 shadow-[0_0_18px_2px_rgba(251,191,36,0.55)]'
-                            : ready ? 'shadow-[0_0_18px_2px_rgba(52,211,153,0.5)]' : ''}`}
+                          : ready ? 'shadow-[0_0_18px_2px_rgba(52,211,153,0.5)]' : ''}`}
                       >
                         {/* Resting dims the art alone: the Taunt frame, the
                             name and the stats keep their strength. The face
@@ -4352,7 +4309,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                         {card.hungover && <StatusChip zoom={fieldZoom}>Hungover</StatusChip>}
                         {card.hasAttacked && !card.hungover && <StatusChip zoom={fieldZoom}>Exhausted</StatusChip>}
                         {card.summoningSick && !card.hasAttacked && !card.hungover && (
-                          <StatusChip zoom={fieldZoom} marked={coachCardId === card.instanceId && coachStep === 'warming'}>{arrivalChip(card)}</StatusChip>
+                          <StatusChip zoom={fieldZoom}>{arrivalChip(card)}</StatusChip>
                         )}
                         <CardWords id={`desc-field-${card.instanceId}`} card={card} press={press}>
                           {describeCard(card, { attack: effectiveAttack(card, playerField, { health: playerHealth }), aura: attackAuraNote(card, playerField, { health: playerHealth }) })}
@@ -4601,6 +4558,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               {targetingMode && (
                 <button
                   type="button"
+                  data-coach-id="cancel"
                   className={`${ACTION} btn-glass`}
                   onClick={(e) => {
                     if (viaKeys(e) && selectedCard) refocusRef.current = { kind: 'select', id: selectedCard.instanceId };
@@ -4616,6 +4574,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               {!gameOver && playerTurn && canRally(moveState) && (
                 <button
                   type="button"
+                  data-coach-id="rally"
                   className={`${ACTION} btn-brass foil relative`}
                   onClick={(e) => {
                     if (viaKeys(e)) refocusRef.current = { kind: 'turn' };
@@ -4638,6 +4597,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   {mulliganPicks.size > 0 && (
                     <button
                       type="button"
+                      data-coach-id="swap"
                       className={`${ACTION} btn-glass`}
                       onClick={() => finishMulligan(mulliganPicks)}
                     >
@@ -4646,6 +4606,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   )}
                   <button
                     type="button"
+                    data-coach-id="keep"
                     className={`${ACTION} btn-brass`}
                     onClick={() => finishMulligan(new Set())}
                   >
@@ -4657,6 +4618,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                 <button
                   ref={endTurnRef}
                   type="button"
+                  data-coach-id="end"
                   className={`${ACTION} ${outOfMoves ? 'btn-brass end-turn-ready' : 'btn-glass'}`}
                   data-out-of-moves={outOfMoves ? '' : undefined}
                   onClick={endTurn}
@@ -4679,29 +4641,32 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           </div>
         </div>
 
-        {/* The first-fight coach sits above the hand, in the flow, and the
-            hand's own padding stays the room a raised card lifts into. It
-            used to be absolute inside that padding, so the bar covered the
-            tops of the cards — the fan's corners, and a raised card — and
-            took the taps meant for them. */}
-        {coachCopy && (
-          <div
-            role="status"
-            data-first-fight={coachStep}
-            className="mx-3 mb-1 flex min-h-11 shrink-0 items-center gap-2 rounded-xl bg-night-950/95 px-2 py-1 ring-1 ring-brass-300/40 sm:mx-6"
-          >
-            <p className="min-w-0 flex-1 text-xs font-semibold leading-snug text-plush-100 line-clamp-2">
-              <span className="text-brass-200">{coachCopy.title}. </span>
-              {coachCopy.body}
-            </p>
-            <button
-              type="button"
-              className={`btn-glass inline-flex h-11 shrink-0 items-center justify-center rounded-xl px-3 text-xs font-bold ${FOCUS_OUTLINE}`}
-              onClick={finishFirstFight}
-            >
-              Skip
-            </button>
-          </div>
+        {/* The coach of a player's first two fights sits above the hand, in
+            the flow, so it covers nothing: the hand's own padding stays the
+            room a raised card lifts into. It reads the table and says one
+            line about it (src/lib/coach.js). */}
+        {coachArmed && !gameOver && (
+          <Coach
+            boardRef={boardRef}
+            gameId={gameId}
+            table={{
+              ...moveState,
+              mulligan: mulliganOpen,
+              picked: mulliganPicks.size,
+              playerTurn,
+              ready: playerMove,
+              turn: turnCount,
+              foes: opponentField,
+              foeHealth: opponentHealth,
+              bonus: houseRule.damage || 0,
+              attacker: targetingMode ? liveAttacker : null,
+              raisedId,
+            }}
+            onAway={() => {
+              finishFirstFight();
+              setCoachArmed(false);
+            }}
+          />
         )}
 
         {/* Player's hand. The cards overlap to fit the screen (see fitHand),

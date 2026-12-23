@@ -34,7 +34,7 @@ const TYPE_METAL = {
 // One icon set for every ability and effect. These were emoji, which every
 // platform draws differently and which looked like stickers next to the
 // photographic card art.
-const ABILITY_ICONS = {
+export const ABILITY_ICONS = {
   taunt: Shield,
   piercing: Crosshair,
   shield: ShieldHalf,

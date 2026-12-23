@@ -26,3 +26,21 @@ export const anchorCoachTarget = (root) => {
   }
   return true;
 };
+
+/**
+ * Show the whole of a newly marked card: a full hand scrolls, and its last card
+ * is the one just drawn, so the ring could land on a card cut off by the edge
+ * of the screen. Asked once as the line changes, never while the hand is being
+ * scrolled. A row that does not scroll is left alone.
+ */
+export const revealCoachTarget = (root) => {
+  const el = root?.querySelector?.('[data-coach-target]');
+  const scroller = el?.closest?.('[data-coach-scroll]');
+  if (!scroller || typeof el.scrollIntoView !== 'function') return false;
+  if (scroller.scrollWidth <= scroller.clientWidth + 1) return false;
+  const card = boxOf(el);
+  const view = boxOf(scroller);
+  if (card.left >= view.left - 1 && card.right <= view.right + 1) return false;
+  el.scrollIntoView({ block: 'nearest', inline: 'center' });
+  return true;
+};
