@@ -1486,7 +1486,9 @@ export const useGameStore = create(
 
       // damageTaken defaults to 0 so existing 5-arg callers keep working; the
       // battle board passes the real figure, which is what 'Flawless' needs.
-      recordBattleResult: (won, damageDealt = 0, healingDone = 0, finalHP = 0, cardsPlayed = 0, damageTaken = 0) => {
+      // `facts.difficulty` is what the fight was dealt at. The switch in the store
+      // is what the next one will be, and another tab may have moved it since.
+      recordBattleResult: (won, damageDealt = 0, healingDone = 0, finalHP = 0, cardsPlayed = 0, damageTaken = 0, facts = null) => {
         const state = get();
 
         // All-time counters
@@ -1557,7 +1559,7 @@ export const useGameStore = create(
         const newFeats = raiseFeats(
           state.feats,
           won && finalHP === 30 && damageTaken === 0 ? 'clean' : null,
-          won && state.difficulty === 'hard' ? 'hard' : null,
+          won && (facts?.difficulty ?? state.difficulty) === 'hard' ? 'hard' : null,
         );
 
         // Clear claimed challenges for any period that just rolled over, so the

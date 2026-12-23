@@ -1076,7 +1076,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       // The local record persists synchronously through the store — that is what
       // closes the streak exploit even mid-unload. The server syncs are best-effort.
       abandonRewardsRef.current = useGameStore.getState()
-        .recordBattleResult(won, stats.damageDealt, stats.healingDone, hp, stats.cardsPlayed, stats.damageTaken);
+        .recordBattleResult(won, stats.damageDealt, stats.healingDone, hp, stats.cardsPlayed, stats.damageTaken, { difficulty: dealtDifficultyRef.current });
       // The coins the local save granted. sync_battle_result still takes
       // p_coins_earned so a server that has not applied the grant migration
       // keeps the old credit. Once that migration is on, the argument is
@@ -1828,7 +1828,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           battleStatsRef.current.healingDone,
           playerHealth,
           battleStatsRef.current.cardsPlayed,
-          battleStatsRef.current.damageTaken
+          battleStatsRef.current.damageTaken,
+          { difficulty: dealtDifficultyRef.current }
         );
         settleRewardTicket(rewardRef.current, true, (id) => verifyHouseResult(id, fightRef.current?.actions || [], dealtForRef.current), closeRewardTicket).catch(() => {});
         settleOneMore(true);
