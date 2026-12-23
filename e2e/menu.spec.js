@@ -188,6 +188,11 @@ for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [1024, 768],
       expect(grids[0].tiles.map((t) => Math.round(t.t))).toEqual(grids[1].tiles.map((t) => Math.round(t.t)));
       expect(near(grids[0].b, grids[1].b)).toBe(true);
     }
+    // Nothing runs off the side (the menu's root would clip it, not scroll).
+    const off = await page.locator('main button, main [data-dest]').evaluateAll((els) => els
+      .filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && (r.left < 0 || r.right > window.innerWidth + 0.5); })
+      .map((el) => el.textContent));
+    expect(off).toEqual([]);
     // The strip's own cells fill their row too.
     const cells = await strip(page).locator('ul').evaluate((ul) => {
       const u = ul.getBoundingClientRect();

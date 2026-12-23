@@ -82,10 +82,11 @@ const LIFT_2 = { lift: { y: -2 } };
 // again each time the tab comes back into view, and never on a timer. A menu
 // left open is a menu nobody is looking at, and a timer on it would be work
 // for nothing; the one that matters is the player who left it open overnight,
-// and they return through a visibility change. (What is on offer is another
-// matter, and has its own clock: menu/useNightClock.js.) The clock is kept as the time
-// it was read, and only replaced when that moves the bar into another part of
-// the night, so a tab that comes back at the same hour re-renders nothing.
+// and they return through a visibility change. (What there is to do is another
+// matter, and has a clock of its own: menu/useNightClock.js.) The clock is
+// kept as the time it was read, and only replaced when that moves the bar into
+// another part of the night, so a tab that comes back at the same hour
+// re-renders nothing.
 const useBarClock = () => {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {

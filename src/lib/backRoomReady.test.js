@@ -112,8 +112,13 @@ describe('what the Back Room owes', () => {
     seat(PLAYERS['a regular, party on']);
     const first = list();
     expect(new Set(first.map((thing) => thing.kind))).toEqual(new Set(['quest', 'crawl', 'level', 'plaque', 'chapter', 'round']));
-    for (const thing of first) expect(CLAIMS[thing.kind](thing.id), key(thing)).toBeTruthy();
+    // Closing one chapter opens the next, so a paid-up list can fill again;
+    // it has to empty within as many goes as there are chapters.
+    for (let round = 0; round < STORY_CHAPTERS.length; round += 1) {
+      for (const thing of list()) expect(CLAIMS[thing.kind](thing.id), key(thing)).toBeTruthy();
+    }
     expect(list()).toEqual([]);
+    expect(get().claimedChapters).toEqual(STORY_CHAPTERS.map((chapter) => chapter.id));
   });
 
   it('is empty for a new save, and does not trip on a missing one', () => {

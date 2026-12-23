@@ -117,7 +117,7 @@ const albumFacts = (state, cards) => {
   for (const row of sets) pays = add(pays, row.reward);
   for (let i = 0; i < starred.length; i += 1) pays = add(pays, STAR_SET_PAYS);
   const near = ready === 0 ? albumAttention(rows, state.claimedSets) : null;
-  return { ready, pays, short: near?.kind === 'one' ? { set: near.name, card: near.card } : null };
+  return { ready, pays, short: near?.kind === 'one' ? { set: near.name, card: near.card, badge: near.badge } : null };
 };
 
 /**
@@ -169,7 +169,7 @@ export const tileBadges = (facts) => {
     challenges: ready(facts.challenges.ready),
     battlepass: ready(facts.pass.ready),
     // One card short is a chase, not a claim: a badge without the trim.
-    collection: ready(facts.album.ready) ?? (facts.album.short ? { badge: '1 away', accent: false } : null),
+    collection: ready(facts.album.ready) ?? (facts.album.short ? { badge: facts.album.short.badge, accent: false } : null),
     backroom: ready(facts.backRoom.ready.length) ?? (facts.backRoom.night ? { badge: 'On tonight', accent: false } : null),
     packs: null,
   };
