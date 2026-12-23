@@ -1500,7 +1500,9 @@ export const useGameStore = create(
 
       // damageTaken defaults to 0 so existing 5-arg callers keep working; the
       // battle board passes the real figure, which is what 'Flawless' needs.
-      // `facts` is what the fight log keeps beyond the result (fightFacts).
+      // `facts` is what the fight log keeps beyond the result (fightFacts), and
+      // `facts.difficulty` is what the fight was dealt at: the switch in the store
+      // is what the next one will be, and another tab may have moved it since.
       recordBattleResult: (won, damageDealt = 0, healingDone = 0, finalHP = 0, cardsPlayed = 0, damageTaken = 0, facts = null) => {
         const state = get();
 

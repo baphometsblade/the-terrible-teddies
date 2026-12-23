@@ -92,6 +92,29 @@ describe('how far along', () => {
     expect(at('nightly_7', { dailyKey: '2026-06-01', dailyStreak: 4, dailyBest: 7, dailyResult: 'win' })).toMatchObject({ have: 0, met: true });
   });
 
+  // The save keeps the number until the next claim, which starts again at 1.
+  it('counts a run of logins only while a claim today would carry it on', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 5, 10, 20));
+    const last = (day, patch) => ({ lastLoginDate: new Date(2026, 5, day).toDateString(), consecutiveLogins: 25, ...patch });
+    const claim = (patch) => {
+      useGameStore.setState(patch);
+      return get().checkDailyLogin()?.consecutive ?? get().consecutiveLogins;
+    };
+    for (const [save, days, claimed] of [
+      [last(10), 25, 25], // today's is taken
+      [last(9), 25, 26],
+      [last(8, { streakShields: 1 }), 25, 26], // one night missed, and forgiven
+      [last(8, { streakShields: 0 }), 0, 1],
+      [last(2, { streakShields: 1 }), 0, 1],
+    ]) {
+      expect(at('daily_30', save).have, save.lastLoginDate).toBe(days);
+      expect(claim(save), save.lastLoginDate).toBe(claimed);
+    }
+    // A run that got there is owed, however long ago it ended.
+    expect(at('daily_7', last(2, { consecutiveLogins: 9 }))).toMatchObject({ have: 0, met: true });
+  });
+
   // Level 11 of 14 is a third of the XP, not three quarters of it.
   it('counts a level in levels and measures it in the XP the store asks for', () => {
     const xpTo = (level) => { let sum = 0; for (let l = 1; l < level; l += 1) sum += 100 * (1.5 ** (l - 1)); return sum; };

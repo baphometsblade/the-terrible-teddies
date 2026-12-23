@@ -1216,6 +1216,30 @@ describe('GameBoard victory', () => {
     expect(RECEIPT_FOOTERS).toContain(panel.querySelector('[data-bar-tab] p:last-of-type').textContent);
   });
 
+  // Every return to the tab re-reads the save, and another tab may have moved
+  // the difficulty switch meanwhile. The Hard achievements count the fight that
+  // was dealt, not what the switch says when it ends.
+  it.each([
+    ['easy', 'hard', 0],
+    ['hard', 'easy', 1],
+  ])('counts a win dealt on %s as that, with the switch on %s by the end', async (dealt, later, hard) => {
+    useGameStore.setState({ difficulty: dealt });
+    await renderBoard({ onBackToMenu: () => {} });
+    await advanceUntil(() => button('End Turn'));
+    await act(async () => container.querySelector('[aria-label="Play Bar-Fight Barry"]').click());
+    await act(async () => button('End Turn').click());
+    await advanceUntil(() => !button('End Turn'));
+    await advanceUntil(() => button('End Turn'));
+    await act(async () => { useGameStore.setState({ difficulty: later }); });
+    await act(async () => container.querySelector('[aria-label="Select Bar-Fight Barry to attack"]').click());
+    await act(async () => container.querySelector('[data-field="opponent"]').click());
+    await advanceUntil(() => container.querySelector('[role="dialog"][aria-label="Victory"]'));
+
+    expect(useGameStore.getState().totalWins).toBe(1);
+    expect(useGameStore.getState().feats.hard).toBe(hard);
+    expect(useGameStore.getState().completedAchievements.includes('hard_1')).toBe(hard === 1);
+  });
+
   it('a ladder win is attested and does not pay the till', async () => {
     const onSettled = vi.fn();
     const before = useGameStore.getState();

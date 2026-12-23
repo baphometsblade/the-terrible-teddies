@@ -203,6 +203,23 @@ describe("Player Stats' file", () => {
     expect(host.querySelector('[data-book-line]').textContent).toBe('Every page used. We’re worried.');
   });
 
+  it('counts the same login streak on the tile and in the book, and none for a run that has ended', () => {
+    const seen = (daysAgo) => {
+      const last = new Date();
+      last.setDate(last.getDate() - daysAgo);
+      useGameStore.setState({ lastLoginDate: last.toDateString(), consecutiveLogins: 25, streakShields: 0 });
+      render();
+      const tile = [...host.querySelectorAll('.label-caps')].find((el) => el.textContent === 'Login Streak').previousElementSibling.textContent;
+      act(() => host.querySelector('[data-tab="achievements"]').click());
+      const row = host.querySelector('li[data-achievement="daily_30"] [data-progress]').textContent;
+      act(() => root.unmount());
+      host.remove();
+      return [tile, row];
+    };
+    expect(seen(1)).toEqual(['25', '25 of 30 days running']);
+    expect(seen(4)).toEqual(['0', '0 of 30 days running']);
+  });
+
   it('captions a locked achievement, and only while it is locked', () => {
     useGameStore.setState({ completedAchievements: [ACHIEVEMENTS[0].id] });
     render();

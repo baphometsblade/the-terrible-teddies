@@ -16,6 +16,7 @@ import { FOCUS_OUTLINE } from '@/lib/focus';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { BalanceChip, DialogClose } from '@/components/ui/game-chrome';
 import { houseRank, rankLevels } from '@/lib/houseRank';
+import { liveLoginStreak } from '@/lib/achievementProgress';
 import { openReplay } from '@/lib/replay/client';
 import { useReplayNights } from '@/lib/replay/mine';
 import { nightTitle } from '@/lib/replay/nightTitle';
@@ -75,7 +76,7 @@ const PlayerStats = ({ onClose, onFight = null, session = null }) => {
     playerName, setPlayerName, level, xp, getXPForNextLevel, equippedLine,
     coins, gems, totalWins, totalLosses, currentWinStreak, bestWinStreak,
     totalDamageDealt, totalHealingDone, totalBattles, ownedCards,
-    completedAchievements, consecutiveLogins, equippedAvatar,
+    completedAchievements, equippedAvatar,
   } = useGameStore();
   // No session: the list stays empty and replay_mine is not called. Sign-in
   // refetches; sign-out clears. App passes the session it already holds.
@@ -458,7 +459,7 @@ const PlayerStats = ({ onClose, onFight = null, session = null }) => {
                 <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
                   <StatTile icon={Flame} label="Current" value={currentWinStreak.toLocaleString()} tone="text-orange-300" />
                   <StatTile icon={Star} label="Best Streak" value={bestWinStreak.toLocaleString()} tone="text-brass-300" />
-                  <StatTile icon={CalendarDays} label="Login Streak" value={consecutiveLogins.toLocaleString()} tone="text-sky-300" />
+                  <StatTile icon={CalendarDays} label="Login Streak" value={liveLoginStreak(useGameStore.getState()).toLocaleString()} tone="text-sky-300" />
                   <StatTile icon={LibraryBig} label={`Cards (${ALL_CARDS.length})`} value={ownedCards.length} tone="text-sky-300" />
                 </div>
               </Section>
