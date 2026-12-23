@@ -1493,8 +1493,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   slateRef.current.facts = (won) => {
     // A fight the server dealt can be over while Chuck's last turn is still
     // being shown. What is filed is how it ended, not how far the board had got.
-    const ended = fightRef.current?.phase === 'over' ? fightRef.current.player.hp : playerHealth;
-    const health = slateRef.current.gaveUpAt ?? ended;
+    const over = fightRef.current?.phase === 'over';
+    const conceded = slateRef.current.gaveUpAt !== null;
+    const health = conceded ? slateRef.current.gaveUpAt : over ? fightRef.current.player.hp : playerHealth;
     return {
       mode: brawlRef.current ? 'ladder' : dailyRef.current ? 'nightly' : practiceRef.current ? 'practice' : 'house',
       difficulty: brawlRef.current ? null : dealtDifficultyRef.current,
@@ -1503,7 +1504,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       health,
       bear: pickMvp(mvpRef.current)?.name,
       deck: slateRef.current.deck,
-      quit: !won && health > 0,
+      // Health left on a loss is a fight they walked out of, unless the bar
+      // shut on it first (HOUSE_MAX_TURNS): the house gives that one to Chuck.
+      quit: !won && health > 0 && (conceded || !over),
     };
   };
 

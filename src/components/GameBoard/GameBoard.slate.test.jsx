@@ -38,6 +38,20 @@ vi.mock('../../utils/opponentDeck', async (importOriginal) => {
   };
 });
 
+// A fight the server dealt, moved on to a table of the test's own.
+const midFight = vi.hoisted(() => ({ patch: null }));
+vi.mock('@/lib/houseBattle', async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    createHouseFight: (spec) => {
+      const fight = real.createHouseFight(spec);
+      return midFight.patch ? midFight.patch(fight) : fight;
+    },
+  };
+});
+
+import { HOUSE_MAX_TURNS } from '@/lib/houseBattle';
 import GameBoard from './GameBoard';
 import { ALL_CARDS, useGameStore } from '../../stores/gameStore';
 
@@ -89,6 +103,7 @@ const brawl = () => ({
 beforeEach(() => {
   localStorage.clear();
   houseDeal.current = null;
+  midFight.patch = null;
   crew.cards = null;
   crew.hp = null;
   useGameStore.setState(useGameStore.getInitialState(), true);
@@ -238,6 +253,56 @@ describe('a fight that is fought to the end', { timeout: 60_000 }, () => {
     expect(log()).toEqual([{ t: expect.any(Number), w: 1, m: mode, ...extra, n: 2, h: health, b: BARRY, k: deckKey(DECK) }]);
     await unmount();
     expect(log()).toHaveLength(1);
+  });
+
+  describe('that the server dealt', () => {
+    beforeEach(() => {
+      const ids = ALL_CARDS.filter((card) => card.type === 'action').slice(0, 8).map((card) => card.id);
+      ids[0] = BARRY;
+      useGameStore.setState({ currentDeck: ids });
+      houseDeal.current = {
+        ticket_id: 't-1', seed: 11, kind: 'house',
+        deal: { player_ids: ids, opponent_ids: [...ids].reverse(), difficulty: 'normal', rule: 'standard', crew: 'the Proof Crew', engine: 2 },
+      };
+    });
+    const barry = ALL_CARDS.find((card) => card.id === BARRY);
+
+    it('names the bear that did it, as one the board dealt does', async () => {
+      midFight.patch = (fight) => ({
+        ...fight,
+        player: { ...fight.player, hp: 21, field: [{ ...barry, instanceId: 'p-barry', currentHealth: barry.defense }] },
+        opponent: { ...fight.opponent, hp: 1, field: [] },
+      });
+      await render();
+      await until(() => button('End Turn'));
+      await act(async () => container.querySelector('[aria-label="Select Bar-Fight Barry to attack"]').click());
+      await act(async () => container.querySelector('[aria-label="Attack opponent directly"]').click());
+      await until(() => container.querySelector('[role="dialog"][aria-label="Victory"]'));
+      expect(log()).toHaveLength(1);
+      expect(log()[0]).toMatchObject({ w: 1, m: 'house', d: 'normal', n: 1, h: 21, b: BARRY });
+    });
+
+    // The house gives a fight that outlasts the bar to Chuck, with both sides
+    // still on their feet. Nobody walked out of it.
+    it.each([
+      ['seen to the end', async () => { await until(() => container.querySelector('[role="dialog"][aria-label="Defeat"]')); }],
+      ['left while his last turn is being shown', unmount],
+    ])('is a loss, not a fight given up, when the bar shuts on it (%s)', async (_how, end) => {
+      const idle = { ...barry, id: 990, instanceId: 'o-idle', cost: 99 };
+      midFight.patch = (fight) => ({
+        ...fight,
+        turn: HOUSE_MAX_TURNS,
+        fatigueFromTurn: 999,
+        opponent: { ...fight.opponent, field: [], deck: [idle] },
+      });
+      await render();
+      await until(() => button('End Turn'));
+      await act(async () => button('End Turn').click());
+      await end();
+      expect(log()).toHaveLength(1);
+      expect(log()[0]).toMatchObject({ w: 0, m: 'house', d: 'normal', h: 30 });
+      expect(log()[0]).not.toHaveProperty('q');
+    });
   });
 
   it('is a loss, not a fight given up, when Chuck takes the last of their health', async () => {
