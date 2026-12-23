@@ -159,7 +159,9 @@ const TELL = {
   // records it, so none of that gets a toast. A toast is for the case the
   // board cannot show: a legal play that did nothing.
   special: ({ side, card, result, plain, table }, { before, slip, say }) => {
-    const did = plain ? plainWords(card, plain, before) : barWords(result);
+    const did = plain
+      ? plainWords(card, plain, before)
+      : barWords(result, side === 'opponent' ? hisWords(card, result) : result.log);
     const healed = plain ? plain.healed || 0 : result.healed || 0;
     const note = (s) => (healed > 0 ? noteHeal(notePlay(s), healed) : notePlay(s));
     const fx = tableFx(before, table);
@@ -333,13 +335,26 @@ function credit(attacker, victim, dmg) {
   };
 }
 
-function barWords(bar) {
+function barWords(bar, line) {
   const idle = !bar.healed && !bar.topped && !bar.buff && !bar.drawn && !bar.energyCut && !bar.due;
   return {
-    lines: [bar.log],
+    lines: [line],
     sounds: [...(bar.healed > 0 ? ['heal'] : []), ...(bar.drawn > 0 ? ['draw'] : [])],
-    toast: idle ? { title: 'Already fully stuffed', description: bar.log } : null,
+    toast: idle ? { title: 'Already fully stuffed', description: line } : null,
   };
+}
+
+// barService words these to whoever plays them: "you" drank it, "they" are
+// short next round. Chuck plays them too, and the log is read by the player.
+function hisWords(card, bar) {
+  if (bar.effect === 'topUp' && (bar.healed || bar.topped)) {
+    return `${card.name} tops the table. +${bar.healed} for ${OPPONENT_NAME}, ${bar.topped} across the glasses.`;
+  }
+  if (bar.effect === 'lastOrders' && !bar.healed && !bar.desperate) {
+    return `${card.name} did nothing. He was already full, and the lights were not up.`;
+  }
+  if (bar.effect === 'cutOff') return `${card.name}. Your next round is short ${bar.energyCut}. He took the bottle.`;
+  return bar.log;
 }
 
 function plainWords(card, { healed, drawn, buff }, before) {

@@ -3,7 +3,9 @@ import { fuzzFight } from '@/lib/houseFuzz';
 import { HOUSE_MAX_TURNS } from '@/lib/houseBattle';
 import { BOARD_LINES } from '@/lib/houseLines';
 import { emptySlip, foeLine, slipLine } from '@/lib/turnSlip';
+import { commitBarSpecial, playPlainSpecial } from '@/lib/barService';
 import { COMBO_PLAY, COMBO_SWING } from '@/lib/comboTalk';
+import { CHUCK_CARDS } from '@/data/chuckCrew';
 import {
   BEAT, RALLY_PARTY, STORY_LINES, beatsOf, tableFx, tableOf, tell, tellAll, waveQuip,
 } from './fightStory';
@@ -112,6 +114,25 @@ describe('what is not a blow', () => {
     });
     const pump = { ...full, plain: { buff: 2 } };
     expect(tell(pump, { say, before: table() }).toast.title).toBe('Nobody to juice');
+  });
+
+  // The bar words its own cards to whoever plays them, and "you" is the player.
+  // Chuck's crew on some nights holds them, and so can any ghost's deck.
+  it("a special of the bar's own on his side says whose glass it was", () => {
+    const his = (id, side) => {
+      const card = CHUCK_CARDS.find((entry) => entry.id === id);
+      const seat = { health: 20, maxHealth: 30, field: [], deck: [], hand: [], ...side };
+      const result = playPlainSpecial(seat, card) || commitBarSpecial(seat, card);
+      return tell({ kind: 'special', side: 'opponent', card, result, table: table() }, { say, before: table() }).lines[1];
+    };
+    const hurt = bear(1, { currentHp: 2 });
+    expect(his('ck-top-up', { field: [hurt] })).toBe('Top-Up tops the table. +2 for Chuck, 2 across the glasses.');
+    expect(his('ck-top-up', { health: 30 })).toBe('Top-Up did nothing. Everyone was already full.');
+    expect(his('ck-last-orders', { health: 30 })).toBe('Last Orders did nothing. He was already full, and the lights were not up.');
+    expect(his('ck-last-orders', {})).toBe('Last Orders. Not last call yet. +3 HP, and he waters it.');
+    expect(his('ck-last-orders', { health: 2 })).toBe('Last Orders. Last call, so the round is real. +6 HP, and the table hits harder.');
+    expect(his('ck-cut-off', {})).toBe("You're Cut Off. Your next round is short 2. He took the bottle.");
+    expect(his('ck-on-the-tab', {})).toBe('On the Tab. He plays off the top of the deck, so no cards and no bill.');
   });
 
   it('a rally is every bear at once, with the confetti', () => {
