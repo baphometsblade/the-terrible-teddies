@@ -42,7 +42,10 @@ const PublicLanding = ({ onEnter }) => {
         <div className="grid items-center gap-5 sm:gap-7 lg:min-h-[82vh] lg:grid-cols-[1fr_1.05fr] lg:gap-14">
           <div className="text-center lg:text-left">
             <p className="label-caps text-brass-300">{LANDING.eyebrow}</p>
-            <h1 tabIndex={-1} className="mt-1 whitespace-nowrap font-display text-[clamp(2.4rem,12.4vw,4.25rem)] font-extrabold leading-[1.1] text-brass-gradient focus:outline-none lg:text-[clamp(3.75rem,5.6vw,5rem)]">
+            {/* Sized by the screen alone on a phone. It never wraps, so a rem
+                minimum pushed it, and the button with it, off a 320px screen
+                once the type was set larger. */}
+            <h1 tabIndex={-1} className="mt-1 whitespace-nowrap font-display text-[min(12.4vw,4.25rem)] font-extrabold leading-[1.1] text-brass-gradient focus:outline-none lg:text-[clamp(3.75rem,5.6vw,5rem)]">
               {LANDING.title}
             </h1>
             <p className="mx-auto mt-1 max-w-[26ch] text-balance font-display text-xl font-semibold leading-snug text-plush-100 sm:text-2xl lg:mx-0 lg:mt-3 lg:text-3xl">{LANDING.hook}</p>

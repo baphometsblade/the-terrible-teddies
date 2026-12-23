@@ -165,6 +165,27 @@ test.describe('the front page', () => {
     expect(clipped).toEqual([]);
   });
 
+  // The game's own text size is on <html> before the page is drawn, and a
+  // browser's default size moves the same rem. The name does not wrap, so a
+  // name wider than the phone takes the button and the table off it as well.
+  for (const width of [320, 360]) {
+    test(`keeps its name and its way in on a ${width}px phone set to the larger text`, async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem('terrible-teddies-storage', JSON.stringify({ state: { textSize: 'larger' }, version: 3 })));
+      await openLanding(page, [width, 640]);
+      await expect(page.locator('html')).toHaveCSS('font-size', '18px');
+      const right = () => page.evaluate(() => ['h1', '.btn-brass', '.table-rail'].map((sel) => {
+        const range = document.createRange();
+        range.selectNodeContents(document.querySelector(sel));
+        return Math.max(range.getBoundingClientRect().right, document.querySelector(sel).getBoundingClientRect().right);
+      }));
+      await page.evaluate(() => document.fonts.ready);
+      for (const edge of await right()) expect(edge).toBeLessThanOrEqual(width);
+      // And at a browser default of 20px, which no setting of the game's undoes.
+      await page.addStyleTag({ content: 'html { font-size: 20px !important }' });
+      for (const edge of await right()) expect(edge).toBeLessThanOrEqual(width);
+    });
+  }
+
   test('is readable, and nothing on it moves when the drawn half lands', async ({ page }) => {
     let release;
     const held = new Promise((go) => { release = go; });
