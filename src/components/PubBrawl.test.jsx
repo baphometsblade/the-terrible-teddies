@@ -52,6 +52,9 @@ vi.mock('@/lib/social/victoryCard', async (importOriginal) => ({
   copyText: async () => net.copied,
 }));
 
+// Whether the save may take the match is pub/pubBook.test.js.
+vi.mock('./pub/pubBook', () => ({ takeMatch: () => true }));
+
 import { cardsFor } from '@/lib/pvp/decks';
 import { applyIntent, createMatch, projectFor } from '@/lib/combat/engine';
 import PubBrawl from './PubBrawl';

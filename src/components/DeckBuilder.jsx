@@ -425,19 +425,23 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
       return;
     }
     const cardIds = deck.map(c => c.id);
-    setCurrentDeck(cardIds);
-    setNote(null);
 
     // Only save a *named* deck when the request came from the Save-As dialog.
     // The "Set as Current Deck" button calls this too, and must never
     // perform a named save just because a stale name lingers in state.
-    if (showSaveDialog && deckName.trim()) {
-      const saved = saveDeck(deckName.trim(), cardIds);
-      setShowSaveDialog(false);
-      setDeckName('');
-      toast(saved === false
-        ? { title: "The shelf is full", description: "Win a few more, or buy the extra slots. The battle deck is unchanged.", variant: "destructive" }
-        : { title: "Got their number", description: `"${deckName.trim()}" saved.` });
+    const name = showSaveDialog ? deckName.trim() : '';
+    // First, and nothing else if there is no slot for it: the refusal says the
+    // battle deck is unchanged.
+    if (name && saveDeck(name, cardIds) === false) {
+      closeSaveDialog();
+      toast({ title: "The shelf is full", description: "Win a few more, or buy the extra slots. The battle deck is unchanged.", variant: "destructive" });
+      return;
+    }
+    setCurrentDeck(cardIds);
+    setNote(null);
+    if (name) {
+      closeSaveDialog();
+      toast({ title: "Got their number", description: `"${name}" saved.` });
     } else {
       toast({ title: "Stories straight", description: "Current deck updated." });
     }

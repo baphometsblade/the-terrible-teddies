@@ -135,4 +135,34 @@ describe("a live brawl's row", () => {
     expect(host.textContent).toBe('');
     expect(log()).toEqual([]);
   });
+
+  // Two tabs of one account on one match each hear how it ended.
+  it('is written once for a match two tabs are showing', async () => {
+    bar.onStatus = () => ({ ok: true, view: live() });
+    const pushes = [];
+    const second = document.createElement('div');
+    document.body.appendChild(second);
+    const otherTab = createRoot(second);
+    await render();
+    pushes.push(bar.push);
+    await act(async () => { otherTab.render(<PubBrawl onGhost={() => {}} onLeave={() => {}} />); });
+    pushes.push(bar.push);
+    for (const push of pushes) await act(async () => { push(over({ reason: 'hp' })); });
+    expect(useGameStore.getState()).toMatchObject({ totalBattles: 1, totalLosses: 1 });
+    expect(log()).toHaveLength(1);
+    await act(async () => otherTab.unmount());
+    second.remove();
+  });
+
+  it('is not written into the save of whoever another tab signed in meanwhile', async () => {
+    useGameStore.setState({ ownerUserId: 'ana' });
+    bar.onStatus = () => ({ ok: true, view: live() });
+    await render();
+    const saved = JSON.parse(localStorage.getItem('terrible-teddies-storage'));
+    saved.state.ownerUserId = 'bea';
+    localStorage.setItem('terrible-teddies-storage', JSON.stringify(saved));
+    await act(async () => { bar.push(over({ reason: 'hp' })); });
+    expect(useGameStore.getState()).toMatchObject({ ownerUserId: 'bea', totalBattles: 0 });
+    expect(log()).toEqual([]);
+  });
 });

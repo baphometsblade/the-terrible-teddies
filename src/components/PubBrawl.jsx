@@ -20,6 +20,7 @@ import PubOver from './pub/PubOver';
 import PubReveal from './pub/PubReveal';
 import PubSearching from './pub/PubSearching';
 import PubTable from './pub/PubTable';
+import { takeMatch } from './pub/pubBook';
 import { focusLost } from './pub/pubKit';
 import {
   ACCEPT_REFUSED, GHOST_FALLBACK, GHOST_NONE, INVITE, LOBBY, OVER, QUEUE_FALLBACK, QUEUE_LOST, QUEUE_STUCK, TABLE,
@@ -80,6 +81,9 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   const [asking, setAsking] = useState(null);
   const [rating, setRating] = useState(null);
   const [paid, setPaid] = useState(null);
+  // Whose save this is. Another tab can sign somebody else in during a match.
+  const owner = useGameStore((s) => s.ownerUserId);
+  const [playedBy] = useState(owner ?? null);
   const [userId, setUserId] = useState('');
 
   const rootRef = useRef(null);
@@ -331,6 +335,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   const book = useCallback((over) => {
     if (over?.phase !== 'over' || booked.current.has(over.matchId)) return;
     booked.current.add(over.matchId);
+    if (!takeMatch(over.matchId, playedBy)) return;
     setPaid(recordLiveBrawl({
       won: !!over.youWon,
       damage: over.self?.damage || 0,
@@ -343,7 +348,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       quit: !over.youWon && (over.reason === 'forfeit' || over.reason === 'timeout'),
       deck: deckRef.current,
     }) || null);
-  }, [recordLiveBrawl]);
+  }, [recordLiveBrawl, playedBy]);
 
   const settled = view?.phase === 'over' ? view.yourDelta : undefined;
   useEffect(() => {
