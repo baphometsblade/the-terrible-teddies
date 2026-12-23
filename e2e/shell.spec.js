@@ -674,10 +674,11 @@ test.describe('announcements', () => {
   // A battle's achievements are raised in the same moment as the board's
   // game-over clear (it closes any callout as the result dialog opens), in
   // either order. That clear used to empty the line, so not one of them was
-  // ever seen. This save is one battle, one point of damage and one of
-  // healing short of three achievements, all earned by conceding.
+  // ever seen. This save is one battle short of the first of these; the damage
+  // and the healing for the other two are put in the store once the board is
+  // up (`threeAtOnce`), because the sign-in pays a save that arrives with them.
   const ACHIEVEMENTS = ['Called in Sick', 'Walks Funny Now', 'Fluffer on Call'];
-  const threeShort = { totalBattles: 99, totalDamageDealt: 1000, totalHealingDone: 500, completedAchievements: [] };
+  const oneShort = { totalBattles: 99, completedAchievements: [] };
   // Each toast as it comes and goes: its text, when, and the dialog it sat on.
   const watchToasts = (page) => page.addInitScript(() => {
     window.__toastLog = [];
@@ -705,9 +706,15 @@ test.describe('announcements', () => {
     }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-state'] });
   });
   const achievementLog = (page) => page.evaluate(() => window.__toastLog.filter((t) => t.text.includes('Behavior noted')));
-  const concede = async (page) => {
+  const concede = async (page, { threeAtOnce = false } = {}) => {
     await page.getByRole('button', { name: 'Battle', exact: true }).click();
     await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
+    if (threeAtOnce) {
+      await page.evaluate(async () => {
+        const { useGameStore } = await import('/src/stores/gameStore.js');
+        useGameStore.setState({ totalDamageDealt: 1000, totalHealingDone: 500 });
+      });
+    }
     await page.getByRole('button', { name: 'Concede', exact: true }).click();
     await page.getByRole('button', { name: 'Concede — counts as a loss' }).click();
     await expect(page.getByRole('dialog', { name: 'Defeat' })).toBeVisible(SLOW);
@@ -716,10 +723,10 @@ test.describe('announcements', () => {
   test('earned in a battle are each shown in full over the result', async ({ page }) => {
     test.setTimeout(60_000);
     await bootToMainMenu(page);
-    await seedSave(page, threeShort);
+    await seedSave(page, oneShort);
     await watchToasts(page);
     await page.reload();
-    await concede(page);
+    await concede(page, { threeAtOnce: true });
     await expect.poll(async () => (await achievementLog(page)).filter((t) => t.goneAt).length, { timeout: 30_000 }).toBe(3);
     const log = await achievementLog(page);
     expect(log.map((t) => ACHIEVEMENTS.find((name) => t.text.includes(name)))).toEqual(ACHIEVEMENTS);
@@ -737,10 +744,10 @@ test.describe('announcements', () => {
   test('earned in a battle survive Play Again pressed during the first', async ({ page }) => {
     test.setTimeout(60_000);
     await bootToMainMenu(page);
-    await seedSave(page, threeShort);
+    await seedSave(page, oneShort);
     await watchToasts(page);
     await page.reload();
-    await concede(page);
+    await concede(page, { threeAtOnce: true });
     const first = page.locator('.toast-viewport > li').filter({ hasText: ACHIEVEMENTS[0] });
     await expect(first).toBeVisible(SLOW);
     // Stamped BEFORE the click: the turn banner starts after the press, so the
@@ -831,7 +838,7 @@ test.describe('announcements', () => {
   test('an achievement is drawn with its badge and the coin, not emoji', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 });
     await bootToMainMenu(page);
-    await seedSave(page, { totalBattles: 99, completedAchievements: [] });
+    await seedSave(page, oneShort);
     await page.reload();
     await concede(page);
     const toast = page.locator('.toast-viewport > li').filter({ hasText: 'Behavior noted' });

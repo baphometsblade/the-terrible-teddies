@@ -92,7 +92,7 @@ const Row = ({ row: { achievement, done, progress } }) => {
       } ${counted ? 'grid-rows-[1fr_auto]' : 'content-center'}`}
     >
       <Medal achievement={achievement} done={done} ratio={progress.ratio} />
-      <div className={`min-w-0 ${counted ? 'col-span-2 self-start' : ''}`}>
+      <div className={`min-w-0 ${counted ? 'col-span-2 self-start' : 'max-[359px]:col-span-2'}`}>
         <div className="font-display font-bold leading-tight text-plush-100">
           {achievement.name}
           <span className="sr-only">, {done ? 'unlocked' : 'locked'}</span>
@@ -112,7 +112,13 @@ const Row = ({ row: { achievement, done, progress } }) => {
         // alone would break it over two lines beside the reward.
         <div data-progress="" className="col-span-2 text-[13px] font-bold tabular-nums text-plush-100 min-[360px]:text-sm min-[390px]:col-span-1 min-[390px]:col-start-2">{progress.text}</div>
       )}
-      <Reward coins={achievement.reward} done={done} className="col-start-3 justify-self-end" />
+      {/* Beside the words, except where a 320px phone would squeeze a caption
+          to three lines: there it goes under them. */}
+      <Reward
+        coins={achievement.reward}
+        done={done}
+        className={`col-start-3 justify-self-end ${counted ? '' : 'max-[359px]:col-start-2 max-[359px]:justify-self-start'}`}
+      />
     </li>
   );
 };
