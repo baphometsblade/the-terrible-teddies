@@ -27,6 +27,15 @@ const QUEUE_GAP_MS = 400
 // question and the result dialog's entrance; the line picks up after that.
 const CLEAR_HOLD_MS = 1500
 
+// Announcements also wait out a fight. The battle board marks <html> with
+// data-screen="battle" from the deal to the result (and takes it off when it
+// is left by the menu), and until then an achievement or a season's delivery
+// has nothing to say that is worth sitting on the table for: on a phone it
+// lay across both rows of cards. Feedback is not held. A rule that refuses a
+// move has to say so while the finger is still there.
+const fightInPlay = () => typeof MutationObserver !== 'undefined'
+  && document.documentElement.dataset.screen === 'battle'
+
 let count = 0
 
 function genId() {
@@ -123,6 +132,8 @@ let memoryState = { toasts: [] }
 // to the next one.
 let waiting = []
 let nextTimer = null
+// Watches for a fight starting and ending, from the first announcement on.
+let fightWatch = null
 
 function dispatch(action) {
   memoryState = reducer(memoryState, action)
@@ -134,12 +145,13 @@ function dispatch(action) {
 const showing = () => memoryState.toasts.find((t) => t.open)
 
 // Brings on the next announcement once nothing is showing, after `delay`.
-// A pending hand-over is left alone, so a hold is never cut short.
+// A pending hand-over is left alone, so a hold is never cut short. In a fight
+// nothing comes on: watchFights picks the line up again when it is over.
 function showNext(delay = QUEUE_GAP_MS) {
-  if (nextTimer || showing() || waiting.length === 0) return
+  if (nextTimer || showing() || waiting.length === 0 || fightInPlay()) return
   nextTimer = setTimeout(() => {
     nextTimer = null
-    if (showing() || waiting.length === 0) return
+    if (showing() || waiting.length === 0 || fightInPlay()) return
     dispatch({ type: "ADD_TOAST", toast: waiting.shift() })
   }, delay)
 }
@@ -148,6 +160,23 @@ function showNext(delay = QUEUE_GAP_MS) {
 // again whole.
 function requeueIfCut(cut) {
   if (cut?.queued) waiting.unshift({ ...cut, open: true })
+}
+
+// A fight that starts under an announcement sends it back to the line, to be
+// shown whole later; one that ends lets the line go on. At game over the board
+// clears the spot in the same moment, so the line waits for the result dialog
+// (CLEAR_HOLD_MS) and this finds that hold already set.
+function watchFights() {
+  if (fightWatch || typeof MutationObserver === 'undefined') return
+  fightWatch = new MutationObserver(() => {
+    const up = showing()
+    if (fightInPlay() && up?.queued) {
+      requeueIfCut(up)
+      dispatch({ type: "DISMISS_TOAST", toastId: up.id })
+    }
+    showNext()
+  })
+  fightWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-screen'] })
 }
 
 function toast({
@@ -185,6 +214,7 @@ function toast({
   if (queue) {
     // A beat from now if the spot is free; otherwise after what is showing.
     waiting.push(entry)
+    watchFights()
     showNext()
   } else {
     // Feedback takes the spot now. An announcement it interrupts is not lost.
@@ -252,6 +282,8 @@ function resetToasts() {
   waiting = []
   clearTimeout(nextTimer)
   nextTimer = null
+  fightWatch?.disconnect()
+  fightWatch = null
   memoryState = { toasts: [] }
   listeners.forEach((listener) => listener(memoryState))
 }
