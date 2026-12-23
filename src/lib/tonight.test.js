@@ -373,7 +373,7 @@ describe('every line fits, and is the House talking', () => {
     expect(new Set(QUIET_LINES).size).toBe(QUIET_LINES.length);
   });
   it('has a title for each kind of thing the room can owe', () => {
-    expect(Object.keys(BACK_ROOM_TITLES).sort()).toEqual(['chapter', 'crawl', 'level', 'plaque', 'quest', 'round']);
+    expect(Object.keys(BACK_ROOM_TITLES).sort()).toEqual(['catchup', 'chapter', 'crawl', 'level', 'plaque', 'quest']);
   });
 });
 

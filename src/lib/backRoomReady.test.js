@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { ALL_CARDS, useGameStore } from '@/stores/gameStore';
+import { ACHIEVEMENTS, ALL_CARDS, useGameStore } from '@/stores/gameStore';
 import { NAUGHTY_LIST_SEASON } from '@/data/naughtyList';
 import { applySeasonSnapshot, resetSeasonSnapshot, visibleSeasons } from './seasons';
 import { backRoomReady, openNight } from './backRoomReady';
@@ -25,7 +25,7 @@ const CLAIMS = {
   level: (id) => get().claimLevelReward(id),
   plaque: (id) => get().claimPlaque(id),
   chapter: (id) => get().claimStory(id),
-  round: () => get().claimCatchUp(),
+  catchup: () => get().claimCatchUp(),
 };
 
 // Everything the room could ever list.
@@ -35,7 +35,7 @@ const EVERYTHING = [
   ...LEVEL_TRACK.map((row) => ({ kind: 'level', id: row.level })),
   ...PLAQUES.map((row) => ({ kind: 'plaque', id: row.id })),
   ...STORY_CHAPTERS.map((row) => ({ kind: 'chapter', id: row.id })),
-  { kind: 'round', id: 'round' },
+  { kind: 'catchup', id: 'catchup' },
 ];
 const key = (thing) => `${thing.kind}:${thing.id}`;
 
@@ -71,7 +71,9 @@ const PLAYERS = {
 
 const seat = ({ status, ...save }) => {
   if (status) season(status);
-  useGameStore.setState({ coins: 0, cardPacks: 0, ...save });
+  // Their achievements are paid already: a claim that lands one pays for it in
+  // the same breath, and that is not the room's money.
+  useGameStore.setState({ coins: 0, cardPacks: 0, completedAchievements: ACHIEVEMENTS.map((a) => a.id), ...save });
   // As the room does on the way in: a week with no stamp is stamped, and
   // keeps its numbers.
   get().syncPeriods();
@@ -111,7 +113,7 @@ describe('what the Back Room owes', () => {
   it('runs dry when everything on it has been claimed', () => {
     seat(PLAYERS['a regular, party on']);
     const first = list();
-    expect(new Set(first.map((thing) => thing.kind))).toEqual(new Set(['quest', 'crawl', 'level', 'plaque', 'chapter', 'round']));
+    expect(new Set(first.map((thing) => thing.kind))).toEqual(new Set(['quest', 'crawl', 'level', 'plaque', 'chapter', 'catchup']));
     // Closing one chapter opens the next, so a paid-up list can fill again;
     // it has to empty within as many goes as there are chapters.
     for (let round = 0; round < STORY_CHAPTERS.length; round += 1) {

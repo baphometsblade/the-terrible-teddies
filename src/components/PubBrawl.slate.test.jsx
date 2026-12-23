@@ -29,6 +29,7 @@ vi.mock('@/lib/pvp/client', async (importOriginal) => ({
   },
 }));
 
+vi.mock('@/lib/celebrate', () => ({ celebrate: () => {} }));
 vi.mock('@/lib/social/client', async (importOriginal) => ({
   ...(await importOriginal()),
   loadSocial: async () => ({ ok: false, reason: 'auth' }),

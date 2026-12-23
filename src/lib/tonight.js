@@ -215,7 +215,7 @@ export const BACK_ROOM_TITLES = Object.freeze({
   level: ({ id }) => `Level ${id} pays out back`,
   plaque: () => 'A plaque to nail up',
   chapter: () => 'A chapter to finish off',
-  round: () => 'A catch-up round for you',
+  catchup: () => 'A catch-up round for you',
 });
 
 // Said when there is nothing to do, in the strip's own place.
