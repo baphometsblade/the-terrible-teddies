@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cardsFor } from '@/lib/pvp/decks';
-import { createMatch, projectFor } from '@/lib/combat/engine';
+import { applyIntent, createMatch, projectFor } from '@/lib/combat/engine';
 import { ABANDON_PENALTY, GHOST_OFFER_MS, MULLIGAN_MS, RECONNECT_GRACE_MS, ratingWindow, TURN_MS, WINDOW_CAP } from '@/lib/pvp/timing';
 import { latestFunction } from '@/lib/migrationSql';
 import { rallyField } from '@/utils/battleUtils';
@@ -85,6 +85,23 @@ describe('every rule is the rule', () => {
     }), 'a');
     expect(HOW[0]).toMatch(/^10 cards a side, five to open with\./);
     expect(view.self.hand).toHaveLength(5);
+  });
+
+  // It said "New ones come off the top", and the bar shuffles the thrown ones in
+  // before it draws: throw three back and one of them is in the hand again more
+  // often than not.
+  it('says a card thrown back can come back, which it can', () => {
+    const deck = cardsFor([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    const returned = Array.from({ length: 40 }, (_, seed) => {
+      const start = createMatch({
+        seed, deckA: deck, deckB: deck, nameA: 'One', nameB: 'Two', rules: { id: 'standard', hp: 0, energy: 0, damage: 0 }, first: 'a',
+      });
+      const toss = projectFor(start, 'a').self.hand.slice(0, 3).map((card) => card.instanceId);
+      const { state } = applyIntent(start, { seat: 'a', intent: { type: 'mulligan', toss } });
+      return projectFor(state, 'a').self.hand.some((card) => toss.includes(card.instanceId));
+    }).filter(Boolean);
+    expect(returned.length).toBeGreaterThan(20);
+    expect(MULLIGAN.body).toMatch(/^Once only\. .*can come back\.$/);
   });
 
   // It said "one more attack" for a while, which reads as another swing.
