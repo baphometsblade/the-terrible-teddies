@@ -333,8 +333,16 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
   );
 
   // The one way the editor's deck changes, so that every change can be undone.
+  // What it goes back to is the deck as it stands, not as this render had it: a
+  // dialog on its way out still takes the second press of a double click, from
+  // the render before the first. And the same ten over themselves (that press,
+  // or a saved deck loaded twice) is no change, so no step for Undo to spend a
+  // press on.
   const changeDeck = (next, words = null) => {
-    setHistory((past) => [...past.slice(1 - HISTORY_MAX), deck]);
+    const now = deckNow.current;
+    if (!sameDeck(next.map((c) => c.id), now.map((c) => c.id))) {
+      setHistory((past) => [...past.slice(1 - HISTORY_MAX), now]);
+    }
     setDeck(next);
     setPulse(null);
     setNote(words);
@@ -519,6 +527,9 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
     <button
       type="button"
       onClick={setAsCurrent}
+      // On the bar this is what "Fill the gaps" and "Deal me a deck" turn into
+      // under the focus: a held Enter that pressed either goes on to press it.
+      onKeyDown={ignoreKeyRepeat}
       aria-disabled={!canSet || undefined}
       data-deck-primary=""
       className={`${compact ? COMPACT_ACTION : `${ACTION} w-full`} ${canSet ? 'btn-brass' : `cursor-not-allowed text-plush-300 ${WELL}`}`}
@@ -545,11 +556,13 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
 
   // Undo, in the deck panel and in the bar's strip: `label` is how each shows
   // its word. aria-disabled at the end of the road, so the focus of whoever is
-  // stepping back stays on it.
+  // stepping back stays on it. One step a press: there is no way forward again,
+  // and a held Enter walked a whole deck away.
   const undoButton = (label) => (
     <button
       type="button"
       onClick={undo}
+      onKeyDown={ignoreKeyRepeat}
       aria-disabled={history.length === 0 || undefined}
       data-undo=""
       className={`btn-glass inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-bold text-plush-100 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 ${FOCUS_OUTLINE}`}
@@ -691,19 +704,26 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
               primary action. Sticky inside the pool's column, so it rides the
               bottom of the screen while the pool is on it and comes to rest
               just above the deck panel when the player scrolls down to it.
-              Tapping the summary takes the player to the full list. */}
+              Tapping the summary takes the player to the full list. The note
+              on it is a line that comes and goes, and it takes no room in the
+              page: with one up, the bar's margin gives back the line's height
+              (3.5rem and its rule), so it lies over the end of the pool. Given
+              room of its own it pushed the deck panel down under the finger,
+              and the second tap on the panel's Undo missed it. */}
           <div
             ref={deckBarRef}
             data-deck-bar=""
-            className="sticky bottom-[calc(0.5rem+env(safe-area-inset-bottom))] z-20 mt-3 lg:hidden"
+            className={`sticky bottom-[calc(0.5rem+env(safe-area-inset-bottom))] z-20 lg:hidden ${note ? '-mt-[calc(2.75rem+1px)]' : 'mt-3'}`}
           >
             <div className="dialog-panel rounded-2xl p-2">
               {/* What a deal, a fill, a clear or a load just did, and the way
                   back, where the thumb is. The panel's status line reads the
-                  same words out, so these are not a second announcement. */}
+                  same words out, so these are not a second announcement. A
+                  saved deck's name is in some of them, and can be one long
+                  word: it breaks rather than run on under Undo. */}
               {note && (
                 <div data-deck-strip="" className="mb-1.5 flex items-center gap-2 border-b border-white/[0.08] pb-1.5 pl-2.5">
-                  <p className="min-w-0 flex-1 text-[13px] font-semibold leading-snug text-plush-100">{note}</p>
+                  <p className="min-w-0 flex-1 break-words text-[13px] font-semibold leading-snug text-plush-100">{note}</p>
                   {undoButton('text-sm')}
                 </div>
               )}
@@ -746,16 +766,20 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
             data-deck-panel=""
             className="panel-glass scroll-mt-4 rounded-2xl p-4 sm:p-5 lg:sticky lg:top-4 lg:flex lg:max-h-[calc(100vh-2rem)] lg:flex-col"
           >
-            <div className="flex items-center justify-between gap-2">
-              <h2 ref={deckHeadingRef} tabIndex={-1} className="whitespace-nowrap font-display text-xl font-extrabold leading-tight text-white outline-none">
+            {/* Undo and Clear drop under the heading where the row cannot hold
+                all three: a phone at the larger text sizes. The heading keeps
+                room for a full deck's count at any count, so the row does not
+                break, and move Undo, as the tenth card comes back. */}
+            <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-2">
+              <h2 ref={deckHeadingRef} tabIndex={-1} className="min-w-[7.375rem] whitespace-nowrap font-display text-xl font-extrabold leading-tight text-white outline-none">
                 Deck <span className={`font-bold tabular-nums ${deckFull ? 'text-brass-300' : 'text-plush-300'}`}>({deck.length}/{DECK_SIZE})</span>
               </h2>
-              <div className="flex items-center gap-1.5 min-[360px]:gap-2 lg:gap-1.5 xl:gap-2">
-                {undoButton('sr-only min-[360px]:not-sr-only lg:sr-only xl:not-sr-only')}
+              <div className="flex items-center gap-1.5 min-[375px]:gap-2 lg:gap-1.5 xl:gap-2">
+                {undoButton('sr-only min-[375px]:not-sr-only lg:sr-only xl:not-sr-only')}
                 <button
                   type="button"
                   onClick={clearDeck}
-                  className={`btn-glass inline-flex h-11 items-center gap-1.5 rounded-xl px-2.5 text-sm font-bold text-red-300 min-[360px]:px-3.5 lg:px-2.5 xl:px-3.5 ${FOCUS_OUTLINE}`}
+                  className={`btn-glass inline-flex h-11 items-center gap-1.5 rounded-xl px-2 text-sm font-bold text-red-300 min-[375px]:px-3.5 lg:px-2.5 xl:px-3.5 ${FOCUS_OUTLINE}`}
                 >
                   <Eraser aria-hidden="true" className="h-4 w-4" strokeWidth={2.4} />
                   {TOOL_LABELS.clear}
@@ -777,7 +801,7 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
                   {unsaved ? 'Unsaved changes' : 'Not your battle deck yet'}
                 </p>
               )}
-              {note && <p data-deck-note="" className="mt-1.5 text-[13px] font-semibold leading-snug text-plush-100">{note}</p>}
+              {note && <p data-deck-note="" className="mt-1.5 break-words text-[13px] font-semibold leading-snug text-plush-100">{note}</p>}
             </div>
             <p role="status" className="sr-only">{deck.length} of {DECK_SIZE} cards in the deck</p>
 

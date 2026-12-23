@@ -100,6 +100,14 @@ describe('the Deck Builder tools\' copy', () => {
     expect(DEAL_COPY.fresh).toContain('ten');
   });
 
+  // The deck in the builder is in the page and nowhere else until it is set or
+  // saved, and a reload asks nothing on its way out.
+  it('sends nobody off to reload without saying what it costs', () => {
+    const reload = Object.values(CODE_REFUSALS).filter((line) => /reload/i.test(line));
+    expect(reload).toHaveLength(2);
+    for (const line of reload) expect(line).toContain('unsaved changes will be lost');
+  });
+
   it('tells the shape in words', () => {
     const deck = [
       ...ALL_CARDS.filter((card) => card.type === 'action' && card.cost === 2).slice(0, 2),

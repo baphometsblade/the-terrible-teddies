@@ -114,6 +114,16 @@ describe('readDeckCode', () => {
     expect(readDeckCode(CODE, without).reason).toBe('unknown');
   });
 
+  // A code is 34 letters at most, so that is all of a message any one "TT1" in
+  // it has a claim on. Read to the end from each, this paste held the page still
+  // for a minute.
+  it('is through a hostile paste at once, and still finds the code at the end of it', () => {
+    const began = performance.now();
+    expect(read('TT1M'.repeat(10000)).reason).toBe('broken');
+    expect(read(`${'TT1 - '.repeat(10000)}${CODE}`).ok).toBe(true);
+    expect(performance.now() - began).toBeLessThan(2000);
+  });
+
   it('never throws and never accepts noise', () => {
     const random = mulberry32(99);
     for (let i = 0; i < 4000; i += 1) {
