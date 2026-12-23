@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react';
 import { msToNextNight, nightKey } from '@/lib/tonight';
 
 /**
- * Draws the menu again when the clock changes what is on it: at midnight, and
- * at the hour an event starts or ends. A menu left open would otherwise go on
- * offering Happy Hour after the Back Room had stopped pouring it.
+ * Draws the menu again when the clock changes what is on it: at midnight, at
+ * the hour an event starts or ends, and when the pass's season turns. A menu
+ * left open would otherwise go on offering Happy Hour after the Back Room had
+ * stopped pouring it.
  *
  * One timeout to the next such moment, not an interval, and a look when the
  * tab comes back into view (a sleeping laptop fires no timers). Returns what

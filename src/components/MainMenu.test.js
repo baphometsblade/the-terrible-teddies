@@ -571,6 +571,28 @@ describe('the Back Room tile and the Tonight strip', () => {
     for (const [day, counted] of commits) expect(counted).toBe(day);
   });
 
+  // The pass turns over at midnight UTC, which is ten in the morning in
+  // Brisbane: a menu open through it offered the old season's rewards until
+  // the player's own midnight, and the pass behind the line had none of them.
+  it('let go of the old season\'s rewards when the season turns, not at midnight', () => {
+    const realZone = process.env.TZ;
+    process.env.TZ = 'Australia/Brisbane';
+    try {
+      vi.setSystemTime(new Date(2027, 0, 1, 9, 30));
+      useGameStore.setState({
+        seasonKey: getCurrentSeason().key, seasonXP: 3000, lastLoginDate: new Date().toDateString(), dailyKey: localDateKey(),
+      });
+      const host = render(MainMenu);
+      expect(strip(host)).toContain('pass');
+      act(() => { vi.advanceTimersByTime(31 * 60_000); });
+      expect(useGameStore.getState().seasonKey).toBe(getCurrentSeason().key);
+      expect(passChip(host)).toBe(`${countReadyRewards({ seasonXP: 0, claimed: { free: [], premium: [] }, hasPremium: false })} ready`);
+    } finally {
+      if (realZone === undefined) delete process.env.TZ;
+      else process.env.TZ = realZone;
+    }
+  });
+
   it('look again when the tab comes back, whatever the timers did while it slept', () => {
     const host = render(MainMenu);
     vi.setSystemTime(new Date(2026, 11, 2, 18));

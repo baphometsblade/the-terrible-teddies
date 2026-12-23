@@ -15,6 +15,7 @@ import {
   TONIGHT_QUIP_MAX, TONIGHT_SUB, TONIGHT_TITLE_MAX, menuFacts, msToNextNight, nightKey, nightTerms,
   payWords, tileBadges, tonightAll, tonightList, worthOf,
 } from './tonight';
+import { getCurrentSeason } from '@/utils/season';
 
 const get = () => useGameStore.getState();
 const at = (y, m, d, h = 12, min = 0) => new Date(y, m - 1, d, h, min);
@@ -399,5 +400,24 @@ describe('the clock', () => {
     expect(wake(at(2026, 12, 1, 3))).toEqual(at(2026, 12, 2, 0));
     // Never now, whatever the clock says.
     for (let h = 0; h < 48; h += 1) expect(msToNextNight(at(2026, 12, 2, h, 59))).toBeGreaterThanOrEqual(1000);
+  });
+
+  // The pass's season turns at midnight UTC, whatever the player's own clock
+  // says: ten in the morning in Brisbane, half past five in Kolkata.
+  it('wakes for the season, in the middle of the player\'s day', () => {
+    const realZone = process.env.TZ;
+    try {
+      for (const zone of ['Australia/Brisbane', 'Asia/Kolkata', 'America/Los_Angeles']) {
+        process.env.TZ = zone;
+        const { endDate } = getCurrentSeason(new Date(Date.UTC(2026, 11, 31, 12)));
+        const before = new Date(endDate.getTime() - 60_000);
+        expect(before.toDateString(), zone).toBe(endDate.toDateString());
+        expect(nightKey(endDate), zone).not.toBe(nightKey(before));
+        expect(msToNextNight(before), zone).toBe(60_000);
+      }
+    } finally {
+      if (realZone === undefined) delete process.env.TZ;
+      else process.env.TZ = realZone;
+    }
   });
 });

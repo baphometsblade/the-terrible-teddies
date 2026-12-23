@@ -151,8 +151,8 @@ const MainMenu = ({
   // Recorded once the menu is up (not while choosing: see menuLines.js).
   useEffect(() => { recordMenuVisit(heroLine, footerPick); }, [heroLine, footerPick]);
 
-  // What day it is, and which night is on: the menu is drawn again when
-  // either changes, however long it has been left open.
+  // What day it is, which night is on and which season the pass is in: the menu
+  // is drawn again when one changes, however long it has been left open.
   const night = useNightClock();
 
   // Roll the day and the week over BEFORE counting. The boards are dealt by
