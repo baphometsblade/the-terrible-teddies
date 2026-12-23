@@ -15,6 +15,7 @@ import { practiceGate } from '@/lib/practice';
 import { structuredData } from '@/lib/structuredData';
 import { CONTENT_NOTICE } from '@/lib/contentNotice';
 import { LANDING } from '@/lib/publicCopy';
+import { BUNDLED_SEASONS, BUNDLED_SEASON_IDS } from '@/data/seasonsCatalog';
 import { BOX, BOX_TITLE, BUDGET, CAST, CLOSING, FIGHT, FIGHT_WORDS, STEPS, STEPS_TITLE } from './copy';
 
 const source = (path) => readFileSync(join(process.cwd(), path), 'utf8');
@@ -120,6 +121,16 @@ describe('what is in the box', () => {
     expect(Number(box('cards').figure)).toBe(ALL_CARDS.length);
     const kinds = new Set(ALL_CARDS.map((c) => c.type));
     expect([...kinds].sort()).toEqual(['action', 'special', 'trap']);
+  });
+
+  // A seasonal card is in no pack and no grant once its season is over
+  // (isCardAvailable), so a count that leaves that out is a promise the shop
+  // breaks in January.
+  it('says how many of them are only dealt at Christmas', () => {
+    const seasonal = ALL_CARDS.filter((c) => BUNDLED_SEASON_IDS.has(c.id));
+    expect(seasonal).toHaveLength(10);
+    expect(BUNDLED_SEASONS.map((s) => s.theme)).toEqual(['christmas-party']);
+    expect(box('cards').text).toContain('Ten only come out at Christmas.');
   });
 
   it('counts the ways to have Chuck, by name', () => {
