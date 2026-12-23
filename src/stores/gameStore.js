@@ -40,10 +40,11 @@ import {
 } from '@/lib/convenience';
 import { nextStarTarget, starCost, starSetReady, starringUnlocked, normalizeStars, STAR_CAP } from '@/lib/cardStars';
 import { morningAfterDue, MORNING_AFTER } from '@/lib/morningAfter';
-import { trackRow } from '@/lib/levelTrack';
+import { LEVEL_GOALS, normalizeLevelClaims, rowClaimed, trackRow } from '@/lib/levelTrack';
+import { NO_FEATS, backdatedNotice, normalizeFeats, raiseFeats, unpaidAchievements } from '@/lib/achievementProgress';
 import { catchUpFor } from '@/lib/catchUp';
 import { storyChapters, STORY_CHAPTERS } from '@/lib/storyCampaign';
-import { plaqueById, plaqueBonus } from '@/lib/plaques';
+import { nailedUp, plaqueById, plaqueBonus } from '@/lib/plaques';
 import { syncConvenience, requestPackRoll } from '@/lib/packSync';
 import { toast } from '@/components/ui/use-toast';
 
@@ -52,7 +53,7 @@ import { toast } from '@/components/ui/use-toast';
 const appliedPackNonces = new Set();
 import { collectiblePool, getSeasonSnapshot, isCardAvailable, seasonsForPacks } from '@/lib/seasons';
 import { weightedPick, weightedRows } from '@/lib/packRoll';
-import { BUNDLED_SEASON_IDS, evergreenCards } from '@/data/seasonsCatalog';
+import { evergreenCards } from '@/data/seasonsCatalog';
 import { bumpSeasonQuest, normalizeSeasonQuest, questReady, questsFor } from '@/lib/seasonQuests';
 import { PARTY_DOOR_COINS, PARTY_PURSE_CAP } from '@/lib/partyDoor';
 import { GRANT_PURSE_CAP, grantPurseDelta } from '@/lib/coinGrants';
@@ -178,18 +179,32 @@ export const ACHIEVEMENTS = [
   { id: 'collect_55', name: 'Problem Collector', description: 'Collect 55 unique cards', reward: 2500, icon: 'Warehouse', locked: 'No problem. Yet.' },
   { id: 'collect_all', name: 'Has a Guy for That', description: 'Collect all cards', reward: 10000, icon: 'BadgeCheck', locked: 'Your guy is still looking.' },
   { id: 'play_100', name: 'Called in Sick', description: 'Play 100 battles', reward: 1000, icon: 'Gamepad2', locked: 'Your boss still trusts you.' },
-  { id: 'deal_1000_damage', name: 'Walks Funny Now', description: 'Deal 1000 total damage', reward: 500, icon: 'Bomb', locked: 'Everybody walks fine.' },
+  { id: 'deal_1000_damage', name: 'Walks Funny Now', description: 'Deal 1,000 total damage', reward: 500, icon: 'Bomb', locked: 'Everybody walks fine.' },
   { id: 'heal_500', name: 'Fluffer on Call', description: 'Heal 500 total HP', reward: 300, icon: 'HeartPulse', locked: 'Still self-service.' },
   { id: 'perfect_win', name: 'Didn’t Spill a Drop', description: 'Win without losing HP', reward: 1000, icon: 'ShieldCheck', locked: 'Spilled plenty so far.' },
   { id: 'comeback', name: 'Crawled Home Smiling', description: `Win with ${LAST_CALL_HP} or less HP`, reward: 500, icon: 'Swords', locked: 'Never been that desperate.' },
-  { id: 'level_10', name: 'Third Date Energy', description: 'Reach level 10', reward: 500, icon: 'ChevronsUp', locked: 'Still free to walk away.' },
-  { id: 'level_25', name: 'Too Old for This Shit', description: 'Reach level 25', reward: 1500, icon: 'Medal', locked: 'Nobody lives that long.' },
+  { id: 'level_10', name: 'Third Date Energy', description: `Reach level ${LEVEL_GOALS.level_10}`, reward: 500, icon: 'ChevronsUp', locked: 'Still free to walk away.' },
+  { id: 'level_25', name: 'Too Old for This Shit', description: `Reach level ${LEVEL_GOALS.level_25}`, reward: 1500, icon: 'Medal', locked: 'Nobody lives that long.' },
   { id: 'daily_7', name: 'Seven-Night Stand', description: 'Log in 7 days in a row', reward: 700, icon: 'CalendarCheck', locked: 'Commitment issues.' },
   { id: 'win_100', name: 'Hundred-Night Stand', description: 'Win 100 battles', reward: 4000, icon: 'Skull', locked: 'Hasn’t earned a nickname.' },
   { id: 'win_streak_10', name: 'Won’t Tap Out', description: 'Win 10 battles in a row', reward: 800, icon: 'Zap', locked: 'Tapped out after one. Rude.' },
-  { id: 'level_50', name: 'Keeps a Drawer Here', description: 'Reach level 50', reward: 3000, icon: 'KeyRound', locked: 'Still a toothbrush short.' },
+  { id: 'level_50', name: 'Keeps a Drawer Here', description: `Reach level ${LEVEL_GOALS.level_50}`, reward: 3000, icon: 'KeyRound', locked: 'Still a toothbrush short.' },
   { id: 'daily_30', name: 'They Save Your Stool', description: 'Log in 30 days in a row', reward: 2500, icon: 'CalendarRange', locked: 'Still introducing yourself.' },
   { id: 'comeback_3', name: 'Crawls Back Grinning', description: `Win 3 battles at ${LAST_CALL_HP} HP or less`, reward: 1200, icon: 'Undo2', locked: 'One happy ending was enough.' },
+  { id: 'clean_5', name: 'Sheets Still White', description: 'Win 5 battles without losing HP', reward: 300, icon: 'WashingMachine', locked: 'The sheets tell on you.' },
+  { id: 'hard_1', name: 'Likes It Rough', description: 'Win a battle on Hard', reward: 200, icon: 'Dumbbell', locked: 'Still asking for gentle.' },
+  { id: 'hard_25', name: 'Bring a Mouthguard', description: 'Win 25 battles on Hard', reward: 500, icon: 'Hammer', locked: 'Nothing chipped so far.' },
+  { id: 'nightly_3', name: 'Three-Night Minimum', description: 'Win the Nightly 3 nights in a row', reward: 150, icon: 'MoonStar', locked: 'One night, then no call.' },
+  { id: 'nightly_7', name: 'Booked All Week', description: 'Win the Nightly 7 nights in a row', reward: 350, icon: 'CalendarHeart', locked: 'Free most evenings. Sad.' },
+  { id: 'brawl_1', name: 'Took It Outside', description: 'Win a Pub Brawl', reward: 150, icon: 'Beer', locked: 'Big talk. Coat still on.' },
+  { id: 'brawl_10', name: 'Car Park Regular', description: 'Win 10 Pub Brawls', reward: 300, icon: 'CircleParking', locked: 'Just here for the parking.' },
+  { id: 'crawl_3', name: 'Lost Both Shoes', description: 'Finish 3 bar crawls', reward: 250, icon: 'Footprints', locked: 'Walked home. In a line.' },
+  { id: 'story_3', name: 'Knows Where It’s Kept', description: 'Finish 3 chapters in the back room', reward: 250, icon: 'DoorOpen', locked: 'Hasn’t looked under the bar.' },
+  { id: 'crew_5', name: 'Poached His Staff', description: 'Collect 5 of Chuck’s crew', reward: 250, icon: 'UsersRound', locked: 'They still go home with him.' },
+  { id: 'hen_5', name: 'Kept the Sash On', description: 'Collect 5 Hen Do cards', reward: 250, icon: 'PartyPopper', locked: 'Not invited. Or sashed.' },
+  { id: 'naughty_5', name: 'Coal Was Worth It', description: 'Collect 5 Naughty List cards, in season', reward: 250, icon: 'Snowflake', locked: 'Suspiciously well behaved.' },
+  { id: 'stars_10', name: 'Leaves Good Reviews', description: 'Collect 10 card stars', reward: 250, icon: 'ThumbsUp', locked: 'Nobody’s been rated yet.' },
+  { id: 'packs_50', name: 'Good With Wrappers', description: 'Open 50 packs', reward: 300, icon: 'PackageOpen', locked: 'Still reading the packet.' },
 ];
 
 // The seven-day login table is declared in src/lib/dailyRewardTable.js, a module
@@ -393,6 +408,9 @@ const initialState = {
   // Wins taken at last call. The one-off comeback achievement does not count
   // them, so a third one can pay a title of its own.
   comebackWins: 0,
+  // Hard wins, clean wins, brawls won and crawls finished, ever: what the
+  // achievements count that nothing else here did (src/lib/achievementProgress.js).
+  feats: { ...NO_FEATS },
   // Daily and weekly quest rerolls (src/lib/questReroll.js). A swap counts
   // only while its day or week key still matches. The free reroll's swap is
   // `dailySwap` / `weeklySwap`; paid ones follow it in `dailyPaid` /
@@ -428,6 +446,9 @@ const initialState = {
   catchUpWeek: null,
   claimedLevelRewards: [],
   claimedPlaques: [],
+  // The same claims again, under a name the account keeps as it was sent
+  // (nailedUp in src/lib/plaques.js says why one list is not enough).
+  nailedPlaques: [],
   claimedChapters: [],
   cardPacks: 1,
   premiumPacks: 0,
@@ -657,12 +678,10 @@ export const normalizeSave = (persisted) => {
   s.morningAfterDate = typeof persisted?.morningAfterDate === 'string' ? persisted.morningAfterDate : null;
   s.firstSeenDate = typeof persisted?.firstSeenDate === 'string' ? persisted.firstSeenDate : null;
   s.catchUpWeek = typeof persisted?.catchUpWeek === 'string' ? persisted.catchUpWeek : null;
-  s.claimedLevelRewards = Array.isArray(persisted?.claimedLevelRewards)
-    ? persisted.claimedLevelRewards.filter((level) => trackRow(level))
-    : [];
-  s.claimedPlaques = Array.isArray(persisted?.claimedPlaques)
-    ? persisted.claimedPlaques.filter((id) => plaqueById(id))
-    : [];
+  s.claimedLevelRewards = normalizeLevelClaims(persisted?.claimedLevelRewards);
+  s.claimedPlaques = nailedUp(persisted?.claimedPlaques, persisted?.nailedPlaques);
+  s.nailedPlaques = [...s.claimedPlaques];
+  s.feats = normalizeFeats(persisted);
   const chapterIds = new Set(STORY_CHAPTERS.map((chapter) => chapter.id));
   s.claimedChapters = Array.isArray(persisted?.claimedChapters)
     ? persisted.claimedChapters.filter((id) => chapterIds.has(id))
@@ -1049,9 +1068,7 @@ export const useGameStore = create(
         }));
         // One event per level reached, so a jump of two still counts both.
         for (let lvl = state.level + 1; lvl <= newLevel; lvl++) analytics.trackLevelUp(lvl);
-        get().checkAchievement('level_10', newLevel >= 10);
-        get().checkAchievement('level_25', newLevel >= 25);
-        get().checkAchievement('level_50', newLevel >= 50);
+        get().settleAchievements();
 
         return {
           levelBefore: state.level,
@@ -1439,21 +1456,7 @@ export const useGameStore = create(
           // Count cards collected this week for the weekly "new cards" challenge.
           weekNewCards: state.weekNewCards + newCards.length,
         });
-        if (newCards.length > 0) {
-          // Collection ladder. The absolute thresholds below are tuned for the
-          // current catalog size (64 cards) so the arc has pacing between the
-          // first milestone and the full set — revisit them if the catalog
-          // grows substantially again. collect_all stays relative to
-          // ALL_CARDS.length, so it needs no retuning.
-          get().checkAchievement('collect_20', newOwnedCards.length >= 20);
-          get().checkAchievement('collect_40', newOwnedCards.length >= 40);
-          get().checkAchievement('collect_55', newOwnedCards.length >= 55);
-          // Seasonal cards are extra. A set that has left packs must not make
-          // "collect all" impossible for a regular who missed the party.
-          const evergreen = ALL_CARDS.filter((card) => !BUNDLED_SEASON_IDS.has(card.id)).length;
-          const ownedEvergreen = newOwnedCards.filter((id) => !BUNDLED_SEASON_IDS.has(id)).length;
-          get().checkAchievement('collect_all', ownedEvergreen >= evergreen);
-        }
+        if (newCards.length > 0) get().settleAchievements();
         return dupeCoins;
       },
 
@@ -1546,6 +1549,14 @@ export const useGameStore = create(
         const newWeekCards = (weeklyReset ? 0 : (state.weekCards || 0)) + Math.max(0, cardsPlayed || 0);
         const comebackWin = Boolean(won) && finalHP <= LAST_CALL_HP;
         const newComebacks = (state.comebackWins || 0) + (comebackWin ? 1 : 0);
+        // A clean win is "without losing HP", so it must key off damage
+        // actually taken. finalHP === 30 alone is wrong: heal caps at 30, so a
+        // player who got hit and healed back finished at full and claimed it.
+        const newFeats = raiseFeats(
+          state.feats,
+          won && finalHP === 30 && damageTaken === 0 ? 'clean' : null,
+          won && state.difficulty === 'hard' ? 'hard' : null,
+        );
 
         // Clear claimed challenges for any period that just rolled over, so the
         // same daily/weekly challenge ids become claimable again. Challenge ids
@@ -1609,6 +1620,7 @@ export const useGameStore = create(
           weekPvpWins: weeklyReset ? 0 : (state.weekPvpWins || 0),
           weeklyStatsDate: weekKey,
           comebackWins: newComebacks,
+          feats: newFeats,
           lastBattleDate: today,
           eventArmed: nextArmed,
           eventSpent: nextSpent,
@@ -1622,6 +1634,8 @@ export const useGameStore = create(
 
         const baseXp = won ? BATTLE_XP.win : BATTLE_XP.loss;
         const xpGain = eventApplied ? scaleReward(baseXp, eventApplied.xp, eventApplied.xpDen) : baseXp;
+        // Pays the achievements this fight earned as well (settleAchievements):
+        // the counts they read were set above.
         const progress = get().addXP(xpGain);
         // One grant for both outcomes — coinsThisBattle already encodes the
         // consolation amount on a loss. Granting a separate hardcoded 5 there
@@ -1630,22 +1644,6 @@ export const useGameStore = create(
         get().addCoins(coinsThisBattle);
         // The binder win is redeemed by the board, with the ticket the server
         // issued when the fight was dealt. A bare call is not a win.
-
-        get().checkAchievement('first_win', newWins >= 1);
-        get().checkAchievement('win_10', newWins >= 10);
-        get().checkAchievement('win_50', newWins >= 50);
-        get().checkAchievement('win_streak_5', newStreak >= 5);
-        get().checkAchievement('win_streak_10', newStreak >= 10);
-        get().checkAchievement('win_100', newWins >= 100);
-        get().checkAchievement('play_100', newTotalBattles >= 100);
-        get().checkAchievement('deal_1000_damage', newTotalDamage >= 1000);
-        get().checkAchievement('heal_500', newTotalHealing >= 500);
-        // 'Flawless' is "Win without losing HP", so it must key off damage
-        // actually taken. finalHP === 30 alone is wrong: heal caps at 30, so a
-        // player who got hit and healed back finished at full and claimed it.
-        get().checkAchievement('perfect_win', won && finalHP === 30 && damageTaken === 0);
-        get().checkAchievement('comeback', comebackWin);
-        get().checkAchievement('comeback_3', newComebacks >= 3);
 
         // `progress` is addXP's account of the XP (level, bar, bonus coins,
         // season XP), for the game-over panel.
@@ -1702,31 +1700,35 @@ export const useGameStore = create(
           weeklyStatsDate: weekKey,
           lastBattleDate: today,
           claimedChallenges: claimed,
+          feats: raiseFeats(state.feats, won ? 'brawls' : null),
         });
         const baseXp = won ? BATTLE_XP.win : BATTLE_XP.loss;
         const xpGain = eventApplied ? scaleReward(baseXp, eventApplied.xp, eventApplied.xpDen) : baseXp;
         const progress = get().addXP(xpGain);
         get().addCoins(coinsThisBattle);
-        get().checkAchievement('first_win', newWins >= 1);
-        get().checkAchievement('win_10', newWins >= 10);
-        get().checkAchievement('play_100', get().totalBattles >= 100);
         return { xpGain, coinsGain: coinsThisBattle, progress, finalHP };
       },
 
-      checkAchievement: (achievementId, condition) => {
-        const state = get();
-        if (condition && !state.completedAchievements.includes(achievementId)) {
-          const achievement = ACHIEVEMENTS.find(a => a.id === achievementId);
-          if (achievement) {
-            set((s) => ({
-              completedAchievements: [...s.completedAchievements, achievementId],
-              coins: s.coins + achievement.reward,
-              pendingAchievements: [...s.pendingAchievements, achievement],
-            }));
-            return achievement;
-          }
-        }
-        return null;
+      // Pay for every achievement the save has earned and not been paid for,
+      // whatever earned it, and queue the announcements. Everything that moves
+      // a fact an achievement counts calls this; it changes nothing when there
+      // is nothing to pay. (The server's packs and the live brawls used to skip
+      // the checks a local pack and a house fight made.)
+      //
+      // `together`: say several as one line. That is the sign-in's sweep
+      // (src/lib/settleAchievements.js), for a player who had already done them
+      // when they started to count. A fight that lands more than a handful at
+      // once is the same case, met before the sweep.
+      settleAchievements: ({ together = false } = {}) => {
+        const fresh = unpaidAchievements(ACHIEVEMENTS, get(), ALL_CARDS);
+        if (fresh.length === 0) return fresh;
+        const asOne = fresh.length > (together ? 1 : 4);
+        set((s) => ({
+          completedAchievements: [...s.completedAchievements, ...fresh.map((a) => a.id)],
+          coins: s.coins + fresh.reduce((sum, a) => sum + a.reward, 0),
+          pendingAchievements: [...s.pendingAchievements, ...(asOne ? [backdatedNotice(fresh)] : fresh)],
+        }));
+        return fresh;
       },
 
       // Pop and return the next queued achievement notification
@@ -1844,8 +1846,7 @@ export const useGameStore = create(
           if (cardIds.length > 0) get().addCards(cardIds);
         }
 
-        get().checkAchievement('daily_7', newConsecutive >= 7);
-        get().checkAchievement('daily_30', newConsecutive >= 30);
+        get().settleAchievements();
         return {
           ...reward,
           cards: cardIds.length,
@@ -1925,9 +1926,10 @@ export const useGameStore = create(
         const key = weekKeyOf(new Date());
         const status = crawlBoard(state, new Date());
         if (!status.done || status.claimed || status.waiting) return null;
-        set({ crawlClaimedWeek: key });
+        set({ crawlClaimedWeek: key, feats: raiseFeats(state.feats, 'crawls') });
         if (status.reward.coins) get().addCoins(status.reward.coins);
         if (status.reward.packs) get().addCardPack(status.reward.packs);
+        get().settleAchievements();
         return { ...status.reward };
       },
 
@@ -2038,6 +2040,7 @@ export const useGameStore = create(
           coins: state.coins - cost,
           cardStars: { ...state.cardStars, [String(card.id)]: have + 1 },
         });
+        get().settleAchievements();
         return { id: card.id, name: card.name, stars: have + 1, cost };
       },
 
@@ -2066,8 +2069,8 @@ export const useGameStore = create(
       claimLevelReward: (level) => {
         const row = trackRow(level);
         const state = get();
-        if (!row || state.level < row.level || state.claimedLevelRewards.includes(row.level)) return null;
-        set({ claimedLevelRewards: [...state.claimedLevelRewards, row.level] });
+        if (!row || state.level < row.level || rowClaimed(state.claimedLevelRewards, row)) return null;
+        set({ claimedLevelRewards: normalizeLevelClaims([...state.claimedLevelRewards, row.level]) });
         if (row.coins) get().addCoins(row.coins);
         if (row.packs) get().addCardPack(row.packs);
         return { level: row.level, coins: row.coins, packs: row.packs };
@@ -2076,8 +2079,10 @@ export const useGameStore = create(
       claimPlaque: (id) => {
         const plaque = plaqueById(id);
         const state = get();
-        if (!plaque || state.level < plaque.level || state.claimedPlaques.includes(id)) return null;
-        set({ claimedPlaques: [...state.claimedPlaques, id], coins: state.coins + plaque.coins });
+        const nailed = nailedUp(state.claimedPlaques, state.nailedPlaques);
+        if (!plaque || state.level < plaque.level || nailed.includes(id)) return null;
+        const up = nailedUp(nailed, [id]);
+        set({ claimedPlaques: up, nailedPlaques: up, coins: state.coins + plaque.coins });
         return { id: plaque.id, coins: plaque.coins, name: plaque.name };
       },
 
@@ -2089,6 +2094,7 @@ export const useGameStore = create(
         set({ claimedChapters: [...get().claimedChapters, id] });
         if (chapter.coins) get().addCoins(chapter.coins);
         if (chapter.packs) get().addCardPack(chapter.packs);
+        get().settleAchievements();
         return { id, coins: chapter.coins, packs: chapter.packs };
       },
 
@@ -2209,15 +2215,7 @@ export const useGameStore = create(
           earnedOpensDay: today,
           packStreakDay: today,
         });
-        if (fresh.length > 0) {
-          const n = settled.owned.size;
-          const evergreenCount = ALL_CARDS.filter((card) => !BUNDLED_SEASON_IDS.has(card.id)).length;
-          const ownedEvergreen = [...settled.owned].filter((id) => !BUNDLED_SEASON_IDS.has(id)).length;
-          get().checkAchievement('collect_20', n >= 20);
-          get().checkAchievement('collect_40', n >= 40);
-          get().checkAchievement('collect_55', n >= 55);
-          get().checkAchievement('collect_all', ownedEvergreen >= evergreenCount);
-        }
+        get().settleAchievements();
         const activeSeason = (getSeasonSnapshot().seasons || []).find((season) => season.status === 'active') || null;
         if (activeSeason) {
           set({ seasonQuest: bumpSeasonQuest(get().seasonQuest, activeSeason, { packs: 1 }) });
@@ -2294,6 +2292,7 @@ export const useGameStore = create(
           packStreakDay: today,
           packPity: Number.isFinite(receipt.pity) ? receipt.pity : state.packPity,
         });
+        get().settleAchievements();
         const activeSeason = (getSeasonSnapshot().seasons || []).find((season) => season.status === 'active') || null;
         if (activeSeason) {
           set({ seasonQuest: bumpSeasonQuest(get().seasonQuest, activeSeason, { packs: 1 }) });
@@ -2536,6 +2535,7 @@ export const useGameStore = create(
         if (!patch) return null;
         const paid = won ? nightlyMilestone(patch.dailyStreak) : null;
         set(paid ? { ...patch, cardPacks: (get().cardPacks || 0) + paid.packs } : patch);
+        get().settleAchievements();
         return { ...patch, paid };
       },
 
@@ -2604,7 +2604,8 @@ export const useGameStore = create(
       // 6 is the polish wardrobe. 7 runs normalizeSave for the back room.
       // 8 records the party-door purse mark.
       // 9 records the server daily/morning coin purse.
-      version: 9,
+      // 10 is the level track's new levels, and the counts achievements read.
+      version: 10,
       // Don't persist in-flight UI state
       partialize: (state) => {
         const {

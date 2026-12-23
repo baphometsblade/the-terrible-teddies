@@ -32,7 +32,7 @@ describe('achievement names and captions', () => {
 
   // The criteria are the rules; no caption may stand in for one.
   it('leaves the criteria plain', () => {
-    for (const a of ACHIEVEMENTS) expect(a.description, a.id).toMatch(/^(Win|Collect|Play|Deal|Heal|Reach|Log in)\b/);
+    for (const a of ACHIEVEMENTS) expect(a.description, a.id).toMatch(/^(Win|Collect|Play|Deal|Heal|Reach|Log in|Finish|Open)\b/);
   });
 
   it('enters every unlock under one title, as "name — +N coins"', () => {

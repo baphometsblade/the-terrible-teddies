@@ -1377,7 +1377,10 @@ describe('a shortcut paid for while another device was ahead', () => {
 describe('two devices', () => {
   let shelf;
   let wallet;
-  const start = { level: 6, xp: 0, gems: 120, coins: 400, seasonXP: 600, totalBattles: 20, tutorialCompleted: true };
+  const start = {
+    level: 6, xp: 0, gems: 120, coins: 400, seasonXP: 600, totalBattles: 20, tutorialCompleted: true,
+    completedAchievements: ['first_win'], // so that win() below is a win like any other
+  };
 
   // The live rules' own shape: it answers with the ledgers' amounts, freezes
   // the gem mark at the first save's, and reads bought gems back into `gems`.

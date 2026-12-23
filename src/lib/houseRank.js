@@ -90,7 +90,7 @@ export const rankSpan = (level) => {
 
 /**
  * The levels a rank covers, in words: `label` is what Player Stats draws beside
- * the rank ("Levels 10–14", "Level 25+") and `spoken` is the same for a screen
+ * the rank ("Levels 4–5", "Level 14+") and `spoken` is the same for a screen
  * reader, which would say "10 dash 14" and "25 plus".
  */
 export const rankLevels = (level) => {
