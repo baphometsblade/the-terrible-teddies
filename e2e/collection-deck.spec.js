@@ -357,9 +357,13 @@ const deckCount = (page) => page.locator('[data-deck-panel] h2');
 // The pool tiles that can still take a copy.
 const addable = (page) => page.getByRole('button', { name: /^Add .+ to deck$/ });
 
-// Removes the deck's first card through its row's X.
+// Removes the deck's first card through its row's X. Rows that have just left
+// (a deck loaded over another) are drawn until they have played themselves out,
+// and their X does nothing, so it waits for the rows to be the deck's own.
 async function removeFirstCard(page) {
-  await page.locator('[data-deck-panel]').getByRole('button', { name: /^Remove .+ from deck$/ }).first().click();
+  const rows = page.locator('[data-deck-panel]').getByRole('button', { name: /^Remove .+ from deck$/ });
+  await expect.poll(async () => `(${await rows.count()}/10)`).toBe((await deckCount(page).textContent()).replace(/^Deck\s*/, ''));
+  await rows.first().click();
 }
 
 // Whether any element under `selector` scrolls on its own (a nested scroller).
@@ -862,9 +866,8 @@ test.describe('deck tools on a phone', () => {
     for (let left = 9; left >= 7; left -= 1) {
       await removeFirstCard(page);
       await expect(deckCount(page)).toContainText(`${left}/10`);
-      // Its row plays itself out before the next one is the first.
-      await expect.poll(() => deckNames(page).then((n) => n.length)).toBe(left);
     }
+    await expect.poll(() => deckNames(page).then((n) => n.length)).toBe(7);
     const picked = await deckNames(page);
     const bar = page.locator('[data-deck-bar]');
     await bar.getByRole('button', { name: 'Fill the gaps' }).click();
