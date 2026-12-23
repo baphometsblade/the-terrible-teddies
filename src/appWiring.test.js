@@ -39,6 +39,19 @@ describe('the gems are reconciled only after the cloud save has decided', () => 
   });
 });
 
+// The sweep writes coins and a ledger, so it is a write the first decision has
+// not seen (cloud-save invariant (b)): before it, a device that is only behind
+// would look like one that moved on.
+describe('the achievements a player had already earned', () => {
+  const source = read('./App.jsx');
+
+  it('are settled inside the sign-in\'s reconcile, for the account it ran for, and nowhere else', () => {
+    expect(source.match(/\bsettlePastAchievements\(/g)).toHaveLength(1);
+    const reconcile = /const reconcile = \(\) => \{([\s\S]*?)\n {4}\};/.exec(source)?.[1] ?? '';
+    expect(reconcile).toMatch(/settlePastAchievements\(uid\)/);
+  });
+});
+
 // A return from a checkout that names no payment (CCBill's one fixed Approval
 // URL, src/lib/purchaseReturn.js) has no purchase screen to open: App watches
 // the account's gems for it instead.

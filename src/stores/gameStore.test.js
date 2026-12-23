@@ -34,6 +34,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// A save that owns every card has been paid for owning them.
+const FULL_BINDER_PAID = ['collect_20', 'collect_40', 'collect_55', 'collect_all', 'crew_5', 'hen_5', 'naughty_5'];
+
 describe('leaderboard experience mapping', () => {
   // Mirrors Leaderboard.jsx's calculateLevel — a rival row derives its level
   // from players.experience this way. getLeaderboardExperience must round-trip
@@ -754,6 +757,7 @@ describe('openCardPack atomicity', () => {
     useGameStore.setState({
       cardPacks: 1, premiumPacks: 0, legendaryPacks: 0,
       ownedCards: ALL_CARDS.map(c => c.id), coins: 0,
+      completedAchievements: FULL_BINDER_PAID,
     });
     const { cards, dupeCoins } = get().openCardPack('regular');
     expect(cards).toHaveLength(5);
@@ -1238,6 +1242,7 @@ describe('checkDailyLogin', () => {
     yesterday.setDate(yesterday.getDate() - 1);
     useGameStore.setState({
       ownedCards: ALL_CARDS.map(c => c.id),
+      completedAchievements: FULL_BINDER_PAID,
       coins: 0,
       lastLoginDate: yesterday.toDateString(),
       consecutiveLogins: 1, // -> newConsecutive 2 -> day index 1 (day 2)
@@ -1258,6 +1263,7 @@ describe('checkDailyLogin', () => {
     yesterday.setDate(yesterday.getDate() - 1);
     useGameStore.setState({
       ownedCards: ALL_CARDS.map((c) => c.id), // nothing left to draw
+      completedAchievements: FULL_BINDER_PAID,
       coins: 0,
       lastLoginDate: yesterday.toDateString(),
       consecutiveLogins: 1, // -> day 2, which promises 1 card

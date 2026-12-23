@@ -1,7 +1,7 @@
 // The toasts for a batch of unlocked achievements. The drawn version (each
-// badge on a medallion, the coin icon: achievementToast.jsx) carries sixteen
-// icons, about 1 kB gzip, and App is the entry chunk, so it loads with the
-// first unlock rather than on first paint. If that chunk cannot be fetched
+// badge on a medallion, the coin icon: achievementToast.jsx) carries the icon
+// of every achievement, about 3.5 kB gzip, and App is what a returning player
+// waits for, so it loads with the first unlock instead. If that chunk cannot be fetched
 // (offline, a stale deploy), the same words go out without the drawing:
 // the coins are already credited, and the player still hears about it.
 

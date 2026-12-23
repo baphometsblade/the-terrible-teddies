@@ -458,17 +458,24 @@ test.describe('a toast over a dialog', () => {
       await page.getByRole('button', { name: 'How to play' }).click();
       const dialog = page.getByRole('dialog', { name: 'How to play' });
       await expect(dialog.getByText('Step 1 of 9')).toBeVisible(SLOW);
-      await page.evaluate(async (a) => {
-        const { toast } = await import('/src/components/ui/use-toast.js');
-        const { achievementToast } = await import('/src/lib/achievementToast.jsx');
-        toast({ ...achievementToast(a), duration: 60000 });
-      }, LONGEST_ACHIEVEMENT);
-      const toast = page.locator('.toast-viewport > li').filter({ hasText: 'Behavior noted' });
-      await expect(toast).toBeVisible();
-      // Measured once the slide-in and the dialog's entrance have settled: on
-      // a loaded machine the first visible frame can still be moving. An
-      // overlap that persists still fails, after the poll's few seconds.
-      await expect.poll(async () => controlsUnder(dialog, await toast.boundingBox()), { message: 'the toast covers dialog controls', timeout: 5000 }).toEqual([]);
+      // And the one announcement for a pile of them, at its longest: all of them.
+      const wholeWall = await page.evaluate(async () => {
+        const { ACHIEVEMENTS } = await import('/src/stores/gameStore.js');
+        return (await import('/src/lib/achievementProgress.js')).backdatedNotice(ACHIEVEMENTS);
+      });
+      for (const entry of [LONGEST_ACHIEVEMENT, wholeWall]) {
+        await page.evaluate(async (a) => {
+          const { toast } = await import('/src/components/ui/use-toast.js');
+          const { achievementToast } = await import('/src/lib/achievementToast.jsx');
+          toast({ ...achievementToast(a), duration: 60000 });
+        }, entry);
+        const toast = page.locator('.toast-viewport > li').filter({ hasText: entry.name });
+        await expect(toast).toBeVisible();
+        // Measured once the slide-in and the dialog's entrance have settled: on
+        // a loaded machine the first visible frame can still be moving. An
+        // overlap that persists still fails, after the poll's few seconds.
+        await expect.poll(async () => controlsUnder(dialog, await toast.boundingBox()), { message: `the toast for ${entry.name} covers dialog controls`, timeout: 5000 }).toEqual([]);
+      }
     });
   }
 
@@ -502,7 +509,7 @@ test.describe('a toast over a dialog', () => {
             for (let l = fromLevel; l < toLevel; l += 1) xp += getXPForLevel(l);
             // The achievements for these levels are earned already: their own
             // toasts would queue ahead of this one.
-            useGameStore.setState({ level: fromLevel, xp: 0, completedAchievements: ['level_10', 'level_25'] });
+            useGameStore.setState({ level: fromLevel, xp: 0, completedAchievements: ['level_10', 'level_25', 'level_50'] });
             useGameStore.getState().addXP(xp);
           }, [from, to]);
           const toast = page.locator('.toast-viewport > li').filter({ hasText: `Level ${to}!` });

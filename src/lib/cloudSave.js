@@ -153,7 +153,12 @@ export const rollForward = (payload, steps = ['syncSeason', 'syncPeriods']) => {
   for (const step of steps) scratch.getState()[step]();
   return cloudPayload(scratch.getState());
 };
-const ROLLOVERS = [['syncSeason', 'syncPeriods'], ['syncPeriods'], ['syncSeason']];
+const ROLLOVERS = [
+  ['syncSeason', 'syncPeriods'], ['syncPeriods'], ['syncSeason'],
+  // And the achievements the save had already earned, which the sign-in pays
+  // for once the menu has rolled it over (settlePastAchievements).
+  ['syncSeason', 'syncPeriods', 'settleAchievements'],
+];
 
 // Bring the save just put in the store (the account's, or the backup) up to
 // today, as rollForward does: the menu's own rollovers ran on the save it

@@ -1,22 +1,20 @@
 import { useState, useEffect, useRef } from 'react';
 import BackRoom from './BackRoom';
+import AchievementWall from './AchievementWall';
 import { motion } from 'framer-motion';
 import {
   Pencil, Coins, Gem, BarChart3, Trophy, Gamepad2, HeartCrack, TrendingUp, Flame, Star,
-  CalendarDays, LibraryBig, Bomb, HeartPulse, Sparkles, Check, Lock,
+  CalendarDays, LibraryBig, Bomb, HeartPulse, Sparkles,
 } from 'lucide-react';
 import { Progress } from "@/components/ui/progress";
 import { useGameStore, ACHIEVEMENTS, ALL_CARDS } from '../stores/gameStore';
 import { wardrobeItem } from '@/lib/wardrobe';
 import { useDialog } from '@/hooks/useDialog';
-import { setPlayerUsername, setHouseTitle } from '../utils/supabaseClient';
+import { setPlayerUsername } from '../utils/supabaseClient';
 import { rehydrateSave } from '@/lib/saveBinding';
-import { titleForAchievement } from '@/lib/titles';
-import { RARITY_METAL } from '@/lib/rarity';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { BalanceChip, DialogClose } from '@/components/ui/game-chrome';
-import { achievementIcon } from '@/lib/achievementIcons';
 import { houseRank, rankLevels } from '@/lib/houseRank';
 import { openReplay } from '@/lib/replay/client';
 import { useReplayNights } from '@/lib/replay/mine';
@@ -28,17 +26,6 @@ import { nightTitle } from '@/lib/replay/nightTitle';
 // Pub Brawl and the replays print this device's name, the leaderboard prints
 // the server's.
 const NAME_NOT_SENT = 'Name saved on this device. It has not reached the leaderboard yet. Save it again in a moment to try once more.';
-
-// An achievement's badge: brass once unlocked, a dimmed outline before.
-const AchievementBadge = ({ achievement, unlocked }) => {
-  const Icon = achievementIcon(achievement);
-  return (
-    <Icon
-      className={`h-6 w-6 ${unlocked ? 'text-brass-300' : 'text-plush-300 opacity-60'}`}
-      strokeWidth={2}
-    />
-  );
-};
 
 // Module scope (not inside PlayerStats), so a re-render updates the tiles in
 // place instead of remounting them. The icon carries the colour; the number
@@ -83,7 +70,7 @@ const PlayerStats = ({ onClose, session = null }) => {
     playerName, setPlayerName, level, xp, getXPForNextLevel, equippedLine,
     coins, gems, totalWins, totalLosses, currentWinStreak, bestWinStreak,
     totalDamageDealt, totalHealingDone, totalBattles, ownedCards,
-    completedAchievements, consecutiveLogins, equippedTitle, equipTitle, equippedAvatar,
+    completedAchievements, consecutiveLogins, equippedAvatar,
   } = useGameStore();
   // No session: the list stays empty and replay_mine is not called. Sign-in
   // refetches; sign-out clears. App passes the session it already holds.
@@ -484,106 +471,7 @@ const PlayerStats = ({ onClose, session = null }) => {
 
           {activeTab === 'achievements' && (
             <Section title="The Little Black Book">
-              {/* The House's line under the heading: while the book is empty,
-                  and once every page is used. In between the pill already
-                  counts. */}
-              {completedAchievements.length === 0 && (
-                <p data-book-line="" className="-mt-1 mb-3 text-sm text-plush-300">Blank pages. Go make some mistakes.</p>
-              )}
-              {completedAchievements.length >= ACHIEVEMENTS.length && (
-                <p data-book-line="" className="-mt-1 mb-3 text-sm text-plush-300">Every page used. We’re worried.</p>
-              )}
-            <ul className="space-y-2">
-              {ACHIEVEMENTS.map((achievement, i) => {
-                const isCompleted = completedAchievements.includes(achievement.id);
-                const title = titleForAchievement(achievement.id);
-                const wearing = Boolean(title) && equippedTitle === title.id;
-                return (
-                  <motion.li
-                    key={achievement.id}
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: Math.min(i, 10) * 0.03, duration: 0.25 }}
-                    // Medal | text | reward from sm up; on a phone the reward
-                    // drops under the text, which keeps the row's full width.
-                    className={`grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 rounded-xl p-3 ring-1 ring-inset sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-4 sm:px-4 ${
-                      isCompleted
-                        ? 'bg-emerald-500/[0.07] ring-emerald-400/25'
-                        : 'bg-white/[0.03] ring-white/[0.06]'
-                    }`}
-                  >
-                    {/* Only the badge dims on a locked achievement — never the
-                        row, which would take its text below AA with it. */}
-                    {/* The badge its unlock toast draws (achievementIcons). */}
-                    <div
-                      aria-hidden="true"
-                      className="row-span-2 h-12 w-12 rounded-full p-[2px] sm:row-span-1"
-                      style={{ background: isCompleted ? RARITY_METAL.legendary : 'rgba(255, 255, 255, 0.1)' }}
-                    >
-                      <div className="grid h-full w-full place-items-center rounded-full bg-night-900">
-                        <AchievementBadge achievement={achievement} unlocked={isCompleted} />
-                      </div>
-                    </div>
-                    <div className="min-w-0">
-                      <div className="font-display font-bold leading-tight text-plush-100">
-                        {achievement.name}
-                        {/* The tick and the lock are the only marks of
-                            state, so each carries its word for a screen
-                            reader. */}
-                        {isCompleted ? (
-                          <span className="ml-1.5 inline-grid h-4 w-4 place-items-center rounded-full bg-emerald-400 align-[-2px] text-night-950">
-                            <Check aria-hidden="true" className="h-3 w-3" strokeWidth={3.5} />
-                            <span className="sr-only">Unlocked</span>
-                          </span>
-                        ) : (
-                          <span className="ml-1.5 inline-block align-[-2px] text-plush-300">
-                            <Lock aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={2.4} />
-                            <span className="sr-only">Locked</span>
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-0.5 text-sm text-plush-300">{achievement.description}</div>
-                      {/* The House's caption, only while the row is locked. */}
-                      {!isCompleted && achievement.locked && (
-                        <div data-locked-caption="" className="mt-0.5 text-sm italic text-plush-300">{achievement.locked}</div>
-                      )}
-                      {title && isCompleted && (
-                        <button
-                          type="button"
-                          aria-pressed={wearing}
-                          onClick={() => {
-                            const next = wearing ? null : title.id;
-                            equipTitle(next);
-                            // The account keeps the same title. Offline, or
-                            // before the migration is applied, the save stands.
-                            setHouseTitle(next);
-                          }}
-                          className={`mt-2 h-11 rounded-lg px-3 font-display text-sm font-bold ${FOCUS_OUTLINE} ${
-                            wearing ? 'btn-brass' : 'btn-glass'
-                          }`}
-                        >
-                          {wearing ? `Wearing ${title.name}` : `Wear ${title.name}`}
-                        </button>
-                      )}
-                      {title && !isCompleted && (
-                        <div className="mt-0.5 text-sm text-plush-300">
-                          Unlocks “{title.name}”.
-                        </div>
-                      )}
-                    </div>
-                    <div
-                      className={`col-start-2 inline-flex items-center gap-1 justify-self-start rounded-full px-2.5 py-1 font-display text-sm font-extrabold tabular-nums ring-1 ring-inset sm:col-start-3 sm:row-start-1 sm:justify-self-end ${
-                        isCompleted ? 'bg-brass-400/10 text-brass-300 ring-brass-300/30' : 'bg-white/[0.04] text-plush-300 ring-white/10'
-                      }`}
-                    >
-                      +{achievement.reward.toLocaleString()}
-                      <Coins aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={2.4} />
-                      <span className="sr-only">coins</span>
-                    </div>
-                  </motion.li>
-                );
-              })}
-            </ul>
+              <AchievementWall />
             </Section>
           )}
         </div>

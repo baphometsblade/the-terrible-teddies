@@ -14,6 +14,8 @@ const dom = (node) => {
 };
 const spoken = (toast) => dom(toast.description).textContent;
 const lastRung = HOUSE_RANKS[HOUSE_RANKS.length - 1];
+// A promoted rung with an inside to land in: some of them are a single level.
+const roomyRung = HOUSE_RANKS.find((row, i) => i > 0 && HOUSE_RANKS[i + 1]?.min > row.min + 1);
 
 describe('a level-up that stays on its rung', () => {
   // The words a level-up has always had. A rank must not change them.
@@ -52,7 +54,7 @@ describe('a level-up that reaches a rung', () => {
     const withRank = levelUpToast({ level: HOUSE_RANKS[2].min, levelsGained: 1, bonusCoins: 1000 });
     expect(spoken(withRank)).toMatch(/^Bonus: \+1,000 coins\. /);
     expect(spoken(withRank)).not.toContain('Level-up bonus');
-    const plain = levelUpToast({ level: HOUSE_RANKS[2].min + 1, levelsGained: 1, bonusCoins: 1100 });
+    const plain = levelUpToast({ level: roomyRung.min + 1, levelsGained: 1, bonusCoins: 1100 });
     expect(spoken(plain)).toBe('Level-up bonus: +1,100 coins');
   });
 
@@ -83,8 +85,7 @@ describe('a level-up that reaches a rung', () => {
   // that crosses a threshold and carries on into the rung still promotes: the
   // level it ends on alone would not say so.
   it('promotes a jump that crosses a threshold and ends inside the rung', () => {
-    const rung = HOUSE_RANKS[1];
-    // (The deck's rungs are two levels apart, so "inside" is one level past the threshold.)
+    const rung = roomyRung;
     const toast = levelUpToast({ level: rung.min + 1, levelsGained: 2, bonusCoins: 2100 });
     expect(dom(toast.description).querySelector('[data-rank-up]').textContent).toBe(rung.promoted);
     // ...and the same level reached from inside the rung does not.
@@ -93,9 +94,9 @@ describe('a level-up that reaches a rung', () => {
   });
 
   it('treats an entry with no levelsGained as one level', () => {
-    const reached = levelUpToast({ level: HOUSE_RANKS[1].min, bonusCoins: 500 });
-    expect(dom(reached.description).querySelector('[data-rank-up]').textContent).toBe(HOUSE_RANKS[1].promoted);
-    const inside = levelUpToast({ level: HOUSE_RANKS[1].min + 1, bonusCoins: 600 });
+    const reached = levelUpToast({ level: roomyRung.min, bonusCoins: 500 });
+    expect(dom(reached.description).querySelector('[data-rank-up]').textContent).toBe(roomyRung.promoted);
+    const inside = levelUpToast({ level: roomyRung.min + 1, bonusCoins: 600 });
     expect(dom(inside.description).querySelector('[data-rank-up]')).toBeNull();
   });
 

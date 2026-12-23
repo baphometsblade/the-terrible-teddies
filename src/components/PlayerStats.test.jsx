@@ -52,10 +52,11 @@ describe("Player Stats' house rank", () => {
   });
 
   it('holds the rank of a level inside a rung, not only its first', () => {
-    const [, second] = HOUSE_RANKS;
-    useGameStore.setState({ level: second.min + 1 });
+    // The first promoted rung with an inside: some of them are a single level.
+    const rung = HOUSE_RANKS.find((row, i) => i > 0 && HOUSE_RANKS[i + 1]?.min > row.min + 1);
+    useGameStore.setState({ level: rung.min + 1 });
     render();
-    expect(label().firstElementChild.textContent).toBe(second.name);
+    expect(label().firstElementChild.textContent).toBe(rung.name);
   });
 
   it('sits under the name and above the level and its XP', () => {
@@ -148,7 +149,8 @@ describe("Player Stats' file", () => {
     render();
     tab('achievements');
     const captions = [...host.querySelectorAll('[data-locked-caption]')].map((c) => c.textContent);
-    expect(captions).toEqual(ACHIEVEMENTS.slice(1).map((a) => a.locked));
+    // In the wall's own order (AchievementWall), which is not the table's.
+    expect(captions.sort()).toEqual(ACHIEVEMENTS.slice(1).map((a) => a.locked).sort());
   });
 
   it('shows the rank\'s roomy line under the rank', () => {

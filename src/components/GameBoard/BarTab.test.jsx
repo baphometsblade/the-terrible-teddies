@@ -146,11 +146,11 @@ describe('BarTab', () => {
 
     // A level-up that crosses a house rank prints the promotion, once, under the bonus.
     await renderTab({
-      ...baseRewards, progress: { ...levelProgress, levelBefore: 4, levelAfter: 5 }, tierBefore: 1, tierAfter: 1,
+      ...baseRewards, progress: { ...levelProgress, levelBefore: 5, levelAfter: 6 }, tierBefore: 1, tierAfter: 1,
     });
     const promoted = container.querySelectorAll('[data-rank-up]');
     expect(promoted).toHaveLength(1);
-    expect(promoted[0].textContent).toBe(rankUp(4, 5).promoted);
+    expect(promoted[0].textContent).toBe(rankUp(5, 6).promoted);
     expect(container.querySelector('[data-level-up]').contains(promoted[0])).toBe(true);
 
     // A battle that gained XP but no level and opened no tier: the bar, and nothing else.
