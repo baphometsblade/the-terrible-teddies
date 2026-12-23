@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useDialog } from '@/hooks/useDialog';
 import { useSeasonSnapshot } from '@/hooks/useSeasonSnapshot';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { FOCUS_OUTLINE } from '@/lib/focus';
-import { ignoreKeyRepeat, useArmedAfterOpen } from '@/lib/keyRepeat';
+import { DOUBLE_PRESS_MS, ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { seasonCrew } from '@/lib/seasons';
 import { NIGHTLY_SHARE } from '@/lib/social/nightlyShare';
 import { DialogClose } from '@/components/ui/game-chrome';
@@ -60,8 +60,14 @@ const DailyFight = ({ fight, record, onClose, onStart }) => {
   const snapshot = useSeasonSnapshot();
   const { tonight, today, setToday, turned } = useTonight(fight, snapshot);
   // One sitting a night, so the second tap of the double tap that opened the
-  // briefing must not be the one that takes it.
-  const { armed } = useArmedAfterOpen();
+  // briefing must not be the one that takes it. Nor the one that turned it over
+  // at midnight: a new night's seat is as dead at first as a new briefing's.
+  const [armedFor, setArmedFor] = useState('');
+  const armed = armedFor === tonight.key;
+  useEffect(() => {
+    const t = setTimeout(() => setArmedFor(tonight.key), DOUBLE_PRESS_MS);
+    return () => clearTimeout(t);
+  }, [tonight.key]);
 
   const result = record?.dailyKey === tonight.key ? record?.dailyResult : null;
   const sat = result === 'win' || result === 'loss';
@@ -120,7 +126,10 @@ const DailyFight = ({ fight, record, onClose, onStart }) => {
         />
         <p role="status" className="sr-only">{turned ? 'Midnight has passed. A new fight is up.' : ''}</p>
 
-        <div className="flex min-w-0 flex-col">
+        {/* No box of its own under the poster, or the last row could not rise
+            past its top edge and would hang below the fold of a phone held
+            sideways. Beside the poster it is the other column. */}
+        <div className="contents md:flex md:min-w-0 md:flex-col">
           <div className="grid gap-3 px-3 pt-3 sm:px-5 md:pt-[4.375rem]">
             {sat ? (
               <p className="text-sm font-semibold leading-snug text-plush-100" role="status">

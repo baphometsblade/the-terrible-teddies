@@ -20,7 +20,7 @@ const Night = ({ night }) => (
     </span>
     <span
       aria-hidden="true"
-      className={`grid h-8 w-8 place-items-center rounded-full font-display font-extrabold leading-none tabular-nums ${night.night > 999 ? 'text-[9px]' : 'text-[13px]'} ${MARK[night.state]}`}
+      className={`grid aspect-square w-full max-w-[2rem] place-items-center rounded-full font-display font-extrabold leading-none tabular-nums ${night.night > 999 ? 'text-[9px]' : 'text-[13px]'} ${MARK[night.state]}`}
     >
       {night.state === 'won' ? <Check className="h-4 w-4" strokeWidth={3.4} /> : night.night}
     </span>
