@@ -126,7 +126,10 @@ const DailyFight = ({ fight, record, onClose, onStart }) => {
         />
         <p role="status" className="sr-only">{turned ? 'Midnight has passed. A new fight is up.' : ''}</p>
 
-        <div className="flex min-w-0 flex-col">
+        {/* No box of its own under the poster, or the last row could not rise
+            past its top edge and would hang below the fold of a phone held
+            sideways. Beside the poster it is the other column. */}
+        <div className="contents md:flex md:min-w-0 md:flex-col">
           <div className="grid gap-3 px-3 pt-3 sm:px-5 md:pt-[4.375rem]">
             {sat ? (
               <p className="text-sm font-semibold leading-snug text-plush-100" role="status">

@@ -70,8 +70,9 @@ const Poster = ({ fight, look, bill, stamp, sat }) => (
   >
     {/* Beside the briefing the art takes whatever height the words leave it,
         except on a phone held sideways, where it would push the night's own
-        name off the screen. */}
-    <div className="relative h-[7.75rem] shrink-0 min-[360px]:h-40 sm:h-56 md:h-auto md:min-h-[18rem] md:flex-1 [@media(max-height:560px)]:md:h-36 [@media(max-height:560px)]:md:min-h-0 [@media(max-height:560px)]:md:flex-none">
+        name off the screen (as the full band would above the briefing, on one
+        too narrow for the two columns). */}
+    <div className="relative h-[7.75rem] shrink-0 min-[360px]:h-40 sm:h-56 [@media(max-width:767.98px)_and_(max-height:480px)]:h-20 md:h-auto md:min-h-[18rem] md:flex-1 [@media(max-height:560px)]:md:h-36 [@media(max-height:560px)]:md:min-h-0 [@media(max-height:560px)]:md:flex-none">
       <Portraits lead={bill.lead} under={bill.under} spent={Boolean(sat)} />
       <div
         aria-hidden="true"

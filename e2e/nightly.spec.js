@@ -287,7 +287,8 @@ test('every night hangs its own poster, and the shortest phone reads the rule an
 test('the poster fits every size of screen, open and sat, with the last row in reach', async ({ page }) => {
   const SCREENS = [
     { width: 320, height: 568 }, { width: 360, height: 640 }, { width: 375, height: 553 }, { width: 390, height: 844 },
-    { width: 844, height: 390 }, { width: 768, height: 1024 }, { width: 1366, height: 768 },
+    { width: 640, height: 360 }, { width: 667, height: 375 }, { width: 844, height: 390 },
+    { width: 768, height: 1024 }, { width: 1366, height: 768 },
   ];
   // The widest numbers the row can hold are a hand-edited save's.
   for (const record of [
@@ -307,7 +308,7 @@ test('the poster fits every size of screen, open and sat, with the last row in r
       expect(await sideways(page), `${at}: sideways scroll`).toBe(false);
       // The night's own name is on the first screen, whichever way up.
       const name = await dialog.getByRole('heading', { level: 2 }).boundingBox();
-      expect(name.y + name.height, `${at}: the night's name`).toBeLessThan((await last.boundingBox()).y + 48);
+      expect(name.y + name.height, `${at}: the night's name`).toBeLessThanOrEqual((await last.boundingBox()).y);
       // No number of the run is wider than its night.
       expect(await dialog.locator('[data-night][data-state]').evaluateAll((cells) => cells.every((cell) => (
         [...cell.children].every((el) => el.classList.contains('sr-only') || el.getBoundingClientRect().width <= cell.getBoundingClientRect().width + 0.5)
@@ -315,6 +316,16 @@ test('the poster fits every size of screen, open and sat, with the last row in r
     }
     // Scrolled to the end, the button covers none of what is above it.
     await page.setViewportSize({ width: 320, height: 568 });
+    // Settings' larger text (index.css) grows the row and not the phone: the
+    // nights still stand apart.
+    await page.evaluate(() => { document.documentElement.dataset.text = 'larger'; });
+    const nights = await dialog.locator('[data-night][data-state] > .rounded-full').evaluateAll((els) => els.map((el) => {
+      const { left, right } = el.getBoundingClientRect();
+      return { left, right };
+    }));
+    expect(nights).toHaveLength(7);
+    expect(nights.filter(({ left }, i) => i > 0 && left < nights[i - 1].right - 0.1), 'the run in larger text').toEqual([]);
+    await page.evaluate(() => { document.documentElement.dataset.text = 'default'; });
     await dialog.evaluate((el) => { el.scrollTop = el.scrollHeight; });
     const above = await dialog.locator('[data-nightly-foot]').evaluate((foot) => {
       const box = foot.previousElementSibling.getBoundingClientRect();
