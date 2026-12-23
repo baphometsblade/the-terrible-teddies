@@ -571,7 +571,6 @@ test.describe('a toast over a dialog', () => {
   }
 });
 
-// Every achievement id, read from the store's table so a new one is counted.
 // Thirty fights for the slate: every kind, every difficulty, two given up, the
 // last one won on one health. An hour apart, ending an hour ago.
 const FIGHTS = Array.from({ length: 30 }, (_, i) => {
@@ -590,6 +589,7 @@ const FIGHTS = Array.from({ length: 30 }, (_, i) => {
   };
 });
 
+// Every achievement id, read from the store's table so a new one is counted.
 const ACHIEVEMENT_IDS = (() => {
   const src = readFileSync(resolve(process.cwd(), 'src/stores/gameStore.js'), 'utf8');
   const table = src.slice(src.indexOf('export const ACHIEVEMENTS = ['));

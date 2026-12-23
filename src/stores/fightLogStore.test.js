@@ -52,13 +52,12 @@ describe('what writes a row', () => {
     expect(fightLog).toEqual([{ t: expect.any(Number), w: 1, m: 'ladder', n: 6, h: 4, b: barry.id, k: deckKey([1]) }]);
   });
 
-  it('recordLiveBrawl, on the deck that was on the bar', () => {
-    get().recordLiveBrawl({ won: false, damage: 4, cards: 3, finalHP: 11, turns: 7, quit: true });
+  it('recordLiveBrawl, on the deck it was told of and never on a guess', () => {
+    get().recordLiveBrawl({ won: false, damage: 4, cards: 3, finalHP: 11, turns: 7, quit: true, deck: [4, 5] });
     get().recordLiveBrawl({ won: true, finalHP: 9 });
-    const k = deckKey(get().currentDeck);
     expect(get().fightLog).toEqual([
-      { t: expect.any(Number), w: 0, m: 'pub', n: 7, h: 11, k, q: 1 },
-      { t: expect.any(Number), w: 1, m: 'pub', h: 9, k },
+      { t: expect.any(Number), w: 0, m: 'pub', n: 7, h: 11, k: deckKey([4, 5]), q: 1 },
+      { t: expect.any(Number), w: 1, m: 'pub', h: 9 },
     ]);
   });
 

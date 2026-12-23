@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { HOUSE_RULES } from '@/lib/houseRules';
 import { mvpLine } from '@/lib/matchNight';
 import {
@@ -48,6 +49,9 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   const [now, setNow] = useState(() => Date.now());
   const [userId, setUserId] = useState('');
   const booked = useRef(false);
+  // The deck this page put on the bar, for the fight log. A match come back to
+  // after a reload does not say which deck it was, and is filed without one.
+  const deckRef = useRef(null);
   const viewRef = useRef(null);
   const queueRef = useRef(null);
   const liveRef = useRef(false);
@@ -203,6 +207,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       // For the fight log. A live turn is one seat's, a turn at home is both.
       turns: Math.ceil((view.turnNumber || 0) / 2),
       quit: !view.youWon && (view.reason === 'forfeit' || view.reason === 'timeout'),
+      deck: deckRef.current,
     });
   }, [view, recordLiveBrawl]);
 
@@ -234,6 +239,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
 
   const join = async () => {
     setNotice('');
+    deckRef.current = ownedIds;
     const result = await pvpPost('pvp-queue', { op: 'join', deck: deckIds, name: playerName });
     if (result?.view) {
       setView(result.view);
@@ -271,6 +277,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   };
 
   const createInvite = async (kind) => {
+    deckRef.current = ownedIds;
     const result = await pvpPost('pvp-invite', {
       op: 'create', deck: deckIds, name: playerName, kind, rule,
     });
@@ -279,6 +286,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   };
 
   const accept = async () => {
+    deckRef.current = ownedIds;
     const result = await pvpPost('pvp-invite', {
       op: 'accept', code, deck: deckIds, name: playerName,
     });
@@ -292,7 +300,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     requestLeave: async () => {
       const current = viewRef.current;
       if (current?.matchId && current.phase !== 'over') {
-        await pvpPost('pvp-action', {
+        const left = await pvpPost('pvp-action', {
           op: 'act',
           matchId: current.matchId,
           actionId: newActionId(),
@@ -300,6 +308,10 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
           version: current.version,
           intent: { type: 'forfeit' },
         });
+        // Walking out is the Forfeit button by another door, so it is booked by
+        // the same effect. Flushed, because the screen is gone after onLeave and
+        // an effect still waiting would go with it.
+        if (left?.view) flushSync(() => setView(left.view));
       } else if (queueRef.current) {
         await pvpPost('pvp-queue', { op: 'leave' });
       }

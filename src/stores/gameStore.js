@@ -1676,7 +1676,7 @@ export const useGameStore = create(
       // A finished live brawl. Same week and crawl counters as a house fight.
       // No Coin Doubler and no gem: the deck was the whole argument. A themed
       // night the server named still scales the purse, the way the poster said.
-      recordLiveBrawl: ({ won, damage = 0, healing = 0, cards = 0, finalHP = 30, night = null, turns, quit = false }) => {
+      recordLiveBrawl: ({ won, damage = 0, healing = 0, cards = 0, finalHP = 30, night = null, turns, quit = false, deck = null }) => {
         const state = get();
         const now = new Date();
         const today = now.toDateString();
@@ -1706,7 +1706,7 @@ export const useGameStore = create(
           bestWinStreak: Math.max(state.bestWinStreak, newStreak),
           totalDamageDealt: state.totalDamageDealt + damage,
           totalHealingDone: state.totalHealingDone + healing,
-          fightLog: chalkUp(state.fightLog, won, { mode: 'pub', health: finalHP, turns, quit, deck: state.currentDeck }),
+          fightLog: chalkUp(state.fightLog, won, { mode: 'pub', health: finalHP, turns, quit, deck }),
           todayWins: (dailyReset ? 0 : state.todayWins) + (won ? 1 : 0),
           todayBattles: (dailyReset ? 0 : state.todayBattles) + 1,
           todayDamageDealt: (dailyReset ? 0 : state.todayDamageDealt) + damage,
