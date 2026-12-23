@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { createElement, act } from 'react';
+import { createElement, act, Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MotionGlobalConfig } from 'framer-motion';
 import { ALL_CARDS, useGameStore } from '@/stores/gameStore';
@@ -548,6 +548,27 @@ describe('the Back Room tile and the Tonight strip', () => {
     wait(4 * HOUR);
     // Midnight: a gift, a Nightly, and Thursday is Ladies' Night.
     expect(strip(host)).toEqual(['gift', 'nightly', 'night']);
+  });
+
+  // The new day's boards are dealt by the date, and scored on counters only
+  // syncPeriods zeroes. It ran after the paint, so a menu open over midnight
+  // showed "10 challenge rewards due" for a frame, from yesterday's wins, and
+  // the strip grew and shrank around it. What a layout effect puts right is
+  // never painted, so by the end of each commit (when Profiler reports it) the
+  // day has to be the one the boards were dealt for.
+  it('roll the day over before the new boards are painted, on the way in and at midnight', () => {
+    const stale = { claimedChallenges: [], todayWins: 40, todayBattles: 40, todayDamageDealt: 4000, todayCardsPlayed: 400 };
+    useGameStore.setState({ ...stale, dailyStatsDate: new Date(2026, 11, 1).toDateString() });
+    const commits = [];
+    const onRender = () => commits.push([new Date().toDateString(), useGameStore.getState().dailyStatsDate]);
+    const host = render(() => createElement(Profiler, { id: 'menu', onRender }, createElement(MainMenu)));
+    expect(strip(host)).not.toContain('challenges');
+    act(() => { useGameStore.setState(stale); });
+    expect(strip(host)).toContain('challenges');
+    act(() => { vi.advanceTimersByTime(12 * 3_600_000); });
+    expect(strip(host)).not.toContain('challenges');
+    expect(new Set(commits.map(([day]) => day)).size).toBe(2);
+    for (const [day, counted] of commits) expect(counted).toBe(day);
   });
 
   it('look again when the tab comes back, whatever the timers did while it slept', () => {

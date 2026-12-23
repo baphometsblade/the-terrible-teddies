@@ -162,14 +162,18 @@ const MainMenu = ({
   // challenges, and the tile badged "4 ready"; tapping it ran Challenges' own
   // syncPeriods on mount, which zeroed the counters, and the panel showed
   // 0/target with no Claim buttons anywhere.
-  useEffect(() => { syncPeriods(); }, [syncPeriods, night]);
-
+  //
   // The season is rolled first, as the pass does on open, or a save from an
   // ended season badges tiers the pass would deliver and wipe the moment it
-  // opened; a layout effect, so the stale count is never painted. (This is
-  // usually where a returning player's rollover happens, and App announces
-  // what it delivered.)
-  useLayoutEffect(() => { syncSeason(); }, [syncSeason, night]);
+  // opened. (This is usually where a returning player's rollover happens, and
+  // App announces what it delivered.) The cloud save's rollForward runs the
+  // two in this order as well.
+  //
+  // A layout effect, so neither stale count is ever painted.
+  useLayoutEffect(() => {
+    syncSeason();
+    syncPeriods();
+  }, [syncSeason, syncPeriods, night]);
 
   // Everything waiting for this player, worked out once (src/lib/tonight.js)
   // from the helpers the screens themselves use. The tiles badge from it and
