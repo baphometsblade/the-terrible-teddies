@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useDialog } from '@/hooks/useDialog';
 import { useSeasonSnapshot } from '@/hooks/useSeasonSnapshot';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { FOCUS_OUTLINE } from '@/lib/focus';
-import { ignoreKeyRepeat, useArmedAfterOpen } from '@/lib/keyRepeat';
+import { DOUBLE_PRESS_MS, ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { seasonCrew } from '@/lib/seasons';
 import { NIGHTLY_SHARE } from '@/lib/social/nightlyShare';
 import { DialogClose } from '@/components/ui/game-chrome';
@@ -60,8 +60,14 @@ const DailyFight = ({ fight, record, onClose, onStart }) => {
   const snapshot = useSeasonSnapshot();
   const { tonight, today, setToday, turned } = useTonight(fight, snapshot);
   // One sitting a night, so the second tap of the double tap that opened the
-  // briefing must not be the one that takes it.
-  const { armed } = useArmedAfterOpen();
+  // briefing must not be the one that takes it. Nor the one that turned it over
+  // at midnight: a new night's seat is as dead at first as a new briefing's.
+  const [armedFor, setArmedFor] = useState('');
+  const armed = armedFor === tonight.key;
+  useEffect(() => {
+    const t = setTimeout(() => setArmedFor(tonight.key), DOUBLE_PRESS_MS);
+    return () => clearTimeout(t);
+  }, [tonight.key]);
 
   const result = record?.dailyKey === tonight.key ? record?.dailyResult : null;
   const sat = result === 'win' || result === 'loss';

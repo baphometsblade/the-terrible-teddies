@@ -255,6 +255,7 @@ describe('midnight with the poster up', () => {
     expect(title()).toBe(tomorrow.modifier.name);
     expect(clock()).toBe('Seat closes in 23h 59m');
     expect(container.textContent).toContain('Midnight has passed. A new fight is up.');
+    await pass(DOUBLE_PRESS_MS + 50);
     await act(async () => { button('Take the seat').click(); });
     expect(onStart).toHaveBeenCalledTimes(1);
   });
@@ -280,6 +281,24 @@ describe('midnight with the poster up', () => {
     await act(async () => { button('Take the seat').click(); });
     expect(onStart).not.toHaveBeenCalled();
     expect(title()).toBe(tomorrow.modifier.name);
+    // Nor does the second tap of a double tap, on a poster this new.
+    await act(async () => { button('Take the seat').click(); });
+    expect(onStart).not.toHaveBeenCalled();
+    await pass(DOUBLE_PRESS_MS + 50);
+    await act(async () => { button('Take the seat').click(); });
+    expect(onStart).toHaveBeenCalledTimes(1);
+  });
+
+  // Share was there a moment ago, and the seat is where it was.
+  it('does not sit a player down whose finger was on Share', async () => {
+    const onStart = vi.fn();
+    await show({ onStart, record: { dailyKey: tonight.key, dailyResult: 'win', dailyStreak: 2, dailyBest: 2 } });
+    expect(container.querySelector('[data-share-nightly]')).toBeTruthy();
+    await pass(10_100);
+    expect(title()).toBe(tomorrow.modifier.name);
+    await act(async () => { button('Take the seat').click(); });
+    expect(onStart).not.toHaveBeenCalled();
+    await pass(DOUBLE_PRESS_MS + 50);
     await act(async () => { button('Take the seat').click(); });
     expect(onStart).toHaveBeenCalledTimes(1);
   });
