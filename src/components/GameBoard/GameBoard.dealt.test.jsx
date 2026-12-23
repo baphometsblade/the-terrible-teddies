@@ -508,6 +508,30 @@ describe('a fight that ends while his turn is still being shown', () => {
     expect(serverSyncs.map(([won]) => won)).toEqual([true]);
   });
 
+  // The question says what leaving books, and that is no loss here.
+  it('is a win in the question too, and is booked as the question said', async () => {
+    useGameStore.setState({ currentWinStreak: 4 });
+    await toHisLastTurn(TRAPPED);
+    await press([...container.querySelectorAll('button')].find((b) => /Menu/.test(b.textContent)));
+    const body = container.querySelector('#leave-battle-body');
+    expect(body.textContent).toBe('You have already won this one, so it counts as a win. You’ll go back to the menu.');
+    expect(body.closest('[role="dialog"]').textContent).not.toMatch(/loss|streak/i);
+    await answer('Leave — counts as a win');
+    expect(onBackToMenu).toHaveBeenCalledTimes(1);
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    expect(useGameStore.getState()).toMatchObject({ totalBattles: 1, totalWins: 1, currentWinStreak: 5 });
+  });
+
+  it('is still the loss it is in the question, when his last turn has lost it', async () => {
+    useGameStore.setState({ currentWinStreak: 4 });
+    await toHisLastTurn(LOSING, { plays: false, swings: false });
+    await press([...container.querySelectorAll('button')].find((b) => /Menu/.test(b.textContent)));
+    expect(container.querySelector('#leave-battle-body').textContent)
+      .toBe('It counts as a loss, and your 4-win streak ends here. You’ll go back to the menu.');
+    expect(button('Concede — counts as a loss')).toBeTruthy();
+  });
+
   it('goes on being shown behind the question, to a player who asks to leave and stays', async () => {
     await toHisLastTurn(TRAPPED);
     // Nothing to concede on his turn: only the way out is there.
