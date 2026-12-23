@@ -98,7 +98,9 @@ export const Crawl = ({ crawl, onSkip, hereRef }) => {
             })}
           </ol>
           {crawl.done && !crawl.claimed && (
-            <p className="mt-3 text-sm font-semibold text-brass-200">Walked. Your round is on the bar, at the top.</p>
+            <p ref={hereRef} tabIndex={-1} className={`mt-3 rounded text-sm font-semibold text-brass-200 ${FOCUS_RING}`}>
+              Walked. Your round is on the bar, at the top.
+            </p>
           )}
         </>
       )}

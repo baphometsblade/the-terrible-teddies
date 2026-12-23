@@ -67,10 +67,15 @@ const BackRoom = ({ onClose }) => {
   // sat open still has last week's numbers until the period sync runs.
   useEffect(() => { useGameStore.getState().syncPeriods(); }, []);
   const [said, setSaid] = useState('');
-  // Once a minute, so a walk that is over says so and its price falls on time.
+  // Once a minute, so a walk that is over says so and its price falls on time,
+  // and a week that turns with the room open takes its counters with it: left
+  // standing, they put last week's crawl back on the bar, and it pays nothing.
   const [, tick] = useState(0);
   useEffect(() => {
-    const id = setInterval(() => tick((n) => n + 1), 60_000);
+    const id = setInterval(() => {
+      useGameStore.getState().syncPeriods();
+      tick((n) => n + 1);
+    }, 60_000);
     return () => clearInterval(id);
   }, []);
 
@@ -215,7 +220,8 @@ const BackRoom = ({ onClose }) => {
         : () => {
           const skipped = store.skipCrawlTimer();
           if (!skipped.ok) { refuseSkip(skipped.reason); return; }
-          // The skip goes with the walk, so the focus goes to the stop it was at.
+          // The skip goes with the walk, so the focus goes to the stop it was
+          // at, or to the line that says the crawl is done.
           focusOn.current = stopRef;
           say(`Walk skipped. ${skipped.gems} gems. The stops did not get easier.`);
         },
