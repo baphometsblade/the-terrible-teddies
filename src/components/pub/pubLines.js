@@ -41,6 +41,7 @@ export const HOW = Object.freeze([
   `${DECK_SIZE} cards a side, five to open with. Throw back any you dislike, once, inside ${secs(MULLIGAN_MS)} seconds.`,
   `${secs(TURN_MS)} seconds a turn. Let the clock run out on yours and you lose the match.`,
   `${MAX_FIELD_SIZE} on the table at most. Clear every bear you can reach and their face is next.`,
+  'Playing cards and landing hits fills your Rally bar. Cash it in for +1 attack and full health on every bear you have out.',
   `Every finished brawl is rated, invites included. Walking out or timing out costs ${ABANDON_PENALTY} points more.`,
   `Drop off on your turn and the clock gives you ${secs(RECONNECT_GRACE_MS)} seconds extra, once a match.`,
   `Nobody after ${secs(GHOST_OFFER_MS)} seconds? Fight somebody's saved deck instead.`,
@@ -110,6 +111,9 @@ export const TABLE = Object.freeze({
   taunts: 'Say something',
   tauntsAside: `${EMOTE_BUDGET.count} in ${EMOTE_BUDGET.seconds} seconds, then the bar cuts you off.`,
 });
+
+/** What the Rally button is for, beside how full its bar is. */
+export const rallyWords = (momentum, max) => `Momentum ${momentum} of ${max}. A full bar gives every bear you have out +1 attack and full health.`;
 
 // Their turn. The plaque already says whose it is, so this is the joke.
 export const THEIR_TURN = Object.freeze([

@@ -3,6 +3,8 @@ import { cardsFor } from '@/lib/pvp/decks';
 import { createMatch, projectFor } from '@/lib/combat/engine';
 import { ABANDON_PENALTY, GHOST_OFFER_MS, MULLIGAN_MS, RECONNECT_GRACE_MS, ratingWindow, TURN_MS, WINDOW_CAP } from '@/lib/pvp/timing';
 import { latestFunction } from '@/lib/migrationSql';
+import { rallyField } from '@/utils/battleUtils';
+import { MOMENTUM_MAX } from '@/components/GameBoard/turn';
 import { TAUNTS } from '@/lib/social/taunts';
 import * as lines from './pubLines';
 
@@ -83,6 +85,18 @@ describe('every rule is the rule', () => {
     }), 'a');
     expect(HOW[0]).toMatch(/^10 cards a side, five to open with\./);
     expect(view.self.hand).toHaveLength(5);
+  });
+
+  // It said "one more attack" for a while, which reads as another swing.
+  it('promises of a Rally what a Rally does', () => {
+    const bear = { type: 'action', attack: 3, defense: 5, currentHp: 1 };
+    const [after] = rallyField([bear]);
+    expect(after.attack - bear.attack).toBe(1);
+    expect(after.currentHp).toBe(bear.defense);
+    expect(after.hasAttacked).toBe(bear.hasAttacked);
+    for (const line of [HOW.find((row) => row.includes('Rally')), lines.rallyWords(4, MOMENTUM_MAX)]) {
+      expect(line).toMatch(/\+1 attack and full health/);
+    }
   });
 
   it('widens as the matchmaker does', () => {

@@ -3,6 +3,7 @@ import { ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { MOMENTUM_MAX, playerEnergyForTurn } from '@/components/GameBoard/turn';
 import { Floats } from './PubCard';
+import { rallyWords } from './pubLines';
 import { CardBack } from '../TeddyCard';
 
 const share = (value, max) => `${Math.max(0, Math.min(100, ((Number(value) || 0) / (max || 1)) * 100))}%`;
@@ -33,7 +34,7 @@ export function FoeRail({ foe, away, lit, floats, said }) {
       className={`hud-opponent relative flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-3 py-1.5 sm:gap-4 ${lit ? 'shadow-[0_0_0_3px_#f87171,0_0_22px_5px_rgba(239,68,68,0.5)]' : ''}`}
     >
       <div className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-4">
-        <h2 tabIndex={-1} data-pub-focus="" className="truncate focus:outline-none font-display text-[15px] font-extrabold leading-tight text-white sm:max-w-[40%] sm:text-lg">
+        <h2 tabIndex={-1} data-pub-focus="" className="truncate font-display text-[15px] font-extrabold leading-tight text-white focus:outline-none sm:max-w-[40%] sm:text-lg">
           {foe?.name || 'A rival'}
         </h2>
         <Health health={foe?.health ?? 0} max={foe?.maxHealth ?? 0} foe floats={floats} />
@@ -103,7 +104,7 @@ export function SelfRail({ view, yours, moves, onRally, floats, said }) {
         </span>
       </button>
       <span id="pub-rally-words" className="sr-only">
-        {`Momentum ${momentum} of ${MOMENTUM_MAX}. A full bar gives every bear you have out one more attack and all its health back.`}
+        {rallyWords(momentum, MOMENTUM_MAX)}
       </span>
       {said && (
         <p

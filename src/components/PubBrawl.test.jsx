@@ -299,6 +299,30 @@ describe('PubBrawl layout', () => {
     expect(host.querySelector('[data-turn]').dataset.turn).toBe('theirs');
   });
 
+  it('says when the line has dropped or they have stepped out, and stops when it is over', async () => {
+    vi.useFakeTimers();
+    try {
+      const game = table();
+      net.signedIn = true;
+      let up = false;
+      net.answer = (fn, { op }) => {
+        if (op === 'sync') return up ? { ok: true, view: game.view({ opponentAway: true }) } : { ok: false, error: 'unreachable' };
+        if (op === 'act') return { ok: false, error: 'unreachable' };
+        return op === 'status' ? { ok: true, view: game.view(), status: 'active' } : null;
+      };
+      await draw();
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      const felt = () => host.querySelector('[data-pub-table]').textContent;
+      expect(felt()).toContain(TABLE.offline);
+      up = true;
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      expect(felt()).not.toContain(TABLE.offline);
+      expect(felt()).toContain(TABLE.away);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('says when the place in the queue is gone', async () => {
     vi.useFakeTimers();
     try {

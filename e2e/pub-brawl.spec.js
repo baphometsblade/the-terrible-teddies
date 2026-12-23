@@ -102,9 +102,12 @@ test('two players finish a pub brawl', async ({ browser }) => {
 
   let finished = false;
   const did = new Set();
-  for (let i = 0; i < 40 && !finished; i += 1) {
-    for (const page of [ada, bea]) did.add(await act(page));
+  const until = Date.now() + 75_000;
+  while (!finished && Date.now() < until) {
+    const round = [await act(ada), await act(bea)];
+    round.forEach((move) => did.add(move));
     finished = did.has('over');
+    if (round.every((move) => move === 'wait')) await ada.waitForTimeout(300);
   }
   for (const move of ['play', 'aim', 'end']) expect(did, 'a move nobody could make by hand').toContain(move);
   if (!finished) {
@@ -144,8 +147,7 @@ test('the deck is chosen by seeing it, and that is the deck that is sent', async
   await expect(page.locator('[data-pub-standing]')).toContainText('1084', SLOW);
   const words = page.locator('[data-pub-deck-words]');
   const before = await words.textContent();
-  await page.getByText('Rough night').click();
-  await expect(page.getByRole('radio', { name: /Rough night/ })).toBeChecked();
+  await page.getByRole('radio', { name: /^Rough night\s*, average cost \d\.\d$/ }).check();
   await expect(words).not.toHaveText(before);
   await expect(words).toContainText(/Average cost \d\.\d\./);
   await button(page, 'Take a stool').click();
@@ -329,20 +331,20 @@ const SIZES = [
 // What a finger meets, not the box: a hand overlaps, so each card is measured
 // along a line through the strip of it that shows.
 const shortOf44 = (page) => page.evaluate(() => {
-  const scope = document.querySelector('[role="dialog"]') || document.querySelector('[data-screen="pub"]');
+  // What is open over the table covers what is under it, so it is measured alone.
+  const scope = document.querySelector('[role="dialog"]') || document.querySelector('#pub-taunts') || document.querySelector('[data-screen="pub"]');
   const short = [];
   for (const el of scope.querySelectorAll('button, [role="button"][tabindex="0"], a[href], input:not([type="radio"])')) {
     if (!el.getClientRects().length) continue;
     el.scrollIntoView({ block: 'center', inline: 'center' });
     const box = el.getBoundingClientRect();
     const on = (x, y) => { const hit = document.elementFromPoint(x, y); return !!hit && (hit === el || el.contains(hit)); };
-    let wide = 0;
+    const across = [];
+    for (let x = Math.floor(box.left); x <= box.right; x += 1) if (on(x, box.top + box.height / 2)) across.push(x);
+    const wide = across.length;
+    const middle = across[Math.floor(wide / 2)];
     let tall = 0;
-    let at = null;
-    for (let x = Math.floor(box.left); x <= box.right; x += 1) {
-      if (on(x, box.top + box.height / 2)) { wide += 1; at ??= x + 4; }
-    }
-    if (at !== null) for (let y = Math.floor(box.top); y <= box.bottom; y += 1) if (on(at, y)) tall += 1;
+    if (wide) for (let y = Math.floor(box.top); y <= box.bottom; y += 1) if (on(middle, y)) tall += 1;
     if (wide < 44 || tall < 44) short.push(`${el.getAttribute('aria-label') || el.textContent.trim()}: ${wide}x${tall}`);
   }
   window.scrollTo(0, 0);
@@ -376,6 +378,7 @@ for (const viewport of SIZES) {
     await expect(page.locator('[data-pub-mulligan]')).toBeVisible(SLOW);
     await looksRight(page, `the opening hand at ${at}`);
     await button(page, 'Keep the hand').click();
+    await expect.poll(() => bar.view(A).mulliganDone).toBe(true);
     bar.move(B, { type: 'mulligan', toss: [] });
     untilSwing(bar);
     await expect(page.locator('[data-lit="ready"]').first()).toBeVisible(SLOW);

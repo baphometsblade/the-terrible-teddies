@@ -60,6 +60,8 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   const [deckIndex, setDeckIndex] = useState(0);
   const [rule, setRule] = useState('standard');
   const [code, setCode] = useState(initialCode || '');
+  // The player came by an invite's link, and has not sat at that table yet.
+  const [arrived, setArrived] = useState(!!initialCode);
   const [host, setHost] = useState(null);
   const [invite, setInvite] = useState('');
   const [linkNote, setLinkNote] = useState('');
@@ -78,6 +80,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   const [userId, setUserId] = useState('');
 
   const rootRef = useRef(null);
+  const titleRef = useRef(null);
   const viewRef = useRef(null);
   const queueRef = useRef(null);
   const inviteRef = useRef('');
@@ -346,10 +349,11 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
 
   const send = (intent) => ask('move', async () => {
     if (!inPlay(viewRef.current)) return null;
+    // What was said about the last move is not about this one.
+    say('', '');
     const result = await patiently(act(intent));
     if (result?.view) {
       setOffline(false);
-      say('', '');
       keep(result.view);
       return result;
     }
@@ -424,8 +428,10 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     const result = await patiently(pvpPost('pvp-invite', {
       op: 'accept', code: codeFrom(code), deck: deckIds, name: playerName,
     }));
-    if (result?.view && keep(result.view)) setCode('');
-    else say('code', acceptNotice(result));
+    if (result?.view && keep(result.view)) {
+      setCode('');
+      setArrived(false);
+    } else say('code', acceptNotice(result));
   });
 
   const link = invite ? `${PUBLIC_ORIGIN}/?pub=${invite}` : '';
@@ -511,13 +517,15 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
 
   // The control that was pressed goes with the screen it was on. The focus
   // follows to the new screen's heading, unless the player has put it somewhere.
+  // App puts it on the title as the pub opens, and the title is not where it
+  // stays when what opens is a match already under way.
   const lastStage = useRef(stage);
   useEffect(() => {
     if (lastStage.current === stage) return;
     lastStage.current = stage;
     const page = document.scrollingElement;
     if (page) page.scrollTop = 0;
-    if (focusLost()) rootRef.current?.querySelector('[data-pub-focus]')?.focus({ preventScroll: true });
+    if (focusLost() || document.activeElement === titleRef.current) rootRef.current?.querySelector('[data-pub-focus]')?.focus({ preventScroll: true });
   }, [stage]);
 
   useEffect(() => {
@@ -541,7 +549,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   return (
     <div ref={rootRef} className="game-surface mx-auto w-full max-w-5xl text-white" data-screen="pub" data-pub-stage={stage}>
       <div className={stage === 'table' ? 'sr-only' : `text-center ${stage === 'lobby' ? 'lg:text-left' : ''}`}>
-        <h1 tabIndex={-1} data-pub-focus={stage === 'lobby' ? '' : undefined} className="font-display text-3xl font-extrabold text-brass-200 focus:outline-none sm:text-4xl">Pub Brawl</h1>
+        <h1 ref={titleRef} tabIndex={-1} data-pub-focus={stage === 'lobby' ? '' : undefined} className="font-display text-3xl font-extrabold text-brass-200 focus:outline-none sm:text-4xl">Pub Brawl</h1>
         {stage === 'lobby' && <p className="mt-1 text-sm leading-snug text-plush-200 sm:text-base">{LOBBY.lede}</p>}
       </div>
 
@@ -571,7 +579,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
           host={host}
           onAccept={accept}
           codeNote={lag('code')}
-          invited={!!initialCode && !!code}
+          invited={arrived}
         />
       )}
 
