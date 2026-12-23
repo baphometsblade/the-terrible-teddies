@@ -209,6 +209,21 @@ describe('Undo', () => {
     expect(count()).toBe(10);
   });
 
+  it('a row pressed again on its way out changes nothing', () => {
+    render();
+    const leaving = button(`Remove ${card(42).name} from deck`, panel());
+    press(leaving);
+    press(button(`Remove ${card(41).name} from deck`, panel()));
+    expect(leaving.isConnected, 'the row is still playing itself out').toBe(true);
+    press(leaving);
+    expect(count()).toBe(8);
+    press(button(TOOL_LABELS.undo, panel()));
+    expect(count()).toBe(9);
+    press(button(TOOL_LABELS.undo, panel()));
+    expect(count()).toBe(10);
+    expect(button(TOOL_LABELS.undo, panel()).getAttribute('aria-disabled')).toBe('true');
+  });
+
   it('forgets the way back when the battle deck is changed in another tab', () => {
     render();
     press(button(`Remove ${card(42).name} from deck`, panel()));

@@ -2,6 +2,7 @@
 // people use them: phones, where the cover sheet used to push every card below
 // the fold and the deck sat under a nested scroller, and desktops, where both
 // grids drew thumbnails.
+import AxeBuilder from '@axe-core/playwright';
 import { test, expect, bootToMainMenu, SLOW } from './helpers/session.js';
 // The rules tables the detail view reads, so these tests expect what the
 // tables say rather than restating it (both modules are dependency-free).
@@ -782,5 +783,287 @@ test.describe('unsaved deck edits', () => {
     await expect(page.locator('[data-unsaved]')).toHaveText(/Unsaved changes/i);
     await page.getByRole('button', { name: '← Menu' }).click();
     await expect(page.getByRole('dialog', { name: 'Leave without saving?' })).toBeVisible(SLOW);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The Deck Builder's tools: the dealer, Undo, the shape, codes and the sort.
+// What the dealer picks and how a code is written are pinned by the unit tests
+// beside src/lib/deckTools.js and src/lib/deckCode.js; these are the player's
+// way through them.
+// ---------------------------------------------------------------------------
+
+const TOOL_DIALOGS = [['Deal me a deck', 'Deal me a deck'], ['Deck code', 'Deck code']];
+const openTool = async (page, name) => {
+  await page.getByRole('button', { name, exact: true }).first().click();
+  const dialog = page.getByRole('dialog', { name, exact: true });
+  await expect(dialog).toBeVisible(SLOW);
+  return dialog;
+};
+// The names in the editor's deck. Polled where it follows a change: a row that
+// leaves plays itself out first.
+const deckNames = (page) => page.locator('[data-deck-panel]')
+  .getByRole('button', { name: /^Remove .+ from deck$/ })
+  .evaluateAll((els) => els.map((el) => el.getAttribute('aria-label').replace(/^Remove (.+) from deck$/, '$1')));
+const cardNames = (page, cardIds) => page.evaluate(async (list) => {
+  const { ALL_CARDS } = await import('/src/stores/gameStore.js');
+  return list.map((id) => ALL_CARDS.find((c) => c.id === id).name);
+}, cardIds);
+const codeFor = (page, cardIds) => page.evaluate(async (list) =>
+  (await import('/src/lib/deckCode.js')).deckCode(list), cardIds);
+const sorted = (list) => [...list].sort();
+
+test.describe('deck tools on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('a dealt deck goes in the builder, comes back out with Undo, and is only the battle deck once set', async ({ page }) => {
+    await reseed(page, { ownedCards: ids(40) });
+    await openDeckBuilder(page);
+    const before = await storedDeck(page);
+    const start = await deckNames(page);
+
+    const dealer = await openTool(page, 'Deal me a deck');
+    await expect(dealer.locator('[data-style]')).toHaveCount(3);
+    await expect(dealer.locator('[data-style]').first()).toBeFocused();
+    await dealer.locator('[data-style="steady"]').click();
+    await expect(dealer).toHaveCount(0, SLOW);
+
+    const bar = page.locator('[data-deck-bar]');
+    await expect(bar).toContainText('10/10');
+    await expect(bar.locator('[data-deck-strip]')).toContainText('Dinner First, dealt.');
+    expect(await storedDeck(page), 'dealing set the battle deck by itself').toEqual(before);
+
+    // It is an edit like any other: leaving asks.
+    await expect(page.locator('[data-unsaved]')).toHaveCount(1);
+    await page.getByRole('button', { name: '← Menu' }).click();
+    await page.getByRole('dialog', { name: 'Leave without saving?' }).getByRole('button', { name: 'Keep editing' }).click();
+
+    await bar.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => deckNames(page).then(sorted)).toEqual(sorted(start));
+    await expect(page.locator('[data-unsaved], [data-unset]')).toHaveCount(0);
+
+    await openTool(page, 'Deal me a deck');
+    await page.locator('[data-style="steady"]').click();
+    await expect(bar.getByRole('button', { name: 'Set as Current Deck' })).toBeVisible();
+    await expect.poll(() => deckNames(page).then((n) => n.length)).toBe(10);
+    const dealt = await deckNames(page);
+    await bar.getByRole('button', { name: 'Set as Current Deck' }).click();
+    await expect.poll(() => storedDeck(page)).not.toEqual(before);
+    const stored = await storedDeck(page);
+    expect(sorted(await cardNames(page, stored))).toEqual(sorted(dealt));
+    for (const id of stored) expect(stored.filter((other) => other === id).length).toBeLessThanOrEqual(2);
+    await page.getByRole('button', { name: '← Menu' }).click();
+    await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible(SLOW);
+  });
+
+  test('Fill the gaps on the bar keeps every card the player picked', async ({ page }) => {
+    await reseed(page, { ownedCards: ids(40) });
+    await openDeckBuilder(page);
+    for (let left = 9; left >= 7; left -= 1) {
+      await removeFirstCard(page);
+      await expect(deckCount(page)).toContainText(`${left}/10`);
+      // Its row plays itself out before the next one is the first.
+      await expect.poll(() => deckNames(page).then((n) => n.length)).toBe(left);
+    }
+    const picked = await deckNames(page);
+    const bar = page.locator('[data-deck-bar]');
+    await bar.getByRole('button', { name: 'Fill the gaps' }).click();
+    await expect(bar).toContainText('10/10');
+    await expect(bar.locator('[data-deck-strip]')).toContainText('3 gaps filled');
+    const now = await deckNames(page);
+    expect(now).toHaveLength(10);
+    for (const name of picked) expect(now).toContain(name);
+    await bar.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => deckNames(page).then(sorted)).toEqual(sorted(picked));
+  });
+
+  test("a friend's code says which cards are missing, and fills round them only when asked", async ({ page }) => {
+    await reseed(page, { ownedCards: ids(20) });
+    await openDeckBuilder(page);
+    const start = await deckNames(page);
+    const code = await codeFor(page, [1, 1, 2, 2, 3, 3, 4, 30, 30, 31]);
+    const lost = await cardNames(page, [30, 31]);
+
+    const dialog = await openTool(page, 'Deck code');
+    const box = dialog.getByRole('textbox');
+    // As it comes out of a chat: words round it, lower case, a line break in it.
+    await box.fill(`try this one\n${code.toLowerCase().replace('-', '-\n')} it bites`);
+    const answer = dialog.locator('[data-code-answer]');
+    await expect(answer).toContainText('You are short 3 of the 10');
+    await expect(answer.locator('[data-missing] li')).toHaveText([`${lost[0]} x2`, lost[1]]);
+    expect(await deckNames(page), 'reading a code changed the deck').toEqual(start);
+
+    await dialog.getByRole('button', { name: 'Load the 7 I own' }).click();
+    await expect(dialog).toHaveCount(0, SLOW);
+    await expect(deckCount(page)).toContainText('7/10');
+    await expect.poll(() => deckNames(page).then(sorted)).toEqual(sorted(await cardNames(page, [1, 1, 2, 2, 3, 3, 4])));
+
+    const again = await openTool(page, 'Deck code');
+    await again.getByRole('textbox').fill(code);
+    await again.getByRole('button', { name: 'Load 7 and fill the gaps' }).click();
+    await expect(deckCount(page)).toContainText('10/10');
+    // Both are steps Undo walks back over, to the deck the player came with.
+    const undo = page.locator('[data-deck-bar]').getByRole('button', { name: 'Undo' });
+    await undo.click();
+    await undo.click();
+    await expect.poll(() => deckNames(page).then(sorted)).toEqual(sorted(start));
+  });
+
+  test('a code that is not one is refused in words, and nothing changes', async ({ page }) => {
+    await openDeckBuilder(page);
+    const start = await deckNames(page);
+    const good = await codeFor(page, ids(6));
+    const dialog = await openTool(page, 'Deck code');
+    const box = dialog.getByRole('textbox');
+    for (const [text, words] of [
+      ['meet me at the bar', 'No deck code in that.'],
+      [good.slice(0, 10), 'cut short'],
+      [good.replace(/.$/, (c) => (c === '0' ? '1' : '0')), 'a letter wrong'],
+    ]) {
+      await box.fill(text);
+      await dialog.getByRole('button', { name: 'Read it' }).click();
+      await expect(dialog.locator('[data-code-answer]')).toContainText(words);
+      await expect(box).toHaveAttribute('aria-invalid', 'true');
+      await expect(dialog.getByRole('button', { name: /^Load/ })).toHaveCount(0);
+    }
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0, SLOW);
+    expect(await deckNames(page)).toEqual(start);
+    await expect(page.locator('[data-unsaved]')).toHaveCount(0);
+  });
+
+  test('Copy code puts the code on the clipboard, and it reads back as the same deck', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await openDeckBuilder(page);
+    const dialog = await openTool(page, 'Deck code');
+    const copy = dialog.getByRole('button', { name: 'Copy code' });
+    await expect(copy).toBeFocused();
+    await copy.click();
+    await expect(dialog.getByRole('button', { name: 'Copied' })).toBeVisible();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied).toBe((await dialog.locator('[data-deck-code]').textContent()).trim());
+    await dialog.getByRole('textbox').fill(copied);
+    await expect(dialog.locator('[data-code-answer]')).toContainText('the deck you have out now');
+  });
+});
+
+for (const viewport of [{ width: 320, height: 568 }, { width: 768, height: 1024 }]) {
+  test.describe(`deck tools at ${viewport.width}x${viewport.height}`, () => {
+    test.use({ viewport });
+
+    for (const [button, name] of TOOL_DIALOGS) {
+      test(`${name} fits, passes axe, takes a finger, and gives the focus back`, async ({ page }) => {
+        await reseed(page, { ownedCards: ids(40) });
+        await openDeckBuilder(page);
+        // A part-built deck, so the dealer has its choice of keeping it.
+        await removeFirstCard(page);
+        const opener = page.getByRole('button', { name: button, exact: true }).first();
+        const dialog = await openTool(page, name);
+        if (name === 'Deck code') {
+          await dialog.getByRole('textbox').fill(await codeFor(page, [1, 1, 2, 2, 'xm-santa', 'xm-santa', 'lg-lord', 'hd-lap', 5, 6]));
+          await expect(dialog.locator('[data-missing] li')).toHaveCount(3);
+        }
+        await page.waitForTimeout(900);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), 'the page scrolls sideways').toBeLessThanOrEqual(viewport.width);
+        const box = await dialog.boundingBox();
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+        const short = await dialog.evaluate((el) => [...el.querySelectorAll('button, textarea')]
+          .map((c) => ({ name: (c.getAttribute('aria-label') || c.textContent).trim().slice(0, 30), r: c.getBoundingClientRect() }))
+          .filter(({ r }) => r.width < 44 || r.height < 44)
+          .map(({ name: n, r }) => `${n} ${Math.round(r.width)}x${Math.round(r.height)}`));
+        expect(short, 'controls under 44px').toEqual([]);
+        const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+        expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(' ')}`)).toEqual([]);
+        await page.keyboard.press('Escape');
+        await expect(dialog).toHaveCount(0, SLOW);
+        await expect(opener).toBeFocused();
+      });
+    }
+  });
+}
+
+test.describe('deck tools between sm and lg', () => {
+  test.use({ viewport: { width: 768, height: 1024 } });
+
+  // The bar is a line taller while it says what just happened, and Undo is in
+  // that line: a toast raised by the same press used to sit on it.
+  test("a toast stays clear of the bar's Undo", async ({ page }) => {
+    // Enough cards that the bar rides the bottom of the screen over them.
+    await reseed(page, {
+      ownedCards: ids(40),
+      savedDecks: [{ name: 'Traps', cards: [30, 30, 40, 40, 41, 41, 42, 42, 1, 1] }],
+    });
+    await openDeckBuilder(page);
+    await page.locator('[data-deck-panel]').getByRole('button', { name: 'Traps', exact: true }).click();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const toast = page.locator('.toast-viewport > li').first();
+    await expect(toast).toBeVisible(SLOW);
+    const bar = page.locator('[data-deck-bar]');
+    await expect(bar.locator('[data-deck-strip]')).toBeVisible();
+    await expect.poll(async () => {
+      const t = await toast.boundingBox();
+      const b = await bar.boundingBox();
+      return b.y + b.height <= 1024 && t.y + t.height <= b.y;
+    }, { message: 'toast covers the deck bar' }).toBe(true);
+  });
+});
+
+test.describe('deck shape and sort on a desktop', () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test('the shape is in words for a screen reader, follows the deck, and warns only of what is so', async ({ page }) => {
+    await reseed(page, { savedDecks: [{ name: 'Traps', cards: [30, 30, 40, 40, 41, 41, 42, 42, 1, 1] }] });
+    await openDeckBuilder(page);
+    const words = page.locator('[data-deck-shape] p.sr-only').first();
+    const kinds = await page.evaluate(async () => {
+      const { ALL_CARDS } = await import('/src/stores/gameStore.js');
+      const deck = JSON.parse(localStorage.getItem('terrible-teddies-storage')).state.currentDeck;
+      const n = { action: 0, trap: 0, special: 0 };
+      for (const id of deck) n[ALL_CARDS.find((c) => c.id === id).type] += 1;
+      return n;
+    });
+    const s = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+    await expect(words).toContainText(`${s(kinds.action, 'bear')}, ${s(kinds.trap, 'trap')}, ${s(kinds.special, 'special')}.`);
+    await expect(page.locator('[data-deck-shape] [data-brick]')).toHaveCount(10);
+    await expect(page.locator('[data-deck-warnings]')).toHaveCount(0);
+
+    await removeFirstCard(page);
+    await expect(page.locator('[data-deck-shape] [data-brick]')).toHaveCount(9);
+    await expect(words).not.toContainText(`${s(kinds.action, 'bear')}, ${s(kinds.trap, 'trap')}, ${s(kinds.special, 'special')}.`);
+
+    await page.locator('[data-deck-panel]').getByRole('button', { name: 'Traps', exact: true }).click();
+    await expect(page.locator('[data-warning="fewBears"]')).toHaveText("Only 2 bears. Traps and specials can't attack.");
+    await page.locator('[data-deck-panel]').getByRole('button', { name: 'Clear', exact: true }).click();
+    await expect(words).toHaveText('No cards in the deck yet.');
+    await expect(page.locator('[data-deck-warnings]')).toHaveCount(0);
+  });
+
+  test('the pool sorts, and this device remembers how', async ({ page }) => {
+    await reseed(page, { ownedCards: ids(40) });
+    await openDeckBuilder(page);
+    const shown = () => page.locator('[data-pool-cell] [role="button"]').evaluateAll((els) =>
+      els.map((el) => el.getAttribute('aria-label').replace(/^Add (.+) to deck$/, '$1')));
+    const costs = async () => {
+      const list = await shown();
+      return page.evaluate(async (names) => {
+        const { ALL_CARDS } = await import('/src/stores/gameStore.js');
+        return names.map((n) => ALL_CARDS.find((c) => c.name === n).cost);
+      }, list);
+    };
+    const house = await shown();
+    const select = page.getByRole('combobox', { name: 'Sort cards' });
+    await select.selectOption({ label: 'Cheapest first' });
+    const cheap = await costs();
+    expect(cheap).toEqual([...cheap].sort((a, b) => a - b));
+    await select.selectOption({ label: 'A to Z' });
+    const named = await shown();
+    expect(named).toEqual([...named].sort((a, b) => a.localeCompare(b, 'en')));
+    expect(sorted(named)).toEqual(sorted(house));
+
+    await page.getByRole('button', { name: '← Menu' }).click();
+    await openDeckBuilder(page);
+    await expect(select).toHaveValue('name');
+    expect(await shown()).toEqual(named);
   });
 });

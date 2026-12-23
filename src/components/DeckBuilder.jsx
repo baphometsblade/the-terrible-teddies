@@ -1,4 +1,4 @@
-import { forwardRef, useState, useEffect, useId, useImperativeHandle, useMemo, useRef } from 'react';
+import { forwardRef, useState, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowUpDown, Check, ChevronDown, Eraser, FolderOpen, Layers, Save, Ticket, Trash2, TriangleAlert, Undo2, Wand2, X, Zap } from 'lucide-react';
 import TeddyCard, { ArtOrEmoji } from './TeddyCard';
@@ -219,6 +219,8 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
   // Seeded from the battle deck on the first render, so the screen never
   // draws an empty deck (and a spurious "Unsaved changes") for a frame.
   const [deck, setDeck] = useState(() => toEditorDeck(currentDeck));
+  const deckNow = useRef(deck);
+  useLayoutEffect(() => { deckNow.current = deck; }, [deck]);
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');
   const [deckName, setDeckName] = useState('');
@@ -339,7 +341,7 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
   };
   const undo = () => {
     if (history.length === 0) return;
-    setDeck(history.at(-1));
+    setDeck(history[history.length - 1]);
     setHistory(history.slice(0, -1));
     setPulse(null);
     setNote(NOTES.undone);
@@ -386,6 +388,10 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
   };
 
   const removeFromDeck = (deckCard) => {
+    // A row on its way out can still be pressed, and it is drawn from the
+    // render it was last in: the deck it would hand back is that one, with
+    // whatever has been taken out since put back in it.
+    if (!deckNow.current.some((c) => c.deckId === deckCard.deckId)) return;
     changeDeck(deck.filter(c => c.deckId !== deckCard.deckId));
     setInspected((open) => {
       const next = new Set(open);

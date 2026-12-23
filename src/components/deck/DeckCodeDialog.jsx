@@ -128,7 +128,7 @@ const DeckCodeDialog = ({ deckIds, ownedIds, catalog, onLoad, onClose }) => {
           <textarea
             ref={boxRef}
             id={boxId}
-            rows={2}
+            rows={3}
             value={text}
             onPaste={() => { pasted.current = true; }}
             onChange={(e) => change(e.target.value)}
@@ -147,7 +147,7 @@ const DeckCodeDialog = ({ deckIds, ownedIds, catalog, onLoad, onClose }) => {
             placeholder="TT1-"
             className={`min-w-0 flex-1 resize-none rounded-xl border border-white/10 bg-night-950/60 px-3 py-2 font-mono text-base leading-snug text-plush-100 shadow-[inset_0_2px_4px_rgba(0,0,0,0.4)] placeholder:text-plush-400 ${FOCUS_RING}`}
           />
-          <button type="button" onClick={read} className={`${BUTTON} btn-glass shrink-0`}>{CODE_COPY.read}</button>
+          <button type="button" onClick={read} className={`${BUTTON} btn-glass shrink-0 self-end`}>{CODE_COPY.read}</button>
         </div>
 
         <div role="status" data-code-answer="">

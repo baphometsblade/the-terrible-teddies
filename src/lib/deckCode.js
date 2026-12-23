@@ -38,9 +38,10 @@ const readBits = (bits, from, width) => {
   return value;
 };
 
-// CRC-16/CCITT over the bits, the version first: any one wrong letter and any
-// two neighbours swapped are caught for certain, and a code of a later version
-// cannot pass for one of this.
+// CRC-16/CCITT over the bits, the version first: past the first letter (which
+// holds the count, so says how much is read) any one wrong letter and any two
+// neighbours swapped are caught for certain, and anything else gets through
+// once in 65,536. A code of a later version cannot pass for one of this.
 const checksum = (bits) => {
   let crc = 0xffff;
   const version = [];
