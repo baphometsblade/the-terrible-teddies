@@ -50,6 +50,16 @@ function clone(value) {
   return copy;
 }
 
+// Presentation only. The hash never reads these, and applyHouseIntent never
+// asks for them: the verifier still sees the same state it always did.
+function emit(trace, event) {
+  if (trace) trace.push(event);
+}
+
+function snap(card) {
+  return card ? { ...card } : null;
+}
+
 function over(state, winner) {
   state.phase = 'over';
   state.winner = winner;
@@ -201,7 +211,7 @@ export function createHouseFight({
   return state;
 }
 
-function drawFor(state, side) {
+function drawFor(state, side, trace) {
   const seat = state[side];
   const clock = fatigueDue({
     deckEmpty: seat.deck.length === 0,
@@ -222,20 +232,29 @@ function drawFor(state, side) {
       state.stats.damageDealt += dealt;
       state.stats.fatigueDealt += dealt;
     }
+    emit(trace, { kind: 'fatigue', side, amount: dealt });
   }
   if (dead(state)) return;
   if (side !== 'player') return;
-  if (seat.deck.length > 0 && seat.hand.length < MAX_HAND_SIZE) {
-    seat.hand = [...seat.hand, seat.deck[0]];
+  if (seat.deck.length > 0 && seat.hand.length >= MAX_HAND_SIZE) {
+    emit(trace, { kind: 'skipDraw', side });
+  } else if (seat.deck.length > 0 && seat.hand.length < MAX_HAND_SIZE) {
+    const drawn = seat.deck[0];
+    seat.hand = [...seat.hand, drawn];
     seat.deck = seat.deck.slice(1);
+    emit(trace, { kind: 'draw', side, card: snap(drawn) });
   }
   seat.field = seat.field.map((card) => ({ ...card, stealthActive: false }));
 }
 
-function beginPlayerTurn(state) {
+function beginPlayerTurn(state, trace) {
   const due = state.player.tab;
   state.player.tab = 0;
-  if (due) state.player.hp = payTab(state.player.hp, due).health;
+  if (due) {
+    const before = state.player.hp;
+    state.player.hp = payTab(state.player.hp, due).health;
+    emit(trace, { kind: 'playerTabDue', paid: before - state.player.hp, due });
+  }
   if (dead(state)) return;
   state.turn += 1;
   if (state.turn > HOUSE_MAX_TURNS) {
@@ -250,7 +269,7 @@ function beginPlayerTurn(state) {
     state.player.cut,
   );
   state.player.cut = 0;
-  drawFor(state, 'player');
+  drawFor(state, 'player', trace);
   if (state.phase !== 'over') state.phase = 'main';
 }
 
@@ -260,19 +279,24 @@ function opponentEnergy(state) {
   return energyAfterCut(base + state.rule.energy + night, state.opponent.cut);
 }
 
-function runOpponent(state) {
+function runOpponent(state, trace) {
   const foe = state.opponent;
   foe.field = foe.field.map((card) => ({ ...card, stealthActive: false }));
-  drawFor(state, 'opponent');
+  drawFor(state, 'opponent', trace);
   if (state.phase === 'over') return;
   if (state.rule.boss && bossMends(foe.field)) {
     const room = Math.max(0, foe.maxHp - foe.hp);
     const healed = Math.min(BOSS_HEAL, room);
-    if (healed > 0) foe.hp = Math.min(foe.maxHp, foe.hp + healed);
+    if (healed > 0) {
+      foe.hp = Math.min(foe.maxHp, foe.hp + healed);
+      emit(trace, { kind: 'bossMend', healed });
+    }
   }
   const bill = payTab(foe.hp, foe.tab);
+  const owed = foe.tab;
   foe.tab = 0;
   foe.hp = bill.health;
+  if (owed) emit(trace, { kind: 'oppTab', paid: bill.paid ?? owed });
   if (dead(state)) return;
 
   const energy = opponentEnergy(state);
@@ -308,6 +332,16 @@ function runOpponent(state) {
       bodies.push(card);
       continue;
     }
+    emit(trace, { kind: 'play', side: 'opponent', card: snap(card) });
+    emit(trace, {
+      kind: 'special',
+      side: 'opponent',
+      card: snap(card),
+      log: committed.log,
+      healed: committed.healed || 0,
+      drawn: committed.drawn || 0,
+      buff: committed.buff || 0,
+    });
     side = {
       ...side,
       health: committed.health,
@@ -327,7 +361,10 @@ function runOpponent(state) {
       // A trap goes face down on the table. A special whose effect nothing
       // resolves is spent here instead: it must never sit among the creatures,
       // where it would be a target nobody can kill.
-      if (card.type === 'trap') waveOpp = [...waveOpp, card];
+      if (card.type === 'trap') {
+        waveOpp = [...waveOpp, card];
+        emit(trace, { kind: 'play', side: 'opponent', card: snap(card) });
+      }
       continue;
     }
     const arrival = resolveArrival({
@@ -344,6 +381,16 @@ function runOpponent(state) {
     waveOppHp = arrival.ownHp;
     wavePlayerHp = arrival.enemyHp;
     if (arrival.damageToEnemy) state.stats.damageTaken += arrival.damageToEnemy;
+    emit(trace, { kind: 'play', side: 'opponent', card: snap(card) });
+    if (arrival.logs?.length) {
+      emit(trace, {
+        kind: 'arrival',
+        side: 'opponent',
+        logs: [...arrival.logs],
+        damage: arrival.damageToEnemy || 0,
+        healing: arrival.healing || 0,
+      });
+    }
   }
   foe.hp = waveOppHp;
   foe.field = waveOpp;
@@ -383,7 +430,10 @@ function runOpponent(state) {
           health: foe.hp,
           bonus: state.rule.damage || 0,
         });
-      if (!target) continue;
+      if (!target) {
+        emit(trace, { kind: 'hold', attacker: snap(card) });
+        continue;
+      }
       if (card.ability === 'hungover') hungoverSwung.push(card.instanceId);
       const hit = resolveCreatureHit(card, target, aura, state.rule.damage || 0, { health: foe.hp });
       if (hit.survivor) {
@@ -392,18 +442,38 @@ function runOpponent(state) {
         live = live.filter((row) => row.instanceId !== target.instanceId);
         faceDamage += hit.overkill;
       }
+      emit(trace, {
+        kind: 'hit',
+        side: 'opponent',
+        attacker: snap(card),
+        target: snap(target),
+        dmg: hit.dmg,
+        overkill: hit.overkill || 0,
+        survivor: snap(hit.survivor),
+      });
       continue;
     }
     if (!canSwingFace(card)) continue;
     if (card.ability === 'hungover') hungoverSwung.push(card.instanceId);
     const trap = live.find((row) => row.type === 'trap');
     if (trap) {
-      trapDamage += trap.amount || 3;
+      const amount = trap.amount || 3;
+      trapDamage += amount;
       live = live.filter((row) => row.instanceId !== trap.instanceId);
       const taxed = applyInterest(card, trap);
       if (taxed.attack !== card.attack) interestHits.set(card.instanceId, taxed.attack);
+      emit(trace, {
+        kind: 'trap',
+        side: 'opponent',
+        trap: snap(trap),
+        attacker: snap(card),
+        damage: amount,
+        interest: taxed.attack !== card.attack ? (trap.interest || 0) : 0,
+      });
     } else {
-      faceDamage += effectiveAttack(card, aura, { health: foe.hp }) + (state.rule.damage || 0);
+      const dmg = effectiveAttack(card, aura, { health: foe.hp }) + (state.rule.damage || 0);
+      faceDamage += dmg;
+      emit(trace, { kind: 'face', side: 'opponent', attacker: snap(card), dmg });
     }
   }
   state.player.field = live;
@@ -417,11 +487,14 @@ function runOpponent(state) {
     return hungoverSwung.includes(card.instanceId) ? { ...next, pendingHangover: true } : next;
   }));
   const tip = tabTip(foe.field);
-  if (tip) foe.hp = Math.min(foe.maxHp, foe.hp + tip);
+  if (tip) {
+    foe.hp = Math.min(foe.maxHp, foe.hp + tip);
+    emit(trace, { kind: 'oppTabTip', tip });
+  }
   dead(state);
 }
 
-function playSpecial(state, card) {
+function playSpecial(state, card, trace) {
   const player = state.player;
   const hand = player.hand.filter((row) => row.instanceId !== card.instanceId);
   const bar = commitBarSpecial({
@@ -440,6 +513,16 @@ function playSpecial(state, card) {
     state.stats.healingDone += bar.healed || 0;
     if (bar.energyCut) state.opponent.cut += bar.energyCut;
     if (bar.due) player.tab += bar.due;
+    emit(trace, {
+      kind: 'special',
+      side: 'player',
+      card: snap(card),
+      log: bar.log,
+      healed: bar.healed || 0,
+      drawn: bar.drawn || 0,
+      buff: bar.buff || 0,
+      topped: bar.topped || 0,
+    });
     return;
   }
   if (card.effect === 'heal') {
@@ -447,20 +530,31 @@ function playSpecial(state, card) {
     const healed = Math.min(PLAYER_MAX, player.hp + amount) - player.hp;
     player.hp = Math.min(PLAYER_MAX, player.hp + amount);
     state.stats.healingDone += Math.max(0, healed);
+    emit(trace, { kind: 'special', side: 'player', card: snap(card), effect: 'heal', healed });
   } else if (card.effect === 'draw') {
     const room = Math.max(0, MAX_HAND_SIZE - hand.length);
     const n = Math.min(card.amount || 0, player.deck.length, room);
     player.hand = [...hand, ...player.deck.slice(0, n)];
     player.deck = player.deck.slice(n);
+    emit(trace, { kind: 'special', side: 'player', card: snap(card), effect: 'draw', drawn: n });
   } else if (card.effect === 'buff') {
     player.hand = hand;
+    const squad = player.field.filter((row) => row.type === 'action');
     player.field = player.field.map((row) => ({ ...row, attack: row.attack + (card.amount || 0) }));
+    emit(trace, {
+      kind: 'special',
+      side: 'player',
+      card: snap(card),
+      effect: 'buff',
+      buff: card.amount || 0,
+      squad: squad.map((row) => row.instanceId),
+    });
   } else {
     player.hand = hand;
   }
 }
 
-function playCard(state, instanceId) {
+function playCard(state, instanceId, trace) {
   const player = state.player;
   const card = player.hand.find((row) => row.instanceId === instanceId);
   if (!card) return fail('bad_card');
@@ -470,8 +564,9 @@ function playCard(state, instanceId) {
   player.energy -= cost;
   player.momentum = Math.min(MOMENTUM_MAX, player.momentum + 1);
   state.stats.cardsPlayed += 1;
+  emit(trace, { kind: 'play', side: 'player', card: snap(card) });
   if (card.type === 'special') {
-    playSpecial(state, card);
+    playSpecial(state, card, trace);
     if (!player.hand.some((row) => row.instanceId === card.instanceId)) {
       /* playSpecial removed it, except the bar path which returns the hand */
     }
@@ -497,6 +592,15 @@ function playCard(state, instanceId) {
       if (arrival.enemyHp !== state.opponent.hp) state.stats.damageDealt += arrival.damageToEnemy || 0;
       player.hp = arrival.ownHp;
       state.opponent.hp = arrival.enemyHp;
+      if (arrival.logs?.length) {
+        emit(trace, {
+          kind: 'arrival',
+          side: 'player',
+          logs: [...arrival.logs],
+          damage: arrival.damageToEnemy || 0,
+          healing: arrival.healing || 0,
+        });
+      }
     } else {
       player.field = [...player.field, stamped];
     }
@@ -505,7 +609,7 @@ function playCard(state, instanceId) {
   return { ok: true };
 }
 
-function attack(state, attackerId, targetId) {
+function attack(state, attackerId, targetId, trace) {
   const player = state.player;
   const attacker = player.field.find((row) => row.instanceId === attackerId);
   if (!attacker || attacker.type !== 'action') return fail('bad_card');
@@ -539,6 +643,14 @@ function attack(state, attackerId, targetId) {
           ? stampSwing(taxed.attack === row.attack ? row : { ...row, attack: taxed.attack })
           : row
       ));
+      emit(trace, {
+        kind: 'trap',
+        side: 'player',
+        trap: snap(trap),
+        attacker: snap(attacker),
+        damage: amount,
+        interest: taxed.attack !== attacker.attack ? (trap.interest || 0) : 0,
+      });
     } else {
       const dmg = effectiveAttack(attacker, player.field, { health: player.hp }) + (state.rule.damage || 0);
       state.opponent.hp = Math.max(0, state.opponent.hp - dmg);
@@ -546,6 +658,7 @@ function attack(state, attackerId, targetId) {
       player.field = player.field.map((row) => (
         row.instanceId === attacker.instanceId ? stampSwing(row) : row
       ));
+      emit(trace, { kind: 'face', side: 'player', attacker: snap(attacker), dmg });
     }
     player.momentum = Math.min(MOMENTUM_MAX, player.momentum + 3);
   } else if (struck) {
@@ -563,6 +676,15 @@ function attack(state, attackerId, targetId) {
       row.instanceId === attacker.instanceId ? stampSwing(row) : row
     ));
     player.momentum = Math.min(MOMENTUM_MAX, player.momentum + 2);
+    emit(trace, {
+      kind: 'hit',
+      side: 'player',
+      attacker: snap(attacker),
+      target: snap(struck),
+      dmg: hit.dmg,
+      overkill: hit.overkill || 0,
+      survivor: snap(hit.survivor),
+    });
   }
   dead(state);
   return { ok: true, targetId: rolled };
@@ -581,8 +703,11 @@ function accept(state, intent) {
  * Apply one player intent. Does not mutate `state`.
  * Intents: mulligan `{t, toss}`, play `{t, i}`, attack `{t, a, g}`,
  * rally `{t}`, end `{t}`, concede `{t}`.
+ *
+ * `trace`, when given, collects presentation events. The returned state and
+ * the hash stay the same either way: the verifier never passes a trace.
  */
-export function applyHouseIntent(state, intent) {
+function stepHouseIntent(state, intent, trace) {
   if (!state || state.phase === 'over') return fail('closed');
   if (!intent || typeof intent.t !== 'string') return fail('illegal');
   if (state.actions.length >= HOUSE_MAX_ACTIONS) return fail('long');
@@ -594,7 +719,7 @@ export function applyHouseIntent(state, intent) {
     next.player.hand = dealt.hand;
     next.player.deck = dealt.deck;
     next.phase = 'main';
-    drawFor(next, 'player');
+    drawFor(next, 'player', trace);
     if (next.phase !== 'over') next.phase = 'main';
     return accept(next, { t: 'mulligan', toss: [...toss] });
   }
@@ -609,15 +734,19 @@ export function applyHouseIntent(state, intent) {
     }
     next.player.field = rallyField(next.player.field);
     next.player.momentum = 0;
+    emit(trace, {
+      kind: 'rally',
+      ids: next.player.field.filter((card) => card.type === 'action').map((card) => card.instanceId),
+    });
     return accept(next, { t: 'rally' });
   }
   if (intent.t === 'play') {
-    const played = playCard(next, intent.i);
+    const played = playCard(next, intent.i, trace);
     if (!played.ok) return played;
     return accept(next, { t: 'play', i: intent.i });
   }
   if (intent.t === 'attack') {
-    const swung = attack(next, intent.a, intent.g);
+    const swung = attack(next, intent.a, intent.g, trace);
     if (!swung.ok) return swung;
     const logged = { t: 'attack', a: intent.a, g: swung.targetId || intent.g };
     return accept(next, logged);
@@ -628,13 +757,27 @@ export function applyHouseIntent(state, intent) {
       const gained = Math.min(tip, PLAYER_MAX - next.player.hp);
       next.player.hp = Math.min(PLAYER_MAX, next.player.hp + tip);
       next.stats.healingDone += gained;
+      emit(trace, { kind: 'playerTabHeal', gained });
     }
     next.player.field = readyCreatures(next.player.field);
-    if (!dead(next)) runOpponent(next);
-    if (next.phase !== 'over') beginPlayerTurn(next);
+    emit(trace, { kind: 'opponentTurn' });
+    if (!dead(next)) runOpponent(next, trace);
+    emit(trace, { kind: 'playerTurn' });
+    if (next.phase !== 'over') beginPlayerTurn(next, trace);
     return accept(next, { t: 'end' });
   }
   return fail('illegal');
+}
+
+export function applyHouseIntent(state, intent) {
+  return stepHouseIntent(state, intent, null);
+}
+
+/** Same step as `applyHouseIntent`, plus the events the board draws and logs. */
+export function traceHouseIntent(state, intent) {
+  const events = [];
+  const step = stepHouseIntent(state, intent, events);
+  return { ...step, events };
 }
 
 /** Replay a log from the deal. The first illegal intent rejects the rest. */

@@ -30,7 +30,8 @@ import { MODIFIERS, liveNightlyStreak, nightlyReturn } from '@/lib/dailyFight';
 import { syncBattleResult, syncPlayerLevel } from '../../utils/supabaseClient';
 import { closeRewardTicket } from '@/lib/packSync';
 import { armRewardTicket, createRewardSlot, settleRewardTicket } from '@/lib/rewardTicket';
-import { applyHouseIntent, createHouseFight, walkAwayLog } from '@/lib/houseBattle';
+import { applyHouseIntent, createHouseFight, traceHouseIntent, walkAwayLog } from '@/lib/houseBattle';
+import { feelHouseEvents, splitEndTrace } from '@/lib/houseFeel';
 import { capSwings, difficultyProfile, engineFromDeal, fatigueDue, HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
 import { consumeHouseDeal, requestVerifiedHouseDeal, verifyHouseResult } from '@/lib/houseClient';
 import { ladderResultPath } from '@/lib/ladderDeal';
@@ -1926,10 +1927,22 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     battleStatsRef.current = { ...fight.stats };
   };
 
+  const applyHouseFeel = (feel, { keepSlip = false } = {}) => {
+    feel.logs.forEach(addToBattleLog);
+    if (feel.fx.length) pushFx(feel.fx.filter((event) => event.card || event.face));
+    feel.sounds.forEach((name) => playSound(name));
+    feel.recap.forEach((line) => { recapRef.current = pushRecap(recapRef.current, line); });
+    feel.mvp.forEach((row) => { mvpRef.current = tallyMvp(mvpRef.current, row); });
+    feel.tape.forEach((note) => noteHouse(note.s, note.g != null ? { t: note.t, c: note.c, g: note.g } : { t: note.t, c: note.c }));
+    feel.speak.forEach((key) => speak(key));
+    if (feel.toast) toast(feel.toast);
+    if (!keepSlip) setTurnSlip(feel.slip);
+  };
+
   const playCard = (card) => {
     if (fightRef.current) {
       if (currentTurn !== 'player' || phase !== 'main' || gameOver) return;
-      const step = applyHouseIntent(fightRef.current, { t: 'play', i: card.instanceId });
+      const step = traceHouseIntent(fightRef.current, { t: 'play', i: card.instanceId });
       if (!step.ok) {
         if (step.reason === 'energy') {
           toast({ title: 'Tapped out', description: `${card.name} costs ${effectiveCost(card, playerField)} energy`, variant: 'destructive' });
@@ -1944,10 +1957,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       }
       fightRef.current = step.state;
       publishFight(step.state);
-      noteHouse('a', { t: 'play', c: card.id });
-      playSound('cardPlay');
-      addToBattleLog(`Played ${card.name}${card.ability && card.ability !== 'none' ? ` (${card.ability})` : ''}`);
-      recapRef.current = pushRecap(recapRef.current, `Played ${card.name}`);
+      applyHouseFeel(feelHouseEvents(step.events, { line: boardLine, playerSlip: turnSlip }));
       if (card.ability && card.ability !== 'none') {
         dismissToasts();
         setShowAbilityPopup({ name: card.name, ability: card.ability });
@@ -2211,7 +2221,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     if (fightRef.current) {
       if (!selectedCard || !targetingMode) return;
       const attacker = playerField.find((row) => row.instanceId === selectedCard.instanceId) || selectedCard;
-      const step = applyHouseIntent(fightRef.current, {
+      const step = traceHouseIntent(fightRef.current, {
         t: 'attack',
         a: attacker.instanceId,
         g: attacker.ability === 'blackout' ? undefined : target.instanceId,
@@ -2223,8 +2233,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       }
       fightRef.current = step.state;
       publishFight(step.state);
-      playSound('attack');
-      noteHouse('a', { t: 'hit', c: attacker.id, g: target.id });
+      applyHouseFeel(feelHouseEvents(step.events, { line: boardLine, playerSlip: turnSlip }));
       cancelTargeting();
       finishFirstFight();
       if (viaKeys(e)) refocusRef.current = { kind: 'attack' };
@@ -2334,7 +2343,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     if (fightRef.current) {
       if (!selectedCard || !targetingMode) return;
       const attacker = playerField.find((row) => row.instanceId === selectedCard.instanceId) || selectedCard;
-      const step = applyHouseIntent(fightRef.current, { t: 'attack', a: attacker.instanceId, g: 'face' });
+      const step = traceHouseIntent(fightRef.current, { t: 'attack', a: attacker.instanceId, g: 'face' });
       if (!step.ok) {
         if (step.reason === 'blocked') {
           toast({ title: 'Goons first', description: `${OPPONENT_NAME}'s goons are in the way. Deal with them first.`, variant: 'destructive' });
@@ -2345,8 +2354,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       }
       fightRef.current = step.state;
       publishFight(step.state);
-      playSound('attack');
-      noteHouse('a', { t: 'face', c: attacker.id });
+      applyHouseFeel(feelHouseEvents(step.events, { line: boardLine, playerSlip: turnSlip }));
       cancelTargeting();
       finishFirstFight();
       if (viaKeys(e)) refocusRef.current = { kind: 'attack' };
@@ -2450,20 +2458,37 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     if (fightRef.current) {
       if (currentTurn !== 'player' || phase !== 'main' || gameOver) return;
       if (viaKeys(e)) refocusRef.current = { kind: 'turn' };
-      const step = applyHouseIntent(fightRef.current, { t: 'end' });
+      const step = traceHouseIntent(fightRef.current, { t: 'end' });
       if (!step.ok) return;
       fightRef.current = step.state;
+      const parts = splitEndTrace(step.events);
+      const beforeFeel = feelHouseEvents(parts.before, { line: boardLine, playerSlip: turnSlip });
+      applyHouseFeel(beforeFeel);
       setCurrentTurn('opponent');
       setPhase('end');
+      addToBattleLog(slipLine(beforeFeel.slip));
+      addToBattleLog(boardLine('endTurn'));
       noteHouse('a', { t: 'end' });
       const dealtId = gameId;
       safeTimeout(() => {
+        const foeFeel = feelHouseEvents(parts.opponent, { line: boardLine, foeSlip: emptySlip() });
+        applyHouseFeel(foeFeel, { keepSlip: true });
+        foeSlipRef.current = foeFeel.foeSlip;
         publishFight(step.state);
         if (step.state.phase === 'over') return;
+        const afterFeel = feelHouseEvents(parts.after, { line: boardLine, playerSlip: emptySlip() });
+        applyHouseFeel(afterFeel, { keepSlip: true });
         setCurrentTurn('player');
+        setTurnSlip(emptySlip());
         setTurnCount(step.state.turn);
         lastDrawRef.current = `${dealtId}-${step.state.turn}`;
         setPhase('draw');
+        const summary = foeLine(foeSlipRef.current, brawlRef.current?.rivalName || OPPONENT_NAME);
+        setFoeNote(summary);
+        addToBattleLog(summary);
+        addToBattleLog(boardLine('yourTurn'));
+        noteHouse('b', { t: 'end' });
+        noteBooth(addToBattleLog, lastBoothRef);
         safeTimeout(() => setPhase('main'), 500);
       }, 1000);
       return;
@@ -2500,12 +2525,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const rally = () => {
     if (fightRef.current) {
       if (currentTurn !== 'player' || gameOver) return;
-      const step = applyHouseIntent(fightRef.current, { t: 'rally' });
+      const step = traceHouseIntent(fightRef.current, { t: 'rally' });
       if (!step.ok) return;
       fightRef.current = step.state;
       publishFight(step.state);
-      playSound('heal');
-      addToBattleLog('RALLY! Your teddies scream something unprintable — +1 attack, fully restuffed!');
+      applyHouseFeel(feelHouseEvents(step.events, { line: boardLine, playerSlip: turnSlip }));
       return;
     }
     if (currentTurn !== 'player' || gameOver || !canRally({ momentum: playerMomentum, field: playerField })) return;
@@ -2780,6 +2804,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
             faceDamage += overkill;
             killedPlayerCreature = true;
             logs.push(`${card.name} UNSTUFFED ${target.name}${overkill > 0 ? ` — ${overkill} trampled into your beans` : ''}`);
+            noteHouse('b', { t: 'hit', c: card.id, g: target.id });
           }
           const aside = hitAside({
             attacker: card.name, target: target.name, killed: !survivor, overkill, dmg, foe: 'you',

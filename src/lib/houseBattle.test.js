@@ -9,7 +9,7 @@ import { MODIFIERS } from '@/lib/dailyFight';
 import { houseRuleById } from '@/lib/houseRules';
 import { playerEnergyForTurn } from '@/components/GameBoard/turn';
 import {
-  HOUSE_BATTLE_XP, applyHouseIntent, createHouseFight, houseHash, housePayout, replayHouseFight, walkAwayLog,
+  HOUSE_BATTLE_XP, applyHouseIntent, createHouseFight, houseHash, housePayout, replayHouseFight, traceHouseIntent, walkAwayLog,
 } from '@/lib/houseBattle';
 
 const body = (id, attack, defense, ability = 'none', cost = 1) => ({
@@ -58,6 +58,25 @@ describe('house fight replay', () => {
     const replay = replayHouseFight(setup(), actions);
     expect(replay.ok).toBe(true);
     expect(replay.hash).toBe(houseHash(ended.state));
+  });
+
+  it('traces a step without changing the hash the verifier reads', () => {
+    let state = createHouseFight(setup());
+    const kept = applyHouseIntent(state, { t: 'mulligan', toss: [] });
+    const tracedKeep = traceHouseIntent(state, { t: 'mulligan', toss: [] });
+    expect(houseHash(tracedKeep.state)).toBe(houseHash(kept.state));
+    expect(tracedKeep.events.some((event) => event.kind === 'draw' || event.kind === 'fatigue')).toBe(true);
+    state = kept.state;
+    const card = state.player.hand.find((row) => row.ability === 'rush');
+    const played = applyHouseIntent(state, { t: 'play', i: card.instanceId });
+    const tracedPlay = traceHouseIntent(state, { t: 'play', i: card.instanceId });
+    expect(houseHash(tracedPlay.state)).toBe(houseHash(played.state));
+    expect(tracedPlay.events.some((event) => event.kind === 'play' && event.side === 'player')).toBe(true);
+    const ended = applyHouseIntent(played.state, { t: 'end' });
+    const tracedEnd = traceHouseIntent(played.state, { t: 'end' });
+    expect(houseHash(tracedEnd.state)).toBe(houseHash(ended.state));
+    expect(tracedEnd.events.some((event) => event.kind === 'opponentTurn')).toBe(true);
+    expect(tracedEnd.state.actions).toEqual(ended.state.actions);
   });
 
   it('leaves the state it was given alone, down to the cards in it', () => {

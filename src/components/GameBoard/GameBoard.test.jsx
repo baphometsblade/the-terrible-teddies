@@ -1914,8 +1914,11 @@ describe('seeded house fight', () => {
     const play = container.querySelector('[aria-label="Play Nightcap Ned"]');
     expect(play).not.toBeNull();
     await act(async () => { play.click(); });
+    expect(container.querySelector('[role="log"]')?.textContent).toMatch(/Played Nightcap Ned/);
     await act(async () => { button('End Turn').click(); });
     await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 1700); }); });
+    expect(container.querySelector('[role="log"]')?.textContent).toMatch(/Chuck/);
+    expect(container.querySelector('[role="log"]')?.textContent).toMatch(/Drew |skipped draw|Fatigue|Your turn/);
 
     const yours = meter('Your health');
     const chuck = meter('Chuck health');
