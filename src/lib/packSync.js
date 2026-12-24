@@ -44,8 +44,14 @@ async function withSession(run) {
   }
 }
 
-/** A server ticket for the house or practice fight that is about to start. */
-export const issueRewardTicket = (kind) => withSession(async () => {
+/**
+ * A server ticket for the house or practice fight that is about to start.
+ * `forUserId` is the account the fight was dealt for: another session here
+ * must not open a ticket on that account's books.
+ */
+export const issueRewardTicket = (kind, forUserId = null) => withSession(async () => {
+  const { data: sessionData } = await supabase.auth.getSession();
+  if (!sessionIsFor(sessionData?.session, forUserId)) return null;
   const { data, error } = await supabase.rpc('issue_reward_ticket', { p_kind: kind });
   if (error || !data?.ticket_id) return null;
   return data;

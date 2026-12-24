@@ -1387,10 +1387,12 @@ the board's own rules do:** its attack, direct attack and End Turn branches draw
 the table from the engine's state and play the sound, but write no line of the
 battle log, float no numbers and tally no recap, and no night is recorded for
 "Watch it back" (the engine returns state, not events, and its state is what the
-hash covers), so a screen reader hears nothing from the log region for them; a
-`sync_battle_result` result is also skipped while the player's latest ticket
-holds a locked deal, so a fight the board then plays on its own rules (the server
-could not be reached) is not counted on the account. Both are open. `src/lib/houseSim.js`
+hash covers), so a screen reader hears nothing from the log region for them.
+That log gap is still open. A fight the board deals itself now opens a ticket
+with no locked deal (`issueFallbackHouseTicket`), after closing any deal that
+arrived too late, so `sync_battle_result` can count it: the previous locked
+ticket would otherwise stay the latest row and the account would write nothing.
+`src/lib/houseSim.js`
 (`node scripts/house-sim.mjs [fights] [seed0]`) plays seeded fights on the real
 house engine with two scripted policies and prints win rates by difficulty;
 `houseSim.test.js` keeps the new-player Easy win rate from falling back under

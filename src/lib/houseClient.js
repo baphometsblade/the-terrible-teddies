@@ -11,6 +11,7 @@ import {
 } from '@/lib/rewardTicket';
 import { claimVerifiedFightBonus } from '@/lib/coinGrantClient';
 import { sessionIsFor } from '@/lib/gemCharge';
+import { closeRewardTicket, issueRewardTicket } from '@/lib/packSync';
 import { LEGACY_WAVE } from '@/data/legacyWave';
 
 // How many waiting results each account keeps on this device.
@@ -24,6 +25,13 @@ const retryWait = (tries) => Math.min(REWARD_RETRY_MS * 2 ** (tries - 1), RETRY_
 export const DEAL_WAIT_MS = 8000;
 
 let inflight = null;
+// A house deal the board stopped waiting for. The invoke can still lock a
+// ticket after that; leaving it open makes the fallback fight's result a
+// no-op on the account (sync_battle_result skips while the latest ticket
+// holds a locked deal).
+let lateDeal = null;
+
+const lockedDeal = (ticket) => Boolean(ticket?.deal?.opponent_ids);
 
 // Says whether the browser took it. Private mode and a full disk refuse.
 function writeQueue(rows) {
@@ -88,7 +96,9 @@ export function requestVerifiedHouseDeal(input, forUserId = null) {
     }
     // `waves` tells the server which card waves this page can draw.
     const deal = invoke({ op: 'issue', waves: [LEGACY_WAVE], ...input }, forUserId);
-    return input?.kind === 'ladder' || await endsWithin(deal, DEAL_WAIT_MS) ? deal : null;
+    if (input?.kind === 'ladder' || await endsWithin(deal, DEAL_WAIT_MS)) return deal;
+    lateDeal = { forUserId, promise: deal };
+    return null;
   })().catch(() => null).then((deal) => {
     if (!deal?.ticket_id && inflight === asked) inflight = null;
     return deal;
@@ -98,6 +108,45 @@ export function requestVerifiedHouseDeal(input, forUserId = null) {
 
 export function consumeHouseDeal() {
   if (inflight) inflight.consumed = true;
+}
+
+/** Drop a late deal the board will never close. Tests use this after a hang. */
+export function dropLateHouseDeal() {
+  lateDeal = null;
+}
+
+/**
+ * Close a house deal that arrived after the board gave up waiting. The
+ * fallback fight is not that deal, so the ticket must not stay the latest
+ * locked row.
+ */
+export async function closeLateHouseDeal(forUserId = null) {
+  const pending = lateDeal;
+  if (!pending) return null;
+  if (forUserId && pending.forUserId && pending.forUserId !== forUserId) return null;
+  lateDeal = null;
+  const issued = await pending.promise.catch(() => null);
+  if (issued?.ticket_id) await closeRewardTicket(issued.ticket_id);
+  return issued;
+}
+
+/**
+ * A ticket with no locked deal, so a fight the board dealt itself can still
+ * be counted. The verified path is skipped when the function is down, the
+ * deal is late, or the last result is still being sent; without a newer
+ * unlocked ticket the previous locked deal stays the latest row and
+ * sync_battle_result writes nothing.
+ */
+export async function issueFallbackHouseTicket(kind, forUserId = null) {
+  await closeLateHouseDeal(forUserId);
+  let ticket = await issueRewardTicket(kind, forUserId);
+  // issue_reward_ticket hands back an open ticket from the last 15 seconds,
+  // including a locked deal this board never played.
+  if (lockedDeal(ticket) && ticket.ticket_id) {
+    await closeRewardTicket(ticket.ticket_id);
+    ticket = await issueRewardTicket(kind, forUserId);
+  }
+  return lockedDeal(ticket) ? null : ticket;
 }
 
 function remember(ticketId, actions, owner) {

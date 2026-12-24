@@ -40,6 +40,7 @@ vi.mock('@/lib/houseClient', () => ({
     houseDeal.askedFor.push(forUserId);
     return Promise.resolve(houseDeal.current);
   },
+  issueFallbackHouseTicket: () => Promise.resolve(null),
   consumeHouseDeal: () => {},
   verifyHouseResult: (...args) => {
     houseDeal.verified.push(args);

@@ -28,11 +28,11 @@ import { applyMulligan, mulliganKeptLine, mulliganOpponentDeck, mulliganOpponent
 import { anchorCoachTarget } from '@/lib/coachAnchor';
 import { MODIFIERS, liveNightlyStreak, nightlyReturn } from '@/lib/dailyFight';
 import { syncBattleResult, syncPlayerLevel } from '../../utils/supabaseClient';
-import { closeRewardTicket } from '@/lib/packSync';
+import { closeRewardTicket, syncPackWin } from '@/lib/packSync';
 import { armRewardTicket, createRewardSlot, settleRewardTicket } from '@/lib/rewardTicket';
 import { applyHouseIntent, createHouseFight, walkAwayLog } from '@/lib/houseBattle';
 import { capSwings, difficultyProfile, engineFromDeal, fatigueDue, HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
-import { consumeHouseDeal, requestVerifiedHouseDeal, verifyHouseResult } from '@/lib/houseClient';
+import { consumeHouseDeal, issueFallbackHouseTicket, requestVerifiedHouseDeal, verifyHouseResult } from '@/lib/houseClient';
 import { ladderResultPath } from '@/lib/ladderDeal';
 import { OPPONENT_GOONS } from '@/data/opponentRoster';
 import { OPPONENT_ENERGY_BY_DIFFICULTY } from '../../utils/opponentAI';
@@ -1545,6 +1545,17 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       closeRewardTicket(issued.ticket_id).catch(() => {});
     }
     if (cancel) return;
+    // The verified deal did not land. Open a ticket with no locked deal so
+    // this fight can still be counted: the previous locked ticket would
+    // otherwise stay the latest row, and the account would write nothing.
+    if (!brawlSpec) {
+      await armRewardTicket(
+        rewardRef.current,
+        practiceRef.current ? 'practice' : 'house',
+        () => issueFallbackHouseTicket(practiceRef.current ? 'practice' : 'house', ownerUserId),
+      );
+    }
+    if (cancel) return;
     // No locked deal. A saved deck is piloted at normal on the live engine
     // (version 2: energy, fatigue onset, and the swing cap below), whatever
     // the player has Chuck set to. A locked ticket never reaches here.
@@ -1744,7 +1755,15 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           battleStatsRef.current.cardsPlayed,
           battleStatsRef.current.damageTaken
         );
-        settleRewardTicket(rewardRef.current, true, (id) => verifyHouseResult(id, fightRef.current?.actions || [], dealtForRef.current), closeRewardTicket).catch(() => {});
+        const verifiedWin = Boolean(fightRef.current?.ticketId);
+        settleRewardTicket(
+          rewardRef.current,
+          true,
+          (id) => (verifiedWin
+            ? verifyHouseResult(id, fightRef.current?.actions || [], dealtForRef.current)
+            : syncPackWin(id)),
+          closeRewardTicket,
+        ).catch(() => {});
         settleOneMore(true);
         const { coinsGain } = result;
         setBattleRewards(rewardsFrom(result, battleStatsRef.current));
