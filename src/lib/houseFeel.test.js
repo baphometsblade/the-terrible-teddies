@@ -90,6 +90,45 @@ describe('feel of a dealt fight', () => {
     expect(feelHouseEvents(tabbed.events).toast).toBeNull();
   });
 
+  it('floats a top-up onto the wounded glasses, not only the face', () => {
+    const start = dealt();
+    const hurt = {
+      ...body('hurt', 2, 4),
+      instanceId: 'hurt-glass',
+      currentHp: 1,
+      summoningSick: false,
+    };
+    const top = {
+      id: 'top', name: 'Top-Up', attack: 0, defense: 0, type: 'special',
+      cost: 1, ability: 'none', effect: 'topUp', amount: 2, rarity: 'uncommon',
+      instanceId: 'top-1',
+    };
+    start.player.hand = [top, ...start.player.hand.slice(1)];
+    start.player.energy = 10;
+    start.player.hp = 28;
+    start.player.field = [hurt];
+    const played = traceHouseIntent(start, { t: 'play', i: top.instanceId });
+    expect(played.ok).toBe(true);
+    const feel = feelHouseEvents(played.events);
+    expect(feel.logs.some((line) => line.includes('+2 HP') && !line.includes('for you'))).toBe(true);
+    expect(feel.fx.some((event) => event.face === 'player' && event.text === '+2')).toBe(true);
+    expect(feel.fx.some((event) => event.card === 'hurt-glass' && event.tone === 'heal' && event.text === '+2')).toBe(true);
+  });
+
+  it('floats Chuck\'s bar heal and the glasses he topped', () => {
+    const feel = feelHouseEvents([{
+      kind: 'special',
+      side: 'opponent',
+      card: { id: 'top', name: 'Top-Up' },
+      log: 'Top-Up tops the table. +2 HP, 2 across the glasses.',
+      healed: 2,
+      fieldFx: [{ card: 'his-glass', tone: 'heal', text: '+2' }],
+    }]);
+    expect(feel.fx.some((event) => event.face === 'opponent' && event.tone === 'heal' && event.text === '+2')).toBe(true);
+    expect(feel.fx.some((event) => event.card === 'his-glass' && event.text === '+2')).toBe(true);
+    expect(feel.foeSlip.healed).toBe(2);
+  });
+
   it('still toasts a bar special that did nothing', () => {
     const start = dealt();
     const orders = {

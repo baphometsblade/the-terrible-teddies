@@ -95,6 +95,34 @@ describe('house fight replay', () => {
     expect(houseHash(tracedPlay.state)).toBe(houseHash(played.state));
     expect(tracedPlay.events.find((event) => event.kind === 'special')?.energyCut).toBe(2);
 
+    const top = {
+      id: 'top', name: 'Top-Up', attack: 0, defense: 0, type: 'special',
+      cost: 1, ability: 'none', effect: 'topUp', amount: 2, rarity: 'uncommon',
+      instanceId: 'top-hash',
+    };
+    const topped = {
+      ...played.state,
+      player: {
+        ...played.state.player,
+        energy: 10,
+        hp: 28,
+        hand: [top],
+        field: [{
+          ...body('hurt', 2, 4),
+          instanceId: 'hurt-hash',
+          currentHp: 1,
+          summoningSick: false,
+        }],
+      },
+    };
+    const plainTop = applyHouseIntent(topped, { t: 'play', i: top.instanceId });
+    const tracedTop = traceHouseIntent(topped, { t: 'play', i: top.instanceId });
+    expect(plainTop.ok).toBe(true);
+    expect(houseHash(tracedTop.state)).toBe(houseHash(plainTop.state));
+    expect(tracedTop.events.find((event) => event.kind === 'special')?.fieldFx).toEqual([
+      { card: 'hurt-hash', tone: 'heal', text: '+2' },
+    ]);
+
     const ready = {
       ...played.state,
       player: {

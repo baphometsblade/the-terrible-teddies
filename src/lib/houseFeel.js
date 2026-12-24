@@ -88,6 +88,7 @@ export function feelHouseEvents(events, {
           foeRound = noteHeal(foeRound, event.healed);
           sounds.push('heal');
         }
+        if (event.fieldFx?.length) fx.push(...event.fieldFx);
         continue;
       }
       if (event.log) {
@@ -98,6 +99,7 @@ export function feelHouseEvents(events, {
           sounds.push('heal');
         }
         if (event.drawn > 0) sounds.push('draw');
+        if (event.fieldFx?.length) fx.push(...event.fieldFx);
         if (!event.healed && !event.topped && !event.buff && !event.drawn && !event.energyCut && !event.due) {
           toast = { title: 'Already fully stuffed', description: event.log };
         }

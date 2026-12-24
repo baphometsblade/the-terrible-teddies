@@ -11,7 +11,7 @@ import { playSound as playSoundEffect } from '@/utils/sounds';
 import { useGameStore, ALL_CARDS } from '../../stores/gameStore';
 import { celebrate } from '@/lib/celebrate';
 import { resolveCreatureHit, rallyField, effectiveCost, effectiveAttack, canAttack, canSwingFace, readyCreatures, gainedFuryStack, getValidTargets, describeBlockedTarget, describeCantAttack, attackAuraNote, pickBlackoutTarget, stampSwing } from '../../utils/battleUtils';
-import { applyInterest, commitBarSpecial, energyAfterCut, payTab, playPlainSpecial, pourExtra, tabTip } from '@/lib/barService';
+import { applyInterest, barFieldFx, commitBarSpecial, energyAfterCut, payTab, playPlainSpecial, pourExtra, tabTip } from '@/lib/barService';
 import { resolveArrival } from '@/lib/arrivals';
 import { pickQuip, startPoolFor, OPPONENT_NAME } from '../../utils/teddyTalk';
 import { pickResultCopy, RESULT_TITLES, RESULT_SUBLINES } from '../../utils/resultLines';
@@ -2114,6 +2114,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         playSound('heal');
       }
       if (bar.topped > 0 || bar.buff > 0) setPlayerField(bar.field);
+      const glasses = barFieldFx(playerField, bar.field);
+      if (glasses.length) pushFx(glasses);
       if (bar.drawn > 0) {
         setPlayerHand(bar.hand);
         setPlayerDeck(bar.deck);
@@ -2656,6 +2658,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       // cut-off, a tab) and the plain ones (a heal, a draw, a buff), which
       // had no resolver here at all and so landed on his table as creatures
       // with no health. A card that is not a special falls through as a body.
+      const beforeField = opponentSide.field;
       const committed = playPlainSpecial(opponentSide, c) || commitBarSpecial(opponentSide, c);
       if (!committed) {
         bodies.push(c);
@@ -2669,7 +2672,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       };
       if (committed.energyCut) barRef.current.playerCut += committed.energyCut;
       if (committed.due) barRef.current.opponentTab += committed.due;
-      if (committed.healed) foeSlipRef.current = noteHeal(foeSlipRef.current, committed.healed);
+      if (committed.healed) {
+        foeSlipRef.current = noteHeal(foeSlipRef.current, committed.healed);
+        pushFx([{ face: 'opponent', tone: 'heal', text: `+${committed.healed}` }]);
+        playSound('heal');
+      }
+      const glasses = barFieldFx(beforeField, committed.field);
+      if (glasses.length) pushFx(glasses);
       addToBattleLog(committed.log);
     }
     let wavePlayer = readyCreatures(playerField);

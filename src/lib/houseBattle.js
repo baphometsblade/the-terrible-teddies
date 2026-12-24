@@ -13,7 +13,7 @@ import {
 } from '../utils/battleUtils.js';
 import { resolveArrival } from './arrivals.js';
 import {
-  applyInterest, commitBarSpecial, energyAfterCut, payTab, playPlainSpecial, pourExtra, tabTip,
+  applyInterest, barFieldFx, commitBarSpecial, energyAfterCut, payTab, playPlainSpecial, pourExtra, tabTip,
 } from './barService.js';
 import { fatigueForEmptyDraw } from './fatigue.js';
 import { bossMends, houseRuleById, BOSS_CARD, BOSS_HEAL } from './houseRules.js';
@@ -341,6 +341,8 @@ function runOpponent(state, trace) {
       healed: committed.healed || 0,
       drawn: committed.drawn || 0,
       buff: committed.buff || 0,
+      topped: committed.topped || 0,
+      fieldFx: barFieldFx(side.field, committed.field),
     });
     side = {
       ...side,
@@ -513,6 +515,7 @@ function playSpecial(state, card, trace) {
     handRoom: Math.max(0, MAX_HAND_SIZE - hand.length),
   }, card);
   if (bar) {
+    const beforeField = player.field;
     player.hp = bar.health;
     player.field = bar.field;
     player.deck = bar.deck;
@@ -531,6 +534,7 @@ function playSpecial(state, card, trace) {
       topped: bar.topped || 0,
       energyCut: bar.energyCut || 0,
       due: bar.due || 0,
+      fieldFx: barFieldFx(beforeField, bar.field),
     });
     return;
   }

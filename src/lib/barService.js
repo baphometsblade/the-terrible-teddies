@@ -76,7 +76,10 @@ export const playBarSpecial = (card, state = {}) => {
         field: poured.field,
         topped: poured.topped,
         log: face.healed || poured.topped
-          ? `${card.name} tops the table. +${face.healed} for you, ${poured.topped} across the glasses.`
+          ? `${card.name} tops the table. ${[
+            face.healed ? `+${face.healed} HP` : null,
+            poured.topped ? `${poured.topped} across the glasses` : null,
+          ].filter(Boolean).join(', ')}.`
           : `${card.name} did nothing. Everyone was already full.`,
       };
     }
@@ -98,7 +101,7 @@ export const playBarSpecial = (card, state = {}) => {
           ? (desperate
             ? `${card.name}. Last call, so the round is real. +${face.healed} HP, and the table hits harder.`
             : `${card.name}. Not last call yet. +${face.healed} HP, and he waters it.`)
-          : `${card.name} did nothing. You were already full, and the lights were not up.`,
+          : `${card.name} did nothing. Already full, and the lights were not up.`,
       };
     }
     case 'cutOff':
@@ -235,6 +238,24 @@ export const payTab = (health, due) => {
   const before = Math.max(0, Number(health) || 0);
   const paid = Math.min(before, bill);
   return { health: before - paid, paid };
+};
+
+/**
+ * Floating numbers for glasses a bar special topped or pumped.
+ * The face heal is floated by the board itself; this is only the table.
+ */
+export const barFieldFx = (before, after) => {
+  const prev = new Map((before || []).map((card) => [card?.instanceId, card]));
+  const fx = [];
+  for (const card of after || []) {
+    const was = prev.get(card?.instanceId);
+    if (!was || card?.type !== 'action') continue;
+    const hpGain = (card.currentHp ?? card.defense ?? 0) - (was.currentHp ?? was.defense ?? 0);
+    if (hpGain > 0) fx.push({ card: card.instanceId, tone: 'heal', text: `+${hpGain}` });
+    const atkGain = (card.attack || 0) - (was.attack || 0);
+    if (atkGain > 0) fx.push({ card: card.instanceId, tone: 'buff', text: `+${atkGain}` });
+  }
+  return fx;
 };
 
 /** The swinging bear loses attack when the trap collects interest. */
