@@ -91,7 +91,7 @@ export function feelHouseEvents(events, {
           sounds.push('heal');
         }
         if (event.drawn > 0) sounds.push('draw');
-        if (!event.healed && !event.topped && !event.buff && !event.drawn) {
+        if (!event.healed && !event.topped && !event.buff && !event.drawn && !event.energyCut && !event.due) {
           toast = { title: 'Already fully stuffed', description: event.log };
         }
         continue;
@@ -136,6 +136,7 @@ export function feelHouseEvents(events, {
       (event.logs || []).forEach(say);
       if (event.healing > 0) {
         fx.push({ face: event.side === 'player' ? 'player' : 'opponent', tone: 'heal', text: `+${event.healing}` });
+        if (event.side === 'opponent') foeRound = noteHeal(foeRound, event.healing);
       }
       if (event.damage > 0) {
         fx.push({
@@ -240,6 +241,7 @@ export function feelHouseEvents(events, {
 
     if (event.kind === 'face' && event.attacker) {
       const dmg = event.dmg || 0;
+      const killed = !!event.killed;
       fx.push({ card: event.attacker.instanceId, strike: true });
       sounds.push('attack');
       if (event.side === 'player') {
@@ -251,12 +253,12 @@ export function feelHouseEvents(events, {
         if (dmg > 0) {
           fx.push(markHit(
             { face: 'opponent', hit: true, tone: 'damage', text: `−${dmg}` },
-            { dmg, killed: false, overkill: 0 },
+            { dmg, killed, overkill: 0 },
           ));
         }
         say(`${event.attacker.name} decked ${foe} in the face for ${dmg}!`);
         const aside = hitAside({
-          attacker: event.attacker.name, dmg, killed: false, face: true, foe,
+          attacker: event.attacker.name, dmg, killed, face: true, foe,
         });
         if (aside) say(aside);
         if (dmg >= 4) speak.push('oppTakesFaceHit');
@@ -267,11 +269,11 @@ export function feelHouseEvents(events, {
         if (dmg > 0) {
           fx.push(markHit(
             { face: 'player', hit: true, tone: 'damage', text: `−${dmg}` },
-            { dmg, killed: false, overkill: 0 },
+            { dmg, killed, overkill: 0 },
           ));
         }
         const aside = hitAside({
-          attacker: event.attacker.name, dmg, killed: false, face: true, foe: 'You',
+          attacker: event.attacker.name, dmg, killed, face: true, foe: 'You',
         });
         if (aside) say(aside);
         say(fillLine(pick(line, 'oppFace'), { attacker: event.attacker.name, dmg }));

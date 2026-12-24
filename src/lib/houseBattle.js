@@ -471,9 +471,16 @@ function runOpponent(state, trace) {
         interest: taxed.attack !== card.attack ? (trap.interest || 0) : 0,
       });
     } else {
+      const remaining = Math.max(0, state.player.hp - faceDamage);
       const dmg = effectiveAttack(card, aura, { health: foe.hp }) + (state.rule.damage || 0);
       faceDamage += dmg;
-      emit(trace, { kind: 'face', side: 'opponent', attacker: snap(card), dmg });
+      emit(trace, {
+        kind: 'face',
+        side: 'opponent',
+        attacker: snap(card),
+        dmg,
+        killed: dmg >= remaining,
+      });
     }
   }
   state.player.field = live;
@@ -522,6 +529,8 @@ function playSpecial(state, card, trace) {
       drawn: bar.drawn || 0,
       buff: bar.buff || 0,
       topped: bar.topped || 0,
+      energyCut: bar.energyCut || 0,
+      due: bar.due || 0,
     });
     return;
   }
@@ -652,13 +661,20 @@ function attack(state, attackerId, targetId, trace) {
         interest: taxed.attack !== attacker.attack ? (trap.interest || 0) : 0,
       });
     } else {
+      const hpBefore = state.opponent.hp;
       const dmg = effectiveAttack(attacker, player.field, { health: player.hp }) + (state.rule.damage || 0);
       state.opponent.hp = Math.max(0, state.opponent.hp - dmg);
       state.stats.damageDealt += dmg;
       player.field = player.field.map((row) => (
         row.instanceId === attacker.instanceId ? stampSwing(row) : row
       ));
-      emit(trace, { kind: 'face', side: 'player', attacker: snap(attacker), dmg });
+      emit(trace, {
+        kind: 'face',
+        side: 'player',
+        attacker: snap(attacker),
+        dmg,
+        killed: dmg >= hpBefore,
+      });
     }
     player.momentum = Math.min(MOMENTUM_MAX, player.momentum + 3);
   } else if (struck) {

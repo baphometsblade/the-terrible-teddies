@@ -57,4 +57,103 @@ describe('feel of a dealt fight', () => {
     const afterFeel = feelHouseEvents(parts.after);
     expect(afterFeel.logs.some((line) => /^Drew /.test(line) || /skipped draw/.test(line) || /Fatigue/.test(line))).toBe(true);
   });
+
+  it('does not toast a bar special that still changed the fight', () => {
+    const start = dealt();
+    const cut = {
+      id: 'cut', name: "You're Cut Off", attack: 0, defense: 0, type: 'special',
+      cost: 1, ability: 'none', effect: 'cutOff', amount: 2, rarity: 'uncommon',
+      instanceId: 'cut-1',
+    };
+    start.player.hand = [cut, ...start.player.hand.slice(1)];
+    start.player.energy = 10;
+    const played = traceHouseIntent(start, { t: 'play', i: cut.instanceId });
+    expect(played.ok).toBe(true);
+    const special = played.events.find((event) => event.kind === 'special');
+    expect(special.energyCut).toBe(2);
+    expect(feelHouseEvents(played.events).toast).toBeNull();
+
+    const tabStart = dealt();
+    const tab = {
+      id: 'tab', name: 'On the Tab', attack: 0, defense: 0, type: 'special',
+      cost: 1, ability: 'none', effect: 'onTab', amount: 2, rarity: 'common',
+      instanceId: 'tab-1',
+    };
+    tabStart.player.hand = [tab];
+    tabStart.player.energy = 10;
+    tabStart.player.deck = [];
+    const tabbed = traceHouseIntent(tabStart, { t: 'play', i: tab.instanceId });
+    expect(tabbed.ok).toBe(true);
+    const tabSpecial = tabbed.events.find((event) => event.kind === 'special');
+    expect(tabSpecial.due).toBe(2);
+    expect(tabSpecial.drawn).toBe(0);
+    expect(feelHouseEvents(tabbed.events).toast).toBeNull();
+  });
+
+  it('still toasts a bar special that did nothing', () => {
+    const start = dealt();
+    const orders = {
+      id: 'orders', name: 'Last Orders', attack: 0, defense: 0, type: 'special',
+      cost: 1, ability: 'none', effect: 'lastOrders', amount: 4, rarity: 'common',
+      instanceId: 'orders-1',
+    };
+    start.player.hand = [orders, ...start.player.hand.slice(1)];
+    start.player.energy = 10;
+    start.player.hp = 30;
+    const played = traceHouseIntent(start, { t: 'play', i: orders.instanceId });
+    expect(played.ok).toBe(true);
+    expect(feelHouseEvents(played.events).toast?.title).toBe('Already fully stuffed');
+  });
+
+  it('records an opponent arrival heal on the round slip', () => {
+    const feel = feelHouseEvents([{
+      kind: 'arrival',
+      side: 'opponent',
+      logs: ['Patch drew Nice. +3 HP.'],
+      healing: 3,
+      damage: 0,
+    }]);
+    expect(feel.foeSlip.healed).toBe(3);
+    expect(feel.fx.some((event) => event.tone === 'heal' && event.text === '+3')).toBe(true);
+  });
+
+  it('gives a finishing face hit the kill impact the local board uses', () => {
+    const start = dealt();
+    const rusher = {
+      ...body('finisher', 8, 8, 'rush'),
+      instanceId: 'finisher-1',
+      summoningSick: false,
+      currentHp: 8,
+    };
+    start.player.field = [rusher];
+    start.opponent.field = [];
+    start.opponent.hp = 5;
+    const swung = traceHouseIntent(start, { t: 'attack', a: rusher.instanceId, g: 'face' });
+    expect(swung.ok).toBe(true);
+    const face = swung.events.find((event) => event.kind === 'face');
+    expect(face.killed).toBe(true);
+    const feel = feelHouseEvents(swung.events);
+    const blow = feel.fx.find((event) => event.face === 'opponent' && event.hit);
+    expect(blow.impact?.shake).toBe('lg');
+    expect(feel.logs.some((line) => /Right on the mouth/.test(line))).toBe(true);
+  });
+
+  it('gives Chuck a finishing face hit the same kill impact', () => {
+    const start = dealt();
+    start.player.hp = 3;
+    start.player.field = [];
+    start.opponent.field = [{
+      ...body('closer', 6, 6),
+      instanceId: 'closer-1',
+      summoningSick: false,
+      currentHp: 6,
+    }];
+    const ended = traceHouseIntent(start, { t: 'end' });
+    expect(ended.ok).toBe(true);
+    const face = ended.events.find((event) => event.kind === 'face' && event.side === 'opponent');
+    expect(face?.killed).toBe(true);
+    const feel = feelHouseEvents(ended.events);
+    const blow = feel.fx.find((event) => event.face === 'player' && event.hit);
+    expect(blow?.impact?.shake).toBe('lg');
+  });
 });

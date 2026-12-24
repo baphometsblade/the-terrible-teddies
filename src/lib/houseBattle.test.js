@@ -79,6 +79,42 @@ describe('house fight replay', () => {
     expect(tracedEnd.state.actions).toEqual(ended.state.actions);
   });
 
+  it('keeps the hash when a bar special or a face hit is traced', () => {
+    let state = createHouseFight(setup());
+    state = applyHouseIntent(state, { t: 'mulligan', toss: [] }).state;
+    const cut = {
+      id: 'cut', name: "You're Cut Off", attack: 0, defense: 0, type: 'special',
+      cost: 1, ability: 'none', effect: 'cutOff', amount: 2, rarity: 'uncommon',
+      instanceId: 'cut-hash',
+    };
+    state.player.hand = [cut, ...state.player.hand.slice(1)];
+    state.player.energy = 10;
+    const played = applyHouseIntent(state, { t: 'play', i: cut.instanceId });
+    const tracedPlay = traceHouseIntent(state, { t: 'play', i: cut.instanceId });
+    expect(played.ok).toBe(true);
+    expect(houseHash(tracedPlay.state)).toBe(houseHash(played.state));
+    expect(tracedPlay.events.find((event) => event.kind === 'special')?.energyCut).toBe(2);
+
+    const ready = {
+      ...played.state,
+      player: {
+        ...played.state.player,
+        field: [{
+          ...body('finisher', 8, 8, 'rush'),
+          instanceId: 'finisher-hash',
+          summoningSick: false,
+          currentHp: 8,
+        }],
+      },
+      opponent: { ...played.state.opponent, field: [], hp: 4 },
+    };
+    const swung = applyHouseIntent(ready, { t: 'attack', a: 'finisher-hash', g: 'face' });
+    const tracedSwing = traceHouseIntent(ready, { t: 'attack', a: 'finisher-hash', g: 'face' });
+    expect(swung.ok).toBe(true);
+    expect(houseHash(tracedSwing.state)).toBe(houseHash(swung.state));
+    expect(tracedSwing.events.find((event) => event.kind === 'face')?.killed).toBe(true);
+  });
+
   it('leaves the state it was given alone, down to the cards in it', () => {
     const start = createHouseFight(setup());
     const before = JSON.stringify(start);
