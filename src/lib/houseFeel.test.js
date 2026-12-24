@@ -117,6 +117,12 @@ describe('feel of a dealt fight', () => {
     expect(feel.fx.some((event) => event.tone === 'heal' && event.text === '+3')).toBe(true);
   });
 
+  it('records a boss mend on the foe slip', () => {
+    const feel = feelHouseEvents([{ kind: 'bossMend', healed: 2 }]);
+    expect(feel.foeSlip.healed).toBe(2);
+    expect(feel.logs.some((line) => /mends 2/.test(line))).toBe(true);
+  });
+
   it('gives a finishing face hit the kill impact the local board uses', () => {
     const start = dealt();
     const rusher = {

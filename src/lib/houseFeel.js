@@ -357,6 +357,7 @@ export function feelHouseEvents(events, {
 
     if (event.kind === 'bossMend' && event.healed > 0) {
       fx.push({ face: 'opponent', tone: 'heal', text: `+${event.healed}` });
+      foeRound = noteHeal(foeRound, event.healed);
       say(`Donna is still catcalling. ${foe} mends ${event.healed}.`);
       continue;
     }
