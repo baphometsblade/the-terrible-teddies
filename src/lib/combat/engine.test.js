@@ -415,4 +415,43 @@ describe('Pub Brawl plays the house arrivals', () => {
     expect(tab.seats.a.health).toBe(23);
     expect(tab.log.join('\n')).toContain('The tab tops Ada up. +1 HP.');
   });
+
+  it('keeps the stored hash of a Top-Up and a wasted Last Orders', () => {
+    // stateHash covers state.log, and Pub Brawl writes bar.log into that log.
+    // These sentences are what replays already stored. Changing them moves the
+    // hash, which is an ENGINE_VERSION decision, not a copy edit.
+    const fromCatalog = (id) => ({ ...COMBAT_CATALOG.find((card) => card.id === id) });
+    const topDeck = [fromCatalog('ck-top-up'), ...Array.from({ length: 9 }, () => fromCatalog(1))];
+    const ordersDeck = [fromCatalog('ck-last-orders'), ...Array.from({ length: 9 }, () => fromCatalog(1))];
+    const foe = Array.from({ length: 10 }, () => fromCatalog(2));
+
+    let top = createMatch({
+      seed: 3, deckA: topDeck, deckB: foe, nameA: 'Ada', nameB: 'Bea', first: 'a', preserveOrder: true,
+    });
+    top = keepBoth(top);
+    top.seats.a.health = 20;
+    const poured = applyIntent(top, {
+      seat: 'a',
+      intent: { type: 'play', instanceId: top.seats.a.hand.find((card) => card.id === 'ck-top-up').instanceId },
+    });
+    expect(poured.ok).toBe(true);
+    expect(poured.state.log.join('\n')).toContain('Top-Up tops the table. +2 for you, 0 across the glasses.');
+    expect(stateHash(poured.state)).toBe('1cf0984b');
+
+    let orders = createMatch({
+      seed: 3, deckA: ordersDeck, deckB: foe, nameA: 'Ada', nameB: 'Bea', first: 'a', preserveOrder: true,
+    });
+    orders = keepBoth(orders);
+    orders = applyIntent(orders, { seat: 'a', intent: { type: 'end' } }).state;
+    orders = applyIntent(orders, { seat: 'b', intent: { type: 'end' } }).state;
+    orders.seats.a.health = orders.seats.a.maxHealth;
+    orders.seats.a.energy = 10;
+    const wasted = applyIntent(orders, {
+      seat: 'a',
+      intent: { type: 'play', instanceId: orders.seats.a.hand.find((card) => card.id === 'ck-last-orders').instanceId },
+    });
+    expect(wasted.ok).toBe(true);
+    expect(wasted.state.log.join('\n')).toContain('Last Orders did nothing. You were already full, and the lights were not up.');
+    expect(stateHash(wasted.state)).toBe('ad592efc');
+  });
 });

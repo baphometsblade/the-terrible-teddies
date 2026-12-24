@@ -11,7 +11,7 @@ import { playSound as playSoundEffect } from '@/utils/sounds';
 import { useGameStore, ALL_CARDS } from '../../stores/gameStore';
 import { celebrate } from '@/lib/celebrate';
 import { resolveCreatureHit, rallyField, effectiveCost, effectiveAttack, canAttack, canSwingFace, readyCreatures, gainedFuryStack, getValidTargets, describeBlockedTarget, describeCantAttack, attackAuraNote, pickBlackoutTarget, stampSwing } from '../../utils/battleUtils';
-import { applyInterest, barFieldFx, commitBarSpecial, energyAfterCut, payTab, playPlainSpecial, pourExtra, tabTip } from '@/lib/barService';
+import { applyInterest, barFieldFx, commitBarSpecial, energyAfterCut, payTab, playPlainSpecial, pourExtra, spokenBarLog, tabTip } from '@/lib/barService';
 import { resolveArrival } from '@/lib/arrivals';
 import { pickQuip, startPoolFor, OPPONENT_NAME } from '../../utils/teddyTalk';
 import { pickResultCopy, RESULT_TITLES, RESULT_SUBLINES } from '../../utils/resultLines';
@@ -2123,9 +2123,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       }
       if (bar.energyCut) barRef.current.opponentCut += bar.energyCut;
       if (bar.due) barRef.current.playerTab += bar.due;
-      addToBattleLog(bar.log);
+      addToBattleLog(spokenBarLog(bar.log));
       if (!bar.healed && !bar.topped && !bar.buff && !bar.drawn && !bar.energyCut && !bar.due) {
-        toast({ title: 'Already fully stuffed', description: bar.log });
+        toast({ title: 'Already fully stuffed', description: spokenBarLog(bar.log) });
       }
       return;
     }
@@ -2679,7 +2679,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       }
       const glasses = barFieldFx(beforeField, committed.field);
       if (glasses.length) pushFx(glasses);
-      addToBattleLog(committed.log);
+      addToBattleLog(spokenBarLog(committed.log));
     }
     let wavePlayer = readyCreatures(playerField);
     let waveOpp = [...opponentSide.field];

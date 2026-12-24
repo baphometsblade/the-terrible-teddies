@@ -16,6 +16,7 @@ import {
   emptySlip, noteHeal, noteHit, noteHold, notePlay, noteTrap,
 } from './turnSlip.js';
 import { COMBO_PLAY, COMBO_SWING } from './comboTalk.js';
+import { spokenBarLog } from './barService.js';
 
 const pick = (line, key) => (typeof line === 'function' ? line(key) : BOARD_LINES[key][0]);
 
@@ -81,7 +82,7 @@ export function feelHouseEvents(events, {
     if (event.kind === 'special' && event.card) {
       const card = event.card;
       if (event.side === 'opponent') {
-        if (event.log) say(event.log);
+        if (event.log) say(spokenBarLog(event.log));
         else say(`${card.name} did nothing the bar recognises.`);
         if (event.healed > 0) {
           fx.push({ face: 'opponent', tone: 'heal', text: `+${event.healed}` });
@@ -92,7 +93,7 @@ export function feelHouseEvents(events, {
         continue;
       }
       if (event.log) {
-        say(event.log);
+        say(spokenBarLog(event.log));
         if (event.healed > 0) {
           fx.push({ face: 'player', tone: 'heal', text: `+${event.healed}` });
           slip = noteHeal(slip, event.healed);
@@ -101,7 +102,7 @@ export function feelHouseEvents(events, {
         if (event.drawn > 0) sounds.push('draw');
         if (event.fieldFx?.length) fx.push(...event.fieldFx);
         if (!event.healed && !event.topped && !event.buff && !event.drawn && !event.energyCut && !event.due) {
-          toast = { title: 'Already fully stuffed', description: event.log };
+          toast = { title: 'Already fully stuffed', description: spokenBarLog(event.log) };
         }
         continue;
       }

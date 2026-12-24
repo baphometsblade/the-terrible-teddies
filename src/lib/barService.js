@@ -76,10 +76,7 @@ export const playBarSpecial = (card, state = {}) => {
         field: poured.field,
         topped: poured.topped,
         log: face.healed || poured.topped
-          ? `${card.name} tops the table. ${[
-            face.healed ? `+${face.healed} HP` : null,
-            poured.topped ? `${poured.topped} across the glasses` : null,
-          ].filter(Boolean).join(', ')}.`
+          ? `${card.name} tops the table. +${face.healed} for you, ${poured.topped} across the glasses.`
           : `${card.name} did nothing. Everyone was already full.`,
       };
     }
@@ -101,7 +98,7 @@ export const playBarSpecial = (card, state = {}) => {
           ? (desperate
             ? `${card.name}. Last call, so the round is real. +${face.healed} HP, and the table hits harder.`
             : `${card.name}. Not last call yet. +${face.healed} HP, and he waters it.`)
-          : `${card.name} did nothing. Already full, and the lights were not up.`,
+          : `${card.name} did nothing. You were already full, and the lights were not up.`,
       };
     }
     case 'cutOff':
@@ -239,6 +236,16 @@ export const payTab = (health, due) => {
   const paid = Math.min(before, bill);
   return { health: before - paid, paid };
 };
+
+/**
+ * The line a player reads. Pub Brawl hashes `bar.log` as the engine wrote it,
+ * so the stored sentence stays the one older replays already recorded.
+ * "for you" is only true of the seat that poured; Chuck's pour used the same
+ * sentence. The spoken line names the HP and leaves the seat unsaid.
+ */
+export const spokenBarLog = (line) => String(line || '')
+  .replace(/\+(\d+) for you,/g, '+$1 HP,')
+  .replace('You were already full, and the lights were not up.', 'Already full, and the lights were not up.');
 
 /**
  * Floating numbers for glasses a bar special topped or pumped.

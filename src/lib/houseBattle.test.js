@@ -143,6 +143,28 @@ describe('house fight replay', () => {
     expect(tracedSwing.events.find((event) => event.kind === 'face')?.killed).toBe(true);
   });
 
+  it('draws from a full hand, because playing the draw card frees the slot', () => {
+    let state = createHouseFight({
+      ...setup(),
+      playerCards: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'].map((id) => body(id, 2, 2)),
+    });
+    state = applyHouseIntent(state, { t: 'mulligan', toss: [] }).state;
+    const draw = {
+      id: 41, name: 'Honey on the Rocks', attack: 0, defense: 0, type: 'special',
+      cost: 1, ability: 'none', effect: 'draw', amount: 2, rarity: 'common',
+      instanceId: 'draw-full',
+    };
+    const held = state.player.hand[0];
+    state.player.hand = [draw, ...Array.from({ length: 9 }, (_, i) => ({ ...held, instanceId: `held-${i}` }))];
+    state.player.energy = 10;
+    const deckBefore = state.player.deck.length;
+    expect(deckBefore).toBeGreaterThan(0);
+    const played = applyHouseIntent(state, { t: 'play', i: draw.instanceId });
+    expect(played.ok).toBe(true);
+    expect(played.state.player.deck.length).toBe(deckBefore - 1);
+    expect(played.state.player.hand).toHaveLength(10);
+  });
+
   it('marks only the face swing that drops the player as lethal', () => {
     let state = createHouseFight({ ...setup(9), difficulty: 'normal' });
     state = applyHouseIntent(state, { t: 'mulligan', toss: [] }).state;

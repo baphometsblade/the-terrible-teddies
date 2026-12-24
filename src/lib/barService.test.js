@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { LAST_CALL_HP } from '@/stores/gameStore';
 import {
-  LAST_ORDERS_HP, POUR_EXTRA, applyCutoff, applyInterest, barFieldFx, commitBarSpecial,
+  LAST_ORDERS_HP, POUR_EXTRA, applyCutoff, applyInterest, barFieldFx, commitBarSpecial, spokenBarLog,
   energyAfterCut, ordersBonus, payTab, playBarSpecial, playPlainSpecial, pourExtra, tabTip,
 } from './barService';
 
@@ -43,8 +43,8 @@ describe('Chuck pours, calls last orders, cuts someone off, and runs the tab', (
     );
     expect(stuffed.healed).toBe(0);
     expect(stuffed.topped).toBe(0);
-    expect(done.log).toBe('Top-Up tops the table. +2 HP, 2 across the glasses.');
-    expect(done.log).not.toMatch(/for you/);
+    expect(done.log).toBe('Top-Up tops the table. +2 for you, 2 across the glasses.');
+    expect(spokenBarLog(done.log)).toBe('Top-Up tops the table. +2 HP, 2 across the glasses.');
     expect(barFieldFx([full, hurt, trap], done.field)).toEqual([
       { card: 'hurt', tone: 'heal', text: '+2' },
     ]);
@@ -55,7 +55,8 @@ describe('Chuck pours, calls last orders, cuts someone off, and runs the tab', (
       { name: 'Last Orders', type: 'special', effect: 'lastOrders', amount: 6 },
       { health: 30, maxHealth: 30, field: [] },
     );
-    expect(wasted.log).toBe('Last Orders did nothing. Already full, and the lights were not up.');
+    expect(wasted.log).toBe('Last Orders did nothing. You were already full, and the lights were not up.');
+    expect(spokenBarLog(wasted.log)).toBe('Last Orders did nothing. Already full, and the lights were not up.');
   });
 
   it('makes last orders a real round only at last call, and waters it before', () => {
