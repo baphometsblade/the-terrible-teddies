@@ -9,7 +9,7 @@ import { MODIFIERS } from '@/lib/dailyFight';
 import { houseRuleById } from '@/lib/houseRules';
 import { playerEnergyForTurn } from '@/components/GameBoard/turn';
 import {
-  HOUSE_BATTLE_XP, applyHouseIntent, createHouseFight, houseHash, housePayout, replayHouseFight, walkAwayLog,
+  HOUSE_BATTLE_XP, applyHouseIntent, createHouseFight, houseHash, housePayout, replayHouseFight, traceHouseIntent, walkAwayLog,
 } from '@/lib/houseBattle';
 
 const body = (id, attack, defense, ability = 'none', cost = 1) => ({
@@ -58,6 +58,127 @@ describe('house fight replay', () => {
     const replay = replayHouseFight(setup(), actions);
     expect(replay.ok).toBe(true);
     expect(replay.hash).toBe(houseHash(ended.state));
+  });
+
+  it('traces a step without changing the hash the verifier reads', () => {
+    let state = createHouseFight(setup());
+    const kept = applyHouseIntent(state, { t: 'mulligan', toss: [] });
+    const tracedKeep = traceHouseIntent(state, { t: 'mulligan', toss: [] });
+    expect(houseHash(tracedKeep.state)).toBe(houseHash(kept.state));
+    expect(tracedKeep.events.some((event) => event.kind === 'draw' || event.kind === 'fatigue')).toBe(true);
+    state = kept.state;
+    const card = state.player.hand.find((row) => row.ability === 'rush');
+    const played = applyHouseIntent(state, { t: 'play', i: card.instanceId });
+    const tracedPlay = traceHouseIntent(state, { t: 'play', i: card.instanceId });
+    expect(houseHash(tracedPlay.state)).toBe(houseHash(played.state));
+    expect(tracedPlay.events.some((event) => event.kind === 'play' && event.side === 'player')).toBe(true);
+    const ended = applyHouseIntent(played.state, { t: 'end' });
+    const tracedEnd = traceHouseIntent(played.state, { t: 'end' });
+    expect(houseHash(tracedEnd.state)).toBe(houseHash(ended.state));
+    expect(tracedEnd.events.some((event) => event.kind === 'opponentTurn')).toBe(true);
+    expect(tracedEnd.state.actions).toEqual(ended.state.actions);
+  });
+
+  it('keeps the hash when a bar special or a face hit is traced', () => {
+    let state = createHouseFight(setup());
+    state = applyHouseIntent(state, { t: 'mulligan', toss: [] }).state;
+    const cut = {
+      id: 'cut', name: "You're Cut Off", attack: 0, defense: 0, type: 'special',
+      cost: 1, ability: 'none', effect: 'cutOff', amount: 2, rarity: 'uncommon',
+      instanceId: 'cut-hash',
+    };
+    state.player.hand = [cut, ...state.player.hand.slice(1)];
+    state.player.energy = 10;
+    const played = applyHouseIntent(state, { t: 'play', i: cut.instanceId });
+    const tracedPlay = traceHouseIntent(state, { t: 'play', i: cut.instanceId });
+    expect(played.ok).toBe(true);
+    expect(houseHash(tracedPlay.state)).toBe(houseHash(played.state));
+    expect(tracedPlay.events.find((event) => event.kind === 'special')?.energyCut).toBe(2);
+
+    const top = {
+      id: 'top', name: 'Top-Up', attack: 0, defense: 0, type: 'special',
+      cost: 1, ability: 'none', effect: 'topUp', amount: 2, rarity: 'uncommon',
+      instanceId: 'top-hash',
+    };
+    const topped = {
+      ...played.state,
+      player: {
+        ...played.state.player,
+        energy: 10,
+        hp: 28,
+        hand: [top],
+        field: [{
+          ...body('hurt', 2, 4),
+          instanceId: 'hurt-hash',
+          currentHp: 1,
+          summoningSick: false,
+        }],
+      },
+    };
+    const plainTop = applyHouseIntent(topped, { t: 'play', i: top.instanceId });
+    const tracedTop = traceHouseIntent(topped, { t: 'play', i: top.instanceId });
+    expect(plainTop.ok).toBe(true);
+    expect(houseHash(tracedTop.state)).toBe(houseHash(plainTop.state));
+    expect(tracedTop.events.find((event) => event.kind === 'special')?.fieldFx).toEqual([
+      { card: 'hurt-hash', tone: 'heal', text: '+2' },
+    ]);
+
+    const ready = {
+      ...played.state,
+      player: {
+        ...played.state.player,
+        field: [{
+          ...body('finisher', 8, 8, 'rush'),
+          instanceId: 'finisher-hash',
+          summoningSick: false,
+          currentHp: 8,
+        }],
+      },
+      opponent: { ...played.state.opponent, field: [], hp: 4 },
+    };
+    const swung = applyHouseIntent(ready, { t: 'attack', a: 'finisher-hash', g: 'face' });
+    const tracedSwing = traceHouseIntent(ready, { t: 'attack', a: 'finisher-hash', g: 'face' });
+    expect(swung.ok).toBe(true);
+    expect(houseHash(tracedSwing.state)).toBe(houseHash(swung.state));
+    expect(tracedSwing.events.find((event) => event.kind === 'face')?.killed).toBe(true);
+  });
+
+  it('draws from a full hand, because playing the draw card frees the slot', () => {
+    let state = createHouseFight({
+      ...setup(),
+      playerCards: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'].map((id) => body(id, 2, 2)),
+    });
+    state = applyHouseIntent(state, { t: 'mulligan', toss: [] }).state;
+    const draw = {
+      id: 41, name: 'Honey on the Rocks', attack: 0, defense: 0, type: 'special',
+      cost: 1, ability: 'none', effect: 'draw', amount: 2, rarity: 'common',
+      instanceId: 'draw-full',
+    };
+    const held = state.player.hand[0];
+    state.player.hand = [draw, ...Array.from({ length: 9 }, (_, i) => ({ ...held, instanceId: `held-${i}` }))];
+    state.player.energy = 10;
+    const deckBefore = state.player.deck.length;
+    expect(deckBefore).toBeGreaterThan(0);
+    const played = applyHouseIntent(state, { t: 'play', i: draw.instanceId });
+    expect(played.ok).toBe(true);
+    expect(played.state.player.deck.length).toBe(deckBefore - 1);
+    expect(played.state.player.hand).toHaveLength(10);
+  });
+
+  it('marks only the face swing that drops the player as lethal', () => {
+    let state = createHouseFight({ ...setup(9), difficulty: 'normal' });
+    state = applyHouseIntent(state, { t: 'mulligan', toss: [] }).state;
+    state.player.hp = 3;
+    state.player.field = [];
+    state.opponent.field = [
+      { ...body(1, 4, 4), instanceId: 'swing-a', summoningSick: false, currentHp: 4 },
+      { ...body(2, 4, 4), instanceId: 'swing-b', summoningSick: false, currentHp: 4 },
+    ];
+    const ended = traceHouseIntent(state, { t: 'end' });
+    const faces = ended.events.filter((event) => event.kind === 'face' && event.side === 'opponent');
+    expect(faces.length).toBeGreaterThan(1);
+    expect(faces[0].killed).toBe(true);
+    expect(faces.slice(1).every((event) => event.killed === false)).toBe(true);
   });
 
   it('leaves the state it was given alone, down to the cards in it', () => {

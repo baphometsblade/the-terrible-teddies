@@ -15,6 +15,7 @@ import { TAUNTS } from '@/lib/social/taunts';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { supabase } from '@/utils/supabaseClient';
 import { ALL_CARDS, useGameStore } from '@/stores/gameStore';
+import { spokenBarLog } from '@/lib/barService';
 
 const btn = `inline-flex min-h-11 items-center justify-center rounded-xl px-4 font-display font-bold ${FOCUS_OUTLINE}`;
 
@@ -523,7 +524,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
             </p>
           )}
           <ol className="mt-4 space-y-1 text-sm text-plush-300">
-            {(view.log || []).map((line, index) => <li key={`${index}-${line}`}>{line}</li>)}
+            {(view.log || []).map((line, index) => <li key={`${index}-${line}`}>{spokenBarLog(line)}</li>)}
           </ol>
         </section>
       )}
@@ -536,7 +537,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
             <p className="text-plush-100">Ladder {view.yourDelta > 0 ? `+${view.yourDelta}` : view.yourDelta}.</p>
           )}
           <ol className="space-y-1 text-sm text-plush-300">
-            {(view.log || []).slice(-6).map((line, index) => <li key={`${index}-${line}`}>{line}</li>)}
+            {(view.log || []).slice(-6).map((line, index) => <li key={`${index}-${line}`}>{spokenBarLog(line)}</li>)}
           </ol>
           {view.matchId && (
             <p className="break-all text-sm">

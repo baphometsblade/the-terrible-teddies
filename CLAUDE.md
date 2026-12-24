@@ -1382,15 +1382,15 @@ engine plays Chuck's table by the board's own rules (a creature
 opens, `openerFirst`; his plain specials are spent where they are played, by
 `playPlainSpecial(...) || commitBarSpecial(...)`, and none sits among his bears as
 a target with no health; the player's energy is `playerEnergyForTurn`), and
-`houseBattle.test.js` holds all three. **What a dealt fight does not yet do that
-the board's own rules do:** its attack, direct attack and End Turn branches draw
-the table from the engine's state and play the sound, but write no line of the
-battle log, float no numbers and tally no recap, and no night is recorded for
-"Watch it back" (the engine returns state, not events, and its state is what the
-hash covers), so a screen reader hears nothing from the log region for them; a
+`houseBattle.test.js` holds all three. A dealt fight now writes the same
+battle log, floating numbers, recap and tape notes as the board's own rules:
+`traceHouseIntent` records what the engine did without changing the hash, and
+`houseFeel.js` turns that trace into the lines a screen reader hears. The
+verifier still calls `applyHouseIntent` and never asks for a trace. A
 `sync_battle_result` result is also skipped while the player's latest ticket
 holds a locked deal, so a fight the board then plays on its own rules (the server
-could not be reached) is not counted on the account. Both are open. `src/lib/houseSim.js`
+could not be reached) is not counted on the account. That counting gap is still
+open. `src/lib/houseSim.js`
 (`node scripts/house-sim.mjs [fights] [seed0]`) plays seeded fights on the real
 house engine with two scripted policies and prints win rates by difficulty;
 `houseSim.test.js` keeps the new-player Easy win rate from falling back under
@@ -1505,7 +1505,11 @@ stay at 8px or more on screen, and below a row zoom of 0.8 the card drops its
 name (`nameless`). That is safe only because every card's slot says it in
 words — `describeCard` (`src/lib/abilities.js`) through GameBoard's
 `CardWords`, name first where the card is content rather than a control — and
-the face is aria-hidden. `attackDelta` is what a Royal ally adds right now
+the face is aria-hidden. A card whose picture is away keeps its name at any
+zoom, because every such card otherwise shows the same back; that name grows
+with `legibleSize` too, with no 14px cap, or a short phone drew it at 6.3px.
+The mini card-back mark is 18px in the card, so that same zoom still leaves
+it at 8px. `attackDelta` is what a Royal ally adds right now
 (the badge shows the attack the card hits for, emerald when raised, from
 `StatBadge`'s `raisedBy`), as `costDelta` is Swarm's discount on the cost
 coin; `resting` dims the art only, so a resting Taunt creature's frame keeps
@@ -2193,22 +2197,22 @@ anywhere — navigation is the `currentScreen` state in `App`) and
 `auth.jsx` could `invalidateQueries('user')`, a key nothing had registered).
 Don't re-add either without a consumer.
 
-Where it stands (`npm run build` of the merged tree with the door fetching the
-game beside the shell, 22 December 2026, Vite 7.3.8; Vite's own raw / gzip
-figures). What the page itself loads: `index-*.js` 44.07 / 16.44 kB, with `react`
-142.41 / 45.83 on the modulepreload list, and `index.html` 18.52 / 6.18; CSS is
-159.54 / 27.88. What a returning player then fetches before the menu (the door
+Where it stands (`npm run build` of this tree with the door fetching the
+game beside the shell, 24 December 2026, Vite 7.3.8; Vite's own raw / gzip
+figures). What the page itself loads: `index-*.js` 45.32 / 16.97 kB, with `react`
+142.41 / 45.83 on the modulepreload list, and `index.html` 18.53 / 6.19; CSS is
+159.57 / 27.89. What a returning player then fetches before the menu (the door
 asks for the shell and the game together): `GameShell` 6.37 / 2.59 and `App`
-155.48 / 55.51 with what it imports statically (`gameStore` 117.14 / 39.03,
+155.53 / 55.51 with what it imports statically (`gameStore` 120.51 / 40.10,
 `animations` 114.76 / 37.92, `ui` 29.55 / 10.04 and small shared chunks such as
 `seasons`, `AuthField`, `medallion`, `NeonSign` and `paymentProvider`, each under
-8 kB), and what the two share: `useSupabaseAuth` 15.12 / 6.52 and `supabase`
+8 kB), and what the two share: `useSupabaseAuth` 15.33 / 6.72 and `supabase`
 128.73 / 32.98.
 
-On demand: `GameBoard` (Howler inside) 193.61 / 65.86, `TheDoor` 7.03 / 3.14
-(only a device with no answer), `SocialHouse` 46.54 / 13.75, `Shop` 35.07 /
-11.34, `Settings` 30.90 / 10.14, `PubBrawl` 15.65 / 5.60, `PurchaseSuccess`
-12.94 / 4.51, `cloudSave` 20.25 / 7.79, `effects` 10.67 / 4.28, the push client
+On demand: `GameBoard` (Howler inside) 204.37 / 69.10, `TheDoor` 7.03 / 3.14
+(only a device with no answer), `SocialHouse` 46.54 / 13.75, `Shop` 35.16 /
+11.37, `Settings` 30.90 / 10.15, `PubBrawl` 15.65 / 5.60, `PurchaseSuccess`
+12.93 / 4.52, `cloudSave` 20.25 / 7.79, `effects` 10.67 / 4.28, the push client
 5.19 / 2.20, `LegalPage` 6.01 / 2.57, `RealtimeClient` 57.29 / 16.89, `sentry`
 146.69 / 50.73, `web-vitals` 8.92 / 3.36 and `posthogClient` 227.13 / 75.80 (the
 last three behind their gates). The Supabase URL and key are inlined into the
