@@ -290,7 +290,9 @@ export const CardBack = ({ className = 'w-24 h-36', mini = false, look, framed =
     >
       <div className="card-back-glow absolute inset-0 opacity-10" />
       <div className={`card-back-ring rounded-full border-2 grid place-items-center ${mini ? 'w-5 h-5' : 'w-12 h-12'}`}>
-        <div className={`rounded-full border border-white/40 grid place-items-center ${mini ? 'w-3.5 h-3.5 text-[8px]' : 'w-9 h-9 text-xl'}`}>
+        {/* Mini used to be 8px, which a short phone's table scaled under 4px.
+            18px in the card stays at 8px or more down to a 0.45 zoom. */}
+        <div className={`rounded-full border border-white/40 grid place-items-center leading-none ${mini ? 'w-5 h-5 text-[18px]' : 'w-9 h-9 text-xl'}`}>
           {BACK_MARK[id] || '🧸'}
         </div>
       </div>
@@ -615,7 +617,7 @@ const TeddyCard = ({
           <div className={`absolute top-[3px] z-10 ${board ? 'left-[5px] right-[16px]' : cost === undefined ? 'left-[5px] right-[22px]' : 'left-[22px] right-[5px]'}`}>
             <span
               className={`block font-display font-extrabold leading-[1.1] text-white break-words ${board && away ? 'line-clamp-3' : 'line-clamp-2'} ${board ? 'text-[10px]' : 'text-[9px]'}`}
-              style={{ textShadow: '0 1px 2px rgba(0,0,0,0.9)', ...(board && away && zoom < 1 ? { fontSize: Math.min(legible(10), 14) } : {}) }}
+              style={{ textShadow: '0 1px 2px rgba(0,0,0,0.9)', ...(board && away && zoom < 1 ? { fontSize: legible(10) } : {}) }}
               title={teddy.name}
             >
               {teddy.name}

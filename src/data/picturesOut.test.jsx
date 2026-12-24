@@ -47,6 +47,10 @@ describe('a card whose picture is away', () => {
     expect(face(1)).not.toContain(card(1).name);
     // At 8px or more on screen, like the rest of the print there.
     expect(Number(/font-size:([\d.]+)px[^>]*title="/.exec(face(2))[1]) * 0.64).toBeGreaterThanOrEqual(8);
+    // A short phone scales the table to 0.45. The old 14px cap left the name
+    // at 6.3px there, under the 8px the rest of the print keeps.
+    const short = face(2, { zoom: 0.45 });
+    expect(Number(/font-size:([\d.]+)px[^>]*title="/.exec(short)[1]) * 0.45).toBeGreaterThanOrEqual(8);
   });
 
   it('says nothing to a screen reader, as the picture it stands for did', () => {
