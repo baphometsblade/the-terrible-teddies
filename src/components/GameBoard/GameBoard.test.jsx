@@ -1918,7 +1918,7 @@ describe('seeded house fight', () => {
     await act(async () => { button('End Turn').click(); });
     await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 1700); }); });
     expect(container.querySelector('[role="log"]')?.textContent).toMatch(/Chuck/);
-    expect(container.querySelector('[role="log"]')?.textContent).toMatch(/Drew |skipped draw|Fatigue|Your turn/);
+    expect(container.querySelector('[role="log"]')?.textContent).toMatch(/Drew /);
 
     const yours = meter('Your health');
     const chuck = meter('Chuck health');
@@ -2333,6 +2333,20 @@ describe('the recording of a fight that was never finished', () => {
     await concede();
     expect(container.querySelector('[role="dialog"][aria-label="Defeat"]')).not.toBeNull();
     expect(tapes).toEqual([]);
+  });
+
+  it('keeps a finished locked deal when both decks are cards the catalog knows', async () => {
+    useGameStore.setState({ firstFightSeen: true, ownerUserId: 'account-x' });
+    houseDeal.current = {
+      ...locked(),
+      deal: {
+        ...locked().deal,
+        opponent_ids: ALL_CARDS.filter((card) => card.type === 'action').slice(0, 8).map((card) => card.id),
+      },
+    };
+    await renderBoard({ onBackToMenu: () => {} });
+    await concede();
+    expect(tapes).toHaveLength(1);
   });
 
   // pagehide books the walk-away as the page goes into the back/forward

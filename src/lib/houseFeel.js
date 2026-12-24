@@ -47,6 +47,7 @@ export function feelHouseEvents(events, {
   let killedYours = false;
   let faceOnYou = 0;
   let toast = null;
+  let foePlayed = false;
 
   const say = (text) => { if (text) logs.push(text); };
 
@@ -66,7 +67,13 @@ export function feelHouseEvents(events, {
         foeRound = notePlay(foeRound);
         say(fillLine(pick(line, 'chuckPlays'), { card: card.name }));
         tape.push({ s: 'b', t: 'play', c: card.id });
-        sounds.push('cardPlay');
+        // The local board plays the card sound once for Chuck's whole drop
+        // and says his play quip once, not once per card.
+        if (!foePlayed) {
+          sounds.push('cardPlay');
+          speak.push('oppPlays');
+          foePlayed = true;
+        }
       }
       continue;
     }

@@ -1507,6 +1507,18 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         setPlayerField(fight.player.field);
         setOpponentField(fight.opponent.field);
         setOpponentDeck(fight.opponent.deck);
+        // The deal used to start no tape, so Watch it back had nothing to keep
+        // even after the trace began noting plays. takeHouseTape above already
+        // dropped any unfinished recording, so this one cannot inherit it.
+        const tapeRule = nightly ? STANDARD_RULE : houseRuleById(issued.deal.rule);
+        beginHouseTape({
+          kind: ghost ? 'ghost' : 'house',
+          seed: issued.seed,
+          deckA: [...fight.player.hand, ...fight.player.deck].map((card) => card.id),
+          deckB: [...fight.opponent.field, ...fight.opponent.deck].map((card) => card.id),
+          names: [useGameStore.getState().playerName || 'You', ghost ? (brawlSpec?.rivalName || OPPONENT_NAME) : OPPONENT_NAME],
+          rules: { id: tapeRule.id, hp: tapeRule.hp || 0, energy: tapeRule.energy || 0, damage: tapeRule.damage || 0 },
+        });
         playerFatigueRef.current = 0;
         opponentFatigueRef.current = 0;
         setPlayerFatigue(0);
@@ -2475,9 +2487,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         applyHouseFeel(foeFeel, { keepSlip: true });
         foeSlipRef.current = foeFeel.foeSlip;
         publishFight(step.state);
-        if (step.state.phase === 'over') return;
         const afterFeel = feelHouseEvents(parts.after, { line: boardLine, playerSlip: emptySlip() });
         applyHouseFeel(afterFeel, { keepSlip: true });
+        if (step.state.phase === 'over') return;
         setCurrentTurn('player');
         setTurnSlip(emptySlip());
         setTurnCount(step.state.turn);

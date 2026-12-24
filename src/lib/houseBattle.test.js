@@ -115,6 +115,22 @@ describe('house fight replay', () => {
     expect(tracedSwing.events.find((event) => event.kind === 'face')?.killed).toBe(true);
   });
 
+  it('marks only the face swing that drops the player as lethal', () => {
+    let state = createHouseFight({ ...setup(9), difficulty: 'normal' });
+    state = applyHouseIntent(state, { t: 'mulligan', toss: [] }).state;
+    state.player.hp = 3;
+    state.player.field = [];
+    state.opponent.field = [
+      { ...body(1, 4, 4), instanceId: 'swing-a', summoningSick: false, currentHp: 4 },
+      { ...body(2, 4, 4), instanceId: 'swing-b', summoningSick: false, currentHp: 4 },
+    ];
+    const ended = traceHouseIntent(state, { t: 'end' });
+    const faces = ended.events.filter((event) => event.kind === 'face' && event.side === 'opponent');
+    expect(faces.length).toBeGreaterThan(1);
+    expect(faces[0].killed).toBe(true);
+    expect(faces.slice(1).every((event) => event.killed === false)).toBe(true);
+  });
+
   it('leaves the state it was given alone, down to the cards in it', () => {
     const start = createHouseFight(setup());
     const before = JSON.stringify(start);

@@ -479,7 +479,7 @@ function runOpponent(state, trace) {
         side: 'opponent',
         attacker: snap(card),
         dmg,
-        killed: dmg >= remaining,
+        killed: remaining > 0 && dmg >= remaining,
       });
     }
   }

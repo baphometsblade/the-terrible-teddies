@@ -53,7 +53,7 @@ test('a server seed deals the fight and a win is not the old pack RPC', async ({
   await page.getByRole('button', { name: 'End Turn' }).click();
   await expect(log).toContainText(/Chuck/);
   await expect(page.getByText(/Turn 2/)).toBeVisible(SLOW);
-  await expect(log).toContainText(/Drew |Your turn/);
+  await expect(log).toContainText(/Drew /);
   await page.screenshot({ path: artifactPath(testInfo, 'house-reward', 'seeded-table.png') });
   expect(rpcNames).not.toContain('record_pack_win');
 });

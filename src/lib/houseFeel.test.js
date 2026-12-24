@@ -55,7 +55,7 @@ describe('feel of a dealt fight', () => {
     const foeFeel = feelHouseEvents(parts.opponent);
     expect(foeFeel.logs.some((line) => /Chuck's turn/.test(line))).toBe(true);
     const afterFeel = feelHouseEvents(parts.after);
-    expect(afterFeel.logs.some((line) => /^Drew /.test(line) || /skipped draw/.test(line) || /Fatigue/.test(line))).toBe(true);
+    expect(afterFeel.logs.some((line) => /^Drew /.test(line))).toBe(true);
   });
 
   it('does not toast a bar special that still changed the fight', () => {
@@ -161,5 +161,37 @@ describe('feel of a dealt fight', () => {
     const feel = feelHouseEvents(ended.events);
     const blow = feel.fx.find((event) => event.face === 'player' && event.hit);
     expect(blow?.impact?.shake).toBe('lg');
+  });
+
+  it('says Chuck played once, and plays the card sound once, for a whole drop', () => {
+    const feel = feelHouseEvents([
+      { kind: 'play', side: 'opponent', card: { id: 1, name: 'One' } },
+      { kind: 'play', side: 'opponent', card: { id: 2, name: 'Two' } },
+    ]);
+    expect(feel.speak).toEqual(['oppPlays']);
+    expect(feel.sounds).toEqual(['cardPlay']);
+    expect(feel.logs.filter((line) => /Chuck|One|Two/.test(line)).length).toBeGreaterThan(1);
+  });
+
+  it('does not give a swing after the player is already down the kill impact', () => {
+    const feel = feelHouseEvents([
+      {
+        kind: 'face', side: 'opponent', dmg: 4, killed: true,
+        attacker: { instanceId: 'a', id: 1, name: 'First' },
+      },
+      {
+        kind: 'face', side: 'opponent', dmg: 4, killed: false,
+        attacker: { instanceId: 'b', id: 2, name: 'Second' },
+      },
+    ]);
+    const blows = feel.fx.filter((event) => event.face === 'player' && event.hit);
+    expect(blows[0].impact?.shake).toBe('lg');
+    expect(blows[1].impact?.shake).not.toBe('lg');
+  });
+
+  it('still announces a draw that kills by fatigue', () => {
+    const feel = feelHouseEvents([{ kind: 'fatigue', side: 'player', amount: 2 }]);
+    expect(feel.logs.some((line) => /Fatigue|fatigue|keg/i.test(line))).toBe(true);
+    expect(feel.fx.some((event) => event.face === 'player' && event.text === '−2')).toBe(true);
   });
 });
