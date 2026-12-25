@@ -2449,22 +2449,24 @@ anywhere — navigation is the `currentScreen` state in `App`) and
 `auth.jsx` could `invalidateQueries('user')`, a key nothing had registered).
 Don't re-add either without a consumer.
 
-Where it stands (`npm run build` of this tree with the door fetching the
-game beside the shell, 24 December 2026, Vite 7.3.8; Vite's own raw / gzip
-figures). What the page itself loads: `index-*.js` 45.32 / 16.97 kB, with `react`
-142.41 / 45.83 on the modulepreload list, and `index.html` 18.53 / 6.19; CSS is
-159.57 / 27.89. What a returning player then fetches before the menu (the door
+Where it stands (`npm run build` of this tree with the ten upgrades in it,
+25 December 2026, Vite 7.3.8; Vite's own raw / gzip
+figures). What the page itself loads: `index-*.js` 46.84 / 17.56 kB, with `react`
+142.41 / 45.83 on the modulepreload list, and `index.html` 21.13 / 7.20; CSS is
+194.58 / 32.98. What a returning player then fetches before the menu (the door
 asks for the shell and the game together): `GameShell` 6.37 / 2.59 and `App`
-155.53 / 55.51 with what it imports statically (`gameStore` 120.51 / 40.10,
+171.21 / 61.26 with what it imports statically (`gameStore` 133.90 / 44.96,
 `animations` 114.76 / 37.92, `ui` 29.55 / 10.04 and small shared chunks such as
 `seasons`, `AuthField`, `medallion`, `NeonSign` and `paymentProvider`, each under
 8 kB), and what the two share: `useSupabaseAuth` 15.33 / 6.72 and `supabase`
 128.73 / 32.98.
 
-On demand: `GameBoard` (Howler inside) 204.37 / 69.10, `TheDoor` 7.03 / 3.14
-(only a device with no answer), `SocialHouse` 46.54 / 13.75, `Shop` 35.16 /
-11.37, `Settings` 30.90 / 10.15, `PubBrawl` 15.65 / 5.60, `PurchaseSuccess`
-12.93 / 4.52, `cloudSave` 20.25 / 7.79, `effects` 10.67 / 4.28, the push client
+On demand: `GameBoard` (Howler inside) 204.15 / 69.84, `TheDoor` 7.03 / 3.15
+(only a device with no answer), `SocialHouse` 46.54 / 13.75, `Shop` 35.15 /
+11.37, `Settings` 31.19 / 10.27, `PubBrawl` 75.39 / 25.65,
+`DeckBuilder` 48.20 / 15.86, `BackRoom` 40.46 / 13.43, `LandingTour` 31.81 / 9.53
+(a device on the front page), `PurchaseSuccess`
+12.94 / 4.52, `cloudSave` 20.72 / 7.98, `effects` 10.67 / 4.28, the push client
 5.19 / 2.20, `LegalPage` 6.01 / 2.57, `RealtimeClient` 57.29 / 16.89, `sentry`
 146.69 / 50.73, `web-vitals` 8.92 / 3.36 and `posthogClient` 227.13 / 75.80 (the
 last three behind their gates). The Supabase URL and key are inlined into the
