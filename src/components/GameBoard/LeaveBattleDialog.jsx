@@ -8,6 +8,11 @@ import { LEAVE_ASIDE, leaveBody } from '@/lib/houseLines';
 
 const BUTTON = 'h-11 w-full rounded-xl px-4 font-display font-bold';
 
+const wayOut = (stranded, won) => {
+  if (stranded) return 'Leave — costs nothing';
+  return won ? 'Leave — counts as a win' : 'Concede — counts as a loss';
+};
+
 /**
  * The one question before a live battle is given up. Both ways out of it,
  * the board's own ("← Menu", or "← Sign in" in a practice hand) and Concede,
@@ -30,17 +35,22 @@ const BUTTON = 'h-11 w-full rounded-xl px-4 font-display font-bold';
  * deal, is booked for nobody: conceding it only leaves the board. Whichever
  * control asked, the question is then the leaving one, and says it is free.
  *
+ * A fight the server dealt can be won before Chuck's last turn has finished
+ * being shown. Leaving books the win then, and the question says so.
+ *
  * @param {'leave'|'concede'} mode which control asked: the way out, or Concede
  * @param {boolean} practice a practice hand, whose way out goes back to the
  *   sign-in screen rather than the menu
  * @param {boolean} stranded another account has the save this battle was dealt from
+ * @param {boolean} won the fight is won already, and the end of it is still
+ *   being shown
  * @param {number} streak the win streak a loss would end (0 for none, and in
  *   a ladder brawl)
  * @param {number} nightlyStreak the nightly streak a loss would end (0 for
  *   none, and outside a Nightly)
  */
 export default function LeaveBattleDialog({
-  mode, practice = false, stranded = false, streak, nightlyStreak = 0, onKeepPlaying, onConcede,
+  mode, practice = false, stranded = false, won = false, streak, nightlyStreak = 0, onKeepPlaying, onConcede,
 }) {
   const ref = useDialog(onKeepPlaying);
   const leaving = stranded || mode === 'leave';
@@ -67,7 +77,7 @@ export default function LeaveBattleDialog({
           {leaving ? 'Leave this battle?' : 'Concede this battle?'}
         </h2>
         <p id="leave-battle-body" className="mt-2 text-plush-200">
-          {leaveBody({ leaving, practice, stranded, winStreak: streak, nightlyStreak }).map((part, i) => (part.streak
+          {leaveBody({ leaving, practice, stranded, won, winStreak: streak, nightlyStreak }).map((part, i) => (part.streak
             ? <span key={i} className="font-bold text-brass-200">{part.text}</span>
             : part.text))}
         </p>
@@ -79,7 +89,7 @@ export default function LeaveBattleDialog({
             Keep playing
           </button>
           <button type="button" onClick={onConcede} className={`btn-glass ${BUTTON} ${FOCUS_OUTLINE}`}>
-            {stranded ? 'Leave — costs nothing' : 'Concede — counts as a loss'}
+            {wayOut(stranded, won)}
           </button>
         </div>
       </div>

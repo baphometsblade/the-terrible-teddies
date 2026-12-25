@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useDialog } from '@/hooks/useDialog';
 import TeddyCard from '@/components/TeddyCard';
 import { comboLine } from '@/lib/comboTalk';
+import { spokenBarLog } from '@/lib/barService';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { tauntLine } from '@/lib/social/taunts';
 import { playLog } from '@/lib/replay/codec';
@@ -41,7 +42,8 @@ const COULD_NOT_STOP = 'The bar could not stop that share.';
 function calloutFor(frames, index) {
   const frame = frames[index];
   if (!frame) return '';
-  const line = frame.log?.[frame.log.length - 1] || '';
+  // Either seat can have poured, so the line may not say "for you".
+  const line = spokenBarLog(frame.log?.[frame.log.length - 1]);
   const prev = frames[index - 1];
   if (prev) {
     const added = frame.log.slice(prev.log.length);

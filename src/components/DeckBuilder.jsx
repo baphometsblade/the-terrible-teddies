@@ -1,6 +1,6 @@
-import { forwardRef, useState, useEffect, useId, useImperativeHandle, useRef } from 'react';
+import { forwardRef, useState, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Bomb, Check, ChevronDown, Eraser, FolderOpen, Layers, PawPrint, Save, Sparkles, Trash2, X, Zap } from 'lucide-react';
+import { ArrowUpDown, Check, ChevronDown, Eraser, FolderOpen, Layers, Save, Ticket, Trash2, TriangleAlert, Undo2, Wand2, X, Zap } from 'lucide-react';
 import TeddyCard, { ArtOrEmoji } from './TeddyCard';
 import FlavorLine from './FlavorLine';
 import { BrassCoin, Medallion, DialogClose } from '@/components/ui/game-chrome';
@@ -13,16 +13,28 @@ import { useDialog } from '@/hooks/useDialog';
 import { bestOwnedBorder } from '@/lib/cosmetics';
 import { CARD_ZOOM_QUERY, gridArtVariant } from '@/lib/cardZoom';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { useSeasonSnapshot } from '@/hooks/useSeasonSnapshot';
 import { cardMatchesQuery } from '@/lib/cardQuery';
 import { deckKey, sameDeck } from '@/lib/deck';
+import {
+  DECK_SIZE, MAX_COPIES, SORT_ORDERS, dealDeck, dealablePool, deckShape, deckWarnings, sortCards,
+} from '@/lib/deckTools';
 import { CLEARANCE, isKeyboardFocus, revealBetween } from '@/lib/keepClear';
+import { DOUBLE_PRESS_MS, ignoreKeyRepeat } from '@/lib/keyRepeat';
+import { isCardAvailable } from '@/lib/seasons';
 
 import { RARITY, RARITY_METAL } from '@/lib/rarity';
+import DealDialog from './deck/DealDialog';
+import DeckCodeDialog from './deck/DeckCodeDialog';
+import DeckShape from './deck/DeckShape';
+import { NOTES, POOL_COPY, SORT_LABELS, STYLE_COPY, TOOL_LABELS, WARNINGS } from './deck/deckCopy';
+import { readSort, writeSort } from './deck/deckSort';
 
-const DECK_SIZE = 10;
 // The "Two’s company" toast title is the unfinished proverb for a third copy:
-// it only reads right while this is 2.
-const MAX_COPIES = 2;
+// it only reads right while MAX_COPIES is 2.
+
+// How many steps back Undo goes.
+const HISTORY_MAX = 30;
 
 // The editor's deck: the card objects for a list of ids, each with an id of
 // its own so two copies are two rows.
@@ -52,6 +64,11 @@ const COMPACT_ACTION =
   'inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 font-display text-sm font-bold ' +
   `whitespace-nowrap ${FOCUS_OUTLINE}`;
 
+// The two tools under the title: a pair that shares one line at 320.
+const TOOL =
+  'inline-flex h-11 items-center justify-center gap-2 rounded-xl px-3 font-display text-sm font-bold sm:px-5 lg:px-3 xl:px-5 ' +
+  `whitespace-nowrap ${FOCUS_OUTLINE}`;
+
 // Segmented type filter — the same .seg-well / .seg-on / .seg-off control as
 // the Collection's filters, with the same focus split: an outline on the
 // raised key (a ring would replace its shadow), the ring on the others.
@@ -62,12 +79,6 @@ const seg = (on) => `${SEG} ${on ? `seg-on ${FOCUS_OUTLINE}` : `seg-off ${FOCUS_
 
 // A small recessed well for counts and rows inside the deck panel.
 const WELL = 'bg-night-950/45 ring-1 ring-inset ring-white/[0.06]';
-
-const TYPE_TILES = [
-  { type: 'action', label: 'Action', Icon: PawPrint, tone: 'text-amber-300' },
-  { type: 'trap', label: 'Trap', Icon: Bomb, tone: 'text-purple-300' },
-  { type: 'special', label: 'Special', Icon: Sparkles, tone: 'text-cyan-300' },
-];
 
 // One segment per deck slot, lit as the deck fills. `pulse` names the slot the
 // last added card filled ({ index, n }); keyed by the add count, it remounts
@@ -208,6 +219,8 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
   // Seeded from the battle deck on the first render, so the screen never
   // draws an empty deck (and a spurious "Unsaved changes") for a frame.
   const [deck, setDeck] = useState(() => toEditorDeck(currentDeck));
+  const deckNow = useRef(deck);
+  useLayoutEffect(() => { deckNow.current = deck; }, [deck]);
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');
   const [deckName, setDeckName] = useState('');
@@ -227,6 +240,19 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
     return next;
   });
   const addCount = useRef(0);
+  // Every deck the editor has held on the way here, newest last. Clear, a deal,
+  // a fill, a pasted code and a loaded deck each throw the whole deck away, so
+  // each of them, and each single card, can be taken back.
+  const [history, setHistory] = useState([]);
+  // What the last of those did, in words beside its Undo. The next edit takes
+  // the words down; Undo itself goes on going back.
+  const [note, setNote] = useState(null);
+  const [sort, setSort] = useState(readSort);
+  // Which of the two tools' dialogs is open: 'deal', 'code' or neither.
+  const [tool, setTool] = useState(null);
+  const rowCount = useRef(0);
+  const quietUntil = useRef(0);
+  const seasons = useSeasonSnapshot();
   const { toast } = useToast();
   const copiesIdBase = useId();
   const artVariant = gridArtVariant(useMediaQuery(CARD_ZOOM_QUERY));
@@ -249,8 +275,15 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
     const previous = seededKey.current;
     if (key === previous) return;
     seededKey.current = key;
-    setDeck((editor) => (deckKey(editor.map((c) => c.id)) === previous ? toEditorDeck(currentDeck) : editor));
     setPulse(null);
+    if (deckKey(deck.map((c) => c.id)) !== previous) return;
+    setDeck(toEditorDeck(currentDeck));
+    // The way back led to a battle deck that is gone.
+    setHistory([]);
+    setNote(null);
+    // `deck` is the editor's at the moment the battle deck changed, which is
+    // the only moment this asks about; an edit is not a reason to run.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentDeck]);
 
   const deckIds = deck.map((c) => c.id);
@@ -277,9 +310,55 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
     return () => { if (root.dataset.screen === 'deck') delete root.dataset.screen; };
   }, []);
 
-  const filteredCards = ownedCardObjects.filter(card => {
+  // ...and the bar is a line taller while it holds a note, which those toasts
+  // have to clear too: Undo is in that line.
+  useEffect(() => {
+    document.documentElement.toggleAttribute('data-deck-undo', !!note);
+    return () => document.documentElement.removeAttribute('data-deck-undo');
+  }, [note]);
+
+  const filteredCards = sortCards(ownedCardObjects.filter(card => {
     if (filter !== 'all' && card.type !== filter) return false;
     return cardMatchesQuery(card, query);
+  }), sort, ownedCards);
+  const changeSort = (order) => {
+    setSort(order);
+    writeSort(order);
+  };
+
+  // What the dealer may deal from: owned, and in season by the server's word.
+  const dealPool = useMemo(
+    () => dealablePool(ALL_CARDS, ownedCards, (id) => isCardAvailable(id, seasons)),
+    [ownedCards, seasons],
+  );
+
+  // The one way the editor's deck changes, so that every change can be undone.
+  // What it goes back to is the deck as it stands, not as this render had it: a
+  // dialog on its way out still takes the second press of a double click, from
+  // the render before the first. And the same ten over themselves (that press,
+  // or a saved deck loaded twice) is no change, so no step for Undo to spend a
+  // press on.
+  const changeDeck = (next, words = null) => {
+    const now = deckNow.current;
+    if (!sameDeck(next.map((c) => c.id), now.map((c) => c.id))) {
+      setHistory((past) => [...past.slice(1 - HISTORY_MAX), now]);
+    }
+    setDeck(next);
+    setPulse(null);
+    setNote(words);
+  };
+  const undo = () => {
+    if (history.length === 0) return;
+    setDeck(history[history.length - 1]);
+    setHistory(history.slice(0, -1));
+    setPulse(null);
+    setNote(NOTES.undone);
+  };
+  // Rows for dealt or pasted cards. A card already in the editor keeps its row.
+  const asRows = (cards) => cards.map((card) => {
+    if (card.deckId) return card;
+    rowCount.current += 1;
+    return { ...card, deckId: `${card.id}-dealt-${rowCount.current}` };
   });
 
   const addToDeck = (card) => {
@@ -292,7 +371,7 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
       toast({ title: "Two’s company", description: `Max ${MAX_COPIES} copies per card.`, variant: "destructive" });
       return;
     }
-    setDeck([...deck, { ...card, deckId: `${card.id}-${Date.now()}` }]);
+    changeDeck([...deck, { ...card, deckId: `${card.id}-${Date.now()}` }]);
     addCount.current += 1;
     setPulse({ index: deck.length, n: addCount.current });
   };
@@ -317,13 +396,16 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
   };
 
   const removeFromDeck = (deckCard) => {
-    setDeck(deck.filter(c => c.deckId !== deckCard.deckId));
+    // A row on its way out can still be pressed, and it is drawn from the
+    // render it was last in: the deck it would hand back is that one, with
+    // whatever has been taken out since put back in it.
+    if (!deckNow.current.some((c) => c.deckId === deckCard.deckId)) return;
+    changeDeck(deck.filter(c => c.deckId !== deckCard.deckId));
     setInspected((open) => {
       const next = new Set(open);
       next.delete(deckCard.deckId);
       return next;
     });
-    setPulse(null);
   };
 
   // Dismiss the Save-As dialog AND clear the typed name. Leaving deckName
@@ -343,18 +425,23 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
       return;
     }
     const cardIds = deck.map(c => c.id);
-    setCurrentDeck(cardIds);
 
     // Only save a *named* deck when the request came from the Save-As dialog.
     // The "Set as Current Deck" button calls this too, and must never
     // perform a named save just because a stale name lingers in state.
-    if (showSaveDialog && deckName.trim()) {
-      const saved = saveDeck(deckName.trim(), cardIds);
-      setShowSaveDialog(false);
-      setDeckName('');
-      toast(saved === false
-        ? { title: "The shelf is full", description: "Win a few more, or buy the extra slots. The battle deck is unchanged.", variant: "destructive" }
-        : { title: "Got their number", description: `"${deckName.trim()}" saved.` });
+    const name = showSaveDialog ? deckName.trim() : '';
+    // First, and nothing else if there is no slot for it: the refusal says the
+    // battle deck is unchanged.
+    if (name && saveDeck(name, cardIds) === false) {
+      closeSaveDialog();
+      toast({ title: "The shelf is full", description: "Win a few more, or buy the extra slots. The battle deck is unchanged.", variant: "destructive" });
+      return;
+    }
+    setCurrentDeck(cardIds);
+    setNote(null);
+    if (name) {
+      closeSaveDialog();
+      toast({ title: "Got their number", description: `"${name}" saved.` });
     } else {
       toast({ title: "Stories straight", description: "Current deck updated." });
     }
@@ -364,9 +451,8 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
   // the player sets it. "Deck Loaded" used to read as if it were done.
   const loadSavedDeck = (savedDeckData) => {
     const loadedDeck = toEditorDeck(savedDeckData.cards);
-    setDeck(loadedDeck);
+    changeDeck(loadedDeck, NOTES.loaded(savedDeckData.name));
     setInspected(new Set());
-    setPulse(null);
     const already = sameDeck(loadedDeck.map((c) => c.id), currentDeck);
     toast({
       title: `"${savedDeckData.name}" loaded`,
@@ -377,25 +463,53 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
   };
 
   const clearDeck = () => {
-    setDeck([]);
+    if (deck.length === 0) return;
+    changeDeck([], NOTES.cleared);
     setInspected(new Set());
-    setPulse(null);
   };
 
-  const totalCost = deck.reduce((sum, card) => sum + card.cost, 0);
-  const avgCost = deck.length > 0 ? (totalCost / deck.length).toFixed(1) : 0;
-  const typeCount = {
-    action: deck.filter(c => c.type === 'action').length,
-    trap: deck.filter(c => c.type === 'trap').length,
-    special: deck.filter(c => c.type === 'special').length,
+  // A tile of the deal dialog: the ten it showed, into the editor.
+  const deal = ({ style, cards, round }) => {
+    setTool(null);
+    if (sameDeck(cards.map((c) => c.id), deckIds)) {
+      setNote(round ? NOTES.noneLeft : NOTES.same);
+      return;
+    }
+    const kept = round ? deck.length : 0;
+    changeDeck(asRows(cards), cards.length < DECK_SIZE ? NOTES.dealtShort(cards.length - kept)
+      : kept > 0 ? NOTES.dealtRound(kept, cards.length - kept)
+        : NOTES.dealt(STYLE_COPY[style].name));
+    if (kept === 0) setInspected(new Set());
   };
-  const rarityCount = {
-    common: deck.filter(c => c.rarity === 'common').length,
-    uncommon: deck.filter(c => c.rarity === 'uncommon').length,
-    rare: deck.filter(c => c.rarity === 'rare').length,
-    epic: deck.filter(c => c.rarity === 'epic').length,
-    legendary: deck.filter(c => c.rarity === 'legendary').length,
+
+  const fillGaps = () => {
+    if (deckFull) return;
+    const cards = dealDeck({ pool: dealPool, keep: deck });
+    if (cards.length === deck.length) {
+      setNote(NOTES.noneLeft);
+      return;
+    }
+    changeDeck(asRows(cards), NOTES.filled(cards.length - deck.length));
+    // On the deck bar, "Set as Current Deck" comes up under the finger that
+    // pressed this: the second tap of a double tap is not an answer to it.
+    quietUntil.current = Date.now() + DOUBLE_PRESS_MS;
   };
+
+  // A friend's deck out of its code: the cards of it the player owns, and the
+  // dealer's own round them only when they asked for that.
+  const loadCode = (ids, { fill }) => {
+    setTool(null);
+    const theirs = ids.map((id) => ALL_CARDS.find((c) => c.id === id));
+    const cards = fill ? dealDeck({ pool: dealPool, keep: theirs }) : theirs;
+    changeDeck(asRows(cards), fill ? NOTES.pastedFilled(theirs.length, cards.length - theirs.length) : NOTES.pasted(cards.length));
+    setInspected(new Set());
+  };
+
+  const shape = deckShape(deck);
+  const avgCost = deck.length > 0 ? shape.average.toFixed(1) : 0;
+  const warnings = deckWarnings(deck, {
+    outOfSeason: seasons.loaded ? deck.filter((c) => !isCardAvailable(c.id, seasons)) : [],
+  });
   const deckFull = deck.length === DECK_SIZE;
 
   // The screen's one brass action, in the deck panel and (below lg) the deck
@@ -412,11 +526,14 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
   // drops the keyboard focus to the page (as Tutorial's Previous did). It
   // stays focusable, says it is unavailable, and does nothing when pressed.
   const canSet = deckFull && dirty;
-  const setAsCurrent = () => { if (canSet) handleSaveDeck(); };
+  const setAsCurrent = () => { if (canSet && Date.now() >= quietUntil.current) handleSaveDeck(); };
   const primaryAction = (compact = false) => (
     <button
       type="button"
       onClick={setAsCurrent}
+      // On the bar this is what "Fill the gaps" and "Deal me a deck" turn into
+      // under the focus: a held Enter that pressed either goes on to press it.
+      onKeyDown={ignoreKeyRepeat}
       aria-disabled={!canSet || undefined}
       data-deck-primary=""
       className={`${compact ? COMPACT_ACTION : `${ACTION} w-full`} ${canSet ? 'btn-brass' : `cursor-not-allowed text-plush-300 ${WELL}`}`}
@@ -426,12 +543,56 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
       {canSet ? 'Set as Current Deck' : deckFull ? 'Battle deck' : `Need ${DECK_SIZE - deck.length} more`}
     </button>
   );
+  // The deck bar has room for one button, so while the deck is short of ten it
+  // is the one that helps: the count beside it already says how many are
+  // missing. Always a <button> in the same place, so the focus of whoever
+  // pressed it stays put as it turns into the next one.
+  const barAction = () => (deckFull ? primaryAction(true) : (
+    <button
+      type="button"
+      onClick={deck.length === 0 ? () => setTool('deal') : fillGaps}
+      onKeyDown={ignoreKeyRepeat}
+      className={`${COMPACT_ACTION} btn-glass`}
+    >
+      {deck.length === 0 ? TOOL_LABELS.deal : TOOL_LABELS.fill}
+    </button>
+  ));
+
+  // Undo, in the deck panel and in the bar's strip: `label` is how each shows
+  // its word. aria-disabled at the end of the road, so the focus of whoever is
+  // stepping back stays on it. One step a press: there is no way forward again,
+  // and a held Enter walked a whole deck away.
+  const undoButton = (label) => (
+    <button
+      type="button"
+      onClick={undo}
+      onKeyDown={ignoreKeyRepeat}
+      aria-disabled={history.length === 0 || undefined}
+      data-undo=""
+      className={`btn-glass inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-bold text-plush-100 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 ${FOCUS_OUTLINE}`}
+    >
+      <Undo2 aria-hidden="true" className="h-4 w-4" strokeWidth={2.4} />
+      <span className={label}>{TOOL_LABELS.undo}</span>
+    </button>
+  );
 
   return (
     <div className="max-w-7xl mx-auto">
-      <div className="mb-6 text-center">
+      <div className="relative mb-6 text-center">
         <h1 className="font-display text-4xl font-extrabold leading-none tracking-tight text-brass-gradient md:text-5xl">Deck Builder</h1>
         <p className="label-caps mt-3 text-plush-300">Your crew. No witnesses.</p>
+        {/* From lg beside the title, so the deck panel keeps its actions
+            above the fold of a laptop. */}
+        <div className="mt-4 flex justify-center gap-2 sm:gap-3 lg:absolute lg:bottom-0 lg:right-0 lg:mt-0 lg:gap-2 xl:gap-3">
+          <button type="button" onClick={() => setTool('deal')} onKeyDown={ignoreKeyRepeat} className={`${TOOL} btn-glass`}>
+            <Wand2 aria-hidden="true" className="h-4 w-4 text-brass-300" strokeWidth={2.2} />
+            {TOOL_LABELS.deal}
+          </button>
+          <button type="button" onClick={() => setTool('code')} className={`${TOOL} btn-glass`}>
+            <Ticket aria-hidden="true" className="h-4 w-4 text-brass-300" strokeWidth={2.2} />
+            {TOOL_LABELS.code}
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3 lg:gap-6">
@@ -442,14 +603,30 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
                 Your Cards <span className="font-bold text-plush-300">({ownedCardObjects.length})</span>
               </h2>
 
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search"
-                aria-label="Search cards"
-                className="h-11 w-full rounded-lg bg-night-950/60 px-3 text-sm text-white ring-1 ring-inset ring-white/10 placeholder:text-plush-400 sm:w-40"
-              />
+              <div className="flex w-full gap-2 sm:w-auto">
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search"
+                  aria-label="Search cards"
+                  className="h-11 min-w-0 flex-1 rounded-lg bg-night-950/60 px-3 text-sm text-white ring-1 ring-inset ring-white/10 placeholder:text-plush-400 sm:w-40 sm:flex-none"
+                />
+                <span className={`relative inline-flex h-11 shrink-0 items-center rounded-lg text-plush-200 transition-colors hover:text-white ${WELL}`}>
+                  <ArrowUpDown aria-hidden="true" className="pointer-events-none absolute left-2.5 h-4 w-4 text-plush-300" strokeWidth={2.2} />
+                  <select
+                    value={sort}
+                    onChange={(e) => changeSort(e.target.value)}
+                    aria-label="Sort cards"
+                    className={`h-11 cursor-pointer appearance-none rounded-lg bg-transparent pl-8 pr-8 text-[13px] font-semibold ${FOCUS_RING}`}
+                  >
+                    {SORT_ORDERS.map((order) => (
+                      <option key={order} value={order} className="bg-night-900 text-white">{SORT_LABELS[order]}</option>
+                    ))}
+                  </select>
+                  <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2.5 h-4 w-4 text-plush-300" strokeWidth={2.4} />
+                </span>
+              </div>
               <div
                 role="group"
                 aria-label="Filter by type"
@@ -519,7 +696,9 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
             </div>
 
             {filteredCards.length === 0 && (
-              <div className="py-8 text-center text-plush-300">No cards available. Open a pack and find out what you’re into.</div>
+              <div className="py-8 text-center text-plush-300">
+                {ownedCardObjects.length > 0 ? POOL_COPY.nobody : 'No cards available. Open a pack and find out what you’re into.'}
+              </div>
             )}
           </section>
 
@@ -529,35 +708,53 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
               primary action. Sticky inside the pool's column, so it rides the
               bottom of the screen while the pool is on it and comes to rest
               just above the deck panel when the player scrolls down to it.
-              Tapping the summary takes the player to the full list. */}
+              Tapping the summary takes the player to the full list. The note
+              on it is a line that comes and goes, and it takes no room in the
+              page: with one up, the bar's margin gives back the line's height
+              (3.5rem and its rule), so it lies over the end of the pool. Given
+              room of its own it pushed the deck panel down under the finger,
+              and the second tap on the panel's Undo missed it. */}
           <div
             ref={deckBarRef}
             data-deck-bar=""
-            className="sticky bottom-[calc(0.5rem+env(safe-area-inset-bottom))] z-20 mt-3 lg:hidden"
+            className={`sticky bottom-[calc(0.5rem+env(safe-area-inset-bottom))] z-20 lg:hidden ${note ? '-mt-[calc(2.75rem+1px)]' : 'mt-3'}`}
           >
-            <div className="dialog-panel flex items-center gap-2 rounded-2xl p-2">
-              <button
-                type="button"
-                onClick={showDeck}
-                className={`min-h-11 min-w-0 flex-1 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-white/5 ${FOCUS_RING}`}
-              >
-                <span className="sr-only">View deck: </span>
-                <DeckSlots filled={deck.length} pulse={pulse} />
-                <span className="mt-1.5 flex items-center justify-between gap-2 font-display text-sm font-extrabold leading-none tabular-nums">
-                  <span className={`flex items-center gap-1.5 ${deckFull ? 'text-brass-300' : 'text-white'}`}>
-                    {deck.length}/{DECK_SIZE}
-                    {dirty && <span aria-hidden="true" data-unsaved-dot="" className="h-1.5 w-1.5 rounded-full bg-brass-300" />}
-                    {dirty && <span className="sr-only">{unsaved ? ', unsaved changes' : ', not your battle deck yet'}</span>}
+            <div className="dialog-panel rounded-2xl p-2">
+              {/* What a deal, a fill, a clear or a load just did, and the way
+                  back, where the thumb is. The panel's status line reads the
+                  same words out, so these are not a second announcement. A
+                  saved deck's name is in some of them, and can be one long
+                  word: it breaks rather than run on under Undo. */}
+              {note && (
+                <div data-deck-strip="" className="mb-1.5 flex items-center gap-2 border-b border-white/[0.08] pb-1.5 pl-2.5">
+                  <p className="min-w-0 flex-1 break-words text-[13px] font-semibold leading-snug text-plush-100">{note}</p>
+                  {undoButton('text-sm')}
+                </div>
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={showDeck}
+                  className={`min-h-11 min-w-0 flex-1 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-white/5 ${FOCUS_RING}`}
+                >
+                  <span className="sr-only">View deck: </span>
+                  <DeckSlots filled={deck.length} pulse={pulse} />
+                  <span className="mt-1.5 flex items-center justify-between gap-2 font-display text-sm font-extrabold leading-none tabular-nums">
+                    <span className={`flex items-center gap-1.5 ${deckFull ? 'text-brass-300' : 'text-white'}`}>
+                      {deck.length}/{DECK_SIZE}
+                      {dirty && <span aria-hidden="true" data-unsaved-dot="" className="h-1.5 w-1.5 rounded-full bg-brass-300" />}
+                      {dirty && <span className="sr-only">{unsaved ? ', unsaved changes' : ', not your battle deck yet'}</span>}
+                    </span>
+                    <span className="flex items-center gap-1 text-brass-300">
+                      <Zap aria-hidden="true" className="h-3.5 w-3.5" fill="currentColor" strokeWidth={1.5} />
+                      {avgCost}
+                      <span className="sr-only"> average cost</span>
+                      <ChevronDown aria-hidden="true" className="ml-0.5 h-3.5 w-3.5 text-plush-300 max-[359px]:hidden" strokeWidth={2.6} />
+                    </span>
                   </span>
-                  <span className="flex items-center gap-1 text-brass-300">
-                    <Zap aria-hidden="true" className="h-3.5 w-3.5" fill="currentColor" strokeWidth={1.5} />
-                    {avgCost}
-                    <span className="sr-only"> average cost</span>
-                    <ChevronDown aria-hidden="true" className="ml-0.5 h-3.5 w-3.5 text-plush-300" strokeWidth={2.6} />
-                  </span>
-                </span>
-              </button>
-              {primaryAction(true)}
+                </button>
+                {barAction()}
+              </div>
             </div>
           </div>
         </div>
@@ -573,18 +770,25 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
             data-deck-panel=""
             className="panel-glass scroll-mt-4 rounded-2xl p-4 sm:p-5 lg:sticky lg:top-4 lg:flex lg:max-h-[calc(100vh-2rem)] lg:flex-col"
           >
-            <div className="flex items-center justify-between gap-3">
-              <h2 ref={deckHeadingRef} tabIndex={-1} className="font-display text-xl font-extrabold leading-tight text-white outline-none">
+            {/* Undo and Clear drop under the heading where the row cannot hold
+                all three: a phone at the larger text sizes. The heading keeps
+                room for a full deck's count at any count, so the row does not
+                break, and move Undo, as the tenth card comes back. */}
+            <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-2">
+              <h2 ref={deckHeadingRef} tabIndex={-1} className="min-w-[7.375rem] whitespace-nowrap font-display text-xl font-extrabold leading-tight text-white outline-none">
                 Deck <span className={`font-bold tabular-nums ${deckFull ? 'text-brass-300' : 'text-plush-300'}`}>({deck.length}/{DECK_SIZE})</span>
               </h2>
-              <button
-                type="button"
-                onClick={clearDeck}
-                className={`btn-glass inline-flex h-11 items-center gap-1.5 rounded-xl px-3.5 text-sm font-bold text-red-300 ${FOCUS_OUTLINE}`}
-              >
-                <Eraser aria-hidden="true" className="h-4 w-4" strokeWidth={2.4} />
-                Clear
-              </button>
+              <div className="flex items-center gap-1.5 min-[375px]:gap-2 lg:gap-1.5 xl:gap-2">
+                {undoButton('sr-only min-[375px]:not-sr-only lg:sr-only xl:not-sr-only')}
+                <button
+                  type="button"
+                  onClick={clearDeck}
+                  className={`btn-glass inline-flex h-11 items-center gap-1.5 rounded-xl px-2 text-sm font-bold text-red-300 min-[375px]:px-3.5 lg:px-2.5 xl:px-3.5 ${FOCUS_OUTLINE}`}
+                >
+                  <Eraser aria-hidden="true" className="h-4 w-4" strokeWidth={2.4} />
+                  {TOOL_LABELS.clear}
+                </button>
+              </div>
             </div>
 
             {/* What the editor holds, when it is not the battle deck: edits
@@ -601,49 +805,28 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
                   {unsaved ? 'Unsaved changes' : 'Not your battle deck yet'}
                 </p>
               )}
+              {note && <p data-deck-note="" className="mt-1.5 break-words text-[13px] font-semibold leading-snug text-plush-100">{note}</p>}
             </div>
+            <p role="status" className="sr-only">{deck.length} of {DECK_SIZE} cards in the deck</p>
 
             <DeckSlots filled={deck.length} pulse={pulse} className="mt-3" />
 
-            <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-              {TYPE_TILES.map(({ type, label, Icon, tone }) => (
-                <div key={type} className={`rounded-xl px-2 py-2.5 ${WELL}`}>
-                  <div className={`flex items-center justify-center gap-1.5 font-display text-xl font-extrabold leading-none tabular-nums ${tone}`}>
-                    <Icon aria-hidden="true" className="h-4 w-4" strokeWidth={2.4} />
-                    {typeCount[type]}
-                  </div>
-                  <div className="label-caps mt-1.5 text-[10px] text-plush-300">{label}</div>
-                </div>
-              ))}
-            </div>
+            <DeckShape shape={shape} className={`mt-3 rounded-xl px-3 py-2.5 ${WELL}`} />
 
-            {/* Rarity mix and average cost: a second row of the same tiles, on
-                the same columns. Each tier is a dot of its frame metal and a
-                count (the name is there for a screen reader and on hover), so
-                even a five-tier deck fits its tile on one line. */}
-            <div className="mt-2 grid grid-cols-3 gap-2 text-center">
-              <div className={`col-span-2 rounded-xl px-2 py-2.5 ${WELL}`}>
-                <div className="flex min-h-5 flex-wrap items-center justify-center gap-x-2.5 gap-y-1">
-                  {Object.entries(rarityCount).map(([rarity, count]) =>
-                    count > 0 ? (
-                      <span key={rarity} title={rarity} className="inline-flex items-center gap-1">
-                        <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full ring-1 ring-black/40" style={{ background: RARITY_METAL[rarity] }} />
-                        <span className="font-display text-base font-extrabold leading-none text-white tabular-nums">{count}</span>
-                        <span className="sr-only">{rarity}</span>
-                      </span>
-                    ) : null
-                  )}
-                  {deck.length === 0 && <span aria-hidden="true" className="font-display font-extrabold leading-none text-plush-300">–</span>}
-                </div>
-                <div className="label-caps mt-1.5 text-[10px] text-plush-300">Rarity</div>
-              </div>
-              <div className={`rounded-xl px-2 py-2.5 ${WELL}`}>
-                <div className="flex items-center justify-center gap-1 font-display text-xl font-extrabold leading-none text-brass-300 tabular-nums">
-                  <Zap aria-hidden="true" className="h-4 w-4" fill="currentColor" strokeWidth={1.5} />
-                  {avgCost}
-                </div>
-                <div className="label-caps mt-1.5 text-[10px] text-plush-300">Avg Cost</div>
-              </div>
+            {/* Only what is true of the deck as it stands (deckWarnings). A
+                status region that is always there, for the same reason as the
+                one above. */}
+            <div role="status">
+              {warnings.length > 0 && (
+                <ul data-deck-warnings="" className="mt-2 space-y-1.5">
+                  {warnings.map((row) => (
+                    <li key={row.id} data-warning={row.id} className="flex items-start gap-2 text-[13px] font-semibold leading-snug text-orange-200">
+                      <TriangleAlert aria-hidden="true" className="mt-px h-4 w-4 shrink-0 text-orange-300" strokeWidth={2.2} />
+                      {WARNINGS[row.id](row)}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
 
             {/* Its own scroller only from lg, where the panel is a sticky
@@ -726,15 +909,29 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
 
             <div className="space-y-2">
               {primaryAction()}
-              <button
-                type="button"
-                onClick={() => setShowSaveDialog(true)}
-                disabled={!deckFull}
-                className={`${ACTION} btn-glass w-full disabled:cursor-not-allowed disabled:opacity-50`}
-              >
-                <Save aria-hidden="true" className="h-4 w-4" strokeWidth={2.2} />
-                Save As...
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                {/* aria-disabled for the primary's reason: it fills the deck,
+                    which is what turns it off. */}
+                <button
+                  type="button"
+                  onClick={fillGaps}
+                  onKeyDown={ignoreKeyRepeat}
+                  aria-disabled={deckFull || undefined}
+                  className={`${COMPACT_ACTION} btn-glass aria-disabled:cursor-not-allowed aria-disabled:opacity-50`}
+                >
+                  <Wand2 aria-hidden="true" className="h-4 w-4 max-[359px]:hidden" strokeWidth={2.2} />
+                  {TOOL_LABELS.fill}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSaveDialog(true)}
+                  disabled={!deckFull}
+                  className={`${COMPACT_ACTION} btn-glass disabled:cursor-not-allowed disabled:opacity-50`}
+                >
+                  <Save aria-hidden="true" className="h-4 w-4 max-[359px]:hidden" strokeWidth={2.2} />
+                  Save As...
+                </button>
+              </div>
             </div>
 
             {/* From lg this gives way too, once the card list is down to its
@@ -786,6 +983,25 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
               onSave={handleSaveDeck}
               onClose={closeSaveDialog}
             />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {tool && (
+          <motion.div
+            key={tool}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className={`fixed inset-0 z-50 dialog-scrim flex items-start justify-center overflow-y-auto ${SCRIM_PAD}`}
+            onClick={() => setTool(null)}
+          >
+            {tool === 'deal' ? (
+              <DealDialog deck={deck} pool={dealPool} onDeal={deal} onClose={() => setTool(null)} />
+            ) : (
+              <DeckCodeDialog deckIds={deckIds} ownedIds={ownedCards} catalog={ALL_CARDS} onLoad={loadCode} onClose={() => setTool(null)} />
+            )}
           </motion.div>
         )}
       </AnimatePresence>

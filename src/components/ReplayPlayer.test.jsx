@@ -11,6 +11,11 @@ vi.mock('@/lib/replay/client', () => ({
   starReplay: (...args) => starReplayMock(...args),
   shareReplay: (...args) => shareReplayMock(...args),
 }));
+// A log that brings its own frames is drawn as it stands; any other is walked.
+vi.mock('@/lib/replay/codec', async (importOriginal) => {
+  const codec = await importOriginal();
+  return { ...codec, playLog: (log) => (log?.frames ? { ok: true, frames: log.frames } : codec.playLog(log)) };
+});
 vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
 vi.mock('@/lib/social/victoryCard', () => ({ copyText: vi.fn(async () => true) }));
 vi.mock('@/components/TeddyCard', () => ({ default: ({ teddy }) => <div>{teddy.name}</div> }));
@@ -68,6 +73,20 @@ describe('ReplayPlayer modal accessibility and resilience', () => {
     await act(async () => { await Promise.resolve(); });
 
     expect(host.querySelector('[role="status"]')?.textContent).toContain('Could not reach the bar');
+  });
+
+  // The log is kept as the engine wrote it, to whoever poured. Watched back it
+  // told the player that the other side's heal was for them.
+  it('never says a pour was "for you", whichever seat it was', async () => {
+    const seat = (name) => ({ name, health: 20, field: [], hand: [], taunt: null });
+    const seats = { a: seat('Fresh Meat'), b: seat('DreadBear') };
+    const log = { frames: [
+      { log: ['The bar opens.'], seats },
+      { log: ['The bar opens.', 'Top-Up tops the table. +2 for you, 2 across the glasses.'], seats },
+    ] };
+    await act(async () => { root.render(<ReplayPlayer target={{ log }} onClose={() => {}} />); });
+    await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent === 'On a beat').click(); });
+    expect(host.querySelector('[role="status"]').textContent).toBe('Top-Up tops the table. +2 HP, 2 across the glasses.');
   });
 
   it('does not flip Starred state when starReplay rejects', async () => {

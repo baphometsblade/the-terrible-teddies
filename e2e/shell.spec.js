@@ -26,6 +26,7 @@ test.describe('the main menu', () => {
       const tile = page.getByRole('button', { name, exact: true });
       await expect(tile).toBeVisible(SLOW);
       await page.waitForTimeout(1200); // the entrance
+      await tile.scrollIntoViewIfNeeded(); // a pointer only reaches what is on screen
       const rest = await tile.boundingBox();
       const x = rest.x + rest.width / 2;
       const y = rest.y + rest.height - 1;
@@ -674,10 +675,11 @@ test.describe('announcements', () => {
   // A battle's achievements are raised in the same moment as the board's
   // game-over clear (it closes any callout as the result dialog opens), in
   // either order. That clear used to empty the line, so not one of them was
-  // ever seen. This save is one battle, one point of damage and one of
-  // healing short of three achievements, all earned by conceding.
+  // ever seen. This save is one battle short of the first of these; the damage
+  // and the healing for the other two are put in the store once the board is
+  // up (`threeAtOnce`), because the sign-in pays a save that arrives with them.
   const ACHIEVEMENTS = ['Called in Sick', 'Walks Funny Now', 'Fluffer on Call'];
-  const threeShort = { totalBattles: 99, totalDamageDealt: 1000, totalHealingDone: 500, completedAchievements: [] };
+  const oneShort = { totalBattles: 99, completedAchievements: [] };
   // Each toast as it comes and goes: its text, when, and the dialog it sat on.
   const watchToasts = (page) => page.addInitScript(() => {
     window.__toastLog = [];
@@ -705,9 +707,15 @@ test.describe('announcements', () => {
     }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-state'] });
   });
   const achievementLog = (page) => page.evaluate(() => window.__toastLog.filter((t) => t.text.includes('Behavior noted')));
-  const concede = async (page) => {
+  const concede = async (page, { threeAtOnce = false } = {}) => {
     await page.getByRole('button', { name: 'Battle', exact: true }).click();
     await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
+    if (threeAtOnce) {
+      await page.evaluate(async () => {
+        const { useGameStore } = await import('/src/stores/gameStore.js');
+        useGameStore.setState({ totalDamageDealt: 1000, totalHealingDone: 500 });
+      });
+    }
     await page.getByRole('button', { name: 'Concede', exact: true }).click();
     await page.getByRole('button', { name: 'Concede — counts as a loss' }).click();
     await expect(page.getByRole('dialog', { name: 'Defeat' })).toBeVisible(SLOW);
@@ -716,10 +724,10 @@ test.describe('announcements', () => {
   test('earned in a battle are each shown in full over the result', async ({ page }) => {
     test.setTimeout(60_000);
     await bootToMainMenu(page);
-    await seedSave(page, threeShort);
+    await seedSave(page, oneShort);
     await watchToasts(page);
     await page.reload();
-    await concede(page);
+    await concede(page, { threeAtOnce: true });
     await expect.poll(async () => (await achievementLog(page)).filter((t) => t.goneAt).length, { timeout: 30_000 }).toBe(3);
     const log = await achievementLog(page);
     expect(log.map((t) => ACHIEVEMENTS.find((name) => t.text.includes(name)))).toEqual(ACHIEVEMENTS);
@@ -731,32 +739,36 @@ test.describe('announcements', () => {
     });
   });
 
-  // Play Again while the first is up: the new game's turn banner clears the
-  // spot. The one it cut short comes back whole once the banner has gone,
-  // and the other two follow.
-  test('earned in a battle survive Play Again pressed during the first', async ({ page }) => {
-    test.setTimeout(60_000);
+  // Play Again while the first is up: it is a fight again, and news waits for
+  // the end of one. The one cut short goes to the back of the line (in front, a
+  // player quick on Play Again met the same one after every fight), and all
+  // three are said over the next result, whole.
+  test('earned in a battle wait out the next one when Play Again cuts them short', async ({ page }) => {
+    test.setTimeout(90_000);
     await bootToMainMenu(page);
-    await seedSave(page, threeShort);
+    await seedSave(page, oneShort);
     await watchToasts(page);
     await page.reload();
-    await concede(page);
+    await concede(page, { threeAtOnce: true });
     const first = page.locator('.toast-viewport > li').filter({ hasText: ACHIEVEMENTS[0] });
     await expect(first).toBeVisible(SLOW);
-    // Stamped BEFORE the click: the turn banner starts after the press, so the
-    // gap to the first returning toast is at least 1.3 s however long the click
-    // takes to return. Stamped after it, a loaded machine ate the margin (the
-    // click returned ~70 ms late and 1.23 s read as "too early").
-    const playAgainAt = await page.evaluate(() => performance.now());
     await page.getByRole('button', { name: 'Play Again' }).click();
     await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
-    await expect.poll(async () => (await achievementLog(page)).filter((t) => t.goneAt).length, { timeout: 30_000 }).toBe(4);
-    const log = await achievementLog(page);
+    // Longer than the turn banner (1.3 s) and the hold after a cleared spot,
+    // which is when the line used to start again, across the new fight.
+    await page.waitForTimeout(3_000);
+    expect((await achievementLog(page)).length, 'said in the middle of a fight').toBe(1);
+    await page.getByRole('button', { name: 'Concede', exact: true }).click();
+    await page.getByRole('button', { name: 'Concede — counts as a loss' }).click();
+    await expect(page.getByRole('dialog', { name: 'Defeat' })).toBeVisible(SLOW);
+    await expect.poll(async () => (await achievementLog(page)).filter((t) => t.goneAt).length, { timeout: 40_000 }).toBeGreaterThanOrEqual(4);
+    const log = (await achievementLog(page)).slice(0, 4);
     const names = log.map((t) => ACHIEVEMENTS.find((name) => t.text.includes(name)));
-    expect(names).toEqual([ACHIEVEMENTS[0], ...ACHIEVEMENTS]);
-    // Shown again only after the turn banner (1.3 s) has had the table.
-    expect(log[1].shownAt - playAgainAt).toBeGreaterThan(1300);
-    for (const t of log.slice(1)) expect(t.goneAt - t.shownAt, `${t.text} is cut short`).toBeGreaterThan(3500);
+    expect(names).toEqual([...ACHIEVEMENTS, ACHIEVEMENTS[0]]);
+    for (const t of log.slice(1)) {
+      expect(t.over).toBe('Defeat');
+      expect(t.goneAt - t.shownAt, `${t.text} is cut short`).toBeGreaterThan(3500);
+    }
   });
 
   // Drawn as the result panel draws a level-up: the level on a medallion and
@@ -831,7 +843,7 @@ test.describe('announcements', () => {
   test('an achievement is drawn with its badge and the coin, not emoji', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 });
     await bootToMainMenu(page);
-    await seedSave(page, { totalBattles: 99, completedAchievements: [] });
+    await seedSave(page, oneShort);
     await page.reload();
     await concede(page);
     const toast = page.locator('.toast-viewport > li').filter({ hasText: 'Behavior noted' });

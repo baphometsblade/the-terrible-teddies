@@ -21,7 +21,6 @@ vi.mock('@/lib/social/client', () => ({
   slipUrl: vi.fn(() => ''),
   redeemFriendInvite: vi.fn(),
 }));
-vi.mock('@/lib/replay/client', () => ({ openReplay: vi.fn(), replayForMatch: vi.fn() }));
 vi.mock('@/components/SocialRoom', () => ({ default: () => null }));
 vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
 

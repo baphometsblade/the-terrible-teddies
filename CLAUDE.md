@@ -94,7 +94,17 @@ and nothing whose name is not hashed is), `migrations.test.js` +
 `scripts/check-migrations.sh` (the SQL must apply to a real Postgres and the
 security properties must hold), `stubs/supabase-stubs.test.js`,
 `stubs/realtimeChunks.test.js` and `lib/entryBudget.test.js` (see Code
-Splitting).
+Splitting), `RapSheets.test.jsx` (every ability a card carries is filed in
+exactly one drawer of the tutorial's ability page, under the word the card
+prints), `landing/landing.test.js` and `PublicLanding.test.jsx` (every figure on
+the front page is worked out from the card list, the house engine and the turn
+rules, the drawn fight is replayed on `applyHouseIntent`, and index.html's
+`#seo-landing` says the same words), `levelTrack.test.js` (every level reward
+stays within reach, and its marks match the SQL), `nightlyPoster.test.js`,
+`deckTools.test.js`, `deckCode.test.js` and `deck/deckCopy.test.js`,
+`storyCampaign.test.js` and `storyScript.test.js`, and `backRoomClaims.test.js`
+and `backRoomReady.test.js` (every row the Back Room offers, and every one its
+badge counts, is paid by the store for what it said, once).
 
 The newer ones guard what is easy to drift between two files that must agree;
 each is described where its subject is: `utils/bootstrapDrift.test.js`,
@@ -107,6 +117,7 @@ progression); the key inventory in `cloudSave.test.js`; `sentry.test.js` and
 reporting).
 
 For the server's economy (see The server's economy): `houseBattle.test.js`,
+`houseBattle.events.test.js` (recording what happened changes no result),
 `houseEngine.test.js`, `ladderReplay.test.js` and `houseSim.test.js` (the
 replay, its versions, the ghost's deal, and a floor under the new-player Easy
 win rate), `houseClient.test.js` (the queued retry), `coinGrants.test.js`,
@@ -141,7 +152,7 @@ to the SQL it describes. A test is the only gate for a claim a document makes:
 when a document and a table disagree, the fix goes in the same change as the test
 that would have caught it.
 
-End-to-end tests (`npm run test:e2e`, Playwright, `e2e/`; 35 specs, list them
+End-to-end tests (`npm run test:e2e`, Playwright, `e2e/`; 37 specs, list them
 with `ls e2e/*.spec.js`) boot the real app hermetically (fake session seeded in
 localStorage, the fake Supabase project and PostHog stubbed or aborted; the
 shared boot lives in `e2e/helpers/session.js`, whose context fixture also seeds
@@ -164,10 +175,17 @@ installed iPhone's status bar), `targets` (every control a finger can meet is
 between screens, the loader hand-off). The rest are named for the feature they
 exercise (`social`, `friends`, `pub-brawl`, `replay`, `nightly`, `party-door`,
 `practice`, `retention`, `season-banner`, `season-live`, `back-room`,
-`combat-feel`, `card-art`, `house-rules`, `house-reward` (a fight dealt from
-the server's ticket, with the replay itself left to the unit tests),
-`public-meta` (what a crawler and a link unfurler read, and the install offer,
-which waits until a player has played), `platform`, `polish`, `csp-worker`).
+`combat-feel`, `card-art`, `house-rules`, `achievements`, `menu` (no hole in a row of tiles from 320 to
+1920, every line the Tonight strip can say measured at 320, each item gone once
+done), `house-reward` (a fight dealt
+from the server's ticket: the request it sends, a round told in the log and
+hurried by pointer and keyboard, leaving mid-swing; the replay itself is left to
+the unit tests), `public-meta` (the front page at every phone size, with and
+without motion, JavaScript and its lazy half; what a crawler and a link unfurler
+read; and the install offer, which waits until a player has played), `platform`,
+`polish`, `csp-worker`). `pub-brawl` runs both seats on the real engine
+(`e2e/helpers/pubRoom.js`) and holds every stage to axe and 44px itself, because
+`a11y`, `responsive` and `targets` do not visit the pub.
 
 Playwright runs them as the `chromium` project, except `house-preview.spec.js`:
 that one belongs to the `desktop` and `mobile` projects and runs against a
@@ -180,7 +198,7 @@ A spec that keeps a screenshot for a look writes it through `artifactPath`
 under `E2E_ARTIFACTS` when that is set. `src/lib/e2eArtifacts.test.js` fails if
 an e2e file names a machine-specific directory or a spec makes its own folders.
 
-Two rules for writing them. **Motion is off by default**: playwright.config.js
+Three rules for writing them. **Motion is off by default**: playwright.config.js
 sets `contextOptions: { reducedMotion: 'reduce' }`. A bare
 `use.reducedMotion` is not a Playwright Test option and was silently ignored,
 so for a long time the suite ran with motion on while its comment said
@@ -189,7 +207,9 @@ otherwise; a spec that needs motion opts back in with `contextOptions` or
 an element caught mid-fade reports a blended colour rather than its resting
 one, and an overlap check (a toast over a dialog's controls) is polled
 (`expect.poll`) until the entrance has settled, since on a loaded machine the
-first visible frame can still be moving. An overlap that persists still fails.
+first visible frame can still be moving. An overlap that persists still fails. **A seeded save is paid what it is owed**: the sign-in pays any
+achievement the seed has earned and does not list, so a spec that counts coins
+lists it in `completedAchievements`.
 
 CI (`.github/workflows/node.js.yml`, on every push to and pull request against
 `main`) calls `scripts/ci-local.sh --step <name>` once per step it runs, so a
@@ -259,12 +279,14 @@ All game state lives in `src/stores/gameStore.js`:
   the cloud save and the reset: `SAVE_FIELDS`, `STARTING_GEMS`, `FRESH_START`,
   `keptThroughReset`, `normalizeSave`, `creditGems`, `serverCreditAt`,
   `scratchGameStore`
-- Key fields: `coins`, `gems`, `gemDebt`, `xp`, `level`, `ownedCards`, `currentDeck`, `totalWins`, `currentWinStreak`
+- Key fields: `coins`, `gems`, `gemDebt`, `xp`, `level`, `ownedCards`, `currentDeck`, `totalWins`, `currentWinStreak`,
+  `completedAchievements`, `feats`, `fightLog`, and `claimedLevelRewards` /
+  `claimedPlaques` / `nailedPlaques` (see Store & progression)
 - Daily/weekly challenge stats roll over by date comparison, inline in
-  `recordBattleResult()` and in `syncPeriods()` (on the menu's mount, and on a
-  60 s tick while Challenges is open); the Battle Pass season in `syncSeason()`
-  (from `addXP()` and every pass action, on the menu's mount, and when Card
-  Packs or the Battle Pass opens). The cloud save runs the same two on a save
+  `recordBattleResult()` and in `syncPeriods()` (on the menu's mount and each
+  time its clock turns, and on a 60 s tick while Challenges is open); the Battle Pass season in `syncSeason()`
+  (from `addXP()` and every pass action, on the menu's mount and clock, and when
+  Card Packs or the Battle Pass opens). The cloud save runs the same two on a save
   it has just put in the store
 - Three queues, none persisted (`partialize` drops them): `pendingAchievements`,
   `pendingLevelUps` (from `addXP`) and `pendingSeasonDeliveries` (from
@@ -350,8 +372,9 @@ account's save is parked if its account has not got it, then the store is
 wiped for the newcomer, and a parked save of the newcomer's comes back), then
 `ensurePlayerProfile` (independent of the save), then `startCloudSync`, whose
 `onSettled` — and only that — runs App's `reconcile()` (the gem balance through
-`fetchAndApplyServerGems`, the party door's purse through `applyPartyDoor`; App
-never calls `reconcileServerGems` itself). The reconcile credits the server's
+`fetchAndApplyServerGems`, the party door's purse through `applyPartyDoor`, then
+achievements already earned through `settlePastAchievements`; App never calls
+`reconcileServerGems` itself). The reconcile credits the server's
 purchase total above the save's `lastSyncedServerGems` mark, and taking the
 account's save replaces that mark with the one matching its gems, so it must see
 the mark of the save that will be played: reconciled first, a fresh device
@@ -402,7 +425,8 @@ three seconds after they were earned. So now (`src/lib/saveEconomy.js`):
 - **The device keeps its own amounts** (`settleTill`) and gives up only a gain
   no play could make since the last save the two agreed on (`TILL_REACH`, set
   above every reward in the game put together; `saveEconomy.test.js` adds them
-  up). The claim dates, the season and the gem books are always its own. What
+  up). The one-off coin rewards stand at 49,495 of its 50,000, so there is almost
+  no room for a new one without moving the SQL allowance and it together. The claim dates, the season and the gem books are always its own. What
   the answer can add is a shortcut the server has sold (`SOLD_FLAGS`): a device
   that took the account's save before its own had gone up has paid for one and
   lost it, and that is how it comes back.
@@ -413,6 +437,13 @@ three seconds after they were earned. So now (`src/lib/saveEconomy.js`):
   back; and after a reset (`resetCount` moved on), only what a reset keeps.
   Rewards the account lacks do not reach a *second* device until the server
   keeps them (`20261222120000_save_allowance.sql`).
+- **An older open copy of the game drops what it does not know.** It repairs a save
+  against its own fields and tables, so a field added since comes back missing from
+  the account after a fight on a device whose tab predates the deploy. When a save
+  being taken lacks any of `NEWEST_FIELDS` (`cloudSave.js`; `older` in
+  `describeServer`), `droppedByOlderCopy` puts them and the chapters claimed back
+  from the last save this device synced, unless a reset came after. A new field
+  joins `NEWEST_FIELDS` in the change that adds it.
 - **Whose write is on the account is asked of the write, not the content.**
   Every upload carries a `writeId`, noted as seen before it is sent, because
   the server's corrected copy no longer matches the fingerprint of what was
@@ -432,7 +463,8 @@ Invariants that are easy to break:
 - **(a)** A new `initialState` field travels unless it is in `DEVICE_FIELDS`
   or `BOOKKEEPING` (saveBinding.js). See State Management.
 - **(b)** Any automatic store write that can run before the first decision (a
-  mount effect, a rollover) must be one `rollForward` reproduces — add it to
+  mount effect, a rollover, the sign-in paying backdated achievements) must be one
+  `rollForward` reproduces — add it to
   `ROLLOVERS` (cloudSave.js). Otherwise a device that is only behind looks
   like one that moved on: it is told "Two saves didn't match", and on a
   progress tie sends its old save over the account's.
@@ -516,8 +548,19 @@ in App's place. The account client, the store and the game are therefore all
 behind the door, and none of them is on the landing's or the door's first paint
 (see Code Splitting).
 
-`FrontOfHouse` puts `PublicLanding`, an SFW poster, in front of the
-door for a device that has not answered it, unless the `public_landing` flag is
+`FrontOfHouse` puts `PublicLanding`, the SFW front page, in front of the
+door. The hero (wordmark, line, button, an empty table) is in the entry chunk;
+the drawn fight on the table, the three steps, what is in the box and the second
+way in are the lazy `landing/LandingTour.js`, which lands in room kept for it so
+nothing moves, and the page is whole without it. Its bears are drawn
+(`landing/bears.jsx`), never card art, and it names three cards only, picked
+because their names are clean (`CAST` in `landing/copy.js`; `landing.test.js` fails
+on a fourth). Its title never
+wraps, so below lg its size must not have a rem minimum (`public-meta.spec.js` holds
+it at 320 and 360 with larger text). A new card, a retuned difficulty or a second
+season fails `landing.test.js` until the page and index.html's `#seo-landing` are
+changed together. The page stands
+there for a device that has not answered it, unless the `public_landing` flag is
 off (`feature_flags`, readable by clients and cached; a missing table or row
 means on; it is read with a plain `fetch` of the REST endpoint and the anon key,
 `featureFlagRequest` in `src/lib/featureFlags.js`, so that the landing does not
@@ -656,7 +699,7 @@ open dialog, from the middle of a battle. `src/lib/historyGuard.js` keeps
 a layer and returns its release, and Back goes to the top one. `useDialog`
 holds Back for every dialog (in the same order as its Escape stack, so the two
 agree on the top), App holds it for each screen but the menu (through the
-Deck Builder's and GameBoard's `requestLeave()`, which ask before dropping
+Deck Builder's, GameBoard's and Pub Brawl's `requestLeave()`, which ask before dropping
 unsaved deck edits — a deck that is neither the battle deck nor a saved one —
 or a live battle), and `DialogLoader` holds Back and Escape
 for a dialog whose chunk is still in flight, so giving up on the spinner
@@ -728,7 +771,7 @@ reload after a deploy asks for the new chunk names.
 `{ type: 'open-url', url }` to the first open window and focusing it, and opens a
 window only when none exists. The page decides (`tapOpensRoom` in
 `src/lib/notificationTap.js`): this origin, `?social=room` only, never while the
-screen is `battle`. **Nothing navigates or reloads a window from a worker
+screen is `battle` or a Pub Brawl is being played. **Nothing navigates or reloads a window from a worker
 message**, because a reload mid-battle books a loss.
 `src/swNotificationClick.test.js` runs the real `sw.js` in a vm and
 `appWiring.test.js` pins App's side.
@@ -746,7 +789,16 @@ twice over. Two kinds share it:
   which the store raises when the account answers short) wait their turn, stay
   up for `readingTime(title, description)` (55 ms a character plus a second,
   4–10 s), and are polite (`'background'`). One that feedback interrupts goes
-  back to the front of the line and is shown again whole. `gameStore.js`
+  back to the front of the line and is shown again whole. **They wait out a
+  fight**: while `html[data-screen="battle"]` is set nothing queued comes on, and a
+  MutationObserver (`watchFights` in use-toast.js) lets the line go when the
+  fight ends or is left. One that the board takes down (a fight starting under it,
+  the spot cleared) goes to the **back** of the line, and one that had been up for
+  2 s (`HEARD_MS`) is not said again: in front, the same one came back after every
+  fight for a player quick on Play Again, and nothing behind it was ever seen.
+  App empties the line when the account it was about goes (`clearAnnouncements`: a
+  sign-out, or another account taking the session over). Feedback is never held. Pub Brawl does not set that
+  attribute, so nothing is held there. `gameStore.js`
   imports this module, so a test that mocks `@/components/ui/use-toast` with a
   factory must create what the factory reads with `vi.hoisted`
   (`BattlePass.test.js`), or spread `importOriginal()` as
@@ -775,7 +827,8 @@ back where F8 took it from. On the
 battle board toasts sit on the measured centre line on phones and in the log
 column from md (see Battle System); on the Deck Builder
 (`html[data-screen="deck"]`) they lift clear of the deck bar between sm and
-lg.
+lg, and further while `html[data-deck-undo]` is set, when the bar carries a line
+with Undo in it.
 
 ### Monetization
 
@@ -1177,7 +1230,106 @@ Rules on the client side of the money:
   then, measured: the 162px description column at 360 cannot hold both the
   long label and a four-digit bonus); Player Stats shows the rank and the level
   band; the menu chip reads "<rank> · N wins"; the result panel shows the
-  promotion line too, because that is where most level-ups happen.
+  promotion line too, because that is where most level-ups happen. From lg Player
+  Stats stands the avatar on its rank's mark of a height chart
+  (`stats/HeightChart.jsx`, aria-hidden). The ten rungs run from level 1 to 14
+  (about 775 wins): a level takes half as much XP again as the last, and the
+  curve is mirrored in SQL, so nothing above 14 is reachable. A retune may only
+  lower a rung, plaque, level reward or level achievement, never raise one
+  (`levelTrack.test.js`).
+- **The level track and the plaques** (`levelTrack.js`, `plaques.js`) keep the
+  numbers they were first claimed under. A track row has a `level` (where it sits
+  now) and a `mark` (the number the account's retention marks and old claims know
+  it by); a retune moves the level and never the mark, and a claim is stored under
+  both (`rowClaimed`). Plaque ids keep their old numbers too, and the SQL drops a
+  plaque held below the level in its id, so the save keeps a second list,
+  `nailedPlaques`, and either list counts (`nailedUp`).
+- **Achievements** are paid in one place, `settleAchievements()`, from the rules
+  in `src/lib/achievementProgress.js` (what is counted, how many, which group);
+  the wall (`AchievementWall.jsx`) draws its progress from the same rules.
+  The login rows and the Login Streak tile show the streak as it stands today
+  (`liveLoginStreak`), not the number last written.
+  Anything that moves a counted fact calls it. `feats` keeps the four counts the
+  save lacked: hard wins, clean wins, brawls won, crawls finished. One added later
+  is paid to players who had already earned it by `settlePastAchievements`, from
+  the sign-in's reconcile, in one toast.
+- **The Slate** (Player Stats) reads `fightLog`, the last thirty fights as rows of
+  single-letter keys (`src/lib/fightLog.js`, pure, no imports; about 90 bytes a
+  row). Every way a fight ends writes one row, in the store:
+  `recordBattleResult` (a concede and a walk-away included), `recordLiveBrawl`
+  (Pub Brawl) and `noteFight` (a ladder fight, which touches nothing else). A fact
+  the board did not have is left out, never guessed; under `RATE_MIN_FIGHTS` (5)
+  there is no win rate. A row's `q` is a concede or a walk-out only: a fight the
+  80-turn limit gives to Chuck, and a Pub Brawl lost on the clock, are plain
+  losses. `facts.difficulty` is what the fight was dealt at, not the setting now. A
+  night runs to 5 am (`nightOf`), and `nightWords` says Tonight and Last night by
+  the same rule, while the list's times use the calendar date. Ladder fights are on
+  the Slate and have never been in the Rap Sheet's totals, so its note reads "All
+  time, ladder apart" while one is listed. The server hands the field back as it was
+  sent, and it is not progress (`progressOf` does not read it).
+- **The Back Room** (`BackRoom.jsx`, parts in `components/backroom/`) holds the
+  story, tonight's event, the bar crawl, party quests, the house tab and the
+  plaques. `src/lib/backRoomClaims.js` gathers everything that can be taken into
+  one list, what expires first at the top, and `takeClaim` presses the store's own
+  action, which checks again and pays once. The menu's badge and its Tonight strip
+  count that same list (`backRoomReady.js`). Its minute tick runs `syncPeriods`,
+  so last week's crawl is not offered after the week turns, and a crawl walk
+  (`crawlBoard` in `convenience.js`) only counts, and can only be skipped for
+  gems, once the stop it was set at is done in the current week.
+- **The story** is eight chapters. `storyCampaign.js` is the rules (gates,
+  payouts, opening and closing lines) and is in the store's chunk;
+  `storyScript.js` is the prose, loaded only by the room. The first three chapters
+  are `marked`: their ids are the SQL allowlist of `20261107160000` and their
+  gates the ones `retention_earned` checks, so neither moves without a migration,
+  and `RETENTION_MARKS` takes `MARKED_CHAPTERS` only. The save alone keeps the
+  other five. A ledger filtered against a table (`claimedChapters`, the plaque and
+  level lists) loses entries an older bundle does not know when that bundle
+  repairs the account's save. The newer device puts back what it last knew
+  (`droppedByOlderCopy`, under Cloud save); add a new ledger, or a new field, there,
+  or a newly added row can pay twice across a pair of devices on mixed bundles. The
+  same repair by an older tab on the **same** device goes through no server, so
+  chapters are kept under a second name it does not know, `shutChapters`, as plaques
+  are under `nailedPlaques`. Read them with `closedChapters(state)`
+  (`storyCampaign.js`), never `claimedChapters` alone.
+- **The menu.** `src/lib/tonight.js` works out once, from the store and a clock,
+  everything waiting for this player (`menuFacts`). The tiles badge from it
+  (`tileBadges`) and the Tonight strip (`menu/Tonight.jsx`) takes its best three
+  (`tonightList`), so the two cannot disagree: what midnight takes first, then
+  what is owed (largest first), then what there is to do. Each fact comes from the
+  helper the screen behind it uses, so neither promises what that screen refuses
+  (a pack counts only while the day will still open it, and the badge promises
+  tomorrow no more than a day opens; a starred tier is counted over the evergreen
+  cards, in the store, the menu and the album alike). On the first night
+  `FirstNight` stands in the strip's place. `useNightClock` redraws the menu at the
+  player's midnight, at the hour an event starts or ends, and when the pass's
+  season turns, which is midnight UTC and so the middle of the day in Brisbane; a
+  test on a UTC machine cannot tell the two midnights apart. MainMenu then rolls
+  the season and after it the day, in one layout effect, so stale figures are never
+  painted; `rollForward` in the cloud save runs them in the same order. A claim can
+  take away the button that opened its dialog: the strip and the first-night sheet
+  hand the focus on (`focusWhenReady`). `MENU_GROUPS`
+  (`menuLines.js`) is the tiles, their order and their headings; every group has
+  to fill its own rows (two of four tiles, one of three), `menuLines.test.js`
+  fails on a count that leaves a hole, and the arrow keys follow the rows as drawn
+  (`menuRows` and `neighborInRows` in `menuKeys.js`).
+- **The Deck Builder's tools.** `src/lib/deckTools.js` is pure: `dealDeck({ pool,
+  style, keep })` deals a legal ten in one of three styles or completes `keep`,
+  and the same cards always deal the same deck, so a tile in `deck/DealDialog.jsx`
+  shows exactly what a press gives. `deckTools.test.js` plays the dealt decks with
+  fixed seeds and fails if a style falls below the starter deck; retune
+  `DECK_STYLES` only with it. Every change to the editor's deck goes through
+  `changeDeck` in `DeckBuilder.jsx`, which keeps the Undo history (30 steps), and
+  none of the tools sets the battle deck (Save As does, and only once the slot is
+  there: `saveDeck` first). The sort is a device key, `terrible-teddies-deck-sort`,
+  never in the save. Two things about the phone's deck bar: a line that comes and
+  goes on it must not change the height of the page above the deck panel, or the
+  cards move under the finger; and "Fill the gaps" and "Deal me a deck" turn into
+  "Set as Current Deck" under the focus, so a control there takes `ignoreKeyRepeat`
+  and the quiet window. Look at its rows at the Larger text size too.
+- **Deck codes** (`src/lib/deckCode.js`): `TT1-` then Crockford base 32 holding
+  the count, each card's ladder number (`toGhostId`, 10 bits) and a CRC-16. Codes
+  are kept in chats for good, so version 1's format and a shipped card's number
+  never change; a different format is a new `CODE_VERSION`.
 
 ### The server's economy: what it deals, pays and corrects
 
@@ -1338,8 +1490,9 @@ win (24 a day, the 15-second floor, 80 rating a day each way:
 - Card abilities: taunt, piercing, shield, stealth, protect, fury, swarm,
   royal; their rules text lives in `src/lib/abilities.js`
 - `battleStatsRef` accumulates damage/healing/cardsPlayed/damageTaken per game for challenge tracking
-- On game end, calls `recordBattleResult(won, damageDealt, healingDone, finalHP, cardsPlayed, damageTaken)`,
-  which returns `{ xpGain, coinsGain, progress }` (`progress` is `addXP`'s
+- On game end, calls `recordBattleResult(won, damageDealt, healingDone, finalHP, cardsPlayed, damageTaken, facts)`
+  (`facts`, `slateRef.current.facts(won)`, is what the fight log keeps beyond the
+  result, and the difficulty that was dealt), which returns `{ xpGain, coinsGain, progress }` (`progress` is `addXP`'s
   account of the level, bar and bonus coins, which the result panel draws). The
   account hears of the fight twice: `verifyHouseResult` sends the moves for the
   replay that pays a fight the server dealt, and `syncBattleResult` reports it for
@@ -1382,19 +1535,58 @@ engine plays Chuck's table by the board's own rules (a creature
 opens, `openerFirst`; his plain specials are spent where they are played, by
 `playPlainSpecial(...) || commitBarSpecial(...)`, and none sits among his bears as
 a target with no health; the player's energy is `playerEnergyForTurn`), and
-`houseBattle.test.js` holds all three. A dealt fight now writes the same
-battle log, floating numbers, recap and tape notes as the board's own rules:
-`traceHouseIntent` records what the engine did without changing the hash, and
-`houseFeel.js` turns that trace into the lines a screen reader hears. The
-verifier still calls `applyHouseIntent` and never asks for a trace. A
-`sync_battle_result` result is also skipped while the player's latest ticket
-holds a locked deal, so a fight the board then plays on its own rules (the server
-could not be reached) is not counted on the account. That counting gap is still
-open. `src/lib/houseSim.js`
+`houseBattle.test.js` holds all three. **A dealt fight is told like any other.**
+`createHouseFight({ events })` and `applyHouseIntent(state, intent, events)` take
+an optional array and push what happened, in order, each event with the table
+after it. Recording never changes a state or its hash
+(`houseBattle.events.test.js` holds a golden set for both engine versions), and
+the replay on the server passes no list. What an event says and shows comes from
+one presenter, `GameBoard/fightStory.js` (`tell`, `tellAll`, `tableFx`,
+`STORY_LINES`), used by the board's own rules and by dealt fights, so a new event
+is worded once; a `barService.js` line is worded to whoever plays the card, so one
+shown for Chuck's side goes through `hisWords`. **Two things a dealt fight still
+does not do**, both open: no night is recorded for "Watch it back" (a tape is
+walked by the Pub Brawl engine, where Chuck's seat draws a hand and pays the
+player's energy: of 300 simulated ladder fights 7 ended there with the right
+winner, so it needs a codec kind of its own that stores the seed, the locked
+deal and `fight.actions`; `compileTape` gives nothing for a fight that engine
+will not walk move for move, so a ladder receipt offers none), and a
+`sync_battle_result` result is skipped
+while the player's latest ticket holds a locked deal, so a fight the board then
+plays on its own rules (the server could not be reached) is not counted on the
+account. `src/lib/houseSim.js`
 (`node scripts/house-sim.mjs [fights] [seed0]`) plays seeded fights on the real
 house engine with two scripted policies and prints win rates by difficulty;
 `houseSim.test.js` keeps the new-player Easy win rate from falling back under
 45%.
+
+**Chuck's dealt turn is shown, not waited for.** `fightRef.current` is the final
+state the moment End Turn is pressed; the screen catches up in beats (`beatsOf`
+and `BEAT` in `fightStory.js`), with input locked by `foeActing`, which also holds
+the result panel back. A tap on the felt, Enter or Space, or "Hurry him up"
+(`data-hurry`) shows the rest at once; the first press straight after End Turn is
+ignored as its double tap. So anything that books, sends or describes a result
+reads that state, never the health on screen: the leave question, the fight log,
+and a page closed mid-show, where an undecided fight is conceded and one Chuck's
+turn has already decided books its true result (`recordAbandonment`).
+`GameBoard.dealt.test.jsx` pins it.
+
+**The coach.** A player's first two fights (practice and nightly included, never a
+ladder ghost) are coached. `coachStep(table)` in `src/lib/coach.js` is pure and
+picks one line from what is on the board; `COACH_LINES` is its copy (a plain
+`say`, and an `aside` in one voice). It decides through `turn.js` and
+`battleUtils.js`, so it never names a move the rules refuse, and `coach.test.js`
+plays whole fights on the house engine by obeying it: run it after any change to
+those rules or a new kind of play. `GameBoard/Coach.jsx` draws the bar in the
+board's own column above the hand and marks what the line means with
+`data-coach-target` / `data-coach-about` (a control needs a `data-coach-id`).
+Who gets it is `coachDue`: a device key beside the save, `terrible-teddies-coach`,
+plus the save's `totalBattles` and `firstFightSeen`. Its X sends it home for good;
+the tutorial's "Replay the lesson" brings it back for one fight. A line has to fit two
+rows at 320px with every name that can fill it (not only the longest: it depends on
+where a name breaks) and at all three of Settings' text sizes, which "has room for
+every line at every size" in `practice.spec.js` measures. The line for Chuck's turn
+has to be true in both kinds of fight: a dealt one has "Hurry him up" on the table.
 
 **A battle belongs to the account it was dealt for** (`saveStillBelongsTo`,
 asked before anything of it is booked or paid). When another tab signs someone
@@ -1527,6 +1719,8 @@ row it was opened from (`previewPlacement.js`): hover (with a grace period so
 the pointer can move onto it, WCAG 1.4.13), keyboard focus, the I key (which
 reaches every card, tab stop or not), a held finger on a table card, or the
 raise; Escape closes it. It is aria-hidden: the card's words already say it.
+Closing one (`hidePreview`) leaves the hover grace timer alone: clearing it left a
+hover preview stuck open when the focus moved.
 After a keyboard play, attack, Cancel, End Turn, Rally or Play Again, the
 focus moves to the card now in that place, the next attacker or End Turn
 (`refocusRef`) — but only if it was lost.
@@ -1572,7 +1766,8 @@ attribute turns off `overscroll-behavior`, so a pull-to-refresh cannot reload
 a live battle (which books a loss), and holds the cloud save's decisions
 (see Cloud save). The board's screen-reader announcer is a `role="log"` of
 recent entries, not one line of text — Chuck's turn writes several entries in
-a single render.
+a single render. The log keeps 24 (`LOG_KEPT`) and the announcer the last 16
+(`LOG_SPOKEN`), enough for the longest Chuck turn hurried into one render.
 
 **Last call, the Tab and the words on the board.** `LAST_CALL_HP` (5, exported
 from gameStore) is the one number for last call and the comeback achievement.
@@ -1611,6 +1806,27 @@ Daily/weekly challenges use real stats from the store:
 - `syncPeriods()` stamps a never-anchored period without resetting it, and
   resets one whose stamp has moved on: an un-stamped week once left "Collect N
   New Cards" satisfied and re-claimable every rotation
+
+### The Nightly's poster
+
+`DailyFight.jsx` is the briefing for tonight's fight, drawn by
+`components/nightly/*` from `src/lib/nightlyPoster.js` (pure, relative imports
+only, because e2e loads it under node). `NIGHT_LOOKS` has one look per rule in
+`MODIFIERS`: a new rule needs one, and `nightlyPoster.test.js` fails without it
+and measures every ink on every surface, since axe cannot read a colour through
+the sunburst. The figures (`ruleGlance`) are worked out from the tables the fight
+reads and checked against a fight dealt by `createHouseFight`. `comingNights`
+names a crew only when it is certain, so the name is left out until the season
+snapshot has loaded and on a night a season opens or shuts part way through. The
+night turns over at the player's own midnight (`NightClock`, `localDateKey`): an
+open poster becomes the new night's, and a press landing after midnight on the old
+one turns it over instead of starting a fight. The seat is dead for
+`DOUBLE_PRESS_MS` after the briefing opens, and again each time an open one turns
+over: one sitting a night. Its sticky last row reaches over `SCRIM_PAD` (`FOOT`),
+so a change to one changes the other; a sticky row cannot rise above its own
+container, which is why the wrapper round it is `contents` below md. In e2e,
+`page.clock.setFixedTime` moves `performance.now` away from the animation
+timeline, so poll for a resting opacity rather than read it once.
 
 ### Pub Brawl: what the server decides
 
@@ -1669,6 +1885,42 @@ client that carries no locked ghost deal (see the ghost ladder below;
 server-side, only to bound a claim; the header of
 `20261023000000_cloud_saves_and_rank.sql` ("nothing on the server reads it to
 grant") predates that and stays, being an applied migration.
+
+**The screens** are `PubBrawl.jsx` (the controller: one request at a time, a word
+after 2.5 s, given up at 15 s) and `components/pub/*` (lobby, queue, reveal,
+mulligan, table, end). They draw `view.legal` and never decide a move.
+`pub/pubTable.js` holds the pure helpers and `pub/pubLines.js` every line of copy,
+its figures held to `src/lib/pvp/timing.js` and the `pvp_rate` windows in the SQL
+by `pubLines.test.js`. PubBrawl must not import GameBoard: it is its own lazy
+chunk. On opening, `pvp-queue` `status` gives back a seat this account already
+has, in the queue or in a match; a finished match it names is remembered and never
+shown or paid again. The flag, "← Menu" and Back all go through `PubForfeit`, and
+leaving books what the table shows once the forfeit has been answered (an action on
+a match that has already ended answers `closed` with no view); a forfeit that gets
+no answer, or a page that is closed, books nothing on the device. The match lives in
+this screen's state, so anything in App that would put another screen up asks
+`pubRef.current.inMatch()` first (`startBrawl`, a ping's tap), and `onMatch` shuts a
+ladder left open over the queue. A fight taken there gives the stool up first
+(`seated()`, `standUp()`), or a rival sits down to nobody: `leave` answers ok to a
+stool a rival already has, so `standUp` reads the status after it, and a join still
+on its way is waited for.
+
+A match is booked once (`recordLiveBrawl`), and only after `takeMatch`
+(`pub/pubBook.js`) says it may be: the result can reach a tab nobody has touched
+for a while, so that re-reads the save first, refuses a save another tab has since
+signed somebody else into, and leaves a mark beside the save
+(`terrible-teddies-pub-booked`, account and match) so that two tabs on one match
+book it once between them. For the fight log the screen remembers two decks, the
+one it queued with and the one an invite was made or taken up with, and picks by
+`view.kind` (`ladder` is the queue); a match come back to after a reload is filed
+without one.
+
+A new request goes through `ask()` and `patiently()`. **A join, an accept or a
+leave that got no answer leaves the seat unknown** (`unsure`), so the screen keeps
+asking for its status until something definite comes back, and sends a leave again;
+`claimed` counts as a held stool (`seated`). A ghost fight starts only from the
+queue screen, and only once the stool is confirmed given up. A live match does not
+set `html[data-screen="battle"]`, so announcements are not held back during one.
 
 **What the functions answer.** `bad` (400: the body is not a JSON object),
 `slow` (429: the action budget, or the emote budget of 6 in 30 seconds through
@@ -2079,7 +2331,7 @@ not `game-chrome.jsx`.
 
 Inside App the screens and dialogs are lazy too, through `lazyRetry()` (below): `GameBoard`,
 `DeckBuilder`, `TeddyCollection`, `SocialHouse`, `PubBrawl`, `ReplayPlayer`,
-`Wardrobe`, `DailyFight`, `PurchaseSuccess` and the dialogs `Tutorial`,
+`Wardrobe`, `BackRoom`, `DailyFight`, `PurchaseSuccess` and the dialogs `Tutorial`,
 `CardPackOpening`, `PlayerStats`, `Settings`, `DailyRewards`, `Shop`,
 `BattlePass`, `Leaderboard` and `Challenges`. GameBoard matters most: a static
 import put it and its tail on the boot path for everyone, and dragged
@@ -2094,8 +2346,12 @@ purchase and `houseClient`), `productEvents` (and `web-vitals` behind it),
 `PasswordRecovery` (auth.jsx, a recovery landing only), `ForgotPassword`
 (Auth.jsx), `LegalPage` (main.jsx, by address), `GameShell` (main.jsx, behind the
 door) and `AdminDashboard` (`GameShell`, by address), the drawn achievement toast
-(`src/lib/achievementAnnouncements.js`, with the first unlock), and Daily
-Rewards' card reveal (the Card Packs module, only on a day that draws cards).
+(`src/lib/achievementAnnouncements.js`, with the first unlock), Daily Rewards'
+card reveal (the Card Packs module, only on a day that draws cards), and
+`LandingTour` (`PublicLanding`, after its first paint: a plain `import()` asked
+for once more after 3 s rather than `lazyRetry`, because the page is complete
+without it; its stylesheet is `landing.css?inline`, to stay out of the one
+render-blocking stylesheet).
 
 **Never a bare `React.lazy`** (`lazyRetry.test.jsx` fails on one): it keeps a
 refused import for the life of the page, so a screen that one dropped request
@@ -2197,22 +2453,24 @@ anywhere — navigation is the `currentScreen` state in `App`) and
 `auth.jsx` could `invalidateQueries('user')`, a key nothing had registered).
 Don't re-add either without a consumer.
 
-Where it stands (`npm run build` of this tree with the door fetching the
-game beside the shell, 24 December 2026, Vite 7.3.8; Vite's own raw / gzip
-figures). What the page itself loads: `index-*.js` 45.32 / 16.97 kB, with `react`
-142.41 / 45.83 on the modulepreload list, and `index.html` 18.53 / 6.19; CSS is
-159.57 / 27.89. What a returning player then fetches before the menu (the door
+Where it stands (`npm run build` of this tree with the ten upgrades in it,
+25 December 2026, Vite 7.3.8; Vite's own raw / gzip
+figures). What the page itself loads: `index-*.js` 46.84 / 17.56 kB, with `react`
+142.41 / 45.83 on the modulepreload list, and `index.html` 21.13 / 7.20; CSS is
+194.58 / 32.98. What a returning player then fetches before the menu (the door
 asks for the shell and the game together): `GameShell` 6.37 / 2.59 and `App`
-155.53 / 55.51 with what it imports statically (`gameStore` 120.51 / 40.10,
+171.34 / 61.34 with what it imports statically (`gameStore` 133.90 / 44.96,
 `animations` 114.76 / 37.92, `ui` 29.55 / 10.04 and small shared chunks such as
 `seasons`, `AuthField`, `medallion`, `NeonSign` and `paymentProvider`, each under
 8 kB), and what the two share: `useSupabaseAuth` 15.33 / 6.72 and `supabase`
 128.73 / 32.98.
 
-On demand: `GameBoard` (Howler inside) 204.37 / 69.10, `TheDoor` 7.03 / 3.14
-(only a device with no answer), `SocialHouse` 46.54 / 13.75, `Shop` 35.16 /
-11.37, `Settings` 30.90 / 10.15, `PubBrawl` 15.65 / 5.60, `PurchaseSuccess`
-12.93 / 4.52, `cloudSave` 20.25 / 7.79, `effects` 10.67 / 4.28, the push client
+On demand: `GameBoard` (Howler inside) 204.15 / 69.84, `TheDoor` 7.03 / 3.15
+(only a device with no answer), `SocialHouse` 46.35 / 13.70, `Shop` 35.15 /
+11.37, `Settings` 31.19 / 10.27, `PubBrawl` 76.03 / 25.85,
+`DeckBuilder` 48.20 / 15.86, `BackRoom` 40.46 / 13.43, `LandingTour` 31.81 / 9.53
+(a device on the front page), `PurchaseSuccess`
+12.94 / 4.52, `cloudSave` 20.72 / 7.98, `effects` 10.67 / 4.28, the push client
 5.19 / 2.20, `LegalPage` 6.01 / 2.57, `RealtimeClient` 57.29 / 16.89, `sentry`
 146.69 / 50.73, `web-vitals` 8.92 / 3.36 and `posthogClient` 227.13 / 75.80 (the
 last three behind their gates). The Supabase URL and key are inlined into the
@@ -2300,13 +2558,15 @@ Rules that are easy to break:
   whose default `bg-primary` replaces it. Use a plain `<button type="button">`.
 - **Pseudo-elements are claimed.** `.grain`, `.foil`, `.sheen`, `.worn`,
   `.felt-print`, `.end-turn-ready` and `.deck-slot-new` use `::after`;
-  `.trim-brass`, `.neon`, `.stitched` and `.stitched-plush` use `::before`. Two
+  `.trim-brass`, `.neon`, `.stitched`, `.stitched-plush` and
+  `[data-coach-target]` (the coach's ring, GameBoard/coach.css) use `::before`. Two
   claimants on one element silently lose one. (`.foil-epic` only retunes
   `.foil`'s own `::after`; `.game-surface`, `.tile-glass` and the zooms use
   none.) The same list heads the materials section of index.css; keep the two
   identical.
 - **After-dark materials, used only where the night peaks** (the door, the
-  menu's sign, the result tab, last call; never on a money panel, never as a
+  menu's sign, the result tab, last call, the foot of the front page; never on a
+  money panel, never as a
   colour signal on the board): `.neon` (+ `data-tone`; bent-tube lettering, the
   only new `::before` claim; opacity-only power-on, one flicker for last call),
   `.steel-door` + `.peep-slot` and `.note-taped` (the door and the closed sign's
@@ -2357,7 +2617,9 @@ line against its slot**, so copy is changed in one place and a line that does
 not fit fails loudly: `teddyTalk.js` (Chuck's pools), `resultLines.js` and
 `houseLines.js` (result variants, receipt footers, banners, log variants, leave
 asides), `menuLines.js` and `mgmtNotes.js` (the menu), `dailyLines.js`,
-`leaderboardLines.js`, `packLines.js`, `barClock.js`, `DOOR_COPY`,
+`leaderboardLines.js`, `packLines.js`, `barClock.js`, `tonight.js`,
+`nightlyPoster.js`, `slateLines.js`, `storyScript.js`, `pub/pubLines.js`,
+`deck/deckCopy.js`, `coach.js`'s `COACH_LINES`, `DOOR_COPY`,
 `houseRank.js` (ten ranks derived from level, stored nowhere), `ACHIEVEMENTS`
 (each with a `locked` caption), `challenges.js`, `season.js` (Season 3 is never
 renamed; names apply from Season 4) and `cosmetics.js`'s `COSMETIC_LABELS`

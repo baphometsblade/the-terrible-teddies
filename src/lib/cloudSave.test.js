@@ -552,6 +552,92 @@ describe('signing in', () => {
     expect(get().lastSyncedServerGems).toBe(800);
   });
 
+  // The fight log (src/lib/fightLog.js) is a field the server has never heard
+  // of. It corrects the amounts round it and hands it back as it was sent.
+  it('carries the fight log to the account, past a corrected till, and on to a second device', async () => {
+    useGameStore.setState({ ownerUserId: A });
+    server.clampSave = (save) => ({ ...save, coins: 100 });
+    await signIn(A);
+    get().recordBattleResult(false, 0, 0, 0, 3, 0, { mode: 'house', difficulty: 'hard', turns: 6, health: 9, quit: true });
+    const { fightLog } = get();
+    expect(fightLog).toHaveLength(1);
+    expect(await saveNow()).toBe('pushed');
+    expect(server.rows.get(A).save.fightLog).toEqual(fightLog);
+    expect(get().fightLog).toEqual(fightLog);
+
+    stopCloudSync();
+    localStorage.clear();
+    useGameStore.setState(useGameStore.getInitialState(), true);
+    expect((await signIn(A)).out).toBe('adopted');
+    expect(get().fightLog).toEqual(fightLog);
+  });
+
+  // A device that last synced on a client without the log holds a record and a
+  // fingerprint with no such field in them. That is not a change it has made.
+  it('is not at odds with the account over a field it has only just learned of', async () => {
+    const before = (save) => { const { fightLog: _new, ...rest } = save; return rest; };
+    useGameStore.setState({ ownerUserId: A, level: 2, ...stampedToday() });
+    await signIn(A);
+    stopCloudSync();
+    const old = before(payloadNow());
+    useGameStore.setState({ cloudSyncedHash: saveHash(old) });
+    localStorage.setItem(`terrible-teddies-cloud-synced:${A}`, JSON.stringify({ hash: saveHash(old), save: old }));
+    server.rows.get(A).save = old;
+    server.write(A, before(played({ level: 9 }))); // the other device has not updated either
+    toasts.length = 0;
+    expect((await signIn(A)).out).toBe('adopted');
+    expect(get()).toMatchObject({ level: 9, fightLog: [] });
+    expect(readBackup(A)).toBeNull();
+    expect(toasts.map((t) => t.title)).toEqual(['Save loaded from your account']);
+  });
+
+  // A phone whose tab has been open since before the last release knows none of
+  // the newest fields, nor the later chapters, and its uploads leave them out.
+  describe('after play on a device with an older copy of the game open', () => {
+    const olderCopy = (over) => {
+      const { feats: _f, nailedPlaques: _n, shutChapters: _c, fightLog: _l, ...rest } = played({ claimedChapters: ['story_first_round'], ...over });
+      return rest;
+    };
+    const mine = {
+      level: 7, claimedChapters: ['story_first_round', 'story_missing_belt'],
+      feats: { hard: 12, clean: 3, brawls: 2, crawls: 1 }, nailedPlaques: ['plaque_10'],
+      fightLog: [{ t: 1797980000, w: 1, m: 'house' }],
+    };
+    const syncedThenPlayedThere = async (theirs) => {
+      useGameStore.setState({ ownerUserId: A, ...stampedToday(), ...mine });
+      const held = payloadNow();
+      await signIn(A);
+      stopCloudSync();
+      server.write(A, theirs);
+      expect((await signIn(A)).out).toBe('adopted');
+      return held;
+    };
+
+    it('keeps the counts, the plaques, the log and the chapters that copy dropped', async () => {
+      const held = await syncedThenPlayedThere(olderCopy({ level: 9 }));
+      const { feats, nailedPlaques, fightLog, claimedChapters, level } = get();
+      expect(level).toBe(9);
+      expect({ feats, nailedPlaques, fightLog }).toEqual({ feats: held.feats, nailedPlaques: held.nailedPlaques, fightLog: held.fightLog });
+      expect([...claimedChapters].sort()).toEqual([...held.claimedChapters].sort());
+      expect([...get().shutChapters].sort()).toEqual([...held.claimedChapters].sort());
+      const { coins } = get();
+      get().claimPlaque('plaque_10');
+      expect(get().coins).toBe(coins);
+    });
+
+    it('takes a save from a copy that knows them exactly as it is', async () => {
+      await syncedThenPlayedThere(played({ level: 9, claimedChapters: ['story_first_round'] }));
+      expect(get()).toMatchObject({ nailedPlaques: [], fightLog: [], claimedChapters: ['story_first_round'] });
+      expect(get().feats.hard).toBe(0);
+    });
+
+    it('brings nothing back past a reset made there', async () => {
+      await syncedThenPlayedThere(olderCopy({ level: 9, resetCount: 1, claimedChapters: [] }));
+      expect(get()).toMatchObject({ nailedPlaques: [], fightLog: [], claimedChapters: [] });
+      expect(get().feats.hard).toBe(0);
+    });
+  });
+
   it('keeps this device\'s settings when it takes the account\'s save', async () => {
     useGameStore.setState({ soundEnabled: false, animationsEnabled: false });
     server.write(A, played({ soundEnabled: true, animationsEnabled: true }));
@@ -786,6 +872,23 @@ describe('the calendar\'s own changes', () => {
     // phone wrote rev 2), and decided again.
     get().syncPeriods();
     await vi.advanceTimersByTimeAsync(PUSH_DEBOUNCE_MS);
+    expect(get().level).toBe(8);
+    expect(readBackup(A)).toBeNull();
+    expect(toasts.map((t) => t.title)).toEqual(['Save loaded from your account']);
+  });
+
+  // The sign-in pays for what this save had done before it counted. The phone
+  // played on before that payment had gone up: nobody played here.
+  it('achievements backdated here are not a change either', async () => {
+    await syncedYesterday({ totalWins: 12 });
+    server.write(A, { ...server.rows.get(A).save, ...stampedToday(), todayWins: 0, todayBattles: 0, level: 8, totalBattles: 30 });
+    openMenu();
+    const before = get().coins;
+    expect(get().settleAchievements({ together: true }).map((a) => a.id)).toEqual(['first_win', 'win_10']);
+    expect(get().coins).toBeGreaterThan(before);
+    toasts.length = 0;
+    const { out } = await signIn(A);
+    expect(out).toBe('adopted');
     expect(get().level).toBe(8);
     expect(readBackup(A)).toBeNull();
     expect(toasts.map((t) => t.title)).toEqual(['Save loaded from your account']);
@@ -1377,7 +1480,10 @@ describe('a shortcut paid for while another device was ahead', () => {
 describe('two devices', () => {
   let shelf;
   let wallet;
-  const start = { level: 6, xp: 0, gems: 120, coins: 400, seasonXP: 600, totalBattles: 20, tutorialCompleted: true };
+  const start = {
+    level: 6, xp: 0, gems: 120, coins: 400, seasonXP: 600, totalBattles: 20, tutorialCompleted: true,
+    completedAchievements: ['first_win'], // so that win() below is a win like any other
+  };
 
   // The live rules' own shape: it answers with the ledgers' amounts, freezes
   // the gem mark at the first save's, and reads bought gems back into `gems`.

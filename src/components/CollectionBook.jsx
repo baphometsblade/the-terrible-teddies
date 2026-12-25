@@ -212,7 +212,7 @@ const CollectionBook = () => {
             onClaim={() => claim(row)}
             star={target && cost != null && coins >= cost ? { cost } : null}
             onStar={() => star(row)}
-            starReady={starsOpen && starSetReady(ALL_CARDS, ownedCards, cardStars, row.id)}
+            starReady={starsOpen && starSetReady(evergreen, ownedCards, cardStars, row.id)}
             starClaimed={claimedStarSets.includes(row.id)}
             onStarClaim={() => starSet(row)}
           />

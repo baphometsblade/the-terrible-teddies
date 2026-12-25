@@ -507,11 +507,11 @@ describe('a battle whose save another account has taken over', () => {
   it('does not mark the first-fight lesson as had on the newcomer\'s save', async () => {
     useGameStore.setState({ firstFightSeen: false, totalBattles: 0, totalWins: 0 });
     await deal();
-    expect(container.querySelector('[data-first-fight]')).not.toBeNull();
+    expect(container.querySelector('[data-coach]')).not.toBeNull();
     const theirs = await handOver();
     expect(theirs.firstFightSeen).toBe(false);
-    await press(button('Skip'));
-    expect(container.querySelector('[data-first-fight]')).toBeNull();
+    await press(container.querySelector('[aria-label="Send the coach home for good"]'));
+    expect(container.querySelector('[data-coach]')).toBeNull();
     expect(stored()).toEqual(theirs);
   });
 

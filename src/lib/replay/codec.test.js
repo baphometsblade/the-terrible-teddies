@@ -122,6 +122,24 @@ describe('match replays', () => {
     expect(again.ok).toBe(true);
     expect(again.hash).toBe(log.hash);
   });
+
+  // It used to leave out what the engine refused and keep the rest, which is a
+  // recording of a fight nobody had.
+  it('keeps nothing of a fight the engine would not walk move for move', () => {
+    const raw = {
+      kind: 'ghost',
+      seed: 3,
+      deckA: ids,
+      deckB: ids,
+      names: ['Ada', 'Chuck'],
+      rules: { id: 'standard', hp: 0, energy: 0, damage: 0 },
+    };
+    // A card that is in no hand, and a swing by a bear that is not down.
+    expect(compileTape({ ...raw, notes: [{ s: 'a', t: 'end' }, { s: 'b', t: 'play', c: 'xm-krampus' }] })).toBeNull();
+    expect(compileTape({ ...raw, notes: [{ s: 'a', t: 'face', c: ids[0] }] })).toBeNull();
+    // A move out of turn.
+    expect(compileTape({ ...raw, notes: [{ s: 'b', t: 'end' }] })).toBeNull();
+  });
 });
 
 // The log is a stranger's JSON by the time the replay function reads it. The

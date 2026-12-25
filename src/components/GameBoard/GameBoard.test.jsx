@@ -70,6 +70,7 @@ vi.mock('../../utils/opponentDeck', async (importOriginal) => {
 });
 
 import GameBoard from './GameBoard';
+import { askForCoach, COACH_KEY } from '@/lib/coach';
 import { useGameStore, LAST_CALL_HP } from '../../stores/gameStore';
 import { celebrate } from '@/lib/celebrate';
 import { QUIPS } from '../../utils/teddyTalk';
@@ -108,6 +109,14 @@ const leaveTitle = () => document.getElementById('leave-battle-title')?.textCont
 // DOM until then).
 const settle = () => act(() => new Promise((resolve) => { setTimeout(resolve, 400); }));
 const button = (name) => [...container.querySelectorAll('button')].find((b) => b.textContent.trim() === name);
+// Chuck's round is played out in front of the player and is as long as what he
+// does in it, so a test waits for the turn to come back, never for a time.
+const yourTurnAgain = async (withinMs = 15_000) => {
+  const until = Date.now() + withinMs;
+  while (!button('End Turn') && !button('Play Again') && Date.now() < until) {
+    await act(() => new Promise((resolve) => { setTimeout(resolve, 50); }));
+  }
+};
 const keepHand = async () => {
   const keep = button('Keep hand');
   if (keep) await act(async () => { keep.click(); });
@@ -175,19 +184,91 @@ describe('GameBoard', () => {
     expect(plaque().className).not.toMatch(/\binvisible\b/);
   });
 
-  it('walks a first easy fight from Warming Up to the first swing, once', async () => {
-    useGameStore.setState({ difficulty: 'easy', firstFightSeen: false, totalBattles: 0 });
-    await renderBoard({ onBackToMenu: () => {} });
-    const tip = container.querySelector('[data-first-fight]');
-    expect(tip?.getAttribute('data-first-fight')).toBe('warming');
-    const hand = container.querySelector('[data-hand-id]')?.closest('[data-coach-scroll]');
-    expect(hand.contains(tip)).toBe(false);
-    expect(tip.compareDocumentPosition(hand) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(container.querySelectorAll('[data-coach-target]')).toHaveLength(1);
-    const skip = [...container.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Skip');
-    await act(async () => { skip.click(); });
-    expect(container.querySelector('[data-first-fight]')).toBeNull();
-    expect(useGameStore.getState().firstFightSeen).toBe(true);
+  // The coach: what it says is src/lib/coach.js's (and its test's). Here, that
+  // the board hands it the table it is really showing, for the right fights.
+  describe('the coach of the first two fights', () => {
+    const coach = () => container.querySelector('[data-coach]');
+    const beat = () => coach()?.getAttribute('data-coach') ?? null;
+    const meant = () => [...container.querySelectorAll('[data-coach-target]')];
+    const away = () => container.querySelector('[aria-label="Send the coach home for good"]');
+    const rookie = (over) => useGameStore.setState({ firstFightSeen: false, totalBattles: 0, ...over });
+    const kept = () => JSON.parse(localStorage.getItem(COACH_KEY));
+
+    it('opens on the hand, then names a card to play, one ring at a time', async () => {
+      rookie({ currentDeck: [4, 4, 4, 4, 4, 4] });
+      await renderBoard({ onBackToMenu: () => {} }, { keep: false });
+      expect(beat()).toBe('keep');
+      expect(meant()).toEqual([button('Keep hand')]);
+      await keepHand();
+      await act(() => new Promise((resolve) => { setTimeout(resolve, 700); }));
+      expect(beat()).toBe('play');
+      expect(meant()).toHaveLength(1);
+      expect(meant()[0].hasAttribute('data-hand-id')).toBe(true);
+      // Said politely, and only the instruction.
+      const said = coach().querySelector('[role="status"]');
+      expect(said.textContent).toBe('Play Bar-Fight Barry. It costs 1, you have 3.');
+      // In the column above the hand, never inside it.
+      const hand = container.querySelector('[data-hand-id]').closest('[data-coach-scroll]');
+      expect(hand.contains(coach())).toBe(false);
+      expect(coach().compareDocumentPosition(hand) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+      // Do as it says until it has nothing left: the board took every play.
+      for (let i = 0; i < 6 && beat() === 'play'; i += 1) {
+        const before = container.querySelectorAll('[data-field="player"]').length;
+        await act(async () => { meant()[0].click(); });
+        expect(container.querySelectorAll('[data-field="player"]').length).toBe(before + 1);
+      }
+      expect(beat()).toBe('sat');
+      expect(meant()).toEqual([button('End Turn')]);
+      expect(container.querySelectorAll('[data-coach-about]')).toHaveLength(1);
+    });
+
+    it('goes for good with one press, and says where it went', async () => {
+      rookie();
+      await renderBoard({ onBackToMenu: () => {} });
+      await act(async () => { away().click(); });
+      expect(coach()).toBeNull();
+      expect(meant()).toEqual([]);
+      expect(kept()).toMatchObject({ off: true });
+      expect(useGameStore.getState().firstFightSeen).toBe(true);
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      rookie();
+      await renderBoard({ onBackToMenu: () => {} });
+      expect(coach()).toBeNull();
+    });
+
+    it('counts a fight once it is past the opening hand, and stops after two', async () => {
+      rookie();
+      await renderBoard({ onBackToMenu: () => {} }, { keep: false });
+      expect(kept()).toBeNull();
+      await keepHand();
+      expect(kept().fights).toBe(1);
+      await act(async () => root.unmount());
+      // The walk-away booked a loss, and this is the second fight.
+      root = createRoot(container);
+      useGameStore.setState({ totalBattles: 1, firstFightSeen: true });
+      await renderBoard({ onBackToMenu: () => {} });
+      expect(coach()).not.toBeNull();
+      expect(kept().fights).toBe(2);
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      rookie();
+      await renderBoard({ onBackToMenu: () => {} });
+      expect(coach()).toBeNull();
+    });
+
+    it('stays out of a regular\'s fight until How to play asks for it', async () => {
+      useGameStore.setState({ firstFightSeen: true, totalBattles: 61, difficulty: 'hard' });
+      await renderBoard({ onBackToMenu: () => {} });
+      expect(coach()).toBeNull();
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      askForCoach();
+      await renderBoard({ onBackToMenu: () => {} });
+      expect(coach()).not.toBeNull();
+      expect(kept().next).toBe(false);
+    });
   });
 
   it('swaps the opening cards you pick, once, and a kept hand starts the fight', async () => {
@@ -1135,6 +1216,30 @@ describe('GameBoard victory', () => {
     expect(RECEIPT_FOOTERS).toContain(panel.querySelector('[data-bar-tab] p:last-of-type').textContent);
   });
 
+  // Every return to the tab re-reads the save, and another tab may have moved
+  // the difficulty switch meanwhile. The Hard achievements count the fight that
+  // was dealt, not what the switch says when it ends.
+  it.each([
+    ['easy', 'hard', 0],
+    ['hard', 'easy', 1],
+  ])('counts a win dealt on %s as that, with the switch on %s by the end', async (dealt, later, hard) => {
+    useGameStore.setState({ difficulty: dealt });
+    await renderBoard({ onBackToMenu: () => {} });
+    await advanceUntil(() => button('End Turn'));
+    await act(async () => container.querySelector('[aria-label="Play Bar-Fight Barry"]').click());
+    await act(async () => button('End Turn').click());
+    await advanceUntil(() => !button('End Turn'));
+    await advanceUntil(() => button('End Turn'));
+    await act(async () => { useGameStore.setState({ difficulty: later }); });
+    await act(async () => container.querySelector('[aria-label="Select Bar-Fight Barry to attack"]').click());
+    await act(async () => container.querySelector('[data-field="opponent"]').click());
+    await advanceUntil(() => container.querySelector('[role="dialog"][aria-label="Victory"]'));
+
+    expect(useGameStore.getState().totalWins).toBe(1);
+    expect(useGameStore.getState().feats.hard).toBe(hard);
+    expect(useGameStore.getState().completedAchievements.includes('hard_1')).toBe(hard === 1);
+  });
+
   it('a ladder win is attested and does not pay the till', async () => {
     const onSettled = vi.fn();
     const before = useGameStore.getState();
@@ -1916,7 +2021,7 @@ describe('seeded house fight', () => {
     await act(async () => { play.click(); });
     expect(container.querySelector('[role="log"]')?.textContent).toMatch(/Played Nightcap Ned/);
     await act(async () => { button('End Turn').click(); });
-    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 1700); }); });
+    await yourTurnAgain();
     expect(container.querySelector('[role="log"]')?.textContent).toMatch(/Chuck/);
     expect(container.querySelector('[role="log"]')?.textContent).toMatch(/Drew /);
 
@@ -1977,7 +2082,7 @@ describe('seeded house fight from a deal with no engine field', () => {
     expect(play).not.toBeNull();
     await act(async () => { play.click(); });
     await act(async () => { button('End Turn').click(); });
-    await pause(1700);
+    await yourTurnAgain();
 
     const yours = meter('Your health');
     const chuck = meter('Chuck health');
@@ -2073,7 +2178,7 @@ describe('seeded ladder ghost', () => {
     expect(play).not.toBeNull();
     await act(async () => { play.click(); });
     await act(async () => { button('End Turn').click(); });
-    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 1700); }); });
+    await yourTurnAgain();
 
     const yours = meter('Your health');
     const chuck = meter('Chuck health');
@@ -2335,7 +2440,11 @@ describe('the recording of a fight that was never finished', () => {
     expect(tapes).toEqual([]);
   });
 
-  it('keeps a finished locked deal when both decks are cards the catalog knows', async () => {
+  // A tape is walked by the Pub Brawl engine, where Chuck draws a hand and
+  // pays the player's own energy. Of 300 simulated ladder fights on the house
+  // engine, 4 in 5 of the notes were refused there and 7 ended with the right
+  // winner, so a dealt fight keeps no tape until it has a codec of its own.
+  it('keeps none of a fight the server dealt, though both decks are cards the catalog knows', async () => {
     useGameStore.setState({ firstFightSeen: true, ownerUserId: 'account-x' });
     houseDeal.current = {
       ...locked(),
@@ -2346,7 +2455,8 @@ describe('the recording of a fight that was never finished', () => {
     };
     await renderBoard({ onBackToMenu: () => {} });
     await concede();
-    expect(tapes).toHaveLength(1);
+    expect(container.querySelector('[role="dialog"][aria-label="Defeat"]')).not.toBeNull();
+    expect(tapes).toEqual([]);
   });
 
   // pagehide books the walk-away as the page goes into the back/forward

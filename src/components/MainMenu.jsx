@@ -1,38 +1,38 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import {
-  Swords, Target, Trophy, Store, Package, Medal, Layers, LibraryBig, Beer,
-  Gift, CircleHelp, Settings, Coins, Gem, Flame, ChevronRight, Moon, Palette,
-} from 'lucide-react';
+import { Swords, Gift, CircleHelp, Settings, Coins, Gem, Flame, ChevronRight } from 'lucide-react';
 import { Progress } from "@/components/ui/progress";
-import { challengesReady } from '../stores/challenges';
-import { visibleChallenges } from '@/lib/questReroll';
 import SeasonBanner from './SeasonBanner';
 import { titleById } from '@/lib/titles';
 import { useGameStore, ALL_CARDS } from '../stores/gameStore';
 import { pressable } from '@/lib/a11y';
-import { neighborIndex } from '@/lib/menuKeys';
-import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { useVisibleSeasons } from '@/hooks/useSeasonSnapshot';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { MENU_PAD } from '@/lib/safeArea';
 import { RARITY_ORDER } from '@/lib/rarity';
 import { bestOwnedBorder } from '@/lib/cosmetics';
-import { countReadyRewards, passOf } from '@/lib/battlePass';
 import { signFor, subtitleFor, partOfDay, CLOSED_NOTES } from '@/lib/barClock';
 import { houseRank } from '@/lib/houseRank';
 import { pickLine } from '@/lib/mgmtNotes';
 import { chuckTip } from '@/lib/chuckTips';
 import { pulse } from '@/lib/haptics';
-import { TILE_LINES, streakLine, heroLineForVisit, footerLineForVisit, recordMenuVisit, SHIPPED_FOOTER } from '@/lib/menuLines';
-import { localDateKey, nightlyReturn } from '@/lib/dailyFight';
-import { albumAttention, bookOf } from '@/lib/collectionBook';
+import { streakLine, heroLineForVisit, footerLineForVisit, recordMenuVisit, SHIPPED_FOOTER } from '@/lib/menuLines';
+import { firstNightSteps } from '@/lib/firstNight';
+import { focusWhenReady } from '@/lib/screenFocus';
+import { menuFacts, tileBadges, tonightList } from '@/lib/tonight';
 import { evergreenCards } from '@/data/seasonsCatalog';
 import { pictureIsOut } from '@/data/picturesOut';
 import CardFan from './CardFan';
 import NeonSign from './NeonSign';
 import FirstNight from './FirstNight';
 import HomeScreenOffer from './HomeScreenOffer';
+import MenuBoard from './menu/MenuBoard';
+import Tonight from './menu/Tonight';
+import { useNightClock } from './menu/useNightClock';
 import { TILL_BADGE } from '@/lib/tillWatch';
+
+// What the album counts: a visiting party's cards have a page of their own.
+const ALBUM_CARDS = evergreenCards(ALL_CARDS);
 
 // Scatter/timing for the drifting background teddies. Hoisted to module scope
 // and made deterministic: these were Math.random() calls inside the render
@@ -75,18 +75,19 @@ const Currency = ({ icon: Icon, value, tone, noun }) => (
   </div>
 );
 
-// The hover lift, as a variant the hovered wrapper hands down (see the tiles).
+// The hover lift, as a variant the hovered wrapper hands down (see Battle).
 const LIFT_2 = { lift: { y: -2 } };
-const LIFT_3 = { lift: { y: -3 } };
 
 // The time of day the bar's sign and the Battle button's line go by (see
 // src/lib/barClock.js): the player's own clock, read when the menu opens and
 // again each time the tab comes back into view, and never on a timer. A menu
 // left open is a menu nobody is looking at, and a timer on it would be work
 // for nothing; the one that matters is the player who left it open overnight,
-// and they return through a visibility change. The clock is kept as the time
-// it was read, and only replaced when that moves the bar into another part of
-// the night, so a tab that comes back at the same hour re-renders nothing.
+// and they return through a visibility change. (What there is to do is another
+// matter, and has a clock of its own: menu/useNightClock.js.) The clock is
+// kept as the time it was read, and only replaced when that moves the bar into
+// another part of the night, so a tab that comes back at the same hour
+// re-renders nothing.
 const useBarClock = () => {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -105,6 +106,7 @@ const MainMenu = ({
   onStartGame,
   onDeckBuilder,
   onCollection,
+  onAlbum = onCollection,
   onTutorial,
   onCardPacks,
   onPlayerStats,
@@ -119,27 +121,21 @@ const MainMenu = ({
   onWardrobe,
   onSeason,
   onPub,
+  onBackRoom,
 }) => {
+  const save = useGameStore();
   const {
     playerName, level, xp, getXPForNextLevel,
-    coins, gems, gemDebt, cardPacks, premiumPacks, legendaryPacks, unlockedCosmetics,
-    totalWins, currentWinStreak, lastLoginDate, animationsEnabled,
-    claimedChallenges, questRerolls, equippedTitle,
-    todayWins, todayBattles, todayDamageDealt, todayCardsPlayed,
-    weekWins, weekBestStreak, weekNewCards, weekCoinsEarned, weekPvpWins,
-    syncPeriods, ownedCards,
-    seasonXP, claimedBattlePassRewards, hasBattlePassPremium, syncSeason,
-    dailyKey, dailyResult, dailyStreak,
-    equippedAvatar, hapticsEnabled, claimedSets,
-  } = useGameStore();
+    coins, gems, gemDebt, unlockedCosmetics,
+    totalWins, currentWinStreak, animationsEnabled,
+    equippedTitle, syncPeriods, ownedCards, syncSeason,
+    equippedAvatar, hapticsEnabled,
+  } = save;
   const [aside] = useState(() => chuckTip(useGameStore.getState()));
   const startFight = () => {
     pulse('fight', hapticsEnabled);
     onStartGame();
   };
-
-  const today = new Date().toDateString();
-  const dailyAvailable = lastLoginDate !== today;
 
   const clock = useBarClock();
   const sign = signFor(clock);
@@ -156,45 +152,59 @@ const MainMenu = ({
   // Recorded once the menu is up (not while choosing: see menuLines.js).
   useEffect(() => { recordMenuVisit(heroLine, footerPick); }, [heroLine, footerPick]);
 
-  // How many challenges are finished and waiting to be claimed.
+  // What day it is, which night is on and which season the pass is in: the menu
+  // is drawn again when one changes, however long it has been left open.
+  const night = useNightClock();
+
+  // Roll the day and the week over BEFORE counting. The boards are dealt by
+  // the date, so at midnight they are a fresh set, but the counters they are
+  // scored against (todayWins, todayDamageDealt, …) are only zeroed by
+  // syncPeriods. Yesterday's five wins therefore scored today's brand-new
+  // challenges, and the tile badged "4 ready"; tapping it ran Challenges' own
+  // syncPeriods on mount, which zeroed the counters, and the panel showed
+  // 0/target with no Claim buttons anywhere.
   //
-  // The Challenges tile used to badge `dailyAvailable` — whether the daily
-  // LOGIN gift was unclaimed — which has nothing to do with challenges, and is
-  // near-permanently false anyway because App auto-opens the Daily Rewards
-  // dialog moments after launch. So the one tile with claimable rewards behind
-  // it advertised the state of a different feature. Same helper the Challenges
-  // panel scores with, so the badge and the panel always agree.
-  // Roll the day/week over BEFORE scoring. getDailyChallenges() is seeded by
-  // the local day index, so at midnight it returns a fresh set of ids — but the
-  // counters it is scored against (todayWins, todayDamageDealt, …) are only
-  // zeroed by syncPeriods, which nothing calls on the menu path. Yesterday's
-  // five wins therefore scored today's brand-new, unclaimed challenges, and the
-  // tile badged "4 claimable". Tapping it ran Challenges' own syncPeriods on
-  // mount, which zeroed the counters, and the panel showed 0/target with no
-  // Claim buttons anywhere. The comment above promises the badge and the panel
-  // always agree; this is what makes that true.
-  useEffect(() => { syncPeriods(); }, [syncPeriods]);
+  // The season is rolled first, as the pass does on open, or a save from an
+  // ended season badges tiers the pass would deliver and wipe the moment it
+  // opened. (This is usually where a returning player's rollover happens, and
+  // App announces what it delivered.) The cloud save's rollForward runs the
+  // two in this order as well.
+  //
+  // A layout effect, so neither stale count is ever painted.
+  useLayoutEffect(() => {
+    syncSeason();
+    syncPeriods();
+  }, [syncSeason, syncPeriods, night]);
 
-  const challengeStats = {
-    todayWins, todayBattles, todayDamageDealt, todayCardsPlayed,
-    weekWins, weekBestStreak, weekNewCards, weekCoinsEarned, weekPvpWins,
-  };
-  const board = visibleChallenges({ questRerolls, ...challengeStats });
-  // The all-clear bonuses count too: a finished tab whose bonus is waiting
-  // has a Claim behind this tile, and the badge used to say nothing about it.
-  const claimableChallenges = challengesReady(board, challengeStats, claimedChallenges ?? []);
+  // Everything waiting for this player, worked out once (src/lib/tonight.js)
+  // from the helpers the screens themselves use. The tiles badge from it and
+  // the strip under Battle picks its three from it, so none of them can say
+  // what another denies, or what the screen would then refuse.
+  const seasons = useVisibleSeasons();
+  const facts = menuFacts(save, { now: new Date(), seasons, cards: ALBUM_CARDS });
+  const badges = tileBadges(facts);
+  // "Now open" from the gem shop's opening night until the Shop is opened (tillWatch, via App).
+  if (shopNews) badges.shop = { badge: TILL_BADGE, accent: true };
+  // Both of what Daily Rewards pays: the gift, and a round the morning after.
+  const dailyAvailable = facts.gift || facts.nightstand;
+  // On the first night the crib sheet stands where the strip does: one thing
+  // at a time telling a new player where to go.
+  const steps = firstNightSteps(save);
+  const firstNight = steps !== null;
+  // A step done in a dialog is a tick by the time the dialog closes, so there is
+  // no button to hand the focus back to. It goes to the next step, or to the
+  // strip that takes the sheet's place. Asked here, not in FirstNight, which is
+  // gone with its last step.
+  const stepsLeft = steps?.filter((step) => !step.done).length ?? 0;
+  const stepsDrawn = useRef(stepsLeft);
+  useEffect(() => {
+    const fewer = stepsLeft < stepsDrawn.current;
+    stepsDrawn.current = stepsLeft;
+    if (!fewer || !document.documentElement.hasAttribute('data-dialog')) return undefined;
+    return focusWhenReady(stepsLeft ? '[data-first-night] button' : '[data-tonight-slot="0"], [data-tonight-quiet]');
+  }, [stepsLeft]);
+
   const wornTitle = titleById(equippedTitle);
-
-  // How many Battle Pass tiles are waiting to be claimed: the helper the pass
-  // itself badges with, so the tile and the dialog always agree. The tile was
-  // hard-coded to its brass "asking for attention" trim, lit forever even
-  // with every tier claimed. The season is rolled first, as the pass does on
-  // open, or a save from an ended season badges tiers the pass would deliver
-  // and wipe the moment it opened; a layout effect, so the stale count is
-  // never painted. (This is usually where a returning player's rollover
-  // happens, and App announces what it delivered.)
-  useLayoutEffect(() => { syncSeason(); }, [syncSeason]);
-  const passReady = countReadyRewards(passOf({ seasonXP, claimedBattlePassRewards, hasBattlePassPremium }));
 
   const xpForNext = getXPForNextLevel();
   const xpProgress = (xp / xpForNext) * 100;
@@ -218,51 +228,22 @@ const MainMenu = ({
   // The player's Battle Pass frame, as on their cards everywhere else.
   const cosmeticBorder = bestOwnedBorder(unlockedCosmetics);
 
-  // Every pack the Card Packs screen can open, not just the coin-bought kind:
-  // Premium and Legendary packs (bought with gems, or won from weekly
-  // challenges) are counted separately, and the tile used to show nothing to
-  // open while three were waiting.
-  const packsToOpen = (cardPacks ?? 0) + (premiumPacks ?? 0) + (legendaryPacks ?? 0);
-  // A finished album set pays coins the menu never mentioned. One card short
-  // is a chase, not a claim, so it badges without the brass trim.
-  const album = albumAttention(bookOf(evergreenCards(ALL_CARDS), ownedCards), claimedSets);
-
-  // Tonight's sitting, in the words the result panel uses: the streak a win
-  // tonight would carry on, "Tomorrow" once it is lost (it used to say
-  // "Sat" here while the result said "Tomorrow").
-  const tonight = localDateKey();
-  const nightly = nightlyReturn({ dailyKey, dailyResult, dailyStreak }, tonight);
-  const nightlyBooked = dailyKey === tonight && Boolean(dailyResult);
-
-  // Everything except Battle, which is the hero. `accent` marks the
-  // destinations that are currently asking for attention, each with a badge
-  // that says why.
-  // The tile grid is 2 columns until sm, then 4. Arrow keys follow that;
-  // Tab still visits every tile, the header and Battle included.
-  const menuColumns = useMediaQuery('(min-width: 640px)') ? 4 : 2;
-  const onMenuKeyDown = (event) => {
-    const tiles = [...event.currentTarget.querySelectorAll('[data-dest]')];
-    const index = tiles.indexOf(event.target.closest?.('[data-dest]'));
-    const next = neighborIndex(index, event.key, menuColumns, tiles.length);
-    if (next == null) return;
-    event.preventDefault();
-    tiles[next].focus();
+  const go = {
+    daily: onDailyRewards,
+    nightly: onNightly,
+    pub: onPub,
+    backroom: onBackRoom,
+    challenges: onChallenges,
+    packs: onCardPacks,
+    collection: onCollection,
+    // The same screen, open at the book the sets are claimed from.
+    album: onAlbum,
+    deck: onDeckBuilder,
+    shop: onShop,
+    battlepass: onBattlePass,
+    leaderboard: onLeaderboard,
+    wardrobe: onWardrobe,
   };
-
-  const destinations = [
-    { id: 'challenges', title: 'Challenges', description: TILE_LINES.challenges, icon: Target, action: onChallenges, badge: claimableChallenges > 0 ? `${claimableChallenges} ready` : null, accent: claimableChallenges > 0 },
-    { id: 'battlepass', title: 'Battle Pass', description: TILE_LINES.battlepass, icon: Trophy, action: onBattlePass, badge: passReady > 0 ? `${passReady} ready` : null, accent: passReady > 0 },
-    // "Now open" from the gem shop's opening night until the Shop is opened (tillWatch, via App).
-    { id: 'shop', title: 'Shop', description: TILE_LINES.shop, icon: Store, action: onShop, badge: shopNews ? TILL_BADGE : null, accent: shopNews },
-    { id: 'packs', title: 'Card Packs', description: TILE_LINES.packs, icon: Package, action: onCardPacks, badge: packsToOpen > 0 ? `${packsToOpen} to open` : null, accent: packsToOpen > 0 },
-    { id: 'deck', title: 'Deck Builder', description: TILE_LINES.deck, icon: Layers, action: onDeckBuilder },
-    { id: 'collection', title: 'Collection', description: TILE_LINES.collection, icon: LibraryBig, action: onCollection, badge: album?.badge ?? null, accent: Boolean(album?.accent) },
-    { id: 'leaderboard', title: 'Rankings', description: TILE_LINES.leaderboard, icon: Medal, action: onLeaderboard },
-    { id: 'wardrobe', title: 'Wardrobe', description: TILE_LINES.wardrobe, icon: Palette, action: onWardrobe },
-    { id: 'pub', title: 'Pub Brawl', description: TILE_LINES.pub, icon: Beer, action: onPub },
-    { id: 'nightly', title: 'Nightly', description: TILE_LINES.nightly, icon: Moon, action: onNightly,
-      badge: nightly.badge, accent: !nightlyBooked },
-  ];
 
   return (
     <div className={`game-surface relative min-h-screen bar-backdrop flex flex-col ${MENU_PAD} overflow-x-hidden overflow-y-auto`}>
@@ -461,61 +442,15 @@ const MainMenu = ({
         </div>
       </section>
 
+      {/* What to do about it: under Battle, over everything else. */}
+      {firstNight
+        ? <FirstNight onFight={startFight} onStool={onDailyRewards} onPacks={onCardPacks} />
+        : <Tonight items={tonightList(facts)} go={go} />}
+
       <SeasonBanner onOpen={onSeason} />
 
-      {/* Everywhere else. One material, one icon style, one accent: tiles that
-          are asking for attention get the brass trim instead of a different
-          colour each — the old eight-colour rainbow gave Rankings the same
-          weight as the thing you came to do. */}
-      <nav className="relative z-10 w-full max-w-6xl mx-auto" aria-label="Main menu" onKeyDown={onMenuKeyDown}>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {destinations.map((d, index) => (
-            <motion.div
-              key={d.id}
-              initial={{ y: 14, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              transition={{ delay: 0.35 + index * 0.05, duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-              // The cell is what is hovered, and the tile inside it is what
-              // lifts. Lifting the hovered element itself made a pointer on
-              // its bottom 3px fall off it, so it dropped back under the
-              // pointer and was hovered again, every frame: the tile shook.
-              whileHover="lift"
-              // Ten tiles: the last row is short on a 2- and a 4-column grid,
-              // and a tile does not stretch to fill it.
-            >
-              <motion.div
-                {...pressable(d.action, d.title)}
-                // App hands the focus back here on the way back from the
-                // screen this tile opened.
-                data-dest={d.id}
-                variants={LIFT_3}
-                // The name stays the bare title (the e2e suite and players'
-                // muscle memory use it); the badge is read as its description.
-                aria-describedby={d.badge ? `menu-badge-${d.id}` : undefined}
-                className={`panel-glass sheen relative h-full rounded-2xl p-4 cursor-pointer flex flex-col items-center text-center gap-2
-                  transition-[filter] hover:brightness-110 ${FOCUS_OUTLINE}
-                  ${d.accent ? 'trim-brass' : ''}`}
-              >
-                <div className={`grid place-items-center w-11 h-11 rounded-full ${d.accent ? 'bg-brass-400/15' : 'bg-white/5'} ring-1 ${d.accent ? 'ring-brass-300/40' : 'ring-white/10'}`}>
-                  <d.icon aria-hidden="true" className={`w-[22px] h-[22px] ${d.accent ? 'text-brass-300' : 'text-plush-200'}`} strokeWidth={2} />
-                </div>
-                <div className="font-display font-extrabold text-white text-[15px] leading-tight">{d.title}</div>
-                {/* In the flow under the title: pinned to the corner it sat on
-                    the icon ring at lg widths, and the tile clips anything
-                    hung over its edge (the sheen needs overflow hidden). */}
-                {d.badge && (
-                  <div id={`menu-badge-${d.id}`} className="rounded-full bg-brass-400 text-night-950 px-2 py-[1px] text-[10px] font-extrabold leading-tight">
-                    {d.badge}
-                  </div>
-                )}
-                <div className="text-[11px] leading-snug text-plush-300 hidden md:block">{d.description}</div>
-              </motion.div>
-            </motion.div>
-          ))}
-        </div>
-      </nav>
+      <MenuBoard actions={go} badges={badges} />
 
-      <FirstNight onFight={startFight} onStool={onDailyRewards} onPacks={onCardPacks} />
       <HomeScreenOffer />
       </main>
 

@@ -34,6 +34,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// A save that owns every card has been paid for owning them.
+const FULL_BINDER_PAID = ['collect_20', 'collect_40', 'collect_55', 'collect_all', 'crew_5', 'hen_5', 'naughty_5'];
+
 describe('leaderboard experience mapping', () => {
   // Mirrors Leaderboard.jsx's calculateLevel — a rival row derives its level
   // from players.experience this way. getLeaderboardExperience must round-trip
@@ -754,6 +757,7 @@ describe('openCardPack atomicity', () => {
     useGameStore.setState({
       cardPacks: 1, premiumPacks: 0, legendaryPacks: 0,
       ownedCards: ALL_CARDS.map(c => c.id), coins: 0,
+      completedAchievements: FULL_BINDER_PAID,
     });
     const { cards, dupeCoins } = get().openCardPack('regular');
     expect(cards).toHaveLength(5);
@@ -1163,6 +1167,47 @@ describe('weekly challenge stats are week-scoped (not lifetime)', () => {
     expect(get().weekNewCards).toBe(2);
   });
 
+  // "Add N new cards" is a weekly quest, and a pack is how cards arrive. No
+  // pack had ever counted: the table that settles a pull wrote the kept cards
+  // into the set the new ones were then told apart by.
+  it('weekNewCards counts what a pack rolled here adds, and calls it new', () => {
+    useGameStore.setState({ ownedCards: [], weekNewCards: 0, cardPacks: 1, earnedOpensToday: 0, earnedOpensDay: null });
+    const { cards } = get().openCardPack('regular', () => 0.5);
+    const added = get().ownedCards.length;
+    expect(added).toBeGreaterThan(0);
+    expect(cards.filter((card) => card.isNew)).toHaveLength(added);
+    expect(get().weekNewCards).toBe(added);
+  });
+
+  it('weekNewCards counts what a pack the server rolled adds, and not its repeats', () => {
+    useGameStore.setState({ ownedCards: [1, 2], weekNewCards: 0, cardPacks: 1, earnedOpensToday: 0, earnedOpensDay: null });
+    const { cards } = get().applyServerPack('regular', { card_ids: ['1', '7', '8'], kept_ids: ['7', '8'], coins: 5, pity: 0 });
+    expect(cards.map((card) => card.isNew)).toEqual([false, true, true]);
+    expect(get().weekNewCards).toBe(2);
+  });
+
+  // The count is this week's: a pack opened first thing on a Monday must not
+  // land on last week's total and go with it.
+  it('starts a new week before it counts a pack', () => {
+    for (const open of [
+      () => get().openCardPack('regular', () => 0.5),
+      () => get().applyServerPack('regular', { card_ids: ['7'], kept_ids: ['7'], coins: 0, pity: 0 }),
+    ]) {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-06-03T12:00:00Z'));
+      useGameStore.setState({ ownedCards: [], weekNewCards: 0, cardPacks: 1, earnedOpensToday: 0, earnedOpensDay: null, weeklyStatsDate: null });
+      get().addCards([1, 2, 3]);
+      vi.setSystemTime(new Date('2026-06-10T12:00:00Z'));
+      const before = get().ownedCards.length;
+      open();
+      const added = get().ownedCards.length - before;
+      expect(added).toBeGreaterThan(0);
+      expect(get().weekNewCards).toBe(added);
+      get().syncPeriods();
+      expect(get().weekNewCards).toBe(added);
+    }
+  });
+
   it('weekly stats reset on weekly rollover via syncPeriods', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-06-01T12:00:00Z')); // a Monday-anchored week
@@ -1238,6 +1283,7 @@ describe('checkDailyLogin', () => {
     yesterday.setDate(yesterday.getDate() - 1);
     useGameStore.setState({
       ownedCards: ALL_CARDS.map(c => c.id),
+      completedAchievements: FULL_BINDER_PAID,
       coins: 0,
       lastLoginDate: yesterday.toDateString(),
       consecutiveLogins: 1, // -> newConsecutive 2 -> day index 1 (day 2)
@@ -1258,6 +1304,7 @@ describe('checkDailyLogin', () => {
     yesterday.setDate(yesterday.getDate() - 1);
     useGameStore.setState({
       ownedCards: ALL_CARDS.map((c) => c.id), // nothing left to draw
+      completedAchievements: FULL_BINDER_PAID,
       coins: 0,
       lastLoginDate: yesterday.toDateString(),
       consecutiveLogins: 1, // -> day 2, which promises 1 card

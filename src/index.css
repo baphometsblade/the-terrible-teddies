@@ -177,8 +177,9 @@
    refinable by a utility, never the other way round.
 
    The pseudo-elements are claimed: .grain, .foil, .sheen, .worn, .felt-print,
-   .end-turn-ready and .deck-slot-new use ::after; .trim-brass, .neon,
-   .stitched and .stitched-plush use ::before. Never put two classes that
+   .end-turn-ready and .deck-slot-new use ::after; [data-coach-target]
+   (GameBoard/coach.css), .trim-brass, .neon, .stitched and .stitched-plush
+   use ::before. Never put two classes that
    claim the same pseudo-element on one element. (.steel-door, .peep-slot and
    .note-taped use none: their parts are child elements.)
    ========================================================================== */
@@ -1022,6 +1023,10 @@ html[data-screen="battle"] body { overscroll-behavior: none; }
   [data-screen="deck"] .toast-viewport {
     bottom: calc(5rem + env(safe-area-inset-bottom));
   }
+  /* The bar a line taller, while it says what was just done beside an Undo. */
+  [data-screen="deck"][data-deck-undo] .toast-viewport {
+    bottom: calc(8.75rem + env(safe-area-inset-bottom));
+  }
 }
 
 /* Toasts over a dialog (useDialog sets html[data-dialog] while any is open).
@@ -1717,7 +1722,7 @@ html[data-cb="safe"] [data-rarity-gem="legendary"] {
   height: 4.5rem;
   pointer-events: none;
 }
-@media (min-width: 1024px) and (min-height: 700px) {
+@media (min-width: 1440px) and (min-height: 700px) {
   .bar-life { display: block; }
 }
 .bar-bottle {

@@ -106,7 +106,7 @@ describe('the other retention offers', () => {
   it('pays a plaque once the level is there, and sweetens the daily by ten a plaque', () => {
     expect(plaqueBonus([])).toBe(0);
     expect(plaqueBonus(PLAQUES.map((plaque) => plaque.id))).toBe(30);
-    expect(PLAQUES.map((plaque) => plaque.level)).toEqual([10, 25, 50]);
+    expect(PLAQUES.map((plaque) => plaque.level)).toEqual([7, 11, 14]);
   });
 
   it('opens the back room in the order a new face earns it', () => {
@@ -117,7 +117,7 @@ describe('the other retention offers', () => {
   });
 
   it('keeps the level track and the house lines fit for a phone', () => {
-    expect(LEVEL_TRACK.map((row) => row.level)).toEqual([2, 3, 5, 8, 10, 15, 20, 25, 35, 50]);
+    expect(LEVEL_TRACK.map((row) => row.level)).toEqual([2, 3, 5, 8, 9, 10, 11, 12, 13, 14]);
     const lines = [
       ...houseLines(HOUSE_EVENTS),
       ...houseLines(PLAQUES),
@@ -190,7 +190,10 @@ describe('the store runs the second wave', () => {
     const commons = ALL_CARDS.filter((card) => card.rarity === 'common');
     const owned = commons.map((card) => card.id);
     const cost = coinsForDuplicate(commons[0].id);
-    useGameStore.setState({ ownedCards: owned, coins: cost, cardPacks: 0, cardStars: {}, claimedStarSets: [] });
+    useGameStore.setState({
+      ownedCards: owned, coins: cost, cardPacks: 0, cardStars: {}, claimedStarSets: [],
+      completedAchievements: ['collect_20', 'collect_40', 'collect_55'], // paid already, for a binder this full
+    });
     const star = useGameStore.getState().raiseCardStar('common');
     expect(star).toMatchObject({ id: commons[0].id, stars: 1, cost });
     expect(useGameStore.getState().coins).toBe(0);

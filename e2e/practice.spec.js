@@ -4,13 +4,14 @@
 // asks for the sign-up that keeps the tab, which then leads the screen, with
 // another hand beside it.
 import AxeBuilder from '@axe-core/playwright';
-import { test, expect, stubSupabase, SLOW } from './helpers/session.js';
+import { test, expect, seedSignedIn, stubSupabase, SLOW } from './helpers/session.js';
 import { artifactPath } from './helpers/artifacts.js';
 import { NAUGHTY_LIST_SEASON } from '../src/data/naughtyList.js';
 import { PRACTICE, practiceResult } from '../src/lib/practice.js';
 import { PUBLIC_TITLE } from '../src/lib/publicCopy.js';
 import { SCREEN_TITLES } from '../src/lib/pageTitle.js';
 import { floorClock } from '../src/lib/seasonFloorCopy.js';
+import { COACH_AWAY, COACH_KEY, COACH_LINES } from '../src/lib/coach.js';
 
 const SERVER_NOW = '2026-12-03T00:00:00.000Z';
 const ACTIVE = {
@@ -32,9 +33,104 @@ const settle = async (page) => {
   await page.waitForTimeout(400);
 };
 
-const axe = async (page) => {
-  const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+const axe = async (page, only) => {
+  const builder = new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']);
+  const results = await (only ? builder.include(only) : builder).analyze();
   expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
+};
+
+// Everything the coach would be in the way of, read off the page: any card, any
+// other control, the log, its own words. An empty list is a coach that covers
+// nothing. The ring lies over the thing it points at on purpose, so that one is
+// asked the other way about: does a finger on it still meet it?
+const coachClashes = (page) => page.evaluate(() => {
+  const bar = document.querySelector('[data-coach]');
+  if (!bar) return ['there is no coach'];
+  const b = bar.getBoundingClientRect();
+  const out = [];
+  if (b.left < -0.5 || b.top < -0.5 || b.right > window.innerWidth + 0.5 || b.bottom > window.innerHeight + 0.5) out.push('it runs off the screen');
+  // The aside is seen whole or not at all: dropped on the narrowest phone, and
+  // clipped away where the instruction needs both lines.
+  const room = bar.querySelector('.coach-words').getBoundingClientRect();
+  for (const words of bar.querySelectorAll('[data-coach-say], [data-coach-aside]')) {
+    const r = words.getBoundingClientRect();
+    const gone = 'coachAside' in words.dataset && (!r.height || r.top >= room.bottom - 0.5);
+    if (!gone && (r.top < b.top - 0.5 || r.bottom > Math.min(b.bottom, room.bottom) + 0.5)) out.push(`its words are cut off: ${words.textContent}`);
+  }
+  const others = document.querySelectorAll('button, [data-hand-id], [data-card-id], [data-turn-plaque], h1, [data-status-chip]');
+  for (const el of others) {
+    if (bar.contains(el) || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || el.closest('.sr-only')) continue;
+    const r = el.getBoundingClientRect();
+    const w = Math.min(b.right, r.right) - Math.max(b.left, r.left);
+    const h = Math.min(b.bottom, r.bottom) - Math.max(b.top, r.top);
+    if (r.width > 1 && w > 0.5 && h > 0.5) out.push(`it covers ${el.getAttribute('aria-label') || el.dataset.handId || el.textContent.trim().slice(0, 40)}`);
+  }
+  // The room it takes comes off the table, whose last row must still end above
+  // the controls.
+  const boxes = (selector) => [...document.querySelectorAll(selector)].map((el) => el.getBoundingClientRect()).filter((r) => r.height);
+  const controls = boxes('[aria-label="Battle actions"] button');
+  if (boxes('[data-card-id]').some((r) => controls.some((c) => (
+    r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top + 1
+  )))) out.push('it has pushed the bears onto the controls');
+  const target = document.querySelector('[data-coach-target]');
+  if (target) {
+    const r = target.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + Math.min(14, r.width / 2), r.top + r.height / 2);
+    if (!hit || !target.contains(hit)) out.push(`its ring points at something a finger cannot reach: ${target.getAttribute('aria-label') || target.textContent.trim().slice(0, 40)}`);
+  }
+  return out;
+});
+
+// Plays by doing what the coach says and nothing else, until `done(seen)`.
+// `onLine` is called the first time each line is up. Every press has to be
+// taken: a rule that refused one would answer with a toast, which the coach
+// promises never to earn.
+const obeyTheCoach = async (page, { done, onLine, touch = false }) => {
+  const seen = new Set();
+  const now = () => page.evaluate(() => {
+    const at = document.querySelector('[data-coach-target]');
+    return {
+      id: document.querySelector('[data-coach]')?.dataset.coach ?? null,
+      say: document.querySelector('[data-coach-say]')?.textContent ?? '',
+      at: at && (at.dataset.handId || at.dataset.cardId || at.dataset.coachId || 'face'),
+      over: Boolean(document.querySelector('[role="dialog"]')),
+    };
+  });
+  const wants = (state) => state.over || state.at !== null;
+  for (let i = 0; i < 80 && !done(seen); i += 1) {
+    await expect.poll(async () => wants(await now()), { ...SLOW, message: 'the coach went quiet with a move to make' }).toBe(true);
+    const before = await now();
+    if (before.over) break;
+    if (!seen.has(before.id)) {
+      seen.add(before.id);
+      await settle(page);
+      await onLine?.(before.id);
+    }
+    const target = page.locator('[data-coach-target]');
+    // The strip of an overlapped hand card that shows is its left edge.
+    const at = { ...(before.at && await target.getAttribute('data-hand-id') ? { position: { x: 14, y: 40 } } : {}), ...SLOW };
+    if (touch) await target.tap(at); else await target.click(at);
+    await expect.poll(async () => {
+      const after = await now();
+      return after.over || after.say !== before.say || after.at !== before.at;
+    }, { ...SLOW, message: `nothing came of "${before.say}"` }).toBe(true);
+    await expect(page.locator('.toast-viewport > li'), `"${before.say}" was refused`).toHaveCount(0);
+  }
+  return seen;
+};
+
+const sitDown = async (page) => {
+  await page.getByRole('button', { name: PRACTICE.offer }).or(page.getByRole('button', { name: PRACTICE.again })).click(SLOW);
+  // Off the hand: a mouse left where that button was lifts whichever card is
+  // dealt under it.
+  await page.mouse.move(1, 1);
+  await expect(page.getByRole('heading', { name: 'Practice battle against Chuck' })).toBeVisible(SLOW);
+};
+
+const concede = async (page) => {
+  await page.getByRole('button', { name: 'Concede' }).click();
+  await page.getByRole('button', { name: 'Concede — counts as a loss' }).click();
+  await expect(page.getByRole('dialog', { name: 'Defeat' })).toBeVisible(SLOW);
 };
 
 test.beforeEach(async ({ page }) => {
@@ -104,12 +200,12 @@ test('a fresh device can sit one hand, then is asked to keep the tab', async ({ 
   await expect(page.locator('[data-practice]')).toHaveText(PRACTICE.chip);
   await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
   await expect(page).toHaveTitle(SCREEN_TITLES.game);
-  // The opening hand is kept before the coach speaks. A click that removes
-  // its own button makes Playwright retry until the test clock runs out, so
-  // dispatch the click and then wait for the tip.
+  // A click that removes its own button makes Playwright retry until the test
+  // clock runs out, so dispatch the click and then look for the coach.
   const keep = page.getByRole('button', { name: 'Keep hand' });
   if (await keep.isVisible().catch(() => false)) await keep.dispatchEvent('click');
-  await expect(page.locator('[data-first-fight]')).toBeVisible();
+  await expect(page.locator('[data-coach]')).toBeVisible();
+  await page.mouse.move(1, 1);
   await settle(page);
 
   for (const viewport of VIEWPORTS) {
@@ -118,28 +214,7 @@ test('a fresh device can sit one hand, then is asked to keep the tab', async ({ 
     await settle(page);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, `the table runs off at ${viewport.width}`).toBeLessThanOrEqual(1);
-    const covered = await page.evaluate(() => {
-      const tip = document.querySelector('[data-first-fight]');
-      if (!tip) return -1;
-      const tipBox = tip.getBoundingClientRect();
-      const cards = [...document.querySelectorAll('[data-hand-id]')];
-      const hits = cards.filter((card) => {
-        const r = card.getBoundingClientRect();
-        const overlapX = Math.min(tipBox.right, r.right) - Math.max(tipBox.left, r.left);
-        const overlapY = Math.min(tipBox.bottom, r.bottom) - Math.max(tipBox.top, r.top);
-        if (overlapX > 0.5 && overlapY > 0.5) return true;
-        const points = [
-          [r.left + r.width / 2, r.top + Math.min(8, r.height / 2)],
-          [r.left + r.width / 2, r.top + r.height / 2],
-        ];
-        return points.some(([x, y]) => {
-          const hit = document.elementFromPoint(x, y);
-          return hit && (hit === tip || tip.contains(hit));
-        });
-      });
-      return hits.length;
-    });
-    expect(covered, `the coach covers cards at ${viewport.width}x${viewport.height}`).toBe(0);
+    expect(await coachClashes(page), `the coach is in the way at ${viewport.width}x${viewport.height}`).toEqual([]);
     await axe(page);
     await page.screenshot({ path: artifactPath(testInfo, 'practice-hand', `table-${viewport.name}.png`) });
     if (viewport.name === 'phone') await page.screenshot({ path: artifactPath(testInfo, 'practice-hand', 'coach-phone.png') });
@@ -220,6 +295,242 @@ test('a device that already belongs to an account is not offered a practice hand
   await expect(signIn).toHaveClass(/\bbtn-brass\b/);
   await expect(signIn).toHaveAttribute('type', 'submit');
   await expect(page.getByRole('button', { name: 'Sign Up' })).toHaveClass(/\bbtn-glass\b/);
+});
+
+// The coach of a player's first two fights (src/lib/coach.js decides,
+// GameBoard/Coach.jsx draws).
+test.describe('the coach', () => {
+  test.use({ keepHand: false });
+
+  // The same fight, taken a line at a time by doing as it says: from the
+  // opening hand to the first bear sent at another. What is checked is every
+  // line on the way, on the board it is really about.
+  const lessons = (seen) => ['play', 'pick'].every((id) => seen.has(id))
+    && ['victim', 'bouncer', 'blind', 'face'].some((id) => seen.has(id));
+  const PHONES = [[320, 568], [360, 640], [360, 800], [390, 844]].map(([width, height]) => ({ width, height }));
+
+  test.describe('on a phone', () => {
+    test.use({ hasTouch: true, isMobile: true });
+    // And the smallest phone with Settings' biggest text.
+    for (const { text = 'default', ...viewport } of [...PHONES, { ...PHONES[0], text: 'larger' }]) {
+      test(`can be obeyed with a thumb, and is never in the way, at ${viewport.width}x${viewport.height}${text === 'larger' ? ' in larger text' : ''}`, async ({ page, pageErrors }, testInfo) => {
+        test.setTimeout(240_000);
+        await page.setViewportSize(viewport);
+        await page.goto('/');
+        await sitDown(page);
+        await page.evaluate((t) => { document.documentElement.dataset.text = t; }, text);
+        const seen = await obeyTheCoach(page, {
+          touch: true,
+          done: lessons,
+          onLine: async (id) => {
+            expect(await coachClashes(page), `"${id}" at ${viewport.width}x${viewport.height}`).toEqual([]);
+            const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+            expect(wide, `sideways scroll on "${id}"`).toBeLessThanOrEqual(1);
+            // A full hand scrolls, and the card just drawn is the last one in it.
+            await expect.poll(() => page.evaluate(() => {
+              const r = document.querySelector('[data-coach-target]')?.getBoundingClientRect();
+              return !r || (r.left >= -1 && r.right <= window.innerWidth + 1);
+            }), { message: `"${id}" rings something cut off by the edge of the screen` }).toBe(true);
+            // Lifted, a card wears "Tap again to play" across its top edge,
+            // where the ring runs: the words go over the ring.
+            if (id === 'again') {
+              const [ring, words] = await page.locator('[data-coach-target]').evaluate((card) => [
+                getComputedStyle(card, '::before').zIndex,
+                getComputedStyle([...card.querySelectorAll('span')].find((el) => el.textContent === 'Tap again to play')).zIndex,
+              ].map(Number));
+              expect(words, 'the ring is drawn through the label').toBeGreaterThan(ring);
+            }
+            await page.screenshot({ path: artifactPath(testInfo, 'coach', `${viewport.width}x${viewport.height}-${text}-${id}.png`) });
+          },
+        });
+        expect(lessons(seen), `only got as far as: ${[...seen].join(', ')}`).toBe(true);
+        // A first tap raises a card and a second plays it, and the coach says so.
+        expect(seen.has('again')).toBe(true);
+        expect(pageErrors).toEqual([]);
+      });
+    }
+  });
+
+  for (const viewport of [{ width: 768, height: 1024 }, { width: 1366, height: 768 }]) {
+    test(`can be obeyed with a mouse, and is never in the way, at ${viewport.width}x${viewport.height}`, async ({ page, pageErrors }, testInfo) => {
+      test.setTimeout(240_000);
+      await page.setViewportSize(viewport);
+      await page.goto('/');
+      await sitDown(page);
+      const seen = await obeyTheCoach(page, {
+        done: lessons,
+        onLine: async (id) => {
+          expect(await coachClashes(page), `"${id}" at ${viewport.width}x${viewport.height}`).toEqual([]);
+          // The bar alone: a fight has bubbles fading in and out behind it, and
+          // the whole board has its own turn with axe in the test above.
+          if (id === 'play' || id === 'victim') await axe(page, '[data-coach]');
+          await page.screenshot({ path: artifactPath(testInfo, 'coach', `${viewport.width}-${id}.png`) });
+        },
+      });
+      expect(lessons(seen), `only got as far as: ${[...seen].join(', ')}`).toBe(true);
+      expect(pageErrors).toEqual([]);
+    });
+  }
+
+  // Every name a line can be about, not just the longest: which one wraps worst
+  // depends on where it breaks. And at each of Settings' text sizes.
+  test('has room for every line at every size', async ({ page }) => {
+    test.setTimeout(120_000);
+    test.skip(!!process.env.E2E_PREVIEW, 'imports the coach from /src');
+    await page.setViewportSize(PHONES[0]);
+    await page.goto('/');
+    await sitDown(page);
+    await expect(page.locator('[data-coach]')).toBeVisible(SLOW);
+    const sizes = [...PHONES, { width: 768, height: 1024 }, { width: 1024, height: 600 }, { width: 1366, height: 768 }];
+    for (const [viewport, text] of sizes.flatMap((size) => ['default', 'large', 'larger'].map((t) => [size, t]))) {
+      await page.setViewportSize(viewport);
+      await page.evaluate((t) => { document.documentElement.dataset.text = t; }, text);
+      await settle(page);
+      // Measured on a copy standing where the bar stands, so React's own text
+      // is left alone.
+      const cut = await page.evaluate(async (ids) => {
+        const { coachLine, coachName } = await import('/src/lib/coach.js');
+        const { ALL_CARDS } = await import('/src/stores/gameStore.js');
+        const { OPPONENT_GOONS } = await import('/src/data/opponentRoster.js');
+        // The lines about a bear; the rest can be about any card.
+        const bears = ['keep', 'pick', 'victim', 'bouncer', 'blind', 'lastWin', 'lastWall', 'sat', 'sore'];
+        const namesFor = (id) => [...new Set([...ALL_CARDS, ...OPPONENT_GOONS]
+          .filter((card) => (id === 'cancelQuick' ? card.ability === 'rush' : !bears.includes(id) || card.type === 'action'))
+          .map(coachName))];
+        const bar = document.querySelector('[data-coach]');
+        const copy = bar.cloneNode(true);
+        bar.after(copy);
+        const was = bar.style.display;
+        bar.style.display = 'none';
+        const bad = [];
+        const say = copy.querySelector('[data-coach-say]');
+        const aside = copy.querySelector('[data-coach-aside]');
+        const check = (id, beat, n) => {
+          const line = coachLine({ id, beat, words: { n, t: n, c: 10, e: 10, h: 5, k: 10 } });
+          say.textContent = line.say;
+          // His name goes in front of what he shouts, and counts.
+          if (aside && line.aside) aside.textContent = `${line.aside.voice === 'chuck' ? 'Chuck: ' : ''}${line.aside.text}`;
+          const box = copy.getBoundingClientRect();
+          const room = copy.querySelector('.coach-words').getBoundingClientRect();
+          const words = say.getBoundingClientRect();
+          if (words.top < box.top - 0.5 || words.bottom > Math.min(box.bottom, room.bottom) + 0.5) bad.push(`${Math.round(words.height)}px of words in ${Math.round(room.height)}px: ${line.say}`);
+          // The aside: whole, or clipped away whole.
+          const joke = aside?.getBoundingClientRect();
+          if (!joke?.height) return;
+          if (joke.top < room.bottom - 0.5 && joke.bottom > Math.min(box.bottom, room.bottom) + 0.5) bad.push(`${id}: the aside is cut in half`);
+          if (aside.scrollWidth > aside.clientWidth + 1) bad.push(`${id}: the aside is cut short`);
+        };
+        for (const id of ids) {
+          namesFor(id).forEach((n, beat) => check(id, beat, n));
+        }
+        copy.remove();
+        bar.style.display = was;
+        return [...new Set(bad)];
+      }, Object.keys(COACH_LINES));
+      expect(cut, `at ${viewport.width}x${viewport.height}, ${text} text`).toEqual([]);
+    }
+  });
+
+  test('goes for good on one press, and leaves the keyboard on the turn', async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+    await sitDown(page);
+    const coach = page.locator('[data-coach]');
+    await expect(coach).toBeVisible(SLOW);
+    await page.getByRole('button', { name: 'Keep hand' }).dispatchEvent('click');
+    await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
+    const away = page.getByRole('button', { name: 'Send the coach home for good' });
+    const box = await away.boundingBox();
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    await away.focus();
+    await page.keyboard.press('Enter');
+    await expect(coach).toHaveCount(0);
+    await expect(page.locator('[data-coach-target]')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'End Turn' })).toBeFocused();
+    await expect(page.locator('.toast-viewport').getByText(COACH_AWAY.title)).toBeVisible();
+    await concede(page);
+
+    // Another fight, on another load of the page: still gone.
+    await page.reload();
+    await sitDown(page);
+    await page.getByRole('button', { name: 'Keep hand' }).dispatchEvent('click', undefined, SLOW);
+    await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
+    await expect(coach).toHaveCount(0);
+    expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)).off, COACH_KEY)).toBe(true);
+  });
+
+  test('is there for two fights and not for the third', async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+    for (const there of [true, true, false]) {
+      await sitDown(page);
+      await page.getByRole('button', { name: 'Keep hand' }).dispatchEvent('click', undefined, SLOW);
+      await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
+      await expect(page.locator('[data-coach]')).toHaveCount(there ? 1 : 0);
+      await concede(page);
+      await page.getByRole('button', { name: PRACTICE.keep }).click();
+      await expect(page.getByRole('button', { name: PRACTICE.again })).toBeVisible(SLOW);
+    }
+  });
+
+  test('is who "Skip the lecture" sits a new player down with', async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await seedSignedIn(page);
+    await page.goto('/');
+    await page.getByRole('button', { name: /how to play/i }).first().click(SLOW);
+    const dialog = page.getByRole('dialog', { name: 'How to play' });
+    await dialog.getByRole('button', { name: /^Skip the lecture/ }).click(SLOW);
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('[data-coach]')).toBeVisible(SLOW);
+    await expect(page.getByRole('button', { name: 'Keep hand' })).toBeVisible(SLOW);
+  });
+});
+
+// An achievement, a season delivery: said once the fight is over, not across
+// the middle of it. Raised here through the module the game raises them with.
+test.describe('news that comes in during a fight', () => {
+  test.skip(!!process.env.E2E_PREVIEW, 'imports the toast module from /src');
+  const NEWS = ['First of two', 'Second of two'];
+  const raise = (page) => page.evaluate(async (titles) => {
+    const { toast } = await import('/src/components/ui/use-toast.js');
+    for (const title of titles) toast({ title, description: 'Said when the fight is over.', queue: true });
+  }, NEWS);
+  const toasts = (page) => page.locator('.toast-viewport > li');
+
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await seedSignedIn(page);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Battle', exact: true }).click(SLOW);
+    await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
+    await raise(page);
+    // Longer than the wait for a first announcement, and than the hold a
+    // cleared toast leaves behind it.
+    await page.waitForTimeout(2_500);
+    await expect(toasts(page)).toHaveCount(0);
+  });
+
+  test('waits for the result, both of it, one at a time', async ({ page }) => {
+    await concede(page);
+    await expect(toasts(page).filter({ hasText: NEWS[0] })).toBeVisible(SLOW);
+    await expect(toasts(page)).toHaveCount(1);
+    await expect(toasts(page).filter({ hasText: NEWS[1] })).toBeVisible(SLOW);
+    await expect(toasts(page)).toHaveCount(1);
+  });
+
+  test('waits for a player who walks out by the menu', async ({ page }) => {
+    await page.getByRole('button', { name: '← Menu' }).click();
+    const leave = page.getByRole('dialog', { name: 'Leave this battle?' });
+    await expect(leave).toBeVisible();
+    await expect(toasts(page)).toHaveCount(0);
+    await leave.getByRole('button', { name: 'Concede — counts as a loss' }).click();
+    await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible(SLOW);
+    await expect(toasts(page).filter({ hasText: NEWS[0] })).toBeVisible(SLOW);
+    await expect(toasts(page).filter({ hasText: NEWS[1] })).toBeVisible(SLOW);
+  });
 });
 
 // The cookie bar is fixed to the bottom edge, and a new device meets it on

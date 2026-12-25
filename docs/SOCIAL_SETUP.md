@@ -703,8 +703,9 @@ open to anyone with a code.
 
 ### Replays
 
-A night is saved by the `replay` function when a battle ends, and by the
-server when a Pub Brawl match ends. The function checks the log's shape and
+A night is saved by the `replay` function when a battle the board dealt itself
+ends, and by the server when a Pub Brawl match ends. A fight the server dealt
+(`verify-house-reward`) keeps no night yet. The function checks the log's shape and
 size, asks for the player's pace, walks the log through the game engine and
 refuses one that does not play. It answers `auth` (401: no signed-in player),
 `bad`, `size` (over 8192 bytes), `incompatible` (another engine version),
@@ -1143,7 +1144,7 @@ that carries its own figures calls it directly, as `ladder_book_result` and
 | A ghost fight ends before it starts with "The deck would not lock. The fight is a loss." | The server locked a deal, and the board could not find every card of it in its own catalogue (a browser still on a bundle older than the server's card tables would do it). The board concedes the fight, and the replay books it as a loss. |
 | Stop sharing answers "The bar could not stop that share." | `20261212140400` is not applied, or the `replay` function is older than it. |
 | A share or a star answers "Could not share this night right now.", "Could not create a share link right now." or "Could not update star right now." | The bar had no line for what went wrong: the network failed, or the `replay` function answered an error the game does not word (`server`, `auth`, `bad`, `missing`). The two refusals it does word say so (`full` and `slow`, above). |
-| No "Watch it back" on the result slip | The night was not stored: the `replay` function is not deployed, was deployed before the SQL, or refused the save, and the game ignores that. |
+| No "Watch it back" on the result slip | Expected after a fight the server dealt (the house, practice, the Nightly and the ladder, whenever `verify-house-reward` answers): no night is kept for one yet. After a fight the board dealt itself, the night was not stored: the `replay` function is not deployed, was deployed before the SQL, or refused the save, and the game ignores that. |
 | A star or share answers "The bar will not keep any more nights for you." | The player already keeps 50 nights. Unstar a night that never had a code, or Stop sharing one that is not starred. |
 | The name field snaps back to the old name and an amber line gives a reason, for instance "That name is spoken for" or "Username must be 2 to 20 characters" | The server judged the name and refused it (reserved, or the wrong length or characters). The old name is back on the device too. Pick another. |
 | "Name saved on this device. It has not reached the leaderboard yet. Save it again in a moment to try once more." | Nothing judged the name: the player was signed out or offline, or the server answered with something that is not a rule (a missing function, a rejected token, a failure). The name stays on the device and the leaderboard keeps the old one. Saving again is the retry, and renames are not paced. The console logs "Error setting username:" with the cause. |

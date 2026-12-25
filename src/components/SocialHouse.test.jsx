@@ -23,13 +23,12 @@ vi.mock('@/lib/social/client', () => ({
   slipUrl: vi.fn(() => ''),
   challengeFriend: vi.fn(),
 }));
-vi.mock('@/lib/replay/client', () => ({ openReplay: vi.fn(), replayForMatch: vi.fn() }));
 // The room has its own server calls and its own tests.
 vi.mock('@/components/SocialRoom', () => ({ default: () => null }));
 vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
 
 import SocialHouse from './SocialHouse';
-import { loadCard, loadWeekly, openChallenge, reasonText, ticketFrom, unpublishGhost } from '@/lib/social/client';
+import { loadCard, loadWeekly, openChallenge, reasonText, slipUrl, ticketFrom, unpublishGhost } from '@/lib/social/client';
 import { challengeUrl } from '@/lib/social/ladder';
 import { CARD_W, SHARE_NOTES, victorySpec } from '@/lib/social/victoryCard';
 import { useGameStore } from '@/stores/gameStore';
@@ -422,6 +421,23 @@ describe('taking the deck off the bar', () => {
     expect(labels()).toContain(PULL);
     expect(labels()).not.toContain(ARMED);
     expect(host.querySelector('button[disabled]')).toBeNull();
+  });
+});
+
+// The server deals a ladder fight, and no night is kept of one: "Watch it back"
+// stood on every receipt and did nothing when it was pressed.
+describe('the receipt of a ladder fight', () => {
+  it('has the slip, and offers no night it cannot show', async () => {
+    standings.answers = [withDare];
+    vi.mocked(slipUrl).mockReturnValue('https://bar.test/slip/1');
+    await open({ receipt: {
+      ok: true, won: true, delta: 18, tier: 'Regular', rating: 1218, match_id: '3f6f1d0e-0000-4000-8000-000000000001',
+    } });
+    expect(status()).toContain('+18 on the ladder.');
+    const buttons = [...host.querySelectorAll('button')].map((b) => b.textContent.trim());
+    expect(buttons).toContain('Copy the slip');
+    expect(buttons).not.toContain('Watch it back');
+    vi.mocked(slipUrl).mockReturnValue('');
   });
 });
 

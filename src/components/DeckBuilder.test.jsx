@@ -128,3 +128,27 @@ describe("a deck card's flavor line", () => {
     expect(useGameStore.getState().currentDeck).toEqual(DECK);
   });
 });
+
+// The refusal says the battle deck is unchanged, and by then it had been changed.
+describe('Save As with no slot left', () => {
+  const named = (name) => [...host.querySelectorAll('button, [role="button"]')]
+    .find((b) => (b.getAttribute('aria-label') ?? b.textContent) === name);
+  const TEN = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+
+  it('saves nothing and leaves the battle deck as it was', () => {
+    const shelf = Array.from({ length: 12 }, (_, i) => ({ name: `Deck ${i}`, cards: TEN }));
+    useGameStore.setState({ currentDeck: TEN, savedDecks: shelf });
+    render();
+    act(() => named(`Remove ${card(1).name} from deck`).click());
+    act(() => named(`Add ${card(12).name} to deck`).click());
+    act(() => named('Save As...').click());
+    const input = host.querySelector('[aria-label="Deck name"]');
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'One too many');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => named('Save').click());
+    expect(useGameStore.getState().savedDecks).toEqual(shelf);
+    expect(useGameStore.getState().currentDeck).toEqual(TEN);
+  });
+});

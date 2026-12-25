@@ -66,6 +66,22 @@ test('main menu has no WCAG 2.1 A/AA violations', async ({ page }) => {
   await expectNoViolations(page, 'main menu');
 });
 
+// Past the first night: the Tonight strip at its fullest, and every badge a
+// tile can wear, on a phone and on a desk.
+for (const viewport of [{ width: 390, height: 844 }, { width: 1366, height: 768 }]) {
+  test(`the menu with things to do has no WCAG 2.1 A/AA violations at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.addInitScript(() => {
+      const save = JSON.parse(localStorage.getItem('terrible-teddies-storage'));
+      Object.assign(save.state, { totalBattles: 9, totalWins: 6, currentWinStreak: 3, level: 14, cardPacks: 2 });
+      localStorage.setItem('terrible-teddies-storage', JSON.stringify(save));
+    });
+    await page.reload();
+    await expect(page.locator('[data-tonight-item]')).toHaveCount(3, SLOW);
+    await expectNoViolations(page, `main menu with things to do (${viewport.width}px)`);
+  });
+}
+
 test('collection has no WCAG 2.1 A/AA violations', async ({ page }) => {
   await page.getByRole('button', { name: 'Collection', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Card Collection' })).toBeVisible(SLOW);
@@ -317,6 +333,7 @@ const DIALOGS = [
   { trigger: 'Battle Pass', dialog: 'Battle Pass' },
   { trigger: 'Rankings', dialog: 'Leaderboard' },
   { trigger: 'Card Packs', dialog: 'Card packs' },
+  { trigger: 'Back Room', dialog: 'The back room' },
 ];
 
 test('house ladder dialog has no WCAG 2.1 A/AA violations', async ({ page }) => {
@@ -396,6 +413,27 @@ test('player stats dialog has no WCAG 2.1 A/AA violations', async ({ page }) => 
   await expect(page.getByRole('dialog', { name: 'Player stats' })).toBeVisible(SLOW);
   await expectNoViolations(page, 'player stats dialog');
 });
+
+// The same dialog with fights on its slate, on a phone and on a desktop, where
+// the profile is a column of its own with the ranks drawn up the wall.
+for (const [width, height] of [[390, 844], [1366, 768]]) {
+  test(`player stats with a full slate has no WCAG 2.1 A/AA violations at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(() => {
+      const stored = JSON.parse(localStorage.getItem('terrible-teddies-storage') || '{"state":{},"version":3}');
+      stored.state.fightLog = Array.from({ length: 12 }, (_, i) => ({
+        t: Math.floor(Date.now() / 1000) - (12 - i) * 3600, w: i % 3 ? 1 : 0, m: 'house', d: i % 2 ? 'hard' : 'easy', n: 9, h: i % 3 ? 3 : 0, b: 4,
+      }));
+      localStorage.setItem('terrible-teddies-storage', JSON.stringify(stored));
+    });
+    await page.reload();
+    await page.getByLabel('View player stats').click();
+    const dialog = page.getByRole('dialog', { name: 'Player stats' });
+    await expect(dialog.locator('[data-pip]')).toHaveCount(10, SLOW);
+    await expect(dialog.locator('[data-split]')).toHaveCount(2);
+    await expectNoViolations(page, `player stats, a full slate, ${width}`);
+  });
+}
 
 // axe cannot catch this class of defect, which is exactly why it needs its own
 // test: an element with role="button", a tab stop and a good accessible name

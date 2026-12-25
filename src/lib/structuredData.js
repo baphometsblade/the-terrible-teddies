@@ -15,7 +15,7 @@ export function structuredData(origin = PUBLIC_SITE_ORIGIN) {
     description: PUBLIC_DESCRIPTION,
     contentRating: '18+',
     genre: ['Card game', 'Strategy'],
-    playMode: 'SinglePlayer',
+    playMode: ['SinglePlayer', 'MultiPlayer'],
     gamePlatform: 'Web browser',
     inLanguage: 'en',
     applicationCategory: 'Game',

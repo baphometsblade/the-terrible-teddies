@@ -39,6 +39,19 @@ describe('the gems are reconciled only after the cloud save has decided', () => 
   });
 });
 
+// The sweep writes coins and a ledger, so it is a write the first decision has
+// not seen (cloud-save invariant (b)): before it, a device that is only behind
+// would look like one that moved on.
+describe('the achievements a player had already earned', () => {
+  const source = read('./App.jsx');
+
+  it('are settled inside the sign-in\'s reconcile, for the account it ran for, and nowhere else', () => {
+    expect(source.match(/\bsettlePastAchievements\(/g)).toHaveLength(1);
+    const reconcile = /const reconcile = \(\) => \{([\s\S]*?)\n {4}\};/.exec(source)?.[1] ?? '';
+    expect(reconcile).toMatch(/settlePastAchievements\(uid\)/);
+  });
+});
+
 // A return from a checkout that names no payment (CCBill's one fixed Approval
 // URL, src/lib/purchaseReturn.js) has no purchase screen to open: App watches
 // the account's gems for it instead.
@@ -99,6 +112,7 @@ describe('a notification tapped in an open game opens the room without leaving t
     expect(source).toMatch(/import \{ tapOpensRoom \} from '\.\/lib\/notificationTap'/);
     expect(effect[1]).toMatch(/origin: window\.location\.origin/);
     expect(effect[1]).toMatch(/screen: document\.documentElement\.dataset\.screen/);
+    expect(effect[1]).toMatch(/inMatch: pubRef\.current\?\.inMatch\(\)/);
     expect(effect[1]).toMatch(/if \(tapOpensRoom\(event\.data, page\)\) openSocialRoom\(\);/);
     // One way into the room, whether the player arrives by address or by tap.
     expect(source).toMatch(/if \(social === 'room'\) openSocial\(\{ tab: 'room' \}\);/);
@@ -113,5 +127,42 @@ describe('a notification tapped in an open game opens the room without leaving t
     for (const rel of ['./App.jsx', './lib/notificationTap.js', '../public/sw.js']) {
       expect(code(rel), rel).not.toMatch(/\.navigate\(|location\.(reload|assign|replace)\(|location\.href\s*=/);
     }
+  });
+});
+
+// A Pub Brawl lives in PubBrawl's own state, so any other screen ends it.
+describe('a ladder fight never walks out on a Pub Brawl in play', () => {
+  const source = read('./App.jsx');
+
+  it('asks in the pub first, before anything of the fight is set up', () => {
+    const start = /const startBrawl = useCallback\(\(spec\) => \{([\s\S]*?)\n {2}\}, \[/.exec(source)?.[1] ?? '';
+    const asks = start.indexOf('if (pub?.inMatch()) {\n      pub.requestLeave();\n      return;');
+    expect(asks).toBeGreaterThan(-1);
+    expect(asks).toBeLessThan(start.indexOf('dealBrawl(spec)'));
+    expect(start).not.toMatch(/setBrawl\(|navigateTo\(/);
+    // And nothing else deals one.
+    expect(source.match(/dealBrawl\(/g)).toHaveLength(2);
+  });
+
+  // Left holding a stool, a rival sat down to nobody and the clock took the match.
+  it('gives a stool in the queue up first, and deals nothing until it has', () => {
+    const start = /const startBrawl = useCallback\(\(spec\) => \{([\s\S]*?)\n {2}\}, \[/.exec(source)?.[1] ?? '';
+    expect(start).toMatch(/if \(pub\?\.seated\(\)\) \{\n {6}pub\.standUp\(\)\.then\(\(up\) => \{ if \(up && pubRef\.current\) dealBrawl\(spec\); \}\);\n {6}return;/);
+  });
+
+  it('shuts a ladder that was open over the queue when somebody sits down', () => {
+    expect(source).toMatch(/<PubBrawl\n[\s\S]*?onMatch=\{closeSocial\}\n/);
+  });
+});
+
+// Announcements wait their turn, and one could outlast its account's visit:
+// the next player on the device was told of the last one's achievements.
+describe('announcements go with the account they were about', () => {
+  const source = read('./App.jsx');
+  const effect = source.slice(source.indexOf('if (!session) {'), source.indexOf('bindSaveToUser(uid)'));
+
+  it('drops them at a sign-out, and when another account takes the session over', () => {
+    expect(effect).toMatch(/if \(announcedTo\.current\) clearAnnouncements\(\);\n {6}announcedTo\.current = null;\n {6}return undefined;/);
+    expect(effect).toMatch(/if \(announcedTo\.current && announcedTo\.current !== uid\) clearAnnouncements\(\);\n {4}announcedTo\.current = uid;/);
   });
 });

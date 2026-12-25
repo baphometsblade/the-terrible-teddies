@@ -79,9 +79,26 @@ describe('the reset confirmation', () => {
       ['2,345 coins', `back to ${FRESH_START.coins}`],
       ['4 card packs', `back to ${FRESH_START.cardPacks}`],
       ['3,250 Battle Pass XP', undefined],
-      ['Stats, achievements, login streak and challenge progress', undefined],
+      ['Stats, the Slate, achievements, login streak and challenge progress', undefined],
       ['Your name, sound, music, haptics, display and difficulty settings', 'back to defaults'],
     ]);
+  });
+
+  // All four go, and none of them was on the list.
+  it('names the story, the plaques, the card stars and the Slate, which go too', () => {
+    useGameStore.setState({
+      cardStars: { 1: 3, 2: 1 }, claimedChapters: ['story_first_round'], shutChapters: ['story_first_round', 'story_missing_belt'],
+      claimedPlaques: [], nailedPlaques: ['plaque_10'], fightLog: [{ t: 1, w: 1, m: 'house' }],
+    });
+    const { deletes } = describeReset(get(), NOW);
+    expect(deletes).toContainEqual({ label: '4 card stars' });
+    expect(deletes).toContainEqual({ label: '2 story chapters', after: 'back to the first' });
+    expect(deletes).toContainEqual({ label: '1 plaque' });
+    expect(deletes.some((d) => d.label.includes('the Slate'))).toBe(true);
+    get().resetProgress();
+    const { cardStars, claimedChapters, shutChapters, claimedPlaques, nailedPlaques, fightLog } = get();
+    expect({ cardStars, claimedChapters, shutChapters, claimedPlaques, nailedPlaques, fightLog })
+      .toEqual({ cardStars: {}, claimedChapters: [], shutChapters: [], claimedPlaques: [], nailedPlaques: [], fightLog: [] });
   });
 
   // resetProgress brings tutorialCompleted back to false, and App reopens
@@ -107,7 +124,7 @@ describe('the reset confirmation', () => {
   it('lists only what the reset changes', () => {
     // A fresh save: nothing of its own to lose but the stats and settings.
     expect(describeReset(get(), NOW).deletes.map((d) => d.label)).toEqual([
-      'Stats, achievements, login streak and challenge progress',
+      'Stats, the Slate, achievements, login streak and challenge progress',
       'Your name, sound, music, haptics, display and difficulty settings',
     ]);
   });

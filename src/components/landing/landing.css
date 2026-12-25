@@ -1,0 +1,210 @@
+/* The fight on the front page (TableScene.jsx) and the three steps under it.
+   It travels inside the lazy landing chunk as text (?inline) and TableScene
+   puts it on the page: imported the ordinary way the build would add it to the
+   one stylesheet (cssCodeSplit is off), which every first paint waits for.
+   Unlayered, and every class starts lf-, so nothing here reaches another
+   screen.
+
+   One loop, 12 seconds. Every part shares the duration, and each part's own
+   keyframes say when its turn comes:
+      0-10%   the table at rest, Chuck talking
+     10-24%   Walt swings, Hank goes down
+     28-52%   Lana gets to Chuck, 36 falls to 31, Chuck complains
+     54-64%   his move: he drinks it back
+     65-96%   he deals himself another Hank
+   Only transform and opacity move. The styles outside the keyframes are the
+   still picture: what a device that asked for less motion sees, and where the
+   loop starts and ends. */
+
+.lf-scene {
+  container-type: inline-size;
+  font-size: 12px;
+  font-size: clamp(11px, 3.5cqw, 19px);
+  animation: lf-arrive 420ms ease-out both;
+}
+@keyframes lf-arrive { from { opacity: 0; } }
+
+.lf-walt, .lf-lana, .lf-hank, .lf-chuck, .lf-dealt, .lf-mug, .lf-float,
+.lf-bubble, .lf-chuck-bar, .lf-chuck-full, .lf-chuck-hurt, .lf-turn-yours, .lf-turn-his {
+  animation-duration: 12s;
+  animation-iteration-count: infinite;
+  animation-timing-function: ease-in-out;
+}
+
+.lf-walt { transform: rotate(-3deg); animation-name: lf-walt; }
+.lf-lana { transform: rotate(2deg); animation-name: lf-lana; }
+.lf-hank { transform: rotate(-1.5deg); animation-name: lf-hank; }
+.lf-chuck { animation-name: lf-chuck; }
+.lf-dealt { opacity: 0; animation-name: lf-dealt; }
+.lf-mug { opacity: 0; transform-origin: 60% 60%; animation-name: lf-mug; }
+.lf-chuck-bar { animation-name: lf-chuck-bar; }
+.lf-chuck-full { animation-name: lf-chuck-full; animation-timing-function: step-end; }
+.lf-chuck-hurt { opacity: 0; animation-name: lf-chuck-hurt; animation-timing-function: step-end; }
+.lf-turn-yours { animation-name: lf-turn-yours; }
+.lf-turn-his { opacity: 0; animation-name: lf-turn-his; }
+
+@keyframes lf-walt {
+  0%, 10% { transform: rotate(-3deg); }
+  12.5% { transform: translate(-7%, 7%) rotate(-9deg) scale(1.03); animation-timing-function: cubic-bezier(0.5, 0, 0.9, 0.4); }
+  15% { transform: translate(84%, -78%) rotate(9deg) scale(1.08); }
+  16.5% { transform: translate(78%, -72%) rotate(7deg) scale(1.06); }
+  21%, 100% { transform: rotate(-3deg); }
+}
+@keyframes lf-hank {
+  0%, 14.8% { opacity: 1; transform: rotate(-1.5deg); }
+  15.6% { opacity: 1; transform: translate(7%, -6%) rotate(8deg); }
+  16.6% { opacity: 1; transform: translate(-3%, 2%) rotate(-4deg); }
+  18% { opacity: 1; transform: translate(2%, 0) rotate(5deg); animation-timing-function: ease-in; }
+  23% { opacity: 0; transform: translate(10%, 26%) rotate(24deg) scale(0.84); }
+  23.1%, 72% { opacity: 0; transform: scaleX(0.02); }
+  72.1% { opacity: 1; transform: scaleX(0.02); animation-timing-function: ease-out; }
+  74.5% { opacity: 1; transform: rotate(1deg) scale(1.05); }
+  77%, 100% { opacity: 1; transform: rotate(-1.5deg); }
+}
+@keyframes lf-lana {
+  0%, 27% { transform: rotate(2deg); }
+  30% { transform: translate(6%, 7%) rotate(8deg) scale(1.03); animation-timing-function: cubic-bezier(0.5, 0, 0.9, 0.4); }
+  31.4% { transform: translate(-34%, -112%) rotate(-4deg) scale(1.05); animation-timing-function: linear; }
+  33% { transform: translate(-126%, -152%) rotate(-12deg) scale(1.06); }
+  34.5% { transform: translate(-118%, -143%) rotate(-9deg) scale(1.05); }
+  37% { transform: translate(-20%, -104%) rotate(-2deg) scale(1.02); }
+  40%, 100% { transform: rotate(2deg); }
+}
+@keyframes lf-chuck {
+  0%, 32.6% { transform: none; }
+  33.4% { transform: translate(-9%, -7%) rotate(-9deg); }
+  34.6% { transform: translate(6%, 3%) rotate(6deg); }
+  35.8% { transform: translate(-3%, 0) rotate(-3deg); }
+  37%, 56% { transform: none; }
+  58%, 61% { transform: rotate(-7deg) translateY(-3%); }
+  63%, 100% { transform: none; }
+}
+@keyframes lf-chuck-bar {
+  0%, 33% { transform: scaleX(1); }
+  35%, 59% { transform: scaleX(0.861); }
+  61.5%, 100% { transform: scaleX(1); }
+}
+@keyframes lf-chuck-full {
+  0% { opacity: 1; }
+  33.4% { opacity: 0; }
+  60%, 100% { opacity: 1; }
+}
+@keyframes lf-chuck-hurt {
+  0% { opacity: 0; }
+  33.4% { opacity: 1; }
+  60%, 100% { opacity: 0; }
+}
+@keyframes lf-mug {
+  0%, 55% { opacity: 0; transform: translate(10%, 40%); }
+  57% { opacity: 1; transform: translate(0, 0); }
+  59%, 61.5% { opacity: 1; transform: translate(-34%, -30%) rotate(-46deg); }
+  64% { opacity: 1; transform: translate(0, 0); }
+  66%, 100% { opacity: 0; transform: translate(10%, 40%); }
+}
+@keyframes lf-dealt {
+  0%, 65.5% { opacity: 0; transform: translate(141%, -92%) rotate(14deg) scale(0.5); }
+  66% { opacity: 1; transform: translate(141%, -92%) rotate(14deg) scale(0.5); animation-timing-function: cubic-bezier(0.3, 0.7, 0.4, 1); }
+  70% { opacity: 1; transform: none; }
+  71.9% { opacity: 1; transform: scaleX(0.02); }
+  72%, 100% { opacity: 0; transform: scaleX(0.02); }
+}
+@keyframes lf-turn-yours {
+  0%, 53% { opacity: 1; }
+  54.5%, 95% { opacity: 0; }
+  96.5%, 100% { opacity: 1; }
+}
+@keyframes lf-turn-his {
+  0%, 53% { opacity: 0; }
+  54.5%, 95% { opacity: 1; }
+  96.5%, 100% { opacity: 0; }
+}
+
+/* The number that comes off. */
+.lf-float {
+  position: absolute;
+  z-index: 30;
+  opacity: 0;
+  font-family: "Baloo 2", ui-rounded, system-ui, sans-serif;
+  font-size: 2.5em;
+  font-weight: 800;
+  line-height: 1;
+  text-shadow: 0 0 6px rgba(0, 0, 0, 0.95), 0 2px 3px rgba(0, 0, 0, 0.9);
+  transform: translate(-50%, 0);
+}
+.lf-float-hank { animation-name: lf-float-hank; }
+.lf-float-chuck { animation-name: lf-float-chuck; }
+.lf-float-drink { animation-name: lf-float-drink; }
+@keyframes lf-float-hank {
+  0%, 14.9% { opacity: 0; transform: translate(-50%, 10%) scale(0.6); }
+  16% { opacity: 1; transform: translate(-50%, 0) scale(1.15); }
+  20% { opacity: 1; transform: translate(-50%, -30%); }
+  24%, 100% { opacity: 0; transform: translate(-50%, -75%); }
+}
+@keyframes lf-float-chuck {
+  0%, 32.9% { opacity: 0; transform: translate(-50%, 10%) scale(0.6); }
+  34% { opacity: 1; transform: translate(-50%, 0) scale(1.15); }
+  38.5% { opacity: 1; transform: translate(-50%, -20%); }
+  42%, 100% { opacity: 0; transform: translate(-50%, -60%); }
+}
+@keyframes lf-float-drink {
+  0%, 59.5% { opacity: 0; transform: translate(-50%, 10%) scale(0.6); }
+  61% { opacity: 1; transform: translate(-50%, 0) scale(1.1); }
+  64.5% { opacity: 1; transform: translate(-50%, -20%); }
+  68%, 100% { opacity: 0; transform: translate(-50%, -60%); }
+}
+
+/* Chuck, talking. The opener is the one a still picture keeps. */
+.lf-bubble {
+  position: absolute;
+  z-index: 20;
+  left: 3%;
+  top: 22.5%;
+  width: 32.5%;
+  padding: 0.62em 0.75em;
+  border-radius: 0.9em;
+  background: #fdf3e3;
+  color: #1a1410;
+  font-family: "Baloo 2", ui-rounded, system-ui, sans-serif;
+  font-size: 1.02em;
+  font-weight: 700;
+  line-height: 1.12;
+  opacity: 0;
+  transform-origin: 22% 0;
+  box-shadow: 0 8px 18px -6px rgba(0, 0, 0, 0.7);
+}
+.lf-bubble::before {
+  content: "";
+  position: absolute;
+  left: 18%;
+  top: -0.62em;
+  border: 0.42em solid transparent;
+  border-top-width: 0;
+  border-bottom: 0.68em solid #fdf3e3;
+}
+.lf-bubble-opener { opacity: 1; animation-name: lf-bubble-opener; }
+.lf-bubble-hit { animation-name: lf-bubble-hit; }
+.lf-bubble-twin { animation-name: lf-bubble-twin; }
+@keyframes lf-bubble-opener {
+  0%, 11% { opacity: 1; transform: none; }
+  13%, 96% { opacity: 0; transform: scale(0.9); }
+  98%, 100% { opacity: 1; transform: none; }
+}
+@keyframes lf-bubble-hit {
+  0%, 35.5% { opacity: 0; transform: scale(0.8); }
+  37%, 52% { opacity: 1; transform: none; }
+  54%, 100% { opacity: 0; transform: scale(0.9); }
+}
+@keyframes lf-bubble-twin {
+  0%, 76% { opacity: 0; transform: scale(0.8); }
+  77.5%, 93% { opacity: 1; transform: none; }
+  95%, 100% { opacity: 0; transform: scale(0.9); }
+}
+
+.lf-scene[data-paused] *, .lf-scene[data-paused] { animation-play-state: paused; }
+
+[data-motion="off"] .lf-scene, [data-motion="off"] .lf-scene * { animation: none; }
+[data-motion="off"] .lf-pause { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .lf-scene, .lf-scene * { animation: none; }
+  .lf-pause { display: none; }
+}

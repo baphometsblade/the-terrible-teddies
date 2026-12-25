@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { LAST_CALL_HP } from '@/stores/gameStore';
 import {
-  LAST_ORDERS_HP, POUR_EXTRA, applyCutoff, applyInterest, barFieldFx, commitBarSpecial, spokenBarLog,
+  LAST_ORDERS_HP, POUR_EXTRA, applyCutoff, applyInterest, commitBarSpecial, spokenBarLog,
   energyAfterCut, ordersBonus, payTab, playBarSpecial, playPlainSpecial, pourExtra, tabTip,
 } from './barService';
 
@@ -45,9 +45,6 @@ describe('Chuck pours, calls last orders, cuts someone off, and runs the tab', (
     expect(stuffed.topped).toBe(0);
     expect(done.log).toBe('Top-Up tops the table. +2 for you, 2 across the glasses.');
     expect(spokenBarLog(done.log)).toBe('Top-Up tops the table. +2 HP, 2 across the glasses.');
-    expect(barFieldFx([full, hurt, trap], done.field)).toEqual([
-      { card: 'hurt', tone: 'heal', text: '+2' },
-    ]);
   });
 
   it('does not tell Chuck a wasted last orders was yours', () => {
@@ -76,9 +73,6 @@ describe('Chuck pours, calls last orders, cuts someone off, and runs the tab', (
     expect(late.healed).toBe(6);
     expect(late.field[0].attack).toBe(4);
     expect(late.field[1].type).toBe('trap');
-    expect(barFieldFx([ally, { type: 'trap' }], late.field)).toEqual([
-      { card: 'a', tone: 'buff', text: '+1' },
-    ]);
 
     const withChuck = playBarSpecial(
       { name: 'Last Orders', type: 'special', effect: 'lastOrders', amount: 6 },

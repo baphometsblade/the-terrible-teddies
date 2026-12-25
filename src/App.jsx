@@ -6,7 +6,7 @@ import { StarterOffer } from './components/StarterOffer';
 import { paymentProvider } from './lib/paymentProvider';
 import { tillNews, tillAnnouncementDue, markTillAnnounced, TILL_OPEN_TOAST } from './lib/tillWatch';
 import { Toaster } from "@/components/ui/toaster";
-import { useToast } from "@/components/ui/use-toast";
+import { clearAnnouncements, useToast } from "@/components/ui/use-toast";
 import ErrorBoundary from './components/ErrorBoundary';
 import DialogErrorBoundary from './components/DialogErrorBoundary';
 // Static, not lazy: this IS the boot path, so a chunk for it would be a
@@ -25,6 +25,7 @@ import { useAnalyticsIdentity } from './hooks/useAnalyticsIdentity';
 import { useHouseRewards } from './hooks/useHouseRewards';
 import { bindSaveToUser } from './lib/saveBinding';
 import { fetchAndApplyServerGems, applyPartyDoor } from './lib/applyServerBalances';
+import { settlePastAchievements } from './lib/settleAchievements';
 import { purchaseReturn, createPaymentWatch } from './lib/purchaseReturn';
 import { tapOpensRoom } from './lib/notificationTap';
 // The schedule, not the purchase screen it was written for: that is a lazy
@@ -85,6 +86,7 @@ const Leaderboard = lazyRetry(() => import('./components/Leaderboard'));
 const SocialHouse = lazyRetry(() => import('./components/SocialHouse'));
 const Challenges = lazyRetry(() => import('./components/Challenges'));
 const DailyFight = lazyRetry(() => import('./components/DailyFight'));
+const BackRoom = lazyRetry(() => import('./components/BackRoom'));
 const PurchaseSuccess = lazyRetry(() => import('./components/PurchaseSuccess'));
 const Wardrobe = lazyRetry(() => import('./components/Wardrobe'));
 const PubBrawl = lazyRetry(() => import('./components/PubBrawl'));
@@ -358,6 +360,10 @@ function AppScreens() {
   const seasonSnap = useSeasonSnapshot();
   const nightlyCrew = seasonCrew(seasonSnap);
   const [showWardrobe, setShowWardrobe] = useState(false);
+  const [showBackRoom, setShowBackRoom] = useState(false);
+  // Whether this visit to the Collection opens at its sets (the menu's
+  // Tonight strip) or at the cards (its tile).
+  const [albumFirst, setAlbumFirst] = useState(false);
   const [dailySpec, setDailySpec] = useState(null);
   const [pubCode, setPubCode] = useState(() => {
     if (typeof window === 'undefined') return '';
@@ -383,12 +389,13 @@ function AppScreens() {
   const dialogFlags = [
     showTutorial, showCardPacks, showPlayerStats, showSettings, showDailyRewards,
     showShop, showBattlePass, showLeaderboard, showSocial, showChallenges, showDaily, showWardrobe,
+    showBackRoom,
   ];
   const closeAllDialogs = () => {
     setShowTutorial(false); setShowCardPacks(false); setShowPlayerStats(false);
     setShowSettings(false); setShowDailyRewards(false); setShowShop(false);
     setShowBattlePass(false); setShowLeaderboard(false); closeSocial(); setShowChallenges(false); setShowDaily(false);
-    setShowWardrobe(false);
+    setShowWardrobe(false); setShowBackRoom(false);
   };
   const [purchaseSessionId, setPurchaseSessionId] = useState(null);
 
@@ -396,7 +403,7 @@ function AppScreens() {
 
   // A ladder result is attested once. The import stays off the boot path.
   // A locked deal is already paid by the replay; that receipt is shown here
-  // and is not reported again. startBrawl takes both of these as the brawl
+  // and is not reported again. dealBrawl takes both of these as the brawl
   // starts, so `userId` is the account that fought it, whoever is here by the
   // time the receipt is.
   const reportBrawl = useCallback((matchId, won, taunt) => {
@@ -412,7 +419,7 @@ function AppScreens() {
       .catch(() => setSocialReceipt({ ok: false, reason: 'unreachable' }, userId));
   }, [setSocialReceipt, userId]);
   // A fight with Chuck. Every way into a battle says which fight it is (this,
-  // startBrawl, the Nightly's onStart), because one whose board never opened
+  // dealBrawl, the Nightly's onStart), because one whose board never opened
   // can still be in state: Battle once dealt the ranked brawl just turned
   // down, and leaving that was a loss on the ladder.
   const fightChuck = useCallback(() => {
@@ -420,8 +427,7 @@ function AppScreens() {
     setBrawl(null);
     navigateTo('game');
   }, [navigateTo]);
-  const startBrawl = useCallback((spec) => {
-    closeSocial();
+  const dealBrawl = useCallback((spec) => {
     // The ladder reopens as this brawl ends, a moment before its receipt
     // arrives. An older one still unread would be taken for it.
     setSocialReceipt(null, userId);
@@ -443,7 +449,25 @@ function AppScreens() {
       },
     });
     navigateTo('game');
-  }, [navigateTo, closeSocial, openSocial, setSocialReceipt, userId, reportBrawl, noteVerifiedBrawl, duelCode]);
+  }, [navigateTo, openSocial, setSocialReceipt, userId, reportBrawl, noteVerifiedBrawl, duelCode]);
+  const startBrawl = useCallback((spec) => {
+    closeSocial();
+    const pub = pubRef.current;
+    // Another screen would drop a Pub Brawl in play without a word, and with it
+    // the match. The pub asks first, as "← Menu" does.
+    if (pub?.inMatch()) {
+      pub.requestLeave();
+      return;
+    }
+    // A stool in its queue has to be given up before the fight starts, or a
+    // rival sits down to nobody. The pub says so when the bar did not hear, and
+    // a player who has left it since has turned the fight down.
+    if (pub?.seated()) {
+      pub.standUp().then((up) => { if (up && pubRef.current) dealBrawl(spec); });
+      return;
+    }
+    dealBrawl(spec);
+  }, [closeSocial, dealBrawl]);
   const leaveBrawl = useCallback(() => {
     const wasBrawl = Boolean(brawl);
     setBrawl(null);
@@ -578,6 +602,8 @@ function AppScreens() {
   // width, and "Sent over:" leads the list.
   const pendingSeasonDeliveries = useGameStore((s) => s.pendingSeasonDeliveries);
   const shownDeliveryIds = useRef(new Set());
+  // Whose news the announcement line holds (the sign-in effect clears it).
+  const announcedTo = useRef(null);
   useEffect(() => {
     if (pendingSeasonDeliveries.length === 0) return;
     const fresh = pendingSeasonDeliveries.filter((d) => !shownDeliveryIds.current.has(d.id));
@@ -614,9 +640,17 @@ function AppScreens() {
       setBrawl(null);
       setDailySpec(null);
       setNav((n) => (n.screen === 'menu' ? n : { screen: 'menu', from: null }));
+      // Nor is what was still to be announced to them. With nobody signed in
+      // yet there was no them, and a launch's own news ("Checkout cancelled",
+      // raised while the session is still being read) is for whoever this is.
+      if (announcedTo.current) clearAnnouncements();
+      announcedTo.current = null;
       return undefined;
     }
     const uid = session.user?.id;
+    // Another tab can hand this one a new account with no signed-out moment.
+    if (announcedTo.current && announcedTo.current !== uid) clearAnnouncements();
+    announcedTo.current = uid;
     // Claim the save for this account FIRST, synchronously. The persisted
     // store is one device-wide key, so a different account signing in here
     // must not inherit the previous player's progress — or their
@@ -674,6 +708,9 @@ function AppScreens() {
           if (door) applyPartyDoor(uid, door.purse);
         })
         .catch((err) => console.error('Party door reconcile failed:', err));
+      // What this player had already done before it counted for anything. Here
+      // for the same reason: it pays, so it waits for the save to be settled.
+      settlePastAchievements(uid);
     };
     // A session that has changed again (or ended) before the chunk arrived is
     // left to the effect run that replaced it.
@@ -789,6 +826,7 @@ function AppScreens() {
       const page = {
         origin: window.location.origin,
         screen: document.documentElement.dataset.screen,
+        inMatch: pubRef.current?.inMatch(),
       };
       if (tapOpensRoom(event.data, page)) openSocialRoom();
     };
@@ -1076,6 +1114,7 @@ function AppScreens() {
                     // A ghost fight leaves the pub as well: the invite the
                     // player arrived with goes, as onLeave has it.
                     onGhost={(ticket) => { setPubCode(''); startBrawl(ticket); }}
+                    onMatch={closeSocial}
                   />
                 </Suspense>
               </DialogErrorBoundary>
@@ -1090,7 +1129,7 @@ function AppScreens() {
             <div className="relative pt-14">
               <DialogErrorBoundary resetKey={currentScreen} onDismiss={() => navigateTo('menu')}>
                 <Suspense fallback={<DialogLoader onLeave={() => navigateTo('menu')} />}>
-                  <TeddyCollection />
+                  <TeddyCollection openBook={albumFirst} />
                 </Suspense>
               </DialogErrorBoundary>
             </div>
@@ -1102,7 +1141,8 @@ function AppScreens() {
           <MainMenu
             onStartGame={fightChuck}
             onDeckBuilder={() => navigateTo('deck')}
-            onCollection={() => navigateTo('collection')}
+            onCollection={() => { setAlbumFirst(false); navigateTo('collection'); }}
+            onAlbum={() => { setAlbumFirst(true); navigateTo('collection'); }}
             onTutorial={() => setShowTutorial(true)}
             onCardPacks={() => setShowCardPacks(true)}
             onPlayerStats={() => setShowPlayerStats(true)}
@@ -1117,6 +1157,7 @@ function AppScreens() {
             onNightly={() => setShowDaily(true)}
             onWardrobe={() => setShowWardrobe(true)}
             onPub={() => navigateTo('pub')}
+            onBackRoom={() => setShowBackRoom(true)}
           />
         );
     }
@@ -1186,9 +1227,10 @@ function AppScreens() {
                     onNightly={() => routeTo(setShowCardPacks, () => setShowDaily(true))}
                   />
                 )}
-                {showPlayerStats && <PlayerStats key="player-stats" session={session} onClose={() => setShowPlayerStats(false)} />}
+                {showPlayerStats && <PlayerStats key="player-stats" session={session} onClose={() => setShowPlayerStats(false)} onFight={() => { setShowPlayerStats(false); fightChuck(); }} />}
                 {showSettings && <Settings key="settings" onClose={() => setShowSettings(false)} />}
                 {showWardrobe && <Wardrobe key="wardrobe" onClose={() => setShowWardrobe(false)} />}
+                {showBackRoom && <BackRoom key="back-room" onClose={() => setShowBackRoom(false)} />}
                 {showDailyRewards && <DailyRewards key="daily-rewards" onClose={() => setShowDailyRewards(false)} />}
                 {/* The closed gem shop's routes to free gems: each closes the
                     Shop and opens where those gems are paid. */}
