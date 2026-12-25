@@ -112,6 +112,7 @@ describe('a notification tapped in an open game opens the room without leaving t
     expect(source).toMatch(/import \{ tapOpensRoom \} from '\.\/lib\/notificationTap'/);
     expect(effect[1]).toMatch(/origin: window\.location\.origin/);
     expect(effect[1]).toMatch(/screen: document\.documentElement\.dataset\.screen/);
+    expect(effect[1]).toMatch(/inMatch: pubRef\.current\?\.inMatch\(\)/);
     expect(effect[1]).toMatch(/if \(tapOpensRoom\(event\.data, page\)\) openSocialRoom\(\);/);
     // One way into the room, whether the player arrives by address or by tap.
     expect(source).toMatch(/if \(social === 'room'\) openSocial\(\{ tab: 'room' \}\);/);
@@ -126,5 +127,34 @@ describe('a notification tapped in an open game opens the room without leaving t
     for (const rel of ['./App.jsx', './lib/notificationTap.js', '../public/sw.js']) {
       expect(code(rel), rel).not.toMatch(/\.navigate\(|location\.(reload|assign|replace)\(|location\.href\s*=/);
     }
+  });
+});
+
+// A Pub Brawl lives in PubBrawl's own state, so any other screen ends it.
+describe('a ladder fight never walks out on a Pub Brawl in play', () => {
+  const source = read('./App.jsx');
+
+  it('asks in the pub first, before anything of the fight is set up', () => {
+    const start = /const startBrawl = useCallback\(\(spec\) => \{([\s\S]*?)\n {2}\}, \[/.exec(source)?.[1] ?? '';
+    const asks = start.indexOf('if (pubRef.current?.inMatch()) {\n      pubRef.current.requestLeave();\n      return;');
+    expect(asks).toBeGreaterThan(-1);
+    expect(asks).toBeLessThan(start.indexOf('setBrawl('));
+    expect(asks).toBeLessThan(start.indexOf('navigateTo('));
+  });
+
+  it('shuts a ladder that was open over the queue when somebody sits down', () => {
+    expect(source).toMatch(/<PubBrawl\n[\s\S]*?onMatch=\{closeSocial\}\n/);
+  });
+});
+
+// Announcements wait their turn, and one could outlast its account's visit:
+// the next player on the device was told of the last one's achievements.
+describe('announcements go with the account they were about', () => {
+  const source = read('./App.jsx');
+  const effect = source.slice(source.indexOf('if (!session) {'), source.indexOf('bindSaveToUser(uid)'));
+
+  it('drops them at a sign-out, and when another account takes the session over', () => {
+    expect(effect).toMatch(/clearAnnouncements\(\);\n {6}return undefined;/);
+    expect(effect).toMatch(/if \(announcedTo\.current && announcedTo\.current !== uid\) clearAnnouncements\(\);\n {4}announcedTo\.current = uid;/);
   });
 });

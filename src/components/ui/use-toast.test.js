@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createElement, useState, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
-import { useToast, toast, resetToasts, readingTime } from './use-toast';
+import { useToast, toast, clearAnnouncements, resetToasts, readingTime } from './use-toast';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -186,21 +186,75 @@ describe('the toast line', () => {
   });
 
   // Play Again during the first achievement: the new game's turn banner
-  // clears the spot. The one it cut short comes back whole, then the rest.
-  it('brings back an announcement a clear cut short, then the rest in turn', () => {
+  // clears the spot. The one it cut short comes back whole, after the rest.
+  it('brings back an announcement a clear cut short, after the rest', () => {
     act(() => {
       toast({ queue: true, title: 'Veteran' });
       toast({ queue: true, title: 'Damage Dealer' });
     });
     wait(400);
     expect(onScreen()).toBe('Veteran');
+    wait(1999);
     act(() => api.dismiss());
     expect(onScreen()).toBe(null);
     wait(1500);
-    expect(onScreen()).toBe('Veteran');
+    expect(onScreen()).toBe('Damage Dealer');
     timeUp();
     wait(400);
+    expect(onScreen()).toBe('Veteran');
+  });
+
+  it('does not say again what had been up long enough to read when the spot was cleared', () => {
+    act(() => {
+      toast({ queue: true, title: 'Veteran' });
+      toast({ queue: true, title: 'Damage Dealer' });
+    });
+    wait(400);
+    wait(2000);
+    act(() => api.dismiss());
+    wait(1500);
     expect(onScreen()).toBe('Damage Dealer');
+    timeUp();
+    wait(400);
+    expect(seen).toEqual(['Veteran', 'Damage Dealer']);
+  });
+
+  // Feedback is over in a moment, and nothing was cleared: the announcement
+  // under it has its turn to finish, however long it had been up.
+  it('still brings one back first when it was feedback that cut it', () => {
+    act(() => {
+      toast({ queue: true, title: 'Veteran' });
+      toast({ queue: true, title: 'Damage Dealer' });
+    });
+    wait(400);
+    wait(3000);
+    act(() => { toast({ title: 'Deck Saved!' }); });
+    timeUp();
+    wait(400);
+    expect(onScreen()).toBe('Veteran');
+  });
+
+  // They were about the account that has just signed out.
+  it('forgets every announcement when the account they were for is gone, and keeps feedback', () => {
+    act(() => {
+      toast({ queue: true, title: 'Veteran' });
+      toast({ queue: true, title: 'Damage Dealer' });
+    });
+    wait(400);
+    act(() => clearAnnouncements());
+    expect(onScreen()).toBeNull();
+    wait(60_000);
+    expect(seen).toEqual(['Veteran']);
+
+    act(() => {
+      toast({ title: 'Signed out' });
+      toast({ queue: true, title: 'Medic Bear' });
+    });
+    act(() => clearAnnouncements());
+    expect(onScreen()).toBe('Signed out');
+    timeUp();
+    wait(60_000);
+    expect(onScreen()).toBeNull();
   });
 
   it('starts the hold again if the spot is cleared again', () => {
@@ -306,6 +360,17 @@ describe('the toast line', () => {
       expect(onScreen()).toBe('Achievement');
     });
 
+    it('does not bring back one that had been up a while when the fight started', async () => {
+      act(() => { toast({ queue: true, title: 'Season 1 rewards' }); });
+      wait(400);
+      wait(2000);
+      await screen('battle');
+      expect(onScreen()).toBeNull();
+      await screen(null);
+      wait(60_000);
+      expect(seen).toEqual(['Season 1 rewards']);
+    });
+
     it('takes an announcement off the table when a fight starts under it, and shows it whole later', async () => {
       act(() => { toast({ queue: true, title: 'Season 1 rewards' }); });
       wait(400);
@@ -317,6 +382,33 @@ describe('the toast line', () => {
       await screen(null);
       wait(400);
       expect(onScreen()).toBe('Season 1 rewards');
+    });
+
+    // Fight after fight, each started a moment or two after the last result.
+    // The first of them came back in front every time, and the rest never came.
+    it('gets through the line although Play Again is pressed at once every time', async () => {
+      act(() => {
+        toast({ queue: true, title: 'First Blood' });
+        toast({ queue: true, title: 'Veteran' });
+        toast({ queue: true, title: 'Season 1 rewards' });
+      });
+      for (const upFor of [900, 900, 2600, 2600, 2600]) {
+        wait(400);
+        wait(upFor);
+        // Play Again: the new game's clear, then the fight's own mark.
+        act(() => api.dismiss());
+        await screen('battle');
+        wait(30_000);
+        // Game over: the mark goes and the spot is cleared.
+        await act(async () => {
+          delete document.documentElement.dataset.screen;
+          api.dismiss();
+        });
+        wait(1100);
+      }
+      expect(seen).toEqual(['First Blood', 'Veteran', 'Season 1 rewards', 'First Blood', 'Veteran']);
+      wait(60_000);
+      expect(onScreen()).toBeNull();
     });
 
     it('catches one that was a beat from showing when the fight began', async () => {

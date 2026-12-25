@@ -595,7 +595,7 @@ describe('signing in', () => {
   // the newest fields, nor the later chapters, and its uploads leave them out.
   describe('after play on a device with an older copy of the game open', () => {
     const olderCopy = (over) => {
-      const { feats: _f, nailedPlaques: _n, fightLog: _l, ...rest } = played({ claimedChapters: ['story_first_round'], ...over });
+      const { feats: _f, nailedPlaques: _n, shutChapters: _c, fightLog: _l, ...rest } = played({ claimedChapters: ['story_first_round'], ...over });
       return rest;
     };
     const mine = {
@@ -619,6 +619,7 @@ describe('signing in', () => {
       expect(level).toBe(9);
       expect({ feats, nailedPlaques, fightLog }).toEqual({ feats: held.feats, nailedPlaques: held.nailedPlaques, fightLog: held.fightLog });
       expect([...claimedChapters].sort()).toEqual([...held.claimedChapters].sort());
+      expect([...get().shutChapters].sort()).toEqual([...held.claimedChapters].sort());
       const { coins } = get();
       get().claimPlaque('plaque_10');
       expect(get().coins).toBe(coins);

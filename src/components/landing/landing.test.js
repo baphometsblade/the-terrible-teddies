@@ -16,6 +16,7 @@ import { structuredData } from '@/lib/structuredData';
 import { CONTENT_NOTICE } from '@/lib/contentNotice';
 import { LANDING } from '@/lib/publicCopy';
 import { BUNDLED_SEASONS, BUNDLED_SEASON_IDS } from '@/data/seasonsCatalog';
+import * as copy from './copy';
 import { BOX, BOX_TITLE, BUDGET, CAST, CLOSING, FIGHT, FIGHT_WORDS, STEPS, STEPS_TITLE } from './copy';
 
 const source = (path) => readFileSync(join(process.cwd(), path), 'utf8');
@@ -93,6 +94,18 @@ describe('the fight on the table', () => {
   it('is described to a screen reader with the numbers in the picture', () => {
     for (const bear of Object.values(CAST)) expect(FIGHT_WORDS).toContain(bear.name);
     expect(numbers(FIGHT_WORDS)).toEqual([FIGHT.chuckHealth, FIGHT.playerHealth]);
+  });
+
+  // Most of the deck's names are not fit for a page a search engine reads. The
+  // three on the table were picked because theirs are. (Chuck is a card too, but
+  // on this page he is the opponent.)
+  it('names those three cards and no others, in the copy and in what a crawler reads', () => {
+    const html = source('index.html');
+    const seo = html.slice(html.indexOf('id="seo-landing"'));
+    const words = JSON.stringify([copy, LANDING]) + seo;
+    const escaped = (name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const named = ALL_CARDS.map((c) => c.name).filter((name) => name !== 'Chuck' && new RegExp(`\\b${escaped(name)}(?!\\w)`, 'i').test(words));
+    expect(named.sort()).toEqual(Object.values(CAST).map((bear) => bear.name).sort());
   });
 });
 

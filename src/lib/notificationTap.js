@@ -12,18 +12,20 @@
  * beyond that (?action=battle goes to the board) is not for a notification to
  * do to a game in hand. A live battle is left alone entirely, since the tap
  * has already brought its window forward, which is all a battle can be asked
- * for. Nothing here navigates: navigating a window reloads it, and a reload in
+ * for. So is a live Pub Brawl, whose clock runs on under whatever is opened over
+ * it. Nothing here navigates: navigating a window reloads it, and a reload in
  * the middle of a battle books a loss.
  *
  * @param {unknown} message  event.data of the worker's message
- * @param {{ origin: string, screen?: string }} page  this page's origin, and
- *   html[data-screen] ('battle' while a game is in play)
+ * @param {{ origin: string, screen?: string, inMatch?: boolean }} page  this
+ *   page's origin, html[data-screen] ('battle' while a game is in play), and
+ *   whether a Pub Brawl is being played
  * @returns {boolean}
  */
-export function tapOpensRoom(message, { origin, screen }) {
+export function tapOpensRoom(message, { origin, screen, inMatch = false }) {
   const { type, url } = message ?? {};
   if (type !== 'open-url' || typeof url !== 'string') return false;
-  if (screen === 'battle') return false;
+  if (screen === 'battle' || inMatch) return false;
   let target;
   try {
     target = new URL(url, origin);

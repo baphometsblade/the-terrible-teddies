@@ -52,7 +52,7 @@ const patiently = (call) => Promise.race([
  * it was last sent, and hands it to whichever screen that view belongs to (the
  * lobby, the queue, who sat down, the table, the end). See src/components/pub.
  */
-const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLeave }, ref) {
+const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLeave, onMatch }, ref) {
   const playerName = useGameStore((s) => s.playerName);
   const ownedCards = useGameStore((s) => s.ownedCards);
   const currentDeck = useGameStore((s) => s.currentDeck);
@@ -558,7 +558,14 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     onLeave?.();
   };
 
+  // Somebody sat down. The ladder may be open over the queue (a ping's tap), and
+  // a fight started there would walk out on this one.
+  useEffect(() => {
+    if (live) onMatch?.();
+  }, [live, onMatch]);
+
   useImperativeHandle(ref, () => ({
+    inMatch: () => inPlay(viewRef.current),
     // "← Menu" and the system Back. A live match asks first: it used to forfeit
     // on the spot, so a tap meant as "back" cost the match and the points.
     requestLeave: () => {

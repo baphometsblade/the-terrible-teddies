@@ -141,11 +141,11 @@ export const rollPack = ({ size, table, rng, pity, cardsByRarity, pick }) => {
 /**
  * Coins for a pull the player already rolled. New uniques within the storage
  * cap are kept. A duplicate, or a new card that does not fit, sells back.
- * `owned` is mutated with the cards that were kept. `soldToday` is updated
- * and returned.
+ * `owned` is left as it was handed over: the caller still needs it to tell a
+ * new card from an old one. The answer's `owned` holds the kept cards too.
  */
 export const settlePull = ({ cards, owned, soldToday, storageLeft }) => {
-  const have = owned instanceof Set ? owned : new Set(owned || []);
+  const have = new Set(owned || []);
   let sold = Math.max(0, Math.floor(Number(soldToday) || 0));
   let coins = 0;
   let kept = 0;

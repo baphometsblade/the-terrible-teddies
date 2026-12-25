@@ -43,7 +43,7 @@ import { morningAfterDue, MORNING_AFTER } from '@/lib/morningAfter';
 import { LEVEL_GOALS, normalizeLevelClaims, rowClaimed, trackRow } from '@/lib/levelTrack';
 import { NO_FEATS, backdatedNotice, normalizeFeats, raiseFeats, unpaidAchievements } from '@/lib/achievementProgress';
 import { catchUpFor } from '@/lib/catchUp';
-import { storyChapters, STORY_CHAPTERS } from '@/lib/storyCampaign';
+import { closedChapters, storyChapters, wellFormedChapters } from '@/lib/storyCampaign';
 import { nailedUp, plaqueById, plaqueBonus } from '@/lib/plaques';
 import { syncConvenience, requestPackRoll } from '@/lib/packSync';
 import { toast } from '@/components/ui/use-toast';
@@ -465,6 +465,9 @@ const initialState = {
   // (nailedUp in src/lib/plaques.js says why one list is not enough).
   nailedPlaques: [],
   claimedChapters: [],
+  // And the same for the story, for a copy of the game with fewer chapters
+  // (closedChapters in src/lib/storyCampaign.js).
+  shutChapters: [],
   cardPacks: 1,
   premiumPacks: 0,
   legendaryPacks: 0,
@@ -698,10 +701,8 @@ export const normalizeSave = (persisted) => {
   s.claimedPlaques = nailedUp(persisted?.claimedPlaques, persisted?.nailedPlaques);
   s.nailedPlaques = [...s.claimedPlaques];
   s.feats = normalizeFeats(persisted);
-  const chapterIds = new Set(STORY_CHAPTERS.map((chapter) => chapter.id));
-  s.claimedChapters = Array.isArray(persisted?.claimedChapters)
-    ? persisted.claimedChapters.filter((id) => chapterIds.has(id))
-    : [];
+  s.claimedChapters = closedChapters(persisted);
+  s.shutChapters = wellFormedChapters(persisted);
   // A save from before comeback wins were counted: the one-off achievement
   // means they have done it at least once. Only when the field is absent, so
   // a real zero stays zero.
@@ -2117,7 +2118,11 @@ export const useGameStore = create(
       claimStory: (id) => {
         const chapter = storyChapters(get()).find((row) => row.id === id);
         if (!chapter || chapter.claimed || !chapter.ready) return null;
-        set({ claimedChapters: [...get().claimedChapters, id] });
+        const state = get();
+        set({
+          claimedChapters: [...closedChapters(state), id],
+          shutChapters: [...wellFormedChapters(state), id],
+        });
         if (chapter.coins) get().addCoins(chapter.coins);
         if (chapter.packs) get().addCardPack(chapter.packs);
         get().settleAchievements();
@@ -2155,6 +2160,8 @@ export const useGameStore = create(
         // cannot slip a pack out past it. Instant open is the gem skip.
         const field = { legendary: 'legendaryPacks', premium: 'premiumPacks', regular: 'cardPacks' };
         const today = new Date().toDateString();
+        // The week the cards land in is this one (weekNewCards below).
+        get().syncPeriods();
         let packType = null;
         let blocked = false;
         set((s) => {
@@ -2285,6 +2292,7 @@ export const useGameStore = create(
       applyServerPack: (packType, receipt) => {
         const field = { legendary: 'legendaryPacks', premium: 'premiumPacks', regular: 'cardPacks' };
         const today = new Date().toDateString();
+        get().syncPeriods();
         let opened = false;
         set((s) => {
           const key = field[packType];
@@ -2311,6 +2319,7 @@ export const useGameStore = create(
         set({
           ownedCards: [...owned],
           coins: state.coins + dupeCoins,
+          weekNewCards: state.weekNewCards + pulledCards.filter((card) => card.isNew).length,
           packOpens: openNo,
           packCoinBack: (state.packCoinBack || 0) + dupeCoins,
           earnedOpensToday: (state.earnedOpensDay === today ? state.earnedOpensToday : 0) + 1,

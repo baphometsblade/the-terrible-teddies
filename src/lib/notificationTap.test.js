@@ -47,6 +47,13 @@ describe('tapOpensRoom: the room a notification points at', () => {
     expect(tap('/?social=room', { origin: ORIGIN })).toBe(true);
   });
 
+  // The match's clock runs on underneath, and a fight picked in the room over
+  // it would have walked out on the match.
+  it('leaves a live Pub Brawl alone', () => {
+    expect(tap('/?social=room', { ...menu, inMatch: true })).toBe(false);
+    expect(tap('/?social=room', { ...menu, inMatch: false })).toBe(true);
+  });
+
   it('ignores a message that is not the worker asking to open an address', () => {
     expect(tapOpensRoom(undefined, menu)).toBe(false);
     expect(tapOpensRoom(null, menu)).toBe(false);

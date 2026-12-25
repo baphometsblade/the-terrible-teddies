@@ -8,6 +8,7 @@ import {
 } from './saveBinding';
 import { getPlayerSave, putPlayerSave, putPlayerSaveKeepalive, readServerGems } from '@/utils/supabaseClient';
 import { toast } from '@/components/ui/use-toast';
+import { wellFormedChapters } from '@/lib/storyCampaign';
 import {
   ACCOUNT_FIELDS, HELD_ONCE, SERVER_FIELDS, SOLD_FLAGS, TILL_BUSY, TILL_NOTICE, addShortfall, settleTill, shortfall, stillOwed,
 } from '@/lib/saveEconomy';
@@ -587,7 +588,7 @@ const countedGems = async (uid, res) => {
 
 // Fields the copies of the game before 23 December 2026 have never heard of. One
 // of those still open on another device sends the account a save without them.
-const NEWEST_FIELDS = ['feats', 'nailedPlaques', 'fightLog'];
+const NEWEST_FIELDS = ['feats', 'nailedPlaques', 'shutChapters', 'fightLog'];
 
 // What such a copy dropped from the account's save (`theirs`), put back from the
 // last save the two agreed on (`was`): the counts would start again, and a plaque
@@ -602,7 +603,8 @@ const droppedByOlderCopy = (server, was) => {
     feats,
     nailedPlaques: was.nailedPlaques ?? theirs.nailedPlaques,
     fightLog: was.fightLog ?? theirs.fightLog,
-    claimedChapters: [...new Set([...theirs.claimedChapters, ...(was.claimedChapters ?? [])])],
+    // normalizeSave files these under both of the save's lists.
+    claimedChapters: [theirs, was].flatMap(wellFormedChapters),
   };
 };
 

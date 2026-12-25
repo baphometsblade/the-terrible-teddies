@@ -174,12 +174,31 @@ export const beatProgress = ({ fact, have, need }) => {
 };
 
 /**
+ * Every chapter this save has closed, known to this copy of the game or not,
+ * from its two lists.
+ *
+ * `claimedChapters` alone loses a chapter the moment an older copy of the game
+ * repairs the save against its own, shorter table, and the player would be paid
+ * for it again. `shutChapters` is a name such a copy does not know, so what it
+ * writes on this device leaves the list as it was.
+ */
+export const wellFormedChapters = (state) => [...new Set([state?.claimedChapters, state?.shutChapters]
+  .flatMap((ids) => (Array.isArray(ids) ? ids : []))
+  .filter((id) => typeof id === 'string' && /^story_[a-z0-9_]{1,40}$/.test(id)))];
+
+/** The ones this copy has a page for, in the order of the book. */
+export const closedChapters = (state) => {
+  const held = new Set(wellFormedChapters(state));
+  return STORY_CHAPTERS.filter((row) => held.has(row.id)).map((row) => row.id);
+};
+
+/**
  * Every chapter as it stands for this save. `ready` is every beat met and the
  * chapter before it closed; a closed chapter keeps `ready`, so ask for
  * `ready && !claimed` to know what can be closed now. `have` stops at `need`.
  */
 export const storyChapters = (state = {}) => {
-  const claimed = new Set(state.claimedChapters || []);
+  const claimed = new Set(closedChapters(state));
   return STORY_CHAPTERS.map((row, i) => {
     const locked = Boolean(row.requires) && !claimed.has(row.requires);
     const beats = row.beats.map(({ id, fact, need, label }) => {

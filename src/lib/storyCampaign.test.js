@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import {
-  MARKED_CHAPTERS, STORY_CHAPTERS, beatProgress, chapterInPlay, storyChapters,
+  MARKED_CHAPTERS, STORY_CHAPTERS, beatProgress, chapterInPlay, closedChapters, storyChapters,
 } from './storyCampaign';
 import { STAR_CAP, STAR_UNLOCK_CARDS } from './cardStars';
 import { ACHIEVEMENTS, ALL_CARDS, FRESH_START, getXPForLevel, normalizeSave, useGameStore } from '@/stores/gameStore';
@@ -169,5 +169,27 @@ describe('closing the story in the store', () => {
   it('keeps every chapter through a repair, and drops one it does not know', () => {
     const save = { ...FRESH_START, claimedChapters: [...IDS, 'story_nope'] };
     expect(normalizeSave(save).claimedChapters).toEqual(IDS);
+  });
+
+  // A tab left open since before the later chapters repairs the save on this
+  // device against the three it knows, and writes that. Its own field is the
+  // only one it touches.
+  it('stays shut, unpaid a second time, when an older open tab has dropped the later chapters', () => {
+    useGameStore.setState({ ...PLENTY, coins: 0, completedAchievements: ACHIEVEMENTS.map((a) => a.id) });
+    for (const row of STORY_CHAPTERS) get().claimStory(row.id);
+    const paid = get().coins;
+    useGameStore.setState({ claimedChapters: IDS.slice(0, 3) });
+
+    expect(storyChapters(get()).every((c) => c.claimed)).toBe(true);
+    for (const row of STORY_CHAPTERS) expect(get().claimStory(row.id), row.id).toBeNull();
+    expect(get().coins).toBe(paid);
+    expect(normalizeSave(get()).claimedChapters).toEqual(IDS);
+  });
+
+  it('keeps the name of a chapter this copy has no page for, and pays nothing for it', () => {
+    const save = normalizeSave({ ...FRESH_START, claimedChapters: [IDS[0]], shutChapters: [IDS[0], 'story_ninth', 'nonsense', 7] });
+    expect(save.shutChapters).toEqual([IDS[0], 'story_ninth']);
+    expect(save.claimedChapters).toEqual([IDS[0]]);
+    expect(closedChapters(save)).toEqual([IDS[0]]);
   });
 });

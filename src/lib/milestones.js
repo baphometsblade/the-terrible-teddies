@@ -4,9 +4,10 @@
 import { CRAWL_UNLOCK_BATTLES } from './barCrawl';
 import { STAR_UNLOCK_CARDS } from './cardStars';
 import { PLAQUES } from './plaques';
+import { closedChapters } from './storyCampaign';
 
 export const houseUnlocks = (state = {}) => {
-  const chapters = state.claimedChapters || [];
+  const chapters = closedChapters(state);
   const firstPlaque = PLAQUES[0];
   return [
     { id: 'stars', name: 'Taking them home', need: `Own ${STAR_UNLOCK_CARDS} cards`, open: (state.ownedCards || []).length >= STAR_UNLOCK_CARDS },

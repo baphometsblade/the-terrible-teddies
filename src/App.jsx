@@ -6,7 +6,7 @@ import { StarterOffer } from './components/StarterOffer';
 import { paymentProvider } from './lib/paymentProvider';
 import { tillNews, tillAnnouncementDue, markTillAnnounced, TILL_OPEN_TOAST } from './lib/tillWatch';
 import { Toaster } from "@/components/ui/toaster";
-import { useToast } from "@/components/ui/use-toast";
+import { clearAnnouncements, useToast } from "@/components/ui/use-toast";
 import ErrorBoundary from './components/ErrorBoundary';
 import DialogErrorBoundary from './components/DialogErrorBoundary';
 // Static, not lazy: this IS the boot path, so a chunk for it would be a
@@ -429,6 +429,12 @@ function AppScreens() {
   }, [navigateTo]);
   const startBrawl = useCallback((spec) => {
     closeSocial();
+    // Another screen would drop a Pub Brawl in play without a word, and with it
+    // the match. The pub asks first, as "← Menu" does.
+    if (pubRef.current?.inMatch()) {
+      pubRef.current.requestLeave();
+      return;
+    }
     // The ladder reopens as this brawl ends, a moment before its receipt
     // arrives. An older one still unread would be taken for it.
     setSocialReceipt(null, userId);
@@ -585,6 +591,8 @@ function AppScreens() {
   // width, and "Sent over:" leads the list.
   const pendingSeasonDeliveries = useGameStore((s) => s.pendingSeasonDeliveries);
   const shownDeliveryIds = useRef(new Set());
+  // Whose news the announcement line holds (the sign-in effect clears it).
+  const announcedTo = useRef(null);
   useEffect(() => {
     if (pendingSeasonDeliveries.length === 0) return;
     const fresh = pendingSeasonDeliveries.filter((d) => !shownDeliveryIds.current.has(d.id));
@@ -621,9 +629,14 @@ function AppScreens() {
       setBrawl(null);
       setDailySpec(null);
       setNav((n) => (n.screen === 'menu' ? n : { screen: 'menu', from: null }));
+      // Nor is what was still to be announced to them.
+      clearAnnouncements();
       return undefined;
     }
     const uid = session.user?.id;
+    // Another tab can hand this one a new account with no signed-out moment.
+    if (announcedTo.current && announcedTo.current !== uid) clearAnnouncements();
+    announcedTo.current = uid;
     // Claim the save for this account FIRST, synchronously. The persisted
     // store is one device-wide key, so a different account signing in here
     // must not inherit the previous player's progress — or their
@@ -799,6 +812,7 @@ function AppScreens() {
       const page = {
         origin: window.location.origin,
         screen: document.documentElement.dataset.screen,
+        inMatch: pubRef.current?.inMatch(),
       };
       if (tapOpensRoom(event.data, page)) openSocialRoom();
     };
@@ -1086,6 +1100,7 @@ function AppScreens() {
                     // A ghost fight leaves the pub as well: the invite the
                     // player arrived with goes, as onLeave has it.
                     onGhost={(ticket) => { setPubCode(''); startBrawl(ticket); }}
+                    onMatch={closeSocial}
                   />
                 </Suspense>
               </DialogErrorBoundary>

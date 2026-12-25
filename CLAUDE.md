@@ -553,7 +553,9 @@ door. The hero (wordmark, line, button, an empty table) is in the entry chunk;
 the drawn fight on the table, the three steps, what is in the box and the second
 way in are the lazy `landing/LandingTour.js`, which lands in room kept for it so
 nothing moves, and the page is whole without it. Its bears are drawn
-(`landing/bears.jsx`), never card art, and it names no card. Its title never
+(`landing/bears.jsx`), never card art, and it names three cards only, picked
+because their names are clean (`CAST` in `landing/copy.js`; `landing.test.js` fails
+on a fourth). Its title never
 wraps, so below lg its size must not have a rem minimum (`public-meta.spec.js` holds
 it at 320 and 360 with larger text). A new card, a retuned difficulty or a second
 season fails `landing.test.js` until the page and index.html's `#seo-landing` are
@@ -769,7 +771,7 @@ reload after a deploy asks for the new chunk names.
 `{ type: 'open-url', url }` to the first open window and focusing it, and opens a
 window only when none exists. The page decides (`tapOpensRoom` in
 `src/lib/notificationTap.js`): this origin, `?social=room` only, never while the
-screen is `battle`. **Nothing navigates or reloads a window from a worker
+screen is `battle` or a Pub Brawl is being played. **Nothing navigates or reloads a window from a worker
 message**, because a reload mid-battle books a loss.
 `src/swNotificationClick.test.js` runs the real `sw.js` in a vm and
 `appWiring.test.js` pins App's side.
@@ -788,10 +790,14 @@ twice over. Two kinds share it:
   up for `readingTime(title, description)` (55 ms a character plus a second,
   4–10 s), and are polite (`'background'`). One that feedback interrupts goes
   back to the front of the line and is shown again whole. **They wait out a
-  fight**: while `html[data-screen="battle"]` is set nothing queued comes on, one
-  already up when a fight starts goes back to the front of the line, and a
+  fight**: while `html[data-screen="battle"]` is set nothing queued comes on, and a
   MutationObserver (`watchFights` in use-toast.js) lets the line go when the
-  fight ends or is left. Feedback is never held. Pub Brawl does not set that
+  fight ends or is left. One that the board takes down (a fight starting under it,
+  the spot cleared) goes to the **back** of the line, and one that had been up for
+  2 s (`HEARD_MS`) is not said again: in front, the same one came back after every
+  fight for a player quick on Play Again, and nothing behind it was ever seen.
+  App empties the line when the account it was about goes (`clearAnnouncements`: a
+  sign-out, or another account taking the session over). Feedback is never held. Pub Brawl does not set that
   attribute, so nothing is held there. `gameStore.js`
   imports this module, so a test that mocks `@/components/ui/use-toast` with a
   factory must create what the factory reads with `vi.hoisted`
@@ -1280,7 +1286,11 @@ Rules on the client side of the money:
   level lists) loses entries an older bundle does not know when that bundle
   repairs the account's save. The newer device puts back what it last knew
   (`droppedByOlderCopy`, under Cloud save); add a new ledger, or a new field, there,
-  or a newly added row can pay twice across a pair of devices on mixed bundles.
+  or a newly added row can pay twice across a pair of devices on mixed bundles. The
+  same repair by an older tab on the **same** device goes through no server, so
+  chapters are kept under a second name it does not know, `shutChapters`, as plaques
+  are under `nailedPlaques`. Read them with `closedChapters(state)`
+  (`storyCampaign.js`), never `claimedChapters` alone.
 - **The menu.** `src/lib/tonight.js` works out once, from the store and a clock,
   everything waiting for this player (`menuFacts`). The tiles badge from it
   (`tileBadges`) and the Tonight strip (`menu/Tonight.jsx`) takes its best three
@@ -1886,7 +1896,10 @@ has, in the queue or in a match; a finished match it names is remembered and nev
 shown or paid again. The flag, "← Menu" and Back all go through `PubForfeit`, and
 leaving books what the table shows once the forfeit has been answered (an action on
 a match that has already ended answers `closed` with no view); a forfeit that gets
-no answer, or a page that is closed, books nothing on the device.
+no answer, or a page that is closed, books nothing on the device. The match lives in
+this screen's state, so anything in App that would put another screen up asks
+`pubRef.current.inMatch()` first (`startBrawl`, a ping's tap), and `onMatch` shuts a
+ladder left open over the queue.
 
 A match is booked once (`recordLiveBrawl`), and only after `takeMatch`
 (`pub/pubBook.js`) says it may be: the result can reach a tab nobody has touched

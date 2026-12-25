@@ -240,6 +240,21 @@ describe('PubBrawl layout', () => {
     expect(net.sent.some((row) => row.intent?.type === 'forfeit')).toBe(false);
   });
 
+  // App reads both: a fight taken on the ladder, or the ladder itself opened
+  // over the queue, would drop the match with nothing said.
+  it('says when a match is in play, and tells the app the moment one starts', async () => {
+    const onMatch = vi.fn();
+    const handle = { current: null };
+    await draw({ onMatch, ref: handle });
+    expect(handle.current.inMatch()).toBe(false);
+    expect(onMatch).not.toHaveBeenCalled();
+    await act(async () => { root.unmount(); });
+    root = createRoot(host);
+    await seated(table(), { onMatch, ref: handle });
+    expect(handle.current.inMatch()).toBe(true);
+    expect(onMatch).toHaveBeenCalledTimes(1);
+  });
+
   // "← Menu" used to forfeit on the spot, and the loss it caused was never put
   // on this device's record.
   it('asks before leaving a live match, then books the loss and goes', async () => {

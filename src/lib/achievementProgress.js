@@ -14,6 +14,7 @@ import { liveNightlyStreak, localDateKey } from './dailyFight';
 import { LEVEL_GOALS } from './levelTrack';
 import { resolveLogin } from './loginStreak';
 import { STAR_CAP } from './cardStars';
+import { closedChapters } from './storyCampaign';
 
 const whole = (n) => Math.max(0, Math.floor(Number(n) || 0));
 const list = (value) => (Array.isArray(value) ? value : []);
@@ -107,7 +108,7 @@ export const ACHIEVEMENT_RULES = Object.freeze({
   brawl_1: { group: 'house', need: 1, have: feat('brawls') },
   brawl_10: { group: 'house', need: 10, have: feat('brawls'), words: 'brawls won' },
   crawl_3: { group: 'house', need: 3, have: feat('crawls'), words: 'crawls' },
-  story_3: { group: 'house', need: 3, have: (s) => list(s.claimedChapters).length, words: 'chapters' },
+  story_3: { group: 'house', need: 3, have: (s) => closedChapters(s).length, words: 'chapters' },
 
   collect_20: { group: 'binder', need: 20, have: (s) => list(s.ownedCards).length, words: 'cards' },
   collect_40: { group: 'binder', need: 40, have: (s) => list(s.ownedCards).length, words: 'cards' },
