@@ -26,7 +26,7 @@ vi.mock('@/stores/gameStore', async (importOriginal) => ({
 }));
 
 const net = vi.hoisted(() => ({
-  ghost: null, signedIn: false, answer: null, sent: [], push: null, social: null, copied: true, record: null,
+  ghost: null, signedIn: false, answer: null, sent: [], push: null, social: null, copied: true, record: null, left: false,
 }));
 vi.mock('@/lib/pvp/client', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -34,7 +34,10 @@ vi.mock('@/lib/pvp/client', async (importOriginal) => ({
     net.sent.push({ fn, ...body });
     const own = net.answer?.(fn, body);
     if (own) return own;
-    return body.op === 'leave' ? { ok: true } : { ok: true, status: 'waiting', offerGhost: true, rating: 1000 };
+    if (body.op === 'leave') net.left = true;
+    if (body.op === 'join') net.left = false;
+    if (body.op === 'leave') return { ok: true };
+    return net.left ? { ok: true, status: 'left' } : { ok: true, status: 'waiting', offerGhost: true, rating: 1000 };
   },
   watchViews: (user, onView, onLive) => {
     net.push = onView;
@@ -92,7 +95,7 @@ describe('PubBrawl layout', () => {
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     Object.assign(net, {
-      ghost: null, signedIn: false, answer: null, sent: [], push: null, social: null, copied: true, record: vi.fn(() => null),
+      ghost: null, signedIn: false, answer: null, sent: [], push: null, social: null, copied: true, record: vi.fn(() => null), left: false,
     });
     host = document.createElement('div');
     document.body.appendChild(host);
@@ -627,6 +630,65 @@ describe('PubBrawl layout', () => {
       expect(await stand(handle)).toBe(false);
       expect(handle.current.inMatch()).toBe(true);
     });
+
+    // The bar answers ok to a leave that changed nothing: it only lets go of a
+    // stool that is still waiting (pvp_leave_queue).
+    it('is off when the bar had a rival for the stool already, and shows the match', async () => {
+      net.answer = (fn, { op }) => (op === 'status' ? { ok: true, status: 'matched', view: table().view() } : null);
+      const handle = await queued();
+      expect(await stand(handle)).toBe(false);
+      expect(handle.current.inMatch()).toBe(true);
+    });
+
+    it('is off while a rival is sitting down', async () => {
+      net.answer = (fn, { op }) => (op === 'status' ? { ok: true, status: 'claimed', waitMs: 9_000 } : null);
+      const handle = await queued();
+      expect(await stand(handle)).toBe(false);
+      expect(stage()).toBe('queue');
+      expect(handle.current.seated()).toBe(true);
+    });
+
+    // The answer lands on the server whether or not the player is still here.
+    it('waits for a stool still being asked for, then gives it up', async () => {
+      let land;
+      net.answer = (fn, { op }) => (op === 'join' ? new Promise((resolve) => { land = resolve; }) : null);
+      const handle = { current: null };
+      await draw({ ref: handle });
+      await press('Take a stool');
+      expect(handle.current.seated()).toBe(true);
+      let up;
+      await act(async () => { handle.current.standUp().then((free) => { up = free; }); });
+      expect(net.sent.some((row) => row.op === 'leave')).toBe(false);
+      await act(async () => { land({ ok: true, status: 'waiting', offerGhost: true, rating: 1000 }); });
+      expect(net.sent.filter((row) => row.op === 'leave')).toHaveLength(1);
+      expect(up).toBe(true);
+    });
+
+    it('is off for a player who has walked away from the queue since', async () => {
+      let land;
+      const handle = await queued();
+      net.answer = (fn, { op }) => (op === 'leave' ? new Promise((resolve) => { land ||= resolve; }) : null);
+      let up;
+      await act(async () => { handle.current.standUp().then((free) => { up = free; }); });
+      await press('Leave the queue');
+      expect(stage()).toBe('lobby');
+      net.left = true;
+      await act(async () => { land({ ok: true }); });
+      expect(up).toBe(false);
+    });
+  });
+
+  // "← Menu" with the stool still being asked for left it held, with nobody at it.
+  it('gives up a stool that was still being asked for when the player went to the menu', async () => {
+    let land;
+    net.answer = (fn, { op }) => (op === 'join' ? new Promise((resolve) => { land = resolve; }) : null);
+    const handle = { current: null };
+    await draw({ ref: handle });
+    await press('Take a stool');
+    await act(async () => { handle.current.requestLeave(); });
+    expect(net.sent.some((row) => row.op === 'leave')).toBe(false);
+    await act(async () => { land({ ok: true, status: 'waiting', offerGhost: true, rating: 1000 }); });
+    expect(net.sent.at(-1)).toMatchObject({ fn: 'pvp-queue', op: 'leave' });
   });
 
   describe('while a ghost is being fetched', () => {

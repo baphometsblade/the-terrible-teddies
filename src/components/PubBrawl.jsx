@@ -109,6 +109,10 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   // holding one.
   const unsure = useRef(false);
   const leaveSent = useRef(null);
+  // The request that is out, and how many times the player has walked away from
+  // the queue, for a fight waiting on either (the handle's standUp).
+  const asked = useRef(null);
+  const walkedOff = useRef(0);
   viewRef.current = view;
   queueRef.current = queue;
   inviteRef.current = invite;
@@ -373,6 +377,8 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     busyRef.current = what;
     setBusy(what);
     const late = setTimeout(() => setSlow(true), SLOW_MS);
+    let settled;
+    asked.current = new Promise((resolve) => { settled = resolve; });
     try {
       return await call();
     } finally {
@@ -380,8 +386,12 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       busyRef.current = '';
       setBusy('');
       setSlow(false);
+      settled();
     }
   };
+  // A seat being asked for is as good as held: the answer lands on the server
+  // whether or not anybody is still here to see it.
+  const seatAskedFor = () => busyRef.current === 'join' || busyRef.current === 'code';
 
   const send = (intent) => ask('move', async () => {
     if (!inPlay(viewRef.current)) return null;
@@ -417,11 +427,13 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     if (result?.ok) {
       setSince(Date.now() - (Number(result.waitMs) || 0));
       setQueue(result);
+      queueRef.current = result;
     } else if (result?.error === 'unreachable' || result?.error === 'auth') say('join', moveNotice(result));
     else say('join', result?.message || QUEUE_FALLBACK);
   });
 
   const leaveQueue = async () => {
+    walkedOff.current += 1;
     setQueue(null);
     queueRef.current = null;
     setOffline(false);
@@ -437,8 +449,21 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   const standUp = async () => {
     say('', '');
     const left = await patiently(pvpPost('pvp-queue', { op: 'leave' }));
-    if (!left?.ok) say(queueRef.current ? 'ghost' : 'join', QUEUE_STUCK);
-    return !!left?.ok;
+    // It answers ok as well when a rival has the stool already, so look.
+    const now = left?.ok ? await patiently(pvpPost('pvp-queue', { op: 'status' })) : left;
+    if (!now?.ok) {
+      say(queueRef.current ? 'ghost' : 'join', QUEUE_STUCK);
+      return false;
+    }
+    if (inPlay(now.view)) {
+      keep(now.view);
+      return false;
+    }
+    if (!seated(now)) return true;
+    // Somebody is sitting down to it now. The next look at the queue has them.
+    setSince(Date.now() - (Number(now.waitMs) || 0));
+    setQueue((was) => ({ ...was, ...now }));
+    return false;
   };
 
   const ghost = () => ask('ghost', async () => {
@@ -571,11 +596,15 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     inMatch: () => inPlay(viewRef.current),
     // The ladder can be open over the queue (a ping's tap), and a fight taken
     // there leaves this screen. Seated, it asks for the stool back first.
-    seated: () => !!queueRef.current || unsure.current,
+    seated: () => !!queueRef.current || unsure.current || seatAskedFor(),
     standUp: async () => {
-      const up = await ask('ghost', standUp);
-      // Somebody sat down first: that is the fight now.
-      if (!up || inPlay(viewRef.current)) return false;
+      const before = walkedOff.current;
+      // A leave sent past a join that is still out would be undone by it.
+      if (busyRef.current) await asked.current;
+      const up = (!queueRef.current && !unsure.current) || await ask('ghost', standUp);
+      // Somebody sat down first, and that is the fight now; or the player has
+      // left the queue since, and is not to be pulled into another.
+      if (!up || inPlay(viewRef.current) || walkedOff.current !== before) return false;
       setQueue(null);
       queueRef.current = null;
       unsure.current = false;
@@ -588,7 +617,9 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
         setAsking({ leaving: true });
         return;
       }
-      if (queueRef.current || unsure.current) pvpPost('pvp-queue', { op: 'leave' });
+      const leave = () => pvpPost('pvp-queue', { op: 'leave' });
+      if (seatAskedFor()) asked.current.then(leave);
+      else if (queueRef.current || unsure.current) leave();
       queueRef.current = null;
       onLeave?.();
     },

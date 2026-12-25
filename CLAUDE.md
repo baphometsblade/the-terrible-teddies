@@ -1901,7 +1901,9 @@ no answer, or a page that is closed, books nothing on the device. The match live
 this screen's state, so anything in App that would put another screen up asks
 `pubRef.current.inMatch()` first (`startBrawl`, a ping's tap), and `onMatch` shuts a
 ladder left open over the queue. A fight taken there gives the stool up first
-(`seated()`, `standUp()`), or a rival sits down to nobody.
+(`seated()`, `standUp()`), or a rival sits down to nobody: `leave` answers ok to a
+stool a rival already has, so `standUp` reads the status after it, and a join still
+on its way is waited for.
 
 A match is booked once (`recordLiveBrawl`), and only after `takeMatch`
 (`pub/pubBook.js`) says it may be: the result can reach a tab nobody has touched
