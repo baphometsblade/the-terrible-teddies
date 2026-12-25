@@ -4,6 +4,7 @@ import { Crosshair, Flag, MessageCircle, RotateCw, ScrollText, X } from 'lucide-
 import { TAUNTS, tauntLine } from '@/lib/social/taunts';
 import { attackLabel, faceAside, previewFace, previewStrike, strikeBadge } from '@/lib/combatPreview';
 import { pressable } from '@/lib/a11y';
+import { spokenBarLog } from '@/lib/barService';
 import { ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { FOCUS_OUTLINE, FOCUS_RING } from '@/lib/focus';
 import PubCard from './PubCard';
@@ -77,7 +78,7 @@ const TurnLog = ({ lines, newestFirst = false }) => {
   return (
     <ol className="space-y-1.5 text-[13px] leading-snug text-plush-200">
       {rows.map((row) => (
-        <li key={`${row.index}-${row.line}`} className={row.latest ? 'font-semibold text-white' : undefined}>{row.line}</li>
+        <li key={`${row.index}-${row.line}`} className={row.latest ? 'font-semibold text-white' : undefined}>{spokenBarLog(row.line)}</li>
       ))}
     </ol>
   );
@@ -514,7 +515,7 @@ export default function PubTable({
       {/* For a screen reader: what just happened, and the clock at thirty and at
           ten. The clock on the plate changes every second and says nothing. */}
       <div role="log" aria-label="What just happened" className="sr-only">
-        {spoken.lines.map((entry, index) => <p key={`${spoken.at}-${index}`}>{entry}</p>)}
+        {spoken.lines.map((entry, index) => <p key={`${spoken.at}-${index}`}>{spokenBarLog(entry)}</p>)}
       </div>
       <ClockWords view={view} yours={yours} skew={skew} />
       {said.foe && <p role="status" className="sr-only">{`${foe.name} says: ${said.foe}`}</p>}

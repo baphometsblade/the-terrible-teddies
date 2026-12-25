@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Armchair, Clapperboard, Receipt } from 'lucide-react';
+import { spokenBarLog } from '@/lib/barService';
 import { mvpLine } from '@/lib/matchNight';
 import { slipUrl } from '@/lib/social/client';
 import { tierAt } from '@/lib/social/ladder';
@@ -77,7 +78,7 @@ export default function PubOver({ view, paid, rating, notice, onAgain, onLeave, 
 
         <h3 className="label-caps mt-5 text-plush-300">How it went</h3>
         <ol className="mt-2 space-y-1 text-sm leading-snug text-plush-200">
-          {(view.log || []).slice(-6).map((line, index) => <li key={`${index}-${line}`}>{line}</li>)}
+          {(view.log || []).slice(-6).map((line, index) => <li key={`${index}-${line}`}>{spokenBarLog(line)}</li>)}
         </ol>
 
         <p role="status" className={notice ? 'mt-3 text-sm font-semibold text-orange-200' : 'sr-only'}>{notice}</p>

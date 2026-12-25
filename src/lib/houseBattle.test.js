@@ -60,6 +60,85 @@ describe('house fight replay', () => {
     expect(replay.hash).toBe(houseHash(ended.state));
   });
 
+  // The board keeps a list of what happened and the replay on the server does
+  // not, so the two have to land on the same hash (houseBattle.events.test.js
+  // holds whole fights to it; these are the moves a script rarely makes).
+  const told = (state, intent) => {
+    const events = [];
+    const step = applyHouseIntent(state, intent, events);
+    expect(step.ok).toBe(true);
+    expect(houseHash(step.state)).toBe(houseHash(applyHouseIntent(state, intent).state));
+    return events;
+  };
+
+  it('writes down a keep, a play and a whole round without moving the hash', () => {
+    let state = createHouseFight(setup());
+    expect(told(state, { t: 'mulligan', toss: [] }).some((event) => event.kind === 'draw' || event.kind === 'fatigue')).toBe(true);
+    state = applyHouseIntent(state, { t: 'mulligan', toss: [] }).state;
+    const card = state.player.hand.find((row) => row.ability === 'rush');
+    const play = { t: 'play', i: card.instanceId };
+    expect(told(state, play).some((event) => event.kind === 'play' && event.side === 'player')).toBe(true);
+    state = applyHouseIntent(state, play).state;
+    expect(told(state, { t: 'end' }).some((event) => event.kind === 'foe-turn')).toBe(true);
+  });
+
+  it('writes down a bar special and a finishing swing without moving the hash', () => {
+    const kept = applyHouseIntent(createHouseFight(setup()), { t: 'mulligan', toss: [] }).state;
+    const special = (id, effect) => ({
+      id, name: id, attack: 0, defense: 0, type: 'special', cost: 1, ability: 'none', effect, amount: 2, rarity: 'uncommon', instanceId: `${id}-hash`,
+    });
+    const seat = (player, opponent = {}) => ({
+      ...kept, player: { ...kept.player, energy: 10, ...player }, opponent: { ...kept.opponent, ...opponent },
+    });
+    const cut = told(seat({ hand: [special('cut', 'cutOff')] }), { t: 'play', i: 'cut-hash' });
+    expect(cut.find((event) => event.kind === 'special')?.result.energyCut).toBe(2);
+
+    const hurt = { ...body('hurt', 2, 4), instanceId: 'hurt-hash', currentHp: 1, summoningSick: false };
+    const top = told(seat({ hp: 28, hand: [special('top', 'topUp')], field: [hurt] }), { t: 'play', i: 'top-hash' });
+    expect(top.find((event) => event.kind === 'special')?.table.playerField[0].currentHp).toBe(3);
+
+    const finisher = { ...body('finisher', 8, 8, 'rush'), instanceId: 'finisher-hash', summoningSick: false, currentHp: 8 };
+    const swing = told(seat({ field: [finisher] }, { field: [], hp: 4 }), { t: 'attack', a: 'finisher-hash', g: 'face' });
+    expect(swing.find((event) => event.kind === 'face')?.killed).toBe(true);
+  });
+
+  it('draws from a full hand, because playing the draw card frees the slot', () => {
+    let state = createHouseFight({
+      ...setup(),
+      playerCards: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'].map((id) => body(id, 2, 2)),
+    });
+    state = applyHouseIntent(state, { t: 'mulligan', toss: [] }).state;
+    const draw = {
+      id: 41, name: 'Honey on the Rocks', attack: 0, defense: 0, type: 'special',
+      cost: 1, ability: 'none', effect: 'draw', amount: 2, rarity: 'common',
+      instanceId: 'draw-full',
+    };
+    const held = state.player.hand[0];
+    state.player.hand = [draw, ...Array.from({ length: 9 }, (_, i) => ({ ...held, instanceId: `held-${i}` }))];
+    state.player.energy = 10;
+    const deckBefore = state.player.deck.length;
+    expect(deckBefore).toBeGreaterThan(0);
+    const played = applyHouseIntent(state, { t: 'play', i: draw.instanceId });
+    expect(played.ok).toBe(true);
+    expect(played.state.player.deck.length).toBe(deckBefore - 1);
+    expect(played.state.player.hand).toHaveLength(10);
+  });
+
+  it('marks only the face swing that drops the player as lethal', () => {
+    let state = createHouseFight({ ...setup(9), difficulty: 'normal' });
+    state = applyHouseIntent(state, { t: 'mulligan', toss: [] }).state;
+    state.player.hp = 3;
+    state.player.field = [];
+    state.opponent.field = [
+      { ...body(1, 4, 4), instanceId: 'swing-a', summoningSick: false, currentHp: 4 },
+      { ...body(2, 4, 4), instanceId: 'swing-b', summoningSick: false, currentHp: 4 },
+    ];
+    const faces = told(state, { t: 'end' }).filter((event) => event.kind === 'face' && event.side === 'opponent');
+    expect(faces.length).toBeGreaterThan(1);
+    expect(faces[0].killed).toBe(true);
+    expect(faces.slice(1).every((event) => event.killed === false)).toBe(true);
+  });
+
   it('leaves the state it was given alone, down to the cards in it', () => {
     const start = createHouseFight(setup());
     const before = JSON.stringify(start);

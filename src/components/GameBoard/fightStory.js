@@ -20,6 +20,7 @@ import { mulliganOpponentLine } from '@/lib/mulligan';
 import { OPPONENT_NAME } from '@/utils/teddyTalk';
 import { holdLine } from '@/utils/opponentMind';
 import { gainedFuryStack } from '@/utils/battleUtils';
+import { spokenBarLog } from '@/lib/barService';
 import { MAX_HAND_SIZE } from './turn';
 
 // The lines only a dealt fight needs. The House's voice, and plain: the first
@@ -161,7 +162,7 @@ const TELL = {
   special: ({ side, card, result, plain, table }, { before, slip, say }) => {
     const did = plain
       ? plainWords(card, plain, before)
-      : barWords(result, side === 'opponent' ? hisWords(card, result) : result.log);
+      : barWords(result, side === 'opponent' ? hisWords(card, result) : spokenBarLog(result.log));
     const healed = plain ? plain.healed || 0 : result.healed || 0;
     const note = (s) => (healed > 0 ? noteHeal(notePlay(s), healed) : notePlay(s));
     const fx = tableFx(before, table);
@@ -354,7 +355,7 @@ function hisWords(card, bar) {
     return `${card.name} did nothing. He was already full, and the lights were not up.`;
   }
   if (bar.effect === 'cutOff') return `${card.name}. Your next round is short ${bar.energyCut}. He took the bottle.`;
-  return bar.log;
+  return spokenBarLog(bar.log);
 }
 
 function plainWords(card, { healed, drawn, buff }, before) {

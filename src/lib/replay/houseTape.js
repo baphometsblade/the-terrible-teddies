@@ -1,5 +1,7 @@
-// A house or ghost fight is not dealt by the live engine. This keeps the
-// asks that did fit, in deck order, so the engine can still rebuild frames.
+// A house or ghost fight is not dealt by the live engine. This writes down
+// what each side did, in deck order, and turns it into a log the live engine
+// can walk, or into nothing: a move that engine refuses means it would show a
+// different fight from there on, and no replay is better than a wrong one.
 
 import { applyIntent, createMatch } from '../combat/engine.js';
 import { cardsFor } from '../pvp/decks.js';
@@ -40,7 +42,7 @@ function keep(state, seat) {
   return applyIntent(state, { seat, intent: { type: 'mulligan', toss: [] } });
 }
 
-/** Turn a house tape into a log the engine accepts, or null. */
+/** Turn a house tape into a log the engine walks move for move, or null. */
 export function compileTape(raw) {
   if (!raw) return null;
   const deckA = cardsFor(raw.deckA);
@@ -90,9 +92,9 @@ export function compileTape(raw) {
         intent = { type: 'attack', attackerId: card.instanceId, targetId: target.instanceId };
       }
     }
-    if (!intent) continue;
+    if (!intent) return null;
     const next = applyIntent(state, { seat, intent });
-    if (!next.ok) continue;
+    if (!next.ok) return null;
     state = next.state;
     actions.push({ seat, intent });
   }

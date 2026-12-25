@@ -292,7 +292,9 @@ export const CardBack = ({ className = 'w-24 h-36', mini = false, look, framed =
     >
       <div className="card-back-glow absolute inset-0 opacity-10" />
       <div className={`card-back-ring rounded-full border-2 grid place-items-center ${mini ? 'w-5 h-5' : 'w-12 h-12'}`}>
-        <div className={`rounded-full border border-white/40 grid place-items-center ${mini ? 'w-3.5 h-3.5 text-[8px]' : 'w-9 h-9 text-xl'}`}>
+        {/* Mini used to be 8px, which a short phone's table scaled under 4px.
+            18px in the card stays at 8px or more down to a 0.45 zoom. */}
+        <div className={`rounded-full border border-white/40 grid place-items-center leading-none ${mini ? 'w-5 h-5 text-[18px]' : 'w-9 h-9 text-xl'}`}>
           {BACK_MARK[id] || '🧸'}
         </div>
       </div>

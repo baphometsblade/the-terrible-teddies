@@ -2054,8 +2054,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // and its stats are the night's, so nothing of the move is added up again.
   // No tape is kept for "Watch it back" (houseTape.js): a tape is walked by
   // the Pub Brawl engine, where Chuck draws a hand and pays the player's own
-  // energy, and most of what he did here would not be legal there. It would
-  // save a different fight.
+  // energy, and that engine refuses most of what he did here.
   const takeMove = (step, events) => {
     const before = tableOf(fightRef.current);
     fightRef.current = step.state;
@@ -2924,9 +2923,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           if (card.ability === 'hungover') hungoverSwung.push(card.instanceId);
           const { survivor, overkill, dmg } = resolveCreatureHit(card, target, auraField, houseRule.damage || 0, { health: opponentSide.health });
           swung.push({ kind: 'hit', side: 'opponent', attacker: card, target, dmg, overkill, survivor });
+          noteHouse('b', { t: 'hit', c: card.id, g: target.id });
           if (survivor) {
             livePlayerField = livePlayerField.map(c => c.instanceId === target.instanceId ? survivor : c);
-            noteHouse('b', { t: 'hit', c: card.id, g: target.id });
           } else {
             livePlayerField = livePlayerField.filter(c => c.instanceId !== target.instanceId);
             faceDamage += overkill;
@@ -2951,17 +2950,20 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           swung.push({
             kind: 'trap', side: 'opponent', attacker: card, trap, damage: trapDamage, taxed: card.attack - taxed.attack,
           });
+          noteHouse('b', { t: 'face', c: card.id });
         } else {
           // Include a 'royal' ally's aura in the opponent's face damage too, not
           // just its creature-vs-creature hits. Uses auraField so a royal played
           // this turn counts. Mirrors the player-side fix at attackOpponentDirectly.
           const oppFaceDamage = effectiveAttack(card, auraField, { health: opponentSide.health }) + (houseRule.damage || 0);
+          const standing = liveRef.current.playerHealth - faceDamage;
           swung.push({
             kind: 'face',
             side: 'opponent',
             attacker: card,
             dmg: oppFaceDamage,
-            killed: oppFaceDamage >= Math.max(0, liveRef.current.playerHealth - faceDamage),
+            // The swing that does it, and not the ones behind it in the wave.
+            killed: standing > 0 && oppFaceDamage >= standing,
           });
           faceDamage += oppFaceDamage;
           noteHouse('b', { t: 'face', c: card.id });

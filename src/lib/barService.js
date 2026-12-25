@@ -237,6 +237,16 @@ export const payTab = (health, due) => {
   return { health: before - paid, paid };
 };
 
+/**
+ * The line a player reads. Pub Brawl hashes `bar.log` as the engine wrote it,
+ * so the stored sentence stays the one older replays already recorded.
+ * "for you" is only true of the seat that poured; Chuck's pour used the same
+ * sentence. The spoken line names the HP and leaves the seat unsaid.
+ */
+export const spokenBarLog = (line) => String(line || '')
+  .replace(/\+(\d+) for you,/g, '+$1 HP,')
+  .replace('You were already full, and the lights were not up.', 'Already full, and the lights were not up.');
+
 /** The swinging bear loses attack when the trap collects interest. */
 export const applyInterest = (attacker, trap) => {
   const n = Math.floor(Number(trap?.interest) || 0);

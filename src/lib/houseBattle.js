@@ -480,7 +480,7 @@ function runOpponent(state, events) {
       const dmg = effectiveAttack(card, aura, { health: foe.hp }) + (state.rule.damage || 0);
       const standing = state.player.hp - faceDamage;
       faceDamage += dmg;
-      record(events, state, 'face', { side: 'opponent', attacker: card, dmg, killed: dmg >= standing }, tableNow());
+      record(events, state, 'face', { side: 'opponent', attacker: card, dmg, killed: standing > 0 && dmg >= standing }, tableNow());
     }
   }
   state.player.field = live;

@@ -2019,8 +2019,11 @@ describe('seeded house fight', () => {
     const play = container.querySelector('[aria-label="Play Nightcap Ned"]');
     expect(play).not.toBeNull();
     await act(async () => { play.click(); });
+    expect(container.querySelector('[role="log"]')?.textContent).toMatch(/Played Nightcap Ned/);
     await act(async () => { button('End Turn').click(); });
     await yourTurnAgain();
+    expect(container.querySelector('[role="log"]')?.textContent).toMatch(/Chuck/);
+    expect(container.querySelector('[role="log"]')?.textContent).toMatch(/Drew /);
 
     const yours = meter('Your health');
     const chuck = meter('Chuck health');
@@ -2432,6 +2435,25 @@ describe('the recording of a fight that was never finished', () => {
     houseDeal.current = locked();
     await renderBoard({ onBackToMenu: () => {} });
     expect(container.querySelector('[role="log"]')?.textContent).toMatch(/the Proof Crew/);
+    await concede();
+    expect(container.querySelector('[role="dialog"][aria-label="Defeat"]')).not.toBeNull();
+    expect(tapes).toEqual([]);
+  });
+
+  // A tape is walked by the Pub Brawl engine, where Chuck draws a hand and
+  // pays the player's own energy. Of 300 simulated ladder fights on the house
+  // engine, 4 in 5 of the notes were refused there and 7 ended with the right
+  // winner, so a dealt fight keeps no tape until it has a codec of its own.
+  it('keeps none of a fight the server dealt, though both decks are cards the catalog knows', async () => {
+    useGameStore.setState({ firstFightSeen: true, ownerUserId: 'account-x' });
+    houseDeal.current = {
+      ...locked(),
+      deal: {
+        ...locked().deal,
+        opponent_ids: ALL_CARDS.filter((card) => card.type === 'action').slice(0, 8).map((card) => card.id),
+      },
+    };
+    await renderBoard({ onBackToMenu: () => {} });
     await concede();
     expect(container.querySelector('[role="dialog"][aria-label="Defeat"]')).not.toBeNull();
     expect(tapes).toEqual([]);
