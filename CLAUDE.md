@@ -2457,15 +2457,15 @@ figures). What the page itself loads: `index-*.js` 46.84 / 17.56 kB, with `react
 142.41 / 45.83 on the modulepreload list, and `index.html` 21.13 / 7.20; CSS is
 194.58 / 32.98. What a returning player then fetches before the menu (the door
 asks for the shell and the game together): `GameShell` 6.37 / 2.59 and `App`
-171.21 / 61.26 with what it imports statically (`gameStore` 133.90 / 44.96,
+171.31 / 61.31 with what it imports statically (`gameStore` 133.90 / 44.96,
 `animations` 114.76 / 37.92, `ui` 29.55 / 10.04 and small shared chunks such as
 `seasons`, `AuthField`, `medallion`, `NeonSign` and `paymentProvider`, each under
 8 kB), and what the two share: `useSupabaseAuth` 15.33 / 6.72 and `supabase`
 128.73 / 32.98.
 
 On demand: `GameBoard` (Howler inside) 204.15 / 69.84, `TheDoor` 7.03 / 3.15
-(only a device with no answer), `SocialHouse` 46.54 / 13.75, `Shop` 35.15 /
-11.37, `Settings` 31.19 / 10.27, `PubBrawl` 75.39 / 25.65,
+(only a device with no answer), `SocialHouse` 46.35 / 13.70, `Shop` 35.15 /
+11.37, `Settings` 31.19 / 10.27, `PubBrawl` 75.59 / 25.70,
 `DeckBuilder` 48.20 / 15.86, `BackRoom` 40.46 / 13.43, `LandingTour` 31.81 / 9.53
 (a device on the front page), `PurchaseSuccess`
 12.94 / 4.52, `cloudSave` 20.72 / 7.98, `effects` 10.67 / 4.28, the push client

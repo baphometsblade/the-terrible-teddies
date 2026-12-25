@@ -740,8 +740,9 @@ test.describe('announcements', () => {
   });
 
   // Play Again while the first is up: it is a fight again, and news waits for
-  // the end of one. The one cut short goes back to the front of the line, and
-  // all three are said over the next result, whole and in their own order.
+  // the end of one. The one cut short goes to the back of the line (in front, a
+  // player quick on Play Again met the same one after every fight), and all
+  // three are said over the next result, whole.
   test('earned in a battle wait out the next one when Play Again cuts them short', async ({ page }) => {
     test.setTimeout(90_000);
     await bootToMainMenu(page);
@@ -763,7 +764,7 @@ test.describe('announcements', () => {
     await expect.poll(async () => (await achievementLog(page)).filter((t) => t.goneAt).length, { timeout: 40_000 }).toBeGreaterThanOrEqual(4);
     const log = (await achievementLog(page)).slice(0, 4);
     const names = log.map((t) => ACHIEVEMENTS.find((name) => t.text.includes(name)));
-    expect(names).toEqual([ACHIEVEMENTS[0], ...ACHIEVEMENTS]);
+    expect(names).toEqual([...ACHIEVEMENTS, ACHIEVEMENTS[0]]);
     for (const t of log.slice(1)) {
       expect(t.over).toBe('Defeat');
       expect(t.goneAt - t.shownAt, `${t.text} is cut short`).toBeGreaterThan(3500);

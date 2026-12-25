@@ -162,7 +162,7 @@ describe('announcements go with the account they were about', () => {
   const effect = source.slice(source.indexOf('if (!session) {'), source.indexOf('bindSaveToUser(uid)'));
 
   it('drops them at a sign-out, and when another account takes the session over', () => {
-    expect(effect).toMatch(/clearAnnouncements\(\);\n {6}return undefined;/);
+    expect(effect).toMatch(/if \(announcedTo\.current\) clearAnnouncements\(\);\n {6}announcedTo\.current = null;\n {6}return undefined;/);
     expect(effect).toMatch(/if \(announcedTo\.current && announcedTo\.current !== uid\) clearAnnouncements\(\);\n {4}announcedTo\.current = uid;/);
   });
 });

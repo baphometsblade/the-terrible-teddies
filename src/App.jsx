@@ -640,8 +640,11 @@ function AppScreens() {
       setBrawl(null);
       setDailySpec(null);
       setNav((n) => (n.screen === 'menu' ? n : { screen: 'menu', from: null }));
-      // Nor is what was still to be announced to them.
-      clearAnnouncements();
+      // Nor is what was still to be announced to them. With nobody signed in
+      // yet there was no them, and a launch's own news ("Checkout cancelled",
+      // raised while the session is still being read) is for whoever this is.
+      if (announcedTo.current) clearAnnouncements();
+      announcedTo.current = null;
       return undefined;
     }
     const uid = session.user?.id;
