@@ -403,7 +403,7 @@ function AppScreens() {
 
   // A ladder result is attested once. The import stays off the boot path.
   // A locked deal is already paid by the replay; that receipt is shown here
-  // and is not reported again. startBrawl takes both of these as the brawl
+  // and is not reported again. dealBrawl takes both of these as the brawl
   // starts, so `userId` is the account that fought it, whoever is here by the
   // time the receipt is.
   const reportBrawl = useCallback((matchId, won, taunt) => {
@@ -419,7 +419,7 @@ function AppScreens() {
       .catch(() => setSocialReceipt({ ok: false, reason: 'unreachable' }, userId));
   }, [setSocialReceipt, userId]);
   // A fight with Chuck. Every way into a battle says which fight it is (this,
-  // startBrawl, the Nightly's onStart), because one whose board never opened
+  // dealBrawl, the Nightly's onStart), because one whose board never opened
   // can still be in state: Battle once dealt the ranked brawl just turned
   // down, and leaving that was a loss on the ladder.
   const fightChuck = useCallback(() => {
@@ -427,14 +427,7 @@ function AppScreens() {
     setBrawl(null);
     navigateTo('game');
   }, [navigateTo]);
-  const startBrawl = useCallback((spec) => {
-    closeSocial();
-    // Another screen would drop a Pub Brawl in play without a word, and with it
-    // the match. The pub asks first, as "← Menu" does.
-    if (pubRef.current?.inMatch()) {
-      pubRef.current.requestLeave();
-      return;
-    }
+  const dealBrawl = useCallback((spec) => {
     // The ladder reopens as this brawl ends, a moment before its receipt
     // arrives. An older one still unread would be taken for it.
     setSocialReceipt(null, userId);
@@ -456,7 +449,25 @@ function AppScreens() {
       },
     });
     navigateTo('game');
-  }, [navigateTo, closeSocial, openSocial, setSocialReceipt, userId, reportBrawl, noteVerifiedBrawl, duelCode]);
+  }, [navigateTo, openSocial, setSocialReceipt, userId, reportBrawl, noteVerifiedBrawl, duelCode]);
+  const startBrawl = useCallback((spec) => {
+    closeSocial();
+    const pub = pubRef.current;
+    // Another screen would drop a Pub Brawl in play without a word, and with it
+    // the match. The pub asks first, as "← Menu" does.
+    if (pub?.inMatch()) {
+      pub.requestLeave();
+      return;
+    }
+    // A stool in its queue has to be given up before the fight starts, or a
+    // rival sits down to nobody. The pub says so when the bar did not hear, and
+    // a player who has left it since has turned the fight down.
+    if (pub?.seated()) {
+      pub.standUp().then((up) => { if (up && pubRef.current) dealBrawl(spec); });
+      return;
+    }
+    dealBrawl(spec);
+  }, [closeSocial, dealBrawl]);
   const leaveBrawl = useCallback(() => {
     const wasBrawl = Boolean(brawl);
     setBrawl(null);

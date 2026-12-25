@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // different caps at that, so where the dialog asked has to reach the words;
 // SocialHouse.test.jsx keeps the rest of the dialog and mocks the client.
 vi.mock('@/lib/supabase', () => ({ supabase: { rpc: vi.fn() } }));
-vi.mock('@/lib/replay/client', () => ({ openReplay: vi.fn(), replayForMatch: vi.fn() }));
 // The room has its own server calls and its own tests.
 vi.mock('@/components/SocialRoom', () => ({ default: () => null }));
 vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));

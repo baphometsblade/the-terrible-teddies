@@ -3,7 +3,7 @@ import { test, expect, bootToMainMenu, SLOW } from './helpers/session.js';
 import { STORY_CHAPTERS } from '../src/lib/storyCampaign.js';
 import { STORY_LINES, scriptFor } from '../src/lib/storyScript.js';
 import { PLAQUES } from '../src/lib/plaques.js';
-import { LEVEL_GOALS, LEVEL_TRACK } from '../src/lib/levelTrack.js';
+import { LEVEL_GOALS, LEVEL_TRACK, normalizeLevelClaims } from '../src/lib/levelTrack.js';
 
 const seed = async (page, patch) => {
   await page.addInitScript((p) => {
@@ -168,7 +168,7 @@ test('what is waiting is at the top in every corner, and one press takes it all'
   await room.getByRole('button', { name: `Take all ${due.length}`, exact: true }).click();
   const coins = PLAQUES[0].coins + due.reduce((sum, row) => sum + row.coins, 0);
   await expect.poll(() => saved(page, 'coins')).toBe(coins);
-  expect(await saved(page, 'claimedLevelRewards')).toEqual(due.map((row) => row.level));
+  expect(await saved(page, 'claimedLevelRewards')).toEqual(normalizeLevelClaims(due.map((row) => row.level)));
   await expect(room.locator('[data-claim-tray]')).toContainText('The bar is clear.');
   await expect(takeAll).toHaveCount(0);
 });

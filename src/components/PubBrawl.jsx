@@ -432,20 +432,23 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     say('join', QUEUE_STUCK);
   };
 
-  const ghost = () => ask('ghost', async () => {
+  // Before a fight that leaves this screen: a rival could sit down to a stool
+  // still held, while the player was away fighting. True once it is given up.
+  const standUp = async () => {
     say('', '');
     const left = await patiently(pvpPost('pvp-queue', { op: 'leave' }));
-    if (!left?.ok) {
-      // The stool may still be held, and a rival could sit down to it while
-      // the player was away fighting the ghost.
-      say('ghost', QUEUE_STUCK);
-      return;
-    }
+    if (!left?.ok) say(queueRef.current ? 'ghost' : 'join', QUEUE_STUCK);
+    return !!left?.ok;
+  };
+
+  const ghost = () => ask('ghost', async () => {
+    if (!(await standUp())) return;
     const drawn = await patiently(drawGhost());
     // A live rival sat down meanwhile, or the player left the queue or the pub.
     // The fight is on the ladder, so nobody is put in it who stopped waiting.
     if (!queueRef.current) return;
     setQueue(null);
+    queueRef.current = null;
     const ticket = ticketFrom(drawn);
     const known = ticket ? cardsFor(ticket.deck) : null;
     const closed = known && known.some((card) => !isCardAvailable(card.id));
@@ -566,6 +569,18 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
 
   useImperativeHandle(ref, () => ({
     inMatch: () => inPlay(viewRef.current),
+    // The ladder can be open over the queue (a ping's tap), and a fight taken
+    // there leaves this screen. Seated, it asks for the stool back first.
+    seated: () => !!queueRef.current || unsure.current,
+    standUp: async () => {
+      const up = await ask('ghost', standUp);
+      // Somebody sat down first: that is the fight now.
+      if (!up || inPlay(viewRef.current)) return false;
+      setQueue(null);
+      queueRef.current = null;
+      unsure.current = false;
+      return true;
+    },
     // "← Menu" and the system Back. A live match asks first: it used to forfeit
     // on the spot, so a tap meant as "back" cost the match and the points.
     requestLeave: () => {
@@ -577,7 +592,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       queueRef.current = null;
       onLeave?.();
     },
-  }), [onLeave]);
+  }));
 
   // ---- Which screen ------------------------------------------------------
 

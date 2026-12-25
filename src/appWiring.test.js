@@ -136,10 +136,18 @@ describe('a ladder fight never walks out on a Pub Brawl in play', () => {
 
   it('asks in the pub first, before anything of the fight is set up', () => {
     const start = /const startBrawl = useCallback\(\(spec\) => \{([\s\S]*?)\n {2}\}, \[/.exec(source)?.[1] ?? '';
-    const asks = start.indexOf('if (pubRef.current?.inMatch()) {\n      pubRef.current.requestLeave();\n      return;');
+    const asks = start.indexOf('if (pub?.inMatch()) {\n      pub.requestLeave();\n      return;');
     expect(asks).toBeGreaterThan(-1);
-    expect(asks).toBeLessThan(start.indexOf('setBrawl('));
-    expect(asks).toBeLessThan(start.indexOf('navigateTo('));
+    expect(asks).toBeLessThan(start.indexOf('dealBrawl(spec)'));
+    expect(start).not.toMatch(/setBrawl\(|navigateTo\(/);
+    // And nothing else deals one.
+    expect(source.match(/dealBrawl\(/g)).toHaveLength(2);
+  });
+
+  // Left holding a stool, a rival sat down to nobody and the clock took the match.
+  it('gives a stool in the queue up first, and deals nothing until it has', () => {
+    const start = /const startBrawl = useCallback\(\(spec\) => \{([\s\S]*?)\n {2}\}, \[/.exec(source)?.[1] ?? '';
+    expect(start).toMatch(/if \(pub\?\.seated\(\)\) \{\n {6}pub\.standUp\(\)\.then\(\(up\) => \{ if \(up && pubRef\.current\) dealBrawl\(spec\); \}\);\n {6}return;/);
   });
 
   it('shuts a ladder that was open over the queue when somebody sits down', () => {

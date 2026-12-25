@@ -1550,7 +1550,8 @@ walked by the Pub Brawl engine, where Chuck's seat draws a hand and pays the
 player's energy: of 300 simulated ladder fights 7 ended there with the right
 winner, so it needs a codec kind of its own that stores the seed, the locked
 deal and `fight.actions`; `compileTape` gives nothing for a fight that engine
-will not walk move for move), and a `sync_battle_result` result is skipped
+will not walk move for move, so a ladder receipt offers none), and a
+`sync_battle_result` result is skipped
 while the player's latest ticket holds a locked deal, so a fight the board then
 plays on its own rules (the server could not be reached) is not counted on the
 account. `src/lib/houseSim.js`
@@ -1899,7 +1900,8 @@ a match that has already ended answers `closed` with no view); a forfeit that ge
 no answer, or a page that is closed, books nothing on the device. The match lives in
 this screen's state, so anything in App that would put another screen up asks
 `pubRef.current.inMatch()` first (`startBrawl`, a ping's tap), and `onMatch` shuts a
-ladder left open over the queue.
+ladder left open over the queue. A fight taken there gives the stool up first
+(`seated()`, `standUp()`), or a rival sits down to nobody.
 
 A match is booked once (`recordLiveBrawl`), and only after `takeMatch`
 (`pub/pubBook.js`) says it may be: the result can reach a tab nobody has touched

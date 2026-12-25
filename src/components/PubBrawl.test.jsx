@@ -583,6 +583,52 @@ describe('PubBrawl layout', () => {
     }
   });
 
+  // The ladder can be open over the queue, and a fight taken there leaves the
+  // pub: App asks for the stool back first (startBrawl).
+  describe('a fight taken on the ladder over the queue', () => {
+    const queued = async () => {
+      const handle = { current: null };
+      await draw({ ref: handle });
+      expect(handle.current.seated()).toBe(false);
+      await press('Take a stool');
+      expect(handle.current.seated()).toBe(true);
+      return handle;
+    };
+    const stand = async (handle) => {
+      let up;
+      await act(async () => { up = await handle.current.standUp(); });
+      return up;
+    };
+
+    it('gives the stool up, once', async () => {
+      const handle = await queued();
+      expect(await stand(handle)).toBe(true);
+      expect(net.sent.filter((row) => row.op === 'leave')).toHaveLength(1);
+      expect(handle.current.seated()).toBe(false);
+    });
+
+    it('is off while the bar may still be holding the stool, and says so', async () => {
+      net.answer = (fn, { op }) => (op === 'leave' ? { ok: false, error: 'unreachable' } : null);
+      const handle = await queued();
+      expect(await stand(handle)).toBe(false);
+      expect(handle.current.seated()).toBe(true);
+      expect(stage()).toBe('queue');
+      expect(host.textContent).toContain(QUEUE_STUCK);
+    });
+
+    it('is off when a rival sat down before the stool was given up', async () => {
+      net.signedIn = true;
+      net.answer = (fn, { op }) => {
+        if (op === 'status') return { ok: true, status: 'empty' };
+        if (op === 'leave') net.push(table().view());
+        return null;
+      };
+      const handle = await queued();
+      expect(await stand(handle)).toBe(false);
+      expect(handle.current.inMatch()).toBe(true);
+    });
+  });
+
   describe('while a ghost is being fetched', () => {
     const GHOST = {
       ok: true, match_id: 'm-9', rival_name: 'DreadBear', label: 'Saved deck', deck: DECK,
