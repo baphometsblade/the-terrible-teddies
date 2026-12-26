@@ -66,8 +66,19 @@ export function createRewardSlot() {
 export function armRewardTicket(slot, kind, issue) {
   const previous = slot.settled;
   let id = null;
-  const ready = (async () => {
-    if (previous && !(await endsWithin(previous, SEND_FIRST_MS))) return null;
+  const fight = {
+    ready: null,
+    takeId: () => id,
+    holdId: (next) => { id = next || null; },
+    skipped: false,
+    settled: null,
+  };
+  fight.ready = (async () => {
+    if (previous && !(await endsWithin(previous, SEND_FIRST_MS))) {
+      // A fallback ticket issued now would close the one still being redeemed.
+      fight.skipped = true;
+      return null;
+    }
     try {
       const issued = await issue(kind);
       id = issued?.ticket_id ?? null;
@@ -77,10 +88,33 @@ export function armRewardTicket(slot, kind, issue) {
     }
     return null;
   })();
-  const fight = { ready, takeId: () => id, settled: null };
   slot.current = fight;
   slot.settled = null;
-  return ready;
+  return fight.ready;
+}
+
+/**
+ * After the verified deal did not land, open a ticket with no locked deal
+ * without holding the table. Settlement still waits on `ready`, so a fast
+ * finish cannot redeem before the id is known. A skipped arm (the last
+ * result still sending) is left alone: a new issue would close that ticket.
+ */
+export function armFallbackTicket(slot, issue) {
+  const fight = slot.current;
+  if (!fight || fight.skipped) return fight?.ready ?? Promise.resolve(null);
+  const prior = fight.ready;
+  fight.ready = (async () => {
+    await prior.catch(() => {});
+    if (fight.skipped || fight.takeId()) return prior;
+    try {
+      const issued = await issue();
+      if (issued?.ticket_id) fight.holdId(issued.ticket_id);
+      return issued ?? null;
+    } catch {
+      return null;
+    }
+  })();
+  return fight.ready;
 }
 
 /**

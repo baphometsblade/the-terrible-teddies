@@ -44,8 +44,18 @@ async function withSession(run) {
   }
 }
 
-/** A server ticket for the house or practice fight that is about to start. */
-export const issueRewardTicket = (kind) => withSession(async () => {
+async function sessionFor(forUserId) {
+  const { data } = await supabase.auth.getSession();
+  return sessionIsFor(data?.session, forUserId);
+}
+
+/**
+ * A server ticket for the house or practice fight that is about to start.
+ * `forUserId` is the account the fight was dealt for: another session here
+ * must not open a ticket on that account's books.
+ */
+export const issueRewardTicket = (kind, forUserId = null) => withSession(async () => {
+  if (!(await sessionFor(forUserId))) return null;
   const { data, error } = await supabase.rpc('issue_reward_ticket', { p_kind: kind });
   if (error || !data?.ticket_id) return null;
   return data;
@@ -55,9 +65,14 @@ export const issueRewardTicket = (kind) => withSession(async () => {
  * Redeem one ticket as a win. The server refuses a ticket that is still
  * inside the floor; that refusal is retried once, after it.
  */
-export const syncPackWin = async (ticketId, wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); })) => {
+export const syncPackWin = async (
+  ticketId,
+  wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
+  forUserId = null,
+) => {
   if (!ticketId) return null;
   return withSession(async () => {
+    if (!(await sessionFor(forUserId))) return null;
     let { data, error } = await supabase.rpc('record_pack_win', { p_ticket: ticketId });
     if (!error && data?.reason === 'early') {
       await wait(REWARD_RETRY_MS);
@@ -69,9 +84,10 @@ export const syncPackWin = async (ticketId, wait = (ms) => new Promise((resolve)
 };
 
 /** A loss or a walk-away. The ticket cannot be redeemed as a win later. */
-export const closeRewardTicket = (ticketId) => {
+export const closeRewardTicket = (ticketId, forUserId = null) => {
   if (!ticketId) return Promise.resolve(null);
   return withSession(async () => {
+    if (!(await sessionFor(forUserId))) return null;
     const { data, error } = await supabase.rpc('close_reward_ticket', { p_ticket: ticketId });
     if (error || !data) return null;
     return data;

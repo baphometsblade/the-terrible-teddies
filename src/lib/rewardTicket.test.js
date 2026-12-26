@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { armRewardTicket, createRewardSlot, SEND_FIRST_MS, settleRewardTicket } from './rewardTicket';
+import { armFallbackTicket, armRewardTicket, createRewardSlot, SEND_FIRST_MS, settleRewardTicket } from './rewardTicket';
 
 describe('reward ticket slot', () => {
   it('redeems the fight that was dealt, then issues the next one', async () => {
@@ -66,6 +66,41 @@ describe('reward ticket slot', () => {
       expect(sync).not.toHaveBeenCalled();
       // The next one has nothing to wait for.
       await expect(armRewardTicket(slot, 'house', issue)).resolves.toEqual({ ticket_id: 'a' });
+      expect(slot.current.skipped).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('holds a fallback ticket without making the deal wait for it', async () => {
+    const slot = createRewardSlot();
+    await armRewardTicket(slot, 'house', async () => null);
+    let release;
+    const pending = armFallbackTicket(slot, () => new Promise((resolve) => { release = resolve; }));
+    expect(slot.current.takeId()).toBeNull();
+    const sync = vi.fn(async (id) => ({ id }));
+    const settled = settleRewardTicket(slot, true, sync, vi.fn());
+    await vi.waitFor(() => expect(release).toEqual(expect.any(Function)));
+    release({ ticket_id: 'fallback' });
+    await pending;
+    await settled;
+    expect(sync).toHaveBeenCalledWith('fallback');
+  });
+
+  it('does not open a fallback ticket while the last result is still being redeemed', async () => {
+    vi.useFakeTimers();
+    try {
+      const slot = createRewardSlot();
+      await armRewardTicket(slot, 'house', async () => ({ ticket_id: 'a' }));
+      settleRewardTicket(slot, true, () => new Promise(() => {}), vi.fn());
+      const dealt = armRewardTicket(slot, 'house', async () => ({ ticket_id: 'b' }));
+      await vi.advanceTimersByTimeAsync(SEND_FIRST_MS);
+      await dealt;
+      expect(slot.current.skipped).toBe(true);
+      const issue = vi.fn(async () => ({ ticket_id: 'fallback' }));
+      await armFallbackTicket(slot, issue);
+      expect(issue).not.toHaveBeenCalled();
+      expect(slot.current.takeId()).toBeNull();
     } finally {
       vi.useRealTimers();
     }

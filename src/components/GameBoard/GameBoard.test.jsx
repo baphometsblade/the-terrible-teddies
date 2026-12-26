@@ -34,18 +34,27 @@ vi.mock('@/lib/replay/client', () => ({
   openReplay: () => {},
 }));
 // Null until a test locks a seed. The other fights stay on the legacy deal.
-const houseDeal = vi.hoisted(() => ({ current: null, askedFor: [], verified: [] }));
+const houseDeal = vi.hoisted(() => ({ current: null, fallback: null, askedFor: [], verified: [], fallbacks: [] }));
 vi.mock('@/lib/houseClient', () => ({
   requestVerifiedHouseDeal: (_input, forUserId) => {
     houseDeal.askedFor.push(forUserId);
     return Promise.resolve(houseDeal.current);
   },
   consumeHouseDeal: () => {},
+  issueFallbackHouseTicket: (kind, forUserId) => {
+    houseDeal.fallbacks.push([kind, forUserId]);
+    return Promise.resolve(houseDeal.fallback);
+  },
   verifyHouseResult: (...args) => {
     houseDeal.verified.push(args);
     return Promise.resolve({ ok: true, replay: false });
   },
   flushHouseRewards: () => Promise.resolve(),
+}));
+const packCalls = vi.hoisted(() => []);
+vi.mock('@/lib/packSync', () => ({
+  closeRewardTicket: (...args) => { packCalls.push(['close', ...args]); return Promise.resolve({ ok: true }); },
+  syncPackWin: (...args) => { packCalls.push(['pack', ...args]); return Promise.resolve({ ok: true }); },
 }));
 // Chuck's crew is random every fight. A test that needs his damage to be
 // countable sets `fixedCrew.cards` to the crew it wants, and gets exactly
@@ -127,8 +136,13 @@ beforeEach(() => {
   serverSyncs.length = 0;
   tapes.length = 0;
   houseDeal.current = null;
+  houseDeal.fallback = null;
   houseDeal.askedFor.length = 0;
   houseDeal.verified.length = 0;
+  houseDeal.fallbacks.length = 0;
+  packCalls.length = 0;
+  fixedCrew.opponentHp = null;
+  fixedCrew.cards = null;
   const fresh = useGameStore.getInitialState();
   useGameStore.setState({
     difficulty: 'easy',
@@ -2485,6 +2499,45 @@ describe('the recording of a fight that was never finished', () => {
     expect(tapes).toHaveLength(1);
     // Two hands kept, and none of the turn the first fight ended.
     expect(tapes[0].intents).toHaveLength(2);
+  });
+});
+
+// After a verified fight the latest ticket still holds a locked deal, and
+// sync_battle_result writes nothing while that is so. A fight the board then
+// deals itself has to open a ticket with no locked deal, or the account
+// never counts it.
+describe('a house fight the board dealt itself', () => {
+  const concede = async () => {
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+  };
+
+  beforeEach(() => {
+    useGameStore.setState({ firstFightSeen: true, ownerUserId: 'anna' });
+    houseDeal.fallback = { ticket_id: 'fallback-1', deal: null };
+  });
+
+  it('opens an unlocked ticket when the verified deal does not land, and closes it on a loss', async () => {
+    await renderBoard({ onBackToMenu: () => {} });
+    expect(houseDeal.fallbacks.length).toBeGreaterThan(0);
+    expect(houseDeal.fallbacks.every((row) => row[0] === 'house' && row[1] === 'anna')).toBe(true);
+    await concede();
+    await vi.waitFor(() => expect(packCalls).toContainEqual(['close', 'fallback-1', 'anna']));
+    expect(houseDeal.verified).toEqual([]);
+    expect(packCalls.some((row) => row[0] === 'pack')).toBe(false);
+  });
+
+  it('does not open a fallback ticket for a fight the server dealt', async () => {
+    houseDeal.current = {
+      ticket_id: 'locked-1',
+      seed: 11,
+      deal: {
+        player_ids: Array(10).fill(80), opponent_ids: [101, 102, 103, 104, 105, 106, 108, 101],
+        difficulty: 'easy', rule: 'standard', crew: 'the Proof Crew',
+      },
+    };
+    await renderBoard({ onBackToMenu: () => {} });
+    expect(houseDeal.fallbacks).toEqual([]);
   });
 });
 

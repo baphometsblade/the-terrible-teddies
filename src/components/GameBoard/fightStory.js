@@ -21,6 +21,7 @@ import { OPPONENT_NAME } from '@/utils/teddyTalk';
 import { holdLine } from '@/utils/opponentMind';
 import { gainedFuryStack } from '@/utils/battleUtils';
 import { spokenBarLog } from '@/lib/barService';
+import { abilityLabel, abilityRules } from '@/lib/abilities';
 import { MAX_HAND_SIZE } from './turn';
 
 // The lines only a dealt fight needs. The House's voice, and plain: the first
@@ -141,10 +142,15 @@ const TELL = {
       };
     }
     const rule = card.ability && card.ability !== 'none' ? card.ability : null;
+    const label = rule ? abilityLabel(rule) : '';
+    const rules = rule ? abilityRules(rule) : '';
+    // The callout is visual and short-lived. The log is what a screen reader
+    // hears, so it carries the same name and rules the callout shows.
+    const played = `Played ${card.name}${label ? ` (${label})` : ''}${rules ? `. ${rules}` : ''}`;
     return {
       lines: [
         ...(slip.played + 1 === 2 ? [COMBO_PLAY] : []),
-        `Played ${card.name}${rule ? ` (${rule})` : ''}`,
+        played,
         ...landed.logs,
       ],
       fx,

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '@/utils/supabaseClient';
 import { REWARD_RETRY_MS } from './rewardTicket';
-import { syncPackWin } from './packSync';
+import { closeRewardTicket, issueRewardTicket, syncPackWin } from './packSync';
 
 vi.mock('@/utils/supabaseClient', () => ({
   supabase: { auth: { getSession: vi.fn() }, rpc: vi.fn() },
@@ -29,6 +29,33 @@ describe('syncPackWin', () => {
     supabase.auth.getSession.mockResolvedValue({ data: { session: null } });
     expect(await syncPackWin('ticket-1', vi.fn())).toBeNull();
     expect(await syncPackWin(null, vi.fn())).toBeNull();
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it('does not redeem a win under another account\'s session', async () => {
+    supabase.auth.getSession.mockResolvedValue({
+      data: { session: { access_token: 't', user: { id: 'bert' } } },
+    });
+    expect(await syncPackWin('ticket-1', vi.fn(), 'anna')).toBeNull();
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+});
+
+describe('issueRewardTicket and closeRewardTicket', () => {
+  it('opens and closes a ticket only for the account the fight was dealt for', async () => {
+    supabase.auth.getSession.mockResolvedValue({
+      data: { session: { access_token: 't', user: { id: 'anna' } } },
+    });
+    supabase.rpc.mockResolvedValue({ data: { ok: true, ticket_id: 't1', deal: null }, error: null });
+    await expect(issueRewardTicket('house', 'anna')).resolves.toMatchObject({ ticket_id: 't1' });
+    await expect(closeRewardTicket('t1', 'anna')).resolves.toMatchObject({ ok: true });
+
+    supabase.auth.getSession.mockResolvedValue({
+      data: { session: { access_token: 't', user: { id: 'bert' } } },
+    });
+    supabase.rpc.mockClear();
+    await expect(issueRewardTicket('house', 'anna')).resolves.toBeNull();
+    await expect(closeRewardTicket('t1', 'anna')).resolves.toBeNull();
     expect(supabase.rpc).not.toHaveBeenCalled();
   });
 });
