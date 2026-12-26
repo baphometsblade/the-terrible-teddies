@@ -4,6 +4,12 @@
 import { ENGINE_VERSION, framesFrom, replay, stateHash } from '../combat/engine.js';
 import { cardsFor } from '../pvp/decks.js';
 import { safeName } from '../social/ladder.js';
+import { MODIFIERS } from '../dailyFight.js';
+import {
+  HOUSE_MAX_ACTIONS, applyHouseIntent, createHouseFight, houseHash,
+} from '../houseBattle.js';
+import { rewardCatalog } from '../houseCards.js';
+import { engineFromDeal, HOUSE_ENGINE_VERSION, LEGACY_HOUSE_ENGINE } from '../houseEngine.js';
 
 export const REPLAY_BYTE_BUDGET = 8192;
 // Longest deck a stored log may carry, per side. A deal is ten cards at the
@@ -146,6 +152,10 @@ export function logProblem(log) {
     throw err;
   }
   if (bytes > REPLAY_BYTE_BUDGET) return 'size';
+  // A house night the server dealt walks the house engine, not Pub Brawl.
+  // `v` stays ENGINE_VERSION so replay_put (which still checks v = 1) can
+  // keep it; `walk` is the discriminant. ENGINE_VERSION itself does not move.
+  if (log.walk === 'house') return houseLogProblem(log);
   if (!Number.isInteger(log.v)) return 'bad';
   if (log.v !== ENGINE_VERSION) return 'incompatible';
   if (typeof log.seed !== 'number' || !Number.isFinite(log.seed)) return 'bad';
@@ -204,6 +214,7 @@ export function actionsFrom(log) {
 }
 
 export function playLog(log) {
+  if (log?.walk === 'house') return playHouseLog(log);
   const setup = setupFrom(log);
   if (!setup) return { ok: false, error: log?.v !== ENGINE_VERSION ? 'incompatible' : 'deck' };
   const frames = framesFrom(setup, actionsFrom(log));
@@ -213,6 +224,10 @@ export function playLog(log) {
 }
 
 export function witnessedHash(log) {
+  if (log?.walk === 'house') {
+    const played = playHouseLog(log);
+    return played.ok ? played.hash : '';
+  }
   const setup = setupFrom(log);
   if (!setup) return '';
   const played = replay(setup, actionsFrom(log));
@@ -220,3 +235,197 @@ export function witnessedHash(log) {
 }
 
 export { stateHash };
+
+// --- House nights the server dealt ---------------------------------------
+// Pub Brawl logs keep `intents` and ENGINE_VERSION. A house log keeps the
+// locked deal and `fight.actions`. The two never share a walk: feeding house
+// actions to the Pub Brawl engine is what refused most of Chuck's moves.
+
+const HOUSE_WALKS = new Set(['house']);
+const HOUSE_KINDS = new Set(['house', 'ghost']);
+const HOUSE_INTENTS = new Set(['mulligan', 'play', 'attack', 'end', 'rally', 'concede']);
+const HOUSE_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
+const HOUSE_CATALOG = new Map(rewardCatalog().map((card) => [String(card.id), card]));
+
+const houseCardsFrom = (ids) => {
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > REPLAY_DECK_MAX) return null;
+  const cards = [];
+  for (let i = 0; i < ids.length; i += 1) {
+    const card = HOUSE_CATALOG.get(String(ids[i]));
+    if (!card) return null;
+    cards.push(card);
+  }
+  return cards;
+};
+
+const houseIdList = (list) => Array.isArray(list)
+  && list.length >= 1
+  && list.length <= REPLAY_DECK_MAX
+  && list.every((id) => (typeof id === 'number' ? Number.isInteger(id) : typeof id === 'string' && CARD_ID.test(id)));
+
+function houseLogProblem(log) {
+  if (!Number.isInteger(log.v)) return 'bad';
+  if (log.v !== ENGINE_VERSION) return 'incompatible';
+  if (!HOUSE_WALKS.has(log.walk)) return 'bad';
+  if (typeof log.seed !== 'number' || !Number.isFinite(log.seed)) return 'bad';
+  if (log.engine != null && log.engine !== LEGACY_HOUSE_ENGINE && log.engine !== HOUSE_ENGINE_VERSION) {
+    return 'incompatible';
+  }
+  if (!isPlain(log.deal)) return 'bad';
+  if (!houseIdList(log.deal.player_ids) || !houseIdList(log.deal.opponent_ids)) return 'bad';
+  if (log.deal.difficulty != null && typeof log.deal.difficulty !== 'string') return 'bad';
+  if (log.deal.rule != null && typeof log.deal.rule !== 'string') return 'bad';
+  if (log.deal.modifier != null && typeof log.deal.modifier !== 'string') return 'bad';
+  if (!nameList(log.names)) return 'bad';
+  if (log.kind != null && !HOUSE_KINDS.has(log.kind)) return 'bad';
+  if (log.hash != null && typeof log.hash !== 'string') return 'bad';
+  if (!Array.isArray(log.actions) || log.actions.length > HOUSE_MAX_ACTIONS) return 'bad';
+  for (let i = 0; i < log.actions.length; i += 1) {
+    const row = log.actions[i];
+    if (!isPlain(row) || typeof row.t !== 'string' || !HOUSE_INTENTS.has(row.t)) return 'bad';
+    if (row.i != null && (typeof row.i !== 'string' || !HOUSE_ID.test(row.i))) return 'bad';
+    if (row.a != null && (typeof row.a !== 'string' || !HOUSE_ID.test(row.a))) return 'bad';
+    if (row.g != null && row.g !== 'face' && (typeof row.g !== 'string' || !HOUSE_ID.test(row.g))) return 'bad';
+    if (row.toss != null && (!Array.isArray(row.toss) || row.toss.some((id) => typeof id !== 'string' || !HOUSE_ID.test(id)))) {
+      return 'bad';
+    }
+  }
+  return null;
+}
+
+function houseLine(event, names) {
+  const you = names[0] || 'You';
+  const them = names[1] || 'Them';
+  const who = event.side === 'opponent' ? them : you;
+  const card = event.card?.name || event.attacker?.name;
+  switch (event.kind) {
+    case 'play':
+    case 'special':
+    case 'spent':
+      return card ? `${who} plays ${card}` : `${who} plays a card`;
+    case 'hit':
+      return `${event.attacker?.name || who} hits ${event.target?.name || 'a bear'}`;
+    case 'face':
+      return `${event.attacker?.name || who} hits ${event.side === 'player' ? them : you}`;
+    case 'trap':
+      return `${event.attacker?.name || who} hits a trap`;
+    case 'draw':
+      return event.side === 'player' && event.card?.name ? `Drew ${event.card.name}` : '';
+    case 'fatigue':
+      return `${who} is out of cards`;
+    case 'rally':
+      return `${you} rallies the table`;
+    case 'end':
+      return `${you} ends the turn`;
+    case 'mulligan':
+      return event.tossed > 0 ? `${them} tosses ${event.tossed}` : '';
+    case 'turn':
+      return `Round ${event.turn}`;
+    default:
+      return '';
+  }
+}
+
+function houseFrame(state, names, log) {
+  return {
+    seats: {
+      a: {
+        name: names[0] || 'You',
+        health: Math.max(0, state.player.hp),
+        field: state.player.field,
+        hand: state.player.hand,
+        taunt: null,
+      },
+      b: {
+        name: names[1] || 'Them',
+        health: Math.max(0, state.opponent.hp),
+        field: state.opponent.field,
+        hand: [],
+        taunt: null,
+      },
+    },
+    log,
+  };
+}
+
+function houseSetupFrom(log) {
+  const playerCards = houseCardsFrom(log.deal.player_ids);
+  const opponentCards = houseCardsFrom(log.deal.opponent_ids);
+  if (!playerCards || !opponentCards) return null;
+  const nightly = log.deal.modifier
+    ? MODIFIERS.find((row) => row.id === log.deal.modifier) || null
+    : null;
+  return {
+    seed: log.seed,
+    playerCards,
+    opponentCards,
+    difficulty: log.deal.difficulty || 'normal',
+    ruleId: log.deal.rule || 'standard',
+    nightly,
+    engine: engineFromDeal(log.engine ?? log.deal.engine),
+  };
+}
+
+/**
+ * Pack a finished house fight the server dealt. Null when the deal cannot
+ * be walked or the night is past the byte budget. Does not touch Pub Brawl
+ * hashes, ENGINE_VERSION, or the house verifier.
+ */
+export function packHouseLog({
+  seed, engine, deal, names = ['You', 'Them'], kind = 'house', actions = [],
+}) {
+  if (!deal || seed == null) return null;
+  const log = {
+    v: ENGINE_VERSION,
+    walk: 'house',
+    seed,
+    engine: engineFromDeal(engine ?? deal.engine),
+    deal: {
+      player_ids: [...(deal.player_ids || [])],
+      opponent_ids: [...(deal.opponent_ids || [])],
+      difficulty: deal.difficulty || 'normal',
+      rule: deal.rule || 'standard',
+      modifier: deal.modifier || null,
+    },
+    names: [cleanName(names[0], 'You'), cleanName(names[1], 'Them')],
+    kind: kind === 'ghost' ? 'ghost' : 'house',
+    actions: Array.isArray(actions) ? actions.map((row) => ({ ...row })) : [],
+    hash: '',
+  };
+  const problem = logProblem(log);
+  if (problem) return null;
+  const played = playHouseLog({ ...log, hash: null });
+  if (!played.ok) return null;
+  log.hash = played.hash;
+  return logBytes(log) <= REPLAY_BYTE_BUDGET ? log : null;
+}
+
+/** Walk a stored house night into ReplayPlayer frames. */
+export function playHouseLog(log) {
+  const problem = logProblem(log);
+  if (problem) return { ok: false, error: problem };
+  const setup = houseSetupFrom(log);
+  if (!setup) return { ok: false, error: 'deck' };
+  const names = [
+    typeof log.names?.[0] === 'string' && log.names[0] ? log.names[0] : 'You',
+    typeof log.names?.[1] === 'string' && log.names[1] ? log.names[1] : 'Them',
+  ];
+  let state = createHouseFight(setup);
+  const lines = [];
+  const frames = [houseFrame(state, names, lines)];
+  const actions = log.actions || [];
+  for (let i = 0; i < actions.length; i += 1) {
+    const events = [];
+    const step = applyHouseIntent(state, actions[i], events);
+    if (!step.ok) return { ok: false, error: 'bad', frames };
+    state = step.state;
+    for (const event of events) {
+      const line = houseLine(event, names);
+      if (line) lines.push(line);
+    }
+    frames.push(houseFrame(state, names, [...lines]));
+  }
+  const hash = houseHash(state);
+  if (log.hash && hash !== log.hash) return { ok: false, error: 'hash', frames, hash };
+  return { ok: true, frames, hash, winner: state.winner };
+}

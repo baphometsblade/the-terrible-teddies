@@ -1382,7 +1382,11 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   (no session, offline, the function down or refusing the deck) is played on
   the board's own rules. When a session is there, the board then opens a ticket
   with no locked deal so the braked `sync_battle_result` report can count it;
-  a win on that ticket is also a pack-win.
+  a win on that ticket is also a pack-win. The report waits until that ticket
+  is open: sent while the previous locked deal is still the latest row, the
+  account writes nothing and the client does not retry. A tab that closes
+  while the ticket is still opening keeps the report on the device
+  (`pendingBattleSync.js`) and sends it the next time the board mounts.
 - **Coins are the database's own** (`20261215190000_server_coin_grants.sql`;
   `src/lib/coinGrants.js`, `coinGrantClient.js`). `sync_battle_result` keeps its
   four-argument signature for cached clients and discards the fourth: a result
@@ -1546,19 +1550,21 @@ the replay on the server passes no list. What an event says and shows comes from
 one presenter, `GameBoard/fightStory.js` (`tell`, `tellAll`, `tableFx`,
 `STORY_LINES`), used by the board's own rules and by dealt fights, so a new event
 is worded once; a `barService.js` line is worded to whoever plays the card, so one
-shown for Chuck's side goes through `hisWords`. **Two things a dealt fight still
-does not do**, both open: no night is recorded for "Watch it back" (a tape is
-walked by the Pub Brawl engine, where Chuck's seat draws a hand and pays the
-player's energy: of 300 simulated ladder fights 7 ended there with the right
-winner, so it needs a codec kind of its own that stores the seed, the locked
-deal and `fight.actions`; `compileTape` gives nothing for a fight that engine
-will not walk move for move, so a ladder receipt offers none). A fight the
+shown for Chuck's side goes through `hisWords`. **A dealt fight keeps a night
+for "Watch it back"** (`packHouseLog` / `playHouseLog` in `src/lib/replay/codec.js`):
+the log stores `walk: 'house'`, `v` still `ENGINE_VERSION` (so `replay_put` can
+keep it), the seed, the locked deal and `fight.actions`. Playback walks
+`applyHouseIntent` and never the Pub Brawl engine. The result slip opens that
+log even when the live `replay` function still refuses it, until that function
+is redeployed with this codec. `ENGINE_VERSION`, Pub Brawl `stateHash` /
+`state.log`, `houseHash` and `verify-house-reward` are unchanged. A fight the
 board deals itself now opens a ticket with no locked deal
 (`issueFallbackHouseTicket`), after closing any deal that arrived too late, so
 `sync_battle_result` can count it: the previous locked ticket would otherwise
 stay the latest row and the account would write nothing. A fallback win is a
 pack-win (`record_pack_win`); the ranking still goes through
-`sync_battle_result`. The table does not wait on that ticket. `src/lib/houseSim.js`
+`sync_battle_result`. The table does not wait on that ticket; the account
+report does. `src/lib/houseSim.js`
 (`node scripts/house-sim.mjs [fights] [seed0]`) plays seeded fights on the real
 house engine with two scripted policies and prints win rates by difficulty;
 `houseSim.test.js` keeps the new-player Easy win rate from falling back under

@@ -89,6 +89,33 @@ describe('ReplayPlayer modal accessibility and resilience', () => {
     expect(host.querySelector('[role="status"]').textContent).toBe('Top-Up tops the table. +2 HP, 2 across the glasses.');
   });
 
+  it('walks a house night onto the felt with both health totals', async () => {
+    const { COMBAT_CATALOG } = await import('@/lib/combat/catalog');
+    const { OPPONENT_GOONS } = await import('@/data/opponentRoster');
+    const { packHouseLog } = await import('@/lib/replay/codec');
+    const { HOUSE_ENGINE_VERSION } = await import('@/lib/houseEngine');
+    const playerIds = COMBAT_CATALOG.slice(0, 8).map((card) => card.id);
+    const opponentIds = OPPONENT_GOONS.slice(0, 4).map((card) => card.id);
+    const log = packHouseLog({
+      seed: 11,
+      engine: HOUSE_ENGINE_VERSION,
+      deal: {
+        player_ids: playerIds, opponent_ids: opponentIds, difficulty: 'easy', rule: 'standard', modifier: null,
+      },
+      names: ['Ada', 'Chuck'],
+      actions: [{ t: 'mulligan', toss: [] }, { t: 'concede' }],
+    });
+    expect(log?.walk).toBe('house');
+    await act(async () => {
+      root.render(<ReplayPlayer target={{ log }} onClose={() => {}} />);
+    });
+    expect(host.querySelector('[data-replay-root]')?.getAttribute('data-frame')).toBe('0');
+    expect(host.textContent).toMatch(/Ada/);
+    expect(host.textContent).toMatch(/Chuck/);
+    await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent === 'On a beat').click(); });
+    expect(host.querySelector('[data-replay-root]')?.getAttribute('data-frame')).toBe('1');
+  });
+
   it('does not flip Starred state when starReplay rejects', async () => {
     loadReplayMock.mockResolvedValue({ id: 'r2', starred: false, log: null });
     starReplayMock.mockRejectedValue(new Error('network'));

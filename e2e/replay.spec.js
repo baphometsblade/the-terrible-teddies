@@ -1,7 +1,10 @@
 import { expect, test, seedSignedIn, stubSupabase, SLOW } from './helpers/session.js';
 import { cardsFor } from '../src/lib/pvp/decks.js';
-import { packLog } from '../src/lib/replay/codec.js';
+import { packHouseLog, packLog } from '../src/lib/replay/codec.js';
 import { createMatch, applyIntent } from '../src/lib/combat/engine.js';
+import { COMBAT_CATALOG } from '../src/lib/combat/catalog.js';
+import { OPPONENT_GOONS } from '../src/data/opponentRoster.js';
+import { HOUSE_ENGINE_VERSION } from '../src/lib/houseEngine.js';
 
 const ids = [1, 2, 3, 4, 5, 6, 30, 40, 41, 42];
 
@@ -46,6 +49,46 @@ test('replay controls step, scrub, and change speed', async ({ page }) => {
   await page.keyboard.press('ArrowRight');
   await page.getByRole('button', { name: 'Close' }).click();
   await expect(page.getByRole('dialog', { name: 'Watch it back' })).toHaveCount(0);
+});
+
+function houseLog() {
+  const playerIds = COMBAT_CATALOG.slice(0, 8).map((card) => card.id);
+  const opponentIds = OPPONENT_GOONS.slice(0, 4).map((card) => card.id);
+  return packHouseLog({
+    seed: 11,
+    engine: HOUSE_ENGINE_VERSION,
+    deal: {
+      player_ids: playerIds,
+      opponent_ids: opponentIds,
+      difficulty: 'easy',
+      rule: 'standard',
+      modifier: null,
+    },
+    names: ['Ada', 'Chuck'],
+    kind: 'house',
+    actions: [{ t: 'mulligan', toss: [] }, { t: 'end' }, { t: 'concede' }],
+  });
+}
+
+test('a house night the server dealt plays back beat by beat', async ({ page }) => {
+  const log = houseLog();
+  expect(log?.walk).toBe('house');
+  await stubSupabase(page);
+  await seedSignedIn(page);
+  await page.addInitScript((tape) => {
+    sessionStorage.setItem('tt-replay', JSON.stringify(tape));
+  }, log);
+  await page.goto('/');
+  const dialog = page.getByRole('dialog', { name: 'Watch it back' });
+  await expect(dialog).toBeVisible(SLOW);
+  const root = page.locator('[data-replay-root]');
+  await expect(root).toHaveAttribute('data-frame', '0');
+  await page.getByRole('button', { name: 'On a beat' }).click();
+  await expect(root).toHaveAttribute('data-frame', '1');
+  await page.getByRole('button', { name: 'Back a beat' }).click();
+  await expect(root).toHaveAttribute('data-frame', '0');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
 });
 
 test('replay dialog is modal, marks active speed with aria-pressed, and closes on Escape', async ({ page }) => {
