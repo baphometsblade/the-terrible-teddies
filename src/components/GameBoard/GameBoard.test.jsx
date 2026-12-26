@@ -34,7 +34,7 @@ vi.mock('@/lib/replay/client', () => ({
   openReplay: () => {},
 }));
 // Null until a test locks a seed. The other fights stay on the legacy deal.
-const houseDeal = vi.hoisted(() => ({ current: null, fallback: null, askedFor: [], verified: [], fallbacks: [] }));
+const houseDeal = vi.hoisted(() => ({ current: null, fallback: null, fallbackGate: null, askedFor: [], verified: [], fallbacks: [] }));
 vi.mock('@/lib/houseClient', () => ({
   requestVerifiedHouseDeal: (_input, forUserId) => {
     houseDeal.askedFor.push(forUserId);
@@ -43,6 +43,7 @@ vi.mock('@/lib/houseClient', () => ({
   consumeHouseDeal: () => {},
   issueFallbackHouseTicket: (kind, forUserId) => {
     houseDeal.fallbacks.push([kind, forUserId]);
+    if (houseDeal.fallbackGate) return houseDeal.fallbackGate.then(() => houseDeal.fallback);
     return Promise.resolve(houseDeal.fallback);
   },
   verifyHouseResult: (...args) => {
@@ -137,6 +138,7 @@ beforeEach(() => {
   tapes.length = 0;
   houseDeal.current = null;
   houseDeal.fallback = null;
+  houseDeal.fallbackGate = null;
   houseDeal.askedFor.length = 0;
   houseDeal.verified.length = 0;
   houseDeal.fallbacks.length = 0;
@@ -2525,6 +2527,16 @@ describe('a house fight the board dealt itself', () => {
     await vi.waitFor(() => expect(packCalls).toContainEqual(['close', 'fallback-1', 'anna']));
     expect(houseDeal.verified).toEqual([]);
     expect(packCalls.some((row) => row[0] === 'pack')).toBe(false);
+  });
+
+  it('reports the result only after the unlocked ticket is open', async () => {
+    let release;
+    houseDeal.fallbackGate = new Promise((resolve) => { release = resolve; });
+    await renderBoard({ onBackToMenu: () => {} });
+    await concede();
+    expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult')).toEqual([]);
+    await act(async () => { release(); });
+    await vi.waitFor(() => expect(serverSyncs.some((row) => row[0] === 'syncBattleResult' && row[1] === false)).toBe(true));
   });
 
   it('does not open a fallback ticket for a fight the server dealt', async () => {

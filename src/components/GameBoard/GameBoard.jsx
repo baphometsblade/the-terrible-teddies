@@ -715,6 +715,30 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const rewardRef = useRef(createRewardSlot());
   // Set only when the server locked a seed. The legacy deal leaves it null.
   const fightRef = useRef(null);
+  // A fight the board dealt itself opens its unlocked ticket after the table
+  // starts. The account report writes nothing while the latest ticket still
+  // holds a locked deal, and that call is not retried.
+  const syncAccountBattleResult = (won, damageDealt, healingDone, coinsEarned, failLabel, after) => {
+    const send = () => {
+      syncBattleResult(
+        won, damageDealt, healingDone, coinsEarned, useGameStore.getState().ownerUserId,
+      ).catch((err) => console.error(failLabel, err));
+      after?.();
+    };
+    if (!fightRef.current?.ticketId) {
+      const fight = rewardRef.current.current;
+      // Already issued: keep the report in the same turn as the local book.
+      if (fight?.takeId()) {
+        send();
+        return;
+      }
+      if (fight?.ready) {
+        fight.ready.then(send, send);
+        return;
+      }
+    }
+    send();
+  };
   const brawlSettledRef = useRef(false);
   const tauntRef = useRef(null);
   const [tauntPick, setTauntPick] = useState(null);
@@ -1087,9 +1111,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       // reaches an account's row, not even one whose session has turned up
       // under the hand: syncBattleResult finds whatever session there is.
       if (practiceRef.current) return;
-      syncBattleResult(won, stats.damageDealt, stats.healingDone, abandonCoins, useGameStore.getState().ownerUserId)
-        .catch(err => console.error('Abandon sync failed:', err));
-      syncLevelToServer();
+      syncAccountBattleResult(won, stats.damageDealt, stats.healingDone, abandonCoins, 'Abandon sync failed:', syncLevelToServer);
     };
     // Back/forward-cache restore. pagehide fires when the page ENTERS bfcache
     // too (pagehide listeners never block caching), so the loss above is
@@ -1885,12 +1907,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         // Sync to server (fire and forget - don't block UI). Not a practice
         // hand: it stays on this device (see recordAbandonment).
         if (!practiceRef.current) {
-          syncBattleResult(true, battleStatsRef.current.damageDealt, battleStatsRef.current.healingDone, coinsGain, useGameStore.getState().ownerUserId)
-            .catch(err => console.error('Battle sync failed:', err));
+          syncAccountBattleResult(
+            true, battleStatsRef.current.damageDealt, battleStatsRef.current.healingDone, coinsGain, 'Battle sync failed:',
+            syncLevelToServer,
+          );
           // recordBattleResult ran addXP synchronously, so the store level/xp are
           // now current. Push them so the leaderboard's rival rows stop reading as
           // Level 1 (players.experience is otherwise never written).
-          syncLevelToServer();
         }
       }
 
@@ -1947,10 +1970,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         // Sync to server (fire and forget - don't block UI). Not a practice
         // hand: it stays on this device (see recordAbandonment).
         if (!practiceRef.current) {
-          syncBattleResult(false, battleStatsRef.current.damageDealt, battleStatsRef.current.healingDone, coinsGain, useGameStore.getState().ownerUserId)
-            .catch(err => console.error('Battle sync failed:', err));
+          syncAccountBattleResult(
+            false, battleStatsRef.current.damageDealt, battleStatsRef.current.healingDone, coinsGain, 'Battle sync failed:',
+            syncLevelToServer,
+          );
           // Keep the server level/xp current even on a loss (a loss still grants XP).
-          syncLevelToServer();
         }
       }
     }

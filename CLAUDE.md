@@ -1382,7 +1382,9 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   (no session, offline, the function down or refusing the deck) is played on
   the board's own rules. When a session is there, the board then opens a ticket
   with no locked deal so the braked `sync_battle_result` report can count it;
-  a win on that ticket is also a pack-win.
+  a win on that ticket is also a pack-win. The report waits until that ticket
+  is open: sent while the previous locked deal is still the latest row, the
+  account writes nothing and the client does not retry.
 - **Coins are the database's own** (`20261215190000_server_coin_grants.sql`;
   `src/lib/coinGrants.js`, `coinGrantClient.js`). `sync_battle_result` keeps its
   four-argument signature for cached clients and discards the fourth: a result
@@ -1558,7 +1560,8 @@ board deals itself now opens a ticket with no locked deal
 `sync_battle_result` can count it: the previous locked ticket would otherwise
 stay the latest row and the account would write nothing. A fallback win is a
 pack-win (`record_pack_win`); the ranking still goes through
-`sync_battle_result`. The table does not wait on that ticket. `src/lib/houseSim.js`
+`sync_battle_result`. The table does not wait on that ticket; the account
+report does. `src/lib/houseSim.js`
 (`node scripts/house-sim.mjs [fights] [seed0]`) plays seeded fights on the real
 house engine with two scripted policies and prints win rates by difficulty;
 `houseSim.test.js` keeps the new-player Easy win rate from falling back under
