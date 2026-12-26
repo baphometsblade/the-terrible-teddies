@@ -24,6 +24,7 @@ const server = vi.hoisted(() => ({ deal: null, sent: [] }));
 vi.mock('@/lib/houseClient', () => ({
   requestVerifiedHouseDeal: () => Promise.resolve(server.deal),
   consumeHouseDeal: () => {},
+  issueFallbackHouseTicket: () => Promise.resolve(null),
   verifyHouseResult: (...args) => { server.sent.push(args); return Promise.resolve({ ok: true }); },
   flushHouseRewards: () => Promise.resolve(),
 }));

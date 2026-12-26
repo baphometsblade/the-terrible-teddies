@@ -94,7 +94,10 @@ describe('what is not a blow', () => {
       arrival: { logs: ['It poured.'], healing: 2, damage: 0 },
       table: table({ playerHp: 22, playerField: [{ ...pal, attack: 4 }, poured] }),
     }, { say, before: table({ playerField: [pal] }) });
-    expect(told.lines).toEqual(['Played Bear 6 (pour)', 'It poured.']);
+    expect(told.lines).toEqual([
+      'Played Bear 6 (Pour). Heals restore 2 extra HP while this bear is on your side',
+      'It poured.',
+    ]);
     expect(told.popup).toEqual({ name: 'Bear 6', ability: 'pour' });
     expect(told.fx).toEqual([
       { card: 'i-5', tone: 'buff', text: '+1' },

@@ -1379,9 +1379,10 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   into the replay in the same way (`settleBrawl`), and the ladder books one loss
   (see The ghost ladder is settled apart from the live game). A concede is an
   ordinary defeat, replayed and paid as one. A fight the function does not deal
-  (no session, offline, the function down or refusing the deck) has no ticket at
-  all: the board plays it on its own rules and the server counts only the braked
-  `sync_battle_result` report of it.
+  (no session, offline, the function down or refusing the deck) is played on
+  the board's own rules. When a session is there, the board then opens a ticket
+  with no locked deal so the braked `sync_battle_result` report can count it;
+  a win on that ticket is also a pack-win.
 - **Coins are the database's own** (`20261215190000_server_coin_grants.sql`;
   `src/lib/coinGrants.js`, `coinGrantClient.js`). `sync_battle_result` keeps its
   four-argument signature for cached clients and discards the fourth: a result
@@ -1525,7 +1526,8 @@ onset and the swing cap), the version is stamped on each deal, and a ticket with
 no stamp or an unknown one replays on the legacy table. The two are never edited
 into each other, because a log only replays on the version that produced it.
 When the function does not answer, the board's own inline rules deal the fight,
-as before, and it has no ticket. The board does not wait long for its deal, so
+as before, and a ticket with no locked deal is opened so the account can count
+it. The board does not wait long for its deal, so
 that a dead connection falls back to the board's own instead of an empty felt
 (`DEAL_WAIT_MS`; see "So does its server ticket" below), and
 `requestVerifiedHouseDeal` shares one answer between the deal effect's two runs
@@ -1550,11 +1552,13 @@ walked by the Pub Brawl engine, where Chuck's seat draws a hand and pays the
 player's energy: of 300 simulated ladder fights 7 ended there with the right
 winner, so it needs a codec kind of its own that stores the seed, the locked
 deal and `fight.actions`; `compileTape` gives nothing for a fight that engine
-will not walk move for move, so a ladder receipt offers none), and a
-`sync_battle_result` result is skipped
-while the player's latest ticket holds a locked deal, so a fight the board then
-plays on its own rules (the server could not be reached) is not counted on the
-account. `src/lib/houseSim.js`
+will not walk move for move, so a ladder receipt offers none). A fight the
+board deals itself now opens a ticket with no locked deal
+(`issueFallbackHouseTicket`), after closing any deal that arrived too late, so
+`sync_battle_result` can count it: the previous locked ticket would otherwise
+stay the latest row and the account would write nothing. A fallback win is a
+pack-win (`record_pack_win`); the ranking still goes through
+`sync_battle_result`. The table does not wait on that ticket. `src/lib/houseSim.js`
 (`node scripts/house-sim.mjs [fights] [seed0]`) plays seeded fights on the real
 house engine with two scripted policies and prints win rates by difficulty;
 `houseSim.test.js` keeps the new-player Easy win rate from falling back under

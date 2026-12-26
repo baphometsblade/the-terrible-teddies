@@ -21,6 +21,7 @@ const houseDeal = vi.hoisted(() => ({ current: null }));
 vi.mock('@/lib/houseClient', () => ({
   requestVerifiedHouseDeal: () => Promise.resolve(houseDeal.current),
   consumeHouseDeal: () => {},
+  issueFallbackHouseTicket: () => Promise.resolve(null),
   verifyHouseResult: () => Promise.resolve({ ok: true, replay: false }),
   flushHouseRewards: () => Promise.resolve(),
 }));

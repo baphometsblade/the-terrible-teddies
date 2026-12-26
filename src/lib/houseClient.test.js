@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '@/utils/supabaseClient';
 import {
-  DEAL_WAIT_MS, flushHouseRewards, requestVerifiedHouseDeal, verifyHouseResult,
+  DEAL_WAIT_MS, dropLateHouseDeal, flushHouseRewards, issueFallbackHouseTicket,
+  requestVerifiedHouseDeal, verifyHouseResult,
 } from './houseClient';
 import { HOUSE_QUEUE_KEY, houseRewardsWaiting, REWARD_RETRY_MS, SEND_FIRST_MS } from './rewardTicket';
 
@@ -18,6 +19,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  dropLateHouseDeal();
   localStorage.clear();
   vi.clearAllMocks();
 });
@@ -575,5 +577,65 @@ describe('results waiting for more than one account', () => {
     await expect(requestVerifiedHouseDeal(input, 'bert')).resolves.toMatchObject({ ticket_id: 'berts' });
     // Nor a ticket to anyone but the account whose save is being dealt.
     await expect(requestVerifiedHouseDeal({ ...input, difficulty: 'hard' }, 'anna')).resolves.toBeNull();
+  });
+});
+
+describe('a house deal the board stopped waiting for', () => {
+  const input = { kind: 'house', player_ids: [1, 2, 3], difficulty: 'easy' };
+  const signIn = (id) => supabase.auth.getSession.mockResolvedValue({
+    data: { session: { access_token: `token-${id}`, user: { id } } },
+  });
+
+  it('closes the ticket that arrives late, then opens one with no locked deal', async () => {
+    vi.useFakeTimers();
+    try {
+      signIn('anna');
+      let release;
+      supabase.functions.invoke.mockReturnValue(new Promise((resolve) => { release = resolve; }));
+      supabase.rpc.mockImplementation(async (name) => {
+        if (name === 'close_reward_ticket') return { data: { ok: true }, error: null };
+        if (name === 'issue_reward_ticket') {
+          return { data: { ok: true, ticket_id: 'fallback', seed: 1, deal: null }, error: null };
+        }
+        return { data: { ok: true }, error: null };
+      });
+
+      const asked = requestVerifiedHouseDeal(input, 'anna');
+      await vi.advanceTimersByTimeAsync(DEAL_WAIT_MS);
+      await expect(asked).resolves.toBeNull();
+
+      const fallback = issueFallbackHouseTicket('house', 'anna');
+      release({
+        data: { ok: true, ticket_id: 'late', seed: 9, deal: { opponent_ids: [1] } },
+        error: null,
+      });
+      await expect(fallback).resolves.toMatchObject({ ticket_id: 'fallback' });
+      expect(supabase.rpc).toHaveBeenCalledWith('close_reward_ticket', { p_ticket: 'late' });
+      expect(supabase.rpc).toHaveBeenCalledWith('issue_reward_ticket', { p_kind: 'house' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('closes a locked ticket the server handed back as a remount replay', async () => {
+    signIn('anna');
+    supabase.rpc
+      .mockResolvedValueOnce({
+        data: { ok: true, ticket_id: 'locked', deal: { opponent_ids: [4] } },
+        error: null,
+      })
+      .mockResolvedValueOnce({ data: { ok: true }, error: null })
+      .mockResolvedValueOnce({
+        data: { ok: true, ticket_id: 'plain', deal: null },
+        error: null,
+      });
+    await expect(issueFallbackHouseTicket('house', 'anna')).resolves.toMatchObject({ ticket_id: 'plain' });
+    expect(supabase.rpc).toHaveBeenNthCalledWith(2, 'close_reward_ticket', { p_ticket: 'locked' });
+  });
+
+  it('opens no ticket under another account\'s session', async () => {
+    signIn('bert');
+    await expect(issueFallbackHouseTicket('house', 'anna')).resolves.toBeNull();
+    expect(supabase.rpc).not.toHaveBeenCalled();
   });
 });

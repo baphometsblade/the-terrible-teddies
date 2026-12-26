@@ -28,11 +28,11 @@ import { fatigueForEmptyDraw } from '@/lib/fatigue';
 import { applyMulligan, mulliganKeptLine, mulliganOpponentDeck, mulliganOpponentLine, mulliganSwapLine } from '@/lib/mulligan';
 import { MODIFIERS, liveNightlyStreak, nightlyReturn } from '@/lib/dailyFight';
 import { syncBattleResult, syncPlayerLevel } from '../../utils/supabaseClient';
-import { closeRewardTicket } from '@/lib/packSync';
-import { armRewardTicket, createRewardSlot, settleRewardTicket } from '@/lib/rewardTicket';
+import { closeRewardTicket, syncPackWin } from '@/lib/packSync';
+import { armFallbackTicket, armRewardTicket, createRewardSlot, settleRewardTicket } from '@/lib/rewardTicket';
 import { applyHouseIntent, createHouseFight, walkAwayLog } from '@/lib/houseBattle';
 import { capSwings, difficultyProfile, engineFromDeal, fatigueDue, HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
-import { consumeHouseDeal, requestVerifiedHouseDeal, verifyHouseResult } from '@/lib/houseClient';
+import { consumeHouseDeal, issueFallbackHouseTicket, requestVerifiedHouseDeal, verifyHouseResult } from '@/lib/houseClient';
 import { ladderResultPath } from '@/lib/ladderDeal';
 import { OPPONENT_GOONS } from '@/data/opponentRoster';
 import { OPPONENT_ENERGY_BY_DIFFICULTY } from '../../utils/opponentAI';
@@ -1069,7 +1069,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           rewardRef.current,
           Boolean(fight?.ticketId),
           (id) => verifyHouseResult(id, decided ? fight.actions : walkAwayLog(fight.actions), dealtForRef.current),
-          closeRewardTicket,
+          (id) => closeRewardTicket(id, dealtForRef.current),
         ).catch(() => {});
       }
       settleDaily(won);
@@ -1651,9 +1651,20 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         startBattleLog(['The deck would not lock. The fight is a loss.']);
         return;
       }
-      closeRewardTicket(issued.ticket_id).catch(() => {});
+      closeRewardTicket(issued.ticket_id, ownerUserId).catch(() => {});
+      rewardRef.current.current?.holdId(null);
     }
     if (cancel) return;
+    // The verified deal did not land. Open a ticket with no locked deal so
+    // this fight can still be counted: the previous locked ticket would
+    // otherwise stay the latest row, and the account would write nothing.
+    // The table does not wait on that ticket; settlement does.
+    if (!brawlSpec) {
+      armFallbackTicket(
+        rewardRef.current,
+        () => issueFallbackHouseTicket(practiceRef.current ? 'practice' : 'house', ownerUserId),
+      );
+    }
     // No locked deal. A saved deck is piloted at normal on the live engine
     // (version 2: energy, fatigue onset, and the swing cap below), whatever
     // the player has Chuck set to. A locked ticket never reaches here.
@@ -1858,7 +1869,14 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           battleStatsRef.current.damageTaken,
           slateRef.current.facts(true)
         );
-        settleRewardTicket(rewardRef.current, true, (id) => verifyHouseResult(id, fightRef.current?.actions || [], dealtForRef.current), closeRewardTicket).catch(() => {});
+        settleRewardTicket(
+          rewardRef.current,
+          true,
+          (id) => (fightRef.current?.ticketId
+            ? verifyHouseResult(id, fightRef.current?.actions || [], dealtForRef.current)
+            : syncPackWin(id, undefined, dealtForRef.current)),
+          (id) => closeRewardTicket(id, dealtForRef.current),
+        ).catch(() => {});
         settleOneMore(true);
         const { coinsGain } = result;
         setBattleRewards(rewardsFrom(result, battleStatsRef.current));
@@ -1919,7 +1937,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           rewardRef.current,
           Boolean(fightRef.current?.ticketId),
           (id) => verifyHouseResult(id, fightRef.current?.actions || [], dealtForRef.current),
-          closeRewardTicket,
+          (id) => closeRewardTicket(id, dealtForRef.current),
         ).catch(() => {});
         settleOneMore(false);
         const { coinsGain } = result;
@@ -4258,7 +4276,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                        damage they took, or that it was their turn again. */
                     <div
                       aria-hidden="true"
-                      className={`md:hidden max-w-full truncate rounded-full bg-night-950/80 ring-1 ring-white/5 px-3 py-1 text-xs text-plush-200 pointer-events-none ${banner ? 'invisible' : ''}`}
+                      className={`md:hidden max-w-full line-clamp-2 break-words rounded-2xl bg-night-950/80 ring-1 ring-white/5 px-3 py-1 text-xs leading-4 text-plush-200 pointer-events-none ${banner ? 'invisible' : ''}`}
                     >
                       {latestLog}
                     </div>
@@ -4527,7 +4545,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
             {logOpen && (
               <div
                 id="battle-log-phone"
-                className="md:hidden max-h-36 overflow-y-auto panel-glass rounded-xl p-2"
+                role="region"
+                aria-label="Battle log"
+                tabIndex={0}
+                className={`md:hidden max-h-36 overflow-y-auto panel-glass rounded-xl p-2 ${FOCUS_OUTLINE}`}
               >
                 {[...battleLog].reverse().map((entry, i) => (
                   <div
