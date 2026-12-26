@@ -34,7 +34,7 @@ vi.mock('@/lib/replay/client', () => ({
   openReplay: () => {},
 }));
 // Null until a test locks a seed. The other fights stay on the legacy deal.
-const houseDeal = vi.hoisted(() => ({ current: null, fallback: null, askedFor: [], verified: [], fallbacks: [] }));
+const houseDeal = vi.hoisted(() => ({ current: null, fallback: null, fallbackGate: null, askedFor: [], verified: [], fallbacks: [] }));
 vi.mock('@/lib/houseClient', () => ({
   requestVerifiedHouseDeal: (_input, forUserId) => {
     houseDeal.askedFor.push(forUserId);
@@ -43,6 +43,7 @@ vi.mock('@/lib/houseClient', () => ({
   consumeHouseDeal: () => {},
   issueFallbackHouseTicket: (kind, forUserId) => {
     houseDeal.fallbacks.push([kind, forUserId]);
+    if (houseDeal.fallbackGate) return houseDeal.fallbackGate.then(() => houseDeal.fallback);
     return Promise.resolve(houseDeal.fallback);
   },
   verifyHouseResult: (...args) => {
@@ -137,6 +138,7 @@ beforeEach(() => {
   tapes.length = 0;
   houseDeal.current = null;
   houseDeal.fallback = null;
+  houseDeal.fallbackGate = null;
   houseDeal.askedFor.length = 0;
   houseDeal.verified.length = 0;
   houseDeal.fallbacks.length = 0;
@@ -2451,14 +2453,11 @@ describe('the recording of a fight that was never finished', () => {
     expect(container.querySelector('[role="log"]')?.textContent).toMatch(/the Proof Crew/);
     await concede();
     expect(container.querySelector('[role="dialog"][aria-label="Defeat"]')).not.toBeNull();
-    expect(tapes).toEqual([]);
+    expect(tapes).toHaveLength(1);
+    expect(tapes[0].walk).toBe('house');
   });
 
-  // A tape is walked by the Pub Brawl engine, where Chuck draws a hand and
-  // pays the player's own energy. Of 300 simulated ladder fights on the house
-  // engine, 4 in 5 of the notes were refused there and 7 ended with the right
-  // winner, so a dealt fight keeps no tape until it has a codec of its own.
-  it('keeps none of a fight the server dealt, though both decks are cards the catalog knows', async () => {
+  it('keeps a house night of a fight the server dealt, walked on the house engine', async () => {
     useGameStore.setState({ firstFightSeen: true, ownerUserId: 'account-x' });
     houseDeal.current = {
       ...locked(),
@@ -2470,7 +2469,9 @@ describe('the recording of a fight that was never finished', () => {
     await renderBoard({ onBackToMenu: () => {} });
     await concede();
     expect(container.querySelector('[role="dialog"][aria-label="Defeat"]')).not.toBeNull();
-    expect(tapes).toEqual([]);
+    expect(tapes).toHaveLength(1);
+    expect(tapes[0].walk).toBe('house');
+    expect(tapes[0].actions.some((row) => row.t === 'concede')).toBe(true);
   });
 
   // pagehide books the walk-away as the page goes into the back/forward
@@ -2485,7 +2486,8 @@ describe('the recording of a fight that was never finished', () => {
     await act(async () => button('Play Again').click());
     await keepHand();
     await concede();
-    expect(tapes).toEqual([]);
+    expect(tapes).toHaveLength(1);
+    expect(tapes[0].walk).toBe('house');
   });
 
   // The control: a fight that is finished sends its own, once.
@@ -2525,6 +2527,16 @@ describe('a house fight the board dealt itself', () => {
     await vi.waitFor(() => expect(packCalls).toContainEqual(['close', 'fallback-1', 'anna']));
     expect(houseDeal.verified).toEqual([]);
     expect(packCalls.some((row) => row[0] === 'pack')).toBe(false);
+  });
+
+  it('reports the result only after the unlocked ticket is open', async () => {
+    let release;
+    houseDeal.fallbackGate = new Promise((resolve) => { release = resolve; });
+    await renderBoard({ onBackToMenu: () => {} });
+    await concede();
+    expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult')).toEqual([]);
+    await act(async () => { release(); });
+    await vi.waitFor(() => expect(serverSyncs.some((row) => row[0] === 'syncBattleResult' && row[1] === false)).toBe(true));
   });
 
   it('does not open a fallback ticket for a fight the server dealt', async () => {

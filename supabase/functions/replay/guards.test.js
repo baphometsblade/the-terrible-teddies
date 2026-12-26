@@ -2,7 +2,10 @@ import { readFileSync, readdirSync } from 'fs';
 import { resolve } from 'path';
 import { describe, expect, it, vi } from 'vitest';
 import { cardsFor } from '../../../src/lib/pvp/decks.js';
-import { REPLAY_BYTE_BUDGET, logBytes, logProblem, packLog, playLog } from '../../../src/lib/replay/codec.js';
+import { COMBAT_CATALOG } from '../../../src/lib/combat/catalog.js';
+import { OPPONENT_GOONS } from '../../../src/data/opponentRoster.js';
+import { HOUSE_ENGINE_VERSION } from '../../../src/lib/houseEngine.js';
+import { REPLAY_BYTE_BUDGET, logBytes, logProblem, packHouseLog, packLog, playLog } from '../../../src/lib/replay/codec.js';
 import { safeName } from '../../../src/lib/social/ladder.js';
 import {
   THROTTLE_MISSING_LINE, answerSave, asError, isMissingFunction, isPlainObject, privacyArg,
@@ -286,6 +289,25 @@ describe('answerSave', () => {
     delete forged.walk;
     expect((await answerSave({ ...goodLog(), hash: 'nope' }, forged)).ok).toBe(false);
     expect(forged.put).not.toHaveBeenCalled();
+  });
+
+  it('saves a house night the server dealt, walked on the house engine', async () => {
+    const playerIds = COMBAT_CATALOG.slice(0, 8).map((card) => card.id);
+    const opponentIds = OPPONENT_GOONS.slice(0, 4).map((card) => card.id);
+    const log = packHouseLog({
+      seed: 11,
+      engine: HOUSE_ENGINE_VERSION,
+      deal: {
+        player_ids: playerIds, opponent_ids: opponentIds, difficulty: 'easy', rule: 'standard', modifier: null,
+      },
+      names: ['Ada', 'Chuck'],
+      actions: [{ t: 'mulligan', toss: [] }, { t: 'concede' }],
+    });
+    expect(log?.walk).toBe('house');
+    const h = harness();
+    delete h.walk;
+    expect(await answerSave(log, h)).toEqual({ ok: true, id: 'row-1' });
+    expect(h.put).toHaveBeenCalled();
   });
 });
 

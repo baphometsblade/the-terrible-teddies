@@ -58,7 +58,11 @@ import { pickMvp, pushRecap, tallyMvp } from '@/lib/matchNight';
 import NightSlip from '../NightSlip';
 import NightlyShare from '../NightlyShare';
 import { beginHouseTape, compileTape, noteHouse, takeHouseTape } from '@/lib/replay/houseTape';
+import { packHouseLog } from '@/lib/replay/codec';
 import { openReplay, saveReplay } from '@/lib/replay/client';
+import {
+  clearPendingBattleSync, readPendingBattleSync, rememberPendingBattleSync,
+} from '@/lib/pendingBattleSync';
 import FlavorLine from '../FlavorLine';
 import LeaveBattleDialog from './LeaveBattleDialog';
 import BarTab, { REWARD_BEATS } from './BarTab';
@@ -715,6 +719,37 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const rewardRef = useRef(createRewardSlot());
   // Set only when the server locked a seed. The legacy deal leaves it null.
   const fightRef = useRef(null);
+  // One account report per fight. Play Again and a late ticket must not send
+  // the same result twice, and a wait that outlives the tab is flushed later.
+  const accountSyncSentRef = useRef(false);
+  // A fight the board dealt itself opens its unlocked ticket after the table
+  // starts. The account report writes nothing while the latest ticket still
+  // holds a locked deal, and that call is not retried.
+  const syncAccountBattleResult = (won, damageDealt, healingDone, coinsEarned, failLabel, after) => {
+    const owner = useGameStore.getState().ownerUserId;
+    const payload = { won, damageDealt, healingDone, coinsEarned, owner };
+    const send = () => {
+      if (accountSyncSentRef.current) return;
+      accountSyncSentRef.current = true;
+      clearPendingBattleSync();
+      syncBattleResult(won, damageDealt, healingDone, coinsEarned, owner)
+        .catch((err) => console.error(failLabel, err));
+      after?.();
+    };
+    if (!fightRef.current?.ticketId) {
+      const fight = rewardRef.current.current;
+      if (fight?.takeId()) {
+        send();
+        return;
+      }
+      if (fight?.ready) {
+        rememberPendingBattleSync(payload);
+        fight.ready.then(send, send);
+        return;
+      }
+    }
+    send();
+  };
   const brawlSettledRef = useRef(false);
   const tauntRef = useRef(null);
   const [tauntPick, setTauntPick] = useState(null);
@@ -809,6 +844,20 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     return () => {
       timeouts.forEach(clearTimeout);
     };
+  }, []);
+
+  // A tab that closed while the fallback ticket was still opening left the
+  // account report on the device. Send it now that this board is up again.
+  useEffect(() => {
+    const pending = readPendingBattleSync();
+    if (!pending) return undefined;
+    let live = true;
+    syncBattleResult(
+      pending.won, pending.damageDealt, pending.healingDone, pending.coinsEarned, pending.owner,
+    ).then((ok) => {
+      if (live && ok) clearPendingBattleSync();
+    }).catch(() => {});
+    return () => { live = false; };
   }, []);
 
   // Game state
@@ -1087,9 +1136,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       // reaches an account's row, not even one whose session has turned up
       // under the hand: syncBattleResult finds whatever session there is.
       if (practiceRef.current) return;
-      syncBattleResult(won, stats.damageDealt, stats.healingDone, abandonCoins, useGameStore.getState().ownerUserId)
-        .catch(err => console.error('Abandon sync failed:', err));
-      syncLevelToServer();
+      syncAccountBattleResult(won, stats.damageDealt, stats.healingDone, abandonCoins, 'Abandon sync failed:', syncLevelToServer);
     };
     // Back/forward-cache restore. pagehide fires when the page ENTERS bfcache
     // too (pagehide listeners never block caching), so the loss above is
@@ -1246,6 +1293,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const [mvp, setMvp] = useState(null);
   const [recap, setRecap] = useState([]);
   const [replayId, setReplayId] = useState(null);
+  // Packed night for this result. Watch it back can open it even when the
+  // live replay function still refuses a house log (it has not been redeployed).
+  const [replayLog, setReplayLog] = useState(null);
   const mvpRef = useRef({});
   const recapRef = useRef([]);
   const [aimId, setAimId] = useState(null);
@@ -1522,6 +1572,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     (async () => {
     barRef.current = { playerCut: 0, opponentCut: 0, playerTab: 0, opponentTab: 0 };
     fightRef.current = null;
+    accountSyncSentRef.current = false;
     // A recording left over goes first. Only a finished battle takes its own,
     // so one that was left, taken away or stranded is still there, and a fight
     // the server deals starts none: it would add its plays to the old one and
@@ -1590,6 +1641,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         });
         fight.ticketId = issued.ticket_id;
         fight.verifiedLadder = Boolean(brawlSpec) && ladderResultPath(issued.deal) === 'verify';
+        // The original deal ids, kept on the fight so a finished night can be
+        // packed for "Watch it back". applyHouseIntent clones every key.
+        fight.lockedDeal = issued.deal;
         fightRef.current = fight;
         consumeHouseDeal();
         mvpRef.current = {};
@@ -1842,8 +1896,18 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       setMvp(pickMvp(mvpRef.current));
       setRecap([...recapRef.current]);
       const tape = takeHouseTape();
-      const compiled = compileTape(tape);
+      const compiled = fightRef.current?.lockedDeal
+        ? packHouseLog({
+          seed: fightRef.current.seed,
+          engine: fightRef.current.engine,
+          deal: fightRef.current.lockedDeal,
+          names: [useGameStore.getState().playerName || 'You', brawlRef.current?.rivalName || OPPONENT_NAME],
+          kind: brawlRef.current ? 'ghost' : 'house',
+          actions: fightRef.current.actions || [],
+        })
+        : compileTape(tape);
       if (compiled) {
+        setReplayLog(compiled);
         saveReplay(compiled).then((saved) => { if (saved?.id) setReplayId(saved.id); });
       }
       setWinner('player');
@@ -1885,12 +1949,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         // Sync to server (fire and forget - don't block UI). Not a practice
         // hand: it stays on this device (see recordAbandonment).
         if (!practiceRef.current) {
-          syncBattleResult(true, battleStatsRef.current.damageDealt, battleStatsRef.current.healingDone, coinsGain, useGameStore.getState().ownerUserId)
-            .catch(err => console.error('Battle sync failed:', err));
+          syncAccountBattleResult(
+            true, battleStatsRef.current.damageDealt, battleStatsRef.current.healingDone, coinsGain, 'Battle sync failed:',
+            syncLevelToServer,
+          );
           // recordBattleResult ran addXP synchronously, so the store level/xp are
           // now current. Push them so the leaderboard's rival rows stop reading as
           // Level 1 (players.experience is otherwise never written).
-          syncLevelToServer();
         }
       }
 
@@ -1910,8 +1975,20 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       setMvp(pickMvp(mvpRef.current));
       setRecap([...recapRef.current]);
       const lostTape = takeHouseTape();
-      const lostLog = compileTape(lostTape);
-      if (lostLog) saveReplay(lostLog).then((saved) => { if (saved?.id) setReplayId(saved.id); });
+      const lostLog = fightRef.current?.lockedDeal
+        ? packHouseLog({
+          seed: fightRef.current.seed,
+          engine: fightRef.current.engine,
+          deal: fightRef.current.lockedDeal,
+          names: [useGameStore.getState().playerName || 'You', brawlRef.current?.rivalName || OPPONENT_NAME],
+          kind: brawlRef.current ? 'ghost' : 'house',
+          actions: fightRef.current.actions || [],
+        })
+        : compileTape(lostTape);
+      if (lostLog) {
+        setReplayLog(lostLog);
+        saveReplay(lostLog).then((saved) => { if (saved?.id) setReplayId(saved.id); });
+      }
       setWinner('opponent');
       settleDaily(false);
       setOppQuip(null);
@@ -1947,10 +2024,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         // Sync to server (fire and forget - don't block UI). Not a practice
         // hand: it stays on this device (see recordAbandonment).
         if (!practiceRef.current) {
-          syncBattleResult(false, battleStatsRef.current.damageDealt, battleStatsRef.current.healingDone, coinsGain, useGameStore.getState().ownerUserId)
-            .catch(err => console.error('Battle sync failed:', err));
+          syncAccountBattleResult(
+            false, battleStatsRef.current.damageDealt, battleStatsRef.current.healingDone, coinsGain, 'Battle sync failed:',
+            syncLevelToServer,
+          );
           // Keep the server level/xp current even on a loss (a loss still grants XP).
-          syncLevelToServer();
         }
       }
     }
@@ -2070,9 +2148,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // A move the house engine has taken, in a fight the server dealt. The state
   // it returns is the fight from here on: its log is what the server replays
   // and its stats are the night's, so nothing of the move is added up again.
-  // No tape is kept for "Watch it back" (houseTape.js): a tape is walked by
-  // the Pub Brawl engine, where Chuck draws a hand and pays the player's own
-  // energy, and that engine refuses most of what he did here.
+  // The Pub Brawl tape is not kept: that engine refuses most of Chuck's moves.
+  // A finished fight is packed from the locked deal and fight.actions instead.
   const takeMove = (step, events) => {
     const before = tableOf(fightRef.current);
     fightRef.current = step.state;
@@ -3165,6 +3242,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     abandonRewardsRef.current = null;
     abandonWonRef.current = false;
     strandedRef.current = false;
+    accountSyncSentRef.current = false;
+    setReplayId(null);
+    setReplayLog(null);
 
     // Increment gameId to trigger deck re-initialization useEffect
     setGameId(prev => prev + 1);
@@ -3854,7 +3934,15 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   footer (BarTab.jsx). It used to be two chips and a bar,
                   while a level-up paid 100 x the new level in coins without a
                   word. */}
-              <NightSlip mvp={mvp} recap={recap} onWatch={replayId ? () => openReplay({ id: replayId }) : null} />
+              <NightSlip
+                mvp={mvp}
+                recap={recap}
+                onWatch={replayId
+                  ? () => openReplay({ id: replayId })
+                  : replayLog
+                    ? () => openReplay({ log: replayLog })
+                    : null}
+              />
               <BarTab rewards={battleRewards} footer={resultCopy?.footer} />
               {/* A practice hand has no shop. The line says what signing up
                   keeps: the packs counted from the live save, so it never

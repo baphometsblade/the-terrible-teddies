@@ -284,7 +284,9 @@ describe("the player's own moves, in a fight the server dealt", () => {
     // The panel has a best bear and a last minute to show, as it has for the
     // board's own fights.
     expect(panel('Victory').textContent).toMatch(/hit Chuck for \d+/);
-    expect(tapes).toEqual([]);
+    expect(tapes).toHaveLength(1);
+    expect(tapes[0].walk).toBe('house');
+    expect(tapes[0].hash).toBeTruthy();
   });
 
   it('lets a bear strike and the one it hits shake', async () => {
