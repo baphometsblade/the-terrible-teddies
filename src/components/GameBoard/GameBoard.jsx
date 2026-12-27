@@ -722,22 +722,29 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // One account report per fight. Play Again and a late ticket must not send
   // the same result twice, and a wait that outlives the tab is flushed later.
   const accountSyncSentRef = useRef(false);
+  const accountSyncGenRef = useRef(0);
   // A fight the board dealt itself opens its unlocked ticket after the table
   // starts. The account report writes nothing while the latest ticket still
   // holds a locked deal, and that call is not retried.
   const syncAccountBattleResult = (won, damageDealt, healingDone, coinsEarned, failLabel, after) => {
     const owner = useGameStore.getState().ownerUserId;
-    const payload = { won, damageDealt, healingDone, coinsEarned, owner };
+    const fight = rewardRef.current.current;
+    const gen = accountSyncGenRef.current;
+    const payload = { won, damageDealt, healingDone, coinsEarned, owner, gen };
     const send = () => {
-      if (accountSyncSentRef.current) return;
-      accountSyncSentRef.current = true;
-      clearPendingBattleSync();
+      if (fight) {
+        if (fight.accountSent) return;
+        fight.accountSent = true;
+      } else {
+        if (accountSyncSentRef.current) return;
+        accountSyncSentRef.current = true;
+      }
       syncBattleResult(won, damageDealt, healingDone, coinsEarned, owner)
+        .then((ok) => { if (ok) clearPendingBattleSync(gen); })
         .catch((err) => console.error(failLabel, err));
       after?.();
     };
     if (!fightRef.current?.ticketId) {
-      const fight = rewardRef.current.current;
       if (fight?.takeId()) {
         send();
         return;
@@ -749,6 +756,38 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       }
     }
     send();
+  };
+  // A recovered report writes nothing while the latest ticket still holds a
+  // locked deal, and a successful RPC is not proof that it counted. Open an
+  // unlocked ticket first, then send, and keep the row until that write lands.
+  const flushPendingBattleSync = async (ownerUserId, stillLive = () => true) => {
+    const pending = readPendingBattleSync();
+    if (!pending) return;
+    if (pending.owner && ownerUserId && pending.owner !== ownerUserId) return;
+    const owner = pending.owner || ownerUserId;
+    try {
+      await issueFallbackHouseTicket('house', owner);
+      if (!stillLive()) return;
+      const fight = rewardRef.current.current;
+      if (fight?.accountSent || (!fight && accountSyncSentRef.current)) {
+        clearPendingBattleSync(pending.gen);
+        return;
+      }
+      if (fight) fight.accountSent = true;
+      else accountSyncSentRef.current = true;
+      const ok = await syncBattleResult(
+        pending.won, pending.damageDealt, pending.healingDone, pending.coinsEarned, owner,
+      );
+      if (!ok) {
+        if (fight) fight.accountSent = false;
+        else accountSyncSentRef.current = false;
+        return;
+      }
+      if (!stillLive()) return;
+      clearPendingBattleSync(pending.gen);
+    } catch {
+      /* the row stays for the next board */
+    }
   };
   const brawlSettledRef = useRef(false);
   const tauntRef = useRef(null);
@@ -844,20 +883,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     return () => {
       timeouts.forEach(clearTimeout);
     };
-  }, []);
-
-  // A tab that closed while the fallback ticket was still opening left the
-  // account report on the device. Send it now that this board is up again.
-  useEffect(() => {
-    const pending = readPendingBattleSync();
-    if (!pending) return undefined;
-    let live = true;
-    syncBattleResult(
-      pending.won, pending.damageDealt, pending.healingDone, pending.coinsEarned, pending.owner,
-    ).then((ok) => {
-      if (live && ok) clearPendingBattleSync();
-    }).catch(() => {});
-    return () => { live = false; };
   }, []);
 
   // Game state
@@ -1573,6 +1598,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     barRef.current = { playerCut: 0, opponentCut: 0, playerTab: 0, opponentTab: 0 };
     fightRef.current = null;
     accountSyncSentRef.current = false;
+    accountSyncGenRef.current += 1;
+    const { ownerUserId: pendingOwner } = useGameStore.getState();
+    if (!practiceRef.current) await flushPendingBattleSync(pendingOwner, () => !cancel);
+    if (cancel) return;
     // A recording left over goes first. Only a finished battle takes its own,
     // so one that was left, taken away or stranded is still there, and a fight
     // the server deals starts none: it would add its plays to the old one and

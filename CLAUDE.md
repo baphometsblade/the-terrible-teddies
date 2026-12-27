@@ -1386,7 +1386,9 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   is open: sent while the previous locked deal is still the latest row, the
   account writes nothing and the client does not retry. A tab that closes
   while the ticket is still opening keeps the report on the device
-  (`pendingBattleSync.js`) and sends it the next time the board mounts.
+  (`pendingBattleSync.js`). The next board opens an unlocked ticket and
+  sends that report before it deals, and a late ticket from the previous
+  fight cannot mark the next fight as already reported.
 - **Coins are the database's own** (`20261215190000_server_coin_grants.sql`;
   `src/lib/coinGrants.js`, `coinGrantClient.js`). `sync_battle_result` keeps its
   four-argument signature for cached clients and discards the fourth: a result

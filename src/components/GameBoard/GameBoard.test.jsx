@@ -16,7 +16,7 @@ import { engineFromDeal, HOUSE_ENGINE_VERSION, LEGACY_HOUSE_ENGINE } from '@/lib
 vi.mock('@/utils/sounds', () => ({ playSound: () => {} }));
 const serverSyncs = vi.hoisted(() => []);
 vi.mock('../../utils/supabaseClient', () => ({
-  syncBattleResult: (...args) => { serverSyncs.push(['syncBattleResult', ...args]); return Promise.resolve(); },
+  syncBattleResult: (...args) => { serverSyncs.push(['syncBattleResult', ...args]); return Promise.resolve(true); },
   syncPlayerLevel: (...args) => { serverSyncs.push(['syncPlayerLevel', ...args]); return Promise.resolve(); },
 }));
 // jsdom has no canvas to throw confetti on; the tests only need to know it
@@ -92,6 +92,9 @@ import {
   DAILY_POOL, WEEKLY_POOL, ALL_CLEAR_BONUS, getDailyChallenges, weekKeyOf, rewardWords,
 } from '@/stores/challenges';
 import { ONE_MORE, RESULT_NUDGE } from '@/lib/oneMoreLines';
+import {
+  PENDING_BATTLE_SYNC_KEY, readPendingBattleSync, rememberPendingBattleSync,
+} from '@/lib/pendingBattleSync';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -2537,6 +2540,38 @@ describe('a house fight the board dealt itself', () => {
     expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult')).toEqual([]);
     await act(async () => { release(); });
     await vi.waitFor(() => expect(serverSyncs.some((row) => row[0] === 'syncBattleResult' && row[1] === false)).toBe(true));
+  });
+
+  it('keeps a recovered report until an unlocked ticket can take it', async () => {
+    rememberPendingBattleSync({
+      won: true, damageDealt: 7, healingDone: 0, coinsEarned: 30, owner: 'anna', gen: 1,
+    });
+    let release;
+    houseDeal.fallbackGate = new Promise((resolve) => { release = resolve; });
+    await renderBoard({ onBackToMenu: () => {} }, { keep: false });
+    expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult')).toEqual([]);
+    expect(readPendingBattleSync()).toMatchObject({ won: true, owner: 'anna' });
+    await act(async () => { release(); });
+    await vi.waitFor(() => expect(serverSyncs.some((row) => (
+      row[0] === 'syncBattleResult' && row[1] === true && row[2] === 7
+    ))).toBe(true));
+    await vi.waitFor(() => expect(localStorage.getItem(PENDING_BATTLE_SYNC_KEY)).toBeNull());
+  });
+
+  it('still reports the next fight after Play Again while the last ticket is opening', async () => {
+    let release;
+    houseDeal.fallbackGate = new Promise((resolve) => { release = resolve; });
+    await renderBoard({ onBackToMenu: () => {} });
+    await concede();
+    expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult')).toEqual([]);
+    await act(async () => button('Play Again').click());
+    await act(async () => { release(); });
+    await vi.waitFor(() => expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult')).toHaveLength(1));
+    houseDeal.fallbackGate = null;
+    houseDeal.fallback = { ticket_id: 'fallback-2', deal: null };
+    await keepHand();
+    await concede();
+    await vi.waitFor(() => expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult')).toHaveLength(2));
   });
 
   it('does not open a fallback ticket for a fight the server dealt', async () => {

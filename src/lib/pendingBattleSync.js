@@ -17,6 +17,7 @@ export function readPendingBattleSync() {
       healingDone: Number(row.healingDone) || 0,
       coinsEarned: Number(row.coinsEarned) || 0,
       owner: typeof row.owner === 'string' ? row.owner : null,
+      gen: Number.isInteger(row.gen) ? row.gen : 0,
     };
   } catch {
     return null;
@@ -31,14 +32,19 @@ export function rememberPendingBattleSync(row) {
       healingDone: Number(row.healingDone) || 0,
       coinsEarned: Number(row.coinsEarned) || 0,
       owner: row.owner || null,
+      gen: Number.isInteger(row.gen) ? row.gen : 0,
     }));
   } catch {
     /* a device that cannot write still plays; the in-memory wait remains */
   }
 }
 
-export function clearPendingBattleSync() {
+export function clearPendingBattleSync(gen = null) {
   try {
+    if (gen != null) {
+      const pending = readPendingBattleSync();
+      if (pending && pending.gen !== gen) return;
+    }
     localStorage.removeItem(PENDING_BATTLE_SYNC_KEY);
   } catch {
     /* ignore */

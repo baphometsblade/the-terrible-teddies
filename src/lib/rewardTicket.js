@@ -72,6 +72,7 @@ export function armRewardTicket(slot, kind, issue) {
     holdId: (next) => { id = next || null; },
     skipped: false,
     settled: null,
+    accountSent: false,
   };
   fight.ready = (async () => {
     if (previous && !(await endsWithin(previous, SEND_FIRST_MS))) {
