@@ -568,7 +568,8 @@ there for a device that has not answered it, unless the `public_landing` flag is
 off (`feature_flags`, readable by clients and cached; a missing table or row
 means on; it is read with a plain `fetch` of the REST endpoint and the anon key,
 `featureFlagRequest` in `src/lib/featureFlags.js`, so that the landing does not
-load supabase-js) or the visit is a shortcut (`?action=`) or a recovery link
+load supabase-js; plain http only from `localhost` or `127.0.0.1`, and a build
+with no server address asks nobody and does not count as an outage) or the visit is a shortcut (`?action=`) or a recovery link
 (`showPublicLanding`, `src/lib/publicPaths.js`). `ConsentNotice` asks the cookie
 question once per device (`terrible-teddies-consent`, `src/lib/consent.js`:
 anything unreadable is "not yet", never a yes) and leaves analytics off until
