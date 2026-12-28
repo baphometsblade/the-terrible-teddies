@@ -1829,6 +1829,24 @@ select position('> 225' in pg_get_functiondef('public.publish_ghost(integer[], t
        position('convenience_unlocks' in pg_get_functiondef('public.project_uploaded_save(uuid, jsonb)'::regprocedure)) > 0 as shortcuts;
 ```
 
+### Whose night it is (`20261228160000_replay_open_says_whose.sql`)
+
+`replay_open` gains one field, `mine`: whether the night is the caller's own. The
+page then stops offering Star and Share to a player who can only watch. It
+touches no stored row, its grants are as they were, and the client may go out
+before or after it: without the field the controls stay up for everybody and a
+refused press says whose they are. It needs no function deploy of its own, since
+`replay` passes the answer on. It is safe to run again. The check:
+
+```sql
+select position('''mine''' in pg_get_functiondef('public.replay_open(uuid, text)'::regprocedure)) > 0 as says_whose;
+```
+
+The same change does want `replay` redeployed: its copy of
+`src/lib/replay/codec.js` decides which nights are kept, and one deployed before
+that file learned house nights refuses every fight the server dealt (it plays
+back from the result and is then gone).
+
 ### Cloud saves and the server-side rank (`20261023000000_cloud_saves_and_rank.sql`)
 
 This migration moves each player's progress onto their account and ranks the
