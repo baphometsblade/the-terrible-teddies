@@ -358,6 +358,14 @@ describe('accepting an invite', () => {
     expect(opening.args.p_body.players.map((row) => [row.user_id, row.seat])).toEqual([[B, 'a'], [A, 'b']]);
   });
 
+  it('tells two players of the same name apart, on the seats and in the log', async () => {
+    script({ ok: true, match_id: MATCH, spent: true });
+    expect((await pvp.handleInvite(A, { ...accept, name: 'Bravo' })).ok).toBe(true);
+    const body = callsTo('pvp_open_direct')[0].args.p_body;
+    expect(body.players.map((row) => row.name)).toEqual(['Bravo', 'The Other Bravo']);
+    expect([body.state.seats.a.name, body.state.seats.b.name]).toEqual(['Bravo', 'The Other Bravo']);
+  });
+
   it('leaves the invite alone when the opening says it has spent it', async () => {
     script({ ok: true, match_id: MATCH, spent: true });
     expect((await pvp.handleInvite(A, accept)).ok).toBe(true);

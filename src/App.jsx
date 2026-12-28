@@ -59,6 +59,7 @@ import { loadingTip } from './lib/loadingTips';
 import { tutorialDue } from './lib/firstNight';
 import { practiceGate } from './lib/practice';
 import { addressBackTo, arrivalVia, settledAddress } from './lib/arrival';
+import { hasPubSeat } from './lib/pubSeat';
 import BarMusic from './components/BarMusic';
 import { presenceForScreen } from './lib/social/friends';
 
@@ -797,6 +798,9 @@ function AppScreens() {
   // Battle / Shop / Daily Rewards), which land here as ?action=<name>, and a
   // shared Nightly's link (?nightly), which opens tonight's briefing. The
   // night shared may have been an earlier one; the link offers tonight's.
+  // A Pub Brawl invite (?pub=CODE) goes to the pub, where the code is in its
+  // box and the host is named: somebody is sitting at that table waiting, and
+  // the link used to stop at the menu, under Daily Rewards.
   useEffect(() => {
     if (!session) return;
     const params = new URLSearchParams(window.location.search);
@@ -804,15 +808,23 @@ function AppScreens() {
     const duel = params.get('duel');
     const social = params.get('social');
     const nightly = params.has(NIGHTLY_PARAM);
-    if (!action && !duel && social !== 'room' && !nightly) return;
+    const pub = params.get('pub');
+    if (!action && !duel && social !== 'room' && !nightly && !pub) return;
     if (action === 'battle') fightChuck();
     else if (action === 'shop') openShop();
     else if (action === 'rewards') setShowDailyRewards(true);
     else if (nightly) setShowDaily(true);
+    else if (pub) navigateTo('pub');
     if (duel) openSocial({ code: duel });
     if (social === 'room') openSocial({ tab: 'room' });
     window.history.replaceState({}, '', settledAddress(window.location));
-  }, [session, fightChuck, openSocial]);
+  }, [session, fightChuck, openSocial, navigateTo]);
+
+  // A page reloaded in the middle of a Pub Brawl goes back to its table: the
+  // match is still on, and its clock did not stop for the reload.
+  useEffect(() => {
+    if (userId && hasPubSeat(userId)) navigateTo('pub');
+  }, [userId, navigateTo]);
 
   // A notification tapped while the game is open. The worker brings this
   // window forward and says where the notification pointed (public/sw.js); it
@@ -1105,7 +1117,11 @@ function AppScreens() {
             <div className="fixed inset-0 grain pointer-events-none" aria-hidden="true" />
             <BackButton onClick={() => (pubRef.current ? pubRef.current.requestLeave() : navigateTo('menu'))} />
             <div className="relative pt-14">
-              <DialogErrorBoundary resetKey={currentScreen} onDismiss={() => navigateTo('menu')}>
+              <DialogErrorBoundary
+                resetKey={currentScreen}
+                onDismiss={() => navigateTo('menu')}
+                onReload={() => comeBackTo({ pub: pubCode })}
+              >
                 <Suspense fallback={<DialogLoader onLeave={() => navigateTo('menu')} />}>
                   <PubBrawl
                     ref={pubRef}

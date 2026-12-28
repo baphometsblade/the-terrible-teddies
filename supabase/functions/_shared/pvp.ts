@@ -14,7 +14,7 @@ import {
   GHOST_OFFER_MS, MULLIGAN_MS, TURN_MS,
 } from "../../../src/lib/pvp/timing.js";
 import { intentForStore } from "../../../src/lib/pvp/authority.js";
-import { SERVER_LINE } from "../../../src/lib/pvp/lines.js";
+import { seatNames, SERVER_LINE } from "../../../src/lib/pvp/lines.js";
 import { decorate, viewRows } from "../../../src/lib/pvp/views.js";
 import { eventAt } from "../../../src/lib/houseEvents.js";
 import { HOUSE_RULES } from "../../../src/lib/houseRules.js";
@@ -253,14 +253,15 @@ async function dealPair(pair, night, now) {
   const seed = seedOf();
   const first = String(pair.a.enqueued_at) <= String(pair.b.enqueued_at) ? "a" : "b";
   const rules = pvpRules(null);
+  const [nameA, nameB] = seatNames(pair.a.name, pair.b.name);
   const setup = {
-    seed, deckA, deckB, nameA: pair.a.name, nameB: pair.b.name, rules, first,
+    seed, deckA, deckB, nameA, nameB, rules, first,
   };
   const state = createMatch(setup);
   const id = newId();
   const players = [
-    { user_id: pair.a.user_id, seat: "a", rating: pair.a.rating, name: pair.a.name, last_seen: new Date(now).toISOString() },
-    { user_id: pair.b.user_id, seat: "b", rating: pair.b.rating, name: pair.b.name, last_seen: new Date(now).toISOString() },
+    { user_id: pair.a.user_id, seat: "a", rating: pair.a.rating, name: nameA, last_seen: new Date(now).toISOString() },
+    { user_id: pair.b.user_id, seat: "b", rating: pair.b.rating, name: nameB, last_seen: new Date(now).toISOString() },
   ];
   const opened = await openBuilt("pvp_open_match", buildBody({
     id, kind: "ladder", token: pair.token, seed, setup, state, night, gangId: null, invite: null, players, now,
@@ -569,15 +570,16 @@ export async function handleInvite(user: string, body: Record<string, unknown>) 
   if (!deckA || !deckB) return { ok: false, error: "deck" };
   const seed = seedOf();
   const rules = pvpRules(invite.rules);
+  const [nameA, nameB] = seatNames(invite.name, name);
   const setup = {
-    seed, deckA, deckB, nameA: invite.name, nameB: name, rules, first: "a",
+    seed, deckA, deckB, nameA, nameB, rules, first: "a",
   };
   const state = createMatch(setup);
   const id = newId();
   const now = Date.now();
   const players = [
-    { user_id: invite.host_id, seat: "a", rating: invite.rating, name: invite.name, last_seen: new Date(now).toISOString() },
-    { user_id: user, seat: "b", rating: rating || 1000, name, last_seen: new Date(now).toISOString() },
+    { user_id: invite.host_id, seat: "a", rating: invite.rating, name: nameA, last_seen: new Date(now).toISOString() },
+    { user_id: user, seat: "b", rating: rating || 1000, name: nameB, last_seen: new Date(now).toISOString() },
   ];
   const opened = await openBuilt("pvp_open_direct", buildBody({
     id, kind: invite.kind, token: null, seed, setup, state, night: nightNow(),

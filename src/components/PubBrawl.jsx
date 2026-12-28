@@ -6,6 +6,7 @@ import {
   LIVE_POLL_MS, newActionId, pollDelay, pvpPost, watchViews,
 } from '@/lib/pvp/client';
 import { cardsFor, knownDeck } from '@/lib/pvp/decks';
+import { dropPubSeat, holdPubSeat } from '@/lib/pubSeat';
 import { collectiblePool, isCardAvailable, refreshPackSeasons } from '@/lib/seasons';
 import { cardsFromIds, toGhostId } from '@/lib/social/ghostDeck';
 import { drawGhost, loadSocial, ticketFrom } from '@/lib/social/client';
@@ -326,6 +327,15 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       intent,
     });
   }, []);
+
+  // A reload in the middle of a match comes straight back here (App reads it).
+  // Leaving the pub is the player's own answer, so it ends with the screen.
+  const version = view?.version;
+  useEffect(() => {
+    if (live) holdPubSeat(userId);
+    else if (matchId) dropPubSeat();
+  }, [live, matchId, version, userId]);
+  useEffect(() => dropPubSeat, []);
 
   // The seat is kept warm whatever the other side does: this used to start
   // over at every move, so a quick rival could keep it from ever beating.

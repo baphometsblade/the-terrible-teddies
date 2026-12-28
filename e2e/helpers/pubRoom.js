@@ -187,7 +187,9 @@ export async function bootPub(page, id, bar, { save = {}, refuse = null, social 
     tutorialCompleted: true, lastLoginDate: new Date().toDateString(), playerName: 'QA Bear', ...save,
   }]);
   await page.goto(path);
-  await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible(SLOW);
+  // An invite's link opens the pub itself. Anything else lands on the menu.
+  if (path.includes('pub=')) await expect(page.locator('[data-screen="pub"]')).toBeAttached(SLOW);
+  else await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible(SLOW);
 }
 
 export async function enterPub(page) {

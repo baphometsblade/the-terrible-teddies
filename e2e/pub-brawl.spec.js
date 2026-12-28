@@ -297,8 +297,8 @@ test('an invite is copied, opened from its link and seats two', async ({ browser
   expect(await ada.evaluate(() => navigator.clipboard.readText())).toContain(`?pub=${CODE}`);
   expect(bar.invites.get(CODE).rule).not.toBe('standard');
 
+  // The link goes to the table it is for, not to the menu.
   const bea = await seat(browser, bar, { id: B, boot: { path: `/?pub=${CODE}` } });
-  await enterPub(bea);
   await expect(bea.getByLabel('Invite code')).toHaveValue(CODE, SLOW);
   await expect(bea.locator('[data-pub-host]')).toContainText('QA Bear is waiting', SLOW);
   await button(bea, 'Sit at their table').click();
@@ -325,8 +325,8 @@ test('a reload in the middle of a match goes straight back to the table', async 
   await enterPub(page);
   await stage(page, 'table');
   await page.reload();
-  await expect(button(page, 'Battle')).toBeVisible(SLOW);
-  await enterPub(page);
+  // By itself: the clock did not stop for the reload, and the menu says nothing
+  // of a match that is on.
   await stage(page, 'table');
   await expect(page.locator('[data-pub-reveal]')).toHaveCount(0);
   await page.context().close();
@@ -438,9 +438,6 @@ test('an invite link\'s code is gone from the pub after a ghost fight', async ({
   }));
   await seedSignedIn(page);
   await page.goto('/?pub=PUBCODE1');
-  await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible(SLOW);
-
-  await page.getByRole('button', { name: 'Pub Brawl' }).click();
   await expect(page.getByLabel('Invite code')).toHaveValue('PUBCODE1', SLOW);
   await page.getByRole('button', { name: 'Take a stool' }).click();
   await page.getByRole('button', { name: 'Nobody human. Fight a ghost.' }).click(SLOW);
