@@ -2331,8 +2331,14 @@ account hook, `useSupabaseAuth.js`, among them) are a chunk of their own,
 `useSupabaseAuth` (see Where it stands). The entry carries a budget:
 `ENTRY_GZIP_BUDGET` in `src/lib/entryBudget.js` is 18 KiB gzipped, and
 `entryBudgetPlugin` in `vite.config.js` fails `npm run build` when the entry
-chunk is over it (`node scripts/check-entry-budget.mjs` reads the same number out
-of a finished `dist/`). `src/components/ui/coin.test.js` pins the split by
+file as written is over it (`node scripts/check-entry-budget.mjs` reads the same
+number out of a finished `dist/`). **Read a build variable by its name**
+(`import.meta.env.VITE_X`), never pass `import.meta.env` whole: Vite then puts
+every `VITE_` variable of the build machine in the bundle, and Vercel's include
+the commit message, which is public there and once took the entry over its budget.
+`envGuard.test.js` scans `src/` for it, and the CI build step builds with a
+2,048-character message and fails if a file in `dist/` holds it.
+`src/components/ui/coin.test.js` pins the split by
 walking static imports: from `main.jsx` it must not reach App, `GameShell`, the
 store, the menu, `productEvents`, `utils/supabaseClient.js` or
 `integrations/supabase/auth.jsx`, nor the Sentry or PostHog SDKs, nor
@@ -2921,7 +2927,8 @@ a missing secret only logs the warning `pvp cron vault secrets missing`.
 `src/utils/envGuard.test.js` holds the tracked `.env` to public keys: no
 credential shapes, and a variable whose name says it is a secret may have no
 value even as a placeholder; its failure names the file, line and rule, never
-the value. `.gitignore` also excludes `supabase/.temp/`, `supabase/.branches/`
+the value. It also fails source that reads `import.meta.env` whole (see Code
+Splitting). `.gitignore` also excludes `supabase/.temp/`, `supabase/.branches/`
 and `*.pem`, `*.key` and `*.p12`. Keys in `.env`'s earlier history belong to an
 older Supabase project this repository no longer uses (whether it still exists
 is for the owner to check); rotating or deleting it is the owner's job, a key
