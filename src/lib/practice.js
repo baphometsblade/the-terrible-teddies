@@ -20,6 +20,7 @@ export const PRACTICE = Object.freeze({
   again: 'Another hand',
   wait: 'Play a hand while you wait',
   offerNote: 'No account yet. What you earn stays on this device until you sign up.',
+  or: 'Or use an account',
   kept: 'What you played is on this device. Sign up and it stays with the account.',
   // A sign-up waiting on its confirmation email (App holds the address). The
   // player has an account already: what keeps the hand is confirming it and

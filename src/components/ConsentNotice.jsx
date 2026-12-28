@@ -142,7 +142,9 @@ const ConsentNotice = () => {
           This game keeps its save on this device. If you allow it, we also count which parts of the bar get used — a match, the shop, a pack — with no name and no email. Refusing changes nothing you can play.
         </p>
         <div className="flex shrink-0 gap-2" role="group" aria-labelledby="consent-note">
-          <button type="button" className={`btn-brass ${BUTTON}`} onClick={() => choose('granted')}>
+          {/* Glass, both: the one brass button is the screen's own, and a
+              yes is not worth more here than a no. */}
+          <button type="button" className={`btn-glass ${BUTTON}`} onClick={() => choose('granted')}>
             Allow
           </button>
           <button type="button" className={`btn-glass ${BUTTON}`} onClick={() => choose('denied')}>
