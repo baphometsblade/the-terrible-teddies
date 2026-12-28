@@ -579,6 +579,17 @@ would change that account's save while it was signed out. The Auth screen warms
 the GameBoard chunk when idle for it. `practice.test.js` fails if the starting
 coins in the copy drift from `FRESH_START`.
 
+**The sign-in screen** (`Auth.jsx`, parts in `AuthField.jsx`). On a device that
+may play the practice hand, "Play a hand first" is the one brass button and stands
+above the email field, so the cookie notice never covers the only way in; on a
+device that already has an account Sign In leads and the hand is offered below, in
+glass. The cookie notice's own two answers are both glass. A refusal is said
+beside the password field and scrolled into view, in the words of
+`requestErrorText` (no text of the server's reaches the screen), and a request
+with no answer gives the form back after `AUTH_WAIT_MS` (15 s) while a late yes
+still signs the player in. `e2e/practice.spec.js` holds the first and the third
+at every phone size.
+
 While `loading` is true the app renders `BootScreen`, and that gate is longer
 than it looks. Every returning player's stored access token has expired — they
 last an hour — so restoring a session means a network refresh, and when the
@@ -1917,7 +1928,10 @@ its figures held to `src/lib/pvp/timing.js` and the `pvp_rate` windows in the SQ
 by `pubLines.test.js`. PubBrawl must not import GameBoard: it is its own lazy
 chunk. On opening, `pvp-queue` `status` gives back a seat this account already
 has, in the queue or in a match; a finished match it names is remembered and never
-shown or paid again. The flag, "← Menu" and Back all go through `PubForfeit`, and
+shown or paid again. An invite link (`?pub=`) opens the pub on its table by itself,
+and so does a reload in the middle of a match: `src/lib/pubSeat.js` keeps the seat
+in sessionStorage, for this tab, this account and five minutes. Two players of one
+name are told apart on the table (`src/lib/pvp/lines.js`). The flag, "← Menu" and Back all go through `PubForfeit`, and
 leaving books what the table shows once the forfeit has been answered (an action on
 a match that has already ended answers `closed` with no view); a forfeit that gets
 no answer, or a page that is closed, books nothing on the device. The match lives in
