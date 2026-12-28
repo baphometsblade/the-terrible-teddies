@@ -11,16 +11,23 @@ self.addEventListener('activate', function (event) {
   event.waitUntil(self.clients.claim());
 });
 
+// Drawn at the address the player asked for, so it reloads that address: a
+// friend's link, or a dare, is still in the bar when the connection returns.
 var OFFLINE = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
   + '<meta name="viewport" content="width=device-width, initial-scale=1">'
   + '<meta name="robots" content="noindex">'
   + '<title>Terrible Teddies</title>'
-  + '<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#100e0c;color:#f7f1e8;font-family:system-ui,sans-serif;text-align:center;padding:24px}'
+  + '<style>body{margin:0;box-sizing:border-box;min-height:100vh;display:grid;place-items:center;background:#100e0c;color:#f7f1e8;font-family:system-ui,sans-serif;text-align:center;padding:24px}'
   + 'h1{font-size:1.4rem;margin:0 0 8px}p{color:#cbb59a;margin:0 0 16px}'
-  + 'a{display:inline-block;font-weight:700;background:#fbbf24;color:#100e0c;text-decoration:none;border-radius:12px;padding:12px 20px;min-height:44px;line-height:20px}</style>'
+  + 'button,a{box-sizing:border-box;display:inline-flex;align-items:center;min-height:44px;padding:0 20px;border:0;border-radius:12px;background:#fbbf24;color:#100e0c;font:inherit;font-weight:700;text-decoration:none;cursor:pointer}'
+  + 'button:focus-visible,a:focus-visible{outline:2px solid #fbbf24;outline-offset:3px}</style>'
   + '</head><body><div><p>18+</p><h1>Could not reach the bar</h1>'
-  + '<p>Check your connection, then reload. The door asks again once you are back.</p>'
-  + '<a href="/">Reload</a></div></body></html>';
+  + '<p>Check your connection, then reload. This page also reloads by itself when the connection comes back.</p>'
+  + '<button type="button">Reload</button>'
+  + '<noscript><style>button{display:none}</style><a href="">Reload</a></noscript></div>'
+  + '<script>function again(){location.reload()}'
+  + 'document.querySelector("button").addEventListener("click",again);addEventListener("online",again)</script>'
+  + '</body></html>';
 
 self.addEventListener('push', function (event) {
   var data = {};

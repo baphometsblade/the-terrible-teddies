@@ -161,13 +161,38 @@ test('the offline page is the shell\'s own', async ({ page, pageErrors }) => {
     const reg = await navigator.serviceWorker?.ready;
     return Boolean(reg?.active && navigator.serviceWorker.controller);
   }, null, { timeout: 20_000 });
-  const shell = await page.evaluate(async () => (await fetch('/sw.js')).text());
-  expect(shell).toContain('Could not reach the bar');
-  expect(shell).toContain('Check your connection, then reload.');
-  expect(shell).toContain("event.request.mode !== 'navigate'");
-  expect(shell).toContain("cache: 'reload'");
   await noise.quiet();
   await page.context().setOffline(true);
   await expect(page.getByRole('status').filter({ hasText: /offline/i })).toBeVisible();
+  await page.context().setOffline(false);
+
+  // The page the worker answers with, at the address of a friend's link.
+  // setOffline does not reach the worker's own requests, so its fetch is what
+  // fails here, as it does with no network.
+  const [worker] = page.context().serviceWorkers();
+  const network = (up) => worker.evaluate((on) => {
+    self.realFetch ??= self.fetch;
+    self.fetch = on ? self.realFetch : () => Promise.reject(new TypeError('Failed to fetch'));
+  }, up);
+  await network(false);
+  await page.goto('/?friend=abc123');
+  await expect(page.getByRole('heading', { name: 'Could not reach the bar', level: 1 })).toBeVisible();
+  await expect(page.getByText('Check your connection, then reload.')).toBeVisible();
+  const reload = page.getByRole('button', { name: 'Reload' });
+  const box = await reload.boundingBox();
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  expect(box.height).toBeLessThanOrEqual(48);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight - document.documentElement.clientHeight)).toBe(0);
+
+  // Still down: the same page, at the same address.
+  await reload.click();
+  await expect(reload).toBeVisible();
+  expect(new URL(page.url()).search).toBe('?friend=abc123');
+  // Back up: the game, with the link it was opened by.
+  await network(true);
+  await page.context().setOffline(true);
+  await page.context().setOffline(false);
+  await expect(page.getByRole('heading', { name: 'Terrible Teddies', level: 1 })).toBeVisible(SLOW);
+  expect(new URL(page.url()).search).toBe('?friend=abc123');
   expect(pageErrors).toEqual([]);
 });

@@ -774,6 +774,12 @@ that exists is served before any rewrite, and a function's own `Cache-Control`
 wins): keep it last. The Netlify preview has no such function, so `/assets` has no
 cache rule there.
 
+**No network at all.** `public/sw.js` answers a navigation that cannot reach the
+site with its own page (200, `no-store`, nothing cached), drawn at the address that
+was asked for. It reloads that address, by its button and on the `online` event,
+never `/`: a friend's link or a dare opened with no signal has to survive
+(`src/swOffline.test.js`, and `house-preview.spec.js` with a real worker).
+
 **A ping's tap.** `public/sw.js` answers `notificationclick` by posting
 `{ type: 'open-url', url }` to the first open window and focusing it, and opens a
 window only when none exists. The page decides (`tapOpensRoom` in

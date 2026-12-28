@@ -124,8 +124,12 @@ describe('a notification tapped in an open game opens the room without leaving t
   it('never navigates a window, from the worker or from the page', () => {
     // The code, not its comments: sw.js says why it does not navigate.
     const code = (rel) => read(rel).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
+    // The offline page is a document of its own with no game in it, and it
+    // reloads itself (src/swOffline.test.js). Everything round it is held.
+    const OFFLINE = /^var OFFLINE = '(?:.*\n)+?.*<\/html>';$/m;
+    expect(code('../public/sw.js')).toMatch(OFFLINE);
     for (const rel of ['./App.jsx', './lib/notificationTap.js', '../public/sw.js']) {
-      expect(code(rel), rel).not.toMatch(/\.navigate\(|location\.(reload|assign|replace)\(|location\.href\s*=/);
+      expect(code(rel).replace(OFFLINE, ''), rel).not.toMatch(/\.navigate\(|location\.(reload|assign|replace)\(|location\.href\s*=/);
     }
   });
 });
