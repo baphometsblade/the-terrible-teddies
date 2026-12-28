@@ -638,4 +638,43 @@ describe('a house deal the board stopped waiting for', () => {
     await expect(issueFallbackHouseTicket('house', 'anna')).resolves.toBeNull();
     expect(supabase.rpc).not.toHaveBeenCalled();
   });
+
+  it('pays an unpaid verified result before opening the unlocked ticket', async () => {
+    signIn('anna');
+    localStorage.setItem(HOUSE_QUEUE_KEY, JSON.stringify([
+      { ticketId: 'locked', actions: [{ t: 'concede' }], at: Date.now(), owner: 'anna' },
+    ]));
+    supabase.functions.invoke.mockResolvedValue({ data: { ok: true, replay: false }, error: null });
+    supabase.rpc.mockImplementation(async (name) => {
+      if (name === 'issue_reward_ticket') {
+        return { data: { ok: true, ticket_id: 'plain', seed: 1, deal: null }, error: null };
+      }
+      return { data: { ok: true }, error: null };
+    });
+    await expect(issueFallbackHouseTicket('house', 'anna')).resolves.toMatchObject({ ticket_id: 'plain' });
+    expect(supabase.functions.invoke).toHaveBeenCalledWith('verify-house-reward', {
+      body: { op: 'verify', ticket_id: 'locked', actions: [{ t: 'concede' }] },
+    });
+    expect(supabase.rpc).toHaveBeenCalledWith('issue_reward_ticket', { p_kind: 'house' });
+  });
+
+  // Each try is a whole replay on the server, and one inside the floor is
+  // refused until the floor has passed.
+  it('spaces its tries out while the server says the last fight was too short', async () => {
+    vi.useFakeTimers();
+    try {
+      signIn('anna');
+      localStorage.setItem(HOUSE_QUEUE_KEY, JSON.stringify([
+        { ticketId: 'locked', actions: [{ t: 'concede' }], at: Date.now(), owner: 'anna' },
+      ]));
+      supabase.functions.invoke.mockResolvedValue({ data: { ok: false, reason: 'early' }, error: null });
+      const asked = issueFallbackHouseTicket('house', 'anna');
+      await vi.advanceTimersByTimeAsync(40_000);
+      await expect(asked).resolves.toBeNull();
+      expect(supabase.functions.invoke.mock.calls.length).toBeLessThanOrEqual(10);
+      expect(supabase.rpc).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

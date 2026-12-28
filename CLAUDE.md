@@ -600,6 +600,17 @@ would change that account's save while it was signed out. The Auth screen warms
 the GameBoard chunk when idle for it. `practice.test.js` fails if the starting
 coins in the copy drift from `FRESH_START`.
 
+**The sign-in screen** (`Auth.jsx`, parts in `AuthField.jsx`). On a device that
+may play the practice hand, "Play a hand first" is the one brass button and stands
+above the email field, so the cookie notice never covers the only way in; on a
+device that already has an account Sign In leads and the hand is offered below, in
+glass. The cookie notice's own two answers are both glass. A refusal is said
+beside the password field and scrolled into view, in the words of
+`requestErrorText` (no text of the server's reaches the screen), and a request
+with no answer gives the form back after `AUTH_WAIT_MS` (15 s) while a late yes
+still signs the player in. `e2e/practice.spec.js` holds the first and the third
+at every phone size.
+
 While `loading` is true the app renders `BootScreen`, and that gate is longer
 than it looks. Every returning player's stored access token has expired — they
 last an hour — so restoring a session means a network refresh, and when the
@@ -1419,9 +1430,14 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   with no locked deal so the braked `sync_battle_result` report can count it;
   a win on that ticket is also a pack-win. The report waits until that ticket
   is open: sent while the previous locked deal is still the latest row, the
-  account writes nothing and the client does not retry. A tab that closes
-  while the ticket is still opening keeps the report on the device
-  (`pendingBattleSync.js`) and sends it the next time the board mounts.
+  account writes nothing. `sync_battle_result` still returns void, so the
+  client treats a report as delivered only when `players.total_battles` rises
+  (`fightReport.js`). Each fight keeps its own id: Play Again cannot mark the
+  next fight as sent, and a recovered report is flushed only after an unlocked
+  ticket is open. A skipped arm waits (bounded) for the previous redeem, then
+  opens the fallback ticket. A tab that closes while the ticket is still
+  opening keeps the report on the device (`pendingBattleSync.js`) and sends
+  it the next time the board deals.
 - **Coins are the database's own** (`20261215190000_server_coin_grants.sql`;
   `src/lib/coinGrants.js`, `coinGrantClient.js`). `sync_battle_result` keeps its
   four-argument signature for cached clients and discards the fourth: a result
@@ -1438,12 +1454,18 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   `timed_coin_grants` (a second call returns the stored one).
   `extend_coin_doubler(nonce)` charges 25 gems from `user_gems` and appends 24
   hours to the account's latest span, refusing (`cap`) once the spans already run
-  30 days ahead; it takes no expiry. The client credits what it is told and no
-  more: `parseCoinGrant` turns away a receipt with a chosen amount, a missing
-  period or a purse past `GRANT_PURSE_CAP`, `reconcileCoinGrants(purse)` adds the
-  rise of the server's purse above `lastSyncedGrantCoins`, and with no session or
-  no function the local grant stands. `DAILY_TABLE`, `MORNING_COINS` and
-  `DOUBLER_GEMS` in `coinGrants.js` mirror the SQL's numbers, and
+  30 days ahead; it takes no expiry. **The save pays the day it
+  showed, and the server's purse only tops it up** (`askTheHouse` in
+  `DailyRewards.jsx`): a claim pays the row of the save's own streak, then
+  `reconcileCoinGrants(purse, owner, { already })` notes the purse and adds only
+  the rise above `lastSyncedGrantCoins` that the claim has not paid. The two
+  calendars differ (8pm and 8am in Brisbane are one UTC day), so an answer can
+  be last night's grant again, worth nothing, or a streak started over: laid
+  over the claim, as it used to be, it showed "+50" and paid 0. It waits five
+  seconds for an answer and pays without one, and a late one is only noted.
+  `parseCoinGrant` turns away a receipt with a chosen amount, a missing period
+  or a purse past `GRANT_PURSE_CAP`, and an explicit refusal pays nothing.
+  `DAILY_TABLE`, `MORNING_COINS` and `DOUBLER_GEMS` in `coinGrants.js` mirror the SQL's numbers, and
   `coinGrantSql.test.js` fails if they drift.
 - **The save is corrected on the way in**
   (`20261215200000_server_save_economy.sql`, `20261222120000_save_allowance.sql`;
@@ -1599,7 +1621,9 @@ board deals itself now opens a ticket with no locked deal
 stay the latest row and the account would write nothing. A fallback win is a
 pack-win (`record_pack_win`); the ranking still goes through
 `sync_battle_result`. The table does not wait on that ticket; the account
-report does. `src/lib/houseSim.js`
+report does. Play Again while the last verified result is still sending skips
+the new deal's ticket so that send is not closed; the fallback ticket then
+waits until that send has paid, and the account report waits with it. `src/lib/houseSim.js`
 (`node scripts/house-sim.mjs [fights] [seed0]`) plays seeded fights on the real
 house engine with two scripted policies and prints win rates by difficulty;
 `houseSim.test.js` keeps the new-player Easy win rate from falling back under
@@ -1939,7 +1963,10 @@ its figures held to `src/lib/pvp/timing.js` and the `pvp_rate` windows in the SQ
 by `pubLines.test.js`. PubBrawl must not import GameBoard: it is its own lazy
 chunk. On opening, `pvp-queue` `status` gives back a seat this account already
 has, in the queue or in a match; a finished match it names is remembered and never
-shown or paid again. The flag, "← Menu" and Back all go through `PubForfeit`, and
+shown or paid again. An invite link (`?pub=`) opens the pub on its table by itself,
+and so does a reload in the middle of a match: `src/lib/pubSeat.js` keeps the seat
+in sessionStorage, for this tab, this account and five minutes. Two players of one
+name are told apart on the table (`src/lib/pvp/lines.js`). The flag, "← Menu" and Back all go through `PubForfeit`, and
 leaving books what the table shows once the forfeit has been answered (an action on
 a match that has already ended answers `closed` with no view); a forfeit that gets
 no answer, or a page that is closed, books nothing on the device. The match lives in

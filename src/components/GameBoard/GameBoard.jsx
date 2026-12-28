@@ -27,9 +27,11 @@ import { PRACTICE, practiceResult } from '@/lib/practice';
 import { fatigueForEmptyDraw } from '@/lib/fatigue';
 import { applyMulligan, mulliganKeptLine, mulliganOpponentDeck, mulliganOpponentLine, mulliganSwapLine } from '@/lib/mulligan';
 import { MODIFIERS, liveNightlyStreak, nightlyReturn } from '@/lib/dailyFight';
-import { syncBattleResult, syncPlayerLevel } from '../../utils/supabaseClient';
+import { syncPlayerLevel } from '../../utils/supabaseClient';
 import { closeRewardTicket, syncPackWin } from '@/lib/packSync';
-import { armFallbackTicket, armRewardTicket, createRewardSlot, settleRewardTicket } from '@/lib/rewardTicket';
+import {
+  armFallbackTicket, armRewardTicket, createRewardSlot, endsWithin, SEND_FIRST_MS, settleRewardTicket,
+} from '@/lib/rewardTicket';
 import { applyHouseIntent, createHouseFight, walkAwayLog } from '@/lib/houseBattle';
 import { capSwings, difficultyProfile, engineFromDeal, fatigueDue, HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
 import { consumeHouseDeal, issueFallbackHouseTicket, requestVerifiedHouseDeal, verifyHouseResult } from '@/lib/houseClient';
@@ -60,9 +62,8 @@ import NightlyShare from '../NightlyShare';
 import { beginHouseTape, compileTape, noteHouse, takeHouseTape } from '@/lib/replay/houseTape';
 import { packHouseLog } from '@/lib/replay/codec';
 import { openReplay, saveReplay } from '@/lib/replay/client';
-import {
-  clearPendingBattleSync, readPendingBattleSync, rememberPendingBattleSync,
-} from '@/lib/pendingBattleSync';
+import { flushPendingReports, reportAccountFight, snapshotBattles } from '@/lib/fightReport';
+import { newFightId } from '@/lib/pendingBattleSync';
 import FlavorLine from '../FlavorLine';
 import LeaveBattleDialog from './LeaveBattleDialog';
 import BarTab, { REWARD_BEATS } from './BarTab';
@@ -719,34 +720,34 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const rewardRef = useRef(createRewardSlot());
   // Set only when the server locked a seed. The legacy deal leaves it null.
   const fightRef = useRef(null);
-  // One account report per fight. Play Again and a late ticket must not send
-  // the same result twice, and a wait that outlives the tab is flushed later.
-  const accountSyncSentRef = useRef(false);
+  // The fight being played. Each deal gets its own id, so a late ticket or a
+  // Play Again cannot mark the next fight as already reported.
+  const fightIdRef = useRef(null);
   // A fight the board dealt itself opens its unlocked ticket after the table
   // starts. The account report writes nothing while the latest ticket still
-  // holds a locked deal, and that call is not retried.
+  // holds a locked deal, and a successful RPC is not proof that it counted.
   const syncAccountBattleResult = (won, damageDealt, healingDone, coinsEarned, failLabel, after) => {
     const owner = useGameStore.getState().ownerUserId;
-    const payload = { won, damageDealt, healingDone, coinsEarned, owner };
+    const fight = rewardRef.current.current;
+    const verified = Boolean(fightRef.current?.ticketId);
+    const fightId = fight?.id || fightIdRef.current || newFightId();
+    fightIdRef.current = fightId;
+    if (fight?.accountSent) {
+      after?.();
+      return;
+    }
+    if (fight) fight.accountSent = true;
+    const payload = {
+      fightId, won, damageDealt, healingDone, coinsEarned, owner, verified,
+      battlesBefore: fight?.battlesBefore ?? null,
+    };
     const send = () => {
-      if (accountSyncSentRef.current) return;
-      accountSyncSentRef.current = true;
-      clearPendingBattleSync();
-      syncBattleResult(won, damageDealt, healingDone, coinsEarned, owner)
-        .catch((err) => console.error(failLabel, err));
+      reportAccountFight(payload, null).catch((err) => console.error(failLabel, err));
       after?.();
     };
-    if (!fightRef.current?.ticketId) {
-      const fight = rewardRef.current.current;
-      if (fight?.takeId()) {
-        send();
-        return;
-      }
-      if (fight?.ready) {
-        rememberPendingBattleSync(payload);
-        fight.ready.then(send, send);
-        return;
-      }
+    if (!verified && fight?.ready && !fight.takeId()) {
+      fight.ready.then(send, send);
+      return;
     }
     send();
   };
@@ -844,20 +845,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     return () => {
       timeouts.forEach(clearTimeout);
     };
-  }, []);
-
-  // A tab that closed while the fallback ticket was still opening left the
-  // account report on the device. Send it now that this board is up again.
-  useEffect(() => {
-    const pending = readPendingBattleSync();
-    if (!pending) return undefined;
-    let live = true;
-    syncBattleResult(
-      pending.won, pending.damageDealt, pending.healingDone, pending.coinsEarned, pending.owner,
-    ).then((ok) => {
-      if (live && ok) clearPendingBattleSync();
-    }).catch(() => {});
-    return () => { live = false; };
   }, []);
 
   // Game state
@@ -1572,7 +1559,21 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     (async () => {
     barRef.current = { playerCut: 0, opponentCut: 0, playerTab: 0, opponentTab: 0 };
     fightRef.current = null;
-    accountSyncSentRef.current = false;
+    fightIdRef.current = newFightId();
+    // A report an earlier fight left behind goes before this deal, because the
+    // account writes nothing while its latest ticket holds a locked deal. It
+    // is not waited for longer than the last fight's own result would be. One
+    // that is still going then may yet open its ticket, which would close a
+    // locked one, so this fight asks for none and the board deals its own. A
+    // brawl cannot do without its lock: the report waits for a house fight.
+    let reportsDone = true;
+    if (!practiceRef.current && !brawlRef.current) {
+      const pendingOwner = useGameStore.getState().ownerUserId;
+      reportsDone = await endsWithin(flushPendingReports(pendingOwner, {
+        openTicket: () => issueFallbackHouseTicket('house', pendingOwner),
+      }), SEND_FIRST_MS);
+    }
+    if (cancel) return;
     // A recording left over goes first. Only a finished battle takes its own,
     // so one that was left, taken away or stranded is still there, and a fight
     // the server deals starts none: it would add its plays to the old one and
@@ -1590,13 +1591,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       issued = await armRewardTicket(
         rewardRef.current,
         practiceRef.current ? 'practice' : 'house',
-        () => requestVerifiedHouseDeal({
+        () => (reportsDone ? requestVerifiedHouseDeal({
           kind: practiceRef.current ? 'practice' : 'house',
           player_ids: committed.map((card) => card.id),
           difficulty: aiDifficulty,
           rule: ruleNow.id,
           nightly: dailyRef.current?.key || null,
-        }, ownerUserId),
+        }, ownerUserId) : null),
       );
     } else if (brawlSpec.matchId) {
       issued = await armRewardTicket(
@@ -1714,10 +1715,17 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // otherwise stay the latest row, and the account would write nothing.
     // The table does not wait on that ticket; settlement does.
     if (!brawlSpec) {
+      const fight = rewardRef.current.current;
       armFallbackTicket(
         rewardRef.current,
         () => issueFallbackHouseTicket(practiceRef.current ? 'practice' : 'house', ownerUserId),
-      );
+      )
+        // How many fights the account has on its books before this one: what
+        // tells a counted report from one the server let drop. Read once the
+        // last fight's own result is in. A fight the server deals has no use
+        // for it, and no fight waits for it.
+        .then(() => snapshotBattles(ownerUserId))
+        .then((n) => { if (fight) fight.battlesBefore = n; });
     }
     // No locked deal. A saved deck is piloted at normal on the live engine
     // (version 2: energy, fatigue onset, and the swing cap below), whatever
@@ -3242,7 +3250,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     abandonRewardsRef.current = null;
     abandonWonRef.current = false;
     strandedRef.current = false;
-    accountSyncSentRef.current = false;
+    fightIdRef.current = null;
     setReplayId(null);
     setReplayLog(null);
 

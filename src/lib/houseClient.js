@@ -7,7 +7,8 @@
 
 import { supabase } from '@/utils/supabaseClient';
 import {
-  endsWithin, HOUSE_QUEUE_KEY, houseRewardsWaiting, maySendResult, readHouseQueue, REWARD_RETRY_MS, SEND_FIRST_MS,
+  endsWithin, HOUSE_QUEUE_KEY, houseRewardsWaiting, maySendResult, readHouseQueue,
+  REWARD_RETRY_MS, SEND_FIRST_MS, unpaidHouseRewardsWaiting,
 } from '@/lib/rewardTicket';
 import { claimVerifiedFightBonus } from '@/lib/coinGrantClient';
 import { sessionIsFor } from '@/lib/gemCharge';
@@ -23,6 +24,10 @@ const retryWait = (tries) => Math.min(REWARD_RETRY_MS * 2 ** (tries - 1), RETRY_
 
 // How long the board waits for its deal. It is an empty table until then.
 export const DEAL_WAIT_MS = 8000;
+// How long a fallback ticket waits for a late deal or an unpaid verified
+// result. Unbounded waits hung the next fight's report; issuing sooner lets
+// the late invoke close the fallback as a loss.
+export const FALLBACK_CLOSE_MS = 15_000;
 
 let inflight = null;
 // House deals the board stopped waiting for. The invoke can still lock a
@@ -123,9 +128,10 @@ async function closeIssued(ticket, forUserId) {
 /**
  * Close every house deal that arrived after the board gave up waiting.
  * The fallback fight is not that deal, so those tickets must not stay the
- * latest locked row. The wait is unbounded: issuing a fallback ticket while
- * the original invoke is still in flight lets that invoke close the fallback
- * as a loss and lock a newer deal on top.
+ * latest locked row. Issuing a fallback ticket while the original invoke is
+ * still in flight lets that invoke close the fallback as a loss and lock a
+ * newer deal on top, so this waits; the wait is bounded, and a hang past it
+ * leaves the late deal on the list for the next try.
  */
 export async function closeLateHouseDeals(forUserId = null) {
   const pending = [];
@@ -135,9 +141,30 @@ export async function closeLateHouseDeals(forUserId = null) {
     return false;
   });
   for (const row of pending) {
+    const arrived = await endsWithin(row.promise.catch(() => null), FALLBACK_CLOSE_MS);
+    if (!arrived) {
+      lateDeals.push(row);
+      continue;
+    }
     const issued = await row.promise.catch(() => null);
     await closeIssued(issued, forUserId);
   }
+}
+
+// Each try is a replay on the server, and the usual reason to wait is that the
+// last fight was over inside the floor, so the tries are spaced out.
+async function waitForUnpaidHouseRewards(forUserId) {
+  const started = Date.now();
+  let wait = 500;
+  while (unpaidHouseRewardsWaiting(forUserId)) {
+    await flushHouseRewards({ force: true });
+    if (!unpaidHouseRewardsWaiting(forUserId)) return true;
+    if (Date.now() - started >= FALLBACK_CLOSE_MS) return false;
+    const pause = wait;
+    await new Promise((resolve) => { setTimeout(resolve, pause); });
+    wait = Math.min(wait * 2, 4000);
+  }
+  return true;
 }
 
 async function openUnlockedTicket(kind, forUserId) {
@@ -159,9 +186,18 @@ async function openUnlockedTicket(kind, forUserId) {
  * sync_battle_result writes nothing. A win on this ticket is a pack-win
  * (`record_pack_win`); the player's wins, streak and coins still go through
  * `sync_battle_result`, which now sees an unlocked latest row.
+ *
+ * An unpaid verified result is sent first. Issuing while that ticket is
+ * still open would close it as a loss. If that send is still hanging when
+ * the wait ends, no ticket is opened this time: the report stays on the
+ * device.
  */
 export async function issueFallbackHouseTicket(kind, forUserId = null) {
   await closeLateHouseDeals(forUserId);
+  if (lateDeals.some((row) => !forUserId || !row.forUserId || row.forUserId === forUserId)) {
+    return null;
+  }
+  if (!(await waitForUnpaidHouseRewards(forUserId))) return null;
   return openUnlockedTicket(kind, forUserId);
 }
 

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mail, Send, LoaderCircle } from 'lucide-react';
 import { supabase } from '../utils/supabaseClient';
-import { AuthAlert, AuthField, AUTH_ACTION, AUTH_TEXT_BUTTON as TEXT_BUTTON, CheckEmailPanel } from './AuthField';
+import { AuthAlert, AuthField, AUTH_ACTION, AUTH_TEXT_BUTTON as TEXT_BUTTON, AUTH_WAIT_MS, CheckEmailPanel } from './AuthField';
+import { endsWithin } from '@/lib/rewardTicket';
 import { resetRequestOutcome, RESEND_COOLDOWN_MS } from '@/lib/passwordRecovery';
 
 /**
@@ -48,9 +49,11 @@ const ForgotPassword = ({ email, onEmailChange, onBack }) => {
     setOffline(false);
     let error = null;
     try {
-      ({ error } = await supabase.auth.resetPasswordForEmail(target, { redirectTo: window.location.origin }));
+      const asked = supabase.auth.resetPasswordForEmail(target, { redirectTo: window.location.origin });
+      if (!await endsWithin(asked, AUTH_WAIT_MS)) throw new Error('no answer');
+      ({ error } = await asked);
     } catch {
-      // A throw is a request that never got an answer.
+      // A throw is a request that never got an answer, or not in time.
       error = { name: 'AuthRetryableFetchError' };
     } finally {
       sendingRef.current = false;

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CircleAlert } from 'lucide-react';
 import { FOCUS_OUTLINE, FOCUS_RING } from '@/lib/focus';
 
@@ -38,6 +38,10 @@ export const AUTH_TEXT_BUTTON =
   'aria-disabled:no-underline aria-disabled:cursor-not-allowed aria-disabled:hover:text-plush-300 ' +
   FOCUS_RING;
 
+// How long an account request is waited for before the form is the player's
+// again: a server that never answers used to hold its buttons for good.
+export const AUTH_WAIT_MS = 15_000;
+
 // While a request runs the buttons are disabled, but only the idle one dims:
 // the one doing the work stays lit, with its spinner, so it reads as busy
 // rather than broken.
@@ -46,12 +50,13 @@ export const busyLook = (loadingAction, which) =>
 
 /**
  * What a request on the account screens came back with, said where the
- * player is looking (under the form's buttons) and announced (role=alert).
- * The reset form's network failure, and sign-in and sign-up's answers, which
- * used to be toasts that were gone in five seconds.
+ * player is looking and announced (role=alert): under the reset form's
+ * button, and beside the password for sign-in and sign-up. Those used to be
+ * toasts that were gone in five seconds, and then a line at the foot of the
+ * card, which on a phone was below the screen.
  */
-export const AuthAlert = ({ id, children }) => (
-  <p id={id} role="alert" className="mt-4 flex items-start justify-center gap-1.5 text-sm text-red-200">
+export const AuthAlert = ({ id, className = 'mt-4 justify-center', children }) => (
+  <p id={id} role="alert" className={`flex items-start gap-1.5 text-sm text-red-200 ${className}`}>
     <CircleAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-red-300" strokeWidth={2.4} />
     <span>{children}</span>
   </p>
@@ -82,16 +87,44 @@ export const CheckEmailPanel = ({ children, onBack, footer = null }) => {
   );
 };
 
+// A password's field ends where its Show button starts. Edge draws an eye of
+// its own in the same place.
+const PASSWORD_FIELD = `${AUTH_FIELD.replace('pr-4', 'pr-[4.5rem]')} [&::-ms-reveal]:hidden`;
+
 /**
  * A labelled field with its icon set into the left of the well. The label
- * sits above it, set in label-caps, and is the field's accessible name.
+ * sits above it, set in label-caps, and is the field's accessible name. A
+ * password carries a Show button: it is typed blind on a phone, once, and a
+ * slip in a new one locks its player out at the next visit.
  */
-export const AuthField = ({ id, label, icon: Icon, inputRef, className = 'mb-5', ...input }) => (
-  <>
-    <label htmlFor={id} className="block label-caps text-plush-300 mb-2">{label}</label>
-    <div className={`relative ${className}`}>
-      <Icon aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-plush-300" strokeWidth={2} />
-      <input id={id} ref={inputRef} className={AUTH_FIELD} {...input} />
-    </div>
-  </>
-);
+export const AuthField = ({ id, label, icon: Icon, inputRef, className = 'mb-5', type, ...input }) => {
+  const [shown, setShown] = useState(false);
+  const secret = type === 'password';
+  return (
+    <>
+      <label htmlFor={id} className="block label-caps text-plush-300 mb-2">{label}</label>
+      <div className={`relative ${className}`}>
+        <Icon aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-plush-300" strokeWidth={2} />
+        <input
+          id={id}
+          ref={inputRef}
+          type={secret && shown ? 'text' : type}
+          className={secret ? PASSWORD_FIELD : AUTH_FIELD}
+          {...(secret ? { autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } : {})}
+          {...input}
+        />
+        {secret && (
+          <button
+            type="button"
+            aria-controls={id}
+            aria-label={`${shown ? 'Hide' : 'Show'} ${label.toLowerCase()}`}
+            onClick={() => setShown(!shown)}
+            className={`absolute right-0.5 top-0.5 inline-flex h-11 min-w-14 items-center justify-center rounded-[10px] px-2 text-xs font-semibold text-brass-200 hover:text-white ${FOCUS_RING}`}
+          >
+            {shown ? 'Hide' : 'Show'}
+          </button>
+        )}
+      </div>
+    </>
+  );
+};

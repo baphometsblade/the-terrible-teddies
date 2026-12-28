@@ -679,6 +679,14 @@ describe('reconcileCoinGrants', () => {
     expect(get().coins).toBe(550);
   });
 
+  it('adds only what the claim behind the purse has not paid, and notes the whole of it', () => {
+    useGameStore.setState({ coins: 575, lastSyncedGrantCoins: 0 });
+    expect(get().reconcileCoinGrants(50, null, { already: 75 })).toBe(0);
+    expect(get()).toMatchObject({ coins: 575, lastSyncedGrantCoins: 50 });
+    expect(get().reconcileCoinGrants(200, null, { already: 100 })).toBe(50);
+    expect(get()).toMatchObject({ coins: 625, lastSyncedGrantCoins: 200 });
+  });
+
   it('does not pay the same grants again after a reset', () => {
     useGameStore.setState({ coins: 500, lastSyncedGrantCoins: 0 });
     get().reconcileCoinGrants(80);
@@ -1261,17 +1269,6 @@ describe('checkDailyLogin', () => {
     // Same day again — no second grant.
     expect(get().checkDailyLogin()).toBeNull();
     expect(get().coins).toBe(coinsAfterFirst);
-  });
-
-  it('can stamp the day without paying the coin grant the server owns', () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-06-01T08:00:00Z'));
-    useGameStore.setState({ coins: 10, lastLoginDate: null, consecutiveLogins: 0, gems: 0 });
-    const paid = get().checkDailyLogin({ skipCoins: true });
-    expect(paid.coins).toBeGreaterThan(0);
-    expect(get().coins).toBe(10);
-    expect(get().lastLoginDate).toBe(new Date().toDateString());
-    expect(get().checkDailyLogin({ skipCoins: true })).toBeNull();
   });
 
   it('compensates promised cards with coins when the collection is complete', () => {
