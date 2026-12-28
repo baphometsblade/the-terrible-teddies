@@ -553,7 +553,10 @@ behind the door, and none of them is on the landing's or the door's first paint
 door. The hero (wordmark, line, button, an empty table) is in the entry chunk;
 the drawn fight on the table, the three steps, what is in the box and the second
 way in are the lazy `landing/LandingTour.js`, which lands in room kept for it so
-nothing moves, and the page is whole without it. Its bears are drawn
+nothing moves, and the page is whole without it. Once that has settled and the
+browser is idle, or as the button is pressed or focused, the page fetches the
+door's chunk (`warmTheDoor`) and nothing behind it, so the press opens the door
+and not a loading screen. Its bears are drawn
 (`landing/bears.jsx`), never card art, and it names three cards only, picked
 because their names are clean (`CAST` in `landing/copy.js`; `landing.test.js` fails
 on a fourth). Its title never
@@ -652,7 +655,7 @@ now, and the door carries its own.
   run, because `ErrorBoundary` sits outside the door and a device that was
   turned away would otherwise report itself. What it does *not* hold back: the
   account client and the game's code. `GameShell`, the `supabase` chunk it
-  imports and `App` are fetched while the door is up, and at once for a device
+  imports and `App` are fetched once the door is here, and at once for a device
   that has passed, so supabase-js restores or refreshes a stored session at
   import then, before the answer. `?action=` and a password-recovery link
   survive the door (authLanding and supabase-js read the address at module load;
@@ -660,14 +663,17 @@ now, and the door carries its own.
   still shows the set-password panel). The crash screen's "Clear Data" keeps
   the door record (`ErrorBoundary.handleClearData`).
 - **The shell and the game are two chunks behind the gate, fetched together.**
-  While the door is up (state `ask`, never under test) DoorGate starts fetching
-  `GameShell` and `App` (`warmTheGame`), so both are usually parsed before the
+  At the door (state `ask`, never under test) DoorGate starts fetching
+  `GameShell` and `App` (`warmTheGame`) as soon as the door's own chunk has
+  settled, never beside it, so both are usually parsed before the
   swing ends; a stored pass starts the same two fetches as DoorGate itself is
   evaluated (not under test either). The shell still renders `App` itself, but
   left to ask for it only then, the answer at the door waited on a second round
   trip (`e2e/door.spec.js`, "no ceremony at all", holds the hand-over to 700 ms).
   A declined device fetches none of the door, the shell and the game, and the
-  public landing, which stands in front of all of this, fetches none of them.
+  public landing, which stands in front of all of this, fetches the door alone.
+  DoorGate draws a door it already holds directly (`doorInHand`): `React.lazy` is
+  a tick behind even then, and that tick is a loading screen.
 - **SFW until let in.** DoorGate sets `html[data-content]` before its children
   render (`contentMode`): `nsfw` only for a pass, `sfw` for the landing, the
   swing, a decline, the legal pages and the staff desk. While it is `sfw`
@@ -2339,12 +2345,12 @@ its way. `index.html` preloads one chunk, `react`: `modulePreloadDeps` in
 preload list drops the `sentry`, `web-vitals` and `webVitals` chunks (all fetched
 on demand) and keeps the rest, so the shell's `supabase` chunk still starts with
 the shell. A device with no answer at the door starts fetching the shell and the
-game while the door is on screen (`DoorGate`, `warmTheGame`, state `ask`, not
+game once the door's chunk is here (`DoorGate`, `warmTheGame`, state `ask`, not
 under test); a stored pass starts the same two fetches as `DoorGate` is
 evaluated (not under test either), so both are requested at once and
 `BootScreen` covers the wait; a declined device fetches none of the door, the
-shell and the game, and the public landing fetches none of them, since the shell
-once delayed its first paint. The door asks for `App` as well as the shell
+shell and the game, and the public landing fetches only the door, once it is idle
+(`public-meta.spec.js`), since the shell once delayed its first paint. The door asks for `App` as well as the shell
 because, left to the shell, the game was a second round trip behind the answer
 at the door; with both asked for from the entry, the modules the two share (the
 account hook, `useSupabaseAuth.js`, among them) are a chunk of their own,

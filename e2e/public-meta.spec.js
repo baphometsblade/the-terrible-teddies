@@ -210,13 +210,48 @@ test.describe('the front page', () => {
     expect(axe.violations, axe.violations.map((v) => v.id).join(', ')).toEqual([]);
   });
 
-  test('carries no card art and none of the game', async ({ page }) => {
+  // The door is what the button opens, so its code is fetched once the page is
+  // finished and idle. Asked for on the press, it put a loading screen over the
+  // page for a second or more on a phone.
+  test('has the door ready before its button is pressed, and carries no card art and none of the game', async ({ page }) => {
     const asked = [];
     page.on('request', (r) => asked.push(r.url()));
     await openLanding(page);
+    await expect.poll(() => asked.some((url) => /TheDoor/.test(url)), SLOW).toBe(true);
     await page.locator('footer').scrollIntoViewIfNeeded();
     await page.waitForLoadState('networkidle');
-    expect(asked.filter((url) => /\/cards\/|GameShell|\/App\.jsx|gameStore|TheDoor|supabase-js|\/sounds\//.test(url))).toEqual([]);
+    expect(asked.filter((url) => /\/cards\/|GameShell|\/App\.jsx|gameStore|supabase-js|\/sounds\//.test(url))).toEqual([]);
+    // Every heading the press puts on the page, however briefly.
+    await page.evaluate(() => {
+      window.headings = [];
+      new MutationObserver(() => {
+        const now = document.querySelector('#root h1')?.textContent;
+        if (window.headings.at(-1) !== now) window.headings.push(now);
+      }).observe(document.getElementById('root'), { childList: true, subtree: true });
+    });
+    await page.getByRole('button', { name: ENTER }).click();
+    await expect(page.getByRole('heading', { name: 'ID.', level: 1 })).toBeVisible(SLOW);
+    expect(await page.evaluate(() => window.headings)).toEqual(['ID.']);
+  });
+
+  // A press that beats the idle moment starts the fetch as the finger lands.
+  test('asks for the door as the button is pressed, when the page is not finished yet', async ({ page }) => {
+    const asked = [];
+    page.on('request', (r) => asked.push(r.url()));
+    await page.route('**/components/landing/**', () => {});
+    await stubSupabase(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+    const enter = page.getByRole('button', { name: ENTER });
+    await expect(enter).toBeVisible(SLOW);
+    await page.waitForTimeout(500);
+    expect(asked.filter((url) => /TheDoor/.test(url))).toEqual([]);
+    await enter.hover();
+    await page.mouse.down();
+    await expect.poll(() => asked.some((url) => /TheDoor/.test(url)), SLOW).toBe(true);
+    await expect(enter).toBeVisible();
+    await page.mouse.up();
+    await expect(page.getByRole('heading', { name: 'ID.', level: 1 })).toBeVisible(SLOW);
   });
 
   test('still has its way in when the drawn half never comes', async ({ page }) => {

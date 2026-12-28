@@ -4,6 +4,7 @@ import { FOCUS_OUTLINE } from '@/lib/focus';
 import { LANDING, PUBLIC_TITLE } from '@/lib/publicCopy';
 import { SCREEN_PAD } from '@/lib/safeArea';
 import { focusWhenReady } from '@/lib/screenFocus';
+import { warmTheDoor } from './DoorGate';
 
 const LINK = `inline-flex min-h-11 items-center underline underline-offset-4 decoration-brass-300/70 hover:decoration-brass-300 ${FOCUS_OUTLINE}`;
 
@@ -35,6 +36,21 @@ const PublicLanding = ({ onEnter }) => {
     return () => { live = false; stopFocus(); };
   }, []);
 
+  // The button opens the door and nothing else, so the door's chunk comes once
+  // this page is whole and the browser has nothing better to do. The game
+  // behind the door does not: it is several times the size, and whoever turns
+  // round here never needs it.
+  useEffect(() => {
+    if (tour === undefined) return undefined;
+    // Safari has no requestIdleCallback; there a short pause stands in for it.
+    if (!window.requestIdleCallback) {
+      const id = setTimeout(warmTheDoor, 400);
+      return () => clearTimeout(id);
+    }
+    const id = window.requestIdleCallback(warmTheDoor);
+    return () => window.cancelIdleCallback(id);
+  }, [tour]);
+
   return (
     <div className={`relative min-h-screen supports-[height:100dvh]:min-h-dvh overflow-x-clip bar-backdrop text-plush-100 ${SCREEN_PAD}`}>
       <div className="fixed inset-0 grain pointer-events-none" aria-hidden="true" />
@@ -51,6 +67,8 @@ const PublicLanding = ({ onEnter }) => {
             <p className="mx-auto mt-1 max-w-[26ch] text-balance font-display text-xl font-semibold leading-snug text-plush-100 sm:text-2xl lg:mx-0 lg:mt-3 lg:text-3xl">{LANDING.hook}</p>
             <button
               type="button"
+              onPointerDown={warmTheDoor}
+              onFocus={warmTheDoor}
               onClick={onEnter}
               className={`btn-brass mt-4 inline-flex h-14 w-full max-w-md items-center justify-center rounded-xl px-3 font-display text-base font-bold min-[360px]:text-lg lg:mt-8 ${FOCUS_OUTLINE}`}
             >

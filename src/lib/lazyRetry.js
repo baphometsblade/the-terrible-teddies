@@ -47,9 +47,10 @@ const siteAnswers = () => inTime(
 // dropped (webkit.org/b/270357), and Vite preloads every chunk a screen needs.
 // And until api/missing-asset.js answered for them, 404s went out with the
 // year-long cache of the files they stood in for, so a browser can still have a
-// name on file as missing that a rolled-back deploy brings back. Fetching each one again clears both; the ones that did arrive
-// come out of the cache. One that is late is let go of as well as given up on:
-// still in flight, it would hold up the next request for the same file.
+// name on file as missing that a rolled-back deploy brings back. Fetching each
+// one again clears both; the ones that did arrive come out of the cache. One
+// that is late is let go of as well as given up on: still in flight, it would
+// hold up the next request for the same file.
 const refetchPreloads = async () => {
   const late = new AbortController();
   const { signal } = late;

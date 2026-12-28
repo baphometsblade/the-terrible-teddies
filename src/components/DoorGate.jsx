@@ -33,7 +33,7 @@ import DoorDeclined from './DoorDeclined';
 // tutorial, no sign-in screen and no analytics (below). The game shell
 // (the account client, the store, the menu) is its own chunk. It is not on
 // the public landing: that screen does not need it, and downloading it
-// there delayed first paint. It starts when the door is on screen, or
+// there delayed first paint. It starts once the door's own chunk is here, or
 // immediately when this device has already passed, so a returning player
 // fetches it as the entry evaluates rather than after a click. Evaluating
 // it is what notes a recovery link: auth.jsx reads the address at module
@@ -41,7 +41,15 @@ import DoorDeclined from './DoorDeclined';
 // marker, so a reload at the door still offers the set-password panel
 // (e2e/password-reset.spec.js). The query string is never touched, so
 // ?action= is still in the address for App to find once the game is up.
-const loadDoor = () => import('./TheDoor');
+//
+// `doorInHand` is the scene once it has come. React.lazy is a tick behind even
+// for a chunk that is already here, and for that tick the boot screen stood
+// between the front page's button and the door.
+let doorInHand = null;
+const loadDoor = () => import('./TheDoor').then((scene) => {
+  doorInHand = scene.default;
+  return scene;
+});
 const TheDoor = lazyRetry(loadDoor, { patient: true });
 
 // One door for the page: it holds the answer a blocked localStorage cannot.
@@ -49,7 +57,7 @@ const door = createDoor();
 
 // The account client and the game. Not a static import: that put supabase-js
 // on the landing's critical path. A stored pass starts the download as this
-// module evaluates. The ask effect starts it once the door is up. Tests do
+// module evaluates. The ask effect starts it once the door is here. Tests do
 // not follow it.
 const loadGameShell = () => import('./GameShell');
 // The game itself is a further chunk behind the shell, which asks for it only
@@ -67,15 +75,14 @@ if (import.meta.env.MODE !== 'test' && door.read() === 'pass') {
   warmTheGame();
 }
 
-// Starts the chunk and the art on their way together, instead of the art
-// waiting for the scene to render before it is asked for. Only for a device
+// Starts the chunk on its way before the scene is rendered: here, and on the
+// front page while the player reads it (PublicLanding), where asking for it on
+// the press meant a loading screen in front of the door. Only for a device
 // that is going to see the door; a failure here says nothing, because the
 // render's own import reports it.
 // The chunk only. Card art stays out until a pass: the ask screen is SFW,
 // and a cropped bear portrait is still a card from the adult set.
-const warmTheDoor = () => {
-  loadDoor().catch(() => {});
-};
+export const warmTheDoor = () => loadDoor().then(() => {}, () => {});
 
 const DoorGate = ({ children }) => {
   // Analytics are asked for, and crash reporting started, once the door has let
@@ -111,14 +118,23 @@ const DoorGate = ({ children }) => {
     }
   }, [state]);
 
+  // Settled on the first render: another component in its place part way
+  // through would start the door, and its swing, over again.
+  const [Door] = useState(() => doorInHand ?? TheDoor);
+
   useEffect(() => {
-    if (state !== 'ask') return;
-    // The door is up, so the player is busy with it. Start the game chunk
-    // now, and it is usually parsed before the swing finishes. A fresh
-    // landing does not reach this: the door is not mounted until they ask
-    // to come in, so the first paint does not share its connection.
-    warmTheDoor();
-    if (import.meta.env.MODE !== 'test') warmTheGame();
+    if (state !== 'ask') return undefined;
+    // The door first: the game is several times its size, and side by side on
+    // a phone's connection it kept the player waiting for the door. Once the
+    // door is here the player is busy with it, and the game is usually parsed
+    // before the swing finishes. A fresh landing does not reach this: the
+    // gate is not mounted until they ask to come in, so the first paint does
+    // not share its connection.
+    let asking = true;
+    warmTheDoor().then(() => {
+      if (asking && import.meta.env.MODE !== 'test') warmTheGame();
+    });
+    return () => { asking = false; };
   }, [state]);
 
   // Two tabs can both be showing the door. When one declines, the other must
@@ -150,7 +166,7 @@ const DoorGate = ({ children }) => {
   if (state === 'declined') return <DoorDeclined />;
   return (
     <Suspense fallback={<BootScreen />}>
-      <TheDoor state={state} onPass={onPass} onDecline={onDecline} onOpened={onOpened} />
+      <Door state={state} onPass={onPass} onDecline={onDecline} onOpened={onOpened} />
     </Suspense>
   );
 };
