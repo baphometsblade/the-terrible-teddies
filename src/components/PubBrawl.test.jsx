@@ -59,6 +59,7 @@ vi.mock('@/lib/social/victoryCard', async (importOriginal) => ({
 vi.mock('./pub/pubBook', () => ({ takeMatch: () => true }));
 
 import { cardsFor } from '@/lib/pvp/decks';
+import { GIVE_UP_MS } from '@/lib/pvp/client';
 import { applyIntent, createMatch, projectFor } from '@/lib/combat/engine';
 import PubBrawl from './PubBrawl';
 import { INVITE, QUEUE_LOST, QUEUE_STUCK, TABLE } from './pub/pubLines';
@@ -740,7 +741,7 @@ describe('PubBrawl layout', () => {
       vi.useFakeTimers();
       try {
         await fetching();
-        await act(async () => { await vi.advanceTimersByTimeAsync(15_100); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(GIVE_UP_MS + 100); });
         expect(stage()).toBe('lobby');
         await press('Take a stool');
         expect(stage()).toBe('queue');
@@ -789,7 +790,7 @@ describe('PubBrawl layout', () => {
       await draw(props);
       await act(async () => { await vi.advanceTimersByTimeAsync(10); });
       await press('Take a stool');
-      await act(async () => { await vi.advanceTimersByTimeAsync(15_100); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(GIVE_UP_MS + 100); });
       expect(host.textContent).toContain(TABLE.unsent);
     };
     beforeEach(() => { vi.useFakeTimers(); });

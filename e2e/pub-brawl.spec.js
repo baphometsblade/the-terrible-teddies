@@ -332,6 +332,20 @@ test('a reload in the middle of a match goes straight back to the table', async 
   await page.context().close();
 });
 
+test('a page that closes in the queue takes its player off the stool', async ({ browser }) => {
+  const bar = room();
+  const page = await seat(browser, bar);
+  await enterPub(page);
+  await button(page, 'Take a stool').click();
+  await stage(page, 'queue');
+  expect(bar.queued()).toEqual([A]);
+  // The event a close raises. Playwright now and then loses the keepalive
+  // request of a page that has really gone (cloud-save.spec.js).
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false })));
+  await expect.poll(() => bar.queued()).toEqual([]);
+  await page.context().close();
+});
+
 // Every stage at every size it has to work at: nothing runs off the side,
 // every control has 44 pixels for a finger both ways, and axe has no complaint.
 const SIZES = [

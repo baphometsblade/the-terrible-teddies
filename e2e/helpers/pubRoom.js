@@ -116,6 +116,8 @@ export function room({ turnMs = 60_000, seed = 9 } = {}) {
       publish();
     },
     invites,
+    /** Who is in the queue, by account. */
+    queued: () => queue.map((row) => row.user),
     handle(user, name, body) {
       if (name === 'pvp-queue' && body.op === 'leave') {
         const at = queue.findIndex((row) => row.user === user);

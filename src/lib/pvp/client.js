@@ -6,32 +6,83 @@
 import { RealtimeClient } from '@supabase/realtime-js';
 import { supabase, supabaseAnonKey, supabaseUrl } from '../../utils/supabaseClient.js';
 import {
-  LIVE_POLL_MS, POLL_MS, QUEUE_LIVE_POLL_MS, QUEUE_POLL_MS, pollDelay,
+  GIVE_UP_MS, LIVE_POLL_MS, POLL_MS, QUEUE_LIVE_POLL_MS, QUEUE_POLL_MS, pollDelay,
 } from './timing.js';
 
 export {
-  LIVE_POLL_MS, POLL_MS, QUEUE_LIVE_POLL_MS, QUEUE_POLL_MS, pollDelay,
+  GIVE_UP_MS, LIVE_POLL_MS, POLL_MS, QUEUE_LIVE_POLL_MS, QUEUE_POLL_MS, pollDelay,
 };
 
-export async function pvpPost(name, body) {
-  const { data } = await supabase.auth.getSession();
-  const token = data.session?.access_token;
-  if (!token) return { ok: false, error: 'auth' };
-  try {
-    const response = await fetch(`${supabaseUrl}/functions/v1/${name}`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        apikey: supabaseAnonKey,
-        authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify(body || {}),
-    });
-    const payload = await response.json().catch(() => ({ ok: false, error: 'server' }));
-    return payload && typeof payload === 'object' ? payload : { ok: false, error: 'server' };
-  } catch {
-    return { ok: false, error: 'unreachable' };
+const unreachable = () => ({ ok: false, error: 'unreachable' });
+
+// The token the last request went out with, for the one request that cannot
+// wait to be told (leaveOnTheWayOut).
+let lastToken = '';
+
+const request = (name, body, options) => fetch(`${supabaseUrl}/functions/v1/${name}`, {
+  method: 'POST',
+  headers: {
+    'content-type': 'application/json',
+    apikey: supabaseAnonKey,
+    authorization: `Bearer ${lastToken}`,
+  },
+  body: JSON.stringify(body || {}),
+  ...options,
+});
+
+async function answerTo(name, body, signal) {
+  const { data, error } = await supabase.auth.getSession();
+  lastToken = data.session?.access_token || '';
+  if (!lastToken) {
+    // Still signed in: the session ran out, and the line was too bad to renew it.
+    return error?.name === 'AuthRetryableFetchError' ? unreachable() : { ok: false, error: 'auth' };
   }
+  // The caller has been told by now that nothing went, so nothing does.
+  if (signal.aborted) return unreachable();
+  const response = await request(name, body, { signal });
+  const payload = await response.json().catch(() => null);
+  if (typeof payload?.ok === 'boolean') return payload;
+  // Every function says `ok`. What does not is the platform in front of them,
+  // turning a session away or with no function to hand the request to, and its
+  // words are for whoever runs the place.
+  return { ok: false, error: response.status === 401 || response.status === 403 ? 'auth' : 'server' };
+}
+
+/**
+ * Ask one of the pub's functions. Always answers, and never throws: a request
+ * that hangs (a phone changing networks does it) is dropped after GIVE_UP_MS,
+ * because whoever asked waits for the answer before asking again.
+ */
+export async function pvpPost(name, body) {
+  const gone = new AbortController();
+  let clock;
+  const givenUp = new Promise((resolve) => {
+    clock = setTimeout(() => {
+      resolve(unreachable());
+      gone.abort();
+    }, GIVE_UP_MS);
+  });
+  try {
+    return await Promise.race([answerTo(name, body, gone.signal), givenUp]);
+  } catch {
+    return unreachable();
+  } finally {
+    clearTimeout(clock);
+  }
+}
+
+/**
+ * Give the stool up as the page goes. A page that is unloading has no time to
+ * read a session, and keepalive lets the browser finish the request after it;
+ * nobody is left to hear the answer. The bar lets go of a stool that is still
+ * waiting and of nothing else (pvp_leave_queue), so one that arrives after a
+ * rival has sat down costs nobody a match.
+ */
+export function leaveOnTheWayOut() {
+  if (!lastToken) return;
+  try {
+    request('pvp-queue', { op: 'leave' }, { keepalive: true }).catch(() => {});
+  } catch { /* the stool goes when nobody has been heard from for a while */ }
 }
 
 /** UUID that iOS 15 can build. randomUUID arrived in 15.4. */

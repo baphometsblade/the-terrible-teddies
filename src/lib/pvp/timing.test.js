@@ -1,12 +1,36 @@
 import { describe, expect, it } from 'vitest';
+import { latestFunction, migrations, sourceOf } from '../migrationSql.js';
 import {
-  LIVE_POLL_MS, POLL_MS, QUEUE_LIVE_POLL_MS, QUEUE_POLL_MS, WINDOW_EVERY_MS, pollDelay,
+  LIVE_POLL_MS, POLL_MS, QUEUE_HIDDEN_POLL_MS, QUEUE_LIVE_POLL_MS, QUEUE_POLL_MS, STOOL_STALE_MS, WINDOW_EVERY_MS, pollDelay,
 } from './timing.js';
 
 describe('pollDelay', () => {
-  it('asks nothing from a hidden tab, queued or seated', () => {
-    expect(pollDelay({ queued: true, hidden: true })).toBeNull();
+  it('asks nothing from a hidden tab that is seated or doing nothing', () => {
     expect(pollDelay({ inMatch: true, live: true, hidden: true })).toBeNull();
+    expect(pollDelay({ inMatch: true, queued: true, hidden: true })).toBeNull();
+    expect(pollDelay({ hidden: true })).toBeNull();
+  });
+
+  // The bar gives a stool to nobody it has not heard from (seen_at), and a tab
+  // that is only hidden is somebody. A browser lets a tab hidden for a while run
+  // its timers once a minute, on the minute: a wait of a whole minute would miss
+  // every other one.
+  it('keeps a hidden tab on its stool with a word about once a minute', () => {
+    expect(pollDelay({ queued: true, hidden: true })).toBe(QUEUE_HIDDEN_POLL_MS);
+    expect(pollDelay({ queued: true, live: true, hidden: true })).toBe(QUEUE_HIDDEN_POLL_MS);
+    expect(QUEUE_HIDDEN_POLL_MS).toBeGreaterThanOrEqual(45_000);
+    expect(QUEUE_HIDDEN_POLL_MS).toBeLessThan(60_000);
+  });
+
+  it('leaves room for four late minutes before the database calls the stool empty', () => {
+    const stale = /seen_at\s*(?:<|>=)\s*pg_catalog\.now\(\)\s*-\s*INTERVAL '(\d+) minutes'/g;
+    const minutes = (sql) => [...sql.matchAll(stale)].map((match) => Number(match[1]) * 60_000);
+    expect(minutes(latestFunction('pvp_claim_pairs').body)).toEqual([STOOL_STALE_MS]);
+    // pvp_timeout_due lives in the private schema, which latestFunction does not read.
+    const due = migrations().filter(({ sql }) => /FUNCTION private\.pvp_timeout_due\(\)\s+RETURNS/.test(sql)).at(-1).sql;
+    expect(minutes(due.slice(due.indexOf('FUNCTION private.pvp_timeout_due()')))).toEqual([STOOL_STALE_MS]);
+    expect(minutes(sourceOf('supabase/ops/pub_brawl_schedule.sql'))).toEqual([STOOL_STALE_MS]);
+    expect(STOOL_STALE_MS).toBeGreaterThanOrEqual(4 * 60_000);
   });
 
   it('polls the queue slowly with the socket up, faster without it, and never at the old 750 ms', () => {
