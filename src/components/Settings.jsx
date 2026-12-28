@@ -10,6 +10,7 @@ import { useGameStore } from '../stores/gameStore';
 import { supabase } from '../utils/supabaseClient';
 import { useDialog } from '@/hooks/useDialog';
 import { FOCUS_OUTLINE } from '@/lib/focus';
+import { DOUBLE_PRESS_MS, ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { Medallion, DialogClose } from '@/components/ui/game-chrome';
 import { describeReset } from '@/lib/resetSummary';
@@ -412,7 +413,7 @@ const Settings = ({ onClose }) => {
 
   const [signingOut, setSigningOut] = useState(false);
 
-  // Where the save is (src/lib/cloudSave.js), and the other save when two
+  // Where the save is (src/lib/cloudSave.js), and the other saves from when two
   // did not match. `switched` is said once a switch has happened.
   const cloud = useCloudSave();
   // Every phase but these reaches the account (offline and checking
@@ -420,9 +421,15 @@ const Settings = ({ onClose }) => {
   const onAccount = !['off', 'unavailable', 'too-large'].includes(cloud.phase);
   const resetSummary = describeReset(store, undefined, { onAccount });
   const [switched, setSwitched] = useState('');
-  const handleSwitch = () => {
-    const to = cloud.backup;
-    if (switchToBackupSave()) setSwitched(`Switched to the Level ${to.level} save. The one you had is now the other save.`);
+  const switchedAt = useRef(0);
+  const handleSwitch = ({ id, level }) => {
+    // The list changes under the finger: the second click of a double-click
+    // would switch again, to whichever save is in that place by then.
+    if (Date.now() - switchedAt.current < DOUBLE_PRESS_MS) return;
+    const several = cloud.backups.length > 1;
+    if (!switchToBackupSave(id)) return;
+    switchedAt.current = Date.now();
+    setSwitched(`Switched to the Level ${level} save. The one you had is ${several ? 'listed here now' : 'now the other save'}.`);
   };
 
   const dialogRef = useDialog(onClose);
@@ -669,22 +676,34 @@ const Settings = ({ onClose }) => {
                 label="Your progress"
                 description={describeSaveStatus(cloud)}
               />
-              {cloud.backup && (
+              {cloud.backups.length > 0 && (
                 <div className="border-t border-white/[0.06] px-3.5 py-3.5 sm:px-4">
-                  <div className="font-display font-bold leading-tight text-plush-100">Other save on this device</div>
-                  <div className="mt-0.5 text-[13px] leading-snug text-plush-300">
-                    Level {cloud.backup.level} · {cloud.backup.cards} cards · kept {formatSavedAt(cloud.backup.savedAt)}
+                  <div className="font-display font-bold leading-tight text-plush-100">
+                    {cloud.backups.length > 1 ? 'Other saves on this device' : 'Other save on this device'}
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleSwitch}
-                    className={`${ACTION} btn-glass mt-3`}
-                  >
-                    <ArrowLeftRight aria-hidden="true" className="h-4 w-4" strokeWidth={2.2} />
-                    Switch to this save
-                  </button>
+                  {/* Keyed by place, not by save: a switch changes what is in
+                      each place, and the button that was pressed keeps the focus. */}
+                  {cloud.backups.map((other, place) => (
+                    <div key={place} className={place > 0 ? 'mt-3.5' : 'mt-0.5'}>
+                      <div id={`other-save-${place}`} className="text-[13px] leading-snug text-plush-300">
+                        Level {other.level} · {other.cards} cards · kept {formatSavedAt(other.savedAt)}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleSwitch(other)}
+                        onKeyDown={ignoreKeyRepeat}
+                        aria-describedby={`other-save-${place}`}
+                        className={`${ACTION} btn-glass ${cloud.backups.length > 1 ? 'mt-1.5' : 'mt-3'}`}
+                      >
+                        <ArrowLeftRight aria-hidden="true" className="h-4 w-4" strokeWidth={2.2} />
+                        Switch to this save
+                      </button>
+                    </div>
+                  ))}
                   <p className="mt-2 text-xs leading-snug text-plush-300">
-                    Your current save becomes the other one, so you can switch back.
+                    {cloud.backups.length > 1
+                      ? 'Your current save takes its place here, so you can switch back.'
+                      : 'Your current save becomes the other one, so you can switch back.'}
                   </p>
                 </div>
               )}

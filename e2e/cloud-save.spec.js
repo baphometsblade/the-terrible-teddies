@@ -349,9 +349,12 @@ test('Sign Out sends the last change to the account before signing out', async (
 
 test('when this device and the account both moved, the other save is kept and can be switched to', async ({ page }) => {
   // This device was in step at rev 2, then played a little offline; the
-  // account has since gone much further on another device (rev 5).
+  // account has since gone much further on another device (rev 5), and has been
+  // paid for it: owed, that would be a send of its own beside the one counted.
   const { calls, row } = await boot(page, {
-    account: accountSave({ level: 12, totalBattles: 120 }),
+    account: accountSave({
+      level: 12, totalBattles: 120, completedAchievements: ['first_win', 'win_10', 'play_100', 'level_10', 'level_25'],
+    }),
     store: {
       // seasonKey and seasonXP have to be present. A levelled save with neither
       // is an unstamped Season 1 pass: past Season 1 the calendar pays the
@@ -399,6 +402,8 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }
         ...stampedOn(new Date()),
         seasonXP: 0,
         ownerUserId: SESSION.user.id, playerName: 'QA Bear', level: 3, totalBattles: 9, coins: 777,
+        // A card the account has not got: the notice at its longest.
+        ownedCards: [1, 2, 3, 4, 5, 6, 30, 31, 40, 41, 42, 150],
         tutorialCompleted: true, lastLoginDate: today(), cloudRev: 2, cloudSyncedHash: 'an-older-save',
       },
       // Time to open a dialog before the decision lands.
@@ -408,7 +413,7 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }
     const toast = page.locator('.toast-viewport > li').filter({ hasText: 'Two saves didn’t match' });
     await expect(toast).toBeVisible(SLOW);
     const description = toast.locator('.toast-description');
-    await expect(description).toContainText('in Settings if you want it back');
+    await expect(description).toContainText('with this device’s cards added. This device’s is in Settings if you want it back');
     expect(await description.evaluate((el) => el.scrollHeight - el.clientHeight), 'the notice is cut short').toBeLessThanOrEqual(1);
   });
 }

@@ -393,13 +393,30 @@ where the cloud-save chunk failed to load, and nowhere else.
    new save and nothing paid for, `isFreshSave`): take the account's.
 6. Both changed: keep the one with more progress (`progressOf`: lifetime XP,
    plus a won battle's XP per different card owned, plus one per battle; this
-   device's on a tie) and keep the other on this device as a backup Settings
-   can switch to.
+   device's on a tie), let it take over what only grows from the other, and
+   keep the other on this device as a backup Settings can switch to.
 
 A decision that takes the account's save (rule 4 or 5, or rule 6 when the
 account's has more progress), or keeps a backup (rule 6 either way), says so
 in one queued toast, however many refusals it takes to land; an in-step check
 or a plain send is silent.
+
+**What the kept save takes over (rule 6)** is `takeOver` in
+`src/lib/saveMerge.js`, pure: owned cards, the most stars of each, cosmetics,
+the sold flags, a running Doubler, this season's Premium Pass, and achievements.
+Coins, gems, XP and packs stay the kept save's own, because both sides earned
+theirs from one starting point and a sum would pay it twice. The claim ledgers
+follow: a reward the other save took in amounts stays claimable, while a Battle
+Pass tile or a login day whose card or cosmetic has just come across is marked
+claimed with it, and an achievement the merged save meets is left for the
+sign-in to pay, once. Nothing is taken over when `resetCount` differs.
+Before it, a card opened on the losing device was in the backup alone, and the
+next mismatch overwrote that. A new field that can only grow joins `takeOver`; a
+new reward that pays a card or a cosmetic needs its claim carried there.
+`BACKUPS_KEPT` (3) saves are kept per account, newest first; a fourth drops the
+oldest whose cards the kept save all holds, and a toast says so when none does.
+Settings lists them with their time (`useCloudSave`'s `backups`), and switching
+swaps, taking nothing over.
 
 Every write is a compare-and-swap on `rev`: a device that is behind is
 refused, re-reads, and decides again (three refusals in a row back off).
@@ -490,8 +507,9 @@ The rest are localStorage keys beside the save — `terrible-teddies-` +
 write old lineage back, since every tab writes the whole save),
 `cloud-synced:<uid>` (the last synced save, which rule 4 rolls forward; kept
 out so the save does not carry a copy of itself; with it, what the account's
-copy lacked), `cloud-sent:<uid>` (sends not answered yet), `backup:<uid>` and
-`parked:<uid>` (kept whenever the account has not got all of that save).
+copy lacked), `cloud-sent:<uid>` (sends not answered yet), `backup:<uid>` (the
+newest other save, in the shape of the days when there was one, with the ones
+before it in its `older`) and `parked:<uid>` (kept whenever the account has not got all of that save).
 `resetProgress` keeps the three in-save fields, so a reset
 reaches the account as an ordinary change rather than reading as a
 never-synced empty save that rule 5 would replace with the pre-reset one.
@@ -522,7 +540,10 @@ is playing the wiped save `bindToUser` left, and they opened on that. A
 device that has never synced this account stays on BootScreen meanwhile, so
 neither "Lv 1" nor Battle is offered on the wiped save.
 
-Unit: `cloudSave.test.js`, `cloudSave.firstDecision.test.js`. Browser:
+Unit: `cloudSave.test.js`, `cloudSave.firstDecision.test.js`,
+`saveMerge.test.js`, and `cloudSave.twoDevices.test.js`, which plays seeded
+evenings on two devices that go offline and checks that no card, achievement or
+cosmetic is lost and nothing is paid twice. Browser:
 `e2e/cloud-save.spec.js`, with the save RPCs stubbed as the migration defines
 them.
 
