@@ -4,7 +4,7 @@
 
 import { supabase } from '@/utils/supabaseClient';
 import { REWARD_RETRY_MS } from '@/lib/rewardTicket';
-import { askToCharge, sessionIsFor } from '@/lib/gemCharge';
+import { askToCharge, isRefusal, sessionIsFor } from '@/lib/gemCharge';
 
 // How long the player waits on one request for the roll. There are two, so a
 // pack opens within twice this whatever the connection does.
@@ -81,13 +81,13 @@ export const requestPackRoll = async (nonce, source, forUserId = null) => {
       // asked for now it would be booked for nothing.
       if (!waiting) return UNANSWERED;
       if (!sessionIsFor(sessionData?.session, forUserId)) return null;
-      const { data, error } = await supabase.rpc('settle_pack_open', {
+      const { data, error, status } = await supabase.rpc('settle_pack_open', {
         p_nonce: nonce,
         p_source: source,
       });
-      // A request that was dropped on the way has no code: the server may have
-      // rolled the pack all the same.
-      if (error) return error.code ? null : UNANSWERED;
+      // Lost on the way, or a gateway that gave up: the server may have rolled
+      // the pack all the same.
+      if (error) return isRefusal(status) ? null : UNANSWERED;
       return Array.isArray(data?.card_ids) ? data : null;
     } catch {
       return UNANSWERED;

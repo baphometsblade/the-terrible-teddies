@@ -1462,7 +1462,12 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   calendars differ (8pm and 8am in Brisbane are one UTC day), so an answer can
   be last night's grant again, worth nothing, or a streak started over: laid
   over the claim, as it used to be, it showed "+50" and paid 0. It waits five
-  seconds for an answer and pays without one, and a late one is only noted.
+  seconds for an answer and pays without one. The server may have made the grant
+  all the same, so what was paid goes on the mark at once (`noteGrantUnheard`):
+  a late answer has nothing to add, and the next day's purse, with both days in
+  it, does not pay the first one again. `{ unanswered: true }` from
+  `coinGrantClient.js` (a request lost on the way, a gateway that gave up) counts
+  the same; `null`, a call that was turned away, puts nothing on the mark.
   `parseCoinGrant` turns away a receipt with a chosen amount, a missing period
   or a purse past `GRANT_PURSE_CAP`, and an explicit refusal pays nothing.
   `DAILY_TABLE`, `MORNING_COINS` and `DOUBLER_GEMS` in `coinGrants.js` mirror the SQL's numbers, and

@@ -344,12 +344,13 @@ describe('Daily Rewards', () => {
 
   // A stalled connection: Continue stayed dead for as long as nobody answered,
   // and nothing was claimed. The day is paid here after the wait, and an answer
-  // that turns up later pays nothing twice, whether it knows the day or not.
+  // that turns up later pays nothing twice, whether it knows the day or not. The
+  // mark has the day from the moment it is paid here: the server may hold it.
   it.each([
     ['the same day', { replay: false, coins: 75, purse: 75 }, 75, 75],
     ['more than the table', { replay: false, coins: 100, purse: 100 }, 100, 100],
-    ['no', { ok: false, reason: 'slow' }, 75, 0],
-    ['nothing at all', null, 75, 0],
+    ['no', { ok: false, reason: 'slow' }, 75, 75],
+    ['nothing at all', null, 75, 75],
   ])('pays the day after five seconds, and a late answer of %s once', async (_, answer, coins, mark) => {
     signIn();
     let resolveGrant;
@@ -373,6 +374,62 @@ describe('Daily Rewards', () => {
     expect(get().lastSyncedGrantCoins).toBe(mark);
     act(() => button('Continue').click());
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  // The answer never came: the page was closed, or the connection never came
+  // back. The next day's purse has both days in it when the server had granted
+  // the first after all, and the first was paid here.
+  it.each([
+    ['had granted the first', 175],
+    ['never heard of it', 100],
+  ])('pays the next day once when the server %s', async (_, purse) => {
+    signIn();
+    useGameStore.setState({ completedAchievements: ['daily_3'] });
+    claimDailyBonus.mockReturnValueOnce(new Promise(() => {}));
+    render();
+    await act(async () => { await import('@/lib/coinGrantClient'); });
+    act(() => button('Claim').click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(get().coins).toBe(75);
+    act(() => root.unmount());
+
+    vi.setSystemTime(new Date(NOW.getTime() + 24 * 60 * 60 * 1000));
+    claimDailyBonus.mockResolvedValue({
+      ok: true, kind: 'daily', due: true, replay: false, period: '2026-06-18', coins: 100, purse, streak: 3,
+    });
+    root = createRoot(host);
+    render();
+    act(() => button('Claim').click());
+    await flush();
+    expect(host.querySelector('[data-confirmed-coins]').textContent).toBe('+100');
+    expect(get().coins).toBe(175);
+    expect(get().lastSyncedGrantCoins).toBe(Math.max(75, purse));
+  });
+
+  it('counts a claim that was lost on the way as one the server may have granted', async () => {
+    signIn();
+    // Plaques are the save's own: the server's purse never has them.
+    useGameStore.setState({ claimedPlaques: ['plaque_10'] });
+    const plaques = plaqueBonus(['plaque_10']);
+    expect(plaques).toBeGreaterThan(0);
+    claimDailyBonus.mockResolvedValue({ unanswered: true });
+    render();
+    await act(async () => { await import('@/lib/coinGrantClient'); });
+    act(() => button('Claim').click());
+    await flush();
+    expect(get().coins).toBe(75 + plaques);
+    expect(get().lastSyncedGrantCoins).toBe(75);
+
+    // With nothing asked (an old server, no function), there is nothing to hold.
+    useGameStore.setState({ lastLoginDate: yesterday(), coins: 0, lastSyncedGrantCoins: 0, consecutiveLogins: 1 });
+    claimDailyBonus.mockResolvedValue(null);
+    act(() => root.unmount());
+    root = createRoot(host);
+    render();
+    act(() => button('Claim').click());
+    await flush();
+    expect(get().coins).toBe(75 + plaques);
+    expect(get().lastSyncedGrantCoins).toBe(0);
   });
 
   it('gives a late answer to nobody else', async () => {
@@ -473,6 +530,7 @@ describe('Daily Rewards', () => {
     act(() => button('Hair of the dog').click());
     await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
     expect(get().coins).toBe(MORNING_AFTER.coins);
+    expect(get().lastSyncedGrantCoins).toBe(MORNING_AFTER.coins);
     expect(button('Hair of the dog')).toBeUndefined();
   });
 

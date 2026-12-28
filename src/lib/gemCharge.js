@@ -55,9 +55,11 @@ const refusalReason = (error) => {
 // 408 can hide a charge that did go through. Any other 4xx is a refusal: the
 // function raised and its transaction was rolled back (PT403 is a 403, PT429
 // a 429, 22023 a 400), or the call was turned away before it ran.
+export const isRefusal = (status) => status >= 400 && status < 500 && status !== 408;
+
 const readAnswer = ({ data, error, status }) => {
   if (!error) return data ?? null;
-  if (status >= 400 && status < 500 && status !== 408) {
+  if (isRefusal(status)) {
     return { ok: false, reason: refusalReason(error) ?? String(error.code || status) };
   }
   return null;

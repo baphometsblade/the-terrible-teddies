@@ -1248,6 +1248,12 @@ export const useGameStore = create(
         set({ coins: state.coins + added, lastSyncedGrantCoins: purse });
         return added;
       },
+      // A claim paid here because nobody answered. The server may have granted
+      // it all the same, and its purse would then pay it over again with the
+      // next one, so the mark goes ahead by what was paid.
+      noteGrantUnheard: (coins) => set((state) => ({
+        lastSyncedGrantCoins: Math.min(GRANT_PURSE_CAP, state.lastSyncedGrantCoins + coins),
+      })),
       spendGems: (amount) => {
         const state = get();
         if (state.gems >= amount) {

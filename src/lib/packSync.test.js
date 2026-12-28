@@ -109,7 +109,7 @@ describe('requestPackRoll', () => {
     asked.length = 0;
     const lost = roll();
     await pass(PACK_ROLL_MS + 500);
-    asked[0].resolve({ data: null, error: { message: 'TypeError: Failed to fetch', code: '' } });
+    asked[0].resolve({ data: null, error: { message: 'TypeError: Failed to fetch', code: '' }, status: 0 });
     await pass(500);
     expect(lost.answer).toBeUndefined();
     asked[1].resolve({ data: { ...receipt('8'), replay: true }, error: null });
@@ -120,13 +120,13 @@ describe('requestPackRoll', () => {
   it('takes a refusal at its word, and a dropped request for what it is', async () => {
     const refused = roll();
     await pass(0);
-    asked[0].resolve({ data: null, error: { message: 'slow down', code: 'PT429' } });
+    asked[0].resolve({ data: null, error: { message: 'slow down', code: 'PT429' }, status: 429 });
     await pass(0);
     expect(refused.answer).toBeNull();
 
     const dropped = roll();
     await pass(0);
-    asked[1].resolve({ data: null, error: { message: 'TypeError: Failed to fetch', code: '' } });
+    asked[1].resolve({ data: null, error: { message: 'TypeError: Failed to fetch', code: '' }, status: 0 });
     await pass(0);
     expect(dropped.answer).toEqual(nobodyKnows);
 
@@ -135,7 +135,13 @@ describe('requestPackRoll', () => {
     asked[2].reject(new Error('AbortError'));
     await pass(0);
     expect(threw.answer).toEqual(nobodyKnows);
-    expect(supabase.rpc).toHaveBeenCalledTimes(3);
+
+    const gateway = roll();
+    await pass(0);
+    asked[3].resolve({ data: null, error: { message: 'upstream request timeout' }, status: 504 });
+    await pass(0);
+    expect(gateway.answer).toEqual(nobodyKnows);
+    expect(supabase.rpc).toHaveBeenCalledTimes(4);
   });
 
   it('sends nothing for a session that turns up after the pack was opened without it', async () => {
