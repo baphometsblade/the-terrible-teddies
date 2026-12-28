@@ -345,6 +345,12 @@ const HAND_STEP = HAND_CARD + 8;
 const HAND_MIN_STRIP = 52;
 const TOUCH_TARGET = 44;
 
+// Every size above is at the browser's 16px text, and the cards are sized in
+// rem: Settings' larger text draws them an eighth bigger. Asked of the page each
+// time something is fitted, or the rows and the hand are fitted for cards
+// smaller than the ones drawn, and spill.
+const textScale = () => (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16) / 16;
+
 // The hand's fan: each card turns this many degrees (and drops this many
 // pixels) per place from the middle — tighter from six cards, so the outer
 // corners stay inside the row and leave the overlap room to fit a phone.
@@ -352,10 +358,10 @@ const fanStep = (count) => (count > 5 ? 2 : 3);
 // How far the outermost card's top corner swings past its own edge, at the
 // 1.08 hover lift: the room the strip keeps at each end so the fan never
 // makes it scroll.
-const fanOverhang = (count) => {
+const fanOverhang = (count, text = 1) => {
   const turn = (((count - 1) / 2) * fanStep(count) * Math.PI) / 180;
   const half = HAND_CARD / 2;
-  return Math.ceil((144 * Math.sin(turn) + half * Math.cos(turn) - half) * 1.08) + 1;
+  return Math.ceil((144 * Math.sin(turn) + half * Math.cos(turn) - half) * 1.08 * text) + 1;
 };
 
 // How long a mouse rests on a card before its enlarged preview opens, and how
@@ -398,7 +404,7 @@ const Kbd = ({ children }) => (
  * closing (`onKeep`), and leaving it or clicking it closes it (`onDismiss`).
  */
 const CardPreview = ({
-  card, placement, rules, flavor = '', keys, hoverable, dismissible, onKeep, onDismiss, costDelta = 0, attackDelta = 0, raisedNote = 'a Royal ally', cosmeticBorder = null,
+  card, placement, rules, flavor = '', keys, hoverable, dismissible, onKeep, onDismiss, costDelta = 0, attackDelta = 0, raisedNote = 'a Royal ally', cosmeticBorder = null, text = 1,
 }) => {
   const { place, x, y, w, h, zoom, layout } = placement;
   const beside = layout === 'row';
@@ -413,7 +419,9 @@ const CardPreview = ({
         onPointerLeave={hoverable ? onDismiss : undefined}
         onClick={hoverable ? onDismiss : undefined}
       >
-        <div className="rounded-[10px] shadow-[0_24px_48px_-12px_rgba(0,0,0,0.9)]" style={{ zoom }}>
+        {/* Placed for a card at 16px text (previewPlacement.js), so the zoom
+            takes back what a larger text size adds to it. */}
+        <div className="rounded-[10px] shadow-[0_24px_48px_-12px_rgba(0,0,0,0.9)]" style={{ zoom: zoom / text }}>
           <TeddyCard teddy={card} lift={false} cosmeticBorder={cosmeticBorder} costDelta={costDelta} attackDelta={attackDelta} raisedNote={raisedNote} artVariant="responsive" artLoading="eager" />
         </div>
         {(rules || flavor || keys) && (
@@ -3359,9 +3367,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     const forRows = inner - centre.offsetHeight - 2 * px(cs.rowGap);
     const width = felt.clientWidth - px(cs.paddingLeft) - px(cs.paddingRight);
     const n = rowSlotsRef.current;
-    const rowWidth = n * FIELD_SLOT + (n - 1) * FIELD_GAP;
-    const fit = Math.min(1, forRows / (2 * FIELD_ROW_HEIGHT), width / rowWidth);
-    const zoom = Math.max(0.45, Math.floor(fit * 100) / 100);
+    const text = textScale();
+    const rowHeight = FIELD_ROW_HEIGHT * text;
+    const rowWidth = (n * FIELD_SLOT + (n - 1) * FIELD_GAP) * text;
+    const fit = Math.min(1, forRows / (2 * rowHeight), width / rowWidth);
+    const zoom = Math.max(0.45 / text, Math.floor(fit * 100) / 100);
     setFieldZoom(zoom);
     const geom = {
       width: felt.clientWidth,
@@ -3369,8 +3379,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       pad: { top: px(cs.paddingTop), right: px(cs.paddingRight), bottom: px(cs.paddingBottom), left: px(cs.paddingLeft) },
       gap: px(cs.rowGap),
       centre: { top: centre.offsetTop, bottom: centre.offsetTop + centre.offsetHeight },
-      rowH: FIELD_ROW_HEIGHT * zoom,
+      rowH: rowHeight * zoom,
       rowW: rowWidth * zoom,
+      text,
     };
     setFeltGeom((g) => (g && JSON.stringify(g) === JSON.stringify(geom) ? g : geom));
     // Where the centre line really is, for the narrow-screen toast placement
@@ -3401,7 +3412,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // strip's own zoomed units (the hand steps down with .board-zoom), so a
   // strip's on-screen width is checked against TOUCH_TARGET through the zoom.
   const handScrollerRef = useRef(null);
-  const [handFit, setHandFit] = useState({ step: HAND_STEP, overflow: false });
+  const [handFit, setHandFit] = useState({ step: HAND_STEP, full: HAND_STEP, overflow: false });
   const handCountRef = useRef(playerHand.length);
   handCountRef.current = playerHand.length;
   const fitHand = useCallback(() => {
@@ -3412,15 +3423,18 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     const px = (v) => parseFloat(v) || 0;
     const scale = parseFloat(cs.zoom) || 1;
     const n = handCountRef.current;
-    const edge = Math.max(px(cs.paddingLeft), fanOverhang(n));
+    const text = textScale();
+    const card = HAND_CARD * text;
+    const full = HAND_STEP * text;
+    const edge = Math.max(px(cs.paddingLeft), fanOverhang(n, text));
     const available = el.clientWidth - 2 * edge;
     const minStrip = Math.max(HAND_MIN_STRIP, Math.ceil(TOUCH_TARGET / scale));
-    let step = HAND_STEP;
-    if (n > 1 && HAND_CARD + (n - 1) * HAND_STEP > available) {
-      step = Math.max(minStrip, Math.floor((available - HAND_CARD) / (n - 1)));
+    let step = full;
+    if (n > 1 && card + (n - 1) * full > available) {
+      step = Math.max(minStrip, Math.floor((available - card) / (n - 1)));
     }
-    const overflow = n > 1 && HAND_CARD + (n - 1) * step > available + 0.5;
-    setHandFit((f) => (f.step === step && f.overflow === overflow ? f : { step, overflow }));
+    const overflow = n > 1 && card + (n - 1) * step > available + 0.5;
+    setHandFit((f) => (f.step === step && f.full === full && f.overflow === overflow ? f : { step, full, overflow }));
   }, []);
   useEffect(() => {
     const el = handScrollerRef.current;
@@ -3441,7 +3455,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     if (!grew || !handFit.overflow || !el) return;
     el.scrollTo?.({ left: el.scrollWidth, behavior: reducedMotion ? 'auto' : 'smooth' });
   }, [playerHand.length, handFit.overflow, reducedMotion]);
-  const handOverlap = HAND_STEP - handFit.step;
+  const handOverlap = handFit.full - handFit.step;
 
   // The focus a keyboard move left behind (see refocusRef), once the board
   // has re-rendered: the card now in a played card's place, else End Turn;
@@ -4554,6 +4568,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                 <CardPreview
                   card={previewCard}
                   placement={previewPlacement}
+                  text={feltGeom.text}
                   rules={previewPlacement.kept.rules ? previewRules : ''}
                   flavor={previewPlacement.kept.flavor ? previewCaption.flavor : ''}
                   keys={previewPlacement.kept.keys && previewKeys}
