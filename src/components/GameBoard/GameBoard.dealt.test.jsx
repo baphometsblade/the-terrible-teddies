@@ -16,9 +16,12 @@ vi.mock('../../utils/supabaseClient', () => ({
 vi.mock('@/lib/celebrate', () => ({ celebrate: vi.fn() }));
 vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
 const tapes = vi.hoisted(() => []);
+// `saves` answers the saves in order, where a test wants one held or answered.
+const saves = vi.hoisted(() => []);
+const opened = vi.hoisted(() => []);
 vi.mock('@/lib/replay/client', () => ({
-  saveReplay: (log) => { tapes.push(log); return Promise.resolve(null); },
-  openReplay: () => {},
+  saveReplay: (log) => { tapes.push(log); return saves.shift() || Promise.resolve(null); },
+  openReplay: (target) => { opened.push(target); },
 }));
 const server = vi.hoisted(() => ({ deal: null, sent: [] }));
 vi.mock('@/lib/houseClient', () => ({
@@ -198,6 +201,8 @@ beforeEach(() => {
   sounds.length = 0;
   serverSyncs.length = 0;
   tapes.length = 0;
+  saves.length = 0;
+  opened.length = 0;
   server.sent.length = 0;
   heard = [];
   vi.mocked(celebrate).mockClear();
@@ -581,5 +586,59 @@ describe('walking out in the middle of his turn', () => {
     root = createRoot(container);
     expect(server.sent).toHaveLength(1);
     expect(useGameStore.getState().totalBattles).toBe(1);
+  });
+});
+
+describe('Watch it back on the result', () => {
+  const concede = async () => {
+    await press(container.querySelector('button[title="Concede"]'));
+    await answer('Concede — counts as a loss');
+    await advance(1500);
+    expect(panel('Defeat')).not.toBeNull();
+  };
+  const held = () => {
+    let answer;
+    saves.push(new Promise((resolve) => { answer = resolve; }));
+    return (value) => act(async () => { answer(value); });
+  };
+
+  it('opens the fight on the slip, whichever save is answered first', async () => {
+    const saveOne = held();
+    const saveTwo = held();
+    await sitDown(LOSING);
+    await concede();
+    // Dealt while the first fight's save is still out.
+    server.deal = WINNING;
+    await press(button('Play Again'));
+    await press(button('Keep hand'));
+    await advance(600);
+    await saveOne({ ok: true, id: 'fight-1' });
+    await concede();
+    expect(tapes).toHaveLength(2);
+    await press(button('Watch it back'));
+    expect(opened.at(-1).log).toBe(tapes[1]);
+    expect(opened.at(-1).id).toBeFalsy();
+
+    // Refused or not, the second save cannot bring the first fight back.
+    await saveTwo({ ok: false, error: 'slow' });
+    await press(button('Watch it back'));
+    expect(opened.at(-1).log).toBe(tapes[1]);
+    expect(opened.at(-1).id).toBeFalsy();
+  });
+
+  it('leaves the one brass button on the result to Play Again', async () => {
+    await sitDown(LOSING);
+    await concede();
+    expect(button('Watch it back')).toBeDefined();
+    expect([...panel('Defeat').querySelectorAll('button.btn-brass')].map((el) => el.textContent.trim())).toEqual(['Play Again']);
+  });
+
+  it('hands over the log with the row it was kept in, so nothing has to be fetched to play it', async () => {
+    const save = held();
+    await sitDown(LOSING);
+    await concede();
+    await save({ ok: true, id: 'fight-1' });
+    await press(button('Watch it back'));
+    expect(opened).toEqual([{ id: 'fight-1', log: tapes[0] }]);
   });
 });

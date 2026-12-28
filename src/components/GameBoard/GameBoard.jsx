@@ -1292,10 +1292,20 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const [houseRule, setHouseRule] = useState(STANDARD_RULE);
   const [mvp, setMvp] = useState(null);
   const [recap, setRecap] = useState([]);
-  const [replayId, setReplayId] = useState(null);
-  // Packed night for this result. Watch it back can open it even when the
-  // live replay function still refuses a house log (it has not been redeployed).
-  const [replayLog, setReplayLog] = useState(null);
+  // The night this result can play back: `{ log, id }`, the packed log and,
+  // once the bar has answered the save, the row it was kept in. The log is
+  // there at once, so Watch it back never waits for the network, nor for a
+  // replay function that still refuses a house log.
+  const [keptNight, setKeptNight] = useState(null);
+  const keepNight = useCallback((log) => {
+    if (!log) return;
+    setKeptNight({ log, id: null });
+    // The answer can be a fight late, after Play Again: it is a row for this
+    // log and for no other.
+    saveReplay(log).then((saved) => {
+      if (saved?.id) setKeptNight((night) => (night?.log === log ? { log, id: saved.id } : night));
+    });
+  }, []);
   const mvpRef = useRef({});
   const recapRef = useRef([]);
   const [aimId, setAimId] = useState(null);
@@ -1896,7 +1906,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       setMvp(pickMvp(mvpRef.current));
       setRecap([...recapRef.current]);
       const tape = takeHouseTape();
-      const compiled = fightRef.current?.lockedDeal
+      keepNight(fightRef.current?.lockedDeal
         ? packHouseLog({
           seed: fightRef.current.seed,
           engine: fightRef.current.engine,
@@ -1905,11 +1915,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           kind: brawlRef.current ? 'ghost' : 'house',
           actions: fightRef.current.actions || [],
         })
-        : compileTape(tape);
-      if (compiled) {
-        setReplayLog(compiled);
-        saveReplay(compiled).then((saved) => { if (saved?.id) setReplayId(saved.id); });
-      }
+        : compileTape(tape));
       setWinner('player');
       settleDaily(true);
       setOppQuip(null);
@@ -1975,7 +1981,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       setMvp(pickMvp(mvpRef.current));
       setRecap([...recapRef.current]);
       const lostTape = takeHouseTape();
-      const lostLog = fightRef.current?.lockedDeal
+      keepNight(fightRef.current?.lockedDeal
         ? packHouseLog({
           seed: fightRef.current.seed,
           engine: fightRef.current.engine,
@@ -1984,11 +1990,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           kind: brawlRef.current ? 'ghost' : 'house',
           actions: fightRef.current.actions || [],
         })
-        : compileTape(lostTape);
-      if (lostLog) {
-        setReplayLog(lostLog);
-        saveReplay(lostLog).then((saved) => { if (saved?.id) setReplayId(saved.id); });
-      }
+        : compileTape(lostTape));
       setWinner('opponent');
       settleDaily(false);
       setOppQuip(null);
@@ -2032,7 +2034,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         }
       }
     }
-  }, [playerHealth, opponentHealth, gameOver, foeActing, playSound, recordBattleResult, clearAllTimeouts, showLevelUp, settleResultCopy, settleOneMore, strand]);
+  }, [playerHealth, opponentHealth, gameOver, foeActing, playSound, recordBattleResult, clearAllTimeouts, showLevelUp, settleResultCopy, settleOneMore, keepNight, strand]);
 
   // Chuck starts sweating when he's nearly unstuffed — once per game.
   useEffect(() => {
@@ -3243,8 +3245,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     abandonWonRef.current = false;
     strandedRef.current = false;
     accountSyncSentRef.current = false;
-    setReplayId(null);
-    setReplayLog(null);
+    setKeptNight(null);
 
     // Increment gameId to trigger deck re-initialization useEffect
     setGameId(prev => prev + 1);
@@ -3937,11 +3938,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               <NightSlip
                 mvp={mvp}
                 recap={recap}
-                onWatch={replayId
-                  ? () => openReplay({ id: replayId })
-                  : replayLog
-                    ? () => openReplay({ log: replayLog })
-                    : null}
+                onWatch={keptNight && (() => openReplay(keptNight))}
               />
               <BarTab rewards={battleRewards} footer={resultCopy?.footer} />
               {/* A practice hand has no shop. The line says what signing up
