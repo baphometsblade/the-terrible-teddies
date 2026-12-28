@@ -73,6 +73,40 @@ describe("Player Stats' nights", () => {
     expect(openReplay).toHaveBeenCalledWith({ id: 'n1' });
   });
 
+  // A starred or shared night is kept however many come after it, and this list
+  // is the only way back to it. The bar sends fifty ordinary nights and the kept
+  // ones on top of them, newest first.
+  it('lists a kept night first, however many ordinary ones are newer', async () => {
+    const at = (minutes) => new Date(Date.UTC(2026, 11, 1, 12, 0) - minutes * 60_000).toISOString();
+    const ordinary = Array.from({ length: 50 }, (_, index) => ({
+      id: `n${index}`, kind: 'house', privacy: 'participants', starred: false, names: ['Ada', 'Chuck'], created_at: at(index),
+    }));
+    await mount([
+      ...ordinary,
+      { id: 'starred', kind: 'house', privacy: 'participants', starred: true, names: ['Ada', 'Chuck'], created_at: at(100) },
+      { id: 'shared', kind: 'pvp', privacy: 'public', starred: false, names: ['Ada', 'Bea'], created_at: at(200) },
+    ]);
+    expect(watchButtons()).toHaveLength(52);
+    const opens = watchButtons().map((b) => { act(() => { b.click(); }); return openReplay.mock.lastCall[0].id; });
+    expect(opens).toEqual(['starred', 'shared', ...ordinary.map((row) => row.id)]);
+    expect(watchButtons()[0].textContent).toMatch(/Starred/);
+    expect(watchButtons()[1].textContent).toMatch(/Shared/);
+    expect(watchButtons()[2].textContent).not.toMatch(/starred|shared/i);
+  });
+
+  it('tells two nights under the same names apart, by what they were and when', async () => {
+    await mount([
+      { id: 'n1', kind: 'house', privacy: 'participants', starred: false, names: ['Ada', 'Chuck'], created_at: '2026-12-02T10:15:00Z' },
+      { id: 'n2', kind: 'house', privacy: 'participants', starred: false, names: ['Ada', 'Chuck'], created_at: '2026-12-02T10:05:00Z' },
+      { id: 'n3', kind: 'ghost', privacy: 'participants', starred: false, names: ['Ada', 'Chuck'], created_at: '2026-12-02T10:05:00Z' },
+    ]);
+    const rows = watchButtons().map((b) => b.textContent);
+    expect(new Set(rows).size).toBe(3);
+    expect(rows[0]).toContain('House fight');
+    expect(rows[2]).toContain('Ladder fight');
+    expect(titles()).toEqual(['Ada · Chuck', 'Ada · Chuck', 'Ada · Chuck']);
+  });
+
   it('lists no nights section when there are none', async () => {
     await mount([]);
     expect(host.textContent).not.toContain('The nights');

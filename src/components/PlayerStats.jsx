@@ -20,6 +20,7 @@ import { liveLoginStreak } from '@/lib/achievementProgress';
 import { openReplay } from '@/lib/replay/client';
 import { useReplayNights } from '@/lib/replay/mine';
 import { nightTitle } from '@/lib/replay/nightTitle';
+import { listedNights, nightNote } from '@/lib/replay/nightList';
 import HeightChart, { rungHeight } from './stats/HeightChart';
 import Slate from './stats/Slate';
 
@@ -434,12 +435,13 @@ const PlayerStats = ({ onClose, onFight = null, session = null }) => {
               <Slate onFight={onFight} />
               {nights.length > 0 && (
                 <Section title="The nights">
-                  <ul className="max-h-40 space-y-2 overflow-y-auto">
-                    {nights.slice(0, 50).map((row) => (
+                  <ul className="max-h-60 space-y-2 overflow-y-auto">
+                    {listedNights(nights).map((row) => (
                       <li key={row.id}>
-                        <button type="button" onClick={() => openReplay({ id: row.id })} className={`flex min-h-11 w-full items-center justify-between rounded-xl px-3 btn-glass ${FOCUS_OUTLINE}`}>
+                        <button type="button" onClick={() => openReplay({ id: row.id })} className={`grid min-h-11 w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-xl px-3 py-1.5 text-left btn-glass ${FOCUS_OUTLINE}`}>
                           <span className="truncate text-sm text-plush-100">{nightTitle(row.names)}</span>
-                          <span className="shrink-0 text-xs font-bold text-brass-200">Watch it back</span>
+                          <span className="col-start-1 text-xs tabular-nums text-plush-300">{nightNote(row)}</span>
+                          <span className="col-start-2 row-span-2 row-start-1 text-xs font-bold text-brass-200">Watch it back</span>
                         </button>
                       </li>
                     ))}
