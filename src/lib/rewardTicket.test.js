@@ -87,20 +87,26 @@ describe('reward ticket slot', () => {
     expect(sync).toHaveBeenCalledWith('fallback');
   });
 
-  it('does not open a fallback ticket while the last result is still being redeemed', async () => {
+  it('opens a fallback ticket only after the last result has finished redeeming', async () => {
     vi.useFakeTimers();
     try {
       const slot = createRewardSlot();
       await armRewardTicket(slot, 'house', async () => ({ ticket_id: 'a' }));
-      settleRewardTicket(slot, true, () => new Promise(() => {}), vi.fn());
+      let finish;
+      settleRewardTicket(slot, true, () => new Promise((resolve) => { finish = resolve; }), vi.fn());
       const dealt = armRewardTicket(slot, 'house', async () => ({ ticket_id: 'b' }));
       await vi.advanceTimersByTimeAsync(SEND_FIRST_MS);
       await dealt;
       expect(slot.current.skipped).toBe(true);
       const issue = vi.fn(async () => ({ ticket_id: 'fallback' }));
-      await armFallbackTicket(slot, issue);
+      const fallback = armFallbackTicket(slot, issue);
+      await Promise.resolve();
       expect(issue).not.toHaveBeenCalled();
       expect(slot.current.takeId()).toBeNull();
+      finish({ ok: true });
+      await fallback;
+      expect(issue).toHaveBeenCalledTimes(1);
+      expect(slot.current.takeId()).toBe('fallback');
     } finally {
       vi.useRealTimers();
     }

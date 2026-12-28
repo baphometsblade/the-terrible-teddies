@@ -1384,9 +1384,11 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   with no locked deal so the braked `sync_battle_result` report can count it;
   a win on that ticket is also a pack-win. The report waits until that ticket
   is open: sent while the previous locked deal is still the latest row, the
-  account writes nothing and the client does not retry. A tab that closes
-  while the ticket is still opening keeps the report on the device
-  (`pendingBattleSync.js`) and sends it the next time the board mounts.
+  account writes nothing and the client does not retry. Play Again while that
+  last result is still sending waits for the send to finish, then opens the
+  unlocked ticket. A tab that closes while the ticket is still opening keeps
+  the report on the device (`pendingBattleSync.js`) and sends it the next
+  time the board mounts.
 - **Coins are the database's own** (`20261215190000_server_coin_grants.sql`;
   `src/lib/coinGrants.js`, `coinGrantClient.js`). `sync_battle_result` keeps its
   four-argument signature for cached clients and discards the fourth: a result
@@ -1564,7 +1566,9 @@ board deals itself now opens a ticket with no locked deal
 stay the latest row and the account would write nothing. A fallback win is a
 pack-win (`record_pack_win`); the ranking still goes through
 `sync_battle_result`. The table does not wait on that ticket; the account
-report does. `src/lib/houseSim.js`
+report does. Play Again while the last verified result is still sending skips
+the new deal's ticket so that send is not closed; the fallback ticket then
+waits until that send has paid, and the account report waits with it. `src/lib/houseSim.js`
 (`node scripts/house-sim.mjs [fights] [seed0]`) plays seeded fights on the real
 house engine with two scripted policies and prints win rates by difficulty;
 `houseSim.test.js` keeps the new-player Easy win rate from falling back under

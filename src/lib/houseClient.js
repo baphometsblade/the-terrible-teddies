@@ -7,7 +7,8 @@
 
 import { supabase } from '@/utils/supabaseClient';
 import {
-  endsWithin, HOUSE_QUEUE_KEY, houseRewardsWaiting, maySendResult, readHouseQueue, REWARD_RETRY_MS, SEND_FIRST_MS,
+  endsWithin, HOUSE_QUEUE_KEY, houseRewardsWaiting, maySendResult, readHouseQueue,
+  REWARD_RETRY_MS, SEND_FIRST_MS, unpaidHouseRewardsWaiting,
 } from '@/lib/rewardTicket';
 import { claimVerifiedFightBonus } from '@/lib/coinGrantClient';
 import { sessionIsFor } from '@/lib/gemCharge';
@@ -151,6 +152,14 @@ async function openUnlockedTicket(kind, forUserId) {
   return ticket?.ticket_id && !lockedDeal(ticket) ? ticket : null;
 }
 
+async function waitForUnpaidHouseRewards(forUserId) {
+  while (unpaidHouseRewardsWaiting(forUserId)) {
+    await flushHouseRewards({ force: true });
+    if (!unpaidHouseRewardsWaiting(forUserId)) return;
+    await new Promise((resolve) => { setTimeout(resolve, 1000); });
+  }
+}
+
 /**
  * A ticket with no locked deal, so a fight the board dealt itself can still
  * be counted. The verified path is skipped when the function is down, the
@@ -159,9 +168,13 @@ async function openUnlockedTicket(kind, forUserId) {
  * sync_battle_result writes nothing. A win on this ticket is a pack-win
  * (`record_pack_win`); the player's wins, streak and coins still go through
  * `sync_battle_result`, which now sees an unlocked latest row.
+ *
+ * An unpaid verified result is sent first. Issuing while that ticket is
+ * still open would close it as a loss.
  */
 export async function issueFallbackHouseTicket(kind, forUserId = null) {
   await closeLateHouseDeals(forUserId);
+  await waitForUnpaidHouseRewards(forUserId);
   return openUnlockedTicket(kind, forUserId);
 }
 

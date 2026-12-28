@@ -51,6 +51,11 @@ export const maySendResult = (row, uid) => (
 /** Whether a result `uid` may send is waiting on this device. */
 export const houseRewardsWaiting = (uid) => readHouseQueue().some((row) => maySendResult(row, uid));
 
+/** Whether a result `uid` may send is still unpaid, so a new ticket would close it. */
+export const unpaidHouseRewardsWaiting = (uid) => (
+  readHouseQueue().some((row) => maySendResult(row, uid) && !row.paid)
+);
+
 export function createRewardSlot() {
   return { current: null, settled: null };
 }
@@ -71,6 +76,7 @@ export function armRewardTicket(slot, kind, issue) {
     takeId: () => id,
     holdId: (next) => { id = next || null; },
     skipped: false,
+    previous: previous || null,
     settled: null,
   };
   fight.ready = (async () => {
@@ -97,15 +103,19 @@ export function armRewardTicket(slot, kind, issue) {
  * After the verified deal did not land, open a ticket with no locked deal
  * without holding the table. Settlement still waits on `ready`, so a fast
  * finish cannot redeem before the id is known. A skipped arm (the last
- * result still sending) is left alone: a new issue would close that ticket.
+ * result still sending) waits until that result is done, then opens the
+ * unlocked ticket: issuing sooner would close the ticket being redeemed,
+ * and never issuing leaves the locked deal as the latest row, so
+ * `sync_battle_result` writes nothing.
  */
 export function armFallbackTicket(slot, issue) {
   const fight = slot.current;
-  if (!fight || fight.skipped) return fight?.ready ?? Promise.resolve(null);
+  if (!fight) return Promise.resolve(null);
   const prior = fight.ready;
   fight.ready = (async () => {
     await prior.catch(() => {});
-    if (fight.skipped || fight.takeId()) return prior;
+    if (fight.skipped) await Promise.resolve(fight.previous).catch(() => {});
+    if (fight.takeId()) return prior;
     try {
       const issued = await issue();
       if (issued?.ticket_id) fight.holdId(issued.ticket_id);

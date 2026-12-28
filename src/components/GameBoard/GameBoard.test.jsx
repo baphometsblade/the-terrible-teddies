@@ -34,7 +34,9 @@ vi.mock('@/lib/replay/client', () => ({
   openReplay: () => {},
 }));
 // Null until a test locks a seed. The other fights stay on the legacy deal.
-const houseDeal = vi.hoisted(() => ({ current: null, fallback: null, fallbackGate: null, askedFor: [], verified: [], fallbacks: [] }));
+const houseDeal = vi.hoisted(() => ({
+  current: null, fallback: null, fallbackGate: null, verifyGate: null, askedFor: [], verified: [], fallbacks: [],
+}));
 vi.mock('@/lib/houseClient', () => ({
   requestVerifiedHouseDeal: (_input, forUserId) => {
     houseDeal.askedFor.push(forUserId);
@@ -48,6 +50,7 @@ vi.mock('@/lib/houseClient', () => ({
   },
   verifyHouseResult: (...args) => {
     houseDeal.verified.push(args);
+    if (houseDeal.verifyGate) return houseDeal.verifyGate.then(() => ({ ok: true, replay: false }));
     return Promise.resolve({ ok: true, replay: false });
   },
   flushHouseRewards: () => Promise.resolve(),
@@ -139,6 +142,7 @@ beforeEach(() => {
   houseDeal.current = null;
   houseDeal.fallback = null;
   houseDeal.fallbackGate = null;
+  houseDeal.verifyGate = null;
   houseDeal.askedFor.length = 0;
   houseDeal.verified.length = 0;
   houseDeal.fallbacks.length = 0;
@@ -2538,6 +2542,34 @@ describe('a house fight the board dealt itself', () => {
     await act(async () => { release(); });
     await vi.waitFor(() => expect(serverSyncs.some((row) => row[0] === 'syncBattleResult' && row[1] === false)).toBe(true));
   });
+
+  it('opens a fallback ticket after Play Again waited out a still-sending verified result', async () => {
+    houseDeal.current = {
+      ticket_id: 'locked-1',
+      seed: 11,
+      deal: {
+        player_ids: Array(10).fill(80), opponent_ids: [101, 102, 103, 104, 105, 106, 108, 101],
+        difficulty: 'easy', rule: 'standard', crew: 'the Proof Crew',
+      },
+    };
+    let release;
+    houseDeal.verifyGate = new Promise((resolve) => { release = resolve; });
+    houseDeal.fallback = { ticket_id: 'fallback-2', deal: null };
+    await renderBoard({ onBackToMenu: () => {} });
+    await concede();
+    expect(houseDeal.verified.length).toBeGreaterThan(0);
+    const reported = serverSyncs.filter((row) => row[0] === 'syncBattleResult').length;
+    houseDeal.current = null;
+    await act(async () => button('Play Again').click());
+    await act(() => new Promise((resolve) => { setTimeout(resolve, 5200); }));
+    expect(houseDeal.fallbacks).toEqual([]);
+    expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult')).toHaveLength(reported);
+    await act(async () => { release(); });
+    await vi.waitFor(() => expect(houseDeal.fallbacks.length).toBeGreaterThan(0));
+    await keepHand();
+    await concede();
+    await vi.waitFor(() => expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult').length).toBe(reported + 1));
+  }, 15_000);
 
   it('does not open a fallback ticket for a fight the server dealt', async () => {
     houseDeal.current = {
