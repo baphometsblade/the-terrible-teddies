@@ -657,4 +657,24 @@ describe('a house deal the board stopped waiting for', () => {
     });
     expect(supabase.rpc).toHaveBeenCalledWith('issue_reward_ticket', { p_kind: 'house' });
   });
+
+  // Each try is a whole replay on the server, and one inside the floor is
+  // refused until the floor has passed.
+  it('spaces its tries out while the server says the last fight was too short', async () => {
+    vi.useFakeTimers();
+    try {
+      signIn('anna');
+      localStorage.setItem(HOUSE_QUEUE_KEY, JSON.stringify([
+        { ticketId: 'locked', actions: [{ t: 'concede' }], at: Date.now(), owner: 'anna' },
+      ]));
+      supabase.functions.invoke.mockResolvedValue({ data: { ok: false, reason: 'early' }, error: null });
+      const asked = issueFallbackHouseTicket('house', 'anna');
+      await vi.advanceTimersByTimeAsync(40_000);
+      await expect(asked).resolves.toBeNull();
+      expect(supabase.functions.invoke.mock.calls.length).toBeLessThanOrEqual(10);
+      expect(supabase.rpc).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

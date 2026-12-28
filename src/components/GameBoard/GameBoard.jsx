@@ -29,7 +29,9 @@ import { applyMulligan, mulliganKeptLine, mulliganOpponentDeck, mulliganOpponent
 import { MODIFIERS, liveNightlyStreak, nightlyReturn } from '@/lib/dailyFight';
 import { syncPlayerLevel } from '../../utils/supabaseClient';
 import { closeRewardTicket, syncPackWin } from '@/lib/packSync';
-import { armFallbackTicket, armRewardTicket, createRewardSlot, settleRewardTicket } from '@/lib/rewardTicket';
+import {
+  armFallbackTicket, armRewardTicket, createRewardSlot, endsWithin, SEND_FIRST_MS, settleRewardTicket,
+} from '@/lib/rewardTicket';
 import { applyHouseIntent, createHouseFight, walkAwayLog } from '@/lib/houseBattle';
 import { capSwings, difficultyProfile, engineFromDeal, fatigueDue, HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
 import { consumeHouseDeal, issueFallbackHouseTicket, requestVerifiedHouseDeal, verifyHouseResult } from '@/lib/houseClient';
@@ -1558,13 +1560,18 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     barRef.current = { playerCut: 0, opponentCut: 0, playerTab: 0, opponentTab: 0 };
     fightRef.current = null;
     fightIdRef.current = newFightId();
-    const pendingOwner = useGameStore.getState().ownerUserId;
-    if (!practiceRef.current) {
-      await flushPendingReports(pendingOwner, {
-        openTicket: () => issueFallbackHouseTicket(
-          practiceRef.current ? 'practice' : 'house', pendingOwner,
-        ),
-      });
+    // A report an earlier fight left behind goes before this deal, because the
+    // account writes nothing while its latest ticket holds a locked deal. It
+    // is not waited for longer than the last fight's own result would be. One
+    // that is still going then may yet open its ticket, which would close a
+    // locked one, so this fight asks for none and the board deals its own. A
+    // brawl cannot do without its lock: the report waits for a house fight.
+    let reportsDone = true;
+    if (!practiceRef.current && !brawlRef.current) {
+      const pendingOwner = useGameStore.getState().ownerUserId;
+      reportsDone = await endsWithin(flushPendingReports(pendingOwner, {
+        openTicket: () => issueFallbackHouseTicket('house', pendingOwner),
+      }), SEND_FIRST_MS);
     }
     if (cancel) return;
     // A recording left over goes first. Only a finished battle takes its own,
@@ -1584,13 +1591,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       issued = await armRewardTicket(
         rewardRef.current,
         practiceRef.current ? 'practice' : 'house',
-        () => requestVerifiedHouseDeal({
+        () => (reportsDone ? requestVerifiedHouseDeal({
           kind: practiceRef.current ? 'practice' : 'house',
           player_ids: committed.map((card) => card.id),
           difficulty: aiDifficulty,
           rule: ruleNow.id,
           nightly: dailyRef.current?.key || null,
-        }, ownerUserId),
+        }, ownerUserId) : null),
       );
     } else if (brawlSpec.matchId) {
       issued = await armRewardTicket(
@@ -1602,10 +1609,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           player_ids: committed.map((card) => card.id),
         }, ownerUserId),
       );
-    }
-    if (cancel) return;
-    if (rewardRef.current.current) {
-      rewardRef.current.current.battlesBefore = await snapshotBattles(ownerUserId);
     }
     if (cancel) return;
     // The brawl is over already: its result had been waiting to be sent, and
@@ -1712,10 +1715,17 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // otherwise stay the latest row, and the account would write nothing.
     // The table does not wait on that ticket; settlement does.
     if (!brawlSpec) {
+      const fight = rewardRef.current.current;
       armFallbackTicket(
         rewardRef.current,
         () => issueFallbackHouseTicket(practiceRef.current ? 'practice' : 'house', ownerUserId),
-      );
+      )
+        // How many fights the account has on its books before this one: what
+        // tells a counted report from one the server let drop. Read once the
+        // last fight's own result is in. A fight the server deals has no use
+        // for it, and no fight waits for it.
+        .then(() => snapshotBattles(ownerUserId))
+        .then((n) => { if (fight) fight.battlesBefore = n; });
     }
     // No locked deal. A saved deck is piloted at normal on the live engine
     // (version 2: energy, fatigue onset, and the swing cap below), whatever

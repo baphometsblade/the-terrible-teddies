@@ -151,13 +151,18 @@ export async function closeLateHouseDeals(forUserId = null) {
   }
 }
 
+// Each try is a replay on the server, and the usual reason to wait is that the
+// last fight was over inside the floor, so the tries are spaced out.
 async function waitForUnpaidHouseRewards(forUserId) {
   const started = Date.now();
+  let wait = 500;
   while (unpaidHouseRewardsWaiting(forUserId)) {
     await flushHouseRewards({ force: true });
     if (!unpaidHouseRewardsWaiting(forUserId)) return true;
     if (Date.now() - started >= FALLBACK_CLOSE_MS) return false;
-    await new Promise((resolve) => { setTimeout(resolve, 250); });
+    const pause = wait;
+    await new Promise((resolve) => { setTimeout(resolve, pause); });
+    wait = Math.min(wait * 2, 4000);
   }
   return true;
 }

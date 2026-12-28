@@ -15,7 +15,7 @@ import { engineFromDeal, HOUSE_ENGINE_VERSION, LEGACY_HOUSE_ENGINE } from '@/lib
 // the server is kept, for the practice hand, which must send nothing.
 vi.mock('@/utils/sounds', () => ({ playSound: () => {} }));
 const serverSyncs = vi.hoisted(() => []);
-const battleBooks = vi.hoisted(() => ({ n: 0, writes: true }));
+const battleBooks = vi.hoisted(() => ({ n: 0, writes: true, reads: 0, hang: false }));
 vi.mock('../../utils/supabaseClient', () => ({
   syncBattleResult: (...args) => {
     serverSyncs.push(['syncBattleResult', ...args]);
@@ -23,7 +23,11 @@ vi.mock('../../utils/supabaseClient', () => ({
     return Promise.resolve(true);
   },
   syncPlayerLevel: (...args) => { serverSyncs.push(['syncPlayerLevel', ...args]); return Promise.resolve(); },
-  fetchPlayerProfile: async () => ({ total_battles: battleBooks.n }),
+  fetchPlayerProfile: () => {
+    battleBooks.reads += 1;
+    if (battleBooks.hang) return new Promise(() => {});
+    return Promise.resolve({ total_battles: battleBooks.n });
+  },
 }));
 // jsdom has no canvas to throw confetti on; the tests only need to know it
 // was asked for.
@@ -155,6 +159,8 @@ beforeEach(() => {
   houseDeal.askedFor.length = 0;
   battleBooks.n = 0;
   battleBooks.writes = true;
+  battleBooks.reads = 0;
+  battleBooks.hang = false;
   houseDeal.verified.length = 0;
   houseDeal.fallbacks.length = 0;
   packCalls.length = 0;
@@ -2621,6 +2627,60 @@ describe('a house fight the board dealt itself', () => {
     await concede();
     await vi.waitFor(() => expect(serverSyncs.some((row) => row[0] === 'syncBattleResult')).toBe(true));
     expect(readPendingBattleSync()).toMatchObject({ owner: 'anna', won: false });
+  });
+
+  // The table is dealt whatever the account's books do. A read that never
+  // comes back used to leave an empty table for good.
+  it('deals while the read of the account hangs', async () => {
+    battleBooks.hang = true;
+    await renderBoard({ onBackToMenu: () => {} }, { keep: false });
+    expect(button('Keep hand')).toBeTruthy();
+  });
+
+  it('gives a recovered report five seconds, then deals its own fight and asks for no locked one', async () => {
+    rememberPendingBattleSync({
+      fightId: 'recovered', won: true, damageDealt: 7, healingDone: 0, coinsEarned: 30,
+      owner: 'anna', battlesBefore: 0,
+    });
+    let release;
+    houseDeal.fallbackGate = new Promise((resolve) => { release = resolve; });
+    await renderBoard({ onBackToMenu: () => {} }, { keep: false });
+    expect(button('Keep hand')).toBeFalsy();
+    await act(() => new Promise((resolve) => { setTimeout(resolve, 5200); }));
+    expect(button('Keep hand')).toBeTruthy();
+    // The ticket still being opened for the report would close a locked one.
+    expect(houseDeal.askedFor).toEqual([]);
+    expect(readPendingBattleSync()).toMatchObject({ fightId: 'recovered' });
+    // Answered late, the report still goes.
+    await act(async () => { release(); });
+    await vi.waitFor(() => expect(readPendingBattleSync()).toBeNull());
+  }, 15_000);
+
+  it('leaves a recovered report for the next house fight when a saved deck is played', async () => {
+    rememberPendingBattleSync({
+      fightId: 'recovered', won: true, damageDealt: 7, healingDone: 0, coinsEarned: 30,
+      owner: 'anna', battlesBefore: 0,
+    });
+    await renderBoard({
+      brawl: { matchId: 'm-1', cards: ALL_CARDS.slice(0, 10), label: 'Night Shift', onSettled: () => {} },
+      onBackToMenu: () => {},
+    });
+    // Its ticket would close the one that locks this match.
+    expect(houseDeal.fallbacks).toEqual([]);
+    expect(readPendingBattleSync()).toMatchObject({ fightId: 'recovered' });
+  });
+
+  it('does not read the account for a fight the server dealt', async () => {
+    houseDeal.current = {
+      ticket_id: 'locked-1',
+      seed: 11,
+      deal: {
+        player_ids: Array(10).fill(80), opponent_ids: [101, 102, 103, 104, 105, 106, 108, 101],
+        difficulty: 'easy', rule: 'standard', crew: 'the Proof Crew',
+      },
+    };
+    await renderBoard({ onBackToMenu: () => {} });
+    expect(battleBooks.reads).toBe(0);
   });
 
   it('does not open a fallback ticket for a fight the server dealt', async () => {
