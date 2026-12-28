@@ -8,9 +8,15 @@ import { MODIFIERS } from '@/lib/dailyFight';
 // of one account's battle may go to the server under another's name.
 vi.mock('@/utils/sounds', () => ({ playSound: () => {} }));
 const serverSyncs = vi.hoisted(() => []);
+const battleBooks = vi.hoisted(() => ({ n: 0 }));
 vi.mock('../../utils/supabaseClient', () => ({
-  syncBattleResult: (...args) => { serverSyncs.push(['syncBattleResult', ...args]); return Promise.resolve(); },
+  syncBattleResult: (...args) => {
+    serverSyncs.push(['syncBattleResult', ...args]);
+    battleBooks.n += 1;
+    return Promise.resolve(true);
+  },
   syncPlayerLevel: (...args) => { serverSyncs.push(['syncPlayerLevel', ...args]); return Promise.resolve(); },
+  fetchPlayerProfile: async () => ({ total_battles: battleBooks.n }),
 }));
 vi.mock('@/lib/celebrate', () => ({ celebrate: vi.fn() }));
 vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
@@ -48,6 +54,7 @@ const hide = () => Object.defineProperty(document, 'visibilityState', { value: '
 beforeEach(() => {
   localStorage.clear();
   serverSyncs.length = 0;
+  battleBooks.n = 0;
   // This module's store is tab A. Its save is in storage, as every set puts it.
   useGameStore.setState(useGameStore.getInitialState(), true);
   useGameStore.setState({

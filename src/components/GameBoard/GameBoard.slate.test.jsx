@@ -10,9 +10,11 @@ import { deckKey } from '@/lib/fightLog';
 // reads (src/lib/fightLog.js).
 
 vi.mock('@/utils/sounds', () => ({ playSound: () => {} }));
+const battleBooks = vi.hoisted(() => ({ n: 0 }));
 vi.mock('../../utils/supabaseClient', () => ({
-  syncBattleResult: () => Promise.resolve(),
+  syncBattleResult: () => { battleBooks.n += 1; return Promise.resolve(true); },
   syncPlayerLevel: () => Promise.resolve(),
+  fetchPlayerProfile: async () => ({ total_battles: battleBooks.n }),
 }));
 vi.mock('@/lib/celebrate', () => ({ celebrate: () => {} }));
 vi.mock('@/lib/productEvents', () => ({ trackProduct: () => {} }));
@@ -103,6 +105,7 @@ const brawl = () => ({
 
 beforeEach(() => {
   localStorage.clear();
+  battleBooks.n = 0;
   houseDeal.current = null;
   midFight.patch = null;
   crew.cards = null;
