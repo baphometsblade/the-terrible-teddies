@@ -9,9 +9,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const sounds = vi.hoisted(() => []);
 vi.mock('@/utils/sounds', () => ({ playSound: (name) => { sounds.push(name); } }));
 const serverSyncs = vi.hoisted(() => []);
+const battleBooks = vi.hoisted(() => ({ n: 0 }));
 vi.mock('../../utils/supabaseClient', () => ({
-  syncBattleResult: (...args) => { serverSyncs.push(args); return Promise.resolve(); },
+  syncBattleResult: (...args) => { serverSyncs.push(args); battleBooks.n += 1; return Promise.resolve(true); },
   syncPlayerLevel: () => Promise.resolve(),
+  fetchPlayerProfile: async () => ({ total_battles: battleBooks.n }),
 }));
 vi.mock('@/lib/celebrate', () => ({ celebrate: vi.fn() }));
 vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
@@ -197,6 +199,7 @@ beforeEach(() => {
   localStorage.clear();
   sounds.length = 0;
   serverSyncs.length = 0;
+  battleBooks.n = 0;
   tapes.length = 0;
   server.sent.length = 0;
   heard = [];

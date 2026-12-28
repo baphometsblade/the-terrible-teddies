@@ -638,4 +638,23 @@ describe('a house deal the board stopped waiting for', () => {
     await expect(issueFallbackHouseTicket('house', 'anna')).resolves.toBeNull();
     expect(supabase.rpc).not.toHaveBeenCalled();
   });
+
+  it('pays an unpaid verified result before opening the unlocked ticket', async () => {
+    signIn('anna');
+    localStorage.setItem(HOUSE_QUEUE_KEY, JSON.stringify([
+      { ticketId: 'locked', actions: [{ t: 'concede' }], at: Date.now(), owner: 'anna' },
+    ]));
+    supabase.functions.invoke.mockResolvedValue({ data: { ok: true, replay: false }, error: null });
+    supabase.rpc.mockImplementation(async (name) => {
+      if (name === 'issue_reward_ticket') {
+        return { data: { ok: true, ticket_id: 'plain', seed: 1, deal: null }, error: null };
+      }
+      return { data: { ok: true }, error: null };
+    });
+    await expect(issueFallbackHouseTicket('house', 'anna')).resolves.toMatchObject({ ticket_id: 'plain' });
+    expect(supabase.functions.invoke).toHaveBeenCalledWith('verify-house-reward', {
+      body: { op: 'verify', ticket_id: 'locked', actions: [{ t: 'concede' }] },
+    });
+    expect(supabase.rpc).toHaveBeenCalledWith('issue_reward_ticket', { p_kind: 'house' });
+  });
 });

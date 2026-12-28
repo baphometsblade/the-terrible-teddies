@@ -15,9 +15,15 @@ import { engineFromDeal, HOUSE_ENGINE_VERSION, LEGACY_HOUSE_ENGINE } from '@/lib
 // the server is kept, for the practice hand, which must send nothing.
 vi.mock('@/utils/sounds', () => ({ playSound: () => {} }));
 const serverSyncs = vi.hoisted(() => []);
+const battleBooks = vi.hoisted(() => ({ n: 0, writes: true }));
 vi.mock('../../utils/supabaseClient', () => ({
-  syncBattleResult: (...args) => { serverSyncs.push(['syncBattleResult', ...args]); return Promise.resolve(); },
+  syncBattleResult: (...args) => {
+    serverSyncs.push(['syncBattleResult', ...args]);
+    if (battleBooks.writes) battleBooks.n += 1;
+    return Promise.resolve(true);
+  },
   syncPlayerLevel: (...args) => { serverSyncs.push(['syncPlayerLevel', ...args]); return Promise.resolve(); },
+  fetchPlayerProfile: async () => ({ total_battles: battleBooks.n }),
 }));
 // jsdom has no canvas to throw confetti on; the tests only need to know it
 // was asked for.
@@ -34,7 +40,9 @@ vi.mock('@/lib/replay/client', () => ({
   openReplay: () => {},
 }));
 // Null until a test locks a seed. The other fights stay on the legacy deal.
-const houseDeal = vi.hoisted(() => ({ current: null, fallback: null, fallbackGate: null, askedFor: [], verified: [], fallbacks: [] }));
+const houseDeal = vi.hoisted(() => ({
+  current: null, fallback: null, fallbackGate: null, verifyGate: null, askedFor: [], verified: [], fallbacks: [],
+}));
 vi.mock('@/lib/houseClient', () => ({
   requestVerifiedHouseDeal: (_input, forUserId) => {
     houseDeal.askedFor.push(forUserId);
@@ -48,6 +56,7 @@ vi.mock('@/lib/houseClient', () => ({
   },
   verifyHouseResult: (...args) => {
     houseDeal.verified.push(args);
+    if (houseDeal.verifyGate) return houseDeal.verifyGate.then(() => ({ ok: true, replay: false }));
     return Promise.resolve({ ok: true, replay: false });
   },
   flushHouseRewards: () => Promise.resolve(),
@@ -92,6 +101,9 @@ import {
   DAILY_POOL, WEEKLY_POOL, ALL_CLEAR_BONUS, getDailyChallenges, weekKeyOf, rewardWords,
 } from '@/stores/challenges';
 import { ONE_MORE, RESULT_NUDGE } from '@/lib/oneMoreLines';
+import {
+  PENDING_BATTLE_SYNC_KEY, readPendingBattleSync, rememberPendingBattleSync,
+} from '@/lib/pendingBattleSync';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -139,7 +151,10 @@ beforeEach(() => {
   houseDeal.current = null;
   houseDeal.fallback = null;
   houseDeal.fallbackGate = null;
+  houseDeal.verifyGate = null;
   houseDeal.askedFor.length = 0;
+  battleBooks.n = 0;
+  battleBooks.writes = true;
   houseDeal.verified.length = 0;
   houseDeal.fallbacks.length = 0;
   packCalls.length = 0;
@@ -2537,6 +2552,75 @@ describe('a house fight the board dealt itself', () => {
     expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult')).toEqual([]);
     await act(async () => { release(); });
     await vi.waitFor(() => expect(serverSyncs.some((row) => row[0] === 'syncBattleResult' && row[1] === false)).toBe(true));
+  });
+
+  it('keeps a recovered report until an unlocked ticket can take it', async () => {
+    rememberPendingBattleSync({
+      fightId: 'recovered', won: true, damageDealt: 7, healingDone: 0, coinsEarned: 30,
+      owner: 'anna', battlesBefore: 0,
+    });
+    let release;
+    houseDeal.fallbackGate = new Promise((resolve) => { release = resolve; });
+    await renderBoard({ onBackToMenu: () => {} }, { keep: false });
+    expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult')).toEqual([]);
+    expect(readPendingBattleSync()).toMatchObject({ won: true, owner: 'anna' });
+    await act(async () => { release(); });
+    await vi.waitFor(() => expect(serverSyncs.some((row) => (
+      row[0] === 'syncBattleResult' && row[1] === true && row[2] === 7
+    ))).toBe(true));
+    await vi.waitFor(() => expect(localStorage.getItem(PENDING_BATTLE_SYNC_KEY)).toBeNull());
+  });
+
+  it('still reports the next fight after Play Again while the last ticket is opening', async () => {
+    let release;
+    houseDeal.fallbackGate = new Promise((resolve) => { release = resolve; });
+    await renderBoard({ onBackToMenu: () => {} });
+    await concede();
+    expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult')).toEqual([]);
+    await act(async () => button('Play Again').click());
+    await act(async () => { release(); });
+    await vi.waitFor(() => expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult')).toHaveLength(1));
+    houseDeal.fallbackGate = null;
+    houseDeal.fallback = { ticket_id: 'fallback-2', deal: null };
+    await keepHand();
+    await concede();
+    await vi.waitFor(() => expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult')).toHaveLength(2));
+  });
+
+  it('opens a fallback ticket after Play Again waited out a still-sending verified result', async () => {
+    houseDeal.current = {
+      ticket_id: 'locked-1',
+      seed: 11,
+      deal: {
+        player_ids: Array(10).fill(80), opponent_ids: [101, 102, 103, 104, 105, 106, 108, 101],
+        difficulty: 'easy', rule: 'standard', crew: 'the Proof Crew',
+      },
+    };
+    let release;
+    houseDeal.verifyGate = new Promise((resolve) => { release = resolve; });
+    houseDeal.fallback = { ticket_id: 'fallback-2', deal: null };
+    await renderBoard({ onBackToMenu: () => {} });
+    await concede();
+    expect(houseDeal.verified.length).toBeGreaterThan(0);
+    const reported = serverSyncs.filter((row) => row[0] === 'syncBattleResult').length;
+    houseDeal.current = null;
+    await act(async () => button('Play Again').click());
+    await act(() => new Promise((resolve) => { setTimeout(resolve, 5200); }));
+    expect(houseDeal.fallbacks).toEqual([]);
+    expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult')).toHaveLength(reported);
+    await act(async () => { release(); });
+    await vi.waitFor(() => expect(houseDeal.fallbacks.length).toBeGreaterThan(0));
+    await keepHand();
+    await concede();
+    await vi.waitFor(() => expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult').length).toBe(reported + 1));
+  }, 15_000);
+
+  it('does not treat a silent RPC success as a write', async () => {
+    battleBooks.writes = false;
+    await renderBoard({ onBackToMenu: () => {} });
+    await concede();
+    await vi.waitFor(() => expect(serverSyncs.some((row) => row[0] === 'syncBattleResult')).toBe(true));
+    expect(readPendingBattleSync()).toMatchObject({ owner: 'anna', won: false });
   });
 
   it('does not open a fallback ticket for a fight the server dealt', async () => {
