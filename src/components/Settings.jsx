@@ -371,6 +371,26 @@ const putPingsBack = async () => {
   }
 };
 
+// Whether this device still holds a session, asked after a sign-out that
+// answered an error. A session that cannot be read or refreshed is one that is
+// still here, and so is one whose answer takes this long: with none left,
+// supabase-js says so from storage, at once.
+const SESSION_ANSWER_MS = 2000;
+const stillSignedIn = async () => {
+  let timer;
+  try {
+    const { data, error } = await Promise.race([
+      supabase.auth.getSession(),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('no answer')), SESSION_ANSWER_MS); }),
+    ]);
+    return !!data?.session || !!error;
+  } catch {
+    return true;
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
 const Settings = ({ onClose }) => {
   // The whole store: the reset confirmation is worded from the live save.
   const store = useGameStore();
@@ -463,18 +483,21 @@ const Settings = ({ onClose }) => {
     } catch (failure) {
       console.error('Letting go of pings failed:', failure);
     }
+    // This device only: the player's other devices stay signed in. supabase-js
+    // ends every session of the account unless it is told otherwise.
+    //
     // The auth listener (hooks/useSupabaseAuth) nulls the session on sign-out,
     // which drops the app back to the Auth screen automatically.
-    //
-    // The {error} was previously discarded and the dialog closed regardless.
-    // When sign-out fails — offline, or the token endpoint unreachable — the
-    // session survives, the auth listener never fires, and the app stays
-    // signed in while the UI reports success by simply closing. On a shared
-    // device that hands the next person a live session, so this must fail
-    // loudly and keep the dialog open.
-    const { error } = await supabase.auth.signOut();
+    const { error } = await supabase.auth.signOut({ scope: 'local' });
+    // An error is not yet a session: when the server cannot be reached,
+    // supabase-js answers the error and has dropped the session from this
+    // device all the same, which is a sign-out. Where one does remain (it could
+    // not be read or refreshed), closing the dialog would report a success and
+    // hand the next person on a shared device a live session, so that fails
+    // loudly and keeps the dialog open.
+    const stillIn = !!error && await stillSignedIn();
     setSigningOut(false);
-    if (error) {
+    if (stillIn) {
       console.error('Sign-out failed:', error);
       setSignOutError("Couldn't sign out — check your connection and try again. You are still signed in.");
       // The player stays, so what the release took goes back. Not awaited: the

@@ -625,8 +625,13 @@ session lasts). Supabase's Site URL, redirect allow-list and SMTP must be set
 for any of it to work (DEPLOYMENT.md, "Auth: Site URL, redirect URLs and
 email").
 
-**Signing out** releases this device's push subscription first (see Push); the
-provider waits at most `LOGOUT_RELEASE_MS` (4 s) for it.
+**Signing out** ends this device's session only (`signOut({ scope: 'local' })`;
+supabase-js ends all of the account's without it, which is what deleting the
+account wants). It releases this device's push subscription first (see Push); the
+provider waits at most `LOGOUT_RELEASE_MS` (4 s) for it. An error from `signOut`
+is not a session: with the server out of reach supabase-js answers one and drops
+the session all the same, so Settings asks `getSession` before it says "You are
+still signed in" (`Settings.signout.client.test.jsx`, on the real client).
 
 ### The door: the first-launch age check
 
@@ -2270,8 +2275,8 @@ answers 503 "unconfigured"; the browser's half is `VITE_VAPID_PUBLIC_KEY`
   and the provider's `logout` (`auth.jsx`) both call `releasePushForSignOut`
   (`src/lib/push/client.js`) before `signOut()`; it is bounded (3 s), never
   throws and answers `{ ok, released, timedOut? }`. Settings saves first
-  (`saveNow`) and, if the sign-out then fails after a release, puts the pings
-  back (`enablePushSubscription`). A session that ends another way (a refresh
+  (`saveNow`) and, if a session is still there after a sign-out that failed, puts
+  back the pings it released (`enablePushSubscription`). A session that ends another way (a refresh
   token that stops working) releases nothing; deleting the account takes its
   rows with it. Treat a sign-out that leaves the subscription behind as a defect.
 - **Signing in puts the subscription back.** The account's switch outlives a

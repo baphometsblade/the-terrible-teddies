@@ -108,6 +108,8 @@ describe('logout, the provider\'s sign-out', () => {
 
     expect(supabase.rpc).not.toHaveBeenCalled();
     expect(supabase.auth.signOut).toHaveBeenCalledTimes(1);
+    // This device only: the account's other devices stay signed in.
+    expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
     expect(auth.session).toBeNull();
   });
 

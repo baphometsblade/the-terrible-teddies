@@ -421,25 +421,29 @@ this order:
    its own clock, so a push service that never answers cannot keep the row and
    a server that never answers cannot keep the subscription. It gives up after
    3 seconds and never throws.
-3. Signs out. A release that failed or ran out of time never holds this up:
-   staying signed in on a shared device is the worse of the two.
+3. Signs out of this device (`signOut({ scope: 'local' })`): the account's
+   other devices keep their sessions and their pings. A release that failed or
+   ran out of time never holds this up: staying signed in on a shared device is
+   the worse of the two.
 
 The account's Pings switch (`notification_prefs.enabled`) is not touched,
 because it belongs to the account and not to the device. Signing in again is
 what puts a subscription back.
 
-If the sign-out itself fails (offline, the token endpoint unreachable),
-Settings says "Couldn't sign out — check your connection and try again. You are
-still signed in." and gives the device back what the release took, but only
-when the release proved it: `released` is true only when the browser's
-unsubscribe answered, and a 3 second timeout still reports it if that answer
-had come by then. The restore is `enablePushSubscription()` again, which does
-not ask, since the permission is already granted. It is not awaited and its
-answer is not said; a failure is logged as `Putting pings back failed:`. A
-release that timed out before the unsubscribe answered restores nothing, so a
-player who stays signed in after one may find pings off on this device until
-the game next starts its push runtime (a page load, a sign-in or a token
-refresh), whose re-arm puts it back.
+When the server cannot be reached, supabase-js answers an error and drops the
+session from the device all the same. That is a sign-out, and Settings says
+nothing. Only when a session is still there after the error (`getSession`: one
+that could not be read or refreshed) does it say "Couldn't sign out — check
+your connection and try again. You are still signed in." and give the device
+back what the release took, and that only when the release proved it:
+`released` is true only when the browser's unsubscribe answered, and a 3 second
+timeout still reports it if that answer had come by then. The restore is
+`enablePushSubscription()` again, which does not ask, since the permission is
+already granted. It is not awaited and its answer is not said; a failure is
+logged as `Putting pings back failed:`. A release that timed out before the
+unsubscribe answered restores nothing, so a player who stays signed in after
+one may find pings off on this device until the game next starts its push
+runtime (a page load, a sign-in or a token refresh), whose re-arm puts it back.
 
 The provider's `logout` in `src/integrations/supabase/auth.jsx` releases the
 same way and then signs out. It holds the chunk load and the release together
