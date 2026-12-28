@@ -1408,12 +1408,18 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   `timed_coin_grants` (a second call returns the stored one).
   `extend_coin_doubler(nonce)` charges 25 gems from `user_gems` and appends 24
   hours to the account's latest span, refusing (`cap`) once the spans already run
-  30 days ahead; it takes no expiry. The client credits what it is told and no
-  more: `parseCoinGrant` turns away a receipt with a chosen amount, a missing
-  period or a purse past `GRANT_PURSE_CAP`, `reconcileCoinGrants(purse)` adds the
-  rise of the server's purse above `lastSyncedGrantCoins`, and with no session or
-  no function the local grant stands. `DAILY_TABLE`, `MORNING_COINS` and
-  `DOUBLER_GEMS` in `coinGrants.js` mirror the SQL's numbers, and
+  30 days ahead; it takes no expiry. **The save pays the day it
+  showed, and the server's purse only tops it up** (`askTheHouse` in
+  `DailyRewards.jsx`): a claim pays the row of the save's own streak, then
+  `reconcileCoinGrants(purse, owner, { already })` notes the purse and adds only
+  the rise above `lastSyncedGrantCoins` that the claim has not paid. The two
+  calendars differ (8pm and 8am in Brisbane are one UTC day), so an answer can
+  be last night's grant again, worth nothing, or a streak started over: laid
+  over the claim, as it used to be, it showed "+50" and paid 0. It waits five
+  seconds for an answer and pays without one, and a late one is only noted.
+  `parseCoinGrant` turns away a receipt with a chosen amount, a missing period
+  or a purse past `GRANT_PURSE_CAP`, and an explicit refusal pays nothing.
+  `DAILY_TABLE`, `MORNING_COINS` and `DOUBLER_GEMS` in `coinGrants.js` mirror the SQL's numbers, and
   `coinGrantSql.test.js` fails if they drift.
 - **The save is corrected on the way in**
   (`20261215200000_server_save_economy.sql`, `20261222120000_save_allowance.sql`;

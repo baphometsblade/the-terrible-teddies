@@ -1236,13 +1236,17 @@ export const useGameStore = create(
 
       // Daily and morning coins the server computed. A purse that is not a
       // whole number inside the cap, or that does not rise, adds nothing.
-      reconcileCoinGrants: (purse, forUserId = null) => {
+      // `already` is what the claim behind this purse has paid from the day's
+      // table: the rise is noted whole, and only what is over it is added.
+      // Returns what was added.
+      reconcileCoinGrants: (purse, forUserId = null, { already = 0 } = {}) => {
         const state = get();
         if (forUserId && state.ownerUserId && state.ownerUserId !== forUserId) return 0;
         const delta = grantPurseDelta(purse, state.lastSyncedGrantCoins);
         if (delta <= 0) return 0;
-        set({ coins: state.coins + delta, lastSyncedGrantCoins: purse });
-        return delta;
+        const added = Math.max(0, delta - already);
+        set({ coins: state.coins + added, lastSyncedGrantCoins: purse });
+        return added;
       },
       spendGems: (amount) => {
         const state = get();
@@ -1823,7 +1827,7 @@ export const useGameStore = create(
         set({ ...patch, claimedChallenges: claimed });
       },
 
-      checkDailyLogin: ({ skipCoins = false } = {}) => {
+      checkDailyLogin: () => {
         const state = get();
         const now = new Date();
         const today = now.toDateString();
@@ -1856,9 +1860,7 @@ export const useGameStore = create(
           lastLoginDate: today,
           consecutiveLogins: newConsecutive,
           streakShields: resolution.shields,
-          // The server receipt is the coin grant when the caller asks to skip.
-          // Gems, cards and packs still come from this claim.
-          coins: state.coins + (skipCoins ? 0 : grant.coins),
+          coins: state.coins + grant.coins,
           ...creditGems(state, grant.gems),
           cardPacks: state.cardPacks + grant.packs,
           ...(state.firstSeenDate ? {} : { firstSeenDate: today }),
@@ -2082,13 +2084,13 @@ export const useGameStore = create(
         return reward;
       },
 
-      claimMorningAfter: ({ skipCoins = false } = {}) => {
+      claimMorningAfter: () => {
         const now = new Date();
         const state = get();
         if (!morningAfterDue(state, now)) return null;
         set({
           morningAfterDate: now.toDateString(),
-          coins: state.coins + (skipCoins ? 0 : MORNING_AFTER.coins),
+          coins: state.coins + MORNING_AFTER.coins,
         });
         return { coins: MORNING_AFTER.coins, name: MORNING_AFTER.name, line: MORNING_AFTER.line };
       },
