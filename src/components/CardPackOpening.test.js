@@ -11,7 +11,7 @@ import { EARNED_OPENS_PER_DAY } from '@/lib/packEconomy';
 import { INSTANT_OPEN_GEMS } from '@/lib/convenience';
 import { getTimeUntilReset } from '@/lib/resetTimer';
 import {
-  OPENS_CAP_TITLE, opensCapRule, opensCapBack, opensCapSkip, opensCapAfter, nightlySource, DAILY_COMEBACK_LINE,
+  OPENS_CAP_TITLE, bonusLine, streakLine, opensCapRule, opensCapBack, opensCapSkip, opensCapAfter, nightlySource, DAILY_COMEBACK_LINE,
 } from '@/lib/packLines';
 import { nextNightlyPack } from '@/lib/packSources';
 import { NIGHTLY_MILESTONES, localDateKey } from '@/lib/dailyFight';
@@ -555,6 +555,58 @@ describe('the flavor line under the table', () => {
       expect(zone()).not.toBeNull();
       expect(line()).toBeNull();
     });
+  });
+});
+
+// The chip under the cards used to call every coin a duplicate's: five new
+// cards on the day's first pack read "+6 coins for the usuals".
+describe('what the coins were for', () => {
+  const open = async (paid) => {
+    useGameStore.setState({
+      cardPacks: 1, animationsEnabled: false,
+      openCardPack: () => {
+        useGameStore.setState({ cardPacks: 0 });
+        return { cards: [1, 2, 3, 4, 5].map((id) => ({ ...ALL_CARDS.find((c) => c.id === id), isNew: !paid.dupeCoins })), ...paid };
+      },
+    });
+    render();
+    act(() => buttonNamed(/^Open /).click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+  };
+  const coinLines = () => [...host.querySelectorAll('[data-reveal-coins]')].map((el) => el.textContent);
+  const spoken = () => host.querySelector('[role="status"]').textContent;
+
+  it("five new cards on the day's first pack are not called repeats", async () => {
+    await open({ dupeCoins: 0, bonusCoins: 0, streakCoins: 6 });
+    expect(coinLines()).toEqual([streakLine(6)]);
+    expect(spoken()).toContain(streakLine(6));
+    expect(spoken()).not.toMatch(/duplicate/);
+  });
+
+  it('a sixth pack with repeats in it says both, each with its own coins', async () => {
+    await open({ dupeCoins: 45, bonusCoins: 72, streakCoins: 0 });
+    expect(coinLines()).toHaveLength(2);
+    expect(coinLines()[0]).toMatch(/^\+45 coins/);
+    expect(coinLines()[1]).toBe(bonusLine(72));
+    expect(spoken()).toContain('+45 coins for duplicate cards.');
+    expect(spoken()).toContain(bonusLine(72));
+  });
+
+  it('Open all says every coin it brought back, and splits them the same way', async () => {
+    const card = ALL_CARDS.find((c) => c.id === 1);
+    useGameStore.setState({
+      cardPacks: 2, instantOpen: true,
+      openAllPacks: async () => [
+        { cards: [card], dupeCoins: 15, bonusCoins: 72, streakCoins: 0 },
+        { cards: [card], dupeCoins: 15, bonusCoins: 0, streakCoins: 6 },
+      ],
+    });
+    render();
+    await act(async () => { buttonNamed('Open all').click(); });
+    expect(spoken()).toContain('+108 coins.');
+    expect(coinLines()).toHaveLength(3);
+    expect(coinLines()[0]).toMatch(/^\+30 coins/);
+    expect(coinLines().slice(1)).toEqual([bonusLine(72), streakLine(6)]);
   });
 });
 

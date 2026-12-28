@@ -1,4 +1,4 @@
-import { EARNED_OPENS_PER_DAY } from './packEconomy.js';
+import { BONUS_EVERY, EARNED_OPENS_PER_DAY } from './packEconomy.js';
 
 // The Card Packs table's words.
 //
@@ -49,6 +49,12 @@ export function pickRevealLines(last = { fresh: -1, dupes: -1 }, rand = Math.ran
 
 export const freshLine = (index, n) => PACK_REVEAL_NEW[index].replace('{n}', String(n));
 export const dupesLine = (index, coins) => PACK_REVEAL_DUPES[index].replace('{coins}', String(coins));
+
+// Coins that were not for a duplicate, and what they were for: a fact each, so
+// neither has a pool. The bonus is packEconomy's one pack in BONUS_EVERY; the
+// other is the login streak's, paid on the day's first open.
+export const bonusLine = (coins) => `+${coins} coins. One pack in ${BONUS_EVERY}.`;
+export const streakLine = (coins) => `+${coins} coins. First pack today.`;
 
 // The table once the day's opens are used (packEconomy's EARNED_OPENS_PER_DAY,
 // counted per local day). A rule and a time, said plainly. {resetIn} is

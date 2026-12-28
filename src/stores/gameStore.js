@@ -32,7 +32,7 @@ import { clampVolume } from '@/lib/audioMix';
 import { eventAt, eventSpentKey, isEventId, scaleReward } from '@/lib/houseEvents';
 import { crawlStatus, CRAWL_UNLOCK_BATTLES } from '@/lib/barCrawl';
 import {
-  bonusForOpen, cardsByRarity, openAllowed, rollPack, settlePull, streakCoins,
+  bonusForOpen, cardsByRarity, openAllowed, rollPack, settlePull, splitPackCoins, streakCoins,
 } from '@/lib/packEconomy';
 import {
   CRAWL_SKIPS_PER_DAY, CRAWL_STOP_WAIT_MS, PAID_REROLLS_PER_DAY, REROLL_GEMS,
@@ -2226,10 +2226,13 @@ export const useGameStore = create(
           storageLeft: Math.max(0, storage - ownedBefore.size),
         });
         const openNo = (state.packOpens || 0) + 1;
-        let dupeCoins = settled.coins + bonusForOpen(openNo);
-        if (state.packStreakDay !== today) {
-          dupeCoins += streakCoins(Math.min(7, Math.max(1, state.consecutiveLogins || 1)));
-        }
+        // Three reasons for a coin, kept apart so the reveal can say which.
+        const dupeCoins = settled.coins;
+        const bonusCoins = bonusForOpen(openNo);
+        const streakPaid = state.packStreakDay !== today
+          ? streakCoins(Math.min(7, Math.max(1, state.consecutiveLogins || 1)))
+          : 0;
+        const paid = dupeCoins + bonusCoins + streakPaid;
         const seenNew = new Set();
         const pulledCards = rolledCards.map((card) => {
           const isNew = settled.keptIds.includes(card.id) && !ownedBefore.has(card.id) && !seenNew.has(card.id);
@@ -2239,11 +2242,11 @@ export const useGameStore = create(
         const fresh = settled.keptIds.filter((id) => !ownedBefore.has(id));
         set({
           ownedCards: [...settled.owned],
-          coins: state.coins + dupeCoins,
+          coins: state.coins + paid,
           weekNewCards: state.weekNewCards + fresh.length,
           packPity: nextPity,
           packOpens: openNo,
-          packCoinBack: (state.packCoinBack || 0) + dupeCoins,
+          packCoinBack: (state.packCoinBack || 0) + paid,
           sellbackToday: settled.soldToday,
           sellbackDay: today,
           earnedOpensToday: (state.earnedOpensDay === today ? state.earnedOpensToday : 0) + 1,
@@ -2255,7 +2258,7 @@ export const useGameStore = create(
         if (activeSeason) {
           set({ seasonQuest: bumpSeasonQuest(get().seasonQuest, activeSeason, { packs: 1 }) });
         }
-        return { cards: pulledCards, dupeCoins, pity: nextPity };
+        return { cards: pulledCards, dupeCoins, bonusCoins, streakCoins: streakPaid, pity: nextPity };
       },
 
       // Signed-in opens ask the server to roll. The client does not send card
@@ -2316,14 +2319,17 @@ export const useGameStore = create(
           if (isNew) owned.add(card.id);
           pulledCards.push({ ...card, isNew });
         }
-        const dupeCoins = Math.max(0, Math.floor(Number(receipt.coins) || 0));
+        const { dupeCoins, bonusCoins } = splitPackCoins({
+          cards: pulledCards, keptIds, coins: receipt.coins, bonus: receipt.bonus,
+        });
+        const paid = dupeCoins + bonusCoins;
         const openNo = (state.packOpens || 0) + 1;
         set({
           ownedCards: [...owned],
-          coins: state.coins + dupeCoins,
+          coins: state.coins + paid,
           weekNewCards: state.weekNewCards + pulledCards.filter((card) => card.isNew).length,
           packOpens: openNo,
-          packCoinBack: (state.packCoinBack || 0) + dupeCoins,
+          packCoinBack: (state.packCoinBack || 0) + paid,
           earnedOpensToday: (state.earnedOpensDay === today ? state.earnedOpensToday : 0) + 1,
           earnedOpensDay: today,
           packStreakDay: today,
@@ -2334,7 +2340,7 @@ export const useGameStore = create(
         if (activeSeason) {
           set({ seasonQuest: bumpSeasonQuest(get().seasonQuest, activeSeason, { packs: 1 }) });
         }
-        return { cards: pulledCards, dupeCoins, pity: receipt.pity };
+        return { cards: pulledCards, dupeCoins, bonusCoins, streakCoins: 0, pity: receipt.pity };
       },
 
       // The server's answer (gemCharge.js, through syncConvenience) for a shortcut

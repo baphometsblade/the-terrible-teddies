@@ -7,6 +7,7 @@ import { BATTLE_PASS_REWARDS } from '@/lib/battlePass';
 import { NIGHTLY_MILESTONES, nightlyMilestone, nextNightlyMilestone } from '@/lib/dailyFight';
 import { battleCoins } from '@/lib/battleCoins';
 import { convenienceById } from '@/lib/convenience';
+import { BONUS_COINS, BONUS_EVERY, STREAK_COINS, valueOfPull } from '@/lib/packEconomy';
 import { resetToasts } from '@/components/ui/use-toast';
 
 const get = () => useGameStore.getState();
@@ -767,10 +768,50 @@ describe('openCardPack atomicity', () => {
       ownedCards: ALL_CARDS.map(c => c.id), coins: 0,
       completedAchievements: FULL_BINDER_PAID,
     });
-    const { cards, dupeCoins } = get().openCardPack('regular');
+    const { cards, dupeCoins, bonusCoins, streakCoins } = get().openCardPack('regular');
     expect(cards).toHaveLength(5);
-    expect(dupeCoins).toBeGreaterThan(0);
-    expect(get().coins).toBe(dupeCoins);
+    expect(dupeCoins).toBe(valueOfPull(cards, 0));
+    expect(get().coins).toBe(dupeCoins + bonusCoins + streakCoins);
+  });
+
+  // Every sixth pack pays a bonus and the day's first pack pays the login
+  // streak. Both went into the duplicates' figure, so five new cards said
+  // "+6 coins for the usuals" and a sixth pack that was all new said +72.
+  describe('says what each coin was for', () => {
+    const FIVE_NEW = [70, 71, 72, 73, 74];
+    const open = (packOpens, packStreakDay) => {
+      globalThis.__TEDDIES_PACK_SCRIPT = [...FIVE_NEW];
+      useGameStore.setState({
+        cardPacks: 1, premiumPacks: 0, legendaryPacks: 0, ownedCards: [1, 2, 3], coins: 0, packCoinBack: 0,
+        packOpens, packStreakDay, consecutiveLogins: 1,
+      });
+      return get().openCardPack('regular');
+    };
+    afterEach(() => { delete globalThis.__TEDDIES_PACK_SCRIPT; });
+
+    it("the day's first pack of five new cards sold no duplicate", () => {
+      const pull = open(0, null);
+      expect(pull.cards.every((card) => card.isNew)).toBe(true);
+      expect(pull).toMatchObject({ dupeCoins: 0, bonusCoins: 0, streakCoins: STREAK_COINS[1] });
+      expect(get().coins).toBe(STREAK_COINS[1]);
+      expect(get().packCoinBack).toBe(STREAK_COINS[1]);
+    });
+
+    it('every sixth pack has a bonus of its own', () => {
+      const pull = open(BONUS_EVERY - 1, new Date().toDateString());
+      expect(pull).toMatchObject({ dupeCoins: 0, bonusCoins: BONUS_COINS, streakCoins: 0 });
+      expect(get().coins).toBe(BONUS_COINS);
+    });
+
+    it("a pack the server rolled is told apart by the receipt's bonus", () => {
+      useGameStore.setState({ cardPacks: 1, ownedCards: [1, 2, 3], coins: 0, packCoinBack: 0 });
+      const pull = get().applyServerPack('regular', {
+        card_ids: ['1', '70', '71', '72', '73'], kept_ids: ['70', '71', '72', '73'], coins: 87, bonus: 72, pity: 0,
+      });
+      expect(pull).toMatchObject({ dupeCoins: 15, bonusCoins: 72, streakCoins: 0 });
+      expect(get().coins).toBe(87);
+      expect(get().packCoinBack).toBe(87);
+    });
   });
 
   it('two rapid opens of a single pack cannot both succeed (no negative counter)', () => {

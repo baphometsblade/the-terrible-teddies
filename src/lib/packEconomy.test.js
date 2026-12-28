@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_CARDS, DAILY_REWARDS, PACK_ODDS, PACK_SLOTS } from '@/stores/gameStore';
 import {
-  BONUS_EVERY, EARNED_OPENS_PER_DAY, PITY_EVERY, SELLBACK_RATE, steadyReturn,
+  BONUS_COINS, BONUS_EVERY, EARNED_OPENS_PER_DAY, PITY_EVERY, SELLBACK_RATE, fullSellback, splitPackCoins, steadyReturn,
 } from './packEconomy';
 import { simulateProfiles } from './packSim';
 
@@ -63,5 +63,32 @@ describe('pack economy parity and the 30-day loop', () => {
     expect(run.dedicated.storage).toBe(ALL_CARDS.length);
     expect(run.paying.storage).toBe(ALL_CARDS.length);
     expect(run.paying.deckSlots).toBe(run.dedicated.deckSlots);
+  });
+});
+
+// A receipt from settle_pack_open names one figure for the lot. The newest one
+// says how much of it was the sixth pack's bonus; an older server, and a
+// replayed receipt from before it, does not.
+describe('what a server receipt paid for', () => {
+  const COMMON = { id: 70, rarity: 'common' };
+  const NEW = { id: 71, rarity: 'common' };
+  const split = (receipt) => splitPackCoins({ cards: [COMMON, NEW], keptIds: ['71'], ...receipt });
+  const repeat = fullSellback('common');
+
+  it('takes the bonus the receipt names, and never more than it paid', () => {
+    expect(split({ coins: repeat + BONUS_COINS, bonus: BONUS_COINS })).toEqual({ dupeCoins: repeat, bonusCoins: BONUS_COINS });
+    expect(split({ coins: repeat, bonus: 0 })).toEqual({ dupeCoins: repeat, bonusCoins: 0 });
+    expect(split({ coins: 10, bonus: 999 })).toEqual({ dupeCoins: 0, bonusCoins: 10 });
+    expect(split({ coins: -5, bonus: -5 })).toEqual({ dupeCoins: 0, bonusCoins: 0 });
+  });
+
+  it('works it out from an older receipt: no repeats could have sold for that much', () => {
+    expect(split({ coins: repeat + BONUS_COINS })).toEqual({ dupeCoins: repeat, bonusCoins: BONUS_COINS });
+    expect(split({ coins: repeat })).toEqual({ dupeCoins: repeat, bonusCoins: 0 });
+    expect(split({ cards: [NEW], coins: BONUS_COINS, bonus: null })).toEqual({ dupeCoins: 0, bonusCoins: BONUS_COINS });
+  });
+
+  it('counts the second copy of a card new to this pack as sold', () => {
+    expect(splitPackCoins({ cards: [NEW, NEW], keptIds: ['71'], coins: repeat })).toEqual({ dupeCoins: repeat, bonusCoins: 0 });
   });
 });
