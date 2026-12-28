@@ -1897,7 +1897,7 @@ server-side, only to bound a claim; the header of
 grant") predates that and stays, being an applied migration.
 
 **The screens** are `PubBrawl.jsx` (the controller: one request at a time, a word
-after 2.5 s, given up at 15 s) and `components/pub/*` (lobby, queue, reveal,
+after 2.5 s, given up at 10 s) and `components/pub/*` (lobby, queue, reveal,
 mulligan, table, end). They draw `view.legal` and never decide a move.
 `pub/pubTable.js` holds the pure helpers and `pub/pubLines.js` every line of copy,
 its figures held to `src/lib/pvp/timing.js` and the `pvp_rate` windows in the SQL
@@ -1931,16 +1931,36 @@ asking for its status until something definite comes back, and sends a leave aga
 `claimed` counts as a held stool (`seated`). A ghost fight starts only from the
 queue screen, and only once the stool is confirmed given up. A live match does not
 set `html[data-screen="battle"]`, so announcements are not held back during one.
+`pvpPost` (`src/lib/pvp/client.js`) always answers, and never throws: no answer in
+`GIVE_UP_MS` (10 s, the session's renewal included) is `unreachable` and the request
+is dropped, and a body with no `ok` in it (the platform's own error page) is `auth`
+or `server`. The screen's own looks tell `hear` how it went: one `unreachable`, or
+two `server` answers in a row, shows the offline line, and the next good answer
+takes it down.
 
-**What the functions answer.** `bad` (400: the body is not a JSON object),
+**A stool is held by being seen.** Every `status` read refreshes `pvp_queue.seen_at`
+(`20261228130000`; at most one write in 20 seconds), and `pvp_claim_pairs` drops a
+stool unseen for five minutes before it pairs anybody. A hidden tab therefore asks
+every 50 s (`QUEUE_HIDDEN_POLL_MS`; a browser holds a hidden tab's timers to the
+minute), and `timing.test.js` keeps `STOOL_STALE_MS` equal to the SQL's five
+minutes. A page that closes, or a screen taken down, in the queue sends a keepalive
+leave (`leaveOnTheWayOut`), which alone closes most of it on a database without the
+migration; nothing is sent about a match, which a reload comes back to, and a late
+leave touches only a `waiting` stool. Sitting down to an invite gives up both
+players' stools (`20261228130100`, and the client asks for its own on a database
+without it), or the friend's match would end in a stranger's.
+
+**What the functions answer.** An invite's `preview` is `code`, `name`, `kind` and
+`rules.id`, built field by field: the row also holds the host's deck. `bad` (400: the body is not a JSON object),
 `slow` (429: the action budget, or the emote budget of 6 in 30 seconds through
 `pvp_rate('pvp_emote')`, `20261212120300`; an emote bumps the match version under
 whoever is mid-move and dropping the bump would change every stored replay hash,
 so the engine is left alone and the emote is rationed), `server` (a failing
 `rpc()` answers `{ ok: false, error: 'server', message: SERVER_LINE }`, with
 `SERVER_LINE` from `src/lib/pvp/lines.js`; an uncaught throw is a 500
-`{ ok: false, error: 'server' }` with no message), and the open reasons `taken`
-and `busy` from `pvp_open_direct`.
+`{ ok: false, error: 'server' }` with no message), `auth` (401: `_shared/jwt.ts`
+throws when neither the keys nor the auth server could be read, so an outage is
+`server`), and the open reasons `taken` and `busy` from `pvp_open_direct`.
 
 What Sentry is told, and so what to search for: `pvp-rpc:<name>` is the
 database's own words from a failed `rpc()` (`pvp_close_orphans` reports under it
@@ -1977,12 +1997,15 @@ id first, in `pvp_open_match` and `pvp_open_direct`, so two openings sharing a
 player cannot both pass `pvp_busy`; `pvp_open_direct` also spends the invite in
 that transaction (`spent: true`), and the edge function fills the invite itself
 only when the marker is missing. Anyone redefining `pvp_rate`,
-`delete_my_account`, `pvp_open_match` or `pvp_open_direct` starts from
-`20261212120300`, `20261212120100` and `20261212120400`. `pvp-timeout` and
+`delete_my_account` or `pvp_open_match` starts from `20261212120300`,
+`20261212120100` and `20261212120400`; `pvp_open_direct` from `20261228130100`, and
+`pvp_enqueue`, `pvp_queue_peek`, `pvp_claim_pairs` or `pvp_timeout_due` from
+`20261228130000`. `pvp-timeout` and
 `replay-prune` are called by a scheduler with `x-pvp-cron-secret`
 (`PVP_CRON_SECRET`, `verify_jwt = false`; see Deploy and drift guards), and
 `supabase/functions/_shared/pvp.test.js` is the pattern for testing the Deno glue
-under Vitest (it mocks the esm.sh client, `jwt.ts` and `sentry.ts`).
+under Vitest (it mocks the esm.sh client, `jwt.ts` and `sentry.ts`; `jwt.test.js`
+beside it and `verify-house-reward/index.test.js` are built the same way).
 
 **An idle minute makes no request, and a minute with anyone in the queue is not
 idle.** The scheduler is SQL: `private.pvp_cron_call`
@@ -1995,11 +2018,12 @@ Vault and the post. The overdue test is served by the partial index
 `claimed` row counts too (the sweep puts a claim older than twenty seconds back in
 the queue), and reads the handful of rows of a table that holds only the people
 searching now. The queue counts because the sweep is also the matchmaker's net
-(`handleTimeout` pairs the stools): a hidden tab polls nothing
-(`src/lib/pvp/timing.js`), so two players who both switched away were paired only by
-this minute, and the first version of the gate (overdue matches alone) skipped it
-until a tab came back. `20261222130200_pvp_timeout_due_sees_the_queue.sql`
-redefines `pvp_timeout_due` for that, and the ops file carries the same body. An
+(`handleTimeout` pairs the stools): a hidden tab asks once a minute at most
+(`src/lib/pvp/timing.js`), one on an older bundle never, and the first version of
+the gate (overdue matches alone) left two such players waiting until a tab came
+back. A `waiting` stool counts only while it has been seen in the last five minutes,
+or one closed tab would post every minute for good. `pvp_timeout_due`'s newest body
+is `20261228130000`'s, and the ops file carries the same one. An
 orphaned match is still ended when its own deadline passes. A match that really
 times out is posted on the next tick, within about a minute; `replay-prune` never
 takes the early return. The first file schedules the jobs (see Deploy and drift
@@ -2709,7 +2733,8 @@ allowlist), and `pvp-timeout` and `replay-prune` (the scheduler's
 `x-pvp-cron-secret`, `PVP_CRON_SECRET`); **on** for `send-push`, `pvp-queue`,
 `pvp-action`, `pvp-invite`, `replay`, `booth-remark` and `verify-house-reward`
 (which also reads the caller's subject from the token itself, `_shared/jwt.ts`,
-and answers 401 `auth` without one). The two checkout functions have no entry and check the
+answers 401 `auth` without one and 503 `server` for a fault nobody caught, a save it
+could not read included: the board then deals its own fight). The two checkout functions have no entry and check the
 player's token themselves. A function the gateway lets
 through without a JWT has to authenticate its caller some other way, and a
 missing secret must fail closed: the CCBill webhook answers 500 "Webhook not
@@ -2729,7 +2754,7 @@ Secrets (`supabase secrets set`; a value is never written to a file, and
 | `replay-prune` | `PVP_CRON_SECRET`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` |
 | `booth-remark` | `ALLOWED_ORIGIN`, `DENO_ENV`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `GEMINI_API_KEY` (optional: unset, it answers no line and the canned booth plays; never prefix it with `VITE_`) |
 | `send-push` | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_SERVICE_ROLE_JWT` (the legacy service-role JWT a database webhook sends, for projects whose injected key is not a JWT; `docs/PUSH_SETUP.md`), `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, optional `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` |
-| `verify-house-reward` | `ALLOWED_ORIGIN`, `DENO_ENV`, `SUPABASE_URL`, `SUPABASE_ANON_KEY` (the ticket is asked for under the player's own token), `SUPABASE_SERVICE_ROLE_KEY` (it locks the deal, reads `reward_tickets`, `ladder_matches`, `player_saves` and `card_seasons`, and pays through `apply_verified_house_reward`); the platform's `SUPABASE_JWKS` verifies session tokens (`_shared/jwt.ts`); optional `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` (one report: a replay that throws, as `verify-house-reward-replay`; the player gets `legacy` and nothing is paid, so that report is the only trace; an illegal log is a refused receipt, not an error) |
+| `verify-house-reward` | `ALLOWED_ORIGIN`, `DENO_ENV`, `SUPABASE_URL`, `SUPABASE_ANON_KEY` (the ticket is asked for under the player's own token), `SUPABASE_SERVICE_ROLE_KEY` (it locks the deal, reads `reward_tickets`, `ladder_matches`, `player_saves` and `card_seasons`, and pays through `apply_verified_house_reward`); the platform's `SUPABASE_JWKS` verifies session tokens (`_shared/jwt.ts`); optional `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` (two reports: a replay that throws, as `verify-house-reward-replay`, where the player gets `legacy` and nothing is paid, and any other fault, as `verify-house-reward`; each is the only trace of it, and an illegal log is a refused receipt, not an error) |
 
 `ALLOWED_ORIGIN` is the production origin for CORS and, for checkout, the
 redirect: matched exactly. `DENO_ENV=production` is what stops the functions
@@ -2892,12 +2917,13 @@ that name, or the next merge deploys to the old project) and goes: bootstrap,
 `private.prune_cron_run_details`) and their schedule are in
 `20261214235900_pvp_timeout_cheap_cron.sql`, which schedules the jobs itself
 where `pg_cron` is installed and only prints a notice where it is not
-(`pvp_timeout_due` is redefined by `20261222130200`).
+(`pvp_timeout_due` is redefined by `20261222130200` and `20261228130000`).
 **`supabase/ops/pub_brawl_schedule.sql`** is the same text for a project that
 has not enabled `pg_cron` and `pg_net` (it creates both), and it is not a
-migration: apply it once per project after the functions are deployed, if the
-migration said `pg_cron` was not installed, and keep its `pvp_cron_call` in step
-with the migration's. Re-running either is safe (a named job is unscheduled
+migration: apply it once per project after the functions are deployed and
+`20261228130000` is in (it reads `seen_at`, and without that stops having changed
+nothing), if the migration said `pg_cron` was not installed, and keep its
+`pvp_cron_call` in step with the migration's. Re-running either is safe (a named job is unscheduled
 before it is scheduled again). Before the jobs can post, create the two Vault
 secrets, the first with the same random value as the `PVP_CRON_SECRET` function
 secret:
@@ -2905,8 +2931,8 @@ secret:
 `select vault.create_secret('https://<ref>.supabase.co/functions/v1', 'tt_functions_url');`.
 The jobs are `pvp-timeout` every minute (turns also end lazily on the next sync
 or move; the sweep catches seats where both players went quiet and pairs the
-stools of a hidden tab, and a minute with no match past its deadline and nobody
-in the queue posts nothing), `replay-prune` daily at 03:17 UTC
+stools of a hidden tab, and a minute with no match past its deadline and no stool
+seen in five minutes posts nothing), `replay-prune` daily at 03:17 UTC
 and `cron-detail-prune` daily at 04:15 UTC, which deletes `cron.job_run_details`
 older than 7 days. `20261215120000` schedules one more by the same rule,
 `reward-ticket-prune` at 04:40 UTC (closed tickets after 30 days, open ones with
@@ -2957,19 +2983,20 @@ built from the earlier texts left a catalogue equal to a clean build's; a re-run
 over a current catalogue changes nothing). DEPLOYMENT.md (B3b) has the
 transaction wrapper and the recheck.
 
-**The series from `20261212100000` is 34 files**: the wave's 21 above, the seven
+**The series from `20261212100000` is 36 files**: the wave's 21 above, the seven
 that came with the server's economy and the idle clock (`20261214120000`,
 `20261214235900`, `20261215120000`, `20261215130000`, `20261215190000`,
 `20261215200000`, `20261222120000`), three written when the lines were merged
 (`20261222130000_sync_battle_result_keeps_its_brakes.sql`,
 `20261222130100_export_server_economy.sql`,
-`20261222130200_pvp_timeout_due_sees_the_queue.sql`), and the first legacy
+`20261222130200_pvp_timeout_due_sees_the_queue.sql`), the first legacy
 wave's three: `20261222125000_sold_shortcuts_on_read.sql`,
 `20261222140000_deck_ids_to_225.sql` and
 `20261222140100_legacy_wave_pack_catalog.sql`, which the script holds until the
 client and functions with those cards are out (DEPLOYMENT.md, "The first legacy
-wave"). The re-run measurement
-above is of the wave's 21 files, not of the 34. Only `sync_battle_result` is
+wave"), and Pub Brawl's stools (`20261228130000_pvp_stool_heartbeat.sql`,
+`20261228130100_pvp_invite_gives_up_the_stool.sql`). The re-run measurement
+above is of the wave's 21 files, not of the 36. Only `sync_battle_result` is
 defined by both lines, and `export_my_data` needed the economy's tables put in,
 which is what the first two do; the third closes a gap the idle clock left in the
 matchmaker's minute. The script applies every file the project's history does not list,
@@ -2996,6 +3023,7 @@ it is applied.
 |---|---|---|
 | Money: `20261212110000` to `110200`, then the changed checkout and webhook functions | SQL first, in filename order. Run the duplicate-reference query under Monetization before `110000`: the file refuses to build over duplicate payment references and names them, and a refused file stops every file after it, so the functions job never starts (the web client ships anyway). With Actions working the merge is the deploy, so that query and `PAYMENT_PROVIDER` are settled before it. `110100` was edited in place (above): from its earlier text a dispute won on a sale whose owner is gone raises 23502, the webhook answers 500 and Stripe retries it. | Functions first leaves the new protections off until the SQL lands. If Stripe is the live till, set `PAYMENT_PROVIDER=stripe` **before** `create-checkout-session` deploys, or its Stripe till answers "Gem shop opening soon" the moment it does; `stripe-webhook` is not gated. |
 | Pub Brawl: `20261212120000` to `120400`, then `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout` | SQL first; all four functions bundle `_shared/pvp.ts` and one version should run. `pvp-queue` and `pvp-invite` are the two that call `fieldable`. A seasonal deck needs `20261110150000_card_seasons.sql` applied, or every join with a Naughty List card answers a retryable 500. `120200` (a comment) and `120400` were edited in place (above): from the earlier `120400` the invite is spent without saying so, so every accepted invite is reported as `pvp-invite-fill` and players see nothing. | Not exercised out of order. Watch Sentry after deploy for errors starting `account age:`, `pvp_save_of:`, `pack_owned:` or `season snapshot unavailable` (retryable 500s: a read failed, nobody was refused). |
+| Pub Brawl's stools: `20261228130000`, `20261228130100` | Any order with the client and the functions; no function redeploys with either (the function reads the same answers). After `20261222130200`, which filename order gives, and before `supabase/ops/pub_brawl_schedule.sql` is run again. Existing stools start with a fresh `seen_at`. | Client first: a closed page still gives its stool up by its own leave, and a friend's match asks for the stool itself; only a page that died without a word (a crash, a dead phone) keeps one, as before. SQL first: a tab still on an older bundle asks nothing while hidden, so its stool goes after five minutes and it says so when it returns. |
 | Replay: `20261212140000` to `140400`, then `replay` | SQL first, all five: the function asks `replay_throttle` before every save and calls `replay_unshare` for Stop sharing. | Function first: it answers the server error (a missing or unreachable throttle is "a server error, not a free pass"), so saves and Stop sharing fail until the SQL lands. |
 | Social identity and export: `20261212150000` to `150300`, `170000` and `180000` | SQL before the client or in the same step. `170000` needs `150100` first (its bodies call `social_name_reserved`), which filename order gives; `180000` is additive. `150000`, `150100` and `150200` were edited in place (above): a project whose history lists one keeps the earlier text, which from `150000` leaves a taken-down deck's dare-code follows and from `150200` seeds no `handles_for_pals` row. | The client degrades honestly against old SQL: the masked-handle sentences wait for the `handles_for_pals` row that `150200` seeds, and an old server hides the Blocked section. The data-export sentence describes the new `export_my_data` and is not true until `150300` is applied. |
 | Push: `20261212160000` and `send-push` | Either order. `160000` was edited in place (above): from its earlier text a sixth endpoint answers `capped`, and Settings shows the fallback line "The bar could not keep that subscription." | Safe both ways (the endpoint allow-list is enforced in the function and the SQL). |
@@ -3004,7 +3032,7 @@ it is applied.
 | House and ladder rewards: `20261214120000`, `20261215120000`, `20261215130000`, then `verify-house-reward` | SQL first, in filename order, all three: `20261215130000` repairs `ladder_book_result` for the verified path (from `20261215120000` alone every verified ladder result raised "not signed in" inside the apply, which the function answers as `slow`, so the client sent it again and nothing booked). Then the function: it calls `issue_reward_ticket`, `lock_reward_deal` and `apply_verified_house_reward`, the workflow's filter gained twelve `src/` files for it, and it needs `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY` and `ALLOWED_ORIGIN` (the secrets table above). A cached client keeps working against the new SQL: the old branches of `record_pack_win`, `sync_battle_result`, `sync_player_level` and `report_ladder_result` stay (`TODO(house-reward)`, `TODO(ladder-legacy)`). | Function before the SQL, or the client before the function: the deal fails (`lock` from the function, `issue` for a ladder ticket before `20261215120000`) or never arrives, and a result the apply cannot take is answered `slow` and sent again, so the board deals the fight itself with no ticket and the server counts only the braked `sync_battle_result` report of it. No win is then counted toward packs, and a ladder fight falls back to the attested report. Nothing is paid twice, since a locked deal is never paid by both paths. |
 | Server coin grants and the save's correction: `20261215190000`, `20261215200000`, `20261222120000` | In filename order, in the one run (above). `20261215190000` before a client that calls `claim_daily_bonus`, `claim_morning_bonus` or `extend_coin_doubler`; `20261222120000` before the gem till opens, and only after checking that nobody has bought gems (DEPLOYMENT.md, "Keep what players earn on their account"). `20261215200000` corrects every upload to the ledgers and `20261222120000` gives back what no ledger can know (a day's allowance, and the gem books and first-save marks that follow the save): from `20261215200000` alone the account's copy lacks Battle Pass tiles and challenge, level and plaque rewards, and a second device never sees them. No function redeploys with these. | SQL before the client: a tab still on an old bundle lays the corrected copy over its store and loses what the account could not explain, three seconds after earning it; the new client keeps its own amounts (`settleTill`). Client before the SQL: it degrades to what it was. A missing coin-grant function leaves the local grant (`coinGrantClient.js`), and a save the server does not correct is kept as sent. |
 | Where the two lines meet: `20261222130000` and `20261222130100` (and `20261222130200`, the idle clock above) | In the same run as the files before them, last (their names sort last). No function redeploys with either. `20261222130000` is `sync_battle_result` with both lines' rules; `20261222130100` puts `coin_grant_state`, `timed_coin_grants`, `coin_doubler_spans` and `economy_wallet` in the account file and names `save_tamper_log` as left out. | Without `20261222130000`, a project that took `20261215190000` has no 20-second gap and no ceiling of 200 results a 24-hour window (`scripts/check-migrations.sh` asserts both), and where `20261212110200` runs after `20261215190000` the client's coins are read again and a verified fight is paid twice. Without `20261222130100`, the account file leaves out rows that deleting the account removes (the harness refuses exactly that). |
-| The idle clock: `20261214235900`, then `20261222130200` | After the functions and the two Vault secrets, any time; `20261222130200` sorts after the file it redefines, so one run gives the right body. With `pg_cron` installed the first schedules `pvp-timeout`, `replay-prune` and `cron-detail-prune` itself; otherwise apply `supabase/ops/pub_brawl_schedule.sql`, which also schedules `reward-ticket-prune` and carries the second's body. No function changes: the early return is SQL. | Not exercised out of order. Before the Vault secrets exist, a due match logs `pvp cron vault secrets missing` and is not posted. With `20261214235900` alone the gate skips the matchmaker's minute: two stools whose tabs are hidden stay `waiting` until a tab returns to the front and polls. |
+| The idle clock: `20261214235900`, then `20261222130200` (and `20261228130000`, the stools above) | After the functions and the two Vault secrets, any time; `20261222130200` sorts after the file it redefines, so one run gives the right body. With `pg_cron` installed the first schedules `pvp-timeout`, `replay-prune` and `cron-detail-prune` itself; otherwise apply `supabase/ops/pub_brawl_schedule.sql`, which also schedules `reward-ticket-prune` and carries `20261228130000`'s body. No function changes: the early return is SQL. | Not exercised out of order. Before the Vault secrets exist, a due match logs `pvp cron vault secrets missing` and is not posted. With `20261214235900` alone the gate skips the matchmaker's minute: two stools whose tabs are hidden stay `waiting` until a tab returns to the front and polls. |
 | Anything an edge function imports from `src/`: the 46 files in the workflow's `on.push.paths` (the engine and what it imports, the card tables it deals from, the replay codec, `pvp/*.js`, `houseEvents.js`, `houseRules.js`, `social/ladder.js`, `dailyRewardTable.js`, `loginStreak.js`, `data/seasonsCatalog.js`, `data/legacyWave.js`, and for `verify-house-reward` the house engine and what it deals and replays with: `houseBattle.js`, `houseDeal.js`, `houseCards.js`, `houseEngine.js`, `ladderDeal.js`, `dailyFight.js`, `opponentAI.js`, `opponentMind.js`, `opponentRoster.js`, `cardRarity.js`, `battleCoins.js`, `teddyTalk.js`, and for `booth-remark` the booth's line filter, `booth.js`, `boothFilter.js` and `boothPrompt.js`; `grep -rn "from .*src/" supabase/functions --include=*.ts --include=*.js`, tests aside, lists the direct imports) | Each function bakes the files in at deploy. The importers are `pvp-queue`, `pvp-action`, `pvp-invite` and `pvp-timeout` (through `_shared/pvp.ts`), `replay` (through `replay/guards.js`), `verify-house-reward` (six direct imports) and `booth-remark` (through `booth-remark/boothGuard.js`); `send-push`, `replay-prune` and the checkout and webhook functions import nothing from `src/`. A merge that changes one of the 46 starts the workflow, which redeploys every function together, so that one version of the code runs; with Actions locked, do it by hand with `npm run deploy:supabase -- --no-migrations`. | From the web client going live until that run has finished (and for good if it stops, the `functions` job never starting after a migration the database refuses) the functions run the code they were deployed with: a retuned engine rule or reward table (and with it K, Pub Brawl's ownership allowance) is not in force on the server, and a replay recorded by one version and walked by the other fails the server's re-walk (`playLog` answers `hash` when the walked hash differs, `incompatible` when `v` differs). A house or ladder fight in flight meets the same split: its log is replayed by the copy of the house engine the function was deployed with, which may refuse a move the client's copy allowed (`illegal`) or end the fight another way, and the replay is what is paid. A changed result for an existing input needs an `ENGINE_VERSION` decision (Pub Brawl, replays) or a `HOUSE_ENGINE_VERSION` one (the house table; the modules it shares with the board and Pub Brawl are not versioned) or an opt-in option that defaults to the old result; an additive export is safe. |
 
 ### Environment Variables

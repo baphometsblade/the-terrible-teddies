@@ -829,12 +829,14 @@ wave, after that count:
 | `20261214120000` | `issue_reward_ticket`, `lock_reward_deal`, `apply_verified_house_reward` and `sync_battle_result` |
 | `20261215120000` | `ladder_book_result`, over the one `20261215130000` fixes (until then, every verified ladder result fails) |
 | `20261215200000` | `get_player_save`, `put_player_save` and `project_uploaded_save`, over the ones `20261222120000` defines |
-| `20261214235900` | `private.pvp_timeout_due`, over the one `20261222130200` defines (the gate skips the matchmaker's minute again until it is run) |
+| `20261214235900` | `private.pvp_timeout_due`, over the one `20261228130000` defines (the gate skips the matchmaker's minute again until it is run) |
+| `20261222130200`, once `20261228130000` is in | `private.pvp_timeout_due`, counting stools nobody has sat on for hours (until `20261228130000` is run again) |
+| `20261212120400`, once `20261228130100` is in | `pvp_open_direct`, which then leaves both players' stools in the queue when a friend's invite is taken up (until `20261228130100` is run again) |
 | `20261222120000`, once the legacy wave's `20261222125000` is in | `project_uploaded_save`, without the shortcuts the server has sold (until `20261222125000` is run again) |
 | `20261212170000`, once the legacy wave's `20261222140000` is in | `publish_ghost`, with the deck limit back at 200 (until `20261222140000` is run again) |
 
 So repeat a range in order that runs through the file that supersedes each of
-these (the whole series, to `20261222140000`, always does), and never one of
+these (the whole series, to `20261228130100`, always does), and never one of
 these files by itself. Older files cannot be run again at all (B2).
 
 **The SQL editor instead.** Open each file and paste it whole, in filename
@@ -909,13 +911,16 @@ retention does not run. The database calls `pvp-timeout` every minute, and
 `replay-prune` at 03:17 UTC, with the value of its Vault secret
 `tt_pvp_cron_secret` as the header `x-pvp-cron-secret`; the function answers
 only if that equals its own `PVP_CRON_SECRET` secret. Since `20261214235900` the
-minute call is cheap: when no active match is past its deadline and nobody is in
-the queue (`private.pvp_timeout_due()` is false), `private.pvp_cron_call` returns
+minute call is cheap: when no active match is past its deadline and nobody seen in
+the last five minutes is in the queue (`private.pvp_timeout_due()` is false),
+`private.pvp_cron_call` returns
 before it reads Vault or posts anything, so an idle project makes no request, and
 a match that is due is posted on the next tick. The queue is part of the test
 since `20261222130200`: the sweep is also what pairs two stools whose tabs are
-both hidden (a hidden tab polls nothing), and with the first version of the gate
-they stayed `waiting` until a tab came back. `replay-prune` always takes the Vault
+both hidden (a hidden tab asks once a minute at most), and with the first version
+of the gate they stayed `waiting` until a tab came back. The five minutes came
+with `20261228130000`: a stool left by a closed tab used to keep every minute
+posting for good. `replay-prune` always takes the Vault
 path. That migration also schedules the jobs, and adds a nightly
 `cron-detail-prune` (04:15 UTC) that deletes `cron.job_run_details` rows older
 than seven days, but only where `pg_cron` is installed when it runs (B7);
@@ -957,7 +962,8 @@ to do:
 4. Run `supabase/ops/pub_brawl_schedule.sql` in the SQL editor, if
    `20261214235900` found no `pg_cron` to schedule in (B7), or the jobs are
    missing for another reason. It does what that migration does (with the
-   queue-aware `private.pvp_timeout_due()` of `20261222130200`, and the nightly
+   `private.pvp_timeout_due()` of `20261228130000`, which has to be applied first or
+   this file stops having changed nothing, and the nightly
    `reward-ticket-prune` that `20261215120000` schedules only where `pg_cron`
    already existed) and also enables
    `pg_cron` and `pg_net`: it creates `private.pvp_timeout_due()`,
@@ -1044,7 +1050,7 @@ Check each stage before starting the next. Nothing here changes data.
 | | With a signed-in player's token, POST the JSON body `null` to `replay`. | 400 `{"ok":false,"error":"bad"}`. |
 | 3. After the clock | `select jobname, schedule, active from cron.job order by jobname;` | Where `pg_cron` was installed when the migrations ran: `cron-detail-prune` `15 4 * * *` `t`, `pvp-timeout` `* * * * *` `t`, `replay-prune` `17 3 * * *` `t` and `reward-ticket-prune` `40 4 * * *` `t`. |
 | | `select name from vault.secrets where name in ('tt_pvp_cron_secret','tt_functions_url') order by name;` | Both names. Never select `decrypted_secret`. |
-| | `select private.pvp_timeout_due();`, then the recent answers `pg_net` keeps: `select status_code, content from net._http_response order by created desc limit 5;` | `pvp_timeout_due()` is false whenever no active match is past its deadline and nobody is waiting in the queue, and then the minute job posts nothing, so an empty answer table is the normal state of an idle project, not a fault; with a stool waiting it is true every minute (the matchmaker's net), and the answer carries `"paired":N`. A match that is due is posted on the next tick: HTTP 200 and `{"ok":true,"due":N,"finished":N,"errors":0,"paired":N,"orphans":N}`. To see one without waiting for a real match, leave a test match idle past its turn deadline (90 seconds by default) and look a minute later. `replay-prune` posts at 03:17 UTC and answers `{"ok":true,"pruned":N}`. 401 on either means the Vault value and `PVP_CRON_SECRET` differ, or the secret is unset: part D puts one new value in both. |
+| | `select private.pvp_timeout_due();`, then the recent answers `pg_net` keeps: `select status_code, content from net._http_response order by created desc limit 5;` | `pvp_timeout_due()` is false whenever no active match is past its deadline and nobody is waiting in the queue (a stool unseen for five minutes does not count), and then the minute job posts nothing, so an empty answer table is the normal state of an idle project, not a fault; with a stool waiting it is true every minute (the matchmaker's net), and the answer carries `"paired":N`. A match that is due is posted on the next tick: HTTP 200 and `{"ok":true,"due":N,"finished":N,"errors":0,"paired":N,"orphans":N}`. To see one without waiting for a real match, leave a test match idle past its turn deadline (90 seconds by default) and look a minute later. `replay-prune` posts at 03:17 UTC and answers `{"ok":true,"pruned":N}`. 401 on either means the Vault value and `PVP_CRON_SECRET` differ, or the secret is unset: part D puts one new value in both. |
 | 4. After the client | Vercel, Deployments: the deployment for the merge commit. | Ready, and Production. |
 | | A private window on the live address. | The game loads; section 4 passes. |
 
@@ -1827,6 +1833,30 @@ the script over a project that lacks all four is in the right order. The check:
 select position('> 225' in pg_get_functiondef('public.publish_ghost(integer[], text)'::regprocedure)) > 0 as ghost,
        position('> 225' in pg_get_functiondef('public.pvp_deck_ok(integer[])'::regprocedure)) > 0 as brawl,
        position('convenience_unlocks' in pg_get_functiondef('public.project_uploaded_save(uuid, jsonb)'::regprocedure)) > 0 as shortcuts;
+```
+
+### Pub Brawl's stools (`20261228130000`, `20261228130100`)
+
+`20261228130000_pvp_stool_heartbeat.sql` gives every stool in the queue a time it
+was last seen, and stands up one unseen for five minutes before anybody is paired
+with it. `20261228130100_pvp_invite_gives_up_the_stool.sql` takes both players off
+the queue when a friend's invite is taken up. Both go in with the rest, in filename
+order, and the dry-run lists them after the files part C counts.
+
+They need no order with the client or the functions, and no function is redeployed
+for them. The client that ships with them already gives its stool up as the page
+closes, so before they are applied only a page that died without a word leaves one
+behind. After them, a tab still on an older bundle asks nothing while it is hidden:
+its stool goes after five minutes and it says so when the player comes back.
+
+No stored match, rating or replay is touched. Existing rows get the time of the
+migration, so a stool left behind long ago goes five minutes after it. The check:
+
+```sql
+select exists (select 1 from information_schema.columns
+               where table_schema = 'public' and table_name = 'pvp_queue' and column_name = 'seen_at') as heartbeat,
+       position('seen_at' in pg_get_functiondef('private.pvp_timeout_due()'::regprocedure)) > 0 as clock,
+       position('pvp_queue' in pg_get_functiondef('public.pvp_open_direct(jsonb)'::regprocedure)) > 0 as invite;
 ```
 
 ### Cloud saves and the server-side rank (`20261023000000_cloud_saves_and_rank.sql`)
