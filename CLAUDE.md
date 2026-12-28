@@ -90,7 +90,8 @@ class naming a shade the palette lacks generates no CSS and no error),
 `csp.test.js` (vercel.json's script-src hash must match index.html's one
 inline script, or the loader never leaves), `cacheHeaders.test.js` (the
 document and the service worker are `no-cache`, hashed assets are immutable,
-and nothing whose name is not hashed is), `migrations.test.js` +
+nothing whose name is not hashed is, and a missing file is a 404 nobody keeps),
+`migrations.test.js` +
 `scripts/check-migrations.sh` (the SQL must apply to a real Postgres and the
 security properties must hold), `stubs/supabase-stubs.test.js`,
 `stubs/realtimeChunks.test.js` and `lib/entryBudget.test.js` (see Code
@@ -765,7 +766,13 @@ connection had only dropped, into the browser's offline page, and was taken out
 for this.) `ErrorBoundary`'s Try Again cannot recover a failed lazy import. The
 document itself is never cached (`/` and `/index.html` are `no-cache` in
 `vercel.json`, which `cacheHeaders.test.js` holds, and in `netlify.toml`), so a
-reload after a deploy asks for the new chunk names.
+reload after a deploy asks for the new chunk names. A header rule sees the
+address, not the status, so a missing `/assets`, `/cards` or `/sounds` file would
+go out with that folder's cache time, a year for a hashed name. The last rewrite in
+`vercel.json` sends it to `api/missing-asset.js` instead (404, `no-store`; a file
+that exists is served before any rewrite, and a function's own `Cache-Control`
+wins): keep it last. The Netlify preview has no such function, so `/assets` has no
+cache rule there.
 
 **A ping's tap.** `public/sw.js` answers `notificationclick` by posting
 `{ type: 'open-url', url }` to the first open window and focusing it, and opens a

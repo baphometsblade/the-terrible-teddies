@@ -75,3 +75,44 @@ describe('other static files are cached, and not as if they were hashed', () => 
     expect(cacheControlFor('/(.*)')).toBeUndefined();
   });
 });
+
+// A header rule matches the address and cannot see the status, so a 404 under
+// /assets went out "immutable" for a year. A browser that met one before the
+// file existed (an edge a moment behind a deploy, a rollback that brings old
+// names back) never asked again, and for the entry script not even the
+// loader's Reload helped. Vercel serves a file first and a rewrite only when
+// there is none, and a function's own Cache-Control beats the rule's.
+describe('a file that is not there is not cached as if it were', () => {
+  const missing = vercel.rewrites.at(-1);
+  const covers = (path) => new RegExp(`^${missing.source}$`).test(path);
+
+  it('sends every missing file under a long-cached folder to the 404 function, after every page', () => {
+    expect(missing.destination).toBe('/api/missing-asset');
+    for (const path of ['/assets/index-OLD123.js', '/assets/a/b.css', '/cards/9999.webp', '/cards/thumbs/9999.avif', '/sounds/none.mp3']) {
+      expect(covers(path), path).toBe(true);
+    }
+    for (const path of ['/', '/assets', '/terms', '/duel/abc', '/nope', '/sw.js']) expect(covers(path), path).toBe(false);
+    // Every folder with a header rule that lets a browser keep a file.
+    const folders = vercel.headers
+      .filter((h) => /^\/[a-z]+\/\(\.\*\)$/.test(h.source) && cacheControlFor(h.source))
+      .map((h) => h.source.replace('(.*)', 'nope'));
+    expect(folders).toHaveLength(3);
+    for (const path of folders) expect(covers(path), path).toBe(true);
+  });
+
+  it('answers it with a 404 nothing keeps', async () => {
+    const { default: handler } = await import('../../api/missing-asset.js');
+    const sent = { headers: {} };
+    const res = {
+      setHeader: (name, value) => { sent.headers[name.toLowerCase()] = value; },
+      status: (code) => { sent.status = code; return res; },
+      send: (body) => { sent.body = body; return res; },
+    };
+    await handler({ method: 'GET', url: '/api/missing-asset' }, res);
+    expect(sent.status).toBe(404);
+    expect(sent.headers['cache-control']).toBe('no-store');
+    // Never HTML or JavaScript under the address of a file.
+    expect(sent.headers['content-type']).toBe('text/plain; charset=utf-8');
+    expect(sent.body).toMatch(/^[^\n]+\n$/);
+  });
+});

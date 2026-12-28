@@ -6,9 +6,9 @@ import { resolve } from 'node:path';
 // The Netlify deploy preview used to publish the repository. index.html then
 // asked for /src/main.jsx, and Netlify answered application/octet-stream, so
 // the module never ran. A catch-all rewrite to index.html would be the other
-// way to serve HTML under a script address (vercel.json already refuses it,
-// and /assets/* is cached for a year). This file is the contract that keeps
-// the preview on the Vite build, with the same pages and the same CSP.
+// way to serve HTML under a script address (vercel.json already refuses it).
+// This file is the contract that keeps the preview on the Vite build, with the
+// same pages and the same CSP.
 
 const ROOT = process.cwd();
 const toml = readFileSync(resolve(ROOT, 'netlify.toml'), 'utf8');
@@ -116,8 +116,7 @@ describe('Netlify headers match Vercel', () => {
     expect(toml).not.toMatch(/Content-Type\s*=/);
   });
 
-  it('caches hashed assets, cards, sounds, icons, the manifest and the worker the same way', () => {
-    expect(headerFor('/assets/*')['Cache-Control']).toBe(vercelHeader('/assets/(.*)', 'Cache-Control'));
+  it('caches cards, sounds, icons, the manifest and the worker the same way', () => {
     expect(headerFor('/cards/*')['Cache-Control']).toBe(vercelHeader('/cards/(.*)', 'Cache-Control'));
     expect(headerFor('/cards/*')['X-Robots-Tag']).toBe(vercelHeader('/cards/(.*)', 'X-Robots-Tag'));
     expect(headerFor('/sounds/*')['Cache-Control']).toBe(vercelHeader('/sounds/(.*)', 'Cache-Control'));
@@ -135,10 +134,17 @@ describe('Netlify headers match Vercel', () => {
     }
   });
 
-  it('puts the long-lived asset cache before the site-wide headers', () => {
-    const assetAt = toml.indexOf('for = "/assets/*"');
+  // On Netlify a path's headers go out with its 404 too, and there is no
+  // function here to answer instead (Vercel has api/missing-asset.js).
+  it('keeps nothing for a year: a missing hashed file would be kept with it', () => {
+    expect(headerFor('/assets/*')).toEqual({});
+    expect(toml).not.toMatch(/^\s*Cache-Control = .*immutable/m);
+  });
+
+  it('puts the file caches before the site-wide headers', () => {
+    const cardsAt = toml.indexOf('for = "/cards/*"');
     const siteAt = toml.indexOf('for = "/*"');
-    expect(assetAt).toBeGreaterThan(-1);
-    expect(siteAt).toBeGreaterThan(assetAt);
+    expect(cardsAt).toBeGreaterThan(-1);
+    expect(siteAt).toBeGreaterThan(cardsAt);
   });
 });

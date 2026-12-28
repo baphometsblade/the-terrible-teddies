@@ -7,8 +7,8 @@
 # JavaScript.
 #
 # There is no /* -> /index.html rewrite. A missing hashed chunk must 404.
-# A 200 rewrite would hand back this page as text/html under a .js address,
-# and /assets/* is cached for a year (the bug vercel.json already refuses).
+# A 200 rewrite would hand back this page as text/html under a .js address
+# (the bug vercel.json already refuses).
 # _redirects is not used: it is processed before this file, so a catch-all
 # there would win.
 
@@ -56,11 +56,11 @@
 
 # Specific paths first. A later rule for the same header name wins, so the
 # security block below must not set Cache-Control.
-
-[[headers]]
-  for = "/assets/*"
-  [headers.values]
-    Cache-Control = "public, max-age=31536000, immutable"
+#
+# /assets/* has no cache rule here. Netlify sends a path's headers with its 404
+# too, so "immutable" would keep a missing chunk missing for a year. Vercel has
+# api/missing-asset.js for that; this preview uses Netlify's default, which
+# asks again on each load.
 
 [[headers]]
   for = "/cards/*"
