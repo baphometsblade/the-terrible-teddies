@@ -1,7 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '@/utils/supabaseClient';
 import { REWARD_RETRY_MS } from './rewardTicket';
-import { closeRewardTicket, issueRewardTicket, syncPackWin } from './packSync';
+import {
+  PACK_ROLL_MS, closeRewardTicket, dropRoll, issueRewardTicket, keepRoll, keptRoll, requestPackRoll, syncPackWin,
+} from './packSync';
 
 vi.mock('@/utils/supabaseClient', () => ({
   supabase: { auth: { getSession: vi.fn() }, rpc: vi.fn() },
@@ -57,5 +59,121 @@ describe('issueRewardTicket and closeRewardTicket', () => {
     await expect(issueRewardTicket('house', 'anna')).resolves.toBeNull();
     await expect(closeRewardTicket('t1', 'anna')).resolves.toBeNull();
     expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+});
+
+describe('requestPackRoll', () => {
+  const signedIn = { data: { session: { access_token: 't', user: { id: 'anna' } } } };
+  const receipt = (id) => ({ ok: true, card_ids: [id], kept_ids: [id], coins: 0, pity: 1, replay: false });
+  const nobodyKnows = { unanswered: true };
+  // Each call waits until the test answers it.
+  let asked;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    asked = [];
+    supabase.auth.getSession.mockResolvedValue(signedIn);
+    supabase.rpc.mockReset();
+    supabase.rpc.mockImplementation(() => new Promise((resolve, reject) => { asked.push({ resolve, reject }); }));
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const roll = () => {
+    const seen = { answer: undefined };
+    requestPackRoll('pack-n1', 'regular', 'anna').then((answer) => { seen.answer = answer; });
+    return seen;
+  };
+  const pass = (ms) => vi.advanceTimersByTimeAsync(ms);
+
+  it('gives up on a server that never answers, after asking twice for the same roll', async () => {
+    const seen = roll();
+    await pass(PACK_ROLL_MS - 1);
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+    await pass(1);
+    expect(supabase.rpc).toHaveBeenCalledTimes(2);
+    expect(supabase.rpc.mock.calls[1]).toEqual(supabase.rpc.mock.calls[0]);
+    expect(supabase.rpc.mock.calls[0]).toEqual(['settle_pack_open', { p_nonce: 'pack-n1', p_source: 'regular' }]);
+    await pass(PACK_ROLL_MS - 1);
+    expect(seen.answer).toBeUndefined();
+    await pass(1);
+    expect(seen.answer).toEqual(nobodyKnows);
+    expect(PACK_ROLL_MS * 2).toBeLessThanOrEqual(12000);
+  });
+
+  it('takes the first request\'s receipt when it is only slow, and the second\'s when the first is lost', async () => {
+    const slow = roll();
+    await pass(PACK_ROLL_MS + 500);
+    asked[0].resolve({ data: receipt('7'), error: null });
+    await pass(0);
+    expect(slow.answer).toEqual(receipt('7'));
+
+    asked.length = 0;
+    const lost = roll();
+    await pass(PACK_ROLL_MS + 500);
+    asked[0].resolve({ data: null, error: { message: 'TypeError: Failed to fetch', code: '' } });
+    await pass(500);
+    expect(lost.answer).toBeUndefined();
+    asked[1].resolve({ data: { ...receipt('8'), replay: true }, error: null });
+    await pass(0);
+    expect(lost.answer).toEqual({ ...receipt('8'), replay: true });
+  });
+
+  it('takes a refusal at its word, and a dropped request for what it is', async () => {
+    const refused = roll();
+    await pass(0);
+    asked[0].resolve({ data: null, error: { message: 'slow down', code: 'PT429' } });
+    await pass(0);
+    expect(refused.answer).toBeNull();
+
+    const dropped = roll();
+    await pass(0);
+    asked[1].resolve({ data: null, error: { message: 'TypeError: Failed to fetch', code: '' } });
+    await pass(0);
+    expect(dropped.answer).toEqual(nobodyKnows);
+
+    const threw = roll();
+    await pass(0);
+    asked[2].reject(new Error('AbortError'));
+    await pass(0);
+    expect(threw.answer).toEqual(nobodyKnows);
+    expect(supabase.rpc).toHaveBeenCalledTimes(3);
+  });
+
+  it('sends nothing for a session that turns up after the pack was opened without it', async () => {
+    let found;
+    supabase.auth.getSession.mockImplementation(() => new Promise((resolve) => { found = [...(found ?? []), resolve]; }));
+    const seen = roll();
+    await pass(PACK_ROLL_MS * 2);
+    expect(seen.answer).toEqual(nobodyKnows);
+    found.forEach((resolve) => resolve(signedIn));
+    await pass(0);
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+});
+
+describe('the rolls kept beside the save', () => {
+  afterEach(() => { localStorage.clear(); });
+
+  it('are one for each account and kind of pack, until they are dealt', () => {
+    keepRoll('anna', 'regular', 'n1');
+    keepRoll('anna', 'premium', 'n2');
+    keepRoll('bert', 'regular', 'n3');
+    expect([keptRoll('anna', 'regular'), keptRoll('anna', 'premium'), keptRoll('bert', 'regular')]).toEqual(['n1', 'n2', 'n3']);
+    // Another tab has kept a later one since: that one stays.
+    dropRoll('anna', 'regular', 'n0');
+    expect(keptRoll('anna', 'regular')).toBe('n1');
+    dropRoll('anna', 'regular', 'n1');
+    expect([keptRoll('anna', 'regular'), keptRoll('anna', 'premium')]).toEqual([null, 'n2']);
+    dropRoll('anna', 'premium', 'n2');
+    dropRoll('bert', 'regular', 'n3');
+    expect(localStorage).toHaveLength(0);
+  });
+
+  it('are none when what is stored cannot be read', () => {
+    for (const junk of ['', 'null', '[]', '"n1"', '{oops', '{"anna:regular":7}']) {
+      localStorage.setItem('terrible-teddies-pack-rolls', junk);
+      expect(keptRoll('anna', 'regular')).toBeNull();
+    }
+    keepRoll('anna', 'regular', 'n1');
+    expect(keptRoll('anna', 'regular')).toBe('n1');
   });
 });

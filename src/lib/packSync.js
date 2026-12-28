@@ -6,19 +6,104 @@ import { supabase } from '@/utils/supabaseClient';
 import { REWARD_RETRY_MS } from '@/lib/rewardTicket';
 import { askToCharge, sessionIsFor } from '@/lib/gemCharge';
 
+// How long the player waits on one request for the roll. There are two, so a
+// pack opens within twice this whatever the connection does.
+export const PACK_ROLL_MS = 6000;
+
+const UNANSWERED = { unanswered: true };
+
+// The rolls that went out and have not been dealt here: the nonce, by account
+// and kind of pack, beside the save. The server may have rolled one of them, and
+// its cards are then owned in its books and would never be dealt as new again,
+// so the next pack of the kind asks for that roll and not for another. Kept from
+// before the first request, because the page can be closed while it is out.
+const ROLLS_KEY = 'terrible-teddies-pack-rolls';
+
+const keptRolls = () => {
+  try {
+    const rolls = JSON.parse(localStorage.getItem(ROLLS_KEY));
+    return rolls && typeof rolls === 'object' && !Array.isArray(rolls) ? rolls : {};
+  } catch {
+    return {};
+  }
+};
+
+const writeRolls = (rolls) => {
+  try {
+    if (Object.keys(rolls).length) localStorage.setItem(ROLLS_KEY, JSON.stringify(rolls));
+    else localStorage.removeItem(ROLLS_KEY);
+  } catch { /* storage that takes nothing: the roll is asked for afresh */ }
+};
+
+/** The nonce of a roll of this kind the account is still owed, or null. */
+export const keptRoll = (account, source) => {
+  const nonce = keptRolls()[`${account}:${source}`];
+  return typeof nonce === 'string' && nonce ? nonce : null;
+};
+
+export const keepRoll = (account, source, nonce) => {
+  writeRolls({ ...keptRolls(), [`${account}:${source}`]: nonce });
+};
+
+export const dropRoll = (account, source, nonce) => {
+  const { [`${account}:${source}`]: kept, ...rest } = keptRolls();
+  if (kept === nonce) writeRolls(rest);
+};
+
+// `answer` when it comes in time, or undefined. It may still come later.
+const within = async (ms, answer) => {
+  let timer;
+  try {
+    return await Promise.race([answer, new Promise((resolve) => { timer = setTimeout(resolve, ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
 /**
+ * The server's roll of one pack: its receipt, null when it gave none (nobody is
+ * signed in, a refusal, a backend without the function), or
+ * `{ unanswered: true }` when the call went out and nobody knows what became of
+ * it. After PACK_ROLL_MS it is asked a second time with the same nonce, which
+ * the server rolls once however often it hears it, and whichever answer comes
+ * first is the roll. An answer that comes after both is not looked at: by then
+ * the pack has been rolled here.
+ *
  * `forUserId` is the account whose pack is being opened. The server books the
  * cards to whoever is signed in, so nobody else's session may ask.
  */
 export const requestPackRoll = async (nonce, source, forUserId = null) => {
-  const { data: sessionData } = await supabase.auth.getSession();
-  if (!sessionIsFor(sessionData?.session, forUserId)) return null;
-  const { data, error } = await supabase.rpc('settle_pack_open', {
-    p_nonce: nonce,
-    p_source: source,
-  });
-  if (error || !data || !Array.isArray(data.card_ids)) return null;
-  return data;
+  let waiting = true;
+  const ask = async () => {
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      // The session can be the slow part. Nobody wants the roll any more, and
+      // asked for now it would be booked for nothing.
+      if (!waiting) return UNANSWERED;
+      if (!sessionIsFor(sessionData?.session, forUserId)) return null;
+      const { data, error } = await supabase.rpc('settle_pack_open', {
+        p_nonce: nonce,
+        p_source: source,
+      });
+      // A request that was dropped on the way has no code: the server may have
+      // rolled the pack all the same.
+      if (error) return error.code ? null : UNANSWERED;
+      return Array.isArray(data?.card_ids) ? data : null;
+    } catch {
+      return UNANSWERED;
+    }
+  };
+  try {
+    const first = ask();
+    const early = await within(PACK_ROLL_MS, first);
+    if (early !== undefined) return early;
+    const second = ask();
+    const other = (one, two) => one.then((answer) => (answer?.card_ids ? answer : two));
+    const late = await within(PACK_ROLL_MS, Promise.race([other(first, second), other(second, first)]));
+    return late ?? UNANSWERED;
+  } finally {
+    waiting = false;
+  }
 };
 
 /**

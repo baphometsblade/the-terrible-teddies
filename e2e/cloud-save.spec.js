@@ -403,7 +403,7 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }
         seasonXP: 0,
         ownerUserId: SESSION.user.id, playerName: 'QA Bear', level: 3, totalBattles: 9, coins: 777,
         // A card the account has not got: the notice at its longest.
-        ownedCards: [1, 2, 3, 4, 5, 6, 30, 31, 40, 41, 42, 150],
+        ownedCards: [1, 2, 3, 4, 5, 6, 30, 31, 40, 41, 42, 50],
         tutorialCompleted: true, lastLoginDate: today(), cloudRev: 2, cloudSyncedHash: 'an-older-save',
       },
       // Time to open a dialog before the decision lands.

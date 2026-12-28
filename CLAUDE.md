@@ -1237,6 +1237,15 @@ Rules on the client side of the money:
   and the only source of posted odds: `src/components/PackOdds.jsx` renders the
   disclosure from them before purchase, and `shopCopy.test.js` fails on a
   hand-written percentage in the store files or on a rendered store screen.
+- **A pack opens within twelve seconds, whatever the connection does.**
+  `requestPackRoll` (`src/lib/packSync.js`) waits `PACK_ROLL_MS` (6 s) for
+  `settle_pack_open`, asks once more with the same nonce, and then answers
+  `{ unanswered: true }`, on which the store rolls the pack here. The server may
+  have rolled it all the same, and what it dealt is then owned in its books and
+  never new again, so the nonce is kept (`terrible-teddies-pack-rolls`, one for
+  each account and kind of pack, from before the first request) until a pack is
+  opened with its receipt: the next pack of the kind asks for that roll. A refusal
+  keeps nothing. Open all stops asking after the first pack nobody answered for.
 - **`src/lib/battlePass.js`** is the reward table and its arithmetic, a data
   module with no store import (so the store can import it): the menu badges its
   tile from it on the boot path, the store delivers from it, Card Packs and the
