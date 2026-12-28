@@ -1,26 +1,24 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Palette } from 'lucide-react';
+import { Coins, Gem, Palette } from 'lucide-react';
 import { useGameStore } from '@/stores/gameStore';
 import { useDialog } from '@/hooks/useDialog';
+import { useToast } from '@/components/ui/use-toast';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { SCRIM_PAD } from '@/lib/safeArea';
-import { ignoreKeyRepeat, useArmedAfterOpen } from '@/lib/keyRepeat';
+import { ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { Medallion, DialogClose, WalletChips } from '@/components/ui/game-chrome';
 import { CardBack } from '@/components/TeddyCard';
+import { useGemConfirm } from '@/components/StoreTile';
 import { WARDROBE, ownsWardrobe, wardrobeLong } from '@/lib/wardrobe';
 import { pulse } from '@/lib/haptics';
 
 const ACTION = `inline-flex h-11 shrink-0 items-center justify-center rounded-xl px-3 font-display text-sm font-bold ${FOCUS_OUTLINE}`;
 
-const priceLine = (item) => (
-  item.price === 0 ? 'Free' : `${item.price.toLocaleString()} ${item.currency}`
-);
-
-const BoardSwatch = ({ item }) => (
+const BoardSwatch = ({ item, className = 'h-11 w-8' }) => (
   <span
     aria-hidden="true"
-    className="block h-11 w-8 rounded-md ring-1 ring-white/20"
+    className={`block ${className} rounded-md ring-1 ring-white/20`}
     style={{
       backgroundColor: item.swatch,
       boxShadow: 'inset 0 0 10px rgba(0,0,0,0.45)',
@@ -28,26 +26,15 @@ const BoardSwatch = ({ item }) => (
   />
 );
 
-const ConfirmSpend = ({ item, onYes, onNo }) => {
-  const { armed, whenArmed } = useArmedAfterOpen();
+// A look's price is on its own button, in its currency's colour: glass, because
+// the one press that spends gems is the confirm's.
+const Price = ({ item }) => {
+  const Icon = item.currency === 'gems' ? Gem : Coins;
   return (
-    <div className="rounded-xl bg-night-950/70 p-3 ring-1 ring-inset ring-brass-300/40">
-      <p className="text-sm font-semibold text-plush-100">
-        Spend {item.price.toLocaleString()} gems on {wardrobeLong(item)}? This can&apos;t be undone.
-      </p>
-      <div className="mt-3 flex gap-2">
-        <button
-          type="button"
-          onClick={whenArmed(onYes)}
-          className={`${ACTION} btn-brass flex-1 ${armed ? '' : 'pointer-events-none'}`}
-        >
-          Spend {item.price.toLocaleString()} gems
-        </button>
-        <button type="button" onClick={onNo} className={`${ACTION} btn-glass flex-1`}>
-          Keep them
-        </button>
-      </div>
-    </div>
+    <span className={`inline-flex items-center gap-1.5 tabular-nums ${item.currency === 'gems' ? 'text-fuchsia-200' : 'text-brass-200'}`}>
+      <Icon aria-hidden="true" className="h-4 w-4" strokeWidth={2.4} />
+      {item.price.toLocaleString()}
+    </span>
   );
 };
 
@@ -61,16 +48,17 @@ const LookRow = ({ item, owned, equipped, onChoose }) => (
     <div className="min-w-0 flex-1">
       <div className="font-display font-bold leading-tight text-plush-100">{item.label}</div>
       <div className="mt-0.5 text-[13px] leading-snug text-plush-300">{item.blurb}</div>
-      <div className="mt-0.5 text-xs font-semibold text-brass-200">{priceLine(item)}</div>
     </div>
     <button
       type="button"
       onClick={() => onChoose(item)}
       aria-pressed={equipped}
-      aria-label={equipped ? `${item.label}, wearing` : `${owned ? 'Wear' : 'Buy'} ${wardrobeLong(item)}`}
-      className={`${ACTION} min-w-[5.5rem] ${equipped || owned ? 'btn-glass' : 'btn-brass'}`}
+      aria-label={equipped
+        ? `${item.label}, wearing`
+        : owned ? `Wear ${wardrobeLong(item)}` : `Buy ${wardrobeLong(item)} for ${item.price} ${item.currency}`}
+      className={`${ACTION} btn-glass min-w-[5.5rem]`}
     >
-      {equipped ? 'Wearing' : owned ? 'Wear' : 'Buy'}
+      {equipped ? 'Wearing' : owned ? 'Wear' : <Price item={item} />}
     </button>
   </div>
 );
@@ -87,41 +75,12 @@ const Wardrobe = ({ onClose }) => {
   const equippedLine = useGameStore((s) => s.equippedLine);
   const hapticsEnabled = useGameStore((s) => s.hapticsEnabled);
   const purchaseWardrobe = useGameStore((s) => s.purchaseWardrobe);
-  const [pending, setPending] = useState(null);
   const [status, setStatus] = useState('');
   const dialogRef = useDialog(onClose);
-
-  const choose = (item) => {
-    const owned = ownsWardrobe(unlocked, item);
-    const equipped = (item.slot === 'back' ? equippedBack : equippedBoard) === item.id;
-    if (equipped) return;
-    if (!owned && item.currency === 'gems') {
-      setPending(item);
-      setStatus('');
-      return;
-    }
-    const reason = purchaseWardrobe(item.id);
-    if (reason === 'short') {
-      setStatus(item.currency === 'gems' ? 'Not enough gems.' : 'Not enough coins.');
-      return;
-    }
-    if (reason === 'bought' || reason === 'owned') {
-      pulse(reason === 'bought' ? 'buy' : 'tap', hapticsEnabled);
-      setStatus(`${item.label} is what you're wearing.`);
-    }
-  };
-
-  const confirm = () => {
-    if (!pending) return;
-    const item = pending;
-    const reason = purchaseWardrobe(item.id);
-    setPending(null);
-    if (reason === 'short') setStatus('Not enough gems.');
-    else if (reason === 'bought' || reason === 'owned') {
-      pulse('buy', hapticsEnabled);
-      setStatus(`${item.label} is what you're wearing.`);
-    }
-  };
+  const { toast } = useToast();
+  // The list is several screens long on a phone, so a question and an answer
+  // both come to the player: the shared gem confirm, and a toast.
+  const { request, confirmNode } = useGemConfirm();
 
   const equippedFor = (item) => {
     if (item.slot === 'back') return equippedBack;
@@ -130,6 +89,44 @@ const Wardrobe = ({ onClose }) => {
     if (item.slot === 'avatar') return equippedAvatar;
     return equippedLine;
   };
+  const take = (item) => {
+    const reason = purchaseWardrobe(item.id);
+    if (reason === 'short') {
+      const held = useGameStore.getState()[item.currency];
+      toast({
+        title: `Not enough ${item.currency}`,
+        description: `${item.label} is ${item.price.toLocaleString()} ${item.currency}. You have ${held.toLocaleString()}.`,
+        variant: 'destructive',
+      });
+      return;
+    }
+    const wearing = `${item.label} is what you're wearing.`;
+    if (reason === 'bought') {
+      pulse('buy', hapticsEnabled);
+      toast({ title: 'Bought', description: wearing });
+    } else if (reason === 'owned') {
+      pulse('tap', hapticsEnabled);
+      setStatus(wearing);
+    }
+  };
+  const choose = (item) => {
+    if (equippedFor(item) === item.id) return;
+    // Their own look goes straight on, and is no buy to wait out a double press of.
+    if (ownsWardrobe(unlocked, item)) { take(item); return; }
+    request({
+      item: {
+        name: wardrobeLong(item),
+        description: "It goes on at once and stays yours. This can't be undone.",
+        price: item.price,
+        art: item.slot === 'back'
+          ? <CardBack look={item.id} className="h-24 w-16" />
+          : <BoardSwatch item={item} className="h-20 w-14" />,
+      },
+      ask: item.currency === 'gems' && gems >= item.price,
+      perform: () => take(item),
+    });
+  };
+
   const groups = [
     { id: 'backs', title: 'From behind', items: WARDROBE.filter((item) => item.slot === 'back') },
     { id: 'boards', title: 'The sheet', items: WARDROBE.filter((item) => item.slot === 'board') },
@@ -168,10 +165,7 @@ const Wardrobe = ({ onClose }) => {
           <p className="text-sm leading-snug text-plush-300">
             Backs are what the table sees when you are not showing. Cloths are the sheet. Coins, or gems you already hold. No checkout.
           </p>
-          {pending && (
-            <ConfirmSpend item={pending} onYes={confirm} onNo={() => setPending(null)} />
-          )}
-          <p role="status" className={status ? 'text-sm font-semibold text-emerald-200' : 'sr-only'}>{status}</p>
+          <p role="status" className="sr-only">{status}</p>
           {groups.map((group) => (
             <section key={group.id} aria-labelledby={`wardrobe-${group.id}`}>
               <h3 id={`wardrobe-${group.id}`} className="label-caps mb-2 text-plush-300">{group.title}</h3>
@@ -190,6 +184,7 @@ const Wardrobe = ({ onClose }) => {
           ))}
         </div>
       </motion.div>
+      {confirmNode}
     </div>
   );
 };
