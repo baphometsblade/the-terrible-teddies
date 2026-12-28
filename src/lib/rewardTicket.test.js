@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { armFallbackTicket, armRewardTicket, createRewardSlot, SEND_FIRST_MS, settleRewardTicket } from './rewardTicket';
+import {
+  armFallbackTicket, armRewardTicket, createRewardSlot, FALLBACK_WAIT_MS, SEND_FIRST_MS, settleRewardTicket,
+} from './rewardTicket';
 
 describe('reward ticket slot', () => {
   it('redeems the fight that was dealt, then issues the next one', async () => {
@@ -87,7 +89,32 @@ describe('reward ticket slot', () => {
     expect(sync).toHaveBeenCalledWith('fallback');
   });
 
-  it('does not open a fallback ticket while the last result is still being redeemed', async () => {
+  it('opens a fallback ticket only after the last result has finished redeeming', async () => {
+    vi.useFakeTimers();
+    try {
+      const slot = createRewardSlot();
+      await armRewardTicket(slot, 'house', async () => ({ ticket_id: 'a' }));
+      let finish;
+      settleRewardTicket(slot, true, () => new Promise((resolve) => { finish = resolve; }), vi.fn());
+      const dealt = armRewardTicket(slot, 'house', async () => ({ ticket_id: 'b' }));
+      await vi.advanceTimersByTimeAsync(SEND_FIRST_MS);
+      await dealt;
+      expect(slot.current.skipped).toBe(true);
+      const issue = vi.fn(async () => ({ ticket_id: 'fallback' }));
+      const fallback = armFallbackTicket(slot, issue);
+      await Promise.resolve();
+      expect(issue).not.toHaveBeenCalled();
+      expect(slot.current.takeId()).toBeNull();
+      finish({ ok: true });
+      await fallback;
+      expect(issue).toHaveBeenCalledTimes(1);
+      expect(slot.current.takeId()).toBe('fallback');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives up on a fallback ticket when the last redeem hangs past the wait', async () => {
     vi.useFakeTimers();
     try {
       const slot = createRewardSlot();
@@ -96,13 +123,23 @@ describe('reward ticket slot', () => {
       const dealt = armRewardTicket(slot, 'house', async () => ({ ticket_id: 'b' }));
       await vi.advanceTimersByTimeAsync(SEND_FIRST_MS);
       await dealt;
-      expect(slot.current.skipped).toBe(true);
       const issue = vi.fn(async () => ({ ticket_id: 'fallback' }));
-      await armFallbackTicket(slot, issue);
+      const fallback = armFallbackTicket(slot, issue);
+      await vi.advanceTimersByTimeAsync(FALLBACK_WAIT_MS);
+      await fallback;
       expect(issue).not.toHaveBeenCalled();
       expect(slot.current.takeId()).toBeNull();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('gives each fight its own id', async () => {
+    const slot = createRewardSlot();
+    await armRewardTicket(slot, 'house', async () => ({ ticket_id: 'a' }));
+    const first = slot.current.id;
+    await armRewardTicket(slot, 'house', async () => ({ ticket_id: 'b' }));
+    expect(first).toEqual(expect.any(String));
+    expect(slot.current.id).not.toBe(first);
   });
 });
