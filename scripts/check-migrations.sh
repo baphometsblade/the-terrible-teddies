@@ -2161,6 +2161,50 @@ BEGIN
 END $$;
 SQL
 
+echo "==> A mark asks for the level its reward hangs at now, not the number in its name"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_u   UUID := 'a73a73a7-3333-4333-8333-333333333373';
+  v_row RECORD;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_u) ON CONFLICT DO NOTHING;
+  INSERT INTO public.players (user_id, level, total_damage_dealt) VALUES (v_u, 1, 200)
+  ON CONFLICT (user_id) DO UPDATE SET level = 1, total_damage_dealt = 200;
+  -- Twelve wins whose tickets have been pruned: only the wallet remembers them.
+  INSERT INTO public.pack_wallet (user_id, wins) VALUES (v_u, 12)
+  ON CONFLICT (user_id) DO UPDATE SET wins = 12;
+
+  FOR v_row IN SELECT * FROM (VALUES
+    ('plaque_10', 7), ('plaque_25', 11), ('plaque_50', 14),
+    ('level_2', 2), ('level_10', 10), ('level_15', 9), ('level_20', 11),
+    ('level_25', 12), ('level_35', 13), ('level_50', 14)
+  ) AS t (mark, level) LOOP
+    UPDATE public.players SET level = v_row.level - 1 WHERE user_id = v_u;
+    IF public.retention_earned(v_u, v_row.mark) THEN
+      RAISE EXCEPTION '% was earned at level %', v_row.mark, v_row.level - 1;
+    END IF;
+    UPDATE public.players SET level = v_row.level WHERE user_id = v_u;
+    IF NOT public.retention_earned(v_u, v_row.mark) THEN
+      RAISE EXCEPTION '% was refused at level %, where the game pays it', v_row.mark, v_row.level;
+    END IF;
+  END LOOP;
+
+  -- Eleven starters and three from packs are fourteen. One more is fifteen, and
+  -- a starter dealt again is not one more.
+  INSERT INTO public.pack_owned (user_id, card_id)
+  SELECT v_u, id FROM unnest(ARRAY['7', '8', '9', '1']) AS id ON CONFLICT DO NOTHING;
+  IF public.retention_earned(v_u, 'story_first_round') THEN
+    RAISE EXCEPTION 'a starter in the ledger was counted twice toward fifteen cards';
+  END IF;
+  INSERT INTO public.pack_owned (user_id, card_id) VALUES (v_u, '10') ON CONFLICT DO NOTHING;
+  IF NOT public.retention_earned(v_u, 'story_first_round') THEN
+    RAISE EXCEPTION 'fifteen cards, twelve wins, and the first chapter was refused';
+  END IF;
+  RAISE NOTICE 'retention level assertions passed';
+END $$;
+SQL
+
 echo "==> Pack economy: server rolls, storage cap, crawl price"
 "${PSQL[@]}" <<'SQL'
 DO $$
@@ -8600,6 +8644,55 @@ BEGIN
   END IF;
 
   DELETE FROM public.pvp_queue WHERE user_id = v_a;
+END $$;
+SQL
+
+echo "==> A replayed fight moves the board as the game's own level does"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_u      UUID := 'c0c0c0c0-c0c0-40c0-80c0-c0c0c0c0c0c0';
+  v_ticket UUID;
+  v_json   JSONB;
+  v_exp    INTEGER;
+  v_level  INTEGER;
+  v_row    RECORD;
+  i        INTEGER;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_u) ON CONFLICT DO NOTHING;
+  CREATE TEMP TABLE board_fixture (wins INTEGER, experience INTEGER) ON COMMIT DROP;
+  -- Wins and nothing else, and what the game sends the board after them.
+  -- src/lib/boardLevelSql.test.js works this table out from the store.
+  INSERT INTO board_fixture VALUES
+    (1, 50), (2, 100), (5, 200), (10, 307), (20, 437), (40, 589), (65, 701), (150, 900), (775, 1300);
+  FOR v_row IN SELECT * FROM board_fixture LOOP
+    v_exp := public.board_experience(v_row.wins * 50);
+    IF v_exp <> v_row.experience THEN
+      RAISE EXCEPTION '% wins read as % on the board, not %', v_row.wins, v_exp, v_row.experience;
+    END IF;
+  END LOOP;
+
+  FOR i IN 1..40 LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', v_u::text, 'role', 'authenticated')::text, true);
+    DELETE FROM public.rate_limits WHERE user_id = v_u;
+    UPDATE public.pack_wallet SET win_marked_at = NULL WHERE user_id = v_u;
+    v_ticket := (public.issue_reward_ticket('house', NULL)->>'ticket_id')::uuid;
+    PERFORM public.lock_reward_deal(v_u, v_ticket, '{"player_ids":["1"],"opponent_ids":["2"]}'::jsonb);
+    UPDATE public.reward_tickets SET created_at = pg_catalog.now() - INTERVAL '1 minute' WHERE id = v_ticket;
+    v_json := public.apply_verified_house_reward(v_u, v_ticket, md5(i::text), true, 20, 0);
+    IF v_json->>'won' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'replayed win % was refused: %', i, v_json; END IF;
+    SELECT experience, level INTO v_exp, v_level FROM public.players WHERE user_id = v_u;
+    IF EXISTS (SELECT 1 FROM board_fixture f WHERE f.wins = i AND (f.experience <> v_exp OR 1 + f.experience / 100 <> v_level)) THEN
+      RAISE EXCEPTION 'after % replayed wins the board reads % at level %', i, v_exp, v_level;
+    END IF;
+  END LOOP;
+
+  -- The accepted save is as far as the client's own number is believed.
+  DELETE FROM public.rate_limits WHERE user_id = v_u;
+  PERFORM public.sync_player_level(100, 9999);
+  SELECT experience INTO v_exp FROM public.players WHERE user_id = v_u;
+  IF v_exp <> 589 THEN RAISE EXCEPTION 'a client climbed past its replayed fights, to %', v_exp; END IF;
+  RAISE NOTICE 'board level assertions passed';
 END $$;
 SQL
 
