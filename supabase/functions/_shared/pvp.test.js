@@ -338,6 +338,24 @@ describe('the clock\'s sweep', () => {
   });
 });
 
+describe('looking an invite up', () => {
+  it('says whose table it is and on what rule, and not what the host is playing', async () => {
+    fake.world.answers.pvp_invite_get = {
+      ok: true, code: 'abc123', host_id: B, deck: DECK, rating: 1234, name: 'Bravo', kind: 'gang', rules: { id: 'rough', hp: 20 }, gang_id: MATCH,
+    };
+    expect(await pvp.handleInvite(A, { op: 'preview', code: 'abc123' })).toEqual({
+      ok: true, code: 'abc123', name: 'Bravo', kind: 'gang', rules: { id: 'rough' },
+    });
+  });
+
+  it('answers a code nobody left, and a database that did not answer, as before', async () => {
+    fake.world.answers.pvp_invite_get = { ok: false, error: 'missing' };
+    expect(await pvp.handleInvite(A, { op: 'preview', code: 'abc123' })).toEqual({ ok: false, error: 'missing' });
+    fake.world.answers.pvp_invite_get = failure('connection reset', '08006', 503);
+    expect(await pvp.handleInvite(A, { op: 'preview', code: 'abc123' })).toMatchObject({ ok: false, error: 'server' });
+  });
+});
+
 describe('accepting an invite', () => {
   const invite = {
     ok: true, code: 'abc123', host_id: B, deck: DECK, rating: 1000, name: 'Bravo', kind: 'friend', rules: null, gang_id: null,
