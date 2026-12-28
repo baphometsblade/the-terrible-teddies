@@ -4,6 +4,7 @@ import { OPPONENT_GOONS } from '../../data/opponentRoster.js';
 import { applyHouseIntent, createHouseFight, houseHash } from '../houseBattle.js';
 import { HOUSE_ENGINE_VERSION } from '../houseEngine.js';
 import { ENGINE_VERSION, logProblem, packHouseLog, playHouseLog, playLog } from './codec.js';
+import { filmHouseLog } from './houseFilm.js';
 
 const playerIds = COMBAT_CATALOG.slice(0, 8).map((card) => card.id);
 const opponentIds = OPPONENT_GOONS.slice(0, 4).map((card) => card.id);
@@ -61,8 +62,12 @@ describe('house fight replays', () => {
     const walked = playLog(log);
     expect(walked.ok).toBe(true);
     expect(walked.hash).toBe(log.hash);
-    expect(walked.frames.length).toBe(played.actions.length + 1);
-    const last = walked.frames[walked.frames.length - 1];
+    // The walk is the server's too, and carries no pictures. The page's film of
+    // it has at least one for the deal and one for every move, and ends where
+    // the fight did.
+    const { frames } = filmHouseLog(log);
+    expect(frames.length).toBeGreaterThan(played.actions.length);
+    const last = frames[frames.length - 1];
     expect(last.seats.a.health).toBe(played.state.player.hp);
     expect(last.seats.b.health).toBe(played.state.opponent.hp);
     expect(last.seats.a.hand.length).toBe(played.state.player.hand.length);

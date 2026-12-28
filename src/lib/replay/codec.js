@@ -293,61 +293,6 @@ function houseLogProblem(log) {
   return null;
 }
 
-function houseLine(event, names) {
-  const you = names[0] || 'You';
-  const them = names[1] || 'Them';
-  const who = event.side === 'opponent' ? them : you;
-  const card = event.card?.name || event.attacker?.name;
-  switch (event.kind) {
-    case 'play':
-    case 'special':
-    case 'spent':
-      return card ? `${who} plays ${card}` : `${who} plays a card`;
-    case 'hit':
-      return `${event.attacker?.name || who} hits ${event.target?.name || 'a bear'}`;
-    case 'face':
-      return `${event.attacker?.name || who} hits ${event.side === 'player' ? them : you}`;
-    case 'trap':
-      return `${event.attacker?.name || who} hits a trap`;
-    case 'draw':
-      return event.side === 'player' && event.card?.name ? `Drew ${event.card.name}` : '';
-    case 'fatigue':
-      return `${who} is out of cards`;
-    case 'rally':
-      return `${you} rallies the table`;
-    case 'end':
-      return `${you} ends the turn`;
-    case 'mulligan':
-      return event.tossed > 0 ? `${them} tosses ${event.tossed}` : '';
-    case 'turn':
-      return `Round ${event.turn}`;
-    default:
-      return '';
-  }
-}
-
-function houseFrame(state, names, log) {
-  return {
-    seats: {
-      a: {
-        name: names[0] || 'You',
-        health: Math.max(0, state.player.hp),
-        field: state.player.field,
-        hand: state.player.hand,
-        taunt: null,
-      },
-      b: {
-        name: names[1] || 'Them',
-        health: Math.max(0, state.opponent.hp),
-        field: state.opponent.field,
-        hand: [],
-        taunt: null,
-      },
-    },
-    log,
-  };
-}
-
 function houseSetupFrom(log) {
   const playerCards = houseCardsFrom(log.deal.player_ids);
   const opponentCards = houseCardsFrom(log.deal.opponent_ids);
@@ -400,32 +345,29 @@ export function packHouseLog({
   return logBytes(log) <= REPLAY_BYTE_BUDGET ? log : null;
 }
 
-/** Walk a stored house night into ReplayPlayer frames. */
-export function playHouseLog(log) {
+/**
+ * Walk a stored house night: whether it plays, the hash it ends on and who won.
+ * No frames. The replay function walks every night it is asked to keep and
+ * reads nothing but this, so the pictures are made by whoever watches
+ * (houseFilm.js), who passes `onDeal(state)` and
+ * `onStep({ intent, state, events })`. The engine records its events for them
+ * alone.
+ */
+export function playHouseLog(log, { onDeal, onStep } = {}) {
   const problem = logProblem(log);
   if (problem) return { ok: false, error: problem };
   const setup = houseSetupFrom(log);
   if (!setup) return { ok: false, error: 'deck' };
-  const names = [
-    typeof log.names?.[0] === 'string' && log.names[0] ? log.names[0] : 'You',
-    typeof log.names?.[1] === 'string' && log.names[1] ? log.names[1] : 'Them',
-  ];
   let state = createHouseFight(setup);
-  const lines = [];
-  const frames = [houseFrame(state, names, lines)];
-  const actions = log.actions || [];
-  for (let i = 0; i < actions.length; i += 1) {
-    const events = [];
-    const step = applyHouseIntent(state, actions[i], events);
-    if (!step.ok) return { ok: false, error: 'bad', frames };
+  onDeal?.(state);
+  for (const intent of log.actions) {
+    const events = onStep ? [] : null;
+    const step = applyHouseIntent(state, intent, events);
+    if (!step.ok) return { ok: false, error: 'bad' };
     state = step.state;
-    for (const event of events) {
-      const line = houseLine(event, names);
-      if (line) lines.push(line);
-    }
-    frames.push(houseFrame(state, names, [...lines]));
+    onStep?.({ intent, state, events });
   }
   const hash = houseHash(state);
-  if (log.hash && hash !== log.hash) return { ok: false, error: 'hash', frames, hash };
-  return { ok: true, frames, hash, winner: state.winner };
+  if (log.hash && hash !== log.hash) return { ok: false, error: 'hash', hash };
+  return { ok: true, hash, winner: state.winner };
 }

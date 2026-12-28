@@ -7,7 +7,7 @@ import { commitBarSpecial, playPlainSpecial } from '@/lib/barService';
 import { COMBO_PLAY, COMBO_SWING } from '@/lib/comboTalk';
 import { CHUCK_CARDS } from '@/data/chuckCrew';
 import {
-  BEAT, RALLY_PARTY, STORY_LINES, beatsOf, tableFx, tableOf, tell, tellAll, waveQuip,
+  BEAT, RALLY_PARTY, STORY_LINES, beatsOf, tableFx, tableOf, tell, tellAll, tellBack, waveQuip,
 } from './fightStory';
 
 const say = (key) => BOARD_LINES[key][0];
@@ -328,6 +328,61 @@ describe('a whole fight, told', () => {
       }
     }
     expect(seen).toBe(120);
+  });
+});
+
+// The same fights for whoever has the tape on, who may be a friend of the one
+// who played it, over a stool that was not always Chuck's.
+describe('a fight, watched back', () => {
+  const seats = { player: 'Ada', opponent: 'Bo' };
+  const seen = new Map();
+  for (const engine of [1, 2]) {
+    for (let seed = 1; seed <= 60; seed += 1) {
+      fuzzFight(seed, {
+        engine,
+        record: true,
+        onStep: ({ events }) => {
+          for (const event of events) {
+            const rows = seen.get(event.kind) || [];
+            rows.push({ event, line: tellBack(event, seats) });
+            seen.set(event.kind, rows);
+          }
+        },
+      });
+    }
+  }
+  const lines = [...seen.values()].flat().map((row) => row.line).filter(Boolean);
+
+  it('names both seats and never talks to the one watching', () => {
+    expect(lines.length).toBeGreaterThan(2000);
+    for (const line of lines) {
+      expect(line).not.toMatch(/undefined|NaN|null|\{\w+\}|\[object/);
+      expect(line).not.toMatch(/\b(you|your|yours|Chuck)\b|!/i);
+    }
+  });
+
+  it('has words for every blow, card and loss, whoever made it', () => {
+    for (const kind of ['play', 'special', 'spent', 'hit', 'face', 'trap', 'fatigue']) {
+      const rows = seen.get(kind) || [];
+      expect(rows.length, kind).toBeGreaterThan(0);
+      for (const { line } of rows) expect(line, kind).not.toBe('');
+    }
+    for (const { event, line } of seen.get('face')) {
+      expect(line).toBe(`${event.attacker.name} hits ${event.side === 'player' ? 'Bo' : 'Ada'} for ${event.dmg}.`);
+    }
+  });
+
+  // The other hand is face down here, as it is on the board.
+  it('names a card drawn by the player and not one drawn across the table', () => {
+    const card = bear(1);
+    expect(tellBack({ kind: 'draw', side: 'player', card }, seats)).toBe('Ada draws Bear 1.');
+    expect(tellBack({ kind: 'draw', side: 'opponent', card }, seats)).toBe('');
+  });
+
+  it('gives a night nobody won to the stool that had it', () => {
+    expect(tellBack({ kind: 'limit', turns: HOUSE_MAX_TURNS }, seats))
+      .toBe('Closing time. 80 rounds, nobody down. The house gives it to Bo.');
+    expect(tellBack({ kind: 'no-such-thing' }, seats)).toBe('');
   });
 });
 

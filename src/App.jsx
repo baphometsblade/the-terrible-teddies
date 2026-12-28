@@ -45,7 +45,7 @@ import { lazyRetry } from './lib/lazyRetry';
 let cloudSave = null;
 const loadCloudSave = () => import('./lib/cloudSave').then((m) => { cloudSave = m; return m; });
 import { FOCUS_OUTLINE } from './lib/focus';
-import { SCREEN_PAD } from './lib/safeArea';
+import { SCREEN_PAD, SCRIM_PAD } from './lib/safeArea';
 import { holdBack } from './lib/historyGuard';
 import { onReplayOpen } from './lib/replay/client';
 import { NIGHTLY_PARAM, dailyFightFor, resolveCrew } from './lib/dailyFight';
@@ -1378,7 +1378,7 @@ function AppScreens() {
         <Toaster />
         {replayTarget && (
           <DialogErrorBoundary resetKey={replayTarget.id || replayTarget.code || 'tape'} onDismiss={() => setReplayTarget(null)}>
-            <div className="dialog-scrim fixed inset-0 z-50 overflow-y-auto p-4">
+            <div className={`dialog-scrim fixed inset-0 z-50 overflow-y-auto ${SCRIM_PAD}`}>
               <div className="mx-auto max-w-3xl dialog-panel rounded-2xl p-4">
                 <Suspense fallback={<DialogLoader onLeave={() => setReplayTarget(null)} />}>
                   <ReplayPlayer target={replayTarget} onClose={() => setReplayTarget(null)} />

@@ -141,4 +141,187 @@ describe('ReplayPlayer modal accessibility and resilience', () => {
     expect(starBtn.getAttribute('aria-pressed')).toBe('false');
     expect(host.querySelector('[role="status"]')?.textContent).toContain('Could not update star');
   });
+
+  const button = (label) => [...host.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') || b.textContent) === label);
+  const press = (label) => act(async () => { button(label).click(); });
+  const key = (name) => act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true })); });
+  const open = async (target) => {
+    await act(async () => { root.render(<ReplayPlayer target={target} onClose={() => {}} />); });
+    await act(async () => { await Promise.resolve(); });
+  };
+  const frameNow = () => host.querySelector('[data-replay-root]').getAttribute('data-frame');
+  const caption = () => host.querySelector('[data-caption]').textContent;
+  const words = () => [...host.querySelectorAll('[role="status"]')].map((node) => node.textContent).join(' ');
+
+  // A tape of so many beats, drawn as it stands.
+  const seatOf = (name) => ({ name, health: 20, field: [], hand: [], taunt: null });
+  const tape = (beats) => ({
+    frames: Array.from({ length: beats }, (_, index) => ({
+      log: Array.from({ length: index + 1 }, (_row, row) => `Line ${row}.`),
+      seats: { a: seatOf('Ada'), b: seatOf('Bea') },
+    })),
+  });
+
+  // A dealt fight as the board packs it: a card played, a turn ended, a concede.
+  const houseNight = async () => {
+    const { packHouseLog } = await import('@/lib/replay/codec');
+    const { createHouseFight, applyHouseIntent } = await import('@/lib/houseBattle');
+    const { rewardCatalog } = await import('@/lib/houseCards');
+    const { HOUSE_ENGINE_VERSION: engine } = await import('@/lib/houseEngine');
+    const deal = {
+      player_ids: [1, 3, 5, 9, 10, 17, 40, 41, 44, 30], opponent_ids: [101, 102, 103, 104, 105, 106, 108, 2],
+      difficulty: 'hard', rule: 'standard', modifier: null,
+    };
+    const cards = (ids) => ids.map((id) => rewardCatalog().find((card) => card.id === id));
+    const fight = createHouseFight({
+      seed: 26, engine, playerCards: cards(deal.player_ids), opponentCards: cards(deal.opponent_ids),
+      difficulty: 'hard', ruleId: 'standard', nightly: null,
+    });
+    const dealt = applyHouseIntent(fight, { t: 'mulligan', toss: [] }).state;
+    const play = dealt.player.hand
+      .map((card) => ({ t: 'play', i: card.instanceId }))
+      .find((intent) => applyHouseIntent(dealt, intent).ok);
+    const log = packHouseLog({
+      seed: 26, engine, deal, names: ['Ada', 'Chuck'],
+      actions: [{ t: 'mulligan', toss: [] }, play, { t: 'end' }, { t: 'concede' }],
+    });
+    expect(log?.walk).toBe('house');
+    return log;
+  };
+
+  it('opens a dealt fight on the deal, with nothing said yet', async () => {
+    await open({ log: await houseNight() });
+    expect(frameNow()).toBe('0');
+    expect(caption()).toBe('');
+  });
+
+  it("shows Chuck's turn a beat at a time, each with its words", async () => {
+    await open({ log: await houseNight() });
+    const said = [];
+    for (let i = Number(host.querySelector('#replay-scrub').max); i > 0; i -= 1) {
+      await press('On a beat');
+      said.push(caption());
+    }
+    expect(said.some((line) => /^Chuck plays /.test(line))).toBe(true);
+    expect(said.at(-1)).toBe('Ada concedes. That is a loss.');
+    // More beats than the four moves the player made.
+    expect(said.length).toBeGreaterThan(5);
+  });
+
+  it('plays the log it was handed at once, and asks the bar only whose it is', async () => {
+    let answer;
+    loadReplayMock.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    await open({ id: 'r9', log: tape(3) });
+    expect(host.querySelector('.felt-table')).not.toBeNull();
+    expect(button('Star it')).toBeUndefined();
+    await press('On a beat');
+    await act(async () => { answer({ ok: true, id: 'r9', mine: true, starred: false, log: tape(5) }); });
+    expect(loadReplayMock).toHaveBeenCalledWith({ id: 'r9', code: undefined });
+    expect(button('Star it')).toBeDefined();
+    // The tape in play is not swapped for the bar's copy of it.
+    expect(frameNow()).toBe('1');
+    expect(host.querySelector('#replay-scrub').max).toBe('2');
+  });
+
+  it('loses only the star and share row when the bar cannot be reached over a tape it already has', async () => {
+    loadReplayMock.mockResolvedValue({ ok: false, error: 'unreachable' });
+    await open({ id: 'r9', log: tape(3) });
+    expect(host.querySelector('.felt-table')).not.toBeNull();
+    expect(button('Star it')).toBeUndefined();
+    expect(words()).toBe('Line 0.');
+  });
+
+  it('asks for nothing when the target is only a log', async () => {
+    await open({ log: tape(2) });
+    expect(loadReplayMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['unreachable', 'Could not reach the bar for that tape. Try again in a moment.'],
+    ['server', 'Could not reach the bar for that tape. Try again in a moment.'],
+    ['auth', 'Could not reach the bar for that tape. Try again in a moment.'],
+    [undefined, 'Could not reach the bar for that tape. Try again in a moment.'],
+    ['missing', 'That night is gone, or it is not shared any more.'],
+    ['private', 'That night is not yours to watch.'],
+    ['incompatible', 'This night was dealt by an older engine. It will not play back.'],
+  ])('says what went wrong with a tape that would not load: %s', async (error, line) => {
+    loadReplayMock.mockResolvedValue({ ok: false, error });
+    await open({ id: 'r3' });
+    expect(words()).toBe(line);
+  });
+
+  it('offers the star and the shares to the player whose night it is, and to nobody else', async () => {
+    loadReplayMock.mockResolvedValue({ ok: true, id: 'r4', mine: true, starred: false, log: tape(2) });
+    await open({ id: 'r4' });
+    for (const label of ['Star it', 'Followers can watch', 'Share the night']) expect(button(label), label).toBeDefined();
+
+    loadReplayMock.mockResolvedValue({ ok: true, id: 'r5', mine: false, starred: true, log: tape(2) });
+    await open({ code: 'abc' });
+    expect(host.querySelector('.felt-table')).not.toBeNull();
+    for (const label of ['Star it', 'Starred', 'Followers can watch', 'Share the night']) expect(button(label), label).toBeUndefined();
+  });
+
+  // Until the database says whose night it is (replay_open before 20261228160000),
+  // the row is drawn for everybody and the refusal has to say why.
+  it.each([
+    ['missing', 'Only the player whose night it is can star or share it.'],
+    ['auth', 'Sign in to star or share a night.'],
+  ])('says plainly why a star or a share was refused: %s', async (error, line) => {
+    loadReplayMock.mockResolvedValue({ ok: true, id: 'r6', starred: false, log: tape(2) });
+    starReplayMock.mockResolvedValue({ ok: false, error });
+    shareReplayMock.mockResolvedValue({ ok: false, error });
+    for (const label of ['Star it', 'Followers can watch', 'Share the night']) {
+      await open({ id: `r6-${label}` });
+      await press(label);
+      expect(words(), label).toContain(line);
+    }
+  });
+
+  it('does not tell the owner the night is somebody else\'s when the bar has let it go', async () => {
+    loadReplayMock.mockResolvedValue({ ok: true, id: 'r7', mine: true, starred: false, log: tape(2) });
+    starReplayMock.mockResolvedValue({ ok: false, error: 'missing' });
+    await open({ id: 'r7' });
+    await press('Star it');
+    expect(words()).toContain('The bar does not have this night any more.');
+  });
+
+  it('starts over when played from the last beat, by the button and by the space bar', async () => {
+    await open({ log: tape(3) });
+    await press('On a beat');
+    await press('On a beat');
+    expect(frameNow()).toBe('2');
+    await press('Play the night');
+    expect(frameNow()).toBe('0');
+    expect(button('Pause')).toBeDefined();
+    await press('Pause');
+
+    await key('ArrowRight');
+    await key('ArrowRight');
+    expect(frameNow()).toBe('2');
+    await key(' ');
+    expect(frameNow()).toBe('0');
+    expect(button('Pause')).toBeDefined();
+  });
+
+  it('stays on the first beat when the arrows are pressed before the tape is in', async () => {
+    let answer;
+    loadReplayMock.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    await open({ id: 'r8' });
+    await key('ArrowRight');
+    expect(frameNow()).toBe('0');
+    await act(async () => { answer({ ok: true, id: 'r8', log: tape(3) }); });
+    expect(frameNow()).toBe('0');
+    expect(host.querySelector('.felt-table')).not.toBeNull();
+  });
+
+  it('offers nothing to press while there is no tape to play', async () => {
+    loadReplayMock.mockResolvedValue({ ok: false, error: 'unreachable' });
+    await open({ id: 'r3' });
+    for (const label of ['Play the night', 'Back a beat', 'On a beat']) expect(button(label).disabled, label).toBe(true);
+    expect(host.querySelector('#replay-scrub').disabled).toBe(true);
+    await key(' ');
+    expect(button('Pause')).toBeUndefined();
+    await open({ log: tape(2) });
+    for (const label of ['Play the night', 'Back a beat', 'On a beat']) expect(button(label).disabled, label).toBe(false);
+  });
 });
