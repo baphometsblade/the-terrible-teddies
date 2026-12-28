@@ -10,21 +10,25 @@ import { escapeHtml } from './duelPage.js';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * @param {{ id?: string, name?: string|null, rival?: string|null, won?: boolean|null, tier?: string|null, taunt?: number|null }} slip
+ * `gone` is for an id with no slip behind it, or half an id. The page then says
+ * so and leads to the front door.
+ *
+ * @param {{ id?: string, name?: string|null, rival?: string|null, won?: boolean|null, tier?: string|null, taunt?: number|null, replay?: string|null, gone?: boolean }} slip
  */
-export function renderSlipPage({ id = '', name = null, rival = null, won = null, tier = null, taunt = null, replay = null } = {}) {
-  const safeId = UUID.test(id) ? id.toLowerCase() : '';
+export function renderSlipPage({ id = '', name = null, rival = null, won = null, tier = null, taunt = null, replay = null, gone = false } = {}) {
+  const safeId = !gone && UUID.test(id) ? id.toLowerCase() : '';
   const who = name ? String(name) : 'Someone';
   const other = rival ? String(rival) : 'a stranger';
   const rung = tier ? String(tier) : '';
   let headline = `${who} had a night out`;
   if (won === true) headline = `${who} was still standing`;
   else if (won === false) headline = `${who} tapped out`;
+  if (gone) headline = 'No slip at this link';
   const bits = [`Against ${other}.`];
   if (rung) bits.push(rung + '.');
   const wink = tauntPublic(taunt);
   if (wink) bits.push(wink);
-  const description = bits.join(' ');
+  const description = gone ? 'The slip is gone, or the link was cut short.' : bits.join(' ');
   const title = 'A Terrible Teddies slip';
   const image = `${PUBLIC_ORIGIN}${OG_IMAGE.path}`;
   const play = safeId ? `/?slip=${safeId}` : '/';
@@ -62,7 +66,7 @@ export function renderSlipPage({ id = '', name = null, rival = null, won = null,
   <h1>${escapeHtml(headline)}</h1>
   <p>${escapeHtml(description)}</p>
   <p>18+. The filth stays inside, where it belongs.</p>
-  <a href="${escapeHtml(play)}" rel="noreferrer">Your move</a>
+  <a href="${escapeHtml(play)}" rel="noreferrer">${gone ? 'Back to the bar' : 'Your move'}</a>
   ${watch ? `<a href="${escapeHtml(watch)}" rel="noreferrer">Watch it back</a>` : ''}
 </main>
 </body>

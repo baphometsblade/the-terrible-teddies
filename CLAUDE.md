@@ -2112,6 +2112,13 @@ authenticated only, and an anon bearer is a 401.
   bar" in `SocialHouse`, a two-press button (armed for 6 s) with the double-tap
   and key-repeat guards; against an old server it says "This server cannot take
   a deck down yet. Yours is still on the bar."
+- **The pages a shared link opens** (`/duel/<code>` and `/slip/<id>`:
+  `api/duel.js` and `api/slip.js`, drawn by `duelPage.js` and `slipPage.js` in
+  `src/lib/social/`) tell three answers apart: found; gone (no row, or half a
+  code), a 404 that says there is nothing at the link; and no answer, the general
+  page. The database gets 2.5 s (`PREVIEW_WAIT_MS`), because a person looks at a
+  blank tab until then. `sharePages.test.js` calls both handlers; it is in `src/`
+  because the host publishes every file in `api/` as a function.
 - **Who sees a linked handle** (`20261212150200`). A pal sees both the Discord and
   X handle (`list_friends`, `find_players`); a stranger sees a Discord handle only
   by typing all of it into `find_players` (exact, case folded, 2 to 32
