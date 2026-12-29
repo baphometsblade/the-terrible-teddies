@@ -624,6 +624,17 @@ wait. `e2e/boot.spec.js` pins both the escalation and the recovery. BootScreen
 is imported statically on purpose — a chunk for it would be a round-trip in
 front of the screen whose job is covering a round-trip.
 
+**A database call gives up after 15 s.** The client is made with
+`fetchWithDeadline` (`src/lib/restDeadline.js`) as its `global.fetch`:
+`/rest/v1/` and `/auth/v1/logout` are aborted at `REST_TIMEOUT_MS`, body
+included, or sooner by the caller's own signal, and every other request (a token
+refresh above all, whose retries BootScreen waits out, and the edge functions) is
+passed on as it came. Nobody waits on a board or on "Signing out…" for ever, and
+the caller hears an ordinary failure with status 0, which says nothing about
+whether a write landed. What a player waits on longer than that is the token
+refresh in front of the call, so anything with a shorter promise to keep (a pack,
+the daily claim) races its own clock.
+
 Password reset: "Forgot password?" (`ForgotPassword`, lazy from `Auth.jsx`)
 asks Supabase for a link back to the page's own origin. `src/lib/authLanding.js`
 reads what the page load arrived with **at module load**, before supabase-js
