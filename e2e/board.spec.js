@@ -445,6 +445,8 @@ test.describe('with a mouse and a keyboard', () => {
       todayBattles: d2.target - 1,
       dailyStatsDate: day.toDateString(),
       weeklyStatsDate: weekKeyOf(day),
+      // Signed in already that day, or Daily Rewards opens over the board.
+      lastLoginDate: day.toDateString(),
       claimedChallenges: [...DAILY_POOL, ...WEEKLY_POOL].map((c) => c.id).filter((id) => id !== d2.id)
         .concat([ALL_CLEAR_BONUS.daily.key, ALL_CLEAR_BONUS.weekly.key]),
     });

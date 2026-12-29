@@ -513,11 +513,11 @@ test.describe('the door', () => {
 // The result panel, and the Tab it prints, on the phones that are shortest: an
 // iPhone SE with Safari's toolbars out (320x568), a short 375 (553), and a
 // phone on its side. The receipt makes the panel taller than the two chips it
-// replaced, so on these it scrolls, and what matters is that nothing runs
-// sideways, nothing on the paper wraps or spills, and Play Again is still on
-// screen once the panel has settled (useDialog focused it while the panel was
-// still arriving at 85% of its size, so the scroll it did was for a shorter
-// panel). The four itemized rows are dropped from sight below 700px tall.
+// replaced, so on these it scrolls under a foot that stays put, and what
+// matters here is that nothing runs sideways, nothing on the paper wraps or
+// spills, and Play Again is on screen (result-panel.spec.js holds the headline
+// too, after every kind of fight). The four itemized rows are dropped from
+// sight below 700px tall.
 //
 // The one-more line goes under them all. Its longest is the weekly all-clear
 // bonus, measured here beside everything else the panel can carry: every
@@ -588,7 +588,7 @@ for (const viewport of [
           await expect(panel.locator('[data-one-more]')).toHaveText(line);
           await expect(panel.locator('[data-shop-nudge="gems"]')).toBeVisible();
         }
-        await page.waitForTimeout(1200); // the panel arrives, then Play Again is scrolled back into view
+        await page.waitForTimeout(1200); // the panel arrives at its full size
 
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
         expect(overflow, 'the page scrolls sideways').toBeLessThanOrEqual(1);

@@ -1143,6 +1143,30 @@ html[data-screen="battle"] body { overscroll-behavior: none; }
     padding: 0.75rem;
   }
 }
+/* Over a battle's result (ResultPanel sets html[data-result]) that corner is
+   the headline: the panel fills a phone from edge to edge, with nothing at its
+   top but the verdict. So below 1136px, where the corner beside the panel is
+   too narrow for a toast, it stands on the panel's foot instead (--result-foot,
+   measured there): over the receipt, which scrolls, and clear of the headline
+   and the buttons. It pops in place, as on the battle board. */
+@media (max-width: 1135.98px) {
+  :root[data-dialog][data-result]:not([data-screen="battle"]) .toast-viewport {
+    top: auto;
+    bottom: var(--result-foot, 5rem);
+    left: 50%;
+    right: auto;
+    width: min(24rem, calc(100vw - 2.5rem));
+    padding: 0 0 0.5rem;
+    transform: translateX(-50%);
+  }
+  :root[data-dialog][data-result]:not([data-screen="battle"]):not([data-motion="off"]) .toast-viewport > li[data-state] {
+    --tw-enter-translate-y: 0;
+    --tw-enter-scale: 0.9;
+    --tw-exit-translate-x: 0;
+    --tw-exit-scale: 0.95;
+    --tw-exit-opacity: 0;
+  }
+}
 /* Toasts slide in from the edge they sit on: from sm that was the bottom, and
    over a dialog it is the top. Only with motion allowed; otherwise the
    motion-off and reduced-motion rules after the layer keep them in place. */
