@@ -467,6 +467,41 @@ describe('PubBrawl layout', () => {
     expect(named(name).getAttribute('aria-pressed')).toBe('true');
   });
 
+  // On a phone the enlarged card lies over the player's own row, so the second
+  // tap of a double tap hid the bears that had still to swing.
+  it('does not take a double tap on a target for a wish to read it', async () => {
+    const game = table();
+    let before = untilSwing(game);
+    const survivor = (view) => {
+      for (const { id, targets } of view.legal.attackers) {
+        const swing = view.self.field.find((card) => card.instanceId === id);
+        const left = view.opponent.field.find((card) => targets.includes(card.instanceId) && card.currentHp > swing.attack);
+        if (left) return { swing, left };
+      }
+      return null;
+    };
+    for (let i = 0; i < 6 && !survivor(before); i += 1) {
+      game.move('a', { type: 'end' });
+      before = untilSwing(game);
+    }
+    const { swing, left } = survivor(before);
+    await seated(game);
+    net.answer = (fn, { intent }) => {
+      if (!intent || intent.type === 'heartbeat') return null;
+      game.move('a', intent);
+      return { ok: true, view: game.view() };
+    };
+    await press(`Swing with ${swing.name}`);
+    const card = () => host.querySelector(`[data-pub-card="${left.instanceId}"]`);
+    await act(async () => { card().querySelector('[data-lit="target"]').click(); });
+    await act(async () => { card().click(); });
+    expect(game.view().self.field.find((bear) => bear.instanceId === swing.instanceId)?.hasAttacked ?? true).toBe(true);
+    expect(host.querySelector('[data-pub-look]')).toBeNull();
+    await pause(450);
+    await act(async () => { card().click(); });
+    expect(host.querySelector('[data-pub-look]').textContent).toContain(left.name);
+  });
+
   it('leaves the keyboard on the table after a card is played', async () => {
     const game = table();
     for (let i = 0; i < 8 && !(game.view().turn === 'a' && game.view().legal.play.length > 0); i += 1) game.move(game.view().turn, { type: 'end' });

@@ -5,7 +5,7 @@ import { TAUNTS, tauntLine } from '@/lib/social/taunts';
 import { attackLabel, faceAside, previewFace, previewStrike, strikeBadge } from '@/lib/combatPreview';
 import { pressable } from '@/lib/a11y';
 import { spokenBarLog } from '@/lib/barService';
-import { ignoreKeyRepeat } from '@/lib/keyRepeat';
+import { DOUBLE_PRESS_MS, ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { FOCUS_OUTLINE, FOCUS_RING } from '@/lib/focus';
 import PubCard from './PubCard';
 import PubHand from './PubHand';
@@ -108,6 +108,7 @@ export default function PubTable({
   const sayRef = useRef(null);
   const last = useRef(null);
   const spot = useRef(null);
+  const struck = useRef({ id: null, at: 0 });
   const heard = useRef([]);
   const [spoken, setSpoken] = useState({ at: 0, lines: [] });
 
@@ -185,6 +186,7 @@ export default function PubTable({
   }, [view]);
 
   const send = (intent, where) => {
+    if (intent.type === 'attack') struck.current = { id: intent.targetId, at: performance.now() };
     if (busy) return;
     spot.current = where || null;
     onSend(intent);
@@ -227,6 +229,9 @@ export default function PubTable({
   // brings it up: a pointer passing by would cover what it was pointing at.
   const glance = (card, where) => { if (docked) lookAt(card, where); };
   const read = (card, where) => {
+    // The second tap of a double tap on a target is not a wish to read it: on a
+    // phone the card would lie over the bears still waiting to swing.
+    if (card.instanceId === struck.current.id && performance.now() - struck.current.at < DOUBLE_PRESS_MS) return;
     if (!docked && look?.card.instanceId === card.instanceId) setLook(null);
     else lookAt(card, where);
   };
