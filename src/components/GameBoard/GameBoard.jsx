@@ -47,7 +47,7 @@ import { TAUNTS, tauntLine } from '@/lib/social/taunts';
 import { pressable } from '@/lib/a11y';
 import { useDialog } from '@/hooks/useDialog';
 import { bestOwnedBorder, ownedEmotes, cosmeticLong } from '@/lib/cosmetics';
-import { abilityRules, arrivalChip, describeCard } from '@/lib/abilities';
+import { abilityLabel, abilityRules, arrivalChip, describeCard } from '@/lib/abilities';
 import { handNameStripStyle } from '../../lib/handNameStrip';
 import {
   MAX_HAND_SIZE, MAX_FIELD_SIZE, MOMENTUM_MAX, canRally, energyForTurn, hasMoveLeft, isUsefulPlay,
@@ -4338,7 +4338,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   <span className="h-px flex-1 bg-gradient-to-r from-transparent to-brass-300/45" aria-hidden="true" />
                   <div
                     data-turn-plaque=""
-                    className={`relative z-50 shrink-0 rounded-lg px-3 sm:px-4 py-1 font-display font-extrabold text-sm sm:text-base whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_14px_-6px_rgba(0,0,0,0.8)] ${playerTurn ? 'text-night-950' : 'text-white'} ${banner ? 'invisible' : ''}`}
+                    className={`relative z-50 shrink-0 rounded-lg px-3 sm:px-4 py-1 font-display font-extrabold text-sm sm:text-base whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_14px_-6px_rgba(0,0,0,0.8)] ${playerTurn ? 'text-night-950' : 'text-white'} ${banner || showAbilityPopup ? 'invisible' : ''}`}
                     style={{ background: playerTurn ? PLAQUE_BRASS : PLAQUE_CRIMSON }}
                   >
                     Turn {turnCount}
@@ -4558,7 +4558,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   window (they differ by the log column at md+). Centred by a
                   plain wrapper: Framer Motion writes an inline transform for
                   y/scale, which silently replaced the -translate-x-1/2 this
-                  used to carry, so the callout hung off to the right. */}
+                  used to carry, so the callout hung off to the right. The turn
+                  plaque stands on the same spot, above it, and steps aside
+                  while it is up, as it does for the turn banner. */}
               <AnimatePresence>
                 {showAbilityPopup && (
                   <div
@@ -4572,7 +4574,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                       exit={{ opacity: 0, scale: 0.9 }}
                       className="dialog-panel rounded-xl px-5 py-3 text-center"
                     >
-                      <div className="label-caps text-brass-300">{showAbilityPopup.ability}</div>
+                      <div className="label-caps text-brass-300">{abilityLabel(showAbilityPopup.ability)}</div>
                       <div className="font-display text-lg font-extrabold text-white">{showAbilityPopup.name}</div>
                       <div className="text-sm text-plush-200">{abilityRules(showAbilityPopup.ability)}</div>
                     </motion.div>
@@ -4698,7 +4700,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                 Opening hand. Throw any back. Once.
               </p>
             )}
-            <p data-turn-slip="" className="max-w-full truncate px-2 text-center text-[11px] leading-4 text-plush-200">
+            {/* One line under the felt on a phone. In the log column, which is
+                224px wide, the longest takes two, and their room is always
+                kept: the log above would step up and down with the words. */}
+            <p
+              data-turn-slip=""
+              className="max-w-full truncate px-2 text-center text-[11px] leading-4 text-plush-200 md:line-clamp-2 md:h-8 md:whitespace-normal md:px-0"
+            >
               {foeTally || shownRound(turnSlip, foeNote)}
             </p>
             <div role="group" aria-label="Battle actions" className="flex min-h-11 flex-row flex-wrap items-center justify-center gap-2 md:flex-col md:items-stretch">
