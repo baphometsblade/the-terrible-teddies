@@ -7,7 +7,7 @@ import { BATTLE_PASS_REWARDS } from '@/lib/battlePass';
 import { NIGHTLY_MILESTONES, nightlyMilestone, nextNightlyMilestone } from '@/lib/dailyFight';
 import { battleCoins } from '@/lib/battleCoins';
 import { convenienceById } from '@/lib/convenience';
-import { BONUS_COINS, BONUS_EVERY, STREAK_COINS, valueOfPull } from '@/lib/packEconomy';
+import { BONUS_COINS, BONUS_EVERY, STREAK_COINS, fullSellback, valueOfPull } from '@/lib/packEconomy';
 import { resetToasts } from '@/components/ui/use-toast';
 
 const get = () => useGameStore.getState();
@@ -812,6 +812,41 @@ describe('openCardPack atomicity', () => {
       expect(get().coins).toBe(87);
       expect(get().packCoinBack).toBe(87);
     });
+  });
+
+  // The account's ledger outlives a reset, so every card the reset took off
+  // the page came out of a pack as a repeat it had sold, and never came back.
+  it('a pack after a reset puts back a card the account still lists', () => {
+    const price = (id) => fullSellback(ALL_CARDS.find((card) => card.id === id).rarity);
+    const coins = price(1) + 2 * price(70) + price(71);
+    const receipt = { card_ids: ['1', '70', '70', '71', '72'], kept_ids: ['72'], coins, bonus: 0, pity: 0 };
+    useGameStore.setState({ ownedCards: [1, 70, 71], coins: 0 });
+    get().resetProgress();
+    useGameStore.setState({ ownedCards: [1], coins: 0, cardPacks: 2, weekNewCards: 0 });
+    const pull = get().applyServerPack('regular', receipt);
+    expect(pull.cards.map((card) => card.isNew)).toEqual([false, true, false, true, true]);
+    expect(get().ownedCards).toEqual([1, 70, 71, 72]);
+    expect(get().weekNewCards).toBe(3);
+    // The card or its coins, never both.
+    expect(pull.dupeCoins).toBe(price(1) + price(70));
+    expect(get().packCoinBack).toBe(price(1) + price(70));
+
+    // The same cards again are repeats, and paid as the receipt says.
+    const again = get().applyServerPack('regular', { ...receipt, kept_ids: [], coins: coins + price(72) });
+    expect(again.cards.some((card) => card.isNew)).toBe(false);
+    expect(again.dupeCoins).toBe(coins + price(72));
+  });
+
+  it('keeps a full binder full after a reset, and takes the receipt at its word before one', () => {
+    const sold = { card_ids: ['70'], kept_ids: [], coins: 15, bonus: 0, pity: 0 };
+    const full = ALL_CARDS.filter((card) => card.id !== 70).slice(0, 36).map((card) => card.id);
+    useGameStore.setState({ ownedCards: full, resetCount: 1, totalWins: 0, storageUnlocked: false, coins: 0, cardPacks: 1 });
+    expect(get().applyServerPack('regular', sold)).toMatchObject({ cards: [{ id: 70, isNew: false }], dupeCoins: 15 });
+    expect(get().ownedCards).toEqual(full);
+
+    useGameStore.setState({ ownedCards: [1], resetCount: 0, coins: 0, cardPacks: 1 });
+    expect(get().applyServerPack('regular', sold)).toMatchObject({ cards: [{ id: 70, isNew: false }], dupeCoins: 15 });
+    expect(get().ownedCards).toEqual([1]);
   });
 
   it('two rapid opens of a single pack cannot both succeed (no negative counter)', () => {

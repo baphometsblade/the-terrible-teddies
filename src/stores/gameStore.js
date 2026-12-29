@@ -32,7 +32,7 @@ import { clampVolume } from '@/lib/audioMix';
 import { eventAt, eventSpentKey, isEventId, scaleReward } from '@/lib/houseEvents';
 import { crawlStatus, CRAWL_UNLOCK_BATTLES } from '@/lib/barCrawl';
 import {
-  bonusForOpen, cardsByRarity, openAllowed, rollPack, settlePull, splitPackCoins, streakCoins,
+  bonusForOpen, cardsByRarity, fullSellback, openAllowed, rollPack, settlePull, splitPackCoins, streakCoins,
 } from '@/lib/packEconomy';
 import {
   CRAWL_SKIPS_PER_DAY, CRAWL_STOP_WAIT_MS, PAID_REROLLS_PER_DAY, REROLL_GEMS,
@@ -2310,18 +2310,29 @@ export const useGameStore = create(
         const keptIds = (Array.isArray(receipt.kept_ids) ? receipt.kept_ids : []).map((id) => String(id));
         const state = get();
         const owned = new Set(state.ownedCards);
+        // The account's ledger outlives a reset, so it calls every card the
+        // reset took off this page a repeat, and sells it. Here it is new
+        // again while the binder has room, and then its coins are not paid too.
+        const room = state.resetCount > 0
+          ? storageSlotsFor(state.totalWins || 0, state.storageUnlocked === true, ALL_CARDS.length)
+          : 0;
+        let unsold = 0;
         const pulledCards = [];
         for (const id of ids) {
           const card = ALL_CARDS.find((c) => String(c.id) === String(id));
           if (!card) continue;
-          const isNew = keptIds.includes(String(card.id))
+          const kept = keptIds.includes(String(card.id));
+          const isNew = (kept || owned.size < room)
             && ![...owned].some((held) => String(held) === String(card.id));
           if (isNew) owned.add(card.id);
+          if (isNew && !kept) unsold += fullSellback(card.rarity);
           pulledCards.push({ ...card, isNew });
         }
-        const { dupeCoins, bonusCoins } = splitPackCoins({
+        const split = splitPackCoins({
           cards: pulledCards, keptIds, coins: receipt.coins, bonus: receipt.bonus,
         });
+        const dupeCoins = Math.max(0, split.dupeCoins - unsold);
+        const { bonusCoins } = split;
         const paid = dupeCoins + bonusCoins;
         const openNo = (state.packOpens || 0) + 1;
         set({
