@@ -212,7 +212,8 @@ export const SupabaseProvider = ({ children }) => {
     } finally {
       clearTimeout(timer);
     }
-    await supabase.auth.signOut();
+    // This device's session only, as in Settings.
+    await supabase.auth.signOut({ scope: 'local' });
     setSession(null);
   };
 

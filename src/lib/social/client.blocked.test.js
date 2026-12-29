@@ -50,12 +50,12 @@ describe('the blocked list', () => {
   });
 
   it('answers an error, with no rows, for any other failure, so the panel can tell it from a missing function', async () => {
-    // What the server said is kept as it wrote it; where it said nothing the
-    // line is this list's own, not the pals' one.
+    // A session that ended is said as that; where the server gave nothing for a
+    // player to read, the line is this list's own, not the pals' one.
     supabase.rpc.mockResolvedValueOnce({
       data: null, error: { code: 'PT401', message: 'not signed in' }, status: 401,
     });
-    expect(await loadBlockedPlayers()).toEqual({ error: 'not signed in', rows: [] });
+    expect(await loadBlockedPlayers()).toEqual({ error: 'Your session ended. Sign in again.', rows: [] });
     supabase.rpc.mockResolvedValueOnce({ data: null, error: { code: 'XX000' }, status: 500 });
     expect(await loadBlockedPlayers()).toEqual({ error: 'Could not load your blocked list.', rows: [] });
   });

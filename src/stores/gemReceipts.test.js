@@ -378,6 +378,127 @@ describe('a pack roll for a save that has changed hands', () => {
   });
 });
 
+describe('a pack roll nobody answered', () => {
+  const nobodyKnows = { unanswered: true };
+  const dealt = (ids, extra = {}) => ({ ok: true, replay: false, coins: 0, card_ids: ids, kept_ids: ids, pity: 1, ...extra });
+  const nonces = () => vi.mocked(requestPackRoll).mock.calls.map(([nonce]) => nonce);
+  beforeEach(() => set({ ownerUserId: 'account-a', cardPacks: 3 }));
+
+  it('opens the pack here once, and the next of its kind asks for that same roll', async () => {
+    const first = get().openCardPackFromServer('regular');
+    await answerPack(0, nobodyKnows);
+    expect((await first).cards).toHaveLength(5);
+    expect(get().cardPacks).toBe(2);
+
+    // The server had rolled it all along, and only now is heard to say so.
+    // (The roll made here may have been the same card.)
+    set({ ownedCards: get().ownedCards.filter((id) => id !== 50) });
+    const second = get().openCardPackFromServer('regular');
+    expect(nonces()[1]).toBe(nonces()[0]);
+    const coins = get().coins;
+    await answerPack(1, dealt(['50'], { replay: true, coins: 30 }));
+    expect((await second).cards.map((card) => [card.id, card.isNew])).toEqual([[50, true]]);
+    expect(get().ownedCards).toContain(50);
+    expect([get().cardPacks, get().coins]).toEqual([1, coins + 30]);
+
+    // Dealt now, so the third is a roll of its own.
+    const third = get().openCardPackFromServer('regular');
+    expect(nonces()[2]).not.toBe(nonces()[0]);
+    await answerPack(2, dealt(['50']));
+    await third;
+    expect(get().cardPacks).toBe(0);
+  });
+
+  it('is asked for again after a reload, and for its own account and kind only', async () => {
+    const first = get().openCardPackFromServer('regular');
+    await answerPack(0, nobodyKnows);
+    await first;
+    const [owed] = nonces();
+    // The page is gone; what it kept is beside the save.
+    vi.resetModules();
+    const again = (await import('./gameStore')).useGameStore;
+    const { requestPackRoll: asks } = await import('@/lib/packSync');
+    vi.mocked(asks).mockResolvedValue(null);
+    again.setState({ ownerUserId: 'account-a', cardPacks: 1, premiumPacks: 1 });
+    await again.getState().openCardPackFromServer('premium');
+    await again.getState().openCardPackFromServer('regular');
+    again.setState({ ownerUserId: 'account-b', cardPacks: 1 });
+    await again.getState().openCardPackFromServer('regular');
+    const asked = vi.mocked(asks).mock.calls.slice(-3).map(([nonce]) => nonce);
+    expect(asked[1]).toBe(owed);
+    expect(asked[0]).not.toBe(owed);
+    expect(asked[2]).not.toBe(owed);
+  });
+
+  it('is let go of when the server refused it, for nothing was rolled', async () => {
+    const first = get().openCardPackFromServer('regular');
+    await answerPack(0, null);
+    expect((await first).unanswered).toBeUndefined();
+    const second = get().openCardPackFromServer('regular');
+    expect(nonces()[1]).not.toBe(nonces()[0]);
+    await answerPack(1, null);
+    await second;
+  });
+
+  it('is not asked for by a second pack while the first is still waiting on it', async () => {
+    // The dialog was closed and another pack torn, or Open all beside it.
+    const first = get().openCardPackFromServer('regular');
+    const second = get().openCardPackFromServer('regular');
+    expect(nonces()[1]).not.toBe(nonces()[0]);
+    await answerPack(1, dealt(['50'], { coins: 10 }));
+    await answerPack(0, dealt(['51'], { coins: 20 }));
+    expect((await second).cards.map((card) => card.id)).toEqual([50]);
+    expect((await first).cards.map((card) => card.id)).toEqual([51]);
+    expect(get().cardPacks).toBe(1);
+    expect(localStorage.getItem('terrible-teddies-pack-rolls')).toBeNull();
+  });
+
+  it('is owed for each pack nobody answered, when there were two at once', async () => {
+    const both = [get().openCardPackFromServer('regular'), get().openCardPackFromServer('regular')];
+    await answerPack(0, nobodyKnows);
+    await answerPack(1, nobodyKnows);
+    await Promise.all(both);
+    set({ cardPacks: 3 });
+    const next = [];
+    for (let i = 2; i < 5; i += 1) {
+      const opening = get().openCardPackFromServer('regular');
+      await answerPack(i, dealt([String(50 + i)], { replay: i < 4 }));
+      next.push(await opening);
+    }
+    const asked = nonces();
+    expect(new Set(asked.slice(2, 4))).toEqual(new Set(asked.slice(0, 2)));
+    expect(asked[4]).not.toBe(asked[2]);
+    expect(next.map(({ cards }) => cards.map((card) => card.id))).toEqual([[52], [53], [54]]);
+  });
+
+  it('stays owed when the shelf was empty by the time the roll came', async () => {
+    set({ cardPacks: 1 });
+    const first = get().openCardPackFromServer('regular');
+    const second = get().openCardPackFromServer('regular');
+    await answerPack(0, dealt(['50']));
+    await answerPack(1, dealt(['51']));
+    await first;
+    expect(await second).toBeNull();
+    expect(get().ownedCards).not.toContain(51);
+    set({ cardPacks: 1 });
+    const later = get().openCardPackFromServer('regular');
+    expect(nonces()[2]).toBe(nonces()[1]);
+    await answerPack(2, dealt(['51'], { replay: true }));
+    expect((await later).cards.map((card) => card.id)).toEqual([51]);
+  });
+
+  it('holds up Open all once, not once for each pack', async () => {
+    set({ instantOpen: true, cardPacks: 4 });
+    const lot = get().openAllPacks();
+    await answerPack(0, nobodyKnows);
+    const opened = await lot;
+    expect(opened).toHaveLength(4);
+    expect(opened.every((pack) => pack.cards.length === 5)).toBe(true);
+    expect(get().cardPacks).toBe(0);
+    expect(requestPackRoll).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('the Coin Doubler’s receipt', () => {
   const PRICE = SHOP_ITEMS.find((i) => i.id === 'coin_doubler').price;
   const spanEnding = (ms, balance) => ({ ...receipt(PRICE, balance), ends_at: new Date(ms).toISOString() });

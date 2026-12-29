@@ -178,3 +178,51 @@ describe('the line after a download', () => {
     expect(await download(OLD_SERVER)).not.toMatch(/!/);
   });
 });
+
+describe('deleting the account', () => {
+  const press = async (words) => {
+    const button = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === words);
+    await act(async () => { button.click(); });
+  };
+  const deleteIt = async (answer) => {
+    vi.mocked(supabase.rpc).mockResolvedValue(answer);
+    await act(async () => { root.render(<AccountData />); });
+    await press('Delete my account');
+    await act(async () => {
+      const field = host.querySelector('input');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'DELETE');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await press('Delete the account');
+  };
+
+  beforeEach(() => {
+    supabase.auth.signOut.mockReset().mockResolvedValue({ error: null });
+    localStorage.setItem('terrible-teddies-storage', '{}');
+    // jsdom does not navigate, and says so.
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('ends every session of the account, not this device\'s alone as Sign Out does', async () => {
+    await deleteIt({ data: true, error: null });
+    expect(supabase.rpc).toHaveBeenLastCalledWith('delete_my_account');
+    expect(supabase.auth.signOut).toHaveBeenCalledTimes(1);
+    // supabase-js's own scope when it is given none.
+    expect(supabase.auth.signOut.mock.calls[0][0]?.scope ?? 'global').toBe('global');
+    expect(localStorage.getItem('terrible-teddies-storage')).toBeNull();
+  });
+
+  it('that was refused signs nobody out and clears nothing', async () => {
+    await deleteIt({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } });
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+    expect(localStorage.getItem('terrible-teddies-storage')).toBe('{}');
+    expect(host.querySelector('[role="alert"]').textContent).toBe('The account was not deleted. Nothing was changed.');
+  });
+
+  it('that got no answer does not say that nothing was changed', async () => {
+    await deleteIt({ data: null, error: { message: 'AbortError: The request timed out.', code: '' }, status: 0 });
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]').textContent).toBe('No answer from the server. Check before you try again.');
+  });
+});

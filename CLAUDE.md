@@ -397,13 +397,32 @@ where the cloud-save chunk failed to load, and nowhere else.
    new save and nothing paid for, `isFreshSave`): take the account's.
 6. Both changed: keep the one with more progress (`progressOf`: lifetime XP,
    plus a won battle's XP per different card owned, plus one per battle; this
-   device's on a tie) and keep the other on this device as a backup Settings
-   can switch to.
+   device's on a tie), let it take over what only grows from the other, and
+   keep the other on this device as a backup Settings can switch to.
 
 A decision that takes the account's save (rule 4 or 5, or rule 6 when the
 account's has more progress), or keeps a backup (rule 6 either way), says so
 in one queued toast, however many refusals it takes to land; an in-step check
 or a plain send is silent.
+
+**What the kept save takes over (rule 6)** is `takeOver` in
+`src/lib/saveMerge.js`, pure: owned cards, the most stars of each, cosmetics,
+the sold flags, a running Doubler, this season's Premium Pass, and achievements.
+Coins, gems, XP and packs stay the kept save's own, because both sides earned
+theirs from one starting point and a sum would pay it twice. The claim ledgers
+follow: a reward the other save took in amounts stays claimable, while a Battle
+Pass tile or a login day whose card or cosmetic has just come across is marked
+claimed with it, and an achievement the merged save meets is left for the
+sign-in to pay, once. Both are brought up to today first (`mergeInto`), or a season
+that had turned on one of them alone left the new Premium Pass behind. Nothing is
+taken over when `resetCount` differs.
+Before it, a card opened on the losing device was in the backup alone, and the
+next mismatch overwrote that. A new field that can only grow joins `takeOver`; a
+new reward that pays a card or a cosmetic needs its claim carried there.
+`BACKUPS_KEPT` (3) saves are kept per account, newest first; a fourth drops the
+oldest whose cards the kept save all holds, and a toast says so when none does.
+Settings lists them with their time (`useCloudSave`'s `backups`), and switching
+swaps, taking nothing over.
 
 Every write is a compare-and-swap on `rev`: a device that is behind is
 refused, re-reads, and decides again (three refusals in a row back off).
@@ -494,8 +513,9 @@ The rest are localStorage keys beside the save — `terrible-teddies-` +
 write old lineage back, since every tab writes the whole save),
 `cloud-synced:<uid>` (the last synced save, which rule 4 rolls forward; kept
 out so the save does not carry a copy of itself; with it, what the account's
-copy lacked), `cloud-sent:<uid>` (sends not answered yet), `backup:<uid>` and
-`parked:<uid>` (kept whenever the account has not got all of that save).
+copy lacked), `cloud-sent:<uid>` (sends not answered yet), `backup:<uid>` (the
+newest other save, in the shape of the days when there was one, with the ones
+before it in its `older`) and `parked:<uid>` (kept whenever the account has not got all of that save).
 `resetProgress` keeps the three in-save fields, so a reset
 reaches the account as an ordinary change rather than reading as a
 never-synced empty save that rule 5 would replace with the pre-reset one.
@@ -526,7 +546,10 @@ is playing the wiped save `bindToUser` left, and they opened on that. A
 device that has never synced this account stays on BootScreen meanwhile, so
 neither "Lv 1" nor Battle is offered on the wiped save.
 
-Unit: `cloudSave.test.js`, `cloudSave.firstDecision.test.js`. Browser:
+Unit: `cloudSave.test.js`, `cloudSave.firstDecision.test.js`,
+`saveMerge.test.js`, and `cloudSave.twoDevices.test.js`, which plays seeded
+evenings on two devices that go offline and checks that no card, achievement or
+cosmetic is lost and nothing is paid twice. Browser:
 `e2e/cloud-save.spec.js`, with the save RPCs stubbed as the migration defines
 them.
 
@@ -612,6 +635,17 @@ wait. `e2e/boot.spec.js` pins both the escalation and the recovery. BootScreen
 is imported statically on purpose — a chunk for it would be a round-trip in
 front of the screen whose job is covering a round-trip.
 
+**A database call gives up after 15 s.** The client is made with
+`fetchWithDeadline` (`src/lib/restDeadline.js`) as its `global.fetch`:
+`/rest/v1/` and `/auth/v1/logout` are aborted at `REST_TIMEOUT_MS`, body
+included, or sooner by the caller's own signal, and every other request (a token
+refresh above all, whose retries BootScreen waits out, and the edge functions) is
+passed on as it came. Nobody waits on a board or on "Signing out…" for ever, and
+the caller hears an ordinary failure with status 0, which says nothing about
+whether a write landed. What a player waits on longer than that is the token
+refresh in front of the call, so anything with a shorter promise to keep (a pack,
+the daily claim) races its own clock.
+
 Password reset: "Forgot password?" (`ForgotPassword`, lazy from `Auth.jsx`)
 asks Supabase for a link back to the page's own origin. `src/lib/authLanding.js`
 reads what the page load arrived with **at module load**, before supabase-js
@@ -624,8 +658,13 @@ session lasts). Supabase's Site URL, redirect allow-list and SMTP must be set
 for any of it to work (DEPLOYMENT.md, "Auth: Site URL, redirect URLs and
 email").
 
-**Signing out** releases this device's push subscription first (see Push); the
-provider waits at most `LOGOUT_RELEASE_MS` (4 s) for it.
+**Signing out** ends this device's session only (`signOut({ scope: 'local' })`;
+supabase-js ends all of the account's without it, which is what deleting the
+account wants). It releases this device's push subscription first (see Push); the
+provider waits at most `LOGOUT_RELEASE_MS` (4 s) for it. An error from `signOut`
+is not a session: with the server out of reach supabase-js answers one and drops
+the session all the same, so Settings asks `getSession` before it says "You are
+still signed in" (`Settings.signout.client.test.jsx`, on the real client).
 
 ### The door: the first-launch age check
 
@@ -1258,6 +1297,17 @@ Rules on the client side of the money:
   and the only source of posted odds: `src/components/PackOdds.jsx` renders the
   disclosure from them before purchase, and `shopCopy.test.js` fails on a
   hand-written percentage in the store files or on a rendered store screen.
+- **A pack opens within twelve seconds, whatever the connection does.**
+  `requestPackRoll` (`src/lib/packSync.js`) waits `PACK_ROLL_MS` (6 s) for
+  `settle_pack_open`, asks once more with the same nonce, and then answers
+  `{ unanswered: true }`, on which the store rolls the pack here. The server may
+  have rolled it all the same, and what it dealt is then owned in its books and
+  never new again, so the nonce is kept (`terrible-teddies-pack-rolls`, by nonce,
+  with whose it is and the kind of pack, from before the first request) until a
+  pack is opened with its receipt: the next pack of the kind asks for that roll.
+  While a pack waits on it (`out`, 18 s) no other may ask for it, in this tab or
+  another: one roll was dealt to two packs, or a second pack came up empty. A refusal
+  keeps nothing. Open all stops asking after the first pack nobody answered for.
 - **`src/lib/battlePass.js`** is the reward table and its arithmetic, a data
   module with no store import (so the store can import it): the menu badges its
   tile from it on the boot path, the store delivers from it, Card Packs and the
@@ -1463,7 +1513,12 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   calendars differ (8pm and 8am in Brisbane are one UTC day), so an answer can
   be last night's grant again, worth nothing, or a streak started over: laid
   over the claim, as it used to be, it showed "+50" and paid 0. It waits five
-  seconds for an answer and pays without one, and a late one is only noted.
+  seconds for an answer and pays without one. The server may have made the grant
+  all the same, so what was paid goes on the mark at once (`noteGrantUnheard`):
+  a late answer has nothing to add, and the next day's purse, with both days in
+  it, does not pay the first one again. `{ unanswered: true }` from
+  `coinGrantClient.js` (a request lost on the way, a gateway that gave up) counts
+  the same; `null`, a call that was turned away, puts nothing on the mark.
   `parseCoinGrant` turns away a receipt with a chosen amount, a missing period
   or a purse past `GRANT_PURSE_CAP`, and an explicit refusal pays nothing.
   `DAILY_TABLE`, `MORNING_COINS` and `DOUBLER_GEMS` in `coinGrants.js` mirror the SQL's numbers, and
@@ -2244,6 +2299,16 @@ authenticated only, and an anon bearer is a 401.
   `'export'`, `'delete'` or `'staff'`, and `accountData.test.js` fails a call
   naming none). The shared `slow` line ("The bar needs a minute.") is still
   wrong for an hour or day window outside the invite and account paths (open).
+- **What the database says of itself is not shown.** `playerFacingError`
+  (`src/lib/network.js`) decides on the code: a sentence our own SQL raised (PT...,
+  P0001 or 22023, starting with a capital) and an `Error` the game threw keep their
+  words, a session the server no longer takes is "Your session ended. Sign in
+  again.", and everything else (PGRST..., a statement timeout, a permission, a
+  gateway's page) is the caller's fallback. So a RAISE meant for a player starts
+  with a capital, and one meant for the client does not. A caller whose call
+  changes something passes `{ writes: true }` (in `social/client.js`, every call
+  not in `READS`): with no answer it hears "Check before you try again", since
+  "Nothing was changed" is only true of a read.
 - **Invites and dares.** `useFriendInvite` (`src/hooks/useFriendInvite.js`,
   called from App) takes the `?friend=` link. **The first account that signs in
   after it claims it, and no one after them is befriended by it**: claiming
@@ -2319,8 +2384,8 @@ answers 503 "unconfigured"; the browser's half is `VITE_VAPID_PUBLIC_KEY`
   and the provider's `logout` (`auth.jsx`) both call `releasePushForSignOut`
   (`src/lib/push/client.js`) before `signOut()`; it is bounded (3 s), never
   throws and answers `{ ok, released, timedOut? }`. Settings saves first
-  (`saveNow`) and, if the sign-out then fails after a release, puts the pings
-  back (`enablePushSubscription`). A session that ends another way (a refresh
+  (`saveNow`) and, if a session is still there after a sign-out that failed, puts
+  back the pings it released (`enablePushSubscription`). A session that ends another way (a refresh
   token that stops working) releases nothing; deleting the account takes its
   rows with it. Treat a sign-out that leaves the subscription behind as a defect.
 - **Signing in puts the subscription back.** The account's switch outlives a

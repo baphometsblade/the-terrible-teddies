@@ -12,7 +12,7 @@ import { SCRIM_PAD } from '@/lib/safeArea';
 import { Medallion, DialogClose } from '@/components/ui/game-chrome';
 import { getTimeUntilReset } from '@/lib/resetTimer';
 import { pickKicker, pickPaidSub, dayReadyTitle, CARD_DAY_LEAD_IN, DAILY_CLAIM_REFUSED } from '@/lib/dailyLines';
-import { effectiveDailyGrant, tomorrowLine } from '@/lib/nextStool';
+import { DAILY_CARD_SUBSTITUTE, effectiveDailyGrant, tomorrowLine } from '@/lib/nextStool';
 import { comebackFor } from '@/lib/comeback';
 import { hasAuthSession, parseCoinGrant } from '@/lib/coinGrants';
 import { endsWithin } from '@/lib/rewardTicket';
@@ -409,20 +409,27 @@ const DailyRewards = ({ onClose }) => {
     setHolding(false);
   };
   // Asks the server for its grant, for as long as a claim may wait on it.
-  // `settle` gets the answer, or null when there was none in time (a dead
-  // connection, an old server, a chunk that would not load). One that lands
-  // after that goes to `late`: the coins are paid by then.
+  // `settle` gets the answer, null when there was nothing to ask (an old server,
+  // a chunk that would not load), or `{ unanswered: true }` when there was no
+  // word in time. One that lands after that goes to `late`: the coins are paid
+  // by then.
   const askTheHouse = async (ask, settle, late) => {
     const asked = import('@/lib/coinGrantClient').then(ask).catch(() => null);
     if (await endsWithin(asked, CLAIM_WAIT_MS)) settle(await asked);
     else {
-      settle(null);
+      settle({ unanswered: true });
       late(await asked);
     }
   };
   // What the server granted over what this claim paid, added to the save. Its
-  // purse is noted either way, so the same coins are not paid by the next one.
-  const topUp = (server, kind, owner, already) => {
+  // purse is noted either way, so the same coins are not paid by the next one;
+  // with no word from it, `table` (the claim's coins that it would have granted)
+  // is noted instead, and a late answer has only what is over that to add.
+  const topUp = (server, kind, owner, { already = 0, table = 0 } = {}) => {
+    if (server?.unanswered) {
+      useGameStore.getState().noteGrantUnheard(table);
+      return 0;
+    }
     const purse = parseCoinGrant(server, kind)?.purse;
     if (purse == null) return 0;
     return useGameStore.getState().reconcileCoinGrants(purse, owner, { already });
@@ -462,9 +469,15 @@ const DailyRewards = ({ onClose }) => {
         settleClaim(null);
         return;
       }
-      settleClaim({ ...paid, coins: paid.coins + topUp(server, 'daily', owner, paid.coins) }, { keepLine: true });
+      // The plaques, and the coins for a card there was none left to draw, are
+      // the save's own and never in the server's purse.
+      const table = paid.coins - paid.plaqueCoins - paid.substitutedCards * DAILY_CARD_SUBSTITUTE;
+      settleClaim({
+        ...paid,
+        coins: paid.coins + topUp(server, 'daily', owner, { already: paid.coins, table }),
+      }, { keepLine: true });
     }, (server) => {
-      if (paid && heldBy(owner)) topUp(server, 'daily', owner, paid.coins);
+      if (paid && heldBy(owner)) topUp(server, 'daily', owner);
     });
   };
   // "Not due" pays from here, as no answer does. A result sent this morning
@@ -482,14 +495,13 @@ const DailyRewards = ({ onClose }) => {
     }
     const owner = useGameStore.getState().ownerUserId ?? null;
     let paid = null;
-    const top = (server) => {
-      if (paid && heldBy(owner)) topUp(server, 'morning', owner, paid.coins);
-    };
     askTheHouse((m) => m.claimMorningBonus(), (server) => {
       if (!heldBy(owner)) return;
       paid = pay();
-      top(server);
-    }, top);
+      if (paid) topUp(server, 'morning', owner, { already: paid.coins, table: paid.coins });
+    }, (server) => {
+      if (paid && heldBy(owner)) topUp(server, 'morning', owner);
+    });
   };
   // Cleared on unmount so a quick close doesn't burst confetti over the next screen.
   useEffect(() => () => {

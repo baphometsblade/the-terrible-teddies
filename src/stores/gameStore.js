@@ -45,7 +45,7 @@ import { NO_FEATS, backdatedNotice, normalizeFeats, raiseFeats, unpaidAchievemen
 import { catchUpFor } from '@/lib/catchUp';
 import { closedChapters, storyChapters, wellFormedChapters } from '@/lib/storyCampaign';
 import { nailedUp, plaqueById, plaqueBonus } from '@/lib/plaques';
-import { syncConvenience, requestPackRoll } from '@/lib/packSync';
+import { dropRoll, keepRoll, keptRoll, requestPackRoll, syncConvenience } from '@/lib/packSync';
 import { toast } from '@/components/ui/use-toast';
 
 // Nonces this tab already applied. A second look at the same receipt must
@@ -1248,6 +1248,12 @@ export const useGameStore = create(
         set({ coins: state.coins + added, lastSyncedGrantCoins: purse });
         return added;
       },
+      // A claim paid here because nobody answered. The server may have granted
+      // it all the same, and its purse would then pay it over again with the
+      // next one, so the mark goes ahead by what was paid.
+      noteGrantUnheard: (coins) => set((state) => ({
+        lastSyncedGrantCoins: Math.min(GRANT_PURSE_CAP, state.lastSyncedGrantCoins + coins),
+      })),
       spendGems: (amount) => {
         const state = get();
         if (state.gems >= amount) {
@@ -2262,7 +2268,11 @@ export const useGameStore = create(
       // ids. Offline, and a quiet server, use the same local rules. An opener
       // who is no longer the one signed in gets null: the pack on the shelf
       // now is somebody else's, whichever way it would be rolled.
-      openCardPackFromServer: async (requestedType = 'regular') => {
+      //
+      // A pack rolled here because nobody answered says so (`unanswered`), and
+      // the next one of its kind asks for that same roll (packSync's keptRoll).
+      // `ask: false` rolls here at once.
+      openCardPackFromServer: async (requestedType = 'regular', { ask = true } = {}) => {
         const today = new Date().toDateString();
         const state = get();
         if (!openAllowed({
@@ -2275,20 +2285,39 @@ export const useGameStore = create(
           const has = [requestedType, 'legendary', 'premium', 'regular'].some((t) => state[field[t]] > 0);
           return has ? { blocked: 'cap', cards: [], dupeCoins: 0 } : null;
         }
-        const nonce = `pack-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${requestedType}`;
+        if (!ask) return get().openCardPack(requestedType);
+        const owner = state.ownerUserId;
+        const kept = keptRoll(owner, requestedType);
+        const nonce = kept
+          ?? `pack-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${requestedType}`;
+        keepRoll(owner, requestedType, nonce, { out: true });
+        let unanswered = false;
+        // Refused, or never asked: nothing was rolled for it, unless it was kept
+        // from a time when nobody answered.
+        let owed = true;
         try {
-          const receipt = await requestPackRoll(nonce, requestedType, state.ownerUserId);
-          if (receipt && answerIsFor(get, state.ownerUserId)) {
+          const receipt = await requestPackRoll(nonce, requestedType, owner);
+          unanswered = receipt?.unanswered === true;
+          if (!receipt && !kept) owed = false;
+          if (receipt && !unanswered && answerIsFor(get, owner)) {
             if (receipt.replay && appliedPackNonces.has(nonce)) {
+              owed = false;
               return { cards: [], dupeCoins: 0, pity: receipt.pity, replay: true };
             }
             const applied = get().applyServerPack(requestedType, receipt);
-            if (applied) appliedPackNonces.add(nonce);
+            if (applied) {
+              appliedPackNonces.add(nonce);
+              owed = false;
+            }
             return applied;
           }
-        } catch { /* the local roll still opens the pack */ }
-        if (!answerIsFor(get, state.ownerUserId)) return null;
-        return get().openCardPack(requestedType);
+        } catch { /* the local roll still opens the pack */ } finally {
+          if (owed) keepRoll(owner, requestedType, nonce);
+          else dropRoll(nonce);
+        }
+        if (!answerIsFor(get, owner)) return null;
+        const rolled = get().openCardPack(requestedType);
+        return rolled && unanswered ? { ...rolled, unanswered } : rolled;
       },
 
       applyServerPack: (packType, receipt) => {
@@ -2449,11 +2478,15 @@ export const useGameStore = create(
       openAllPacks: async () => {
         if (get().instantOpen !== true) return null;
         const opened = [];
+        // One wait for the lot: once the server has left a pack unanswered, the
+        // rest are rolled here.
+        let ask = true;
         for (let i = 0; i < 40; i += 1) {
           const next = get().getNextPackType();
           if (!next) break;
-          const result = await get().openCardPackFromServer(next);
+          const result = await get().openCardPackFromServer(next, { ask });
           if (!result || result.blocked) break;
+          if (result.unanswered) ask = false;
           opened.push(result);
         }
         return opened;

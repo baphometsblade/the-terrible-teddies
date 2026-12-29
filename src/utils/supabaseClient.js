@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import { browserLocalStorage } from '@/lib/safeStorage';
 import { parsePartyDoor } from '@/lib/partyDoor';
 import { isTransportFailure, playerFacingError } from '@/lib/network';
+import { REST_TIMEOUT_MS, fetchWithDeadline } from '@/lib/restDeadline';
 
 // The current project. A deploy that sets the Vite variables uses those; a
 // build that does not still talks to this project rather than a retired one.
@@ -24,9 +25,11 @@ if (!import.meta.env.VITE_SUPABASE_URL || !import.meta.env.VITE_SUPABASE_ANON_KE
 
 // GoTrue reads its session store while this module loads. The same private-mode
 // throw that would kill the game save kills the client too, so it gets the
-// storage that falls back to memory instead of throwing.
+// storage that falls back to memory instead of throwing. Its requests go through
+// a fetch that gives up on a database call nobody answers.
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: { storage: browserLocalStorage() },
+  global: { fetch: fetchWithDeadline },
 });
 
 // Resolve whose account we are acting on.
@@ -180,12 +183,12 @@ export const setPlayerUsername = async (username, userId = null) => {
     });
     if (error) {
       console.error('Error setting username:', error);
-      return { ok: false, message: playerFacingError(error, NAME_NOT_SAVED), refused: nameRefused(error) };
+      return { ok: false, message: playerFacingError(error, NAME_NOT_SAVED, { writes: true }), refused: nameRefused(error) };
     }
     return { ok: true, name: typeof data === 'string' && data !== '' ? data : username };
   } catch (err) {
     console.error('Error setting username:', err);
-    return { ok: false, message: playerFacingError(err, NAME_NOT_SAVED), refused: false };
+    return { ok: false, message: playerFacingError(err, NAME_NOT_SAVED, { writes: true }), refused: false };
   }
 };
 
@@ -245,16 +248,15 @@ export const syncPlayerLevel = async (level, xp, userId = null) => {
 // means, and is tested on exactly these shapes.
 // ---------------------------------------------------------------------------
 
-// A request that never answers would hold the cloud save's queue forever.
-const RPC_TIMEOUT_MS = 15_000;
-
 // The answer for a call made with no session to make it with: an ordinary
 // failure, retried with back-off like a dropped connection.
 export const NO_SESSION = { data: null, error: { code: 'NO_SESSION', message: 'No session to send with' }, status: 0 };
 
 const callRpc = async (fn, args = {}) => {
+  // A request that never answers would hold the cloud save's queue forever. Its
+  // own deadline beside the client's, because this one counts the session read.
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), RPC_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), REST_TIMEOUT_MS);
   try {
     // With the user's own token, or not at all. Once a token has expired and
     // its refresh has failed, auth-js holds that failure for a minute and
@@ -297,7 +299,9 @@ const KEEPALIVE_MAX_BYTES = 60_000;
 export const putPlayerSaveKeepalive = async (save, baseRev, accessToken) => {
   const body = JSON.stringify({ p_save: save, p_base_rev: baseRev });
   try {
-    const res = await fetch(`${REST_URL}/rpc/put_player_save`, {
+    // With the deadline: the tab may only be hidden, and the cloud save's next
+    // send waits for this answer.
+    const res = await fetchWithDeadline(`${REST_URL}/rpc/put_player_save`, {
       method: 'POST',
       keepalive: body.length <= KEEPALIVE_MAX_BYTES,
       headers: {

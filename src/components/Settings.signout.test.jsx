@@ -4,7 +4,7 @@ import { MotionGlobalConfig } from 'framer-motion';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/utils/supabaseClient', () => ({
-  supabase: { rpc: vi.fn(), auth: { signOut: vi.fn() } },
+  supabase: { rpc: vi.fn(), auth: { signOut: vi.fn(), getSession: vi.fn() } },
 }));
 vi.mock('@/lib/cloudSave', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -100,6 +100,13 @@ describe('Sign Out and the push subscription', () => {
     expect(enablePushSubscription).not.toHaveBeenCalled();
   });
 
+  it('ends this device\'s session, and leaves the player\'s other devices signed in', async () => {
+    await open();
+    await signOut();
+
+    expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
+  });
+
   it('waits for the release: it is not a request sent and forgotten', async () => {
     let finish;
     releasePushForSignOut.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
@@ -152,6 +159,8 @@ describe('a sign-out that fails', () => {
   beforeEach(() => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     offline();
+    // The session is still on the device, which is what makes it a failure.
+    supabase.auth.getSession.mockReset().mockResolvedValue({ data: { session: { access_token: 'token' } }, error: null });
   });
 
   it('keeps the player in, says so, and puts the subscription back when it had been released', async () => {
@@ -164,6 +173,44 @@ describe('a sign-out that fails', () => {
     // After the sign-out that failed, never before it.
     expect(order).toEqual(['save', 'release', 'signOut', 'restore']);
     expect(enablePushSubscription).toHaveBeenCalledTimes(1);
+  });
+
+  it('is a sign-out when the server could not be told but no session is left here', async () => {
+    supabase.auth.getSession.mockResolvedValue({ data: { session: null }, error: null });
+    const onClose = await open();
+    await signOut();
+
+    expect(alertText()).toBeNull();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    // The account has left the device, so its pings stay off it.
+    expect(enablePushSubscription).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['cannot be refreshed', async () => ({ data: { session: null }, error: { message: 'offline' } })],
+    ['cannot be read', async () => { throw new Error('storage'); }],
+  ])('keeps the player in when the session that is left %s', async (_name, answer) => {
+    supabase.auth.getSession.mockImplementation(answer);
+    const onClose = await open();
+    await signOut();
+
+    expect(alertText()).toBe(STILL_IN);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('does not wait on a session that never answers', async () => {
+    supabase.auth.getSession.mockImplementation(() => new Promise(() => {}));
+    await open();
+    vi.useFakeTimers();
+    try {
+      await signOut();
+      expect(buttonNamed('Signing out…').disabled).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(alertText()).toBe(STILL_IN);
+    expect(buttonNamed('Sign Out').disabled).toBe(false);
   });
 
   it.each([

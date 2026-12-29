@@ -112,6 +112,7 @@ const AccountData = () => {
       setMessage(accountActionMessage(error, 'The account was not deleted. Nothing was changed.', 'delete'));
       return;
     }
+    // No scope: every session the account has, not this device's alone.
     try { await supabase.auth.signOut(); } catch { /* the session is already gone */ }
     clearLocalAccount();
     window.location.replace('/');

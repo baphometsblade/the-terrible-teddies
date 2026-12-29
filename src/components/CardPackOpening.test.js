@@ -559,6 +559,33 @@ describe('the flavor line under the table', () => {
 });
 
 describe('Open all', () => {
+  it('is busy from the press until the last pack is in, and says so', async () => {
+    let finish;
+    const openAllPacks = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    useGameStore.setState({ cardPacks: 3, instantOpen: true, openAllPacks });
+    render();
+    await act(async () => { buttonNamed('Open all').click(); });
+    expect(buttonNamed('Open all')).toBeUndefined();
+    expect(buttonNamed(/^Open /)).toBeUndefined();
+    expect(host.querySelector('[data-ceremony]')).toBeTruthy();
+    expect(host.querySelector('p[role="status"]').textContent).toBe('Opening every pack…');
+    // Nothing came out: the table is as it was.
+    await act(async () => { finish([]); });
+    expect(buttonNamed('Open all')).toBeTruthy();
+    expect(host.querySelector('p[role="status"]').textContent).toBe('');
+
+    await act(async () => { buttonNamed('Open all').click(); });
+    await act(async () => {
+      finish([
+        { cards: [{ id: 1, rarity: 'common', name: 'One', isNew: true }], dupeCoins: 5 },
+        { cards: [{ id: 2, rarity: 'common', name: 'Two', isNew: true }], dupeCoins: 7 },
+      ]);
+    });
+    expect(openAllPacks).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('p[role="status"]').textContent).toMatch(/^Opened 2 packs\. \+12 coins\./);
+    expect(document.activeElement?.tagName).toBe('BUTTON');
+  });
+
   it('shares every card that came out, not only the ten on the table', async () => {
     const all = Array.from({ length: 12 }, (_, i) => ({
       id: i + 1,

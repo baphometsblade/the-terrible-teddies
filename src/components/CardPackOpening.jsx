@@ -427,6 +427,33 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards, onN
     }, instant ? 0 : TEAR_MS);
   };
 
+  // The server rolls each of them, so the table is busy from the press: the
+  // buttons go, and a press on nothing cannot start a second lot.
+  const openAll = async () => {
+    if (totalPacks <= 0 || isOpening) return;
+    setIsOpening(true);
+    setCeremony(packCeremonyLine());
+    setOpenedType(getNextPackType());
+    setAnnouncement('Opening every pack…');
+    stageRef.current?.focus({ preventScroll: true });
+    const opened = await openAllPacks();
+    setIsOpening(false);
+    if (!opened?.length) {
+      setOpenedType(null);
+      setAnnouncement('');
+      return;
+    }
+    const coinsBack = opened.reduce((n, pack) => n + (pack.dupeCoins || 0), 0);
+    const all = opened.flatMap((pack) => pack.cards);
+    const shown = all.slice(0, 10);
+    setPulledCards(shown);
+    setShareCards(all);
+    setDupeCoins(coinsBack);
+    setRevealedNow(shown.map(() => true));
+    setShowPack(false);
+    setAnnouncement(`Opened ${opened.length} packs. +${coinsBack} coins. Same cards as opening them one by one.`);
+  };
+
   // Hand focus to whatever the reveal now asks for (see focusLost), once the
   // render that put it on the page has landed. By then the control that had
   // it (the card that turned, Next) is gone, so focus is lost unless the
@@ -457,7 +484,8 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards, onN
     // Whoever is watching, the way on (Open Another / Done) comes into view —
     // 'nearest', so the cards just turned stay on screen.
     if (pulledCards) actionsRef.current?.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
-    if (pulledCards) {
+    // Open all has said its own piece, for every pack of the lot.
+    if (pulledCards && !shareCards) {
       const fresh = pulledCards.filter(c => c.isNew).length;
       const unheard = pulledCards
         .filter((_, i) => !announcedRef.current.has(i))
@@ -479,7 +507,7 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards, onN
         lastOpen ? opensCapAfter(getTimeUntilReset(false, at)) : '',
       ].filter(Boolean).join(' '));
     }
-  }, [isOpening, pulledCards, dupeCoins]);
+  }, [isOpening, pulledCards, shareCards, dupeCoins]);
 
   // While the table holds focus there is nothing after it to Tab to (the shop
   // is hidden mid-reveal), and the browser would carry focus out of the dialog.
@@ -839,20 +867,7 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards, onN
               {!pulledCards && !isOpening && instantOpen && totalPacks > 1 && (
                 <button
                   type="button"
-                  onClick={async () => {
-                    const opened = await openAllPacks();
-                    if (!opened?.length) return;
-                    const coinsBack = opened.reduce((n, pack) => n + (pack.dupeCoins || 0), 0);
-                    const all = opened.flatMap((pack) => pack.cards);
-                    const shown = all.slice(0, 10);
-                    setPulledCards(shown);
-                    setShareCards(all);
-                    setDupeCoins(coinsBack);
-                    setRevealedNow(shown.map(() => true));
-                    setIsOpening(false);
-                    setShowPack(false);
-                    setAnnouncement(`Opened ${opened.length} packs. +${coinsBack} coins. Same cards as opening them one by one.`);
-                  }}
+                  onClick={openAll}
                   className={`${ACTION} btn-glass px-4 text-base`}
                 >
                   Open all
