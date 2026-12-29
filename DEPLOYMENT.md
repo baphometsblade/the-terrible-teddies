@@ -1832,14 +1832,17 @@ select position('> 225' in pg_get_functiondef('public.publish_ghost(integer[], t
 ### Whose night it is (`20261228160000_replay_open_says_whose.sql`)
 
 `replay_open` gains one field, `mine`: whether the night is the caller's own. The
-page then stops offering Star and Share to a player who can only watch. It
-touches no stored row, its grants are as they were, and the client may go out
-before or after it: without the field the controls stay up for everybody and a
-refused press says whose they are. It needs no function deploy of its own, since
-`replay` passes the answer on. It is safe to run again. The check:
+page then stops offering the star and the share to a player who can only watch.
+`replay_mine` gains the same field on each row, so a brawl's second seat no longer
+sees the first seat's star and share as their own. It touches no stored row, the
+grants are as they were, and the client may go out before or after it: without the
+field the controls and the marks stay up for everybody and a refused press says
+whose they are. It needs no function deploy of its own, since `replay` passes the
+answers on. It is safe to run again. The check (both true):
 
 ```sql
-select position('''mine''' in pg_get_functiondef('public.replay_open(uuid, text)'::regprocedure)) > 0 as says_whose;
+select position('''mine''' in pg_get_functiondef('public.replay_open(uuid, text)'::regprocedure)) > 0 as says_whose,
+       position('''mine''' in pg_get_functiondef('public.replay_mine()'::regprocedure)) > 0 as list_says_whose;
 ```
 
 The same change does want `replay` redeployed: its copy of
