@@ -501,6 +501,30 @@ describe('Daily Rewards', () => {
     expect(get().coins).toBe(580);
   });
 
+  // The day was paid here by then. The answer that comes late has the most time
+  // of all for another tab to have played on.
+  it('writes a late answer onto what another tab left, too', async () => {
+    signIn();
+    useGameStore.setState({ ownerUserId: 'user-a', coins: 0 });
+    let resolveGrant;
+    claimDailyBonus.mockImplementation(() => new Promise((resolve) => { resolveGrant = resolve; }));
+    render();
+    await act(async () => { await import('@/lib/coinGrantClient'); });
+    act(() => button('Claim').click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(get().coins).toBe(75);
+
+    const stored = JSON.parse(localStorage.getItem('terrible-teddies-storage'));
+    stored.state.coins = 575;
+    localStorage.setItem('terrible-teddies-storage', JSON.stringify(stored));
+    resolveGrant({
+      ok: true, kind: 'daily', due: true, replay: false,
+      period: '2026-06-17', coins: 100, purse: 100, streak: 2,
+    });
+    await flush();
+    expect(get().coins).toBe(600);
+  });
+
   // The server keeps its days in UTC, and moves an account's last fight to
   // today when last night's result reaches it this morning. Either way it can
   // say "not due" while the button is up, and the press then did nothing.
