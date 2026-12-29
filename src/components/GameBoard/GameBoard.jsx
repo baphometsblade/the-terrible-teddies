@@ -59,7 +59,7 @@ import NightSlip from '../NightSlip';
 import NightlyShare from '../NightlyShare';
 import { beginHouseTape, compileTape, noteHouse, takeHouseTape } from '@/lib/replay/houseTape';
 import { packHouseLog } from '@/lib/replay/codec';
-import { cardsFromReplayCatalog, localFightSeed, localHouseDeal } from '@/lib/replay/localDeal';
+import { localFightSeed, localHouseDeal } from '@/lib/replay/localDeal';
 import { openReplay, saveReplay } from '@/lib/replay/client';
 import { flushPendingReports, reportAccountFight, snapshotBattles } from '@/lib/fightReport';
 import { newFightId } from '@/lib/pendingBattleSync';
@@ -1807,16 +1807,19 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         modifier: spec?.modifier?.id || null,
         crew: crewName,
       });
-      const playerCards = deal ? cardsFromReplayCatalog(deal.player_ids) : null;
-      // Catalog stats, so the house engine applies difficulty once. A test
-      // crew can still mark a card stealthed; that flag is fight state, not
-      // a stat the catalog holds.
+      // The same rows a locked deal is built from: combat stats plus the
+      // name, art and flavour the table draws. The replay catalog is the
+      // check that every id can be walked back, not the card the board shows.
+      const known = new Map([...ALL_CARDS, ...OPPONENT_GOONS, BOSS_CARD].map((card) => [String(card.id), card]));
+      const playerCards = deal ? deal.player_ids.map((id) => known.get(String(id))).filter(Boolean) : null;
       const foeCards = deal
-        ? cardsFromReplayCatalog(deal.opponent_ids)?.map((card, index) => (
-          opponentCards[index]?.stealthActive ? { ...card, stealthActive: true } : card
-        ))
+        ? deal.opponent_ids.map((id, index) => {
+          const card = known.get(String(id));
+          if (!card) return null;
+          return opponentCards[index]?.stealthActive ? { ...card, stealthActive: true } : card;
+        }).filter(Boolean)
         : null;
-      if (deal && playerCards && foeCards) {
+      if (deal && playerCards?.length === deal.player_ids.length && foeCards?.length === deal.opponent_ids.length) {
         const nightly = deal.modifier ? MODIFIERS.find((row) => row.id === deal.modifier) || spec?.modifier || null : null;
         const dealt = [];
         const seed = localFightSeed();
