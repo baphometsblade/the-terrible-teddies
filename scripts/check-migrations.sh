@@ -4987,6 +4987,11 @@ BEGIN
   IF v_out->>'ok' IS DISTINCT FROM 'true' OR v_out->'log' IS NULL THEN
     RAISE EXCEPTION 'the owner could not watch (%)', v_out;
   END IF;
+  -- Whose night it is: only its owner can star or share it, so the page draws
+  -- those controls by this and nothing else.
+  IF v_out->'mine' IS DISTINCT FROM 'true'::jsonb THEN
+    RAISE EXCEPTION 'the owner was not told the night is theirs (%)', v_out;
+  END IF;
   SELECT public.replay_share(v_id, 'friends') INTO v_out;
   RESET ROLE;
 
@@ -4996,6 +5001,15 @@ BEGIN
   SELECT public.replay_open(v_id, '') INTO v_out;
   IF v_out->>'ok' IS DISTINCT FROM 'true' THEN
     RAISE EXCEPTION 'the other player could not watch their own brawl (%)', v_out;
+  END IF;
+  IF v_out->'mine' IS DISTINCT FROM 'false'::jsonb THEN
+    RAISE EXCEPTION 'the second seat was told the night is theirs (%)', v_out;
+  END IF;
+  -- The list says it row by row: the star and the share on this one are the
+  -- first seat's.
+  SELECT public.replay_mine() INTO v_out;
+  IF jsonb_array_length(v_out->'rows') <> 1 OR v_out->'rows'->0->'mine' IS DISTINCT FROM 'false'::jsonb THEN
+    RAISE EXCEPTION 'the second seat''s list says the night is theirs, or lacks it (%)', v_out;
   END IF;
   RESET ROLE;
 
@@ -5017,6 +5031,9 @@ BEGIN
   IF v_out->>'ok' IS DISTINCT FROM 'true' THEN
     RAISE EXCEPTION 'a friend could not watch a friends tape (%)', v_out;
   END IF;
+  IF v_out->'mine' IS DISTINCT FROM 'false'::jsonb THEN
+    RAISE EXCEPTION 'a follower was told the night is theirs (%)', v_out;
+  END IF;
   RESET ROLE;
   PERFORM set_config('request.jwt.claims',
     json_build_object('sub', v_stranger::text, 'role', 'authenticated')::text, true);
@@ -5034,6 +5051,11 @@ BEGIN
   v_code := v_out->>'code';
   IF v_code IS NULL THEN RAISE EXCEPTION 'sharing did not mint a code (%)', v_out; END IF;
   SELECT public.replay_star(v_id, true) INTO v_out;
+  SELECT public.replay_mine() INTO v_out;
+  IF jsonb_array_length(v_out->'rows') <> 2
+     OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_out->'rows') AS r(v) WHERE r.v->'mine' IS DISTINCT FROM 'true'::jsonb) THEN
+    RAISE EXCEPTION 'the owner''s list does not say their nights are theirs (%)', v_out;
+  END IF;
   RESET ROLE;
   PERFORM set_config('request.jwt.claims', '', true);
 
@@ -5041,6 +5063,9 @@ BEGIN
   SELECT public.replay_open(NULL, v_code) INTO v_out;
   IF v_out->>'ok' IS DISTINCT FROM 'true' THEN
     RAISE EXCEPTION 'a public link did not open (%)', v_out;
+  END IF;
+  IF v_out->'mine' IS DISTINCT FROM 'false'::jsonb OR v_out->'share_code' IS DISTINCT FROM 'null'::jsonb THEN
+    RAISE EXCEPTION 'a signed-out viewer was told the night is theirs, or its link (%)', v_out;
   END IF;
   SELECT public.replay_open(v_id, '') INTO v_out;
   IF v_out->>'error' IS DISTINCT FROM 'private' THEN

@@ -7,7 +7,7 @@ const NightSlip = ({ mvp, recap = [], onWatch = null }) => (
   <div className="relative mb-4">
     <p data-mvp="" className="text-sm font-semibold text-brass-200">{mvpLine(mvp)}</p>
     {onWatch && (
-      <button type="button" onClick={onWatch} className={`mt-2 flex h-11 w-full items-center justify-center rounded-xl text-sm font-bold text-night-950 btn-brass ${FOCUS_OUTLINE}`}>
+      <button type="button" onClick={onWatch} className={`mt-2 flex h-11 w-full items-center justify-center rounded-xl text-sm font-bold text-plush-100 btn-glass ${FOCUS_OUTLINE}`}>
         Watch it back
       </button>
     )}

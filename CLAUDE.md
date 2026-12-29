@@ -1667,9 +1667,22 @@ shown for Chuck's side goes through `hisWords`. **A dealt fight keeps a night
 for "Watch it back"** (`packHouseLog` / `playHouseLog` in `src/lib/replay/codec.js`):
 the log stores `walk: 'house'`, `v` still `ENGINE_VERSION` (so `replay_put` can
 keep it), the seed, the locked deal and `fight.actions`. Playback walks
-`applyHouseIntent` and never the Pub Brawl engine. The result slip opens that
-log even when the live `replay` function still refuses it, until that function
-is redeployed with this codec. `ENGINE_VERSION`, Pub Brawl `stateHash` /
+`applyHouseIntent` and never the Pub Brawl engine: `playHouseLog` is the plain
+walk (whether it plays, its hash, who won), which is all the `replay` function
+asks for, and `filmHouseLog` (`src/lib/replay/houseFilm.js`, the page only) is the
+same walk with one picture for each event, from the table that event carries, so
+Chuck's turn is watched a card and a swing at a time. Its words are `tellBack` in
+`fightStory.js`: both seats by name, since whoever watches may be neither.
+**codec.js must not import either**, because the function bundles it.
+`houseFilm.test.js` walks 300 seeded fights on both house engines and holds the
+log, the hash, the winner and the last picture to the plain walk. The result slip
+hands the player that log at once with the row's id once the save has answered
+(`keptNight` in GameBoard, one state, so a save that answers after Play Again
+cannot open the fight before it). Opened before that, the target carries the save
+that is out (`saving`, the row's id or null), and the star and the share follow it
+without the tape starting over. It plays even when the live `replay` function
+still refuses it, until that function is redeployed with this codec.
+`ENGINE_VERSION`, Pub Brawl `stateHash` /
 `state.log`, `houseHash` and `verify-house-reward` are unchanged. A fight the
 board deals itself now opens a ticket with no locked deal
 (`issueFallbackHouseTicket`), after closing any deal that arrived too late, so
@@ -2227,11 +2240,33 @@ the saver's tapes", "replay_unshare").
 
 `ReplayPlayer` is a modal dialog (`useDialog`: Escape, Back and a focus trap), and
 a tape that will not load, a star that did not take and a share that failed each
-say so in its own notice. A player's own nights are listed only once a session
-with a token exists (`useReplayNights`, `src/lib/replay/mine.js`: empty until
-then, fetched when one appears, cleared when it goes), and `listReplays` does not
-send the `mine` op at all without a token: `replay_mine` is granted to
-authenticated only, and an anon bearer is a 401.
+say so in its own notice. A target that brings its log plays at once, and the bar
+is asked only for the row under it. The star, the share and "Stop sharing" are
+drawn unless `replay_open` answers `mine: false` (`20261228160000`; SQL from before
+it answers no `mine`, so they stay up and a refusal, `missing`, says the night is
+somebody else's). "That night is not yours to watch." is said for `private` alone.
+**Both sides of the table and the controls stay on the screen on every beat**
+(`e2e/replay.spec.js`, from 320x568 up): a side is one line of cards that overlap
+and never wrap, drawn at the zoom `rowZoom` works out from the height the screen
+has left, and the transport is sticky at the foot of the screen from 480px tall
+up. A new row in the player has to come out of `FIT` there. The cards drop their
+names below a zoom of 0.8, so each says itself in words beside its face
+(`describeCard`), and a refused star is answered beside the button. Every
+request has ten seconds, the wait for the session included (`REPLAY_TIMEOUT_MS`
+in `src/lib/replay/client.js`; then `unreachable`), and an answer with no `ok` of
+its own is the platform's, read as `auth` (401, 403) or `server`. The dialog's
+Close is the shared `DialogClose` in a `SCRIM_PAD` scrim (App), which is what a
+toast over a dialog is measured to clear. A player's own nights are listed only
+once a session with a token exists (`useReplayNights`, `src/lib/replay/mine.js`:
+empty until then, fetched when one appears, cleared when it goes), all that the
+bar sends, with the kept ones first (`src/lib/replay/nightList.js`: that list is
+the only way back to one, to unstar it or stop sharing it). Player Stats stays up
+behind the player, so a star or a share the bar took is told to that list
+(`src/lib/replay/marks.js`), and a brawl sat second at shows neither mark, since
+they are the first seat's (`mine` on each row of `replay_mine`, from the same
+migration). `listReplays` does not
+send the `mine` op at all without a token, nor does a star or a share go out:
+`replay_mine` is granted to authenticated only, and an anon bearer is a 401.
 
 ### Social identity and data export
 
@@ -3153,6 +3188,10 @@ puts back the one body that has both. Stopping between them, or running
 `20261212110200` by hand after `20261215190000`, leaves a window in which a
 verified fight is paid twice and a client's coins are read again.
 
+**After them comes `20261228160000_replay_open_says_whose.sql`**: `replay_open`
+and `replay_mine`, each with one more field in its answer (the "Whose night it is"
+row below). Whoever redefines either starts from it.
+
 **One of the seven was edited in place.** `20261222120000_save_allowance.sql` has
 three revisions (`git log --follow`; the later two add an account's first save to
 `writes` and the deck slot a first purchase brings). A project whose history
@@ -3169,6 +3208,7 @@ it is applied.
 | Pub Brawl: `20261212120000` to `120400`, then `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout` | SQL first; all four functions bundle `_shared/pvp.ts` and one version should run. `pvp-queue` and `pvp-invite` are the two that call `fieldable`. A seasonal deck needs `20261110150000_card_seasons.sql` applied, or every join with a Naughty List card answers a retryable 500. `120200` (a comment) and `120400` were edited in place (above): from the earlier `120400` the invite is spent without saying so, so every accepted invite is reported as `pvp-invite-fill` and players see nothing. | Not exercised out of order. Watch Sentry after deploy for errors starting `account age:`, `pvp_save_of:`, `pack_owned:` or `season snapshot unavailable` (retryable 500s: a read failed, nobody was refused). |
 | Pub Brawl's stools: `20261228130000`, `20261228130100` | Any order with the client and the functions; no function redeploys with either (the function reads the same answers). After `20261222130200`, which filename order gives, and before `supabase/ops/pub_brawl_schedule.sql` is run again. Existing stools start with a fresh `seen_at`. | Client first: a closed page still gives its stool up by its own leave, and a friend's match asks for the stool itself; only a page that died without a word (a crash, a dead phone) keeps one, as before. SQL first: a tab still on an older bundle asks nothing while hidden, so its stool goes after five minutes and it says so when it returns. |
 | Replay: `20261212140000` to `140400`, then `replay` | SQL first, all five: the function asks `replay_throttle` before every save and calls `replay_unshare` for Stop sharing. | Function first: it answers the server error (a missing or unreachable throttle is "a server error, not a free pass"), so saves and Stop sharing fail until the SQL lands. |
+| Whose night it is: `20261228160000` | Any time, in either order with the client and with `replay`, which passes the answer on as it comes. | Until it is applied everybody who can watch a night is still shown the star and the share, a press that is refused says whose they are, and a brawl's second seat still sees the first seat's marks on their own list. |
 | Social identity and export: `20261212150000` to `150300`, `170000` and `180000` | SQL before the client or in the same step. `170000` needs `150100` first (its bodies call `social_name_reserved`), which filename order gives; `180000` is additive. `150000`, `150100` and `150200` were edited in place (above): a project whose history lists one keeps the earlier text, which from `150000` leaves a taken-down deck's dare-code follows and from `150200` seeds no `handles_for_pals` row. | The client degrades honestly against old SQL: the masked-handle sentences wait for the `handles_for_pals` row that `150200` seeds, and an old server hides the Blocked section. The data-export sentence describes the new `export_my_data` and is not true until `150300` is applied. |
 | Push: `20261212160000` and `send-push` | Either order. `160000` was edited in place (above): from its earlier text a sixth endpoint answers `capped`, and Settings shows the fallback line "The bar could not keep that subscription." | Safe both ways (the endpoint allow-list is enforced in the function and the SQL). |
 | Presence policy: `20261212100000` | Apply, then verify: `select has_function_privilege('authenticated','public.social_uuid(text)','execute')` is true, the presence policies exist in `pg_policies` for schema `realtime`, and a real signed-in client joins a presence channel; the policy has only been exercised against a Realtime stub. | Not exercised. |

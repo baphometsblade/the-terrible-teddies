@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { listReplays } from './client.js';
+import { onNightMarked } from './marks.js';
 
 // The account id when this session may call replay_mine, otherwise null.
 // A token refresh keeps the same id, so the list is not fetched again.
@@ -30,5 +31,8 @@ export function useReplayNights(session) {
     });
     return () => { live = false; };
   }, [key]);
+  useEffect(() => onNightMarked((id, marks) => {
+    setNights((rows) => rows.map((row) => (row.id === id ? { ...row, ...marks } : row)));
+  }), []);
   return nights;
 }

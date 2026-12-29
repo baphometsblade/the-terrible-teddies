@@ -24,10 +24,12 @@ import { spokenBarLog } from '@/lib/barService';
 import { abilityLabel, abilityRules } from '@/lib/abilities';
 import { MAX_HAND_SIZE } from './turn';
 
+const closingTime = (name) => `Closing time. {turns} rounds, nobody down. The house gives it to ${name}.`;
+
 // The lines only a dealt fight needs. The House's voice, and plain: the first
 // one is the end of a fight (fightStory.test.js holds each to its slot).
 export const STORY_LINES = {
-  limit: `Closing time. {turns} rounds, nobody down. The house gives it to ${OPPONENT_NAME}.`,
+  limit: closingTime(OPPONENT_NAME),
   hurry: 'Hurry him up',
 };
 
@@ -417,6 +419,87 @@ export const tellAll = (events, { before = null, slip = emptySlip(), say, rival 
   }
   whole.sounds = [...new Set(whole.sounds)];
   return { ...whole, slip: round, table };
+};
+
+// --- Watched back ---------------------------------------------------------
+// The same events for whoever has the tape on. The board talks to the player
+// ("right in your pride"), and a night may be watched by a friend, over a fight
+// whose other stool was a ghost and not Chuck. So both seats go by name here
+// and a line says what happened and to whom, the way the Pub Brawl engine words
+// its own log (lib/combat/engine.js), which plays in the same dialog.
+
+const ran = (attack) => `+${attack} attack across the table.`;
+
+/** What a drink did, in one sentence: the bar's own answer or a plain special's. */
+function poured(card, bar, them, crowd) {
+  switch (card.effect) {
+    case 'topUp':
+      return bar.healed || bar.topped ? `+${bar.healed} HP, ${bar.topped} across the glasses.` : 'Everyone was already full.';
+    case 'lastOrders':
+      if (bar.desperate) return `Last call. +${bar.healed} HP${crowd ? ` and ${ran(bar.buff)}` : '.'}`;
+      return bar.healed ? `Not last call yet. +${bar.healed} HP.` : 'Already full, and the lights were not up.';
+    case 'cutOff':
+      return `${them}'s next round is short ${bar.energyCut}.`;
+    case 'onTab':
+      return bar.due ? `Drew ${bar.drawn}. The bill is ${bar.due}, due next round.` : 'No cards and no bill.';
+    case 'heal':
+      return bar.healed ? `+${bar.healed} HP.` : 'Already full.';
+    case 'draw':
+      return bar.drawn ? `Drew ${bar.drawn}.` : 'Drew nothing.';
+    default:
+      return bar.buff && crowd ? ran(bar.buff) : 'Nobody on the table to pump.';
+  }
+}
+
+const BACK = {
+  draw: ({ side, card, full }, who) => {
+    if (side !== 'player') return '';
+    if (card) return `${who} draws ${card.name}.`;
+    return full ? `${who}'s hand is full. The draw stays in the deck.` : '';
+  },
+  fatigue: ({ amount }, who) => `${who}'s keg is dry. Fatigue ${amount}.`,
+  play: ({ card, arrival }, who) => {
+    const label = abilityLabel(card.ability);
+    return [`${who} plays ${card.name}${label ? ` (${label})` : ''}.`, ...(arrival?.logs || [])].join(' ');
+  },
+  special: ({ side, card, result, plain, table }, who, them) => {
+    const crowd = (side === 'player' ? table.playerField : table.opponentField).some((row) => row.type === 'action');
+    return `${who} plays ${card.name}. ${poured(card, result || plain, them, crowd)}`;
+  },
+  spent: ({ card }, who) => `${who} plays ${card.name}. It did nothing the bar recognises.`,
+  hit: ({ attacker, target, dmg, overkill, survivor }, who, them) => {
+    if (!survivor) {
+      return `${attacker.name} unstuffs ${target.name} for ${dmg}.${overkill > 0 ? ` ${overkill} reaches ${them}.` : ''}`;
+    }
+    return [
+      `${attacker.name} hits ${target.name} for ${dmg}. ${survivor.currentHp} HP left.`,
+      ...(target.ability === 'fury' && gainedFuryStack(target, survivor) ? [`${target.name} is furious now. +1 attack.`] : []),
+      ...(attacker.ability === 'cutoff' && survivor.hungover ? ['They miss their next swing.'] : []),
+    ].join(' ');
+  },
+  face: ({ attacker, dmg }, who, them) => `${attacker.name} hits ${them} for ${dmg}.`,
+  trap: ({ attacker, trap, damage, taxed }, who) => [
+    `${attacker.name} walks into ${trap.name}. ${damage} to ${who}.`,
+    ...(taxed ? [`${taxed} off ${attacker.name}'s attack.`] : []),
+  ].join(' '),
+  hold: ({ card }) => holdLine(card.name),
+  rally: (_, who) => `${who} rallies. +1 attack, fully restuffed.`,
+  tip: ({ healed }, who) => `The tab tops ${who} up. +${healed} HP.`,
+  mend: ({ healed }, who) => `Donna is still catcalling. ${who} mends ${healed}.`,
+  tab: ({ paid }, who) => (paid ? `${who} pays the tab. ${minus(paid)} HP.` : ''),
+  'foe-turn': (_, who, them) => `${them}'s turn.`,
+  turn: ({ turn }, who) => `Round ${turn}. ${who}'s turn.`,
+  limit: ({ turns }, who, them) => fillLine(closingTime(them), { turns }),
+};
+
+/**
+ * One event in words for somebody watching it back, or '' for one that is not
+ * worth a beat of its own (a pass, his readying up). `names` are the seats:
+ * `{ player, opponent }`.
+ */
+export const tellBack = (event, names) => {
+  const side = event.side || 'player';
+  return BACK[event.kind]?.(event, names[side], names[other(side)]) || '';
 };
 
 // How long each part of Chuck's turn is given, in milliseconds, counted from
