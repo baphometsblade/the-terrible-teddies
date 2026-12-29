@@ -14,6 +14,8 @@ import { claimVerifiedFightBonus } from '@/lib/coinGrantClient';
 import { sessionIsFor } from '@/lib/gemCharge';
 import { closeRewardTicket, issueRewardTicket } from '@/lib/packSync';
 import { LEGACY_WAVE } from '@/data/legacyWave';
+import { nightAsPosted } from '@/lib/dailyFight';
+import { HOUSE_ENGINES } from '@/lib/houseEngine';
 
 // How many waiting results each account keeps on this device.
 const QUEUE_MAX = 4;
@@ -30,7 +32,7 @@ export const DEAL_WAIT_MS = 8000;
 export const FALLBACK_CLOSE_MS = 15_000;
 
 let inflight = null;
-// House deals the board stopped waiting for. The invoke can still lock a
+// House deals the board stopped waiting for, or did not play. The invoke can lock a
 // ticket after that; leaving it open makes the fallback fight's result a
 // no-op on the account (sync_battle_result skips while the latest ticket
 // holds a locked deal).
@@ -100,9 +102,12 @@ export function requestVerifiedHouseDeal(input, forUserId = null) {
       // would close the one being played.
       if (!sent || inflight !== asked) return null;
     }
-    // `waves` tells the server which card waves this page can draw.
-    const deal = invoke({ op: 'issue', waves: [LEGACY_WAVE], ...input }, forUserId);
-    if (input?.kind === 'ladder' || await endsWithin(deal, DEAL_WAIT_MS)) return deal;
+    // `waves` tells the server which card waves this page can draw, and
+    // `engines` which versions of the table it can play (houseEngine.js).
+    const deal = invoke({ op: 'issue', waves: [LEGACY_WAVE], engines: HOUSE_ENGINES, ...input }, forUserId);
+    // A server older than this page can deal tonight's fight on a table where the
+    // night plays another way than the poster just said. The board then deals its own.
+    if (input?.kind === 'ladder' || (await endsWithin(deal, DEAL_WAIT_MS) && nightAsPosted((await deal)?.deal))) return deal;
     lateDeals.push({ forUserId, promise: deal });
     return null;
   })().catch(() => null).then((deal) => {

@@ -9,7 +9,7 @@ import {
   HOUSE_MAX_ACTIONS, applyHouseIntent, createHouseFight, houseHash,
 } from '../houseBattle.js';
 import { rewardCatalog } from '../houseCards.js';
-import { engineFromDeal, HOUSE_ENGINE_VERSION, LEGACY_HOUSE_ENGINE } from '../houseEngine.js';
+import { engineFromDeal, HOUSE_ENGINES } from '../houseEngine.js';
 
 export const REPLAY_BYTE_BUDGET = 8192;
 // Longest deck a stored log may carry, per side. A deal is ten cards at the
@@ -268,9 +268,7 @@ function houseLogProblem(log) {
   if (log.v !== ENGINE_VERSION) return 'incompatible';
   if (!HOUSE_WALKS.has(log.walk)) return 'bad';
   if (typeof log.seed !== 'number' || !Number.isFinite(log.seed)) return 'bad';
-  if (log.engine != null && log.engine !== LEGACY_HOUSE_ENGINE && log.engine !== HOUSE_ENGINE_VERSION) {
-    return 'incompatible';
-  }
+  if (log.engine != null && !HOUSE_ENGINES.includes(log.engine)) return 'incompatible';
   if (!isPlain(log.deal)) return 'bad';
   if (!houseIdList(log.deal.player_ids) || !houseIdList(log.deal.opponent_ids)) return 'bad';
   if (log.deal.difficulty != null && typeof log.deal.difficulty !== 'string') return 'bad';

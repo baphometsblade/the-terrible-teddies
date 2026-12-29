@@ -4,6 +4,8 @@ import {
   DEAL_WAIT_MS, dropLateHouseDeal, flushHouseRewards, issueFallbackHouseTicket,
   requestVerifiedHouseDeal, verifyHouseResult,
 } from './houseClient';
+import { nightOn, MODIFIERS } from './dailyFight';
+import { HOUSE_ENGINES } from './houseEngine';
 import { HOUSE_QUEUE_KEY, houseRewardsWaiting, REWARD_RETRY_MS, SEND_FIRST_MS } from './rewardTicket';
 
 vi.mock('@/utils/supabaseClient', () => ({
@@ -577,6 +579,59 @@ describe('results waiting for more than one account', () => {
     await expect(requestVerifiedHouseDeal(input, 'bert')).resolves.toMatchObject({ ticket_id: 'berts' });
     // Nor a ticket to anyone but the account whose save is being dealt.
     await expect(requestVerifiedHouseDeal({ ...input, difficulty: 'hard' }, 'anna')).resolves.toBeNull();
+  });
+});
+
+// The function may be older than the page, or newer, and stamps the deal with
+// the highest engine both know (houseEngine.js).
+describe('the engine a deal is played on', () => {
+  const input = { kind: 'house', player_ids: [1, 2, 3], difficulty: 'easy' };
+  const dealt = (deal) => supabase.functions.invoke.mockResolvedValue({
+    data: { ok: true, ticket_id: 'dealt', seed: 9, deal: { opponent_ids: [1], ...deal } }, error: null,
+  });
+  beforeEach(() => {
+    supabase.auth.getSession.mockResolvedValue({ data: { session: { access_token: 't', user: { id: 'anna' } } } });
+  });
+
+  it('is one the page named when it asked', async () => {
+    dealt({ engine: 3 });
+    await requestVerifiedHouseDeal(input, 'anna');
+    expect(supabase.functions.invoke).toHaveBeenCalledWith('verify-house-reward', {
+      body: { op: 'issue', waves: expect.any(Array), engines: [...HOUSE_ENGINES], ...input },
+    });
+  });
+
+  it('is version 2 from a function that reads no list, and is played on it', async () => {
+    dealt({ engine: 2, modifier: 'boss' });
+    await expect(requestVerifiedHouseDeal({ ...input, difficulty: 'normal' }, 'anna')).resolves.toMatchObject({
+      ticket_id: 'dealt', deal: { engine: 2 },
+    });
+  });
+
+  // Last Call starts at one turn on version 3 and at another before it. The
+  // poster is up before the deal is asked for, so a deal that would play a night
+  // the poster does not describe is not played: the board deals its own, on the
+  // page's own table, and the server's ticket is closed for the one that counts it.
+  it('is not one that plays tonight another way than the poster says', async () => {
+    const lastCall = MODIFIERS.find((row) => row.id === 'last-call');
+    const differs = nightOn(lastCall, 2).fatigueFromTurn !== lastCall.fatigueFromTurn;
+    dealt({ engine: 2, modifier: 'last-call' });
+    const deal = await requestVerifiedHouseDeal({ ...input, difficulty: 'hard' }, 'anna');
+    if (!differs) {
+      expect(deal).toMatchObject({ ticket_id: 'dealt' });
+      return;
+    }
+    expect(deal).toBeNull();
+    supabase.rpc.mockImplementation(async (name) => ({
+      data: name === 'issue_reward_ticket' ? { ok: true, ticket_id: 'plain', seed: 1, deal: null } : { ok: true }, error: null,
+    }));
+    await expect(issueFallbackHouseTicket('house', 'anna')).resolves.toMatchObject({ ticket_id: 'plain' });
+    expect(supabase.rpc).toHaveBeenCalledWith('close_reward_ticket', { p_ticket: 'dealt' });
+  });
+
+  it('plays Last Call from a function as new as the page', async () => {
+    dealt({ engine: 3, modifier: 'last-call' });
+    await expect(requestVerifiedHouseDeal({ ...input, rule: 'rough' }, 'anna')).resolves.toMatchObject({ ticket_id: 'dealt' });
   });
 });
 
