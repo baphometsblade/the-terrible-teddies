@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '@/utils/supabaseClient';
-import { HOUSE_QUEUE_KEY } from '@/lib/rewardTicket';
+import { FIGHT_BOOK_KEY, fightsWaiting } from '@/lib/fightBook';
 import { useHouseRewards } from './useHouseRewards';
 
 vi.mock('@/utils/supabaseClient', () => ({
@@ -15,9 +15,12 @@ const ACTIONS = [{ t: 'end' }];
 let refreshes = 0;
 // supabase-js hands over a new session object on every token refresh.
 const sessionFor = (id) => ({ access_token: `token-${(refreshes += 1)}`, user: { id } });
-const leave = (...rows) => localStorage.setItem(HOUSE_QUEUE_KEY, JSON.stringify(
-  rows.map(([ticketId, owner]) => ({ ticketId, actions: ACTIONS, at: Date.now(), owner })),
-));
+const leave = (...rows) => localStorage.setItem(FIGHT_BOOK_KEY, JSON.stringify({
+  rows: rows.map(([ticketId, owner]) => ({
+    id: ticketId, ticketId, actions: ACTIONS, at: Date.now(), owner, won: true, damage: 0, healing: 0, coins: 30,
+  })),
+  sentAt: {},
+}));
 const asked = () => supabase.functions.invoke.mock.calls.map(([, { body }]) => body.ticket_id);
 
 const Probe = ({ session }) => {
@@ -53,7 +56,7 @@ describe('results left waiting by an earlier page', () => {
     leave(['annas', 'anna']);
     await render(sessionFor('anna'));
     await vi.waitFor(() => expect(asked()).toEqual(['annas']));
-    await vi.waitFor(() => expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBeNull());
+    await vi.waitFor(() => expect(localStorage.getItem(FIGHT_BOOK_KEY)).toBeNull());
   });
 
   it('wait for a session, and for their own account\'s', async () => {
@@ -73,9 +76,25 @@ describe('results left waiting by an earlier page', () => {
     await render(sessionFor('anna'));
     await vi.waitFor(() => expect(asked()).toEqual(['annas']));
     await quiet();
-    expect(JSON.parse(localStorage.getItem(HOUSE_QUEUE_KEY))).toHaveLength(1);
+    expect(fightsWaiting('anna')).toBe(true);
     await render(sessionFor('anna'));
     await vi.waitFor(() => expect(asked()).toEqual(['annas', 'annas']));
-    await vi.waitFor(() => expect(localStorage.getItem(HOUSE_QUEUE_KEY)).toBeNull());
+    await vi.waitFor(() => expect(localStorage.getItem(FIGHT_BOOK_KEY)).toBeNull());
+  });
+
+  // The timer of a send that failed can be an hour away.
+  it.each([
+    ['the network comes back', () => window.dispatchEvent(new Event('online'))],
+    ['the tab does', () => document.dispatchEvent(new Event('visibilitychange'))],
+    ['the page goes away', () => window.dispatchEvent(new Event('pagehide'))],
+  ])('are sent when %s', async (_when, happens) => {
+    leave(['annas', 'anna']);
+    supabase.functions.invoke.mockResolvedValueOnce({ data: null, error: new Error('offline') });
+    await render(sessionFor('anna'));
+    await vi.waitFor(() => expect(asked()).toEqual(['annas']));
+    await quiet();
+    await act(async () => happens());
+    await vi.waitFor(() => expect(asked()).toEqual(['annas', 'annas']));
+    await vi.waitFor(() => expect(localStorage.getItem(FIGHT_BOOK_KEY)).toBeNull());
   });
 });

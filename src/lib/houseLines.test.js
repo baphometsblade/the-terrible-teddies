@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  RECEIPT_FOOTERS, pickLine, LAST_CALL_BANNER, lastCallLog, TAB_COPY, BOARD_LINES, fillLine, LEAVE_ASIDE, leaveBody,
+  RECEIPT_FOOTERS, pickLine, LAST_CALL_BANNER, lastCallLog, TAB_COPY, BOARD_LINES, DEALING, fillLine, LEAVE_ASIDE, leaveBody,
 } from './houseLines';
 import { OPPONENT_NAME } from '@/utils/teddyTalk';
 
@@ -120,6 +120,19 @@ describe('last call copy', () => {
         expect(lastCallLog(side, hp)).toContain(`${hp} HP`);
       }
     }
+  });
+});
+
+// The plaque is the turn's, which holds "Turn 12" and "Chuck is on the move" at
+// 320px; the slow line has the two rows under it that a prompt has; and the
+// last is the result panel's line under "Defeat".
+describe('DEALING', () => {
+  it('fits its slots, and says plainly what is happening', () => {
+    expect(DEALING.plaque.length).toBeLessThanOrEqual(22);
+    expect(DEALING.slow.length).toBeLessThanOrEqual(56);
+    expect(DEALING.unbuilt.length).toBeLessThanOrEqual(90);
+    for (const line of Object.values(DEALING)) expect(line, line).not.toMatch(/!/);
+    expect(DEALING.unbuilt).toMatch(/is a loss/);
   });
 });
 
