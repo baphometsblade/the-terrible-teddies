@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ChevronLeft, ChevronRight, Lock, SearchX, Zap } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lock, Search, SearchX, Zap } from 'lucide-react';
 import { Progress } from "@/components/ui/progress";
 import { Medallion, DialogClose } from '@/components/ui/game-chrome';
 import TeddyCard from './TeddyCard';
@@ -32,14 +32,14 @@ const RARITY_ORDER = [...RARITY_ORDER_ASC].reverse();
 // Segmented filter controls (.seg-well / .seg-on / .seg-off): a recessed well
 // with the selected segment raised out of it as a glass key with a lit brass
 // lip. Each shrinks to its content: on a phone the groups share one row that
-// scrolls sideways, and from sm up they wrap and centre. The raised key
+// scrolls sideways, and from sm up they wrap from the left. The raised key
 // carries a material shadow, so its focus is an outline (a ring would replace
 // the shadow); an unselected segment has none to lose and keeps the ring.
 // 44px tall and at least 44px wide, the size every control is held to
 // (they were 32px tall; the three-letter "All" keys were 43px wide).
 const SEG =
   'inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] font-semibold ' +
-  'whitespace-nowrap transition-colors';
+  'whitespace-nowrap transition-colors sm:px-2.5';
 const seg = (on) => `${SEG} ${on ? `seg-on ${FOCUS_OUTLINE}` : `seg-off ${FOCUS_RING}`}`;
 
 // A filter group: a small caption beside its keys, which also names the group
@@ -47,10 +47,12 @@ const seg = (on) => `${SEG} ${on ? `seg-on ${FOCUS_OUTLINE}` : `seg-off ${FOCUS_
 // its keys wrap, so nothing is cut off the right edge. From sm the groups
 // share rows and a well too wide for the strip wraps inside it (the six
 // rarity keys did, from 640 to 649px). From xl the captions go above, the
-// only way the groups fit one line.
-const FilterGroup = ({ id, label, className = '', children }) => (
-  <div className="flex shrink-0 items-center gap-2 sm:min-w-0 sm:max-w-full sm:shrink xl:flex-col xl:gap-1.5">
-    <span id={id} className="label-caps shrink-0 text-[10px] text-plush-300">{label}</span>
+// only way the groups fit one line. `note` is said after the caption there.
+const FilterGroup = ({ id, label, note, className = '', children }) => (
+  <div className="flex shrink-0 items-center gap-2 sm:min-w-0 sm:max-w-full sm:shrink xl:shrink-0 xl:flex-col xl:items-start xl:gap-1.5">
+    <span className="label-caps shrink-0 text-[10px] text-plush-300 xl:pl-1">
+      <span id={id}>{label}</span>{note}
+    </span>
     <div role="group" aria-labelledby={id} className={`seg-well flex gap-1 sm:min-w-0 sm:flex-wrap ${className}`}>
       {children}
     </div>
@@ -536,28 +538,38 @@ const TeddyCollection = ({ openBook = false }) => {
           they are in reach from anywhere in a 64-card album instead of only
           from its top. Opaque (dialog-panel), because cards scroll under it
           and there is no blur to separate them (see .dialog-scrim). On a
-          phone the groups are one row that scrolls, with a More control when
-          a chip would otherwise be cut off the edge. */}
+          phone the search has a line to itself over the groups, which are one
+          row that scrolls, with a More control when a chip would otherwise be
+          cut off the edge. From sm the box and the groups wrap together from
+          the left (their two wrappers are display: contents), the box taking
+          up what its line has left; from xl they are one line. What sticks
+          comes off every screenful of cards, so the strip is held under 110px
+          there (e2e/collection-deck.spec.js). */}
       <div
         ref={filtersRef}
         data-collection-filters=""
-        className="dialog-panel sticky top-[env(safe-area-inset-top)] z-20 mb-4 rounded-2xl px-2 py-2 sm:mb-6 sm:px-4 sm:py-3"
+        className="dialog-panel sticky top-[env(safe-area-inset-top)] z-20 mb-4 rounded-2xl px-2 py-1.5 sm:mb-6 sm:px-4 sm:py-3"
       >
-        <div className="flex items-center gap-1">
-        <div
-          ref={filterRowRef}
-          data-filter-row=""
-          onFocus={revealFilterKey}
-          className={`flex min-w-0 flex-1 scroll-px-6 gap-4 overflow-x-auto [scrollbar-color:rgba(251,191,36,0.9)_transparent] [scrollbar-width:thin] sm:flex-wrap${filterOverflow ? ' max-sm:[mask-image:linear-gradient(90deg,#000_calc(100%-36px),transparent_calc(100%-8px))]' : ''} sm:justify-center sm:gap-x-6 sm:gap-y-2 sm:overflow-visible`}
-        >
+        <div className="flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-2 xl:flex-nowrap xl:items-end">
+        <label data-search="" className="seg-well flex items-center gap-2 p-0 pl-3 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-brass-300 sm:min-w-36 sm:flex-1 sm:p-1 sm:pl-3">
+          <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-plush-300" strokeWidth={2.2} />
+          {/* 16px on a phone: iOS zooms the page in on anything smaller. */}
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search"
             aria-label="Search cards"
-            className="hidden h-11 w-36 shrink-0 rounded-lg bg-night-950/60 px-3 text-sm text-white ring-1 ring-inset ring-white/10 placeholder:text-plush-400 sm:block"
+            className="h-11 w-full min-w-0 bg-transparent text-base text-white placeholder:text-plush-300 focus:outline-none sm:text-sm"
           />
+        </label>
+        <div className="flex min-w-0 items-center gap-1 sm:contents">
+        <div
+          ref={filterRowRef}
+          data-filter-row=""
+          onFocus={revealFilterKey}
+          className={`flex min-w-0 flex-1 scroll-px-6 gap-4 overflow-x-auto [scrollbar-color:rgba(251,191,36,0.9)_transparent] [scrollbar-width:thin] sm:contents${filterOverflow ? ' max-sm:[mask-image:linear-gradient(90deg,#000_calc(100%-36px),transparent_calc(100%-8px))]' : ''}`}
+        >
           <FilterGroup id="collection-filter-show" label="Show">
             <button
               type="button"
@@ -616,17 +628,28 @@ const TeddyCollection = ({ openBook = false }) => {
             </FilterGroup>
           )}
 
-          <FilterGroup id="collection-filter-rarity" label="Rarity" className="sm:flex-wrap sm:justify-center">
+          {/* From xl a tier is its metal alone, the rim it has on the tally
+              above and on the card: with the names written out the row broke
+              in two. The name is still the key's, and its tooltip, and the
+              one that is on is written beside the caption. */}
+          <FilterGroup
+            id="collection-filter-rarity"
+            label="Rarity"
+            note={rarityFilter !== 'all' && (
+              <span data-rarity-on="" aria-hidden="true" data-rarity-ink={rarityFilter} className={`ml-1.5 hidden xl:inline ${RARITY[rarityFilter].text}`}>{rarityFilter}</span>
+            )}
+          >
             {['all', ...RARITY_ORDER].map(rarity => (
               <button
                 type="button"
                 key={rarity}
                 onClick={() => setRarityFilter(rarity)}
                 aria-pressed={rarityFilter === rarity}
+                title={rarity === 'all' ? undefined : rarity}
                 className={`${seg(rarityFilter === rarity)} capitalize`}
               >
-                {rarity !== 'all' && <RarityDot rarity={rarity} />}
-                {rarity}
+                {rarity !== 'all' && <RarityDot rarity={rarity} className="h-2 w-2 xl:h-4 xl:w-4" />}
+                <span className={rarity === 'all' ? undefined : 'xl:sr-only'}>{rarity}</span>
               </button>
             ))}
           </FilterGroup>
@@ -641,6 +664,7 @@ const TeddyCollection = ({ openBook = false }) => {
             <ChevronRight className="h-5 w-5" aria-hidden="true" />
           </button>
         )}
+        </div>
         </div>
       </div>
 
