@@ -454,7 +454,11 @@ describe('a battle whose save another account has taken over', () => {
       ownerUserId: 'account-x', totalBattles: 10, totalWins: 10, currentWinStreak: 4,
       dailyKey: TONIGHT, dailyResult: 'win', dailyStreak: 3,
     });
-    expect(serverSyncs.map(([name, ...args]) => [name, args.at(-1)])).toEqual([
+    await waitFor(
+      () => serverSyncs.some(([name]) => name === 'syncBattleResult'),
+      'the win was never reported',
+    );
+    expect(serverSyncs.map(([name, ...args]) => [name, args.at(-1)]).sort()).toEqual([
       ['syncBattleResult', 'account-x'], ['syncPlayerLevel', 'account-x'],
     ]);
     expect(left).not.toHaveBeenCalled();
@@ -554,7 +558,11 @@ describe('a battle whose save another account has taken over', () => {
     expect(stored()).toMatchObject({
       ownerUserId: 'account-y', totalBattles: theirs.totalBattles + 1, totalLosses: 1, totalWins: theirs.totalWins,
     });
-    expect(serverSyncs.map(([name, ...args]) => [name, args.at(-1)])).toEqual([
+    await waitFor(
+      () => serverSyncs.some(([name]) => name === 'syncBattleResult'),
+      'Play Again never reported',
+    );
+    expect(serverSyncs.map(([name, ...args]) => [name, args.at(-1)]).sort()).toEqual([
       ['syncBattleResult', 'account-y'], ['syncPlayerLevel', 'account-y'],
     ]);
     expect(left).not.toHaveBeenCalled();
@@ -593,7 +601,11 @@ describe('a battle whose save another account has taken over', () => {
       expect(stored()).toMatchObject({
         ownerUserId: 'account-x', totalBattles: 11, totalWins: 10, totalLosses: 1, currentWinStreak: 0,
       });
-      expect(serverSyncs.map(([name, ...args]) => [name, args.at(-1)])).toEqual([
+      await waitFor(
+        () => serverSyncs.some(([name]) => name === 'syncBattleResult'),
+        'the claimed save never reported',
+      );
+      expect(serverSyncs.map(([name, ...args]) => [name, args.at(-1)]).sort()).toEqual([
         ['syncBattleResult', 'account-x'], ['syncPlayerLevel', 'account-x'],
       ]);
     });

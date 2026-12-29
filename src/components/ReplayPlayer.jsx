@@ -154,7 +154,9 @@ const ReplayPlayer = ({ target, onClose }) => {
   return (
     <div ref={dialogRef} className="game-surface text-white" data-replay-root="" data-frame={index} role="dialog" aria-modal="true" aria-label="Watch it back">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="font-display text-2xl font-extrabold text-brass-200">Watch it back</h2>
+        <h2 className="font-display text-2xl font-extrabold text-brass-200">
+          {log?.walk === 'house' ? 'Watch the house night' : 'Watch it back'}
+        </h2>
         <button type="button" className={`${btn} btn-glass`} onClick={onClose}>Close</button>
       </div>
       {notice && <p className="mt-3 text-sm text-orange-200" role="status">{notice}</p>}
@@ -168,6 +170,9 @@ const ReplayPlayer = ({ target, onClose }) => {
       {frame && (
         <div className="felt-table mt-4 rounded-2xl p-4">
           <p className="text-center text-sm text-plush-100">{frame.seats.b.name} · {frame.seats.b.health}</p>
+          {Number.isInteger(frame.seats.b.deckCount) && (
+            <p className="text-center text-xs text-plush-300">{frame.seats.b.deckCount} left in the deck</p>
+          )}
           <Row cards={frame.seats.b.field} />
           <p className="my-3 text-center text-sm text-brass-200" role="status">{calloutFor(frames, index)}</p>
           <Row cards={frame.seats.a.field} />
@@ -175,14 +180,19 @@ const ReplayPlayer = ({ target, onClose }) => {
           <div className="mt-3">
             <Row cards={frame.seats.a.hand} />
           </div>
+          <p className="mt-3 text-center text-xs text-plush-300" aria-live="polite">
+            Beat {index + 1} of {frames.length}
+          </p>
         </div>
       )}
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <button type="button" className={`${btn} btn-brass`} onClick={() => setPlaying((on) => !on)}>
           {playing ? 'Pause' : 'Play the night'}
         </button>
+        <button type="button" className={`${btn} btn-glass`} onClick={() => { setPlaying(false); setIndex(0); }}>First beat</button>
         <button type="button" className={`${btn} btn-glass`} onClick={() => step(-1)}>Back a beat</button>
         <button type="button" className={`${btn} btn-glass`} onClick={() => step(1)}>On a beat</button>
+        <button type="button" className={`${btn} btn-glass`} onClick={() => { setPlaying(false); setIndex(Math.max(0, frames.length - 1)); }}>Last beat</button>
         {[1, 2, 4].map((rate) => (
           <button
             key={rate}
