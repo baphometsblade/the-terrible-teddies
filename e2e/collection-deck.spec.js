@@ -6,7 +6,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { test, expect, bootToMainMenu, SLOW } from './helpers/session.js';
 // The rules tables the detail view reads, so these tests expect what the
 // tables say rather than restating it (both modules are dependency-free).
-import { abilityRules } from '../src/lib/abilities.js';
+import { abilityLabel, abilityRules } from '../src/lib/abilities.js';
 import { effectRules } from '../src/lib/effects.js';
 
 // Seeds the store for the next reload, after the shared boot's own seed (init
@@ -261,10 +261,10 @@ test.describe('card detail', () => {
     await expect(hp).toHaveText(await hero.locator('[title="HP"]').innerText());
     await expect(d.locator('dt', { hasText: /Defense/i })).toHaveCount(0);
 
-    // The ability's rules text, not just its keyword.
+    // The ability by the name the card prints, with its rules text.
     const ability = await statParts(d, 'Ability');
-    expect(ability.note).not.toBe('');
-    expect(ability.note).toBe(abilityRules(ability.value.toLowerCase()));
+    expect(ability.value).toBe(abilityLabel('taunt'));
+    expect(ability.note).toBe(abilityRules('taunt'));
 
     // A trap's effect in words, with the amount its label states.
     await page.keyboard.press('Escape');

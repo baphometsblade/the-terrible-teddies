@@ -654,7 +654,7 @@ const TeddyCard = ({
               textShadow: '0 1px 2px rgba(0,0,0,0.9)',
               ...(board ? { bottom: Math.max(20, 9 + legible(9)), fontSize: legible(10) } : {}),
             }}
-            title={teddy.ability && teddy.ability !== 'none' ? teddy.ability : undefined}
+            title={abilityLabel(teddy.ability) || undefined}
           >
             <rules.Icon aria-hidden="true" className={`shrink-0 text-brass-300 ${board ? 'w-[11px] h-[11px]' : 'w-[9px] h-[9px]'}`} strokeWidth={2.5} />
             <span className="truncate">{rules.label}</span>

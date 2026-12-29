@@ -14,7 +14,7 @@ import { useDialog } from '@/hooks/useDialog';
 import { buildVisibleOrder, staggerDelay } from '@/lib/collectionOrder';
 import { CARD_ZOOM_QUERY, gridArtVariant } from '@/lib/cardZoom';
 import { fullArtUrl, thumbUrl } from '@/lib/preloadArt';
-import { abilityRules } from '@/lib/abilities';
+import { abilityLabel, abilityRules } from '@/lib/abilities';
 import { effectLabel, effectRules } from '@/lib/effects';
 import { BUNDLED_SEASON_IDS } from '@/data/seasonsCatalog';
 import { showInAlbum } from '@/lib/seasons';
@@ -137,7 +137,7 @@ const PAGE_BUTTON =
 // `cards` is the album as it is showing (filters applied, in grid order) and
 // `index` this card's place in it: Previous / Next, and the arrow keys, page
 // through it without closing, wrapping at either end.
-const CardDetailDialog = ({ cards, index, onIndex, onClose }) => {
+export const CardDetailDialog = ({ cards, index, onIndex, onClose }) => {
   const ref = useDialog(onClose);
   const card = cards[index];
   const count = cards.length;
@@ -270,7 +270,7 @@ const CardDetailDialog = ({ cards, index, onIndex, onClose }) => {
             )}
             {ability && (
               <Stat label="Ability" className="col-span-2" note={abilityRules(ability)}>
-                <span className="capitalize text-purple-300">{ability}</span>
+                <span className="text-purple-300">{abilityLabel(ability)}</span>
               </Stat>
             )}
             {effect && (

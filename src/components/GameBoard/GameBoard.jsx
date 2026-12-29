@@ -48,7 +48,7 @@ import { TAUNTS, tauntLine } from '@/lib/social/taunts';
 import { pressable } from '@/lib/a11y';
 import { useDialog } from '@/hooks/useDialog';
 import { bestOwnedBorder, ownedEmotes, cosmeticLong } from '@/lib/cosmetics';
-import { abilityRules, arrivalChip, describeCard } from '@/lib/abilities';
+import { abilityLabel, abilityRules, arrivalChip, describeCard } from '@/lib/abilities';
 import { handNameStripStyle } from '../../lib/handNameStrip';
 import {
   MAX_HAND_SIZE, MAX_FIELD_SIZE, MOMENTUM_MAX, canRally, energyForTurn, hasMoveLeft, isUsefulPlay,
@@ -398,7 +398,7 @@ const Kbd = ({ children }) => (
  * when a mouse opened it: then the pointer can move onto it without it
  * closing (`onKeep`), and leaving it or clicking it closes it (`onDismiss`).
  */
-const CardPreview = ({
+export const CardPreview = ({
   card, placement, rules, flavor = '', keys, hoverable, dismissible, onKeep, onDismiss, costDelta = 0, attackDelta = 0, raisedNote = 'a Royal ally', cosmeticBorder = null,
 }) => {
   const { place, x, y, w, h, zoom, layout } = placement;
@@ -424,7 +424,7 @@ const CardPreview = ({
           >
             {rules && (
               <>
-                <div className="label-caps text-brass-300">{card.ability}</div>
+                <div className="label-caps text-brass-300">{abilityLabel(card.ability)}</div>
                 <div className="mt-0.5 text-xs leading-snug text-plush-100">{rules}</div>
               </>
             )}
@@ -4520,7 +4520,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                       exit={{ opacity: 0, scale: 0.9 }}
                       className="dialog-panel rounded-xl px-5 py-3 text-center"
                     >
-                      <div className="label-caps text-brass-300">{showAbilityPopup.ability}</div>
+                      <div className="label-caps text-brass-300">{abilityLabel(showAbilityPopup.ability)}</div>
                       <div className="font-display text-lg font-extrabold text-white">{showAbilityPopup.name}</div>
                       <div className="text-sm text-plush-200">{abilityRules(showAbilityPopup.ability)}</div>
                     </motion.div>
