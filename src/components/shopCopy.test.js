@@ -176,7 +176,7 @@ describe('shop copy matches the economy it is selling', () => {
         expect(table, tier).not.toMatch(/guarantee/i);
         expect(table, tier).toContain(`${slot.size} Cards Inside`);
         expect(table, tier).toContain(packPrint(tier).tag);
-        if (tier !== 'regular') expect(packPrint(tier).tag).toBe('Same odds as any pack');
+        if (tier !== 'regular') expect(packPrint(tier).tag).toBe('Same odds as any');
       }
     } finally {
       useGameStore.setState({ cardPacks: saved.cardPacks, premiumPacks: saved.premiumPacks, legendaryPacks: saved.legendaryPacks });

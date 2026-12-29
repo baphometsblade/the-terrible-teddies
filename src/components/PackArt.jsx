@@ -60,7 +60,7 @@ export const packPrint = (tier, odds = PACK_ODDS, slots = PACK_SLOTS) => {
   const { size, first } = slots[tier];
   const contents = `${size} Cards Inside`;
   if (tier === 'regular') return { tag: 'Card pack', contents };
-  if (first === slots.regular.first) return { tag: 'Same odds as any pack', contents };
+  if (first === slots.regular.first) return { tag: 'Same odds as any', contents };
   const worst = RARITY_ORDER.find((rarity) => odds[first].some(([r, weight]) => r === rarity && weight > 0));
   return { tag: `First card ${worst}${worst === RARITY_ORDER.at(-1) ? '' : ' or better'}`, contents };
 };
