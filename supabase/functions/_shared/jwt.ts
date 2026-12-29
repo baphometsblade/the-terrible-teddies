@@ -7,7 +7,9 @@
 // /auth/v1/.well-known/jwks.json when a token names a key that set does not
 // have yet (a rotation). A legacy HS256 token is only verified when a shared
 // secret is configured, which is the local stack, never production. Anything
-// else falls back to GoTrue's /user, remembered for at most a minute.
+// else, a key list that cannot be read included, falls back to GoTrue's /user,
+// remembered for at most a minute. When GoTrue cannot say either, this throws:
+// a caller nobody could check is a fault of ours, not a player signed out.
 //
 // A token must be signed, unexpired, issued to `authenticated`, and carry a
 // subject. The anon key and the service role key have no subject and do not
@@ -22,6 +24,16 @@ import {
 import type { JWTPayload, JWTVerifyGetKey } from "jsr:@panva/jose@6.2.17";
 
 const ASYMMETRIC = ["ES256", "RS256", "EdDSA"];
+// What jose says about the token itself. Everything else it can throw is about
+// the keys (none that fits, a list that would not load) and settles nothing.
+const FINAL = new Set([
+  "ERR_JWS_SIGNATURE_VERIFICATION_FAILED",
+  "ERR_JWS_INVALID",
+  "ERR_JWT_CLAIM_VALIDATION_FAILED",
+  "ERR_JWT_EXPIRED",
+  "ERR_JWT_INVALID",
+  "ERR_JOSE_ALG_NOT_ALLOWED",
+]);
 const CACHE_MAX = 5_000;
 const SKEW_S = 5;
 const cache = new Map<string, { id: string; exp: number }>();
@@ -73,6 +85,15 @@ function accept(payload: JWTPayload) {
   return { id: payload.sub, exp: payload.exp * 1000 };
 }
 
+/** What a token says of itself, unchecked, or null when it cannot be read. */
+function claimsOf(token: string): Record<string, unknown> | null {
+  try {
+    return JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+  } catch {
+    return null;
+  }
+}
+
 async function verifyLocally(token: string, url: string) {
   let alg = "";
   try {
@@ -88,13 +109,7 @@ async function verifyLocally(token: string, url: string) {
         const { payload } = await jwtVerify(token, keys, { ...options, algorithms: ASYMMETRIC });
         return { done: true, user: accept(payload) };
       } catch (err) {
-        const code = (err as { code?: string })?.code || "";
-        // Only a key we do not hold moves on to the next set. A bad signature,
-        // an expired token, or a wrong claim is a final no.
-        if (code !== "ERR_JWKS_NO_MATCHING_KEY" && code !== "ERR_JWKS_MULTIPLE_MATCHING_KEYS"
-          && code !== "ERR_JWKS_TIMEOUT" && code !== "ERR_JWKS_INVALID") {
-          return { done: true, user: null };
-        }
+        if (FINAL.has((err as { code?: string })?.code || "")) return { done: true, user: null };
       }
     }
     return { done: false, user: null };
@@ -146,6 +161,9 @@ export async function userIdFromAuth(header: string | null, anonKey: string, url
     }
     return null;
   }
+  // Nobody can vouch for a token that names nobody (the anon key).
+  const claims = claimsOf(token);
+  if (!claims?.sub) return null;
   // No key we can check locally: ask GoTrue, and remember the answer briefly.
   const { createClient } = await import("https://esm.sh/@supabase/supabase-js@2.104.1");
   const client = createClient(url, anonKey, {
@@ -153,12 +171,15 @@ export async function userIdFromAuth(header: string | null, anonKey: string, url
     auth: { persistSession: false },
   });
   const { data, error } = await client.auth.getUser();
-  if (error || !data.user) return null;
+  if (error) {
+    const status = error.status ?? 0;
+    // A 4xx is its word on the token. Its limit, a 5xx and silence are not.
+    if (status >= 400 && status < 500 && status !== 429) return null;
+    throw new Error(`auth server gave no answer (${status || error.name})`);
+  }
+  if (!data.user) return null;
   let exp = Date.now() + 60_000;
-  try {
-    const claims = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
-    if (typeof claims.exp === "number") exp = Math.min(exp, claims.exp * 1000);
-  } catch { /* GoTrue said yes; keep the minute */ }
+  if (typeof claims.exp === "number") exp = Math.min(exp, claims.exp * 1000);
   remember(token, { id: data.user.id, exp });
   return data.user.id;
 }

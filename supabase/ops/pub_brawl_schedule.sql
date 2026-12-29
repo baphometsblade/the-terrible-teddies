@@ -16,7 +16,10 @@
 --   select vault.create_secret('https://<ref>.supabase.co/functions/v1', 'tt_functions_url');
 -- The same random value is the PVP_CRON_SECRET function secret.
 -- pvp-timeout returns before reading those secrets when no active match is
--- past its deadline. Keep that branch in step with the migration.
+-- past its deadline and nobody is in the queue. Keep that branch in step with
+-- the newest migration that defines it (20261228130000, whose seen_at column
+-- it reads: without that file this one stops here and changes nothing, so
+-- apply the migrations first).
 
 CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog;
 CREATE EXTENSION IF NOT EXISTS pg_net;
@@ -41,6 +44,7 @@ AS $fn$
     SELECT 1
     FROM public.pvp_queue
     WHERE status = 'waiting'
+      AND seen_at >= pg_catalog.now() - INTERVAL '5 minutes'
   )
   OR EXISTS (
     SELECT 1

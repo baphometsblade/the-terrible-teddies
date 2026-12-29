@@ -7305,12 +7305,12 @@ SELECT concat_ws('|',
 SQL
 )
 if [ "$CROSS_ANSWER" != '{"ok": false, "error": "busy"}' ] \
-   || [ "$CROSS_STATE" != "1|0|waiting:-,waiting:-|free" ] \
+   || [ "$CROSS_STATE" != "1|0|left:-,waiting:-|free" ] \
    || ! awk -v t="$CROSS_WAIT" 'BEGIN { exit !(t >= 1.5) }'; then
   echo "    FAIL an invite and a queue pairing sharing a player: answer=$CROSS_ANSWER waited=${CROSS_WAIT}s state=$CROSS_STATE" >&2
   exit 1
 fi
-echo "    ok   a pairing that shared the host waited, was refused, and gave its claim back"
+echo "    ok   a pairing that shared the host waited and was refused; the rival waits again, the host has stood up"
 
 # The sweep for matches with a seat missing never waits on a match somebody
 # else is writing: it takes what is free and leaves the rest for the next
@@ -8695,6 +8695,227 @@ BEGIN
   RAISE NOTICE 'board level assertions passed';
 END $$;
 SQL
+
+echo "==> A stool nobody sits on is given up, and an invite gives up both (20261228130000, 130100)"
+{
+  printf '%s\n' "$BRAWL_BODY_FN"
+  cat <<'SQL'
+DO $$
+DECLARE
+  v_a    UUID := pg_catalog.gen_random_uuid();
+  v_b    UUID := pg_catalog.gen_random_uuid();
+  v_c    UUID := pg_catalog.gen_random_uuid();
+  v_d    UUID := pg_catalog.gen_random_uuid();
+  v_m    UUID[] := ARRAY[]::UUID[];
+  v_i    INTEGER;
+  v_out  JSONB;
+  v_seen TIMESTAMPTZ;
+  v_role TEXT;
+  v_fn   TEXT;
+  v_plan TEXT := '';
+  v_line TEXT;
+  v_deck CONSTANT INTEGER[] := ARRAY[1,2,3,4,5,6,7,8,9,10];
+BEGIN
+  FOR v_i IN 1..4 LOOP
+    v_m := v_m || pg_catalog.gen_random_uuid();
+  END LOOP;
+  INSERT INTO auth.users (id) VALUES (v_a), (v_b), (v_c), (v_d);
+  DELETE FROM public.pvp_queue;
+
+  FOREACH v_fn IN ARRAY ARRAY[
+    'public.pvp_enqueue(uuid,integer[],integer,text)',
+    'public.pvp_queue_peek(uuid)',
+    'public.pvp_claim_pairs(integer)',
+    'public.pvp_open_direct(jsonb)'
+  ] LOOP
+    IF NOT (SELECT prosecdef AND proconfig @> ARRAY['search_path=""'] FROM pg_proc WHERE oid = v_fn::regprocedure) THEN
+      RAISE EXCEPTION '% must be SECURITY DEFINER with an empty search_path', v_fn;
+    END IF;
+    IF NOT has_function_privilege('service_role', v_fn, 'EXECUTE') THEN
+      RAISE EXCEPTION 'service_role cannot EXECUTE %', v_fn;
+    END IF;
+    FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+      IF has_function_privilege(v_role, v_fn, 'EXECUTE') THEN
+        RAISE EXCEPTION '% can EXECUTE %', v_role, v_fn;
+      END IF;
+    END LOOP;
+  END LOOP;
+  -- PostgREST opens a read-only transaction for anything less.
+  IF (SELECT provolatile FROM pg_proc WHERE oid = 'public.pvp_queue_peek(uuid)'::regprocedure) <> 'v' THEN
+    RAISE EXCEPTION 'pvp_queue_peek writes, so it must be VOLATILE';
+  END IF;
+
+  -- An empty chair: A closed the page six minutes ago. It is not a reason to
+  -- run the minute, the next player to join is not seated opposite it, and it
+  -- is cleared away.
+  PERFORM public.pvp_enqueue(v_a, v_deck, 1000, 'Gone A');
+  UPDATE public.pvp_queue SET seen_at = pg_catalog.now() - INTERVAL '6 minutes' WHERE user_id = v_a;
+  IF private.pvp_timeout_due() THEN
+    RAISE EXCEPTION 'a stool unseen for six minutes made the minute due';
+  END IF;
+  PERFORM public.pvp_enqueue(v_b, v_deck, 1000, 'Here B');
+  IF NOT private.pvp_timeout_due() THEN
+    RAISE EXCEPTION 'a stool just taken did not make the minute due';
+  END IF;
+  v_out := public.pvp_claim_pairs(20);
+  IF v_out <> '[]'::jsonb THEN
+    RAISE EXCEPTION 'a player was paired with an empty chair: %', v_out;
+  END IF;
+  IF (SELECT status FROM public.pvp_queue WHERE user_id = v_a) <> 'left'
+     OR (SELECT status FROM public.pvp_queue WHERE user_id = v_b) <> 'waiting' THEN
+    RAISE EXCEPTION 'the empty chair was not cleared, or the player beside it was';
+  END IF;
+  IF public.pvp_queue_peek(v_a)->>'status' <> 'left' THEN
+    RAISE EXCEPTION 'a player whose stool went was not told: %', public.pvp_queue_peek(v_a);
+  END IF;
+
+  -- A stool taken again is a new one, whatever the old row said.
+  PERFORM public.pvp_enqueue(v_a, v_deck, 1000, 'Back A');
+  IF (SELECT status = 'waiting' AND seen_at >= pg_catalog.now() FROM public.pvp_queue WHERE user_id = v_a) IS NOT TRUE THEN
+    RAISE EXCEPTION 'taking a stool again kept the old stamp';
+  END IF;
+
+  -- A hidden tab asks about once a minute, and a browser may be late: four
+  -- minutes of silence is still somebody sitting there. Both are paired.
+  UPDATE public.pvp_queue SET seen_at = pg_catalog.now() - INTERVAL '4 minutes' WHERE user_id IN (v_a, v_b);
+  IF NOT private.pvp_timeout_due() THEN
+    RAISE EXCEPTION 'two hidden tabs did not make the minute due';
+  END IF;
+  v_out := public.pvp_claim_pairs(20);
+  IF pg_catalog.jsonb_array_length(v_out) <> 1 THEN
+    RAISE EXCEPTION 'two hidden tabs were not paired: %', v_out;
+  END IF;
+
+  -- A leave that arrives once a rival is sitting down changes nothing, and
+  -- neither does one that arrives when the match is on.
+  PERFORM public.pvp_leave_queue(v_a);
+  IF (SELECT status FROM public.pvp_queue WHERE user_id = v_a) <> 'claimed' THEN
+    RAISE EXCEPTION 'a late leave broke a claim';
+  END IF;
+  v_out := public.pvp_open_match(pg_temp.brawl_body(v_m[1], v_a, v_b, NULL, (v_out->0->>'token')::uuid));
+  IF (v_out->>'ok')::boolean IS NOT TRUE THEN
+    RAISE EXCEPTION 'the claimed pair did not open: %', v_out;
+  END IF;
+  PERFORM public.pvp_leave_queue(v_a);
+  IF (SELECT status FROM public.pvp_matches WHERE id = v_m[1]) <> 'active'
+     OR public.pvp_busy(v_a) IS DISTINCT FROM v_m[1]
+     OR public.pvp_queue_peek(v_a)->>'status' <> 'active' THEN
+    RAISE EXCEPTION 'a late leave touched a match that had started';
+  END IF;
+  UPDATE public.pvp_matches SET status = 'finished' WHERE id = v_m[1];
+
+  -- Asking is what keeps the stool, and it does not write on every poll.
+  DELETE FROM public.pvp_queue;
+  PERFORM public.pvp_enqueue(v_a, v_deck, 1000, 'Here A');
+  UPDATE public.pvp_queue SET seen_at = pg_catalog.now() - INTERVAL '4 minutes' WHERE user_id = v_a;
+  v_out := public.pvp_queue_peek(v_a);
+  IF v_out->>'status' <> 'waiting' OR v_out ? 'seen_at' THEN
+    RAISE EXCEPTION 'the poll changed its answer: %', v_out;
+  END IF;
+  IF (SELECT seen_at FROM public.pvp_queue WHERE user_id = v_a) IS DISTINCT FROM pg_catalog.now() THEN
+    RAISE EXCEPTION 'a status poll did not refresh the stool';
+  END IF;
+  v_seen := pg_catalog.now() - INTERVAL '10 seconds';
+  UPDATE public.pvp_queue SET seen_at = v_seen WHERE user_id = v_a;
+  PERFORM public.pvp_queue_peek(v_a);
+  IF (SELECT seen_at FROM public.pvp_queue WHERE user_id = v_a) <> v_seen THEN
+    RAISE EXCEPTION 'every poll wrote to the queue';
+  END IF;
+
+  -- The due check still reads the index of waiting stools.
+  PERFORM set_config('enable_seqscan', 'off', true);
+  FOR v_line IN EXECUTE $explain$
+    EXPLAIN SELECT EXISTS (
+      SELECT 1 FROM public.pvp_queue
+      WHERE status = 'waiting' AND seen_at >= pg_catalog.now() - INTERVAL '5 minutes'
+    )
+  $explain$
+  LOOP
+    v_plan := v_plan || v_line || E'\n';
+  END LOOP;
+  PERFORM set_config('enable_seqscan', 'on', true);
+  IF v_plan NOT LIKE '%pvp_queue_waiting_idx%' THEN
+    RAISE EXCEPTION 'the waiting check did not use pvp_queue_waiting_idx: %', v_plan;
+  END IF;
+
+  -- An invite. A is still on a stool, and so is the friend who takes A's
+  -- invite up. An opening that is refused leaves both where they are.
+  PERFORM public.pvp_enqueue(v_c, v_deck, 1000, 'Friend C');
+  INSERT INTO public.pvp_invites (code, host_id, deck, rating, display_name, kind, rules, status) VALUES
+    ('STOOLINV1', v_a, v_deck, 1000, 'Host A', 'friend', '{}'::jsonb, 'cancelled'),
+    ('STOOLINV2', v_a, v_deck, 1000, 'Host A', 'friend', '{}'::jsonb, 'open');
+  v_out := public.pvp_open_direct(pg_temp.brawl_body(v_m[2], v_a, v_c, 'STOOLINV1'));
+  IF v_out->>'error' IS DISTINCT FROM 'taken'
+     OR (SELECT count(*) FROM public.pvp_queue WHERE user_id IN (v_a, v_c) AND status = 'waiting') <> 2 THEN
+    RAISE EXCEPTION 'a refused invite cost a player their stool: %', v_out;
+  END IF;
+  -- C's stool has been claimed for somebody else in the meantime.
+  UPDATE public.pvp_queue
+  SET status = 'claimed', claim_token = pg_catalog.gen_random_uuid(), claimed_at = pg_catalog.now()
+  WHERE user_id = v_c;
+  v_out := public.pvp_open_direct(pg_temp.brawl_body(v_m[2], v_a, v_c, 'STOOLINV2'));
+  IF v_out IS DISTINCT FROM pg_catalog.jsonb_build_object('ok', true, 'match_id', v_m[2], 'spent', true) THEN
+    RAISE EXCEPTION 'the invite did not open: %', v_out;
+  END IF;
+  IF (SELECT count(*) FROM public.pvp_queue
+      WHERE user_id IN (v_a, v_c) AND status = 'left' AND claim_token IS NULL AND claimed_at IS NULL) <> 2 THEN
+    RAISE EXCEPTION 'sitting down to an invite left a stool in the queue';
+  END IF;
+  -- The brawl ends with a stranger waiting. Nobody asked for another match.
+  UPDATE public.pvp_matches SET status = 'finished' WHERE id = v_m[2];
+  PERFORM public.pvp_enqueue(v_d, v_deck, 1000, 'Stranger D');
+  v_out := public.pvp_claim_pairs(20);
+  IF v_out <> '[]'::jsonb THEN
+    RAISE EXCEPTION 'a brawl with a friend ran on into a rated match with a stranger: %', v_out;
+  END IF;
+
+  DELETE FROM public.pvp_matches WHERE id = ANY (v_m);
+  DELETE FROM auth.users WHERE id IN (v_a, v_b, v_c, v_d);
+  RAISE NOTICE 'stool assertions passed';
+END $$;
+SQL
+} | "${PSQL[@]}"
+
+# PostgREST with yesterday's schema cache still calls the peek as STABLE, in a
+# read-only transaction. It has to answer as before and leave the stamp alone.
+"${PSQL[@]}" <<SQL
+INSERT INTO auth.users (id) VALUES ('$BR_A'), ('$BR_B') ON CONFLICT DO NOTHING;
+DELETE FROM public.pvp_queue;
+INSERT INTO public.pvp_queue (user_id, deck, rating, display_name, seen_at)
+VALUES ('$BR_A', ARRAY[1,2,3,4,5,6,7,8,9,10], 1000, 'Host A', now() - INTERVAL '1 minute');
+SQL
+READ_ONLY_PEEK=$("${PSQL[@]}" -tA -c "BEGIN READ ONLY; SELECT public.pvp_queue_peek('$BR_A')->>'status'; COMMIT;")
+if [ "$READ_ONLY_PEEK" != "waiting" ]; then
+  echo "    FAIL the peek in a read-only transaction answered: $READ_ONLY_PEEK" >&2
+  exit 1
+fi
+
+# A join sent while an invite is seating the same player. It waits, and finds
+# the match, instead of leaving a stool behind under it.
+"${PSQL[@]}" >/dev/null <<SQL &
+SET application_name = 'stool-invite-holder';
+$BRAWL_BODY_FN
+BEGIN;
+SELECT public.pvp_open_direct(pg_temp.brawl_body('$BR_M1', '$BR_A', '$BR_B', NULL));
+SELECT pg_sleep(4);
+COMMIT;
+SQL
+STOOL_HOLDER=$!
+wait_for_holder stool-invite-holder || { wait "$STOOL_HOLDER" || true; exit 1; }
+STOOL_RACE=$(timed_psql "SELECT public.pvp_enqueue('$BR_A', ARRAY[1,2,3,4,5,6,7,8,9,10], 1000, 'Host A')->>'status';")
+wait "$STOOL_HOLDER"
+STOOL_WAIT=${STOOL_RACE%%|*}
+STOOL_STATE=$("${PSQL[@]}" -tA -c "SELECT status FROM public.pvp_queue WHERE user_id = '$BR_A';")
+if [ "${STOOL_RACE#*|}" != "active" ] || [ "$STOOL_STATE" != "left" ] \
+   || ! awk -v t="$STOOL_WAIT" 'BEGIN { exit !(t >= 1.5) }'; then
+  echo "    FAIL a join during an invite's opening: answer=${STOOL_RACE#*|} waited=${STOOL_WAIT}s stool=$STOOL_STATE" >&2
+  exit 1
+fi
+"${PSQL[@]}" <<SQL
+DELETE FROM public.pvp_matches WHERE id = '$BR_M1';
+DELETE FROM auth.users WHERE id IN ('$BR_A', '$BR_B');
+SQL
+echo "    ok   a join sent during an invite's opening waited and found the match"
 
 echo "==> Migrations apply cleanly and the security properties hold"
 

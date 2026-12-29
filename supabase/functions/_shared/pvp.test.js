@@ -14,6 +14,7 @@ import {
 import { createMatch, pvpRules } from '../../../src/lib/combat/engine.js';
 import { cardsFor } from '../../../src/lib/pvp/decks.js';
 import { SERVER_LINE } from '../../../src/lib/pvp/lines.js';
+import { QUEUE_HIDDEN_POLL_MS } from '../../../src/lib/pvp/timing.js';
 
 const fake = vi.hoisted(() => {
   globalThis.Deno = { env: { get: () => undefined } };
@@ -115,6 +116,20 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.restoreAllMocks());
+
+// A browser that is shutting down sends the leave a closing page asks for only
+// if it need not ask permission first: tried in Chromium, none of eight went out
+// without this and all eight did with it, the queue's own look having asked.
+it('lets the browser remember its permission past the slowest look', async () => {
+  const asked = await pvp.servePvp(new Request('http://edge/pvp', {
+    method: 'OPTIONS', headers: { Origin: 'http://localhost:8080', 'Access-Control-Request-Method': 'POST' },
+  }), 'queue');
+  expect(asked.status).toBe(200);
+  const seconds = Number(asked.headers.get('Access-Control-Max-Age'));
+  expect(seconds * 1000).toBeGreaterThan(QUEUE_HIDDEN_POLL_MS);
+  // Chromium's own ceiling is two hours, and a new header has to be heard of.
+  expect(seconds).toBeLessThanOrEqual(7200);
+});
 
 describe('a body that is not a request', () => {
   it.each(['null', '[]', '7', '"x"', 'true', 'not json'])('%s is a 400 on every function and reaches no handler', async (text) => {
@@ -335,6 +350,24 @@ describe('the clock\'s sweep', () => {
     const [commit] = callsTo('pvp_commit');
     expect(commit.args.p_body.views.map((row) => row.user_id)).toEqual([B]);
     expect(fake.world.reported).toEqual([]);
+  });
+});
+
+describe('looking an invite up', () => {
+  it('says whose table it is and on what rule, and not what the host is playing', async () => {
+    fake.world.answers.pvp_invite_get = {
+      ok: true, code: 'abc123', host_id: B, deck: DECK, rating: 1234, name: 'Bravo', kind: 'gang', rules: { id: 'rough', hp: 20 }, gang_id: MATCH,
+    };
+    expect(await pvp.handleInvite(A, { op: 'preview', code: 'abc123' })).toEqual({
+      ok: true, code: 'abc123', name: 'Bravo', kind: 'gang', rules: { id: 'rough' },
+    });
+  });
+
+  it('answers a code nobody left, and a database that did not answer, as before', async () => {
+    fake.world.answers.pvp_invite_get = { ok: false, error: 'missing' };
+    expect(await pvp.handleInvite(A, { op: 'preview', code: 'abc123' })).toEqual({ ok: false, error: 'missing' });
+    fake.world.answers.pvp_invite_get = failure('connection reset', '08006', 503);
+    expect(await pvp.handleInvite(A, { op: 'preview', code: 'abc123' })).toMatchObject({ ok: false, error: 'server' });
   });
 });
 

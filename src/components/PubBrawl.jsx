@@ -3,7 +3,7 @@ import {
 } from 'react';
 import { houseRuleById } from '@/lib/houseRules';
 import {
-  LIVE_POLL_MS, newActionId, pollDelay, pvpPost, watchViews,
+  GIVE_UP_MS, LIVE_POLL_MS, leaveOnTheWayOut, newActionId, pollDelay, pvpPost, watchViews,
 } from '@/lib/pvp/client';
 import { cardsFor, knownDeck } from '@/lib/pvp/decks';
 import { dropPubSeat, holdPubSeat } from '@/lib/pubSeat';
@@ -33,9 +33,8 @@ import {
 
 const REVEAL_MS = 2000;
 // A move is a round trip. Past the first of these the table says it is still
-// waiting; past the second it stops, so one lost answer cannot hold the match.
+// waiting; past GIVE_UP_MS it stops, so one lost answer cannot hold the match.
 const SLOW_MS = 2500;
-const GIVE_UP_MS = 15000;
 const NOTICE_MS = 6000;
 const BEAT_MS = 10000;
 const LIVE_CODE = /^[0-9a-f]{10}$/i;
@@ -43,10 +42,14 @@ const LIVE_CODE = /^[0-9a-f]{10}$/i;
 const inPlay = (view) => !!(view?.matchId && view.phase !== 'over');
 // 'claimed' is a stool whose match is being dealt at this moment.
 const seated = (status) => status.status === 'waiting' || status.status === 'claimed';
+const unreachable = () => ({ ok: false, error: 'unreachable' });
+// Nothing came back, or the bar failed with the work perhaps half done: a stool
+// is written before the answer that says so. What it did is not known.
+const lost = (result) => result?.error === 'unreachable' || result?.error === 'server';
 const patiently = (call) => Promise.race([
   call,
-  new Promise((resolve) => { setTimeout(() => resolve({ ok: false, error: 'unreachable' }), GIVE_UP_MS); }),
-]);
+  new Promise((resolve) => { setTimeout(() => resolve(unreachable()), GIVE_UP_MS); }),
+]).catch(unreachable);
 
 /**
  * The live rated game. The server decides everything: this asks, keeps the view
@@ -106,14 +109,18 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   const done = useRef(new Set());
   const booked = useRef(new Set());
   const knowsLast = useRef(false);
-  // A seat was asked for or given up and no answer came back, so the bar may be
-  // holding one.
+  // A seat was asked for or given up and the answer did not say how it went
+  // (`lost`), so the bar may be holding one.
   const unsure = useRef(false);
   const leaveSent = useRef(null);
   // The request that is out, and how many times the player has walked away from
   // the queue, for a fight waiting on either (the handle's standUp).
   const asked = useRef(null);
   const walkedOff = useRef(0);
+  const faults = useRef(0);
+  // A seat being asked for is as good as held: the answer lands on the server
+  // whether or not anybody is still here to see it.
+  const seatAskedFor = () => busyRef.current === 'join' || busyRef.current === 'code';
   viewRef.current = view;
   queueRef.current = queue;
   inviteRef.current = invite;
@@ -135,6 +142,17 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
 
   // ---- What the server says ----------------------------------------------
 
+  /**
+   * How the line is, from an answer to one of the screen's own looks: down when
+   * nothing came back, and when the bar has failed twice running (once is a
+   * stumble, and the next look is seconds away). Any other answer clears it.
+   */
+  const hear = useCallback((answer) => {
+    faults.current = answer?.error === 'server' ? faults.current + 1 : 0;
+    if (answer?.error === 'unreachable' || faults.current > 1) setOffline(true);
+    else if (!faults.current) setOffline(false);
+  }, []);
+
   /** Keep a view, unless it is of a match this screen is done with or behind the one it has. */
   const keep = useCallback((next) => {
     if (!next?.matchId || done.current.has(next.matchId)) return false;
@@ -154,6 +172,10 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       setPaid(null);
       setInvite('');
       setLinkNote('');
+      // An invite's match did not come from the queue, and a stool still held
+      // there would be dealt a stranger as this one ends. The bar stands both
+      // players up itself (20261228130100); one without that is asked to.
+      if (inPlay(next) && next.kind && next.kind !== 'ladder') leaveSent.current = pvpPost('pvp-queue', { op: 'leave' });
     }
     setQueue(null);
     queueRef.current = null;
@@ -166,7 +188,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     let live = true;
     supabase.auth.getSession().then(({ data }) => {
       if (live) setUserId(data.session?.user?.id || '');
-    });
+    }).catch(() => {});
     refreshPackSeasons();
     return () => { live = false; };
   }, []);
@@ -206,13 +228,13 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       seenAtRef.current = Date.now();
       // Nobody here asked for this match, and it is over: another tab's.
       if (payload.phase === 'over' && !viewRef.current && !queueRef.current && !inviteRef.current) return;
-      if (keep(payload)) setOffline(false);
+      if (keep(payload)) hear(payload);
     }, (live) => { liveRef.current = live; });
     return () => {
       liveRef.current = false;
       stop();
     };
-  }, [userId, keep]);
+  }, [userId, keep, hear]);
 
   const matchId = view?.matchId || '';
   useEffect(() => {
@@ -234,10 +256,8 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
         seenAtRef.current = Date.now();
         const sync = await pvpPost('pvp-action', { op: 'sync', matchId: current.matchId });
         if (stop) return;
-        if (sync?.view) {
-          setOffline(false);
-          keep(sync.view);
-        } else if (sync?.error === 'unreachable') setOffline(true);
+        hear(sync);
+        if (sync?.view) keep(sync.view);
         return;
       }
       const waiting = !!queueRef.current;
@@ -247,7 +267,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       // Left while the answer was out: whatever it says is about a place that
       // has been given up. Except a match, which leaving the queue does not end.
       if (waiting && !queueRef.current && !inPlay(status?.view)) return;
-      setOffline(waiting && status?.error === 'unreachable');
+      hear(waiting ? status : null);
       if (!status?.ok) return;
       const wondered = unsure.current && !busyRef.current;
       if (wondered) unsure.current = false;
@@ -281,7 +301,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       const current = viewRef.current;
       return pollDelay({
         inMatch: inPlay(current),
-        queued: !current && (!!queueRef.current || looking()),
+        queued: !current && (!!queueRef.current || looking() || seatAskedFor()),
         live: liveRef.current,
         hidden: hidden(),
       });
@@ -293,19 +313,18 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     };
     const run = async () => {
       if (stop || out) return;
-      if (hidden()) return; // visibilitychange picks it up again
+      if (delay() == null) return; // visibilitychange picks it up again
       out = true;
       try {
         await tick();
+      } catch {
+        // A look that broke is a look that said nothing. The next one is due.
       } finally {
         out = false;
         schedule(delay());
       }
     };
-    const onVisibility = () => {
-      if (!hidden()) schedule(0);
-      else schedule(null);
-    };
+    const onVisibility = () => schedule(hidden() ? delay() : 0);
     document.addEventListener('visibilitychange', onVisibility);
     schedule(delay());
     return () => {
@@ -313,7 +332,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [keep, say]);
+  }, [keep, say, hear]);
 
   const live = inPlay(view);
   const act = useCallback((intent) => {
@@ -343,10 +362,14 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     if (!live) return undefined;
     const beat = setInterval(() => {
       if (!inPlay(viewRef.current)) return;
-      act({ type: 'heartbeat' }).then((result) => { if (result?.view) keep(result.view); });
+      act({ type: 'heartbeat' }).then((result) => {
+        if (!result?.view) return;
+        hear(result);
+        keep(result.view);
+      });
     }, BEAT_MS);
     return () => clearInterval(beat);
-  }, [live, matchId, act, keep]);
+  }, [live, matchId, act, keep, hear]);
 
   const book = useCallback((over) => {
     if (over?.phase !== 'over' || booked.current.has(over.matchId)) return;
@@ -399,17 +422,13 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       settled();
     }
   };
-  // A seat being asked for is as good as held: the answer lands on the server
-  // whether or not anybody is still here to see it.
-  const seatAskedFor = () => busyRef.current === 'join' || busyRef.current === 'code';
-
   const send = (intent) => ask('move', async () => {
     if (!inPlay(viewRef.current)) return null;
     // What was said about the last move is not about this one.
     say('', '');
     const result = await patiently(act(intent));
     if (result?.view) {
-      setOffline(false);
+      hear(result);
       keep(result.view);
       return result;
     }
@@ -432,13 +451,14 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     say('', '');
     deckRef.current.queue = deck?.cards || null;
     const result = await patiently(pvpPost('pvp-queue', { op: 'join', deck: deckIds, name: playerName }));
-    unsure.current = result?.error === 'unreachable';
+    unsure.current = lost(result);
+    if (result?.ok) hear(result);
     if (result?.view && keep(result.view)) return;
     if (result?.ok) {
       setSince(Date.now() - (Number(result.waitMs) || 0));
       setQueue(result);
       queueRef.current = result;
-    } else if (result?.error === 'unreachable' || result?.error === 'auth') say('join', moveNotice(result));
+    } else if (['unreachable', 'auth', 'server'].includes(result?.error)) say('join', moveNotice(result));
     else say('join', result?.message || QUEUE_FALLBACK);
   });
 
@@ -446,10 +466,10 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     walkedOff.current += 1;
     setQueue(null);
     queueRef.current = null;
-    setOffline(false);
+    hear(null);
     leaveSent.current = patiently(pvpPost('pvp-queue', { op: 'leave' }));
     const result = await leaveSent.current;
-    if (result?.error !== 'unreachable') return;
+    if (!lost(result)) return;
     unsure.current = true;
     say('join', QUEUE_STUCK);
   };
@@ -522,13 +542,14 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     const result = await patiently(pvpPost('pvp-invite', {
       op: 'accept', code: codeFrom(code), deck: deckIds, name: playerName,
     }));
-    unsure.current = result?.error === 'unreachable';
+    unsure.current = lost(result);
     if (result?.view && keep(result.view)) {
+      hear(result);
       setCode('');
       setArrived(false);
     } else {
       // Turned away, so an invite of the player's own is still the deck it was.
-      if (result?.ok === false && result.error !== 'unreachable') deckRef.current.invite = hosting;
+      if (result?.ok === false && !lost(result)) deckRef.current.invite = hosting;
       say('code', acceptNotice(result));
     }
   });
@@ -574,7 +595,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     say('', '');
   };
 
-  const watch = () => replayForMatch(view.matchId).then((found) => {
+  const watch = () => patiently(replayForMatch(view.matchId)).then((found) => {
     if (found?.id) openReplay({ id: found.id });
     else say('over', OVER.winding);
   });
@@ -595,6 +616,20 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     book(result?.view || viewRef.current);
     onLeave?.();
   };
+
+  // A page that closes takes its player off the stool, and so does one that is
+  // taken away (another tab signed somebody else in). Nothing is sent about a
+  // match: a reload is a page closing too, and comes straight back to it.
+  useEffect(() => {
+    const giveUp = () => {
+      if (!inPlay(viewRef.current) && (queueRef.current || unsure.current || seatAskedFor())) leaveOnTheWayOut();
+    };
+    window.addEventListener('pagehide', giveUp);
+    return () => {
+      window.removeEventListener('pagehide', giveUp);
+      if (queueRef.current) leaveOnTheWayOut();
+    };
+  }, []);
 
   // Somebody sat down. The ladder may be open over the queue (a ping's tap), and
   // a fight started there would walk out on this one.

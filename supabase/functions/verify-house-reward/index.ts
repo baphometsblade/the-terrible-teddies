@@ -68,10 +68,13 @@ async function seasons(): Promise<SeasonSnap[]> {
   return rows;
 }
 
+// A read that failed throws. It says nothing about the cards, and answered as
+// "no save" it refused a deck its player owns.
 async function ownedIds(user: string): Promise<{ hasSave: boolean; owned: Set<string> }> {
   const { data, error } = await service.from("player_saves").select("save").eq("user_id", user).maybeSingle();
+  if (error) throw new Error(`player_saves: ${error.message}`);
   const save = data?.save as { ownedCards?: unknown } | null | undefined;
-  if (error || !save) return { hasSave: false, owned: new Set<string>() };
+  if (!save) return { hasSave: false, owned: new Set<string>() };
   const list = Array.isArray(save.ownedCards) ? save.ownedCards : [];
   const owned = new Set<string>();
   for (const id of list) owned.add(String(id));
@@ -92,11 +95,7 @@ function nightlyOf(deal: { modifier?: string | null }) {
   return MODIFIERS.find((row: { id: string }) => row.id === deal.modifier) || null;
 }
 
-serve(async (req) => {
-  const headers = cors(req.headers.get("origin"));
-  if (req.method === "OPTIONS") return new Response("ok", { headers });
-  if (req.method !== "POST") return json({ ok: false, reason: "method" }, 405, headers);
-
+async function answer(req: Request, headers: Record<string, string>) {
   const user = await userIdFromAuth(req.headers.get("authorization"), anon, url);
   if (!user) return json({ ok: false, reason: "auth" }, 401, headers);
 
@@ -105,6 +104,10 @@ serve(async (req) => {
     body = await req.json();
   } catch {
     return json({ ok: false, reason: "body" }, 400, headers);
+  }
+  // `null`, a list or a number is valid JSON and not a request.
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return json({ ok: false, reason: "bad" }, 400, headers);
   }
 
   const catalog = rewardCatalog();
@@ -268,4 +271,19 @@ serve(async (req) => {
   }
 
   return json({ ok: false, reason: "op" }, 200, headers);
+}
+
+serve(async (req) => {
+  const headers = cors(req.headers.get("origin"));
+  if (req.method === "OPTIONS") return new Response("ok", { headers });
+  if (req.method !== "POST") return json({ ok: false, reason: "method" }, 405, headers);
+  try {
+    return await answer(req, headers);
+  } catch (err) {
+    // The board deals its own fight and a result is sent again, as with no
+    // answer at all, so this report is the only trace of the fault.
+    console.error("verify-house-reward", err);
+    captureEdgeError(err, "verify-house-reward");
+    return json({ ok: false, reason: "server" }, 503, headers);
+  }
 });

@@ -22,15 +22,26 @@ export const LIVE_POLL_MS = 5_000;
 // match. pvp-timeout's minute also pairs, as a net under both.
 export const QUEUE_LIVE_POLL_MS = 5_000;
 export const QUEUE_POLL_MS = 3_000;
+// A request with no answer by now is not getting one.
+export const GIVE_UP_MS = 10_000;
+// The bar gives a stool up once its player has not asked after it for this long
+// (seen_at, in pvp_claim_pairs and private.pvp_timeout_due): before that, a tab
+// closed in the queue was dealt a rated match hours later. A tab that is only
+// hidden still wants its stool, so it goes on asking, slowly. A little under a
+// minute, because a browser runs the timers of a tab hidden for a while once a
+// minute, on the minute: 60 seconds would fall just past every other one.
+export const STOOL_STALE_MS = 5 * 60_000;
+export const QUEUE_HIDDEN_POLL_MS = 50_000;
 
 /**
  * How long the brawl screen waits before its next look at the server, or
- * null to wait for the tab to come back. A hidden tab asks nothing: Realtime
- * keeps delivering, the heartbeat keeps the seat warm, and the screen looks
- * again the moment it is shown.
+ * null to wait for the tab to come back. A hidden tab in a match asks nothing:
+ * Realtime keeps delivering, the heartbeat keeps the seat warm, and the screen
+ * looks again the moment it is shown. In the queue asking is what keeps the
+ * stool, so there it asks about once a minute.
  */
 export function pollDelay({ inMatch = false, queued = false, live = false, hidden = false } = {}) {
-  if (hidden) return null;
+  if (hidden) return queued && !inMatch ? QUEUE_HIDDEN_POLL_MS : null;
   if (inMatch) return live ? LIVE_POLL_MS : POLL_MS;
   if (queued) return live ? QUEUE_LIVE_POLL_MS : QUEUE_POLL_MS;
   return POLL_MS;

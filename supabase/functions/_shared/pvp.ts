@@ -83,6 +83,9 @@ function cors(origin: string | null) {
     "Access-Control-Allow-Origin": ok,
     "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-pvp-cron-secret",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
+    // Ten minutes: longer than a queued tab goes between looks. A browser that
+    // is quitting gives the stool up only when it need not ask permission first.
+    "Access-Control-Max-Age": "600",
     "Access-Control-Expose-Headers": "Server-Timing",
   };
 }
@@ -543,7 +546,14 @@ export async function handleAction(user: string, body: Record<string, unknown>) 
 
 export async function handleInvite(user: string, body: Record<string, unknown>) {
   const op = String(body.op || "preview");
-  if (op === "preview") return rpc("pvp_invite_get", { p_code: String(body.code || "") });
+  if (op === "preview") {
+    const invite = await rpc("pvp_invite_get", { p_code: String(body.code || "") });
+    if (!invite?.ok) return invite;
+    // Named field by field: the row also holds the host's deck and account.
+    return {
+      ok: true, code: invite.code, name: invite.name, kind: invite.kind, rules: { id: invite.rules?.id ?? null },
+    };
+  }
   const deck = Array.isArray(body.deck) ? body.deck.map((id) => Number(id)) : [];
   const [problem, rating] = await Promise.all([
     fieldable(user, deck),
