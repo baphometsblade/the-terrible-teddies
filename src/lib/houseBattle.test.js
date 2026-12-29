@@ -5,6 +5,7 @@ import { DIFFICULTY_CONFIG } from '@/data/opponentRoster';
 import { COMBAT_CATALOG } from '@/lib/combat/catalog';
 import { CARD_RARITY } from '@/data/cardRarity';
 import { fightPool, rollOpponentIds } from '@/lib/houseDeal';
+import { difficultyProfile, HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
 import { MODIFIERS } from '@/lib/dailyFight';
 import { houseRuleById } from '@/lib/houseRules';
 import { playerEnergyForTurn } from '@/components/GameBoard/turn';
@@ -347,6 +348,42 @@ describe('the energy a dealt fight grants', () => {
   });
 });
 
+// The card: "After it attacks, it cannot attack on its next turn." The end of
+// the player's turn readies his field, and Chuck's turn used to ready it again,
+// which woke the bear before the turn it had to sit out.
+describe('a Hungover bear in a dealt fight', () => {
+  const deal = (engine) => createHouseFight({
+    ...setup(3),
+    engine,
+    playerCards: Array.from({ length: 10 }, (_, i) => body(`h${i}`, 1, 30, 'hungover')),
+    // Walls that cost more than he will ever have, so nothing else happens.
+    opponentCards: Array.from({ length: 8 }, (_, i) => body(i + 1, 1, 90, 'none', 9)),
+  });
+  const swingsOf = (engine) => {
+    let state = applyHouseIntent(deal(engine), { t: 'mulligan', toss: [] }).state;
+    const bear = state.player.hand[0].instanceId;
+    state = applyHouseIntent(state, { t: 'play', i: bear }).state;
+    const swings = {};
+    while (state.turn < 6) {
+      state = applyHouseIntent(state, { t: 'end' }).state;
+      const swing = applyHouseIntent(state, { t: 'attack', a: bear, g: state.opponent.field[0].instanceId });
+      swings[state.turn] = swing.ok;
+      if (swing.ok) state = swing.state;
+    }
+    return swings;
+  };
+
+  it('sits out the turn after it swings', () => {
+    expect(swingsOf(3)).toEqual({ 2: true, 3: false, 4: true, 5: false, 6: true });
+  });
+
+  it('still swings every turn in a fight locked before version 3', () => {
+    const everyTurn = { 2: true, 3: true, 4: true, 5: true, 6: true };
+    expect(swingsOf(1)).toEqual(everyTurn);
+    expect(swingsOf(2)).toEqual(everyTurn);
+  });
+});
+
 describe('walking away from a dealt fight', () => {
   it('is a loss on replay, from the first intent to the last', () => {
     // Walked out of at once: the engine wants the mulligan before anything.
@@ -398,7 +435,7 @@ describe('opponent set', () => {
     const b = rollOpponentIds(catalog, 'easy', sequence(1));
     expect(a).toEqual(b);
     expect(a.ids).toHaveLength(8);
-    expect(DIFFICULTY_CONFIG.easy.healthMod).toBe(-5);
+    expect(DIFFICULTY_CONFIG.easy).toBe(difficultyProfile(HOUSE_ENGINE_VERSION, 'easy'));
   });
 
   it('drops a bundled id until its season is active', () => {

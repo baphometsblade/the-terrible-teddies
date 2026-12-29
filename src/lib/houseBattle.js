@@ -22,7 +22,10 @@ import { planAttackTarget, planOpponentPlays, orderAttackers } from '../utils/op
 import {
   MAX_FIELD_SIZE, MAX_HAND_SIZE, MOMENTUM_MAX, openerFirst, playerEnergyForTurn,
 } from '../components/GameBoard/turn.js';
-import { capSwings, difficultyProfile, engineVersion, fatigueDue, HOUSE_ENGINE_VERSION } from './houseEngine.js';
+import { nightOn } from './dailyFight.js';
+import {
+  capSwings, chuckEnergy, difficultyProfile, engineVersion, fatigueDue, hasDifficulty, HOUSE_ENGINE_VERSION,
+} from './houseEngine.js';
 
 export const HOUSE_BATTLE_XP = Object.freeze({ win: 50, loss: 20 });
 export const HOUSE_MAX_TURNS = 80;
@@ -142,7 +145,8 @@ function record(events, state, kind, facts = {}, live = {}) {
  * Deal a fight. `playerCards` and `opponentCards` are catalog rows in the
  * committed order, before this seed shuffles them. `nightly` is the
  * modifier (`extraEnergy`, `fatigueFromTurn`, `startingHealth`,
- * `opponentAttack`) or null. `events` takes the opponent's own mulligan (see
+ * `opponentAttack`) or null, and is read as this engine version plays it.
+ * `events` takes the opponent's own mulligan (see
  * `record`), which no state keeps.
  */
 export function createHouseFight({
@@ -151,14 +155,14 @@ export function createHouseFight({
   opponentCards,
   difficulty = 'normal',
   ruleId = 'standard',
-  nightly = null,
+  nightly: night = null,
   engine = HOUSE_ENGINE_VERSION,
   events = null,
 }) {
   const rule = houseRuleById(ruleId);
   const version = engineVersion(engine);
-  const named = difficulty === 'easy' || difficulty === 'normal' || difficulty === 'hard';
-  const diffName = named ? difficulty : 'normal';
+  const diffName = hasDifficulty(version, difficulty) ? difficulty : 'normal';
+  const nightly = nightOn(night, version);
   const config = difficultyProfile(version, diffName);
   const state = {
     rng: seed >>> 0,
@@ -305,10 +309,15 @@ const arrivalFacts = (arrival) => ({
 });
 
 function opponentEnergy(state) {
-  const base = difficultyProfile(state.engine, state.difficulty).energy;
+  const base = chuckEnergy(state.engine, state.difficulty, state.turn, state.nightly);
   const night = state.turn === 1 ? (state.nightly?.extraEnergy || 0) : 0;
   return energyAfterCut(base + state.rule.energy + night, state.opponent.cut);
 }
+
+// The player's bears as Chuck's turn finds them. The end of the player's turn
+// has readied them already. Versions 1 and 2 readied them a second time here,
+// which woke a Hungover bear before the turn it has to sit out.
+const playerAsFound = (state) => (state.engine >= 3 ? state.player.field : readyCreatures(state.player.field));
 
 function runOpponent(state, events) {
   const foe = state.opponent;
@@ -339,7 +348,7 @@ function runOpponent(state, events) {
     field: foe.field,
     energy,
     maxField: MAX_FIELD_SIZE,
-    enemyField: readyCreatures(state.player.field),
+    enemyField: playerAsFound(state),
     ownHp: foe.hp,
     maxHp: foe.maxHp,
   });
@@ -376,7 +385,7 @@ function runOpponent(state, events) {
       opponentHp: side.health, opponentField: side.field,
     });
   }
-  let wavePlayer = readyCreatures(state.player.field);
+  let wavePlayer = playerAsFound(state);
   let waveOpp = [...side.field];
   let wavePlayerHp = state.player.hp;
   let waveOppHp = side.health;

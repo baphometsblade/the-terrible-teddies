@@ -24,6 +24,28 @@ const hashKey = (key) => {
   return h >>> 0;
 };
 
+// The turn Last Call's fatigue starts on. This one line is the night: its
+// name, its flavour, its rule, the poster's figures and the fight all read it.
+// At 8 the ten-card decks of Normal and Hard had run dry first, so the night
+// changed nothing there. Put 8 back and it is the night it was. Once version 3
+// deals fights for players, another turn is another engine version: the server
+// replays a fight on the copy of this line it was deployed with.
+export const LAST_CALL_TURN = 5;
+
+// House engines 1 and 2 (houseEngine.js) were dealt with the night at eight. A
+// deal locked on one of them still plays it, and is described as it plays.
+const LAST_CALL_BEFORE = 8;
+const LAST_CALL_ENGINE = 3;
+
+const HOURS = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve'];
+
+const lastCallAt = (turn) => ({
+  name: `Last Call at ${HOURS[turn - 1]}`,
+  flavour: `The lights come up on turn ${turn}, finished or not.`,
+  rules: `From turn ${turn}, both sides take fatigue at the start of the turn.`,
+  fatigueFromTurn: turn,
+});
+
 // Names and flavour are the joke. `rules` is what the fight actually does.
 export const MODIFIERS = Object.freeze([
   {
@@ -35,10 +57,7 @@ export const MODIFIERS = Object.freeze([
   },
   {
     id: 'last-call',
-    name: 'Last Call at Eight',
-    flavour: 'The lights come up on turn 8, finished or not.',
-    rules: 'From turn 8, both sides take fatigue at the start of the turn.',
-    fatigueFromTurn: 8,
+    ...lastCallAt(LAST_CALL_TURN),
   },
   {
     id: 'short-pour',
@@ -76,6 +95,26 @@ export const MODIFIERS = Object.freeze([
     opponentAttack: 1,
   },
 ]);
+
+/**
+ * A night as one house engine plays it, in the words that are true of it.
+ * `modifier` is a row of MODIFIERS, or null. Every other night, and every night
+ * on the live engine, is the row itself.
+ */
+export const nightOn = (modifier, engine) => (
+  modifier?.id === 'last-call' && engine < LAST_CALL_ENGINE
+    ? { ...modifier, ...lastCallAt(LAST_CALL_BEFORE) }
+    : modifier
+);
+
+/**
+ * Whether a locked deal plays its night the way this page's poster describes
+ * it. Only a server older than the page answers false.
+ */
+export const nightAsPosted = (deal) => {
+  const posted = deal?.modifier ? MODIFIERS.find((row) => row.id === deal.modifier) : null;
+  return !posted || nightOn(posted, deal.engine ?? 1).fatigueFromTurn === posted.fatigueFromTurn;
+};
 
 // The card list is the fight. Order is shuffled with the day's seed inside
 // the deal, so the opener moves and the crew does not.
