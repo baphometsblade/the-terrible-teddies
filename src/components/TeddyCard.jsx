@@ -295,7 +295,10 @@ export const CardBack = ({ className = 'w-24 h-36', mini = false, look, framed =
         {/* Mini used to be 8px, which a short phone's table scaled under 4px.
             18px in the card stays at 8px or more down to a 0.45 zoom. */}
         <div className={`rounded-full border border-white/40 grid place-items-center leading-none ${mini ? 'w-5 h-5 text-[18px]' : 'w-9 h-9 text-xl'}`}>
-          {BACK_MARK[id] || '🧸'}
+          {/* A picture that is away is a face-up card, not a loading back.
+              The empty oval reads as a missing portrait; the teddy is the
+              back, and the two used to look the same on the table. */}
+          {framed === 'out' ? '' : (BACK_MARK[id] || '🧸')}
         </div>
       </div>
     </div>

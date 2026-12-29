@@ -78,6 +78,25 @@ test('the collection takes AVIF thumbs and fetches each picture once', async ({ 
   expect(twice).toEqual([]);
 });
 
+test('the battle hand asks for its pictures at once and paints every card that still has one', async ({ page }) => {
+  await bootToMainMenu(page);
+  await page.getByRole('button', { name: 'Battle', exact: true }).click();
+  const hand = page.locator('[data-hand-id]');
+  await expect(hand.first()).toBeVisible(SLOW);
+  const loading = await hand.locator('[data-art] img').evaluateAll((imgs) => imgs.map((img) => img.getAttribute('loading')));
+  expect(loading.length).toBeGreaterThan(0);
+  expect(loading.every((value) => value === 'eager')).toBe(true);
+  await expect.poll(async () => page.evaluate(() => {
+    const cards = [...document.querySelectorAll('[data-hand-id]')];
+    return cards.every((card) => {
+      const away = card.querySelector('[data-art-frame="out"]');
+      if (away) return true;
+      const img = card.querySelector('[data-art] img');
+      return Boolean(img && img.complete && img.naturalWidth > 0 && getComputedStyle(img).opacity === '1');
+    });
+  }), { timeout: 15_000 }).toBe(true);
+});
+
 test.describe('on a 3x phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
 

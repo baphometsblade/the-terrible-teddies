@@ -556,7 +556,7 @@ const TeddyCollection = ({ openBook = false }) => {
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search"
             aria-label="Search cards"
-            className="hidden h-11 w-36 shrink-0 rounded-lg bg-night-950/60 px-3 text-sm text-white ring-1 ring-inset ring-white/10 placeholder:text-plush-400 sm:block"
+            className="h-11 w-28 shrink-0 rounded-lg bg-night-950/60 px-3 text-sm text-white ring-1 ring-inset ring-white/10 placeholder:text-plush-400 sm:w-36"
           />
           <FilterGroup id="collection-filter-show" label="Show">
             <button
