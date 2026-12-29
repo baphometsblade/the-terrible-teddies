@@ -9,7 +9,7 @@ import { captureEdgeError } from "../_shared/sentry.ts";
 import { HOUSE_STARTER_IDS, lookupCards, prepareHouseDeal } from "../../../src/lib/houseDeal.js";
 import { rewardCatalog } from "../../../src/lib/houseCards.js";
 import { actionProofHash, replayHouseFight } from "../../../src/lib/houseBattle.js";
-import { engineFromDeal } from "../../../src/lib/houseEngine.js";
+import { engineFromDeal, sharedHouseEngine } from "../../../src/lib/houseEngine.js";
 import { MODIFIERS } from "../../../src/lib/dailyFight.js";
 import { prepareLadderDeal } from "../../../src/lib/ladderDeal.js";
 
@@ -95,6 +95,13 @@ function nightlyOf(deal: { modifier?: string | null }) {
   return MODIFIERS.find((row: { id: string }) => row.id === deal.modifier) || null;
 }
 
+// issue_reward_ticket hands back an open ticket from the last 15 seconds, deal
+// and all, which another tab may have asked for. One this page cannot play is
+// refused, and the board deals its own fight.
+function dealtAlready(issued: { deal: { engine?: unknown } }, engine: number) {
+  return engineFromDeal(issued.deal.engine) > engine ? { ok: false, reason: "engine" } : issued;
+}
+
 async function answer(req: Request, headers: Record<string, string>) {
   const user = await userIdFromAuth(req.headers.get("authorization"), anon, url);
   if (!user) return json({ ok: false, reason: "auth" }, 401, headers);
@@ -119,6 +126,9 @@ async function answer(req: Request, headers: Record<string, string>) {
     const rule = typeof body.rule === "string" ? body.rule : "standard";
     const nightlyKey: string | null = typeof body.nightly === "string" ? body.nightly : null;
     const kind = body.kind === "practice" ? "practice" : body.kind === "ladder" ? "ladder" : "house";
+    // The page names the engines it can play. One opened before pages named
+    // any is dealt version 2, the live one when it was built.
+    const engine = sharedHouseEngine(body.engines);
     if (kind === "ladder") {
       const matchId = typeof body.match_id === "string" ? body.match_id : "";
       const loaded = await service.from("ladder_matches").select("id, deck, status").eq("id", matchId).eq("challenger_id", user).maybeSingle();
@@ -133,6 +143,7 @@ async function answer(req: Request, headers: Record<string, string>) {
         playerIds,
         ghostDeck: match.deck as unknown[],
         catalog,
+        engine,
       });
       if (!probe.ok) return json(probe, 200, headers);
       const owned = await ownedIds(user);
@@ -145,12 +156,13 @@ async function answer(req: Request, headers: Record<string, string>) {
       if (issued.data.kind && issued.data.kind !== "ladder") {
         return json({ ok: false, reason: "kind" }, 200, headers);
       }
-      if (issued.data.deal?.opponent_ids) return json(issued.data, 200, headers);
+      if (issued.data.deal?.opponent_ids) return json(dealtAlready(issued.data, engine), 200, headers);
       const prepared = prepareLadderDeal({
         matchId,
         playerIds,
         ghostDeck: match.deck as unknown[],
         catalog,
+        engine,
       });
       if (!prepared.ok) return json(prepared, 200, headers);
       const locked = await service.rpc("lock_reward_deal", {
@@ -173,6 +185,7 @@ async function answer(req: Request, headers: Record<string, string>) {
       catalog,
       seasons: rows,
       waves,
+      engine,
     });
     if (!probe.ok) return json(probe, 200, headers);
     const owned = await ownedIds(user);
@@ -183,7 +196,7 @@ async function answer(req: Request, headers: Record<string, string>) {
     if (issued.error || !issued.data?.ticket_id) {
       return json({ ok: false, reason: "issue" }, 200, headers);
     }
-    if (issued.data.deal?.opponent_ids) return json(issued.data, 200, headers);
+    if (issued.data.deal?.opponent_ids) return json(dealtAlready(issued.data, engine), 200, headers);
 
     const prepared = prepareHouseDeal({
       seed: issued.data.seed,
@@ -194,6 +207,7 @@ async function answer(req: Request, headers: Record<string, string>) {
       catalog,
       seasons: rows,
       waves,
+      engine,
     });
     if (!prepared.ok) return json(prepared, 200, headers);
     const locked = await service.rpc("lock_reward_deal", {
@@ -225,6 +239,7 @@ async function answer(req: Request, headers: Record<string, string>) {
         playerIds: deal.player_ids,
         ghostDeck: deal.ghost_deck,
         catalog,
+        engine: engineFromDeal(deal.engine),
       });
       if (!again.ok || !again.deal) return json(again.ok ? { ok: false, reason: "deck" } : again, 200, headers);
       opponentIds = again.deal.opponent_ids;

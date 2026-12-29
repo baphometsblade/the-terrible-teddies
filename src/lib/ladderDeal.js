@@ -5,7 +5,7 @@
 // No Supabase client. Deno loads this file.
 
 import { HOUSE_DECK_MAX, HOUSE_DECK_MIN } from './houseDeal.js';
-import { HOUSE_ENGINE_VERSION } from './houseEngine.js';
+import { engineVersion, hasDifficulty, HOUSE_ENGINE_VERSION } from './houseEngine.js';
 import { cardsFromIds } from './social/ghostDeck.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -31,10 +31,13 @@ export function ladderResultPath(deal) {
  * The object `lock_reward_deal` stores. `ghostDeck` is the integer snapshot
  * on the ladder match. `playerIds` is the deck the player sat down with.
  * Opponent ids are catalog ids derived here, so verify can derive them
- * again from the same snapshot.
- * @param {{ matchId?: unknown, playerIds?: unknown[], ghostDeck?: unknown[], catalog?: object[] }} args
+ * again from the same snapshot. `engine` is the version the deal is stamped
+ * with. From version 3 a ghost has a row of its own (houseEngine.js): a mirror
+ * match. Before it, it was Normal's.
+ * @param {{ matchId?: unknown, playerIds?: unknown[], ghostDeck?: unknown[], catalog?: object[], engine?: number }} args
  */
-export function prepareLadderDeal({ matchId, playerIds, ghostDeck, catalog }) {
+export function prepareLadderDeal({ matchId, playerIds, ghostDeck, catalog, engine = HOUSE_ENGINE_VERSION }) {
+  const version = engineVersion(engine);
   const match = typeof matchId === 'string' ? matchId.toLowerCase() : '';
   if (!UUID.test(match)) return { ok: false, reason: 'match' };
   const ids = [];
@@ -63,14 +66,14 @@ export function prepareLadderDeal({ matchId, playerIds, ghostDeck, catalog }) {
       player_ids: ids,
       opponent_ids: ghosts.map((card) => card.id),
       match_id: match,
-      difficulty: 'normal',
+      difficulty: hasDifficulty(version, 'ladder') ? 'ladder' : 'normal',
       rule: 'standard',
       nightly: null,
       modifier: null,
       ghost_deck: filed,
-      // The live table. A ticket locked before this field existed has no
-      // engine, and the replay reads that absence as engine 1.
-      engine: HOUSE_ENGINE_VERSION,
+      // A ticket locked before this field existed has no engine, and the
+      // replay reads that absence as engine 1.
+      engine: version,
     },
   };
 }

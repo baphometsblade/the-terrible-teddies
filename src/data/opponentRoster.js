@@ -20,8 +20,8 @@ export const OPPONENT_DECK_SIZE = 8;
 // goonCount: how many named regulars make the cut.
 // rarities: the band the catalog fill is drawn from.
 // attackMod/defenseMod/healthMod: the per-difficulty deltas.
-// The live table is house engine version 2. Version 1 (the numbers a ticket
-// with no engine field was dealt under) stays in houseEngine.js.
+// This is the live house engine's table. The numbers earlier versions dealt
+// under (a ticket with no engine field is version 1) stay in houseEngine.js.
 
 export const DIFFICULTY_CONFIG = liveDifficultyConfig();
 

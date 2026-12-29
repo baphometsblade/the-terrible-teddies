@@ -1667,7 +1667,7 @@ describe("GameBoard Chuck's plain specials", { timeout: 60_000 }, () => {
     listening.observe(container.querySelector('[role="log"]'), { childList: true });
   };
   const chuckHealth = () => {
-    const [, now, max] = container.querySelector('[aria-label^="Chuck health"]')
+    const [, now, max] = container.querySelector('[aria-label^="Chuck health"], [aria-label^="Ada health"]')
       .getAttribute('aria-label').match(/(\d+) of (\d+)/);
     return { now: Number(now), max: Number(max) };
   };
@@ -1780,7 +1780,7 @@ describe("GameBoard Chuck's plain specials", { timeout: 60_000 }, () => {
     });
     await advanceUntil(() => button('End Turn'));
     await throughChucksTurn();
-    expect(said).toContain('On the Tab. He plays off the top of the deck, so no cards and no bill.');
+    expect(said).toContain('On the Tab. Ada plays off the top of the deck, so no cards and no bill.');
     expect(opponentSlots()).toHaveLength(1);
     // The bill used to come due at the start of his next turn: 2 HP for nothing.
     await throughChucksTurn();
@@ -2046,6 +2046,7 @@ describe('seeded house fight', () => {
         difficulty: 'easy',
         rule: 'standard',
         crew: 'the Proof Crew',
+        engine: HOUSE_ENGINE_VERSION,
       },
     };
     useGameStore.setState({ firstFightSeen: true, difficulty: 'easy' });
@@ -2174,9 +2175,10 @@ describe('seeded ladder ghost', () => {
     container.querySelector(`[aria-label^="${label}"]`)?.getAttribute('aria-label')?.match(/of (\d+)/)?.[1],
   );
 
-  // A new ladder deal is stamped engine 2 and dealt at normal. The board
-  // and the verifier both read that stamp through engineFromDeal.
-  it('plays the locked ghost on engine 2, the version the server replays, and does not also attest the result', async () => {
+  // A new ladder deal is stamped with the live engine, which has a row of its
+  // own for a ghost. The board and the verifier both read that stamp through
+  // engineFromDeal.
+  it('plays the locked ghost on the engine it was stamped with, the version the server replays, and does not also attest the result', async () => {
     const onSettled = vi.fn();
     const onVerified = vi.fn();
     const playerIds = [80, 80, 80, 80, 80, 80, 80, 80, 80, 80];
@@ -2189,7 +2191,7 @@ describe('seeded ladder ghost', () => {
         player_ids: playerIds,
         opponent_ids: opponentIds,
         match_id: '11111111-1111-4111-8111-111111111111',
-        difficulty: 'normal',
+        difficulty: 'ladder',
         rule: 'standard',
         ghost_deck: opponentIds,
         engine: HOUSE_ENGINE_VERSION,
@@ -2208,7 +2210,7 @@ describe('seeded ladder ghost', () => {
       },
     });
     expect(container.querySelector('[role="log"]')?.textContent).toMatch(/Ada/);
-    expect(container.querySelector('[role="log"]')?.textContent).not.toMatch(/HARD/);
+    expect(container.querySelector('[role="log"]')?.textContent).not.toMatch(/\bHARD\b/);
     await act(() => new Promise((resolve) => { setTimeout(resolve, 700); }));
 
     const play = container.querySelector('[aria-label="Play Nightcap Ned"]');
@@ -2218,8 +2220,8 @@ describe('seeded ladder ghost', () => {
     await yourTurnAgain();
 
     const yours = meter('Your health');
-    const chuck = meter('Chuck health');
-    const chuckMax = maxOf('Chuck health');
+    const chuck = meter('Ada health');
+    const chuckMax = maxOf('Ada health');
     expect(yours).toBeGreaterThan(0);
     expect(chuck).toBeGreaterThan(0);
 
@@ -2236,12 +2238,13 @@ describe('seeded ladder ghost', () => {
       seed: 11,
       playerCards: playerIds.map((id) => known.get(String(id))),
       opponentCards: opponentIds.map((id) => known.get(String(id))),
-      difficulty: 'normal',
+      difficulty: 'ladder',
       ruleId: 'standard',
       engine,
     });
     const tuned = replayHouseFight(setup(engineFromDeal(HOUSE_ENGINE_VERSION)), actions);
     const legacy = replayHouseFight(setup(engineFromDeal(undefined)), actions);
+    const before = replayHouseFight(setup(2), actions);
     expect(tuned.ok).toBe(true);
     expect(tuned.state.engine).toBe(HOUSE_ENGINE_VERSION);
     expect(tuned.winner).toBe('opponent');
@@ -2250,8 +2253,10 @@ describe('seeded ladder ghost', () => {
     expect(tuned.state.opponent.maxHp).toBe(chuckMax);
     expect(legacy.ok).toBe(true);
     expect(legacy.state.engine).toBe(LEGACY_HOUSE_ENGINE);
-    expect(legacy.state.opponent.maxHp).not.toBe(tuned.state.opponent.maxHp);
-    expect(chuckMax).not.toBe(legacy.state.opponent.maxHp);
+    // A mirror match has one bar on both sides. Version 2 gave the ghost
+    // Normal's, which is how the board shows it is not on that one.
+    expect(chuckMax).toBe(maxOf('Your health'));
+    expect(before.state.opponent.maxHp).not.toBe(chuckMax);
     await act(async () => { await Promise.resolve(); });
     expect(onVerified).toHaveBeenCalled();
     expect(serverSyncs).toEqual([]);

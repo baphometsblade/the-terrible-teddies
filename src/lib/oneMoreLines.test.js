@@ -91,13 +91,14 @@ describe('the Shop nudge', () => {
   // The closed till cannot sell gems, so its line must not say the Shop is
   // open for them, and the free gems it points to must be there to list: the
   // closed Buy Gems tab draws them from gemSources.
-  it('does not promise an open till while it is closed, and points at what the closed Shop lists', () => {
-    expect(RESULT_NUDGE.gemsClosed).not.toMatch(/open all night|buy/i);
-    expect(RESULT_NUDGE.gemsClosed).toMatch(/free/);
-    // Only the claim about the Shop changes with the till: the shipped joke
-    // stays whole on both.
-    const joke = RESULT_NUDGE.gemsOpen.slice(RESULT_NUDGE.gemsOpen.indexOf('Chuck'));
-    expect(RESULT_NUDGE.gemsClosed.endsWith(joke)).toBe(true);
+  it.each([['gemsOpen', 'gemsClosed', 'Chuck says'], ['ladderOpen', 'ladderClosed', 'The deck says']])('does not promise an open till while it is closed, and points at what the closed Shop lists (%s, %s)', (open, closed, teller) => {
+    expect(RESULT_NUDGE[closed]).not.toMatch(/open all night|buy/i);
+    expect(RESULT_NUDGE[closed]).toMatch(/free/);
+    // Only the claim about the Shop changes with the till: the joke stays
+    // whole on both.
+    const joke = RESULT_NUDGE[open].slice(RESULT_NUDGE[open].indexOf(teller));
+    expect(joke).toMatch(new RegExp(`^${teller}`));
+    expect(RESULT_NUDGE[closed].endsWith(joke)).toBe(true);
     expect(gemSources({}).map((source) => source.id)).toEqual(['challenges', 'daily', 'pass']);
   });
 });

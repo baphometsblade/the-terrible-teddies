@@ -5,10 +5,9 @@ import { damageToCreatureHp, effectiveCost } from './battleUtils.js';
 import { liveEnergy } from '../lib/houseEngine.js';
 
 // Per-turn energy budget by difficulty: the behavioral half of the difficulty
-// setting. Hard can afford its most expensive cards; easy is limited to cheap
-// plays (its costlier cards simply skip until never — a weaker board by
-// design, without ever stalling). Live numbers; a locked deal replays the
-// budget from its engine version (houseEngine.js), not from this export.
+// setting. Hard can afford its most expensive cards; easy opens on cheap plays
+// only. Live numbers, and the first turn's: what he has on a later one, and on
+// the version a locked deal was made on, is chuckEnergy's (houseEngine.js).
 export const OPPONENT_ENERGY_BY_DIFFICULTY = liveEnergy();
 
 /**

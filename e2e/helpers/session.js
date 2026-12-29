@@ -222,8 +222,8 @@ export const sickChips = (scope) => scope.locator('[data-status-chip]').filter({
 // it is a rush card that swings on his first turn. He swings at creatures
 // first, so it can kill the creature a spec played on turn 1 before turn 2
 // asks for it. Pinning Math.random, as the last-call specs do, fixes the
-// deal: at 0.85 he opens with Loan-Shark Larry, who has to wait a turn.
-// (0.5 will not do: it deals him Quickie Quinn.) Call before the reload.
+// deal: at 0.85 he opens with Repo Ted, who has to wait a turn. Call before
+// the reload.
 export const slowOpener = (page) => page.addInitScript(() => { Math.random = () => 0.85; });
 // A just-played creature of the player's: their own row, so Chuck's draw
 // cannot change the count.
