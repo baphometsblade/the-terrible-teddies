@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '@/utils/supabaseClient';
-import { listReplays, loadReplay } from './client.js';
+import { listReplays, loadReplay, saveReplay } from './client.js';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -40,5 +40,33 @@ describe('replay_mine before a session', () => {
     expect(init.headers.authorization.startsWith('Bearer ')).toBe(true);
     expect(init.headers.authorization).not.toBe('Bearer user-jwt');
     expect(JSON.parse(init.body).op).toBe('open');
+  });
+});
+
+describe('a replay save that does not land', () => {
+  it('reports a refused save without the log, the names or a share code', async () => {
+    const sentry = await import('../sentry.js');
+    const spy = vi.spyOn(sentry, 'captureSentry').mockImplementation(() => {});
+    vi.spyOn(supabase.auth, 'getSession').mockResolvedValue(session('user-jwt'));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      json: async () => ({ ok: false, error: 'deck' }),
+    });
+    await expect(saveReplay({ names: ['Secret Name', 'Chuck'], hash: 'abc' })).resolves.toEqual({ ok: false, error: 'deck' });
+    expect(spy).toHaveBeenCalledTimes(1);
+    const [error, context] = spy.mock.calls[0];
+    expect(String(error.message)).toBe('replay-save deck');
+    expect(String(error.message)).not.toMatch(/Secret Name|Chuck|abc/);
+    expect(context).toBe('replay-save');
+  });
+
+  it('does not report a signed-out save', async () => {
+    const sentry = await import('../sentry.js');
+    const spy = vi.spyOn(sentry, 'captureSentry').mockImplementation(() => {});
+    vi.spyOn(supabase.auth, 'getSession').mockResolvedValue(session(null));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      json: async () => ({ ok: false, error: 'auth' }),
+    });
+    await saveReplay({ kind: 'house' });
+    expect(spy).not.toHaveBeenCalled();
   });
 });

@@ -59,6 +59,7 @@ import NightSlip from '../NightSlip';
 import NightlyShare from '../NightlyShare';
 import { beginHouseTape, compileTape, noteHouse, takeHouseTape } from '@/lib/replay/houseTape';
 import { packHouseLog } from '@/lib/replay/codec';
+import { cardsFromReplayCatalog, localFightSeed, localHouseDeal } from '@/lib/replay/localDeal';
 import { openReplay, saveReplay } from '@/lib/replay/client';
 import { flushPendingReports, reportAccountFight, snapshotBattles } from '@/lib/fightReport';
 import { newFightId } from '@/lib/pendingBattleSync';
@@ -1790,6 +1791,91 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     }
 
     const rule = (spec || brawlSpec) ? STANDARD_RULE : readHouseRule();
+    // A house, practice or nightly fight the server did not deal still plays
+    // on the house engine when every card is one the replay catalog knows,
+    // including Chuck's regulars. The tape walker cannot name those, so a
+    // packed house log is the night that can be watched back. A crew built
+    // from cards this catalog does not hold stays on the board's own rules.
+    if (!brawlSpec) {
+      const playerIds = deckToUse.map((card) => card.id);
+      const opponentIds = opponentCards.map((card) => card.id);
+      const deal = localHouseDeal({
+        playerIds,
+        opponentIds,
+        difficulty: aiDifficulty,
+        rule: spec ? 'standard' : rule.id,
+        modifier: spec?.modifier?.id || null,
+        crew: crewName,
+      });
+      const playerCards = deal ? cardsFromReplayCatalog(deal.player_ids) : null;
+      // Catalog stats, so the house engine applies difficulty once. A test
+      // crew can still mark a card stealthed; that flag is fight state, not
+      // a stat the catalog holds.
+      const foeCards = deal
+        ? cardsFromReplayCatalog(deal.opponent_ids)?.map((card, index) => (
+          opponentCards[index]?.stealthActive ? { ...card, stealthActive: true } : card
+        ))
+        : null;
+      if (deal && playerCards && foeCards) {
+        const nightly = deal.modifier ? MODIFIERS.find((row) => row.id === deal.modifier) || spec?.modifier || null : null;
+        const dealt = [];
+        const seed = localFightSeed();
+        const fight = createHouseFight({
+          seed,
+          playerCards,
+          opponentCards: foeCards,
+          difficulty: deal.difficulty,
+          ruleId: deal.rule,
+          nightly,
+          engine: HOUSE_ENGINE_VERSION,
+          events: dealt,
+        });
+        fight.lockedDeal = deal;
+        fightRef.current = fight;
+        mvpRef.current = {};
+        setMvp(null);
+        setRecap([]);
+        recapRef.current = [];
+        setPlayerMomentum(0);
+        const coach = useGameStore.getState();
+        if (coach.coachNextFight) useGameStore.setState({ coachNextFight: false });
+        setCoachArmed(coachDue({ save: coach, ghost: false }));
+        dealtDifficultyRef.current = deal.difficulty || aiDifficulty;
+        setHouseRule(nightly ? STANDARD_RULE : houseRuleById(deal.rule));
+        setPlayerHealth(fight.player.hp);
+        setOpponentHealth(fight.opponent.hp);
+        setOpponentMaxHealth(fight.opponent.maxHp);
+        setPlayerEnergy(fight.player.energy);
+        setPlayerHand(fight.player.hand);
+        setPlayerDeck(fight.player.deck);
+        setPlayerField(fight.player.field);
+        setOpponentField(fight.opponent.field);
+        setOpponentDeck(fight.opponent.deck);
+        playerFatigueRef.current = 0;
+        opponentFatigueRef.current = 0;
+        setPlayerFatigue(0);
+        setOpponentFatigue(0);
+        setLogOpen(false);
+        setMulliganPicks(new Set());
+        setMulliganOpen(true);
+        setDeckReady(false);
+        setTurnSlip(emptySlip());
+        setFoeNote('');
+        const intro = [`${OPPONENT_NAME} slams his deck on the table with ${crewName} at his back. Difficulty: ${(deal.difficulty || aiDifficulty).toUpperCase()} ${crewTaunt(crewName)}`];
+        if (!nightly) intro.push(mindLine(deal.difficulty || aiDifficulty));
+        if (!nightly && deal.rule && deal.rule !== 'standard') {
+          const house = houseRuleById(deal.rule);
+          if (house.blurb) intro.push(house.blurb);
+        }
+        intro.push(...tellAll(dealt).lines);
+        if (nightly) intro.push(`${nightly.name}. ${nightly.rules}`);
+        startBattleLog(intro);
+        speak(startPoolFor(new Date()));
+        addToBattleLog('Your turn. Make it hurt.');
+        noteBooth(addToBattleLog, lastBoothRef);
+        return;
+      }
+    }
     let initialOpponentDeck = shuffleDeck(opponentCards);
     if (rule.boss) {
       initialOpponentDeck = [{ ...BOSS_CARD, instanceId: 'o-boss' }, ...initialOpponentDeck.slice(0, 7)];

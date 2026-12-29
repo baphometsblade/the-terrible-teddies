@@ -2435,9 +2435,7 @@ describe('the recording of a fight that was never finished', () => {
     await act(() => new Promise((resolve) => { setTimeout(resolve, 700); }));
     await act(async () => { button('End Turn').click(); });
   };
-  // A recording is sent only when both decks are cards a player can own, as a
-  // brawl's saved deck and a Nightly's crew are. Chuck's goons are not, so he
-  // is given such a crew here.
+  // A finished house fight is packed on the house engine, goons included.
   beforeEach(() => {
     fixedCrew.cards = ALL_CARDS.filter((card) => card.type === 'action').slice(0, 8)
       .map((card, idx) => ({ ...card, instanceId: `o-${card.id}-${idx}` }));
@@ -2514,8 +2512,9 @@ describe('the recording of a fight that was never finished', () => {
     await renderBoard({ onBackToMenu: () => {} });
     await concede();
     expect(tapes).toHaveLength(1);
-    // Two hands kept, and none of the turn the first fight ended.
-    expect(tapes[0].intents).toHaveLength(2);
+    expect(tapes[0].walk).toBe('house');
+    // Two hands kept, then the concede. None of the turn the first fight ended.
+    expect(tapes[0].actions.some((row) => row.t === 'concede')).toBe(true);
   });
 });
 

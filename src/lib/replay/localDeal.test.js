@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest';
+import { COMBAT_CATALOG } from '../combat/catalog.js';
+import { OPPONENT_GOONS } from '../../data/opponentRoster.js';
+import { BOSS_CARD } from '../houseRules.js';
+import { CREWS } from '../dailyFight.js';
+import { NAUGHTY_CREW } from '../../data/naughtyList.js';
+import { HOUSE_ENGINE_VERSION } from '../houseEngine.js';
+import { prepareHouseDeal } from '../houseDeal.js';
+import { rewardCatalog } from '../houseCards.js';
+import { applyHouseIntent, createHouseFight } from '../houseBattle.js';
+import { packHouseLog, playLog } from './codec.js';
+import { cardsFromReplayCatalog, localHouseDeal } from './localDeal.js';
+
+const playerIds = COMBAT_CATALOG.slice(0, 8).map((card) => card.id);
+
+function playShort(deal, seed = 11) {
+  const playerCards = cardsFromReplayCatalog(deal.player_ids);
+  const opponentCards = cardsFromReplayCatalog(deal.opponent_ids);
+  let state = createHouseFight({
+    seed,
+    playerCards,
+    opponentCards,
+    difficulty: deal.difficulty,
+    ruleId: deal.rule,
+    engine: deal.engine,
+  });
+  const actions = [];
+  const push = (intent) => {
+    const step = applyHouseIntent(state, intent);
+    expect(step.ok, step.reason).toBe(true);
+    state = step.state;
+    actions.push(intent);
+  };
+  push({ t: 'mulligan', toss: [] });
+  if (state.phase !== 'over') push({ t: 'concede' });
+  return { actions, state };
+}
+
+describe('a board-dealt house night', () => {
+  it('knows every opponent character a house fight can deal', () => {
+    const catalog = rewardCatalog();
+    const ids = new Set();
+    for (const card of OPPONENT_GOONS) ids.add(card.id);
+    ids.add(BOSS_CARD.id);
+    for (const crew of CREWS) for (const id of crew.cards) ids.add(id);
+    for (const id of NAUGHTY_CREW.cards) ids.add(id);
+    for (const difficulty of ['easy', 'normal', 'hard']) {
+      for (let seed = 1; seed <= 24; seed += 1) {
+        const prepared = prepareHouseDeal({
+          seed, playerIds, difficulty, rule: 'standard', catalog, waves: ['lg'],
+        });
+        expect(prepared.ok, `${difficulty} ${seed}`).toBe(true);
+        for (const id of prepared.deal.opponent_ids) ids.add(id);
+      }
+    }
+    for (const id of ids) {
+      expect(cardsFromReplayCatalog([id]), String(id)).not.toBeNull();
+      const deal = localHouseDeal({
+        playerIds,
+        opponentIds: [id],
+        difficulty: 'easy',
+        rule: 'standard',
+      });
+      expect(deal, String(id)).not.toBeNull();
+      const played = playShort(deal, 3);
+      const log = packHouseLog({
+        seed: 3,
+        engine: HOUSE_ENGINE_VERSION,
+        deal,
+        names: ['Ada', 'Chuck'],
+        kind: 'house',
+        actions: played.actions,
+      });
+      expect(log, String(id)).not.toBeNull();
+      expect(log.walk).toBe('house');
+      const walked = playLog(log);
+      expect(walked.ok, String(id)).toBe(true);
+      expect(walked.hash).toBe(log.hash);
+    }
+  });
+
+  it('refuses a deal whose ids the replay catalog does not hold', () => {
+    expect(localHouseDeal({
+      playerIds, opponentIds: [998], difficulty: 'easy', rule: 'standard',
+    })).toBeNull();
+  });
+});
