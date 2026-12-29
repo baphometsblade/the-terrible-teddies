@@ -65,6 +65,28 @@ export const bonusForOpen = (openNumber) => {
   return n > 0 && n % BONUS_EVERY === 0 ? BONUS_COINS : 0;
 };
 
+/**
+ * What the one figure on a settle_pack_open receipt was made of: the repeats
+ * sold back, and the coin bonus on every BONUS_EVERY-th pack. The receipt says
+ * how much was bonus. One from before it did (an older server, or a replay of
+ * an old receipt) is worked out: past what every card sold in this pack could
+ * have fetched at the full rate, the rest can only be the bonus.
+ */
+export const splitPackCoins = ({ cards, keptIds, coins, bonus }) => {
+  const total = Math.max(0, Math.floor(Number(coins) || 0));
+  if (Number.isFinite(bonus)) {
+    const named = Math.min(total, Math.max(0, Math.floor(bonus)));
+    return { dupeCoins: total - named, bonusCoins: named };
+  }
+  const kept = new Set((keptIds || []).map(String));
+  let most = 0;
+  for (const card of cards || []) {
+    if (!kept.delete(String(card.id))) most += fullSellback(card.rarity);
+  }
+  const bonusCoins = total > most ? Math.min(total, BONUS_COINS) : 0;
+  return { dupeCoins: total - bonusCoins, bonusCoins };
+};
+
 /** Streak coins for a streak of this many days, capped at 7. */
 export const streakCoins = (streak) => {
   const day = Math.max(0, Math.min(STREAK_CAP, Math.floor(Number(streak) || 0)));

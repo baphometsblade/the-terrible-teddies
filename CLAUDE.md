@@ -1296,7 +1296,9 @@ Rules on the client side of the money:
 - **`PACK_ODDS` / `PACK_SLOTS`** are the table the pack roll uses (`rollRarity`)
   and the only source of posted odds: `src/components/PackOdds.jsx` renders the
   disclosure from them before purchase, and `shopCopy.test.js` fails on a
-  hand-written percentage in the store files or on a rendered store screen.
+  hand-written percentage in the store files or on a rendered store screen. What
+  a wrapper prints about its cards is worked out from the same two (`packPrint`
+  in `PackArt.jsx`).
 - **A pack opens within twelve seconds, whatever the connection does.**
   `requestPackRoll` (`src/lib/packSync.js`) waits `PACK_ROLL_MS` (6 s) for
   `settle_pack_open`, asks once more with the same nonce, and then answers
@@ -1308,6 +1310,17 @@ Rules on the client side of the money:
   While a pack waits on it (`out`, 18 s) no other may ask for it, in this tab or
   another: one roll was dealt to two packs, or a second pack came up empty. A refusal
   keeps nothing. Open all stops asking after the first pack nobody answered for.
+- **A repeat in a pack is a card the account holds, whoever dealt it.** The page
+  asks its own collection; `settle_pack_open` asks the pack ledger, the starting
+  deck (its list is held to `FRESH_START.cardIds` by `packEconomy.test.js`) and
+  the account's accepted save (`20261228150000_pack_repeats_pay.sql`). The save can
+  only turn a new card into that card's sell-back, once, so nothing is gained by
+  forging one; the ledger takes the card either way, since Pub Brawl reads it. The
+  receipt's coins are one figure, and `splitPackCoins` (`src/lib/packEconomy.js`)
+  says how much was sold and how much was the sixth pack's bonus, working it out
+  where the receipt has no `bonus` (an older server). The ledger outlives Reset All
+  Progress, so on a save that has been reset (`resetCount`) `applyServerPack` takes
+  a card the page does not hold as new while the binder has room, and not its coins.
 - **`src/lib/battlePass.js`** is the reward table and its arithmetic, a data
   module with no store import (so the store can import it): the menu badges its
   tile from it on the boot path, the store delivers from it, Card Packs and the
@@ -1422,7 +1435,12 @@ Rules on the client side of the money:
   goes on it must not change the height of the page above the deck panel, or the
   cards move under the finger; and "Fill the gaps" and "Deal me a deck" turn into
   "Set as Current Deck" under the focus, so a control there takes `ignoreKeyRepeat`
-  and the quiet window. Look at its rows at the Larger text size too.
+  and the quiet window. Look at its rows at the Larger text size too. A card
+  pressed on a full deck waits (`waiting`): the bar and the panel name it, each
+  row's X takes that card out for it as one Undo step, and any other change to the
+  deck lets it go. A card taken out hands the focus to the row now in its place
+  (`refocusRow`). The question before leaving can set the battle deck, once there
+  are ten.
 - **Deck codes** (`src/lib/deckCode.js`): `TT1-` then Crockford base 32 holding
   the count, each card's ladder number (`toGhostId`, 10 bits) and a CRC-16. Codes
   are kept in chats for good, so version 1's format and a shipped card's number
@@ -2399,6 +2417,16 @@ send the `mine` op at all without a token, nor does a star or a share go out:
   pins each case and `inviteNotice.test.js` pins the lines and reads App and the
   hook for the wiring. A dare to a pal is only a message (`LIVE_DARE_NOTICE`):
   nothing fulfils `friend_challenges`.
+  It is the one invite: a referral code is typed by hand in the Room's Referral
+  codes, and `linkWords.test.js` fails when a link the game writes carries a word
+  nothing reads (`?refer=` was one).
+- **One line answers every press on the ladder.** `SocialHouse` draws it
+  (`role="status"`) between the tabs and the panel that scrolls, lends its
+  `setNotice` to `SocialRoom` and `FriendsBar`, and clears it on a tab change: a
+  notice kept inside the panel answers out of sight. Under 600px tall the dialog
+  scrolls whole, so the line is sticky there and the panel's box is
+  `overflow-clip`. A report, on a deck or on a pal's card, goes through
+  `ReportBlock`: one reason picked, and nothing filed before Send.
 - **The export** (`export_my_data`, `20261212150300`, and whole again in
   `20261222130100`, the one to start a change from) returns every user-keyed
   table's own rows: never a secret or a capability (keys, codes, payment

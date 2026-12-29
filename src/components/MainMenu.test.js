@@ -417,7 +417,7 @@ describe('the first night', () => {
   it('appears after the tutorial and leaves once this is not night one', () => {
     expect(render(MainMenu).querySelector('[data-first-night]')).toBeNull();
     useGameStore.setState({
-      tutorialCompleted: true, totalBattles: 0, packOpens: 0, level: 1, lastLoginDate: null, coins: 500,
+      tutorialCompleted: true, totalBattles: 0, packOpens: 0, level: 1, lastLoginDate: null, coins: 500, cardPacks: 0,
     });
     const night = render(MainMenu).querySelector('[data-first-night]');
     expect(night.textContent).toContain(FIRST_NIGHT_COPY.title);
@@ -427,6 +427,11 @@ describe('the first night', () => {
     expect(night.textContent).toContain('Gems do not buy a better card.');
     const pack = [...night.querySelectorAll('button')].find((button) => button.textContent.startsWith('Open one pack'));
     expect(pack.className).toContain('min-h-11');
+    // A new account starts with a pack on the shelf: that is the one to open.
+    useGameStore.setState({ cardPacks: 1, coins: 50 });
+    const held = render(MainMenu).querySelector('[data-first-step="pack"]');
+    expect(held.textContent).toContain('You have one.');
+    expect(held.textContent).not.toMatch(/coins/);
     useGameStore.setState({ totalBattles: 1, lastLoginDate: 'taken', packOpens: 1 });
     expect(render(MainMenu).querySelector('[data-first-night]')).toBeNull();
   });

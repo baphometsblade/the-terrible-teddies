@@ -4,7 +4,6 @@ import { DOUBLE_PRESS_MS, ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { ALL_CARDS } from '@/stores/gameStore';
 import { safeName } from '@/lib/social/ladder';
 import { cardsFromIds } from '@/lib/social/ghostDeck';
-import { REPORT_REASONS } from '@/lib/social/room';
 import { copyText } from '@/lib/social/victoryCard';
 import { encodeQr } from '@/lib/social/qr';
 import {
@@ -18,6 +17,7 @@ import {
 } from '@/lib/social/client';
 import { linkPlatform, loadAuthProviders, loadMyLinks, unlinkPlatform } from '@/lib/social/links';
 import { subscribePresence } from '@/lib/social/presence';
+import { ReportBlock } from './ReportBlock';
 
 const btn = `inline-flex h-11 items-center justify-center gap-2 rounded-xl px-4 font-display font-bold ${FOCUS_OUTLINE}`;
 const field = `mt-1 h-11 w-full rounded-xl border border-white/10 bg-night-950/60 px-3 text-plush-100 ${FOCUS_OUTLINE}`;
@@ -89,7 +89,9 @@ const QrCode = ({ text }) => {
   );
 };
 
-const FriendsBar = ({ onStartBrawl }) => {
+// What a press came to is said through the ladder's own line (SocialHouse):
+// `setNotice`.
+const FriendsBar = ({ onStartBrawl, setNotice }) => {
   const [ready, setReady] = useState(false);
   const [closed, setClosed] = useState(false);
   const [friends, setFriends] = useState([]);
@@ -104,7 +106,6 @@ const FriendsBar = ({ onStartBrawl }) => {
   const [found, setFound] = useState([]);
   const [invite, setInvite] = useState('');
   const [profile, setProfile] = useState(null);
-  const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   // Whether the server keeps a linked handle from a stranger's search. Not
   // assumed: the client deploys before the migration that does it, so the line
@@ -289,6 +290,17 @@ const FriendsBar = ({ onStartBrawl }) => {
     });
   };
 
+  const onReport = async (row, reason) => {
+    let filed = false;
+    await run(async () => {
+      const result = await reportPlayer(row.user_id, reason);
+      if (result.ok === false) { setNotice(reasonText(result)); return; }
+      filed = true;
+      setNotice('The bar has it. They do not get a copy.');
+    });
+    return filed;
+  };
+
   const onUnblock = (row) => run(async () => {
     refocusBlocked.current = true;
     const result = await unblockPlayer(row.user_id);
@@ -308,7 +320,6 @@ const FriendsBar = ({ onStartBrawl }) => {
   return (
     <section aria-labelledby="pals-heading" className="space-y-4">
       <h3 id="pals-heading" className="label-caps text-plush-300">Pals</h3>
-      {notice && <p role="status" className="text-sm text-plush-200">{notice}</p>}
 
       <div className="flex flex-wrap items-center gap-2">
         <button
@@ -571,30 +582,22 @@ const FriendsBar = ({ onStartBrawl }) => {
               {armed ? 'Press again to block' : 'Block'}
             </button>
           </div>
-          {/* What the first press says, for a screen reader. Not the notice at
-              the top of the panel: a line that appears up there moves this
-              button down the page, where a browser that does not anchor the
-              scroll puts "Stand up" under the finger that was about to press
-              Block again. This one takes no room. */}
+          {/* What the first press says, for a screen reader. Not the notice
+              above the panel: a line that appears up there can move this
+              button down the page, and put "Stand up" under the finger that
+              was about to press Block again. This one takes no room. */}
           <span className="sr-only" aria-live="polite" aria-atomic="true">
             {armed ? blockAsk(safeName(profile.username, 'this player'), blocked !== null) : ''}
           </span>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {REPORT_REASONS.map((reason) => (
-              <button
-                key={reason.id}
-                type="button"
-                disabled={busy}
-                className={`${btn} btn-glass`}
-                onClick={() => run(async () => {
-                  const result = await reportPlayer(profile.user_id, reason.id);
-                  setNotice(result.ok === false ? reasonText(result) : 'The bar has it. They do not get a copy.');
-                })}
-              >
-                {reason.label}
-              </button>
-            ))}
-          </div>
+          <ReportBlock
+            key={profile.user_id}
+            id="pal-report"
+            label="Report them"
+            ask="Pick what is wrong, then send it to the bar."
+            busy={busy}
+            onSend={(reason) => onReport(profile, reason)}
+            className="mt-2 w-full"
+          />
         </div>
       )}
 

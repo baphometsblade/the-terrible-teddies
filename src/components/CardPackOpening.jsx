@@ -10,13 +10,13 @@ import { FOCUS_OUTLINE } from '@/lib/focus';
 import { SCRIM_PAD, SCRIM_PAD_NARROW } from '@/lib/safeArea';
 import { Medallion, SectionHeading, WalletChips, BrassCoin, DialogClose } from '@/components/ui/game-chrome';
 import { Progress } from '@/components/ui/progress';
-import { PACK_LOOK, HeroPack } from './PackArt';
+import { PACK_LOOK, HeroPack, packPrint } from './PackArt';
 import { ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { thumbUrl } from '@/lib/preloadArt';
 import { StoreTile, storeItems, bestValuePackId, useStoreBuy } from './StoreTile';
 import { PackOddsGuide } from './PackOdds';
 import {
-  pickRevealLines, freshLine, dupesLine,
+  pickRevealLines, freshLine, dupesLine, bonusLine, streakLine,
   OPENS_CAP_TITLE, opensCapRule, opensCapBack, opensCapSkip, opensCapAfter, nightlySource, DAILY_COMEBACK_LINE,
 } from '@/lib/packLines';
 import { packCeremonyLine } from '@/lib/packCeremony';
@@ -70,6 +70,16 @@ const BEST_VALUE = bestValuePackId();
 const reducedMotion = () => !useGameStore.getState().animationsEnabled
   || (typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
+// What one or more opened packs paid, by reason. Only a card sold back is a
+// duplicate's coin; the sixth pack's bonus and the day's first open say so for
+// themselves.
+const NO_COINS = { dupes: 0, bonus: 0, streak: 0 };
+const coinsOf = (packs) => packs.reduce((sum, pack) => ({
+  dupes: sum.dupes + (pack.dupeCoins || 0),
+  bonus: sum.bonus + (pack.bonusCoins || 0),
+  streak: sum.streak + (pack.streakCoins || 0),
+}), NO_COINS);
+
 // onGetGems / onBattlePass / onDailyRewards / onNightly (from App) are the
 // empty table's routes to where packs come from; each closes this dialog and
 // opens that one.
@@ -87,7 +97,8 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards, onN
   const [pulledCards, setPulledCards] = useState(null);
   // Open all shows ten cards and shares every card those packs held.
   const [shareCards, setShareCards] = useState(null);
-  const [dupeCoins, setDupeCoins] = useState(0);
+  // The pull's coins by what they were for: see coinsOf.
+  const [paid, setPaid] = useState(NO_COINS);
   const [revealed, setRevealed] = useState([]);
   // Cards in the held beat before an epic or legendary turns.
   const [charging, setCharging] = useState([]);
@@ -409,7 +420,7 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards, onN
       setOpenedType(packType);
       linesRef.current = pickRevealLines(linesRef.current);
       setPulledCards(shown);
-      setDupeCoins(result.dupeCoins);
+      setPaid(coinsOf([result]));
 
       if (instant) {
         setRevealedNow(shown.map(() => true));
@@ -443,15 +454,15 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards, onN
       setAnnouncement('');
       return;
     }
-    const coinsBack = opened.reduce((n, pack) => n + (pack.dupeCoins || 0), 0);
+    const back = coinsOf(opened);
     const all = opened.flatMap((pack) => pack.cards);
     const shown = all.slice(0, 10);
     setPulledCards(shown);
     setShareCards(all);
-    setDupeCoins(coinsBack);
+    setPaid(back);
     setRevealedNow(shown.map(() => true));
     setShowPack(false);
-    setAnnouncement(`Opened ${opened.length} packs. +${coinsBack} coins. Same cards as opening them one by one.`);
+    setAnnouncement(`Opened ${opened.length} packs. +${back.dupes + back.bonus + back.streak} coins. Same cards as opening them one by one.`);
   };
 
   // Hand focus to whatever the reveal now asks for (see focusLost), once the
@@ -503,11 +514,13 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards, onN
         `Pack opened: ${pulledCards.length} cards.`,
         unheard.length ? `${unheard.join('; ')}.` : '',
         fresh > 0 ? `${fresh} new card${fresh > 1 ? 's' : ''} added to collection!` : '',
-        dupeCoins > 0 ? `+${dupeCoins} coins for duplicate cards.` : '',
+        paid.dupes > 0 ? `+${paid.dupes} coins for duplicate cards.` : '',
+        paid.bonus > 0 ? bonusLine(paid.bonus) : '',
+        paid.streak > 0 ? streakLine(paid.streak) : '',
         lastOpen ? opensCapAfter(getTimeUntilReset(false, at)) : '',
       ].filter(Boolean).join(' '));
     }
-  }, [isOpening, pulledCards, shareCards, dupeCoins]);
+  }, [isOpening, pulledCards, shareCards, paid]);
 
   // While the table holds focus there is nothing after it to Tab to (the shop
   // is hidden mid-reveal), and the browser would carry focus out of the dialog.
@@ -527,7 +540,7 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards, onN
     chargingRef.current = new Set();
     setPulledCards(null);
     setShareCards(null);
-    setDupeCoins(0);
+    setPaid(NO_COINS);
     setRevealedNow([]);
     setCharging([]);
     setWave(0);
@@ -549,6 +562,11 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards, onN
   const dialogRef = useDialog(resetAndClose);
 
   const newCardsCount = pulledCards ? pulledCards.filter(c => c.isNew).length : 0;
+  const coinLines = [
+    paid.dupes > 0 && dupesLine(linesRef.current.dupes, paid.dupes),
+    paid.bonus > 0 && bonusLine(paid.bonus),
+    paid.streak > 0 && streakLine(paid.streak),
+  ].filter(Boolean);
   const ranges = pulledCards ? waveRanges(pulledCards.length) : [];
   const [waveStart, waveEnd] = ranges[wave] ?? [0, 0];
   const layout = tableLayout(waveEnd - waveStart, fieldWidth);
@@ -686,7 +704,7 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards, onN
                       />
                     )}
                     <div className={`transition-transform duration-300 ${canOpen ? 'hover:-translate-y-1.5' : ''}`}>
-                      <HeroPack look={look} dimmed={totalPacks === 0 || capped} />
+                      <HeroPack look={look} print={packPrint(nextPackType || 'regular')} dimmed={totalPacks === 0 || capped} />
                     </div>
                     {/* The flash as it tears. Centred by the plain wrapper; the
                         motion layer animates only scale and opacity. */}
@@ -769,7 +787,7 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards, onN
 
                     {/* One chip, wrapping inside itself: as two stacked chips at
                         320px the summary pushed Done off the bottom. */}
-                    {allRevealed && !isOpening && (newCardsCount > 0 || dupeCoins > 0) && (
+                    {allRevealed && !isOpening && (newCardsCount > 0 || coinLines.length > 0) && (
                       <motion.div
                         initial={{ opacity: 0, y: 12 }}
                         animate={{ opacity: 1, y: 0 }}
@@ -782,12 +800,12 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards, onN
                               {freshLine(linesRef.current.fresh, newCardsCount)}
                             </span>
                           )}
-                          {dupeCoins > 0 && (
-                            <span className="inline-flex items-center gap-2 text-brass-300">
+                          {coinLines.map((line) => (
+                            <span key={line} data-reveal-coins="" className="inline-flex items-center gap-2 text-brass-300">
                               <Coins aria-hidden="true" className="w-5 h-5 shrink-0" strokeWidth={2.2} />
-                              {dupesLine(linesRef.current.dupes, dupeCoins)}
+                              {line}
                             </span>
-                          )}
+                          ))}
                         </div>
                       </motion.div>
                     )}

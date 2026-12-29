@@ -1,8 +1,9 @@
-// The House's words around the leaderboard's plain parts (the rows, the rank,
-// the error message). Pure data and one chooser, so the lines can be rewritten
-// without touching the dialog; leaderboardLines.test.js measures each against
-// its slot. The heading "Your Ranking", the badge "YOU", the rank numbers and
-// the server's own error message stay plain and are not here.
+// The House's words around the leaderboard's plain parts (the rows and the
+// rank), and what the board says when it would not load. Pure data and two
+// choosers, so the lines can be rewritten without touching the dialog;
+// leaderboardLines.test.js measures each against its slot. The heading "Your
+// Ranking", the badge "YOU" and the rank numbers stay plain and are not here.
+import { isTransportFailure } from './network.js';
 
 // Under the player's own row: one muted text-xs line, chosen by rank bucket.
 // None of them carries a number, so none can ever contradict the row above.
@@ -41,9 +42,24 @@ export const LEADERBOARD_COPY = Object.freeze({
   top: 'Last Ones Standing',
   loading: 'Counting heads.',
   empty: 'Empty. Even Chuck went home, and he lives here.',
-  // Under the server's raw message, never in place of it: a hedge, not a claim
-  // about the cause, so it can never be wrong.
+  // Under the plain line (LEADERBOARD_ERRORS), never in place of it: a hedge,
+  // not a claim about the cause, so it can never be wrong.
   errorSignoff: 'Not you. Probably. — Mgmt.',
   // toRow()'s name for a row with no username (the server normally fills one).
   fallbackName: 'Name Withheld',
 });
+
+// Why the board would not load, as something to do about it. The server's own
+// words for it ("JWT expired") go to the console.
+export const LEADERBOARD_ERRORS = Object.freeze({
+  offline: 'Couldn’t reach the server. Check your connection and try again.',
+  signedOut: 'Your sign-in has run out. Sign out in Settings, then sign in again.',
+  server: 'The server isn’t answering properly. Try again in a minute.',
+});
+
+/** The line for a failed load: `status` is the answer's, 0 or absent for none. */
+export const leaderboardError = (error, status) => {
+  if (isTransportFailure(error)) return LEADERBOARD_ERRORS.offline;
+  if (status === 401) return LEADERBOARD_ERRORS.signedOut;
+  return LEADERBOARD_ERRORS.server;
+};

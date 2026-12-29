@@ -302,6 +302,7 @@ const LIMITS = SOCIAL_LIMITS;
 //   forfeit           forfeit_open_match
 //   ladder-queue      draw_ghost (through ladder_issue 'queue')
 //   ladder-challenge  open_challenge and challenge_friend (ladder_issue 'challenge')
+//   referral          redeem_referral
 //   invite            redeem_friend_invite; every line fits a toast's two
 //                     lines over a dialog, 48 characters (inviteNotice.js)
 export const SOCIAL_CONTEXT_REASONS = Object.freeze({
@@ -325,6 +326,10 @@ export const SOCIAL_CONTEXT_REASONS = Object.freeze({
   }),
   'ladder-challenge': Object.freeze({
     capped: `You two have had ${LIMITS.dailyDares} dares in a day, which is all the bar allows. Try again later.`,
+  }),
+  referral: Object.freeze({
+    self: 'That is your own code.',
+    missing: 'The bar has no referral by that code.',
   }),
   invite: Object.freeze({
     capped: `Used ${LIMITS.inviteUses} times. Ask them for a new one.`,

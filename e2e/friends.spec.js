@@ -164,6 +164,74 @@ test.describe('pals on a narrow phone', () => {
   });
 });
 
+// The room is three phones tall and used to answer every press at the top of
+// itself, so a wrong tag, a refused gang and a copied code all looked like
+// nothing had happened. On the shortest phone the whole dialog scrolls rather
+// than the panel, and the answer has to be in sight there too.
+for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 568 }]) {
+  test(`the room answers where the player is looking at ${viewport.width}x${viewport.height}`, async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.setViewportSize(viewport);
+    await boot(page);
+    await page.route('**/rest/v1/rpc/join_gang', (route) => route.fulfill({ json: { ok: false, reason: 'missing' } }));
+    await page.route('**/rest/v1/rpc/set_greeting', (route) => route.fulfill({ json: { ok: false, reason: 'deck' } }));
+    const dialog = await openRoom(page);
+    const answers = async (button, said) => {
+      await button.scrollIntoViewIfNeeded();
+      await button.click();
+      const line = dialog.getByRole('status').getByText(said, { exact: true });
+      await expect(line).toBeVisible();
+      // On the screen, and nothing drawn over it.
+      await expect.poll(() => line.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        const middle = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return box.top >= 0 && box.bottom <= window.innerHeight && (middle === node || node.contains(middle));
+      })).toBe(true);
+      // And the button is still in sight under it.
+      await expect(button).toBeInViewport();
+    };
+    const button = (name) => dialog.getByRole('button', { name, exact: true });
+    await answers(button('Start a gang'), 'A gang needs a name and a 3 or 4 letter tag.');
+    await dialog.getByLabel('Join one').fill('ABCD');
+    await answers(button('Join that tag'), 'No gang wears that tag.');
+    await answers(button('Follow'), 'That is not a code.');
+    await answers(button('I go all night. Your deck will not.'), 'Leave a deck on the bar first.');
+    await answers(button('Copy your code'), 'Code copied. Give it to someone who owes you.');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(room.referral_code);
+    await answers(button('Cash a referral'), 'That is not a code.');
+    // Said on one tab, gone on the next.
+    await dialog.getByRole('tab', { name: 'Brawls' }).click();
+    await expect(dialog.getByText('That is not a code.')).toHaveCount(0);
+  });
+}
+
+// Three reasons in a row under a pal's name were three reports, one press each.
+test('a report on a pal takes a reason and a Send, and the answer is in sight', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await boot(page);
+  const filed = [];
+  await page.route('**/rest/v1/rpc/report_player', (route) => {
+    filed.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true } });
+  });
+  const dialog = await openRoom(page);
+  await dialog.getByRole('button', { name: /DreadBear/ }).click();
+  const report = dialog.getByRole('button', { name: 'Report them' });
+  await report.click();
+  const reasons = dialog.getByRole('group', { name: 'Report them' });
+  const send = reasons.getByRole('button', { name: 'Send the report' });
+  await expect(send).toBeDisabled();
+  // Unlit, or it is a lit button that does nothing.
+  await expect(send).toHaveCSS('opacity', '0.5');
+  await reasons.getByRole('button', { name: 'Their name is a problem' }).click();
+  expect(filed).toEqual([]);
+  await send.click();
+  await expect.poll(() => filed.length).toBe(1);
+  await expect(reasons).toHaveCount(0);
+  await expect(report).toBeFocused();
+  await expect(dialog.getByRole('status').getByText('The bar has it. They do not get a copy.', { exact: true })).toBeInViewport({ ratio: 1 });
+});
+
 // A block used to be one press with no way back. It takes two now, and a
 // server that has list_blocked_players shows who is blocked with an Unblock
 // beside each. The suite's catch-all answers every RPC it was not told about

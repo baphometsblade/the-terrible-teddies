@@ -2387,6 +2387,161 @@ BEGIN
 END $$;
 SQL
 
+echo "==> Asserting pack repeats: a card the account holds sells back, whoever dealt it"
+"${PSQL[@]}" <<'SQL'
+-- One pack for one player, as that player.
+CREATE FUNCTION pg_temp.open_pack(p_uid UUID, p_nonce TEXT) RETURNS JSONB LANGUAGE plpgsql AS $$
+DECLARE v_row JSONB;
+BEGIN
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', p_uid::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_row := public.settle_pack_open(p_nonce, 'regular');
+  EXECUTE 'RESET ROLE';
+  RETURN v_row;
+END $$;
+-- Deals every pack from one card, a common (15 coins sold back).
+CREATE FUNCTION pg_temp.deal_only(p_id TEXT) RETURNS VOID LANGUAGE sql AS $$
+  UPDATE public.pack_catalog SET rarity = CASE WHEN id = p_id THEN 'common' ELSE 'epic' END;
+$$;
+
+DO $$
+DECLARE
+  v_new    UUID := '5c5c5c5c-0001-4c5c-8c5c-5c5c5c5c5c01';
+  v_saved  UUID := '5c5c5c5c-0002-4c5c-8c5c-5c5c5c5c5c02';
+  v_unwal  UUID := '5c5c5c5c-0003-4c5c-8c5c-5c5c5c5c5c03';
+  v_odd    UUID := '5c5c5c5c-0004-4c5c-8c5c-5c5c5c5c5c04';
+  v_full   UUID := '5c5c5c5c-0005-4c5c-8c5c-5c5c5c5c5c05';
+  v_row    JSONB;
+  v_again  JSONB;
+  v_id     TEXT;
+  v_shape  JSONB;
+  v_n      INTEGER;
+  v_i      INTEGER := 0;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_new), (v_saved), (v_unwal), (v_odd), (v_full) ON CONFLICT DO NOTHING;
+  CREATE TEMP TABLE rep_cat_bak AS SELECT id, rarity FROM public.pack_catalog;
+  CREATE TEMP TABLE rep_odds_bak AS SELECT rarity, weight FROM public.pack_odds;
+  UPDATE public.pack_odds SET weight = CASE WHEN rarity = 'common' THEN 100 ELSE 0 END;
+
+  IF has_function_privilege('anon', 'public.settle_pack_open(text, text)', 'EXECUTE')
+     OR NOT has_function_privilege('authenticated', 'public.settle_pack_open(text, text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'settle_pack_open lost its grants';
+  END IF;
+
+  -- The starting deck, on an account that has saved nothing yet: all five
+  -- copies sell, and the ledger still takes the card once.
+  PERFORM pg_temp.deal_only('1');
+  v_row := pg_temp.open_pack(v_new, 'repeat-starter-1');
+  IF v_row->'card_ids' <> '["1", "1", "1", "1", "1"]'::jsonb THEN
+    RAISE EXCEPTION 'the pack was not all card 1: %', v_row;
+  END IF;
+  IF (v_row->>'coins')::int <> 75 OR v_row->'kept_ids' <> '[]'::jsonb OR (v_row->>'bonus')::int <> 0 THEN
+    RAISE EXCEPTION 'five copies of a starting card should sell for 75 and be kept by nobody: %', v_row;
+  END IF;
+  SELECT count(*) INTO v_n FROM public.pack_owned WHERE user_id = v_new AND card_id = '1';
+  IF v_n <> 1 THEN RAISE EXCEPTION 'the ledger holds the starting card % times', v_n; END IF;
+
+  -- A card the account does not hold is new once, and pays for its repeats.
+  PERFORM pg_temp.deal_only('7');
+  v_row := pg_temp.open_pack(v_new, 'repeat-new-1');
+  IF (v_row->>'coins')::int <> 60 OR v_row->'kept_ids' <> '["7"]'::jsonb THEN
+    RAISE EXCEPTION 'a new card and four repeats should be 60 coins and one card: %', v_row;
+  END IF;
+  v_row := pg_temp.open_pack(v_new, 'repeat-new-2');
+  IF (v_row->>'coins')::int <> 75 OR v_row->'kept_ids' <> '[]'::jsonb THEN
+    RAISE EXCEPTION 'the same card again should be 75 coins: %', v_row;
+  END IF;
+
+  -- The sixth pack: the bonus is in the coins, named, and named the same when
+  -- the answer is asked for again.
+  PERFORM pg_temp.open_pack(v_new, 'repeat-new-4');
+  PERFORM pg_temp.open_pack(v_new, 'repeat-new-5');
+  v_row := pg_temp.open_pack(v_new, 'repeat-new-6');
+  IF (v_row->>'coins')::int <> 147 OR (v_row->>'bonus')::int <> 72 THEN
+    RAISE EXCEPTION 'the sixth pack should be 75 sold and 72 on the house: %', v_row;
+  END IF;
+  v_again := pg_temp.open_pack(v_new, 'repeat-new-6');
+  IF (v_again->>'replay')::boolean IS NOT TRUE OR (v_again - 'replay') <> (v_row - 'replay') THEN
+    RAISE EXCEPTION 'a replay answered % for %', v_again, v_row;
+  END IF;
+  -- A receipt from before the column says so, and the page works it out.
+  UPDATE public.pack_receipts SET bonus = NULL WHERE user_id = v_new AND nonce = 'repeat-new-6';
+  v_again := pg_temp.open_pack(v_new, 'repeat-new-6');
+  IF v_again->'bonus' <> 'null'::jsonb OR (v_again->>'coins')::int <> 147 THEN
+    RAISE EXCEPTION 'an old receipt answered %', v_again;
+  END IF;
+
+  -- A card the accepted save holds, as the number the game writes. The stored
+  -- save is not asked where there is a wallet.
+  INSERT INTO public.economy_wallet (user_id, accepted) VALUES (v_saved, '{"ownedCards": [1, 7, "xm-santa"]}');
+  INSERT INTO public.player_saves (user_id, save, rev) VALUES (v_saved, '{"ownedCards": [1, 7, 8]}', 1);
+  v_row := pg_temp.open_pack(v_saved, 'repeat-saved-1');
+  IF (v_row->>'coins')::int <> 75 OR v_row->'kept_ids' <> '[]'::jsonb THEN
+    RAISE EXCEPTION 'a card the save holds should sell: %', v_row;
+  END IF;
+  -- What a forged list is worth: the one sell-back, once. The next pack of the
+  -- card pays what it pays an account that never saved it.
+  v_row := pg_temp.open_pack(v_saved, 'repeat-saved-2');
+  IF (v_row->>'coins')::int <> 75 THEN
+    RAISE EXCEPTION 'a saved card paid twice for being saved: %', v_row;
+  END IF;
+  PERFORM pg_temp.deal_only('8');
+  v_row := pg_temp.open_pack(v_saved, 'repeat-saved-3');
+  IF v_row->'kept_ids' <> '["8"]'::jsonb THEN
+    RAISE EXCEPTION 'the stored save was read over the accepted one: %', v_row;
+  END IF;
+  SELECT count(*) INTO v_n FROM public.pack_owned WHERE user_id = v_saved;
+  IF v_n <> 2 THEN RAISE EXCEPTION 'two cards were dealt and the ledger holds %', v_n; END IF;
+
+  -- The day's tally still halves what is sold past 1,700.
+  UPDATE public.pack_wallet SET sellback_coins = 1700 WHERE user_id = v_saved;
+  v_row := pg_temp.open_pack(v_saved, 'repeat-saved-4');
+  IF (v_row->>'coins')::int <> 35 THEN
+    RAISE EXCEPTION 'past the day''s 1,700 five commons should sell for 7 each: %', v_row;
+  END IF;
+
+  -- No wallet row: the stored save answers.
+  INSERT INTO public.player_saves (user_id, save, rev) VALUES (v_unwal, '{"ownedCards": [8]}', 1);
+  v_row := pg_temp.open_pack(v_unwal, 'repeat-stored-1');
+  IF v_row->'kept_ids' <> '[]'::jsonb OR (v_row->>'coins')::int <> 75 THEN
+    RAISE EXCEPTION 'a card the stored save holds should sell: %', v_row;
+  END IF;
+
+  -- A save with no list of cards in it is no reason to refuse a pack.
+  INSERT INTO public.economy_wallet (user_id, accepted) VALUES (v_odd, '{}');
+  FOREACH v_shape IN ARRAY ARRAY['{}', '{"ownedCards": "7"}', '{"ownedCards": {"7": 1}}', '{"ownedCards": [null, {"a": 1}]}', '[]', 'null']::jsonb[] LOOP
+    v_i := v_i + 1;
+    UPDATE public.economy_wallet SET accepted = v_shape WHERE user_id = v_odd;
+    DELETE FROM public.pack_owned WHERE user_id = v_odd;
+    v_row := pg_temp.open_pack(v_odd, 'repeat-odd-' || v_i);
+    IF v_row->'kept_ids' <> '["8"]'::jsonb THEN
+      RAISE EXCEPTION 'a save of % answered %', v_shape, v_row;
+    END IF;
+  END LOOP;
+
+  -- A full binder takes nothing in, held or not.
+  INSERT INTO public.pack_owned (user_id, card_id)
+  SELECT v_full, id FROM public.pack_catalog WHERE id NOT IN ('1', '8') ORDER BY id LIMIT 36;
+  FOREACH v_id IN ARRAY ARRAY['1', '8'] LOOP
+    PERFORM pg_temp.deal_only(v_id);
+    v_row := pg_temp.open_pack(v_full, 'repeat-full-' || v_id);
+    IF v_row->'kept_ids' <> '[]'::jsonb OR (v_row->>'coins')::int <> 75 THEN
+      RAISE EXCEPTION 'a full binder answered % for card %', v_row, v_id;
+    END IF;
+  END LOOP;
+  SELECT count(*) INTO v_n FROM public.pack_owned WHERE user_id = v_full;
+  IF v_n <> 36 THEN RAISE EXCEPTION 'the full binder grew to %', v_n; END IF;
+
+  UPDATE public.pack_catalog c SET rarity = b.rarity FROM rep_cat_bak b WHERE c.id = b.id;
+  UPDATE public.pack_odds o SET weight = b.weight FROM rep_odds_bak b WHERE o.rarity = b.rarity;
+  DROP TABLE rep_cat_bak;
+  DROP TABLE rep_odds_bak;
+  DELETE FROM auth.users WHERE id IN (v_new, v_saved, v_unwal, v_odd, v_full);
+  RAISE NOTICE 'pack repeat assertions passed';
+END $$;
+SQL
+
 echo "==> Asserting card seasons: clients get the server clock, not their own"
 "${PSQL[@]}" <<'SQL'
 DO $$
