@@ -281,13 +281,23 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
     await refresh();
   });
 
+  // The card as it stands, with its picture. A standing or a receipt that comes
+  // in while a press waits draws the card again, and that one is waited for.
+  const cardAsDrawn = async () => {
+    let work;
+    do {
+      work = paintRef.current;
+      await work;
+    } while (work !== paintRef.current);
+    return { spec: specRef.current, blob: blobRef.current };
+  };
+
   // The sheet when the browser has one; without, the card's line and its
   // link are copied (shareOrCopy), and only when that fails too is the image
   // saved instead. Counted (with consent) as a ladder share: how it went,
   // never the words.
   const onShare = () => run(async () => {
-    const spec = specRef.current;
-    const blob = blobRef.current || await paintRef.current;
+    const { spec, blob } = await cardAsDrawn();
     if (!spec || !blob) { setNotice('The card could not be drawn.'); return; }
     const how = await shareOrCopy(blob, spec);
     trackProduct('share', { surface: 'ladder', outcome: how });
@@ -301,8 +311,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
   });
 
   const onSave = () => run(async () => {
-    const spec = specRef.current;
-    const blob = blobRef.current || await paintRef.current;
+    const { spec, blob } = await cardAsDrawn();
     if (!spec || !blob) { setNotice('The card could not be drawn.'); return; }
     saveBlob(blob, spec.fileName);
     setNotice('Press and hold the card if it did not save.');

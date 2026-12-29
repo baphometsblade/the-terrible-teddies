@@ -5,7 +5,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { trackProduct } from '@/lib/productEvents';
 import { loadReplay, shareReplay, starReplay, unshareReplay } from '@/lib/replay/client';
-import { copyText, SHARE_NOTES } from '@/lib/social/victoryCard';
+import { copyText, paintedCard, SHARE_NOTES } from '@/lib/social/victoryCard';
 import PullShare from './PullShare';
 import NightlyShare from './NightlyShare';
 import ReplayPlayer from './ReplayPlayer';
@@ -22,6 +22,7 @@ vi.mock('@/lib/replay/codec', () => ({ playLog: () => ({ ok: false, error: 'walk
 vi.mock('@/lib/social/victoryCard', async (importOriginal) => ({
   ...(await importOriginal()),
   copyText: vi.fn(() => Promise.resolve(true)),
+  paintedCard: vi.fn(() => Promise.resolve(null)),
 }));
 
 let host;
@@ -94,6 +95,47 @@ describe('a Nightly share', () => {
   it('is not there for a night with no result', async () => {
     await render(<NightlyShare {...sat} dailyResult={null} />);
     expect(host.querySelector('button')).toBeNull();
+  });
+});
+
+// The type and the bear are fetched for the picture, so a press can beat it by a
+// moment. It waits that moment, and no longer: a browser counts the tap as the
+// player's for only so long, and refuses the sheet after.
+describe('a share pressed before its picture is drawn', () => {
+  const sat = { nightKey: '2026-12-08', dailyKey: '2026-12-08', dailyResult: 'win', dailyStreak: 3, dailyBest: 3 };
+  let arrive;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.mocked(paintedCard).mockImplementationOnce(() => new Promise((resolve) => { arrive = resolve; }));
+    navigator.canShare = () => true;
+    navigator.share = vi.fn(() => Promise.resolve());
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    delete navigator.canShare;
+  });
+
+  it.each([
+    ['a pull', <PullShare key="pull" cards={[{ rarity: 'rare' }]} />],
+    ['a Nightly', <NightlyShare key="nightly" {...sat} />],
+  ])('sends the picture of %s once it is there', async (_what, element) => {
+    await render(element);
+    await press('Share');
+    expect(navigator.share).not.toHaveBeenCalled();
+    await act(async () => { arrive(new Blob(['drawn'], { type: 'image/png' })); });
+    expect(navigator.share).toHaveBeenCalledTimes(1);
+    expect(navigator.share.mock.calls[0][0].files).toHaveLength(1);
+  });
+
+  it.each([
+    ['a pull', <PullShare key="pull" cards={[{ rarity: 'rare' }]} />],
+    ['a Nightly', <NightlyShare key="nightly" {...sat} />],
+  ])('sends the words of %s when the picture does not come within the second', async (_what, element) => {
+    await render(element);
+    await press('Share');
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(navigator.share).toHaveBeenCalledTimes(1);
+    expect(navigator.share.mock.calls[0][0].files).toBeUndefined();
   });
 });
 

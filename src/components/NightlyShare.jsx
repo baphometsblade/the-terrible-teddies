@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Share2 } from 'lucide-react';
 import { ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { trackProduct } from '@/lib/productEvents';
-import { paintedCard, SHARE_NOTES } from '@/lib/social/victoryCard';
+import { inTime, paintedCard, SHARE_NOTES } from '@/lib/social/victoryCard';
 import {
   drawNightlyCard, nightlySpecFor, shareNightly, NIGHTLY_SHARE,
 } from '@/lib/social/nightlyShare';
@@ -13,7 +13,8 @@ import {
 // renders nothing for a night with no result booked.
 //
 // The card is drawn as soon as the night is known, so the tap can call the
-// share sheet while the browser still counts it as the player's gesture.
+// share sheet while the browser still counts it as the player's gesture; a tap
+// that beats the drawing waits for it only a moment (inTime).
 // With `onNote` the caller prints the confirmation (the result panel keeps it
 // out of its row of buttons); without, it is printed under the button.
 const NightlyShare = ({
@@ -24,16 +25,11 @@ const NightlyShare = ({
     [nightKey, dailyKey, dailyResult, dailyStreak, dailyBest, turn, health],
   );
   const [note, setNote] = useState('');
-  const prepared = useRef(null);
+  const painting = useRef(null);
   const busy = useRef(false);
 
   useEffect(() => {
-    let dead = false;
-    prepared.current = null;
-    paintedCard(drawNightlyCard, spec).then((blob) => {
-      if (!dead) prepared.current = blob;
-    });
-    return () => { dead = true; };
+    painting.current = paintedCard(drawNightlyCard, spec);
   }, [spec]);
 
   if (!spec) return null;
@@ -42,7 +38,7 @@ const NightlyShare = ({
     if (busy.current) return;
     busy.current = true;
     try {
-      const how = await shareNightly(spec, prepared.current);
+      const how = await shareNightly(spec, await inTime(painting.current));
       const said = SHARE_NOTES[how] || '';
       if (onNote) onNote(said);
       else setNote(said);

@@ -119,6 +119,17 @@ export async function paintedCard(draw, spec) {
   }
 }
 
+// A press can beat its picture by a moment: the bear and the type are fetched
+// first. It waits this long and then goes without, because a browser counts a
+// tap as the player's for only so long, and refuses the sheet after.
+const PRESS_WAIT_MS = 800;
+
+/** What a press sends: the card being painted, or null when it is not in time. */
+export const inTime = (work) => Promise.race([
+  work,
+  new Promise((resolve) => { setTimeout(() => resolve(null), PRESS_WAIT_MS); }),
+]);
+
 /**
  * Share the card. Files when the platform accepts them, text otherwise.
  * A cancelled sheet is 'dismissed', not a failure. 'download' means the

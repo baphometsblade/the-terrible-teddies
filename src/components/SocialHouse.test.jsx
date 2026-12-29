@@ -237,6 +237,26 @@ describe('the ladder card', () => {
     expect(await textOf(sent)).toBe(card().drawn.join('|'));
   });
 
+  // A fight's receipt can come in while the press waits. The card is drawn
+  // again for it, and that card is the one that goes.
+  it('sends the card as it was drawn again while the press waited', async () => {
+    const arrive = [];
+    const wait = () => new Promise((resolve) => { arrive.push(resolve); });
+    vi.mocked(shareInk).mockImplementationOnce(wait).mockImplementationOnce(wait);
+    standings.answers = [withDare];
+    await open();
+    await press('Show it off');
+    expect(shared).toHaveLength(0);
+
+    await open({ receipt: { ok: true, won: true, tier: 'House Trouble', rating: 1131, delta: 31, rival_name: 'DreadBear' } });
+    await act(async () => { arrive.forEach((resolve) => resolve(null)); });
+    await flush();
+    expect(status() ?? '').not.toBe('The card could not be drawn.');
+    expect(shared).toHaveLength(1);
+    expect(await textOf(shared[0].files[0])).toContain('1131');
+    expect(await textOf(shared[0].files[0])).toBe(card().drawn.join('|'));
+  });
+
   // Without a sheet the line and the dare go to the clipboard instead, and
   // the note says which link went.
   it('copies the dare it shows when there is no share sheet', async () => {
