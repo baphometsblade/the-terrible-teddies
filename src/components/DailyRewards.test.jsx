@@ -432,6 +432,22 @@ describe('Daily Rewards', () => {
     expect(get().lastSyncedGrantCoins).toBe(0);
   });
 
+  // A server whose streak is a day behind grants its week's bonus a day later.
+  it('pays the plaques on top of a grant that is over the row', async () => {
+    signIn();
+    useGameStore.setState({ claimedPlaques: ['plaque_10'] });
+    const plaques = plaqueBonus(['plaque_10']);
+    claimDailyBonus.mockResolvedValue({
+      ok: true, kind: 'daily', due: true, replay: false, period: '2026-06-17', coins: 300, purse: 300, streak: 7,
+    });
+    render();
+    await act(async () => { await import('@/lib/coinGrantClient'); });
+    act(() => button('Claim').click());
+    await flush();
+    expect(get().coins).toBe(300 + plaques);
+    expect(get().lastSyncedGrantCoins).toBe(300);
+  });
+
   it('gives a late answer to nobody else', async () => {
     signIn();
     useGameStore.setState({ ownerUserId: 'user-a' });

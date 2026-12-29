@@ -421,18 +421,18 @@ const DailyRewards = ({ onClose }) => {
       late(await asked);
     }
   };
-  // What the server granted over what this claim paid, added to the save. Its
-  // purse is noted either way, so the same coins are not paid by the next one;
-  // with no word from it, `table` (the claim's coins that it would have granted)
-  // is noted instead, and a late answer has only what is over that to add.
-  const topUp = (server, kind, owner, { already = 0, table = 0 } = {}) => {
+  // What the server granted over `table`, the part of this claim that it grants
+  // too, added to the save. Its purse is noted either way, so the same coins are
+  // not paid by the next one; with no word from it, `table` is noted instead,
+  // and a late answer has only what is over that to add.
+  const topUp = (server, kind, owner, { table = 0 } = {}) => {
     if (server?.unanswered) {
       useGameStore.getState().noteGrantUnheard(table);
       return 0;
     }
     const purse = parseCoinGrant(server, kind)?.purse;
     if (purse == null) return 0;
-    return useGameStore.getState().reconcileCoinGrants(purse, owner, { already });
+    return useGameStore.getState().reconcileCoinGrants(purse, owner, { already: table });
   };
   // No session: the local table, as before. A session shows the claimed panel
   // at the tap, then asks the server. An explicit refusal takes the picture
@@ -474,7 +474,7 @@ const DailyRewards = ({ onClose }) => {
       const table = paid.coins - paid.plaqueCoins - paid.substitutedCards * DAILY_CARD_SUBSTITUTE;
       settleClaim({
         ...paid,
-        coins: paid.coins + topUp(server, 'daily', owner, { already: paid.coins, table }),
+        coins: paid.coins + topUp(server, 'daily', owner, { table }),
       }, { keepLine: true });
     }, (server) => {
       if (paid && heldBy(owner)) topUp(server, 'daily', owner);
@@ -498,7 +498,7 @@ const DailyRewards = ({ onClose }) => {
     askTheHouse((m) => m.claimMorningBonus(), (server) => {
       if (!heldBy(owner)) return;
       paid = pay();
-      if (paid) topUp(server, 'morning', owner, { already: paid.coins, table: paid.coins });
+      if (paid) topUp(server, 'morning', owner, { table: paid.coins });
     }, (server) => {
       if (paid && heldBy(owner)) topUp(server, 'morning', owner);
     });

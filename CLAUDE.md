@@ -1332,8 +1332,8 @@ Rules on the client side of the money:
   receipt's coins are one figure, and `splitPackCoins` (`src/lib/packEconomy.js`)
   says how much was sold and how much was the sixth pack's bonus, working it out
   where the receipt has no `bonus` (an older server). The ledger outlives Reset All
-  Progress, so on a save that has been reset (`resetCount`) `applyServerPack` takes
-  a card the page does not hold as new while the binder has room, and not its coins.
+  Progress and a switch to a backup save, so `applyServerPack` takes a card the page
+  does not hold as new while the binder has room, and not its coins.
 - **`src/lib/battlePass.js`** is the reward table and its arithmetic, a data
   module with no store import (so the store can import it): the menu badges its
   tile from it on the boot path, the store delivers from it, Card Packs and the

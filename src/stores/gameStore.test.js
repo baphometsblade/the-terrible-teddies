@@ -837,16 +837,18 @@ describe('openCardPack atomicity', () => {
     expect(again.dupeCoins).toBe(coins + price(72));
   });
 
-  it('keeps a full binder full after a reset, and takes the receipt at its word before one', () => {
+  it('keeps a full binder full, and gives a card the page has not got in place of its coins', () => {
     const sold = { card_ids: ['70'], kept_ids: [], coins: 15, bonus: 0, pity: 0 };
     const full = ALL_CARDS.filter((card) => card.id !== 70).slice(0, 36).map((card) => card.id);
     useGameStore.setState({ ownedCards: full, resetCount: 1, totalWins: 0, storageUnlocked: false, coins: 0, cardPacks: 1 });
     expect(get().applyServerPack('regular', sold)).toMatchObject({ cards: [{ id: 70, isNew: false }], dupeCoins: 15 });
     expect(get().ownedCards).toEqual(full);
 
+    // Never reset: the save was switched for a backup that lacks the card.
     useGameStore.setState({ ownedCards: [1], resetCount: 0, coins: 0, cardPacks: 1 });
-    expect(get().applyServerPack('regular', sold)).toMatchObject({ cards: [{ id: 70, isNew: false }], dupeCoins: 15 });
-    expect(get().ownedCards).toEqual([1]);
+    expect(get().applyServerPack('regular', sold)).toMatchObject({ cards: [{ id: 70, isNew: true }], dupeCoins: 0 });
+    expect(get().ownedCards).toEqual([1, 70]);
+    expect(get().coins).toBe(0);
   });
 
   it('two rapid opens of a single pack cannot both succeed (no negative counter)', () => {

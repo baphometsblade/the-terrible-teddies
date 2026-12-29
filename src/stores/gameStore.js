@@ -2339,12 +2339,11 @@ export const useGameStore = create(
         const keptIds = (Array.isArray(receipt.kept_ids) ? receipt.kept_ids : []).map((id) => String(id));
         const state = get();
         const owned = new Set(state.ownedCards);
-        // The account's ledger outlives a reset, so it calls every card the
-        // reset took off this page a repeat, and sells it. Here it is new
-        // again while the binder has room, and then its coins are not paid too.
-        const room = state.resetCount > 0
-          ? storageSlotsFor(state.totalWins || 0, state.storageUnlocked === true, ALL_CARDS.length)
-          : 0;
+        // The account's ledger outlives a reset and a switch to a backup save,
+        // so it calls a card this page has not got a repeat, and sells it. Here
+        // it is new while the binder has room, and then its coins are not paid
+        // too.
+        const room = storageSlotsFor(state.totalWins || 0, state.storageUnlocked === true, ALL_CARDS.length);
         let unsold = 0;
         const pulledCards = [];
         for (const id of ids) {
