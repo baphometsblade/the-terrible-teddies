@@ -1926,7 +1926,8 @@ one it queued with and the one an invite was made or taken up with, and picks by
 without one.
 
 A new request goes through `ask()` and `patiently()`. **A join, an accept or a
-leave that got no answer leaves the seat unknown** (`unsure`), so the screen keeps
+leave that got no answer, or a `server` one (`lost`: the stool is written before the
+answer is put together), leaves the seat unknown** (`unsure`), so the screen keeps
 asking for its status until something definite comes back, and sends a leave again;
 `claimed` counts as a held stool (`seated`). A ghost fight starts only from the
 queue screen, and only once the stool is confirmed given up. A live match does not
@@ -1945,7 +1946,8 @@ every 50 s (`QUEUE_HIDDEN_POLL_MS`; a browser holds a hidden tab's timers to the
 minute), and `timing.test.js` keeps `STOOL_STALE_MS` equal to the SQL's five
 minutes. A page that closes, or a screen taken down, in the queue sends a keepalive
 leave (`leaveOnTheWayOut`), which alone closes most of it on a database without the
-migration; nothing is sent about a match, which a reload comes back to, and a late
+migration (`cors` in `pvp.ts` lets the browser remember its preflight for ten
+minutes, because one that is quitting sends the leave only if it need not ask); nothing is sent about a match, which a reload comes back to, and a late
 leave touches only a `waiting` stool. Sitting down to an invite gives up both
 players' stools (`20261228130100`, and the client asks for its own on a database
 without it), or the friend's match would end in a stranger's.
@@ -1960,7 +1962,8 @@ so the engine is left alone and the emote is rationed), `server` (a failing
 `SERVER_LINE` from `src/lib/pvp/lines.js`; an uncaught throw is a 500
 `{ ok: false, error: 'server' }` with no message), `auth` (401: `_shared/jwt.ts`
 throws when neither the keys nor the auth server could be read, so an outage is
-`server`), and the open reasons `taken` and `busy` from `pvp_open_direct`.
+`server`; every function that calls it answers that throw itself, and `replay` asks
+only for a save), and the open reasons `taken` and `busy` from `pvp_open_direct`.
 
 What Sentry is told, and so what to search for: `pvp-rpc:<name>` is the
 database's own words from a failed `rpc()` (`pvp_close_orphans` reports under it
