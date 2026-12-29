@@ -71,9 +71,9 @@
   html:is([data-text="large"], [data-text="larger"]) [data-coach-aside] { display: none; }
 }
 @media (max-width: 389px) {
-  html:is([data-text="large"], [data-text="larger"]) .coach-bar { height: 3.75rem; }
-  html:is([data-text="large"], [data-text="larger"]) .coach-words { max-height: 3.5rem; }
-  html:is([data-text="large"], [data-text="larger"]) [data-coach-say] { line-height: 1.15rem; }
+  html:is([data-text="large"], [data-text="larger"]) .coach-bar { height: 3.5rem; }
+  html:is([data-text="large"], [data-text="larger"]) .coach-words { max-height: 3.25rem; }
+  html:is([data-text="large"], [data-text="larger"]) [data-coach-say] { line-height: 1rem; }
   html:is([data-text="large"], [data-text="larger"]) [data-coached] [aria-label="Battle actions"] { gap: 0.25rem; }
   html:is([data-text="large"], [data-text="larger"]) [data-coached] [data-coach-id] { padding-inline: 0.5rem; }
 }
