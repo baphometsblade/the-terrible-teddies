@@ -88,6 +88,14 @@ const PlayerStats = ({ onClose, onFight = null, session = null }) => {
   const [activeTab, setActiveTab] = useState('stats');
   const dialogRef = useDialog(onClose);
   const bodyRef = useRef(null);
+  const scrollRef = useRef(null);
+  const profileRef = useRef(null);
+  const closeRef = useRef(null);
+  // Below lg the profile scrolls away, and the tabs stop under Close. From
+  // then on they and Close's row need a floor for the list to pass under.
+  const [tabsUp, setTabsUp] = useState(false);
+  const pinnedAt = () => profileRef.current.offsetHeight - closeRef.current.offsetTop - closeRef.current.offsetHeight;
+  const onScroll = () => setTabsUp(scrollRef.current.scrollTop >= pinnedAt() - 1);
   const editButtonRef = useRef(null);
   const refocusEdit = useRef(false);
 
@@ -104,8 +112,12 @@ const PlayerStats = ({ onClose, onFight = null, session = null }) => {
 
   // Each tab opens at its top: both share one scroller, so without this the
   // achievements list opened wherever the statistics had been scrolled to.
+  // Below lg that scroller holds the profile too, so a player who has scrolled
+  // past it goes back to right under it, not up to the avatar again.
   useEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
+    const past = scrollRef.current;
+    if (past) past.scrollTop = Math.min(past.scrollTop, pinnedAt());
   }, [activeTab]);
 
   const xpForNext = getXPForNextLevel();
@@ -207,13 +219,13 @@ const PlayerStats = ({ onClose, onFight = null, session = null }) => {
       // both ends).
       className={`fixed inset-0 z-50 dialog-scrim flex items-start justify-center overflow-y-auto ${SCRIM_PAD}`}
     >
-      {/* Capped to the viewport, with the profile and the tabs pinned and only
-          the tab content scrolling, only where the screen is tall enough to
-          spare that. The pinned chrome is about 300px when the profile
-          stacks, so on a short screen — a landscape phone, or a laptop at
-          200% zoom (about 640x400) — a capped panel left the stats a window of
-          0-60px, and the rest could not be scrolled into view at all. Below
-          600px the panel takes its natural height instead and the scrim
+      {/* Capped to the viewport only where the screen is tall enough to spare
+          that. Inside it Close stays put and so, once they reach it, do the
+          tabs; the profile scrolls away over them. It was pinned too, and
+          it is about 300px when it stacks: half of a 360x740 phone, for as
+          long as the player read their fights through the other half. On a
+          short screen (a landscape phone, or a laptop at 200% zoom, about
+          640x400) the panel takes its natural height instead and the scrim
           scrolls the whole of it.
 
           From lg the panel is two columns: the player down the left, like the
@@ -232,6 +244,29 @@ const PlayerStats = ({ onClose, onFight = null, session = null }) => {
           className="pointer-events-none absolute inset-x-0 top-0 h-44 bg-[radial-gradient(ellipse_60%_90%_at_50%_0%,rgba(251,191,36,0.12),transparent_70%)] lg:right-auto lg:h-72 lg:w-[19.5rem] xl:w-[17rem] lg:bg-[radial-gradient(ellipse_80%_80%_at_50%_0%,rgba(251,191,36,0.16),transparent_70%)]"
         />
 
+        {/* First in the markup because it is pinned and what follows scrolls;
+            the dialog still opens on the name's edit button (data-autofocus). */}
+        <DialogClose ref={closeRef} label="Close stats" onClick={onClose} className="absolute right-4 top-4 z-20 sm:right-6" />
+
+        {/* What the profile leaves behind when it has scrolled away: whose file
+            this is, on Close's row. The tabs stop under the row, not in it,
+            because over a dialog a toast takes this corner (index.css) and it
+            may cover a name but not a control. Decoration: the heading is
+            still in the list. */}
+        {tabsUp && (
+          <p
+            aria-hidden="true"
+            data-stats-name=""
+            className="absolute inset-x-0 top-0 z-10 flex h-[3.75rem] items-center gap-2 bg-[var(--bar-rail)] pl-4 pr-[4.5rem] pt-4 sm:pl-6 sm:pr-20 lg:hidden"
+          >
+            <span className="min-w-0 truncate font-display text-lg font-extrabold leading-tight text-white">{playerName}</span>
+            <span className="shrink-0 text-xs font-semibold text-plush-200">Lv. {level}</span>
+          </p>
+        )}
+
+        {/* One scroller below lg. From lg it is no box at all, and the three
+            pieces in it are the grid's. */}
+        <div ref={scrollRef} onScroll={onScroll} data-stats-scroll="" className="relative min-h-0 flex-1 scroll-pt-36 overflow-y-auto lg:contents">
         {/* Profile. It stacks and centres, so the name — and the rename field,
             which needs room for twenty characters and a Save button — gets the
             full width rather than what is left beside the avatar and the
@@ -239,11 +274,8 @@ const PlayerStats = ({ onClose, onFight = null, session = null }) => {
             height now, and that put the pencil under a toast, which over a
             dialog takes the top left corner (index.css). From lg it is the
             left-hand column, and wider below xl for the same reason: the first
-            tab starts clear of where a toast ends. The close control comes
-            after it in the markup and sits in the panel's corner, so the
-            dialog's first focus still lands on the name's edit button, as it
-            did. */}
-        <div className="relative px-4 pb-4 pt-5 sm:px-6 lg:row-span-2 lg:flex lg:flex-col lg:overflow-y-auto lg:border-r lg:border-white/[0.06] lg:bg-night-950/25 lg:px-5 lg:pb-6">
+            tab starts clear of where a toast ends. */}
+        <div ref={profileRef} className="relative px-4 pt-5 sm:px-6 lg:row-span-2 lg:flex lg:flex-col lg:overflow-y-auto lg:border-r lg:border-white/[0.06] lg:bg-night-950/25 lg:px-5 lg:pb-6">
           <div className="flex flex-col items-center gap-3 text-center lg:flex-1">
             {/* From lg the avatar stands on its rung of the height chart,
                 which takes what height the column has to spare. On a short
@@ -315,6 +347,7 @@ const PlayerStats = ({ onClose, onFight = null, session = null }) => {
                   <button
                     ref={editButtonRef}
                     type="button"
+                    data-autofocus=""
                     // The field opens on the name the store holds now: the one
                     // it was last closed on can be stale (the account's save
                     // taken by the cloud sync, a refused name put back, a
@@ -368,11 +401,17 @@ const PlayerStats = ({ onClose, onFight = null, session = null }) => {
           </div>
 
         </div>
-        <DialogClose label="Close stats" onClick={onClose} className="absolute right-4 top-4 z-10 sm:right-6" />
 
         {/* Tabs: the segmented control's recessed well, the selected tab
-            raised out of it as a glass key with a lit brass lip. */}
-        <div className="relative px-4 pb-4 sm:px-6 lg:pr-20 lg:pt-4">
+            raised out of it as a glass key with a lit brass lip. Below lg they
+            stop under Close (3.75rem is its margin and its height) and never
+            change height: that would move the list under the finger that is
+            scrolling it. */}
+        <div
+          data-stats-tabs=""
+          className={`sticky top-[3.75rem] z-10 px-4 pb-2.5 pt-[1.125rem] sm:px-6 lg:relative lg:top-0 lg:pb-4 lg:pr-20 lg:pt-4 ${
+            tabsUp ? 'max-lg:bg-[var(--bar-rail)] max-lg:shadow-[0_10px_18px_-10px_rgba(0,0,0,0.9)]' : ''}`}
+        >
           {/* Equal halves where they fit, and never narrower than the tab's
               one line (flex-1 with min-w-fit): at 320 "Achievements" and its
               count need more than half the switch, so that segment takes it
@@ -420,15 +459,17 @@ const PlayerStats = ({ onClose, onFight = null, session = null }) => {
         </div>
 
         {/* Focusable, because neither tab's content holds a control: without a
-            tab stop a keyboard user could not scroll it. A plain element, so
-            its focus may be an (inset) ring. On a short screen the panel is
-            not capped, so this never overflows and the scrim scrolls instead. */}
+            tab stop a keyboard user could not scroll it (or, below lg, the
+            scroller it is in). A plain element, so its focus may be an (inset)
+            ring. On a short screen the panel is not capped, so nothing here
+            overflows and the scrim scrolls instead. Its own stacking context
+            (isolate), or a card's badges would show through the pinned tabs. */}
         <div
           ref={bodyRef}
           role="region"
           aria-label={activeTab === 'stats' ? 'Statistics' : 'Achievements'}
           tabIndex={0}
-          className="relative min-h-0 flex-1 overflow-y-auto border-t border-white/[0.06] px-4 pb-6 pt-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brass-300/70 sm:px-6"
+          className="relative isolate border-t border-white/[0.06] px-4 pb-6 pt-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brass-300/70 sm:px-6 lg:min-h-0 lg:overflow-y-auto"
         >
           {activeTab === 'stats' && (
             <div className="space-y-5">
@@ -499,6 +540,7 @@ const PlayerStats = ({ onClose, onFight = null, session = null }) => {
               <AchievementWall />
             </Section>
           )}
+        </div>
         </div>
       </motion.div>
       {backRoom && <BackRoom onClose={() => setBackRoom(false)} />}

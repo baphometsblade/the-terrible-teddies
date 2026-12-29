@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   FLOOR_BUTTON, FLOOR_DUE, FLOOR_KICKER, closesLine, floorClock, floorPacks, floorProgress, ownedOf, weightLine,
 } from './seasonFloorCopy';
+import { BUNDLED_SEASONS } from '@/data/seasonsCatalog';
 
 describe('the live season floor', () => {
   const lines = [
@@ -22,6 +23,13 @@ describe('the live season floor', () => {
       expect(line, line).not.toMatch(/!/);
       expect(line, line).not.toMatch(/\d+(\.\d+)?%/);
     }
+  });
+
+  // The heading beside it is the season's name: a button that repeats it does
+  // not say what a press does.
+  it('says what the button does, not the name over it again', () => {
+    for (const season of BUNDLED_SEASONS) expect(FLOOR_BUTTON.toLowerCase()).not.toBe(season.name.toLowerCase());
+    expect(FLOOR_BUTTON).toMatch(/^(See|Meet|Read|Look)\b/);
   });
 
   it('counts the list from the cards actually held', () => {

@@ -79,7 +79,8 @@ data drift apart silently while code keeps compiling. Each derives what it
 expects from the live tables rather than restating a number, so retuning the
 game fails the build until the copy is retuned with it:
 `Tutorial.test.js` (the tutorial must name every ability a card can actually
-carry), `shopCopy.test.js` (no advertising exclusivity the pack pool does not
+carry), `abilityNames.test.jsx` (an ability is said by the word its card prints,
+`ABILITY_LABELS`, never by the engine's key), `shopCopy.test.js` (no advertising exclusivity the pack pool does not
 enforce; BEST VALUE must sit on the cheapest tier; no hand-written odds — the
 store files are scanned, and every odds percentage on a rendered store screen
 must come from `PACK_ODDS`), `cosmetics.test.js` (every `exclusive` the Battle
@@ -146,6 +147,9 @@ probes of what the first, `record_pack_win` and `sync_battle_result` contain); i
 never touches the three claims, whose grants only the text matches of
 `coinGrantSql.test.js` hold.
 
+For what a player reads on a control: `Settings.labels.test.jsx` (each of
+Settings' controls is named for what it does, and the choice that is in shows).
+
 For Social and Push: `social/hiddenCharacters.test.js`, `AccountData.test.jsx`,
 `social/refusalCopy.test.js`, `accountData.test.js` and
 `social/inviteNotice.test.js` (Social identity and data export);
@@ -158,7 +162,7 @@ to the SQL it describes. A test is the only gate for a claim a document makes:
 when a document and a table disagree, the fix goes in the same change as the test
 that would have caught it.
 
-End-to-end tests (`npm run test:e2e`, Playwright, `e2e/`; 37 specs, list them
+End-to-end tests (`npm run test:e2e`, Playwright, `e2e/`; 38 specs, list them
 with `ls e2e/*.spec.js`) boot the real app hermetically (fake session seeded in
 localStorage, the fake Supabase project and PostHog stubbed or aborted; the
 shared boot lives in `e2e/helpers/session.js`, whose context fixture also seeds
@@ -181,7 +185,7 @@ installed iPhone's status bar), `targets` (every control a finger can meet is
 between screens, the loader hand-off). The rest are named for the feature they
 exercise (`social`, `friends`, `pub-brawl`, `replay`, `nightly`, `party-door`,
 `practice`, `retention`, `season-banner`, `season-live`, `back-room`,
-`combat-feel`, `card-art`, `house-rules`, `achievements`, `menu` (no hole in a row of tiles from 320 to
+`combat-feel`, `result-panel`, `card-art`, `house-rules`, `achievements`, `menu` (no hole in a row of tiles from 320 to
 1920, every line the Tonight strip can say measured at 320, each item gone once
 done), `house-reward` (a fight dealt
 from the server's ticket: the request it sends, a round told in the log and
@@ -780,8 +784,7 @@ with no user gesture (Daily Rewards by itself) may not hold Back in Chrome,
 which skips such entries.
 
 `useDialog(onClose)` is the dialog contract: focus in on open (the first
-control, or the one marked `data-autofocus` — the result panel's upsell sat
-above Play Again), Tab trapped, Escape and Back to the top dialog only, focus
+control, or the one marked `data-autofocus`, as Play Again is), Tab trapped, Escape and Back to the top dialog only, focus
 restored on close, and `html[data-dialog]` set while any is open (index.css
 moves toasts off the dialog's controls). `src/lib/screenFocus.js`'s
 `focusWhenReady` does the same between screens: onto the new screen's `h1`
@@ -914,7 +917,10 @@ step bar at 320 is the highest), which is why App titles a season's delivery
 has to be measured against `e2e/meta-screens.spec.js`. Escape over a dialog
 closes the dialog only and the toast plays on (`leaveEscapeToDialog` in
 toaster.jsx); a toast reached with F8 takes Escape itself, and the focus goes
-back where F8 took it from. On the
+back where F8 took it from. Over a battle's result (`html[data-result]`) that
+corner is the headline, so below 1136px the toast stands on the panel's foot,
+while the result is the only dialog open: `html[data-dialog]` is the count of open
+dialogs, and a replay over the result puts the toast back in the corner. On the
 battle board toasts sit on the measured centre line on phones and in the log
 column from md (see Battle System); on the Deck Builder
 (`html[data-screen="deck"]`) they lift clear of the deck bar between sm and
@@ -1347,7 +1353,9 @@ Rules on the client side of the money:
   band; the menu chip reads "<rank> · N wins"; the result panel shows the
   promotion line too, because that is where most level-ups happen. From lg Player
   Stats stands the avatar on its rank's mark of a height chart
-  (`stats/HeightChart.jsx`, aria-hidden). The ten rungs run from level 1 to 14
+  (`stats/HeightChart.jsx`, aria-hidden). Below lg the whole of Player Stats is one
+  scroller: the profile goes, and the tabs stop under Close's row, clear of where a
+  toast comes in. The ten rungs run from level 1 to 14
   (about 775 wins): a level takes half as much XP again as the last, and the
   curve is mirrored in SQL, so nothing above 14 is reachable. A retune may only
   lower a rung, plaque, level reward or level achievement, never raise one
@@ -1426,7 +1434,8 @@ Rules on the client side of the money:
   (`menuLines.js`) is the tiles, their order and their headings; every group has
   to fill its own rows (two of four tiles, one of three), `menuLines.test.js`
   fails on a count that leaves a hole, and the arrow keys follow the rows as drawn
-  (`menuRows` and `neighborInRows` in `menuKeys.js`).
+  (`menuRows` and `neighborInRows` in `menuKeys.js`). Battle is the menu's one brass
+  button: a header control with something waiting wears `.trim-brass`, as a tile does.
 - **The Deck Builder's tools.** `src/lib/deckTools.js` is pure: `dealDeck({ pool,
   style, keep })` deals a legal ten in one of three styles or completes `keep`,
   and the same cards always deal the same deck, so a tile in `deck/DealDialog.jsx`
@@ -1990,7 +1999,10 @@ dotted leaders (a screen reader hears "Damage dealt, 31"), "Battle Rewards" kept
 visible text under an aria-hidden "THE TAB", Chuck's running bill read from the
 store's `totalDamageDealt` (no new field), the level bar, level-up row (with the
 house-rank promotion line) and Battle Pass tier line as before, and one footer;
-the four stat rows go sr-only below 700px tall so Play Again stays in reach.
+the four stat rows go sr-only below 700px tall. The panel (`GameBoard/ResultPanel.jsx`)
+opens on its headline and scrolls under a foot that stays put, where Play Again
+and the way out are: nothing scrolls it as it opens, and `result-panel.spec.js`
+holds the headline and both buttons on screen at every phone size.
 Result copy is picked **once when the game ends** and kept in a ref
 (`pickResultCopy`), never re-rolled by a render. The enlarged `CardPreview`
 shows the card's flavor line through `FlavorLine` (aria-hidden like the rest of
@@ -2270,6 +2282,19 @@ conceded as a loss. A ticket already open when a deck is taken off the bar keeps
 the deck it was dealt (the snapshot is on the match).
 
 ### Replays and sharing
+
+**The pictures a player can send** (the ladder card, the pull, the Nightly:
+`victoryCard.js`, `pullShare.js`, `nightlyShare.js` in `src/lib/social/`) are one
+frame, `shareFrame.js`: felt, brass rim, the wordmark and one of the front page's
+drawn bears, never card art, because a stranger sees them. A canvas asks for no
+font and draws the next face along, so every draw waits for `shareInk` (Baloo 2's
+two weights and the bear, 3 s at most; `paintedCard` does both), and a missing bear
+is the mark from the back of a card. A press that beats the picture waits for it:
+800 ms for the pull and the Nightly (`inTime`; the words go alone after that, while
+the tap still opens the sheet), and as long as the drawing takes on the ladder. It
+reads no classes either:
+`shareFrame.test.js` holds its colours to tailwind.config.js and index.css. The
+bears are JSX, so `shareBear.jsx` is a lazy chunk of its own.
 
 A night is a stored replay; **kept** means starred or shared in any way. A
 player keeps at most 50 (the 51st star or share answers `full`; a night already
@@ -2772,8 +2797,9 @@ asks for the shell and the game together): `GameShell` 6.37 / 2.59 and `App`
 On demand: `GameBoard` (Howler inside) 204.15 / 69.84, `TheDoor` 7.03 / 3.15
 (only a device with no answer), `SocialHouse` 46.35 / 13.70, `Shop` 35.15 /
 11.37, `Settings` 31.19 / 10.27, `PubBrawl` 76.03 / 25.85,
-`DeckBuilder` 48.20 / 15.86, `BackRoom` 40.46 / 13.43, `LandingTour` 31.81 / 9.53
-(a device on the front page), `PurchaseSuccess`
+`DeckBuilder` 48.20 / 15.86, `BackRoom` 40.46 / 13.43, `LandingTour` 17.73 / 5.47
+(a device on the front page) with `bears` 14.25 / 4.38 (which the pictures a player
+sends ask for too), `PurchaseSuccess`
 12.94 / 4.52, `cloudSave` 20.72 / 7.98, `effects` 10.67 / 4.28, the push client
 5.19 / 2.20, `LegalPage` 6.01 / 2.57, `RealtimeClient` 57.29 / 16.89, `sentry`
 146.69 / 50.73, `web-vitals` 8.92 / 3.36 and `posthogClient` 227.13 / 75.80 (the

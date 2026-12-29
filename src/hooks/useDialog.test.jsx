@@ -46,6 +46,19 @@ describe('useDialog marks the page while a dialog is open', () => {
     render(null);
     expect(document.documentElement.hasAttribute('data-dialog')).toBe(false);
   });
+
+  it('counts them, so a rule for one dialog can stand down under another', () => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    const open = () => document.documentElement.getAttribute('data-dialog');
+    render(<Dialog name="Defeat" />);
+    expect(open()).toBe('1');
+    render(<><Dialog name="Defeat" /><Dialog name="Replay" /></>);
+    expect(open()).toBe('2');
+    render(<Dialog name="Defeat" />);
+    expect(open()).toBe('1');
+  });
 });
 
 // System Back closes the top dialog as Escape does, instead of leaving the

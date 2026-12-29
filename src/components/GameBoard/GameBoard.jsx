@@ -60,6 +60,7 @@ import { openReplay, saveReplay } from '@/lib/replay/client';
 import FlavorLine from '../FlavorLine';
 import LeaveBattleDialog from './LeaveBattleDialog';
 import BarTab, { REWARD_BEATS } from './BarTab';
+import ResultPanel from './ResultPanel';
 import { battlePassTier } from './battlePassTiers';
 import { placePreview, CARD_W, CAPTION_W, CAPTION_ROW_W } from './previewPlacement';
 import { lastCallDue, nearDeathDue } from './lastCall';
@@ -399,7 +400,7 @@ const Kbd = ({ children }) => (
  * when a mouse opened it: then the pointer can move onto it without it
  * closing (`onKeep`), and leaving it or clicking it closes it (`onDismiss`).
  */
-const CardPreview = ({
+export const CardPreview = ({
   card, placement, rules, flavor = '', keys, hoverable, dismissible, onKeep, onDismiss, costDelta = 0, attackDelta = 0, raisedNote = 'a Royal ally', cosmeticBorder = null, text = 1,
 }) => {
   const { place, x, y, w, h, zoom, layout } = placement;
@@ -427,7 +428,7 @@ const CardPreview = ({
           >
             {rules && (
               <>
-                <div className="label-caps text-brass-300">{card.ability}</div>
+                <div className="label-caps text-brass-300">{abilityLabel(card.ability)}</div>
                 <div className="mt-0.5 text-xs leading-snug text-plush-100">{rules}</div>
               </>
             )}
@@ -640,10 +641,12 @@ const GameOverDialog = ({ label, onEscape, children }) => {
       aria-label={label}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      // Scrolls, with the panel centred by my-auto rather than items-center:
-      // a centred flex item taller than its box overflows at both ends, and on
-      // a landscape phone that put Play Again and Menu out of reach.
-      className={`absolute inset-0 z-50 dialog-scrim flex items-start justify-center overflow-y-auto ${SCRIM_PAD}`}
+      // Fixed, not laid over the board: the board keeps at least 640px with a
+      // mouse and scrolls past that, and the panel's foot has to be on the
+      // screen, not on the board. The panel is never taller than this box
+      // (ResultPanel); my-auto rather than items-center all the same, because
+      // a centred flex item taller than its box overflows at both ends.
+      className={`fixed inset-0 z-50 dialog-scrim flex items-start justify-center overflow-y-auto ${SCRIM_PAD}`}
     >
       {children}
     </motion.div>
@@ -896,7 +899,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // with the line it has just shown.
   const [resultCopy, setResultCopy] = useState(null);
   const lastResultCopyRef = useRef(null);
-  const resultPanelRef = useRef(null);
   const settleResultCopy = useCallback((won, subline = null) => {
     const rival = brawlRef.current ? foeNameOf(brawlRef.current) : null;
     const copy = pickResultCopy(won, lastResultCopyRef.current, rival);
@@ -3854,42 +3856,90 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
             label={won ? 'Victory' : 'Defeat'}
             onEscape={() => onBackToMenu && onBackToMenu()}
           >
-            <motion.div
-              ref={resultPanelRef}
-              initial={{ scale: 0.85, y: 30 }}
-              animate={{ scale: 1, y: 0 }}
-              // useDialog focused Play Again as the panel arrived at 85% of its
-              // size, and the scroll that focus did was for a panel that is
-              // shorter than the one that has just settled: on a screen the
-              // Tab makes it taller than, the button was left half below the
-              // fold. Once the panel is its own size, bring it back into view
-              // (a no-op where it already is). A frame on, because with
-              // reduced motion the panel reaches its size on the frame after
-              // this callback.
-              onAnimationComplete={() => requestAnimationFrame(() => {
-                resultPanelRef.current?.querySelector('[data-autofocus]')?.scrollIntoView?.({ block: 'nearest' });
-              })}
-              className={`relative my-auto rounded-2xl px-6 py-7 [@media(max-height:880px)]:py-5 sm:px-8 text-center max-w-md w-full overflow-hidden dialog-panel ${won ? 'trim-brass' : ''}`}
+            <ResultPanel
+              won={won}
+              foot={(
+                <>
+                  <div className={`relative flex justify-center gap-3 ${practice ? 'flex-col' : ''}`}>
+                    {/* The dialog's first focus (useDialog's data-autofocus), so
+                        Enter plays again. The upsell above comes first in the
+                        DOM, and it used to take the focus for every player low
+                        on gems or packs: Enter left the battle for the Shop.
+                        Pressed from the keys, the focus goes on to the new game's
+                        End Turn: this button goes with the panel, and the focus
+                        went to the page. A ladder ticket is one result, so it
+                        has no Play Again: Menu takes the focus instead. A nightly
+                        sitting is the same: the tile says no rematch, and Play
+                        Again was a second fight the night had already closed.
+                        A practice hand's first focus is the sign-up that keeps the
+                        tab, or, with a sign-up waiting on its email, the way back
+                        to the panel that says to confirm it and sign in. */}
+                    {practice && onBackToMenu && (
+                      <button type="button" data-autofocus="" onClick={onBackToMenu} className={`${ACTION} btn-brass w-full`}>
+                        {signUpPending ? PRACTICE.keepPending : PRACTICE.keep}
+                      </button>
+                    )}
+                    {!brawl && !daily && (
+                      <button
+                        type="button"
+                        data-autofocus={practice ? undefined : ''}
+                        onClick={(e) => {
+                          if (viaKeys(e)) refocusRef.current = { kind: 'turn', from: e.currentTarget };
+                          // Whether a one-more line (oneMore.js) was up when the
+                          // player chose another fight: the measure of that line.
+                          trackProduct('play_again', { nudged: Boolean(oneMore), practice: Boolean(practice) });
+                          restartGame();
+                        }}
+                        className={`${ACTION} ${practice ? 'btn-glass w-full' : 'btn-brass min-w-[8rem]'}`}
+                      >
+                        Play Again
+                      </button>
+                    )}
+                    {onBackToMenu && !practice && (
+                      <button type="button" data-autofocus={brawl || daily ? '' : undefined} onClick={onBackToMenu} className={`${ACTION} btn-glass min-w-[6rem]`}>
+                        Menu
+                      </button>
+                    )}
+                    {/* A sat Nightly can be shown off: the date, the result in
+                        numbers and the streak, with a link to the front door
+                        (NightlyShare). Menu keeps the focus. */}
+                    {nightlyShareable && (
+                      <NightlyShare
+                        nightKey={daily.key}
+                        dailyKey={dailyKey}
+                        dailyResult={dailyResult}
+                        dailyStreak={dailyStreak}
+                        dailyBest={dailyBest}
+                        turn={turnCount}
+                        health={won ? playerHealth : 0}
+                        onNote={setNightlyNote}
+                        className={`${ACTION} btn-glass min-w-[6rem]`}
+                      />
+                    )}
+                  </div>
+                  {nightlyShareable && (
+                    <p
+                      role="status"
+                      data-share-note=""
+                      className={nightlyNote ? 'relative mt-3 text-center text-xs leading-snug text-plush-300' : 'sr-only'}
+                    >
+                      {nightlyNote}
+                    </p>
+                  )}
+                </>
+              )}
             >
-              {/* The light the medallion sits in: amber for a win, a cold
-                  wash for a loss. */}
-              <div
-                aria-hidden="true"
-                className={`absolute inset-x-0 top-0 h-48 pointer-events-none ${won
-                  ? 'bg-[radial-gradient(ellipse_60%_80%_at_50%_0%,rgba(251,191,36,0.28),transparent_70%)]'
-                  : 'bg-[radial-gradient(ellipse_60%_80%_at_50%_0%,rgba(129,140,248,0.16),transparent_70%)]'}`}
-              />
               <motion.div
                 animate={{ scale: [1, 1.15, 1], rotate: [0, 8, -8, 0] }}
                 transition={{ duration: 0.6 }}
-                className="relative mx-auto mb-4 h-20 w-20 rounded-full p-[3px] [@media(max-height:880px)]:mb-3 [@media(max-height:880px)]:h-16 [@media(max-height:880px)]:w-16"
+                className="relative mx-auto mb-4 h-20 w-20 rounded-full p-[3px] [@media(max-height:880px)]:mb-3 [@media(max-height:880px)]:h-16 [@media(max-height:880px)]:w-16 [@media(max-height:700px)]:mb-2 [@media(max-height:700px)]:h-12 [@media(max-height:700px)]:w-12 [@media(max-height:500px)]:hidden"
                 style={{ background: won ? RARITY_METAL.legendary : RARITY_METAL.common }}
                 aria-hidden="true"
               >
                 <div className="flex h-full w-full items-center justify-center rounded-full bg-night-900">
                   {won
-                    ? <Trophy className="h-9 w-9 text-brass-300" strokeWidth={1.75} />
-                    : <HeartCrack className="h-9 w-9 text-plush-300" strokeWidth={1.75} />}
+                    ? <Trophy className="h-9 w-9 text-brass-300 [@media(max-height:700px)]:h-6 [@media(max-height:700px)]:w-6" strokeWidth={1.75} />
+                    : <HeartCrack className="h-9 w-9 text-plush-300 [@media(max-height:700px)]:h-6 [@media(max-height:700px)]:w-6" strokeWidth={1.75} />}
                 </div>
               </motion.div>
               {/* The headline and the line under it come from the tables in
@@ -3914,19 +3964,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   footer (BarTab.jsx). It used to be two chips and a bar,
                   while a level-up paid 100 x the new level in coins without a
                   word. */}
-              {/* Neither for a brawl whose deck would not lock: nobody played
-                  it, and a tab of noughts pushed the line that says so off the
-                  top of a phone. */}
-              {!neverDealt && (
-                <>
-                  <NightSlip
-                    mvp={mvp}
-                    recap={recap}
-                    onWatch={keptNight && (() => openReplay(keptNight))}
-                  />
-                  <BarTab rewards={battleRewards} footer={resultCopy?.footer} ladder={Boolean(brawl)} />
-                </>
-              )}
+              {/* Neither this nor the night's account for a brawl whose deck
+                  would not lock: nobody played it, and a tab of noughts pushed
+                  the line that says so off the top of a phone. */}
+              {!neverDealt && <BarTab rewards={battleRewards} footer={resultCopy?.footer} ladder={Boolean(brawl)} />}
               {/* A practice hand has no shop. The line says what signing up
                   keeps: the packs counted from the live save, so it never
                   names one that is not there. A guest whose sign-up waits on
@@ -3942,15 +3983,33 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                 </p>
               )}
               {/* The nearest reward one more fight earns, picked once at the
-                  end (settleOneMore). Words only: Play Again keeps the focus.
-                  A whole-pixel line (leading-5, not snug's 19.25px): a
-                  fractional one left Play Again a quarter-pixel under the
-                  fold on a short screen, since the scroll that brings it
-                  into view lands on whole pixels. */}
+                  end (settleOneMore). Words only: Play Again keeps the focus. */}
               {oneMore && (
                 <p data-one-more={oneMore.id} className="relative mb-4 text-sm font-semibold leading-5 text-brass-200">
                   {oneMore.line}
                 </p>
+              )}
+              {brawl && (
+                <div className="relative mb-4">
+                  <p className="mb-3 text-sm text-plush-200">The ladder takes the finish. The till keeps its hands to itself.</p>
+                  <p className="label-caps mb-2 text-plush-300">Leave them a line</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {TAUNTS.map((taunt) => (
+                      <button
+                        key={taunt.id}
+                        type="button"
+                        aria-pressed={tauntPick === taunt.id}
+                        onClick={() => { tauntRef.current = taunt.id; setTauntPick(taunt.id); }}
+                        className={`btn-glass h-11 rounded-xl px-2 text-sm font-bold ${FOCUS_OUTLINE} ${tauntPick === taunt.id ? 'border-2 border-brass-300' : ''}`}
+                      >
+                        {taunt.short}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {!neverDealt && (
+                <NightSlip mvp={mvp} recap={recap} onWatch={keptNight && (() => openReplay(keptNight))} />
               )}
               {/* Upsell nudge — only shown when player is low on resources.
                   Out of coin packs gives way to the line above; low on gems
@@ -3975,93 +4034,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   </button>
                 </motion.div>
               )}
-
-              {brawl && (
-                <div className="relative mb-4">
-                  <p className="mb-3 text-sm text-plush-200">The ladder takes the finish. The till keeps its hands to itself.</p>
-                  <p className="label-caps mb-2 text-plush-300">Leave them a line</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {TAUNTS.map((taunt) => (
-                      <button
-                        key={taunt.id}
-                        type="button"
-                        aria-pressed={tauntPick === taunt.id}
-                        onClick={() => { tauntRef.current = taunt.id; setTauntPick(taunt.id); }}
-                        className={`btn-glass h-11 rounded-xl px-2 text-sm font-bold ${FOCUS_OUTLINE} ${tauntPick === taunt.id ? 'border-2 border-brass-300' : ''}`}
-                      >
-                        {taunt.short}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              <div className={`relative flex justify-center gap-3 ${practice ? 'flex-col' : ''}`}>
-                {/* The dialog's first focus (useDialog's data-autofocus), so
-                    Enter plays again. The upsell above comes first in the
-                    DOM, and it used to take the focus for every player low
-                    on gems or packs: Enter left the battle for the Shop.
-                    Pressed from the keys, the focus goes on to the new game's
-                    End Turn: this button goes with the panel, and the focus
-                    went to the page. A ladder ticket is one result, so it
-                    has no Play Again: Menu takes the focus instead. A nightly
-                    sitting is the same: the tile says no rematch, and Play
-                    Again was a second fight the night had already closed.
-                    A practice hand's first focus is the sign-up that keeps the
-                    tab, or, with a sign-up waiting on its email, the way back
-                    to the panel that says to confirm it and sign in. */}
-                {practice && onBackToMenu && (
-                  <button type="button" data-autofocus="" onClick={onBackToMenu} className={`${ACTION} btn-brass w-full`}>
-                    {signUpPending ? PRACTICE.keepPending : PRACTICE.keep}
-                  </button>
-                )}
-                {!brawl && !daily && (
-                  <button
-                    type="button"
-                    data-autofocus={practice ? undefined : ''}
-                    onClick={(e) => {
-                      if (viaKeys(e)) refocusRef.current = { kind: 'turn', from: e.currentTarget };
-                      // Whether a one-more line (oneMore.js) was up when the
-                      // player chose another fight: the measure of that line.
-                      trackProduct('play_again', { nudged: Boolean(oneMore), practice: Boolean(practice) });
-                      restartGame();
-                    }}
-                    className={`${ACTION} ${practice ? 'btn-glass w-full' : 'btn-brass min-w-[8rem]'}`}
-                  >
-                    Play Again
-                  </button>
-                )}
-                {onBackToMenu && !practice && (
-                  <button type="button" data-autofocus={brawl || daily ? '' : undefined} onClick={onBackToMenu} className={`${ACTION} btn-glass min-w-[6rem]`}>
-                    Menu
-                  </button>
-                )}
-                {/* A sat Nightly can be shown off: the date, the result in
-                    numbers and the streak, with a link to the front door
-                    (NightlyShare). Menu keeps the focus. */}
-                {nightlyShareable && (
-                  <NightlyShare
-                    nightKey={daily.key}
-                    dailyKey={dailyKey}
-                    dailyResult={dailyResult}
-                    dailyStreak={dailyStreak}
-                    dailyBest={dailyBest}
-                    turn={turnCount}
-                    health={won ? playerHealth : 0}
-                    onNote={setNightlyNote}
-                    className={`${ACTION} btn-glass min-w-[6rem]`}
-                  />
-                )}
-              </div>
-              {nightlyShareable && (
-                <p
-                  role="status"
-                  data-share-note=""
-                  className={nightlyNote ? 'relative mt-3 text-center text-xs leading-snug text-plush-300' : 'sr-only'}
-                >
-                  {nightlyNote}
-                </p>
-              )}
-            </motion.div>
+            </ResultPanel>
           </GameOverDialog>
         )}
       </AnimatePresence>

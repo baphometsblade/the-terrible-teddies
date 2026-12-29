@@ -20,6 +20,7 @@ import SocialRoom from './SocialRoom';
 import {
   CARD_W, CARD_H, victorySpec, drawVictoryCard, canvasBlob, shareOrCopy, saveBlob, copyText, SHARE_NOTES,
 } from '@/lib/social/victoryCard';
+import { shareInk } from '@/lib/social/shareFrame';
 import { trackProduct } from '@/lib/productEvents';
 
 const knownNow = () => new Set(collectiblePool(ALL_CARDS).map((card) => card.id));
@@ -57,6 +58,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
   // The card as a file, made when it is drawn, so Share can open the sheet
   // while the browser still counts the tap as the player's gesture.
   const blobRef = useRef(null);
+  const paintRef = useRef(null);
   const [tab, setTab] = useState(initialCode ? 'brawl' : (initialTab || 'card'));
   const [mine, setMine] = useState(null);
   const [week, setWeek] = useState([]);
@@ -152,6 +154,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
   useEffect(() => {
     specRef.current = null;
     blobRef.current = null;
+    paintRef.current = null;
     if (!canvas || !mine || mine.ok === false) return undefined;
     // With a deck on the bar the card carries the dare to fight it;
     // without one, the front door (victorySpec).
@@ -169,11 +172,15 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
     canvas.setAttribute('aria-label', spec.aria);
     const ctx = canvas.getContext('2d');
     if (!ctx) return undefined;
-    drawVictoryCard(ctx, spec);
     let dead = false;
-    canvasBlob(canvas).then((blob) => {
+    // The type and the bear first (shareFrame.js). A press that comes before
+    // they do waits for the picture rather than sending an empty one.
+    paintRef.current = shareInk(spec).then(async (bear) => {
+      if (dead || !drawVictoryCard(ctx, spec, bear)) return null;
+      const blob = await canvasBlob(canvas);
       if (!dead) blobRef.current = blob;
-    });
+      return blob;
+    }).catch(() => null);
     return () => { dead = true; };
   }, [canvas, mine, receipt]);
 
@@ -292,13 +299,23 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
     await refresh();
   });
 
+  // The card as it stands, with its picture. A standing or a receipt that comes
+  // in while a press waits draws the card again, and that one is waited for.
+  const cardAsDrawn = async () => {
+    let work;
+    do {
+      work = paintRef.current;
+      await work;
+    } while (work !== paintRef.current);
+    return { spec: specRef.current, blob: blobRef.current };
+  };
+
   // The sheet when the browser has one; without, the card's line and its
   // link are copied (shareOrCopy), and only when that fails too is the image
   // saved instead. Counted (with consent) as a ladder share: how it went,
   // never the words.
   const onShare = () => run(async () => {
-    const spec = specRef.current;
-    const blob = blobRef.current || await canvasBlob(canvas);
+    const { spec, blob } = await cardAsDrawn();
     if (!spec || !blob) { setNotice('The card could not be drawn.'); return; }
     const how = await shareOrCopy(blob, spec);
     trackProduct('share', { surface: 'ladder', outcome: how });
@@ -312,8 +329,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
   });
 
   const onSave = () => run(async () => {
-    const spec = specRef.current;
-    const blob = await canvasBlob(canvas);
+    const { spec, blob } = await cardAsDrawn();
     if (!spec || !blob) { setNotice('The card could not be drawn.'); return; }
     saveBlob(blob, spec.fileName);
     setNotice('Press and hold the card if it did not save.');

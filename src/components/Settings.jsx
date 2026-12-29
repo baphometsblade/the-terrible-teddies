@@ -75,12 +75,16 @@ const SectionHeading = ({ children, tone = 'text-plush-300' }) => (
 // description from the row's text (`${htmlFor}-label` / `-desc`), through
 // aria-labelledby and aria-describedby. Spans throughout, since a label
 // holds phrasing content only.
-const SettingRow = ({ icon: Icon, label, description, htmlFor, children }) => {
+//
+// `wide` gives the control a line of its own below sm: a fader squeezed in
+// beside its words was 136px of travel on a phone 390 wide.
+const SettingRow = ({ icon: Icon, label, description, htmlFor, wide = false, children }) => {
   const Row = htmlFor ? 'label' : 'div';
   return (
     <Row
       htmlFor={htmlFor}
       className={`flex items-center justify-between gap-3 rounded-xl px-3.5 py-3.5 sm:gap-4 sm:px-4 ${
+        wide ? 'flex-wrap gap-y-1 sm:flex-nowrap ' : ''}${
         htmlFor ? 'cursor-pointer transition-colors hover:bg-white/[0.03]' : ''}`}
     >
       <span className="flex min-w-0 items-center gap-3">
@@ -341,22 +345,31 @@ const NotificationBlock = () => {
   );
 };
 
-const Fader = ({ id, icon: Icon = Music, label, description, value, onChange }) => (
-  <SettingRow icon={Icon} label={label} description={description} htmlFor={id}>
-    <input
-      id={id}
-      type="range"
-      min="0"
-      max="100"
-      step="5"
-      value={Math.round(value * 100)}
-      onChange={(event) => onChange(Number(event.target.value) / 100)}
-      className={`mixer-range ${FOCUS_OUTLINE}`}
-      aria-labelledby={`${id}-label`}
-      aria-describedby={`${id}-desc`}
-    />
-  </SettingRow>
-);
+// The number is for the eye: a screen reader has it from the input.
+const Fader = ({ id, icon, label, description, value, onChange }) => {
+  const percent = `${Math.round(value * 100)}%`;
+  return (
+    <SettingRow icon={icon} label={label} description={description} htmlFor={id} wide>
+      <span className="flex w-full shrink-0 items-center gap-3 sm:w-auto">
+        <input
+          id={id}
+          type="range"
+          min="0"
+          max="100"
+          step="5"
+          value={Math.round(value * 100)}
+          onChange={(event) => onChange(Number(event.target.value) / 100)}
+          className={`mixer-range min-w-0 flex-1 sm:w-32 sm:flex-none ${FOCUS_OUTLINE}`}
+          style={{ '--fill': percent }}
+          aria-labelledby={`${id}-label`}
+          aria-describedby={`${id}-desc`}
+          aria-valuetext={percent}
+        />
+        <span aria-hidden="true" className="w-11 shrink-0 text-right font-display text-sm font-bold tabular-nums text-brass-200">{percent}</span>
+      </span>
+    </SettingRow>
+  );
+};
 
 // What a sign-out that did not happen owes the player who stayed: the push
 // subscription releasePushForSignOut took. The permission is already granted,
@@ -555,7 +568,7 @@ const Settings = ({ onClose }) => {
                 />
               </SettingRow>
               <div className="border-t border-white/[0.06]">
-                <SettingRow icon={Music} label="Slow dance" description="The house band, playing something you can deny later. It waits until you touch the room." htmlFor="setting-music">
+                <SettingRow icon={Music} label="Music" description="The house band, playing a slow dance you can deny later. It waits until you touch the room." htmlFor="setting-music">
                   <Switch
                     checked={musicOn}
                     onCheckedChange={setMusicOn}
@@ -591,10 +604,10 @@ const Settings = ({ onClose }) => {
                 </SettingRow>
               </div>
               <div className="border-t border-white/[0.06]">
-                <Fader id="setting-sfx-volume" icon={Volume2} label="How hard" description="From a tap to a smack. The other noises follow." value={sfxVolume} onChange={setSfxVolume} />
+                <Fader id="setting-sfx-volume" icon={Volume2} label="Effects volume" description="How hard the slaps land, from a tap to a smack. The other noises follow." value={sfxVolume} onChange={setSfxVolume} />
               </div>
               <div className="border-t border-white/[0.06]">
-                <Fader id="setting-music-volume" label="In your ear" description="The band can sit in the corner, or breathe on your neck." value={musicVolume} onChange={setMusicVolume} />
+                <Fader id="setting-music-volume" icon={Music} label="Music volume" description="The band can sit in the corner, or right in your ear, breathing on your neck." value={musicVolume} onChange={setMusicVolume} />
               </div>
             </div>
           </section>
@@ -616,8 +629,8 @@ const Settings = ({ onClose }) => {
           </section>
 
           <section>
-            <SectionHeading>How close</SectionHeading>
-            <div className="seg-well grid grid-cols-3 gap-1" role="group" aria-label="Text size">
+            <SectionHeading>Text size</SectionHeading>
+            <div className="seg-well grid grid-cols-3 gap-1" role="group" aria-label="Text size" aria-describedby="setting-text-size-desc">
               {TEXT_SIZES.map(({ id, label }) => {
                 const selected = textSize === id;
                 return (
@@ -634,6 +647,7 @@ const Settings = ({ onClose }) => {
                 );
               })}
             </div>
+            <p id="setting-text-size-desc" className="mt-2 px-1 text-[13px] leading-snug text-plush-300">How close you like it. The writing on every screen grows with it.</p>
             <div className="panel-glass mt-3 rounded-xl">
               <SettingRow icon={Eye} label="Colour-safe rarities" description="Shapes and colours that stay apart if green and red look the same to you. The cards do not get any more innocent." htmlFor="setting-cb">
                 <Switch

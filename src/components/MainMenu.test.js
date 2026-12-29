@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createElement, act, Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MotionGlobalConfig } from 'framer-motion';
+import { readFileSync } from 'node:fs';
 import { ALL_CARDS, useGameStore } from '@/stores/gameStore';
 import { BATTLE_PASS_REWARDS, countReadyRewards } from '@/lib/battlePass';
 import { getCurrentSeason } from '@/utils/season';
@@ -15,6 +16,8 @@ import { evergreenCards } from '@/data/seasonsCatalog';
 import { localDateKey, nightlyReturn, previousLocalDate } from '@/lib/dailyFight';
 import { getDailyChallenges, weekKeyOf } from '@/stores/challenges';
 import { FIRST_NIGHT_COPY } from '@/lib/firstNight';
+import { NAUGHTY_LIST_SEASON } from '@/data/naughtyList';
+import { applySeasonSnapshot, resetSeasonSnapshot } from '@/lib/seasons';
 import MainMenu from './MainMenu';
 import BattlePass from './BattlePass';
 
@@ -33,6 +36,8 @@ const render = (Component, props = {}) => {
   mounted.push({ host, root });
   return host;
 };
+// What on the screen is made of brass, by name.
+const brass = (host) => [...host.querySelectorAll('.btn-brass')].map((el) => el.getAttribute('aria-label') || el.textContent);
 const passTile = (host) => [...host.querySelectorAll('[role="button"]')].find((el) => el.textContent.startsWith('Battle Pass'));
 const passChip = (host) => [...host.querySelectorAll('span')].find((el) => /^\d+ ready$/.test(el.textContent))?.textContent ?? null;
 
@@ -413,6 +418,14 @@ describe('the nightly tile', () => {
   });
 });
 
+// Three gradient strips in the corner of a wide window, meant for bottles:
+// they read as a drawing fault.
+it('has no bottles left standing in the corner', () => {
+  for (const file of ['src/components/MainMenu.jsx', 'src/index.css']) {
+    expect(readFileSync(file, 'utf8'), file).not.toMatch(/\bbar-(life|bottle|lamp)\b/);
+  }
+});
+
 describe('the first night', () => {
   it('appears after the tutorial and leaves once this is not night one', () => {
     expect(render(MainMenu).querySelector('[data-first-night]')).toBeNull();
@@ -516,14 +529,17 @@ describe('the Back Room tile and the Tonight strip', () => {
     vi.setSystemTime(wednesdayNoon);
     useGameStore.setState({ ...settled, seasonKey: getCurrentSeason().key });
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    resetSeasonSnapshot();
+  });
 
   it('are quiet together', () => {
     const host = render(MainMenu);
     expect(strip(host)).toEqual([]);
     expect(host.querySelector('[data-tonight-quiet]')).not.toBeNull();
     expect(host.querySelector('nav .trim-brass')).toBeNull();
-    expect(host.querySelector('header .btn-brass[aria-label]')).toBeNull();
+    expect(host.querySelector('header .trim-brass')).toBeNull();
   });
 
   it('say a claim in the back together, and drop it together once it is taken', () => {
@@ -546,7 +562,7 @@ describe('the Back Room tile and the Tonight strip', () => {
     const onDailyRewards = vi.fn();
     const host = render(MainMenu, { onDailyRewards });
     expect(strip(host)).toEqual(['nightstand']);
-    expect(host.querySelector('header button[aria-label^="Daily rewards"]').className).toContain('btn-brass');
+    expect(host.querySelector('header button[aria-label^="Daily rewards"]').className).toContain('trim-brass');
     act(() => host.querySelector('[data-tonight-slot="0"]').click());
     expect(onDailyRewards).toHaveBeenCalledTimes(1);
   });
@@ -559,7 +575,24 @@ describe('the Back Room tile and the Tonight strip', () => {
     act(() => host.querySelector('[data-tonight-slot="0"]').click());
     expect(props.onAlbum).toHaveBeenCalledTimes(1);
     expect(props.onCollection).not.toHaveBeenCalled();
-    expect([...host.querySelectorAll('main .btn-brass')].map((el) => el.getAttribute('aria-label'))).toEqual(['Battle']);
+    expect(brass(host)).toEqual(['Battle']);
+  });
+
+  // Brass is the one thing to press. A party's banner had its own beside
+  // Battle, the gift button lit up in it, and the level in the corner wore it
+  // without being a button at all.
+  it('leave Battle the only brass on the menu with a party on and a gift waiting', () => {
+    useGameStore.setState({ lastLoginDate: null, level: LEVEL_TRACK[0].level });
+    applySeasonSnapshot({
+      serverNow: '2026-12-02T12:00:00.000Z',
+      seasons: [{ ...NAUGHTY_LIST_SEASON, status: 'active' }],
+      loaded: true,
+      previewId: '',
+    });
+    const host = render(MainMenu, { onSeason: vi.fn() });
+    expect(host.querySelector('[data-season-state="active"] button')).not.toBeNull();
+    expect(host.querySelector('header button[aria-label^="Daily rewards"]').className).toContain('trim-brass');
+    expect(brass(host)).toEqual(['Battle']);
   });
 
   // A menu left open past five went on saying nothing about Happy Hour, and

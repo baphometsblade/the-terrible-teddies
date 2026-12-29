@@ -5,10 +5,8 @@
 
 import { shareLink } from '../arrival.js';
 import { RARITY_ORDER } from '../rarity.js';
-import { canvasBlob, copyText, shareCard } from './victoryCard.js';
-
-export const PULL_W = 720;
-export const PULL_H = 960;
+import { ADULTS, INK, SHARE_W, WORDMARK, drawFrame, metalOf, metalPaint, plaque, setLine } from './shareFrame.js';
+import { copyText, shareCard } from './victoryCard.js';
 
 const WORD = {
   common: 'common',
@@ -41,10 +39,10 @@ export function pullSpec(cards = []) {
       : 'A pack opened';
   const shareText = `A pack opened. ${line}. Terrible Teddies. 18+.`;
   return {
-    kicker: 'TERRIBLE TEDDIES',
+    kicker: WORDMARK,
     title,
     line,
-    mark: '18+',
+    mark: ADULTS,
     footer: 'The rest of the night stayed inside.',
     fileName: 'terrible-teddies-pull.png',
     shareText,
@@ -54,6 +52,7 @@ export function pullSpec(cards = []) {
     url: shareLink('pull'),
     aria: `Share this pull. ${line}. 18 plus.`,
     counts,
+    bear: { who: 'lana' },
   };
 }
 
@@ -65,52 +64,39 @@ export function pullWords(spec) {
 }
 
 /**
- * Draw the public card. No art, no names. Returns false when there is
- * nothing to draw on.
+ * Draw the public card. No art, no names: one blank card for each tier that
+ * came out, in that tier's metal, with how many on it. Returns false when
+ * there is nothing to draw on. `bear` is shareInk's (shareFrame.js).
  */
-export function drawPullCard(ctx, spec, width = PULL_W, height = PULL_H) {
+export function drawPullCard(ctx, spec, bear = null) {
   if (!ctx || !spec) return false;
-  ctx.fillStyle = '#140e1c';
-  ctx.fillRect(0, 0, width, height);
-  ctx.strokeStyle = '#fbbf24';
-  ctx.lineWidth = 8;
-  ctx.strokeRect(28, 28, width - 56, height - 56);
-  ctx.fillStyle = '#fbbf24';
-  ctx.fillRect(28, 28, width - 56, 10);
+  drawFrame(ctx, spec, bear, { y: 268, r: 116 });
+  setLine(ctx, spec.title, { y: 458, size: 54, min: 36, weight: 800 });
 
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  ctx.fillStyle = '#d6b25e';
-  ctx.font = '600 22px Georgia, "Times New Roman", serif';
-  ctx.fillText(spec.kicker, width / 2, 88);
-
-  ctx.fillStyle = '#f8f1e3';
-  ctx.font = '700 48px Georgia, "Times New Roman", serif';
-  ctx.fillText(spec.title, width / 2, 168);
-
-  ctx.fillStyle = '#e7dcc8';
-  let size = 28;
-  ctx.font = `400 ${size}px Georgia, "Times New Roman", serif`;
-  if (typeof ctx.measureText === 'function') {
-    while (size > 18 && ctx.measureText(spec.line).width > width - 140) {
-      size -= 2;
-      ctx.font = `400 ${size}px Georgia, "Times New Roman", serif`;
-    }
+  const tiers = RARITY_ORDER.filter((rarity) => spec.counts[rarity] > 0);
+  if (tiers.length === 0) {
+    setLine(ctx, spec.line, { y: 520, size: 28, ink: INK.plush });
+    return true;
   }
-  ctx.fillText(spec.line, width / 2, 280);
-
-  ctx.fillStyle = '#1a1208';
-  ctx.beginPath();
-  if (typeof ctx.roundRect === 'function') ctx.roundRect(width / 2 - 90, 420, 180, 72, 16);
-  else ctx.rect(width / 2 - 90, 420, 180, 72);
-  ctx.fill();
-  ctx.fillStyle = '#fbbf24';
-  ctx.font = '700 32px Georgia, "Times New Roman", serif';
-  ctx.fillText(spec.mark, width / 2, 438);
-
-  ctx.fillStyle = '#cbb59a';
-  ctx.font = '400 20px Georgia, "Times New Roman", serif';
-  ctx.fillText(spec.footer, width / 2, height - 120);
+  const gap = 20;
+  const w = Math.min(150, (580 - gap * (tiers.length - 1)) / tiers.length);
+  const h = (w * 4) / 3;
+  // The row, with its words under it, in the middle of what the title and the
+  // footer leave.
+  const y = 500 + (330 - h - 44) / 2;
+  let x = SHARE_W / 2 - (tiers.length * w + (tiers.length - 1) * gap) / 2;
+  for (const rarity of tiers) {
+    plaque(ctx, x, y, w, h, w * 0.12);
+    ctx.fillStyle = metalPaint(ctx, [x, y, x + w, y + h], metalOf(rarity));
+    ctx.fill();
+    plaque(ctx, x + 7, y + 7, w - 14, h - 14, w * 0.08);
+    ctx.fillStyle = INK.wood;
+    ctx.fill();
+    const cx = x + w / 2;
+    setLine(ctx, String(spec.counts[rarity]), { x: cx, y: y + h / 2 + w * 0.2, size: Math.round(w * 0.6), min: 24, max: w - 28, weight: 800 });
+    setLine(ctx, WORD[rarity][0].toUpperCase() + WORD[rarity].slice(1), { x: cx, y: y + h + 38, size: 26, max: w + gap - 6, ink: INK.plush });
+    x += w + gap;
+  }
   return true;
 }
 
@@ -124,5 +110,3 @@ export async function sharePull(spec, blob, nav) {
   const copied = await copyText(`${spec.shareText} ${spec.url}`);
   return copied ? 'copied' : 'download';
 }
-
-export { canvasBlob };

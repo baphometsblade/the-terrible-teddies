@@ -7,9 +7,12 @@
 
 import { shareLink } from '../arrival.js';
 import { challengeUrl, safeName, tierAt } from './ladder.js';
+import {
+  ADULTS, INK, SHARE_H, SHARE_W, WORDMARK, drawFrame, plaque, setLine, shareInk,
+} from './shareFrame.js';
 
-export const CARD_W = 720;
-export const CARD_H = 960;
+export const CARD_W = SHARE_W;
+export const CARD_H = SHARE_H;
 
 const PUBLIC_FOOTER = 'A night out. The messy part stayed in.';
 
@@ -25,7 +28,7 @@ export function victorySpec({ name, won = null, tier, rating, rivalName, code } 
   const rung = tier || tierAt(rating).name;
   const figure = Number.isFinite(Number(rating)) ? String(Math.trunc(Number(rating))) : '1000';
   let title = 'On the ladder';
-  let line = `${rung} · ${figure}`;
+  let line = '';
   if (won === true) {
     title = 'Still standing';
     line = `Against ${safeName(rivalName, 'a rival')}`;
@@ -34,13 +37,18 @@ export function victorySpec({ name, won = null, tier, rating, rivalName, code } 
     line = `Against ${safeName(rivalName, 'a rival')}`;
   }
   return {
-    kicker: 'TERRIBLE TEDDIES',
+    kicker: WORDMARK,
     title,
     name: who,
     line,
     tier: rung,
     rating: figure,
+    ratingLabel: 'Rating',
+    mark: ADULTS,
     footer: PUBLIC_FOOTER,
+    // Who is on the picture (landing/bears.jsx): a regular, and what losing
+    // looks like on one.
+    bear: won === false ? { who: 'walt', down: true } : { who: won ? 'walt' : 'hank' },
     aria: `${who}, ${rung}, rating ${figure}. ${title}.`,
     fileName: 'terrible-teddies-brawl.png',
     url: challengeUrl(code) || shareLink('ladder'),
@@ -50,62 +58,23 @@ export function victorySpec({ name, won = null, tier, rating, rivalName, code } 
 /**
  * Draw into a 2d context. Returns false when there is nothing to draw on
  * (jsdom, an old webview). Positions are fixed so a missing font still fits.
+ * `bear` is shareInk's: await that first, or the type is the next face along.
  */
-export function drawVictoryCard(ctx, spec, width = CARD_W, height = CARD_H) {
+export function drawVictoryCard(ctx, spec, bear = null) {
   if (!ctx || !spec) return false;
-  ctx.fillStyle = '#140e1c';
-  ctx.fillRect(0, 0, width, height);
+  drawFrame(ctx, spec, bear, { y: 276, r: 124 });
+  setLine(ctx, spec.title, { y: 474, size: 58, min: 36, weight: 800 });
+  setLine(ctx, spec.name, { y: 526, size: 42, min: 24, weight: 800, ink: INK.brass });
+  setLine(ctx, spec.line, { y: 566, size: 28, ink: INK.plush });
 
-  ctx.strokeStyle = '#fbbf24';
-  ctx.lineWidth = 8;
-  ctx.strokeRect(28, 28, width - 56, height - 56);
-
-  ctx.fillStyle = '#fbbf24';
-  ctx.fillRect(28, 28, width - 56, 10);
-
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  ctx.fillStyle = '#d6b25e';
-  ctx.font = '600 22px Georgia, "Times New Roman", serif';
-  ctx.fillText(spec.kicker, width / 2, 88);
-
-  ctx.fillStyle = '#f8f1e3';
-  ctx.font = '700 54px Georgia, "Times New Roman", serif';
-  ctx.fillText(spec.title, width / 2, 160);
-
-  ctx.fillStyle = '#fbbf24';
-  ctx.font = '700 40px Georgia, "Times New Roman", serif';
-  ctx.fillText(spec.name, width / 2, 280);
-
-  ctx.fillStyle = '#e7dcc8';
-  ctx.font = '400 28px Georgia, "Times New Roman", serif';
-  ctx.fillText(spec.line, width / 2, 360);
-
-  ctx.fillStyle = '#1a1208';
-  roundRect(ctx, width / 2 - 180, 460, 360, 120, 16);
+  // The one figure, large, on a plaque let into the cloth.
+  plaque(ctx, 120, 596, 480, 240, 28);
+  ctx.fillStyle = 'rgba(16, 14, 12, 0.62)';
   ctx.fill();
-  ctx.fillStyle = '#fbbf24';
-  ctx.font = '700 28px Georgia, "Times New Roman", serif';
-  ctx.fillText(spec.tier, width / 2, 488);
-  ctx.font = '700 36px Georgia, "Times New Roman", serif';
-  ctx.fillText(spec.rating, width / 2, 530);
-
-  ctx.fillStyle = '#cbb59a';
-  ctx.font = '400 20px Georgia, "Times New Roman", serif';
-  ctx.fillText(spec.footer, width / 2, height - 120);
+  setLine(ctx, spec.tier, { y: 646, size: 34, min: 20, max: 430 });
+  setLine(ctx, spec.rating, { y: 768, size: 148, min: 64, max: 430, weight: 800, brass: true });
+  setLine(ctx, spec.ratingLabel, { y: 812, size: 24, ink: INK.soft });
   return true;
-}
-
-function roundRect(ctx, x, y, w, h, r) {
-  if (typeof ctx.roundRect === 'function') {
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, r);
-    return;
-  }
-  // iOS 15 has no Path2D.roundRect (that arrived in 16). A plain rect still
-  // reads as a plaque, and the stroke around the card does the framing.
-  ctx.beginPath();
-  ctx.rect(x, y, w, h);
 }
 
 /** PNG blob from a canvas. Callback toBlob, then toDataURL if the blob is empty. */
@@ -132,6 +101,34 @@ export function canvasBlob(canvas) {
     }, 'image/png');
   });
 }
+
+/**
+ * A card drawn on a canvas of its own, as a PNG, or null where it cannot be:
+ * `draw` is one of the three cards' (this one, drawPullCard, drawNightlyCard).
+ */
+export async function paintedCard(draw, spec) {
+  if (!spec || !canPaint()) return null;
+  try {
+    const bear = await shareInk(spec);
+    const canvas = document.createElement('canvas');
+    canvas.width = SHARE_W;
+    canvas.height = SHARE_H;
+    return draw(canvas.getContext('2d'), spec, bear) ? await canvasBlob(canvas) : null;
+  } catch {
+    return null;
+  }
+}
+
+// A press can beat its picture by a moment: the bear and the type are fetched
+// first. It waits this long and then goes without, because a browser counts a
+// tap as the player's for only so long, and refuses the sheet after.
+const PRESS_WAIT_MS = 800;
+
+/** What a press sends: the card being painted, or null when it is not in time. */
+export const inTime = (work) => Promise.race([
+  work,
+  new Promise((resolve) => { setTimeout(() => resolve(null), PRESS_WAIT_MS); }),
+]);
 
 /**
  * Share the card. Files when the platform accepts them, text otherwise.

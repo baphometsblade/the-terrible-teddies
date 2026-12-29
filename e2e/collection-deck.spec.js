@@ -6,8 +6,9 @@ import AxeBuilder from '@axe-core/playwright';
 import { test, expect, bootToMainMenu, SLOW } from './helpers/session.js';
 // The rules tables the detail view reads, so these tests expect what the
 // tables say rather than restating it (both modules are dependency-free).
-import { abilityRules } from '../src/lib/abilities.js';
+import { abilityLabel, abilityRules } from '../src/lib/abilities.js';
 import { effectRules } from '../src/lib/effects.js';
+import { NAUGHTY_LIST_SEASON } from '../src/data/naughtyList.js';
 
 // Seeds the store for the next reload, after the shared boot's own seed (init
 // scripts run in registration order), then reloads to the main menu.
@@ -167,6 +168,70 @@ test.describe('collection filters on a long album', () => {
   });
 });
 
+// The album is 153 cards long and a phone shows three across, so the phone is
+// where a player needs to type a name; the box used to be drawn from 640px up.
+for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }]) {
+  test(`the album can be searched on a ${viewport.width}px phone`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await reseed(page, { ownedCards: ids(40) });
+    await openCollection(page);
+    const search = page.getByRole('searchbox', { name: 'Search cards' });
+    await expect(search).toBeVisible();
+    const box = await search.boundingBox();
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    // A line of its own: the keys' row scrolls sideways, and a box inside it
+    // would scroll away with them.
+    expect(box.width).toBeGreaterThan(viewport.width * 0.7);
+    const tiles = page.getByRole('button', { name: /^View / });
+    const all = await tiles.count();
+    await search.fill('godfluffer');
+    await expect(tiles).toHaveCount(1);
+    await expect(tiles).toHaveAccessibleName('View The Godfluffer');
+    await search.fill('');
+    await expect(tiles).toHaveCount(all);
+  });
+}
+
+// The strip sticks, so its height is taken off every screenful of the album.
+// Measured with a party's cards in the album, when it has the most to hold.
+for (const width of [1280, 1440]) {
+  test(`the filters are one level row at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await reseed(page, { ownedCards: [...ids(40), NAUGHTY_LIST_SEASON.card_ids[0]] });
+    await openCollection(page);
+    const strip = page.locator('[data-collection-filters]');
+    await expect(strip.getByRole('group', { name: 'Party' })).toBeVisible();
+    expect((await strip.boundingBox()).height, 'height of the filter strip').toBeLessThan(110);
+    // The search box and every group stand on one line.
+    const bottoms = await strip.evaluate((el) => [el.querySelector('[data-search]'), ...el.querySelectorAll('[role="group"]')]
+      .map((k) => Math.round(k.getBoundingClientRect().bottom)));
+    expect(bottoms).toHaveLength(5);
+    expect(new Set(bottoms).size, `bottoms: ${bottoms.join(', ')}`).toBe(1);
+    // Rarity is its metals here. Each still says its name, and the one that is
+    // on is written out over them.
+    const rarity = strip.getByRole('group', { name: 'Rarity', exact: true });
+    await rarity.getByRole('button', { name: 'legendary', exact: true }).click();
+    await expect(strip.locator('[data-rarity-on]')).toHaveText(/legendary/i);
+  });
+}
+
+test('the rows of filters share a left edge on a tablet', async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await reseed(page, { ownedCards: [...ids(40), NAUGHTY_LIST_SEASON.card_ids[0]] });
+  await openCollection(page);
+  const rows = await page.locator('[data-collection-filters]').evaluate((el) => {
+    const first = new Map();
+    for (const k of [el.querySelector('[data-search]'), ...el.querySelectorAll('[data-filter-row] > div')]) {
+      const r = k.getBoundingClientRect();
+      const row = Math.round(r.top + r.height / 2);
+      first.set(row, Math.min(first.get(row) ?? Infinity, Math.round(r.left)));
+    }
+    return [...first.values()];
+  });
+  expect(rows.length).toBeGreaterThan(1);
+  expect(new Set(rows).size, `left edges: ${rows.join(', ')}`).toBe(1);
+});
+
 test.describe('collection filters at the narrowest tablet width', () => {
   test.use({ viewport: { width: 640, height: 900 } });
 
@@ -273,10 +338,10 @@ test.describe('card detail', () => {
     await expect(hp).toHaveText(await hero.locator('[title="HP"]').innerText());
     await expect(d.locator('dt', { hasText: /Defense/i })).toHaveCount(0);
 
-    // The ability's rules text, not just its keyword.
+    // The ability by the name the card prints, with its rules text.
     const ability = await statParts(d, 'Ability');
-    expect(ability.note).not.toBe('');
-    expect(ability.note).toBe(abilityRules(ability.value.toLowerCase()));
+    expect(ability.value).toBe(abilityLabel('taunt'));
+    expect(ability.note).toBe(abilityRules('taunt'));
 
     // A trap's effect in words, with the amount its label states.
     await page.keyboard.press('Escape');

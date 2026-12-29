@@ -31,11 +31,17 @@ vi.mock('@/components/SocialRoom', () => ({
   ),
 }));
 vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
+// The type and the bear a card waits for. A test can keep them waiting.
+vi.mock('@/lib/social/shareFrame', async (importOriginal) => {
+  const real = await importOriginal();
+  return { ...real, shareInk: vi.fn(real.shareInk) };
+});
 
 import SocialHouse from './SocialHouse';
 import { loadCard, loadWeekly, openChallenge, reasonText, slipUrl, ticketFrom, unpublishGhost } from '@/lib/social/client';
 import { challengeUrl } from '@/lib/social/ladder';
 import { CARD_W, SHARE_NOTES, victorySpec } from '@/lib/social/victoryCard';
+import { shareInk } from '@/lib/social/shareFrame';
 import { useGameStore } from '@/stores/gameStore';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -148,7 +154,7 @@ const expectDrawn = (standing) => {
   const spec = specFor(standing);
   expect(card().width).toBe(CARD_W);
   expect(card().getAttribute('aria-label')).toBe(spec.aria);
-  expect(card().drawn).toEqual(expect.arrayContaining([spec.title, spec.name, spec.line, spec.footer]));
+  expect(card().drawn).toEqual(expect.arrayContaining([spec.title, spec.name, spec.tier, spec.rating, spec.footer]));
 };
 
 // The canvas is on the card's tab only, so every trip to another tab drops
@@ -216,6 +222,45 @@ describe('the ladder card', () => {
     expect(status()).not.toBe('The card could not be drawn.');
     expect(shared).toHaveLength(1);
     expect(shared[0].url).toBe(challengeUrl(withDare.code));
+    expect(await textOf(shared[0].files[0])).toBe(card().drawn.join('|'));
+  });
+
+  // The press can beat the type and the bear to the table. What goes is the
+  // finished card then, not the bare canvas.
+  it.each(['Show it off', 'Keep the picture'])('waits for the picture when "%s" is pressed before it is drawn', async (name) => {
+    let arrive;
+    vi.mocked(shareInk).mockImplementationOnce(() => new Promise((resolve) => { arrive = resolve; }));
+    standings.answers = [withDare];
+    await open();
+    expect(card().drawn).toEqual([]);
+    await press(name);
+    expect(shared).toHaveLength(0);
+    expect(saved).toHaveLength(0);
+
+    await act(async () => { arrive(null); });
+    await flush();
+    expectDrawn(withDare);
+    const sent = name === 'Show it off' ? shared[0].files[0] : saved[0];
+    expect(await textOf(sent)).toBe(card().drawn.join('|'));
+  });
+
+  // A fight's receipt can come in while the press waits. The card is drawn
+  // again for it, and that card is the one that goes.
+  it('sends the card as it was drawn again while the press waited', async () => {
+    const arrive = [];
+    const wait = () => new Promise((resolve) => { arrive.push(resolve); });
+    vi.mocked(shareInk).mockImplementationOnce(wait).mockImplementationOnce(wait);
+    standings.answers = [withDare];
+    await open();
+    await press('Show it off');
+    expect(shared).toHaveLength(0);
+
+    await open({ receipt: { ok: true, won: true, tier: 'House Trouble', rating: 1131, delta: 31, rival_name: 'DreadBear' } });
+    await act(async () => { arrive.forEach((resolve) => resolve(null)); });
+    await flush();
+    expect(status() ?? '').not.toBe('The card could not be drawn.');
+    expect(shared).toHaveLength(1);
+    expect(await textOf(shared[0].files[0])).toContain('1131');
     expect(await textOf(shared[0].files[0])).toBe(card().drawn.join('|'));
   });
 
