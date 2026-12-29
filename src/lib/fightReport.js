@@ -53,10 +53,10 @@ export function booksMatchReport(before, after, row) {
     }
   }
   if (before.damage != null && after.damage != null) {
-    if (after.damage < before.damage + clampStat(row.damageDealt)) return false;
+    if (after.damage !== before.damage + clampStat(row.damageDealt)) return false;
   }
   if (before.healing != null && after.healing != null) {
-    if (after.healing < before.healing + clampStat(row.healingDone)) return false;
+    if (after.healing !== before.healing + clampStat(row.healingDone)) return false;
   }
   return true;
 }
@@ -82,7 +82,10 @@ async function deliverPendingReportNow(row, { ticketReady = true } = {}) {
   // Recovery reads the device, not the caller's copy. A reload between the
   // write and the ack leaves attempted and sentBooks on the stored row.
   const stored = readPendingBattleSyncs().find((held) => held.fightId === row.fightId);
-  if (stored) row = stored;
+  // Another delivery already confirmed and cleared this fight. The caller
+  // may still hold the copy from before the ticket wait.
+  if (!stored) return true;
+  row = stored;
   const owner = row.owner;
 
   if (!row.verified && row.attempted && row.sentBooks) {

@@ -1572,7 +1572,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         openTicket: async () => {
           // A fallback win still recording its pack-win is not on the house
           // queue. Issuing now would close that ticket before the redeem.
-          if (previousSettle) await endsWithin(Promise.resolve(previousSettle).catch(() => {}), FALLBACK_WAIT_MS);
+          if (previousSettle && !(await endsWithin(Promise.resolve(previousSettle).catch(() => {}), FALLBACK_WAIT_MS))) {
+            return null;
+          }
           return issueFallbackHouseTicket(
             practiceRef.current ? 'practice' : 'house', pendingOwner,
           );

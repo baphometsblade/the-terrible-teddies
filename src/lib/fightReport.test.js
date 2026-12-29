@@ -29,7 +29,7 @@ vi.mock('@/utils/supabaseClient', () => ({
 import {
   PENDING_BATTLE_SYNC_KEY, readPendingBattleSyncs, rememberPendingBattleSync,
 } from './pendingBattleSync';
-import { deliverPendingReport, flushPendingReports, reportAccountFight } from './fightReport';
+import { booksMatchReport, deliverPendingReport, flushPendingReports, reportAccountFight } from './fightReport';
 
 describe('fight report delivery', () => {
   beforeEach(() => {
@@ -90,6 +90,25 @@ describe('fight report delivery', () => {
       fightId: 'a', attempted: true,
       sentBooks: { battles: 4, wins: 2, losses: 2, damage: 10, healing: 1 },
     });
+  });
+
+  it('does not send a fight another delivery already cleared', async () => {
+    const held = rememberPendingBattleSync({
+      fightId: 'a', won: false, damageDealt: 1, healingDone: 0, coinsEarned: 5,
+      owner: 'anna', battlesBefore: 4,
+    });
+    await expect(deliverPendingReport(held)).resolves.toBe(true);
+    expect(books.sends).toBe(1);
+    await expect(deliverPendingReport(held)).resolves.toBe(true);
+    expect(books.sends).toBe(1);
+    expect(books.battles).toBe(5);
+  });
+
+  it('does not ack a rise whose damage is not exactly this fight', async () => {
+    const before = { battles: 4, wins: 2, losses: 2, damage: 10, healing: 1 };
+    const row = { won: false, damageDealt: 1, healingDone: 0 };
+    expect(booksMatchReport(before, { ...before, battles: 5, losses: 3, damage: 11 }, row)).toBe(true);
+    expect(booksMatchReport(before, { ...before, battles: 5, losses: 3, damage: 14 }, row)).toBe(false);
   });
 
   it('does not send again after a reload when the lost ack already wrote', async () => {
