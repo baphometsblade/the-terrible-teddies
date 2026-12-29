@@ -7,6 +7,9 @@
 export const PENDING_BATTLE_SYNC_KEY = 'terrible-teddies-pending-battle-sync';
 
 const QUEUE_MAX = 16;
+// Fights this page already confirmed. A caller can still hold the copy from
+// before the ticket wait after the stored row is gone.
+const clearedIds = new Set();
 const isPlain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const newFightId = () => `fight-${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -126,12 +129,19 @@ export function clearPendingBattleSync(fightId = null) {
   try {
     if (fightId == null) {
       localStorage.removeItem(PENDING_BATTLE_SYNC_KEY);
+      clearedIds.clear();
       return;
     }
+    clearedIds.add(fightId);
     writeRows(readPendingBattleSyncs().filter((row) => row.fightId !== fightId));
   } catch {
     /* ignore */
   }
+}
+
+/** True when this page already confirmed and dropped that fight. */
+export function pendingReportCleared(fightId) {
+  return clearedIds.has(fightId);
 }
 
 export { newFightId };

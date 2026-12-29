@@ -8,7 +8,7 @@
 
 import { fetchPlayerProfile, syncBattleResult } from '@/utils/supabaseClient';
 import {
-  clearPendingBattleSync, markPendingAttempt, readPendingBattleSyncs, rememberPendingBattleSync,
+  clearPendingBattleSync, markPendingAttempt, pendingReportCleared, readPendingBattleSyncs, rememberPendingBattleSync,
 } from '@/lib/pendingBattleSync';
 
 const inflight = new Set();
@@ -83,9 +83,10 @@ async function deliverPendingReportNow(row, { ticketReady = true } = {}) {
   // write and the ack leaves attempted and sentBooks on the stored row.
   const stored = readPendingBattleSyncs().find((held) => held.fightId === row.fightId);
   // Another delivery already confirmed and cleared this fight. The caller
-  // may still hold the copy from before the ticket wait.
-  if (!stored) return true;
-  row = stored;
+  // may still hold the copy from before the ticket wait. A row the store
+  // never kept is not that case: send it from the copy in hand.
+  if (!stored && pendingReportCleared(row.fightId)) return true;
+  if (stored) row = stored;
   const owner = row.owner;
 
   if (!row.verified && row.attempted && row.sentBooks) {
@@ -106,7 +107,11 @@ async function deliverPendingReportNow(row, { ticketReady = true } = {}) {
     // Written before the RPC. sync_battle_result is not idempotent, so a
     // reload after it succeeds has to find this snapshot and not send again.
     const marked = markPendingAttempt(row.fightId, before);
-    if (!marked?.sentBooks) return false;
+    // A stored row has to keep the snapshot before the RPC. A row the store
+    // never kept is sent from memory: there is nothing for a reload to resend.
+    if (!marked?.sentBooks && readPendingBattleSyncs().some((held) => held.fightId === row.fightId)) {
+      return false;
+    }
     let sent = null;
     try {
       sent = await syncBattleResult(
