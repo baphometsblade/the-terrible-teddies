@@ -27,13 +27,14 @@ vi.mock('@/utils/supabaseClient', () => ({
 }));
 
 import {
-  PENDING_BATTLE_SYNC_KEY, readPendingBattleSyncs, rememberPendingBattleSync,
+  PENDING_BATTLE_SYNC_KEY, clearPendingBattleSync, readPendingBattleSyncs, rememberPendingBattleSync,
 } from './pendingBattleSync';
 import { booksMatchReport, deliverPendingReport, flushPendingReports, reportAccountFight } from './fightReport';
 
 describe('fight report delivery', () => {
   beforeEach(() => {
     localStorage.clear();
+    clearPendingBattleSync();
     books.battles = 4;
     books.wins = 2;
     books.losses = 2;
@@ -90,6 +91,22 @@ describe('fight report delivery', () => {
       fightId: 'a', attempted: true,
       sentBooks: { battles: 4, wins: 2, losses: 2, damage: 10, healing: 1 },
     });
+  });
+
+  it('still sends a report the store would not keep', async () => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = () => { throw new Error('blocked'); };
+    try {
+      const held = rememberPendingBattleSync({
+        fightId: 'a', won: false, damageDealt: 1, healingDone: 0, coinsEarned: 5,
+        owner: 'anna', battlesBefore: 4,
+      });
+      await expect(deliverPendingReport(held)).resolves.toBe(true);
+      expect(books.sends).toBe(1);
+      expect(books.battles).toBe(5);
+    } finally {
+      Storage.prototype.setItem = setItem;
+    }
   });
 
   it('does not send a fight another delivery already cleared', async () => {
