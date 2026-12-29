@@ -10,6 +10,7 @@ import {
 } from '../houseBattle.js';
 import { rewardCatalog } from '../houseCards.js';
 import { engineFromDeal, HOUSE_ENGINE_VERSION, LEGACY_HOUSE_ENGINE } from '../houseEngine.js';
+import { hashString } from '../combat/rng.js';
 
 export const REPLAY_BYTE_BUDGET = 8192;
 // Longest deck a stored log may carry, per side. A deal is ten cards at the
@@ -155,6 +156,14 @@ export function logProblem(log) {
   // A house night the server dealt walks the house engine, not Pub Brawl.
   // `v` stays ENGINE_VERSION so replay_put (which still checks v = 1) can
   // keep it; `walk` is the discriminant. ENGINE_VERSION itself does not move.
+  if (log.walk === 'house' && log.board === 1) {
+    if (!Number.isInteger(log.v)) return 'bad';
+    if (log.v !== ENGINE_VERSION) return 'incompatible';
+    if (!isPlain(log.deal) || !houseIdList(log.deal.player_ids) || !houseIdList(log.deal.opponent_ids)) return 'bad';
+    if (!nameList(log.names)) return 'bad';
+    if (log.hash != null && typeof log.hash !== 'string') return 'bad';
+    return boardLogProblem(log);
+  }
   if (log.walk === 'house') return houseLogProblem(log);
   if (!Number.isInteger(log.v)) return 'bad';
   if (log.v !== ENGINE_VERSION) return 'incompatible';
@@ -405,6 +414,7 @@ export function packHouseLog({
 export function playHouseLog(log) {
   const problem = logProblem(log);
   if (problem) return { ok: false, error: problem };
+  if (log.board === 1) return playBoardLog(log);
   const setup = houseSetupFrom(log);
   if (!setup) return { ok: false, error: 'deck' };
   const names = [
@@ -429,4 +439,104 @@ export function playHouseLog(log) {
   const hash = houseHash(state);
   if (log.hash && hash !== log.hash) return { ok: false, error: 'hash', frames, hash };
   return { ok: true, frames, hash, winner: state.winner };
+}
+
+// A fight the board dealt itself is stored as the tables that were shown.
+// The walk reads those tables. It does not deal the fight again.
+const BOARD_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
+const boardCardOk = (row) => row && (typeof row.id === 'number' || typeof row.id === 'string')
+  && typeof row.i === 'string' && BOARD_ID.test(row.i)
+  && HOUSE_CATALOG.has(String(row.id));
+const boardListOk = (list) => Array.isArray(list) && list.length <= REPLAY_DECK_MAX
+  && list.every((id) => typeof id === 'string' && BOARD_ID.test(id));
+const boardFieldOk = (list) => Array.isArray(list) && list.length <= 8 && list.every(boardCardOk);
+
+export function boardLogProblem(log) {
+  if (log.board !== 1) return 'bad';
+  if (!isPlain(log.open)) return 'bad';
+  const open = log.open;
+  if (!Number.isFinite(open.php) || !Number.isFinite(open.ohp)) return 'bad';
+  if (!boardListOk(open.hand) || !boardListOk(open.deck) || !boardListOk(open.foeDeck)) return 'bad';
+  if (!boardFieldOk(open.foeField)) return 'bad';
+  if (!Array.isArray(open.cards) || open.cards.length < 1 || open.cards.length > REPLAY_DECK_MAX * 2) return 'bad';
+  if (!open.cards.every(boardCardOk)) return 'deck';
+  if (!Array.isArray(log.actions) || log.actions.length > HOUSE_MAX_ACTIONS) return 'bad';
+  for (let i = 0; i < log.actions.length; i += 1) {
+    const row = log.actions[i];
+    if (!isPlain(row) || typeof row.t !== 'string' || row.t.length > 16) return 'bad';
+    if (row.s !== 'a' && row.s !== 'b') return 'bad';
+    if (!Number.isFinite(row.php) || !Number.isFinite(row.ohp)) return 'bad';
+    if (!boardListOk(row.hand) || !boardListOk(row.deck) || !boardFieldOk(row.pf) || !boardFieldOk(row.of)) return 'bad';
+  }
+  return null;
+}
+
+function dressBoard(row) {
+  const base = HOUSE_CATALOG.get(String(row.id)) || {};
+  return {
+    ...base, id: row.id, instanceId: row.i, attack: row.a, defense: row.d, currentHp: row.h,
+  };
+}
+
+function boardFrame(names, php, ohp, hand, pf, of, lines) {
+  return {
+    seats: {
+      a: { name: names[0] || 'You', health: Math.max(0, php), field: pf, hand, taunt: null },
+      b: { name: names[1] || 'Them', health: Math.max(0, ohp), field: of, hand: [], deckCount: 0, taunt: null },
+    },
+    log: lines,
+  };
+}
+
+function boardLine(step, names, cards) {
+  const who = step.s === 'b' ? (names[1] || 'Them') : (names[0] || 'You');
+  const named = (id) => cards.get(id)?.name || '';
+  if (step.t === 'play') return `${who} plays ${named(step.i) || 'a card'}`.trim();
+  if (step.t === 'attack' && step.g === 'face') {
+    return `${named(step.a) || who} hits ${step.s === 'a' ? (names[1] || 'Them') : (names[0] || 'You')}`;
+  }
+  if (step.t === 'attack') return `${named(step.a) || who} hits ${named(step.g) || 'a bear'}`;
+  if (step.t === 'rally') return `${names[0] || 'You'} rallies the table`;
+  if (step.t === 'end') return `${who} ends the turn`;
+  if (step.t === 'mulligan') return 'The hand is kept';
+  if (step.t === 'concede') return `${names[0] || 'You'} conceded`;
+  return '';
+}
+
+export function playBoardLog(log) {
+  const problem = boardLogProblem(log);
+  if (problem) return { ok: false, error: problem };
+  const names = [
+    typeof log.names?.[0] === 'string' && log.names[0] ? log.names[0] : 'You',
+    typeof log.names?.[1] === 'string' && log.names[1] ? log.names[1] : 'Them',
+  ];
+  const cards = new Map(log.open.cards.map((row) => [row.i, dressBoard(row)]));
+  const handOf = (ids) => ids.map((id) => cards.get(id)).filter(Boolean);
+  const lines = [];
+  const frames = [boardFrame(
+    names, log.open.php, log.open.ohp, handOf(log.open.hand), [], log.open.foeField.map(dressBoard), lines,
+  )];
+  let php = log.open.php;
+  let ohp = log.open.ohp;
+  let winner = null;
+  for (let i = 0; i < log.actions.length; i += 1) {
+    const step = log.actions[i];
+    for (const row of [...step.pf, ...step.of]) cards.set(row.i, dressBoard(row));
+    php = step.php;
+    ohp = step.ohp;
+    const line = boardLine(step, names, cards);
+    if (line) lines.push(line);
+    frames.push(boardFrame(names, php, ohp, handOf(step.hand), step.pf.map(dressBoard), step.of.map(dressBoard), [...lines]));
+    if (step.t === 'concede' || php <= 0) winner = 'opponent';
+    else if (ohp <= 0) winner = 'player';
+  }
+  if (!winner && (php <= 0 || ohp <= 0)) winner = php <= 0 ? 'opponent' : 'player';
+  const last = log.actions.length ? log.actions[log.actions.length - 1] : null;
+  const hash = hashString(JSON.stringify({
+    php, ohp, winner, names,
+    pf: (last?.pf || []).map((row) => row.i),
+    of: (last?.of || log.open.foeField).map((row) => row.i),
+  }));
+  if (log.hash && hash !== log.hash) return { ok: false, error: 'hash', frames, hash };
+  return { ok: true, frames, hash, winner };
 }

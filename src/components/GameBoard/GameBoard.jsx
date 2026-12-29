@@ -59,7 +59,7 @@ import NightSlip from '../NightSlip';
 import NightlyShare from '../NightlyShare';
 import { beginHouseTape, compileTape, noteHouse, takeHouseTape } from '@/lib/replay/houseTape';
 import { packHouseLog } from '@/lib/replay/codec';
-import { localFightSeed, localHouseDeal } from '@/lib/replay/localDeal';
+import { beginBoardTape, noteBoard, packBoardTape, seeBoard, takeBoardTape } from '@/lib/replay/boardTape';
 import { openReplay, saveReplay } from '@/lib/replay/client';
 import { flushPendingReports, reportAccountFight, snapshotBattles } from '@/lib/fightReport';
 import { newFightId } from '@/lib/pendingBattleSync';
@@ -1013,6 +1013,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // closes over its mount-time values, so it must read the latest through a ref.
   const liveRef = useRef({ gameOver, deckReady, playerHealth });
   liveRef.current = { gameOver, deckReady, playerHealth };
+  const shownRef = useRef(null);
+  shownRef.current = {
+    php: playerHealth, ohp: opponentHealth, hand: playerHand, deck: playerDeck, pf: playerField, of: opponentField,
+  };
 
   // Leaving a battle mid-game counts as a loss. Leaving through "← Menu" (once
   // the player confirms it, see requestLeave) simply unmounts the board — with
@@ -1590,6 +1594,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // send that in as its replay. Every fight begins here, however the last
     // one ended.
     takeHouseTape();
+    takeBoardTape();
     const { currentDeck, difficulty: aiDifficulty, ownerUserId } = useGameStore.getState();
     dealtForRef.current = ownerUserId;
     const brawlSpec = brawlRef.current;
@@ -1791,94 +1796,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     }
 
     const rule = (spec || brawlSpec) ? STANDARD_RULE : readHouseRule();
-    // A house, practice or nightly fight the server did not deal still plays
-    // on the house engine when every card is one the replay catalog knows,
-    // including Chuck's regulars. The tape walker cannot name those, so a
-    // packed house log is the night that can be watched back. A crew built
-    // from cards this catalog does not hold stays on the board's own rules.
-    if (!brawlSpec) {
-      const playerIds = deckToUse.map((card) => card.id);
-      const opponentIds = opponentCards.map((card) => card.id);
-      const deal = localHouseDeal({
-        playerIds,
-        opponentIds,
-        difficulty: aiDifficulty,
-        rule: spec ? 'standard' : rule.id,
-        modifier: spec?.modifier?.id || null,
-        crew: crewName,
-      });
-      // The same rows a locked deal is built from: combat stats plus the
-      // name, art and flavour the table draws. The replay catalog is the
-      // check that every id can be walked back, not the card the board shows.
-      const known = new Map([...ALL_CARDS, ...OPPONENT_GOONS, BOSS_CARD].map((card) => [String(card.id), card]));
-      const playerCards = deal ? deal.player_ids.map((id) => known.get(String(id))).filter(Boolean) : null;
-      const foeCards = deal
-        ? deal.opponent_ids.map((id, index) => {
-          const card = known.get(String(id));
-          if (!card) return null;
-          return opponentCards[index]?.stealthActive ? { ...card, stealthActive: true } : card;
-        }).filter(Boolean)
-        : null;
-      if (deal && playerCards?.length === deal.player_ids.length && foeCards?.length === deal.opponent_ids.length) {
-        const nightly = deal.modifier ? MODIFIERS.find((row) => row.id === deal.modifier) || spec?.modifier || null : null;
-        const dealt = [];
-        const seed = localFightSeed();
-        const fight = createHouseFight({
-          seed,
-          playerCards,
-          opponentCards: foeCards,
-          difficulty: deal.difficulty,
-          ruleId: deal.rule,
-          nightly,
-          engine: HOUSE_ENGINE_VERSION,
-          events: dealt,
-        });
-        fight.lockedDeal = deal;
-        fightRef.current = fight;
-        mvpRef.current = {};
-        setMvp(null);
-        setRecap([]);
-        recapRef.current = [];
-        setPlayerMomentum(0);
-        const coach = useGameStore.getState();
-        if (coach.coachNextFight) useGameStore.setState({ coachNextFight: false });
-        setCoachArmed(coachDue({ save: coach, ghost: false }));
-        dealtDifficultyRef.current = deal.difficulty || aiDifficulty;
-        setHouseRule(nightly ? STANDARD_RULE : houseRuleById(deal.rule));
-        setPlayerHealth(fight.player.hp);
-        setOpponentHealth(fight.opponent.hp);
-        setOpponentMaxHealth(fight.opponent.maxHp);
-        setPlayerEnergy(fight.player.energy);
-        setPlayerHand(fight.player.hand);
-        setPlayerDeck(fight.player.deck);
-        setPlayerField(fight.player.field);
-        setOpponentField(fight.opponent.field);
-        setOpponentDeck(fight.opponent.deck);
-        playerFatigueRef.current = 0;
-        opponentFatigueRef.current = 0;
-        setPlayerFatigue(0);
-        setOpponentFatigue(0);
-        setLogOpen(false);
-        setMulliganPicks(new Set());
-        setMulliganOpen(true);
-        setDeckReady(false);
-        setTurnSlip(emptySlip());
-        setFoeNote('');
-        const intro = [`${OPPONENT_NAME} slams his deck on the table with ${crewName} at his back. Difficulty: ${(deal.difficulty || aiDifficulty).toUpperCase()} ${crewTaunt(crewName)}`];
-        if (!nightly) intro.push(mindLine(deal.difficulty || aiDifficulty));
-        if (!nightly && deal.rule && deal.rule !== 'standard') {
-          const house = houseRuleById(deal.rule);
-          if (house.blurb) intro.push(house.blurb);
-        }
-        intro.push(...tellAll(dealt).lines);
-        if (nightly) intro.push(`${nightly.name}. ${nightly.rules}`);
-        startBattleLog(intro);
-        speak(startPoolFor(new Date()));
-        addToBattleLog('Your turn. Make it hurt.');
-        noteBooth(addToBattleLog, lastBoothRef);
-        return;
-      }
-    }
     let initialOpponentDeck = shuffleDeck(opponentCards);
     if (rule.boss) {
       initialOpponentDeck = [{ ...BOSS_CARD, instanceId: 'o-boss' }, ...initialOpponentDeck.slice(0, 7)];
@@ -1926,6 +1843,19 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     const mulled = mulliganOpponentDeck(opener ? initialOpponentDeck.slice(1) : initialOpponentDeck);
     setOpponentField(opener ? [{ ...withHp(opener), summoningSick: true }] : []);
     setOpponentDeck(mulled.deck);
+    // The replay of a fight the board dealt is the table that was shown.
+    // A locked deal already has the house engine's own log.
+    if (!brawlSpec) {
+      beginBoardTape({
+        hand: playerInitialHand,
+        deck: playerRemainingDeck,
+        foeField: opener ? [{ ...withHp(opener), summoningSick: true }] : [],
+        foeDeck: mulled.deck,
+        php: startHp,
+        ohp: opponentHp,
+        energy: playerEnergyForTurn(1, { modifier: spec?.modifier, rule }),
+      });
+    }
 
     playerFatigueRef.current = 0;
     opponentFatigueRef.current = 0;
@@ -1999,16 +1929,17 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       setMvp(pickMvp(mvpRef.current));
       setRecap([...recapRef.current]);
       const tape = takeHouseTape();
+      const names = [useGameStore.getState().playerName || 'You', brawlRef.current?.rivalName || OPPONENT_NAME];
       const compiled = fightRef.current?.lockedDeal
         ? packHouseLog({
           seed: fightRef.current.seed,
           engine: fightRef.current.engine,
           deal: fightRef.current.lockedDeal,
-          names: [useGameStore.getState().playerName || 'You', brawlRef.current?.rivalName || OPPONENT_NAME],
+          names,
           kind: brawlRef.current ? 'ghost' : 'house',
           actions: fightRef.current.actions || [],
         })
-        : compileTape(tape);
+        : (packBoardTape(takeBoardTape(), { names, kind: 'house' }) || compileTape(tape));
       if (compiled) {
         setReplayLog(compiled);
         saveReplay(compiled).then((saved) => { if (saved?.id) setReplayId(saved.id); });
@@ -2078,16 +2009,17 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       setMvp(pickMvp(mvpRef.current));
       setRecap([...recapRef.current]);
       const lostTape = takeHouseTape();
+      const lostNames = [useGameStore.getState().playerName || 'You', brawlRef.current?.rivalName || OPPONENT_NAME];
       const lostLog = fightRef.current?.lockedDeal
         ? packHouseLog({
           seed: fightRef.current.seed,
           engine: fightRef.current.engine,
           deal: fightRef.current.lockedDeal,
-          names: [useGameStore.getState().playerName || 'You', brawlRef.current?.rivalName || OPPONENT_NAME],
+          names: lostNames,
           kind: brawlRef.current ? 'ghost' : 'house',
           actions: fightRef.current.actions || [],
         })
-        : compileTape(lostTape);
+        : (packBoardTape(takeBoardTape(), { names: lostNames, kind: 'house' }) || compileTape(lostTape));
       if (lostLog) {
         setReplayLog(lostLog);
         saveReplay(lostLog).then((saved) => { if (saved?.id) setReplayId(saved.id); });
@@ -2195,6 +2127,16 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // No toast: the card arriving in the hand is the news, and the log
     // records it. A toast every turn was noise on the table's centre line.
     tellBoard(tell({ kind: 'draw', side: 'player', card: drawnCard, full }));
+    const shown = shownRef.current;
+    seeBoard({
+      php: clock ? Math.max(0, shown.php - playerFatigueRef.current) : shown.php,
+      ohp: shown.ohp,
+      hand: drawnCard ? [...shown.hand, drawnCard] : shown.hand,
+      deck: drawnCard ? shown.deck.slice(1) : shown.deck,
+      pf: shown.pf,
+      of: shown.of,
+    });
+    noteBoard({ t: 'draw', s: 'a', i: drawnCard?.instanceId });
     // Remove stealth from cards that have been on field for a turn
     setPlayerField(prev => prev.map(c => ({ ...c, stealthActive: false })));
     safeTimeout(() => setPhase('main'), DRAW_MS);
@@ -2313,6 +2255,12 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       setPlayerMomentum(prev => Math.min(MOMENTUM_MAX, prev + 1));
       battleStatsRef.current.cardsPlayed += 1;
       noteHouse('a', { t: 'play', c: card.id });
+      seeBoard({
+        php: playerHealth, ohp: opponentHealth,
+        hand: playerHand.filter((c) => c.instanceId !== card.instanceId),
+        deck: playerDeck, pf: playerField, of: opponentField,
+      });
+      noteBoard({ t: 'play', s: 'a', i: card.instanceId });
       return true;
     }
 
@@ -2378,6 +2326,15 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         : { ...tableNow(), playerField: [...playerField, cardToPlay] },
     }], tableNow());
     noteHouse('a', { t: 'play', c: card.id });
+    seeBoard({
+      php: arrival ? arrival.ownHp : playerHealth,
+      ohp: arrival ? arrival.enemyHp : opponentHealth,
+      hand: playerHand.filter((c) => c.instanceId !== card.instanceId),
+      deck: playerDeck,
+      pf: arrival ? arrival.ownField : [...playerField, cardToPlay],
+      of: arrival ? arrival.enemyField : opponentField,
+    });
+    noteBoard({ t: 'play', s: 'a', i: card.instanceId });
     return true;
   };
 
@@ -2592,6 +2549,17 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     setAimId(null);
     if (viaKeys(e)) refocusRef.current = { kind: 'attack' };
     noteHouse('a', { t: 'hit', c: attacker.id, g: struck.id });
+    seeBoard({
+      php: playerHealth,
+      ohp: survivor ? opponentHealth : Math.max(0, opponentHealth - overkill),
+      hand: playerHand,
+      deck: playerDeck,
+      pf: playerField.map((c) => (c.instanceId === selectedCard.instanceId ? stampSwing(c) : c)),
+      of: survivor
+        ? opponentField.map((c) => (c.instanceId === struck.instanceId ? survivor : c))
+        : opponentField.filter((c) => c.instanceId !== struck.instanceId),
+    });
+    noteBoard({ t: 'attack', s: 'a', a: attacker.instanceId, g: struck.instanceId });
   };
 
   // Attack opponent directly
@@ -2692,6 +2660,15 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     setAimId(null);
     if (viaKeys(e)) refocusRef.current = { kind: 'attack' };
     noteHouse('a', { t: 'face', c: attacker.id });
+    seeBoard({
+      php: trap ? Math.max(0, playerHealth - (trap.amount || 3)) : playerHealth,
+      ohp: trap ? opponentHealth : Math.max(0, opponentHealth - (effectiveAttack(attacker, playerField, { health: playerHealth }) + (houseRule.damage || 0))),
+      hand: playerHand,
+      deck: playerDeck,
+      pf: playerField.map((c) => (c.instanceId === selectedCard.instanceId ? stampSwing(c) : c)),
+      of: trap ? opponentField.filter((c) => c.instanceId !== trap.instanceId) : opponentField,
+    });
+    noteBoard({ t: 'attack', s: 'a', a: attacker.instanceId, g: 'face' });
   };
 
   // Chuck's turn in a fight the server dealt. The engine has already played it
@@ -2857,6 +2834,15 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     setPhase('end');
     tellMove([{ kind: 'end', side: 'player' }], tableNow());
     noteHouse('a', { t: 'end' });
+    seeBoard({
+      php: tip && playerHealth < PLAYER_MAX_HEALTH ? Math.min(PLAYER_MAX_HEALTH, playerHealth + tip) : playerHealth,
+      ohp: opponentHealth,
+      hand: playerHand,
+      deck: playerDeck,
+      pf: readyCreatures(playerField),
+      of: opponentField,
+    });
+    noteBoard({ t: 'end', s: 'a' });
     safeTimeout(executeOpponentTurn, 1000);
   };
 
@@ -2876,6 +2862,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     setPlayerField(rallied);
     setPlayerMomentum(0);
     tellMove([{ kind: 'rally', side: 'player', table: { ...tableNow(), playerField: rallied } }], tableNow());
+    seeBoard({ php: playerHealth, ohp: opponentHealth, hand: playerHand, deck: playerDeck, pf: rallied, of: opponentField });
+    noteBoard({ t: 'rally', s: 'a' });
   };
 
   // Opponent AI turn
@@ -3059,7 +3047,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       if (waveOppHp !== opponentHealth) setOpponentHealth(waveOppHp);
       if (wavePlayerHp !== playerHealth) setPlayerHealth(wavePlayerHp);
       tellFoe(played);
-      plays.forEach(c => noteHouse('b', { t: 'play', c: c.id }));
+      plays.forEach((c) => {
+        noteHouse('b', { t: 'play', c: c.id });
+        seeBoard({
+          php: wavePlayerHp, ohp: waveOppHp, hand: playerHand, deck: playerDeck, pf: wavePlayer, of: waveOpp,
+        });
+        noteBoard({ t: 'play', s: 'b', i: c.instanceId });
+      });
       speak('oppPlays');
     }
 
@@ -3122,6 +3116,12 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           const { survivor, overkill, dmg } = resolveCreatureHit(card, target, auraField, houseRule.damage || 0, { health: opponentSide.health });
           swung.push({ kind: 'hit', side: 'opponent', attacker: card, target, dmg, overkill, survivor });
           noteHouse('b', { t: 'hit', c: card.id, g: target.id });
+          seeBoard({
+            php: playerHealth, ohp: opponentSide.health, hand: playerHand, deck: playerDeck,
+            pf: survivor ? livePlayerField.map((c) => (c.instanceId === target.instanceId ? survivor : c)) : livePlayerField.filter((c) => c.instanceId !== target.instanceId),
+            of: opponentSide.field,
+          });
+          noteBoard({ t: 'attack', s: 'b', a: card.instanceId, g: target.instanceId });
           if (survivor) {
             livePlayerField = livePlayerField.map(c => c.instanceId === target.instanceId ? survivor : c);
           } else {
@@ -3149,6 +3149,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
             kind: 'trap', side: 'opponent', attacker: card, trap, damage: trapDamage, taxed: card.attack - taxed.attack,
           });
           noteHouse('b', { t: 'face', c: card.id });
+          seeBoard({
+            php: playerHealth, ohp: Math.max(0, opponentSide.health - trapDamage), hand: playerHand, deck: playerDeck,
+            pf: livePlayerField, of: opponentSide.field,
+          });
+          noteBoard({ t: 'attack', s: 'b', a: card.instanceId, g: 'face' });
         } else {
           // Include a 'royal' ally's aura in the opponent's face damage too, not
           // just its creature-vs-creature hits. Uses auraField so a royal played
@@ -3165,6 +3170,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           });
           faceDamage += oppFaceDamage;
           noteHouse('b', { t: 'face', c: card.id });
+          seeBoard({
+            php: Math.max(0, playerHealth - faceDamage), ohp: opponentSide.health, hand: playerHand, deck: playerDeck,
+            pf: livePlayerField, of: opponentSide.field,
+          });
+          noteBoard({ t: 'attack', s: 'b', a: card.instanceId, g: 'face' });
         }
       });
 
@@ -3264,6 +3274,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       }
     }
     slateRef.current.gaveUpAt = liveRef.current.playerHealth;
+    seeBoard({ php: 0, ohp: opponentHealth, hand: playerHand, deck: playerDeck, pf: playerField, of: opponentField });
+    noteBoard({ t: 'concede', s: 'a' });
     setPlayerHealth(0); // routes through the existing defeat flow
   };
 
@@ -3781,6 +3793,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     const next = applyMulligan(playerHand, playerDeck, ids);
     setPlayerHand(next.hand);
     setPlayerDeck(next.deck);
+    seeBoard({
+      php: playerHealth, ohp: opponentHealth, hand: next.hand, deck: next.deck, pf: playerField, of: opponentField,
+    });
+    noteBoard({ t: 'mulligan', s: 'a' });
     setMulliganOpen(false);
     setMulliganPicks(new Set());
     setRaisedId(null);

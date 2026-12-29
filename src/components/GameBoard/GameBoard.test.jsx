@@ -8,6 +8,7 @@ import { ALL_CARDS } from '@/stores/gameStore';
 import { useToast, resetToasts } from '@/components/ui/use-toast';
 import { OPPONENT_GOONS } from '@/data/opponentRoster';
 import { replayHouseFight } from '@/lib/houseBattle';
+import { playLog } from '@/lib/replay/codec';
 import { engineFromDeal, HOUSE_ENGINE_VERSION, LEGACY_HOUSE_ENGINE } from '@/lib/houseEngine';
 
 // The board's sound and server sync are side effects this test has no use
@@ -2515,6 +2516,27 @@ describe('the recording of a fight that was never finished', () => {
     expect(tapes[0].walk).toBe('house');
     // Two hands kept, then the concede. None of the turn the first fight ended.
     expect(tapes[0].actions.some((row) => row.t === 'concede')).toBe(true);
+  });
+
+  it('replays the health and the outcome a board-dealt fight actually showed', async () => {
+    fixedCrew.cards = OPPONENT_GOONS.slice(0, 8).map((card, idx) => ({ ...card, instanceId: `o-${card.id}-${idx}` }));
+    useGameStore.setState({ firstFightSeen: true, ownerUserId: 'account-x' });
+    await renderBoard({ onBackToMenu: () => {} });
+    await playATurn();
+    await yourTurnAgain();
+    const yours = Number(container.querySelector('[aria-label^="Your health"]').getAttribute('aria-label').match(/: (\d+) of/)[1]);
+    const chuck = Number(container.querySelector('[aria-label^="Chuck health"]').getAttribute('aria-label').match(/: (\d+) of/)[1]);
+    await concede();
+    expect(tapes).toHaveLength(1);
+    expect(tapes[0].board).toBe(1);
+    const walked = playLog(tapes[0]);
+    expect(walked.ok).toBe(true);
+    const beforeConcede = walked.frames.at(-2);
+    expect(beforeConcede.seats.a.health).toBe(yours);
+    expect(beforeConcede.seats.b.health).toBe(chuck);
+    expect(walked.frames.at(-1).seats.a.health).toBe(0);
+    expect(walked.winner).toBe('opponent');
+    expect(serverSyncs.some((row) => row[0] === 'syncBattleResult')).toBe(true);
   });
 });
 

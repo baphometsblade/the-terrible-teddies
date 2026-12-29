@@ -10,6 +10,7 @@ import { rewardCatalog } from '../houseCards.js';
 import { applyHouseIntent, createHouseFight } from '../houseBattle.js';
 import { packHouseLog, playLog } from './codec.js';
 import { cardsFromReplayCatalog, localHouseDeal } from './localDeal.js';
+import { beginBoardTape, noteBoard, packBoardTape, seeBoard, takeBoardTape } from './boardTape.js';
 
 const playerIds = COMBAT_CATALOG.slice(0, 8).map((card) => card.id);
 
@@ -77,6 +78,30 @@ describe('a board-dealt house night', () => {
       expect(walked.ok, String(id)).toBe(true);
       expect(walked.hash).toBe(log.hash);
     }
+  });
+
+  it('replays a board-dealt night from the table that was shown, goons included', () => {
+    const goon = OPPONENT_GOONS[0];
+    const player = COMBAT_CATALOG[0];
+    const hand = [{ ...player, instanceId: 'p-1-0', currentHp: player.defense }];
+    const foe = { ...goon, instanceId: 'o-101-0', currentHp: goon.defense };
+    beginBoardTape({
+      hand, deck: [], foeField: [foe], foeDeck: [], php: 30, ohp: 28, energy: 1,
+    });
+    seeBoard({ php: 30, ohp: 28, hand, deck: [], pf: [], of: [foe] });
+    noteBoard({ t: 'mulligan', s: 'a' });
+    seeBoard({ php: 0, ohp: 28, hand, deck: [], pf: [], of: [foe] });
+    noteBoard({ t: 'concede', s: 'a' });
+    const log = packBoardTape(takeBoardTape(), { names: ['Ada', 'Chuck'], kind: 'house' });
+    expect(log?.board).toBe(1);
+    expect(log.walk).toBe('house');
+    const walked = playLog(log);
+    expect(walked.ok).toBe(true);
+    const last = walked.frames.at(-1);
+    expect(last.seats.a.health).toBe(0);
+    expect(last.seats.b.health).toBe(28);
+    expect(walked.winner).toBe('opponent');
+    expect(last.seats.b.field[0].id).toBe(goon.id);
   });
 
   it('refuses a deal whose ids the replay catalog does not hold', () => {

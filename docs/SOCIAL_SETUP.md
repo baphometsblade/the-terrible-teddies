@@ -704,9 +704,10 @@ open to anyone with a code.
 ### Replays
 
 A night is saved by the `replay` function when a house, practice, nightly or
-Pub Brawl fight ends. A house fight the server dealt, and a house fight the
-board dealt itself, both pack `walk: 'house'` from the house engine, including
-Chuck's regulars. The function checks the log's shape and
+Pub Brawl fight ends. A house fight the server dealt packs `walk: 'house'`
+from the house engine. A house fight the board dealt itself keeps the board's
+own rules and packs the table that was shown, including Chuck's regulars.
+The function checks the log's shape and
 size, asks for the player's pace, walks the log through the game engine and
 refuses one that does not play. It answers `auth` (401: no signed-in player),
 `bad`, `size` (over 8192 bytes), `incompatible` (another engine version),

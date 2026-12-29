@@ -1567,10 +1567,12 @@ shown for Chuck's side goes through `hisWords`. **A dealt fight keeps a night
 for "Watch it back"** (`packHouseLog` / `playHouseLog` in `src/lib/replay/codec.js`):
 the log stores `walk: 'house'`, `v` still `ENGINE_VERSION` (so `replay_put` can
 keep it), the seed, the locked deal and `fight.actions`. A house, practice or
-nightly fight the board dealt itself plays on the same house engine when every
-card is in the replay catalog (`src/lib/replay/localDeal.js`), including Chuck's
-regulars, and packs the same log. Playback walks `applyHouseIntent` and never
-the Pub Brawl engine. The result slip opens that log even when the live
+nightly fight the board dealt itself keeps playing on the board's own rules.
+Its replay (`src/lib/replay/boardTape.js`) stores the opening and each move
+with the health and the bears that were on the table after it, including
+Chuck's regulars, so the night watched back is the night that was played.
+Playback of that record does not re-deal the fight. A locked deal still walks
+`applyHouseIntent` and never the Pub Brawl engine. The result slip opens that log even when the live
 `replay` function still refuses it, until that function is redeployed with this
 codec. A refused save is reported as `replay-save` with the refusal word only. `ENGINE_VERSION`, Pub Brawl `stateHash` /
 `state.log`, `houseHash` and `verify-house-reward` are unchanged. A fight the
