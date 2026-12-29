@@ -654,6 +654,14 @@ const GameOverDialog = ({ label, onEscape, children }) => {
   );
 };
 
+// Sends a ladder fight to its replay, and promises what the ladder answered.
+const bookBrawl = (fight, spec, result) => new Promise((resolve) => {
+  finishFight(fight, {
+    ...result,
+    onAnswered: (receipt) => { spec.onVerified?.(receipt); resolve(receipt); },
+  });
+});
+
 /**
  * Enhanced GameBoard with card abilities, sound effects, and improved AI.
  *
@@ -760,14 +768,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // What the ladder answered for this brawl, once it has. The line a player
   // leaves the rival waits for it: the server takes one on a booked fight only.
   const brawlBookedRef = useRef(null);
-  const bookBrawl = (spec, result) => {
-    brawlBookedRef.current = new Promise((resolve) => {
-      finishFight(openedRef.current, {
-        ...result,
-        onAnswered: (receipt) => { spec.onVerified?.(receipt); resolve(receipt); },
-      });
-    });
-  };
   const leaveLine = async (id) => {
     const booked = await brawlBookedRef.current;
     return booked?.ok ? brawlRef.current?.onLine?.(id) : { ok: false, reason: booked ? 'fight' : 'unreachable' };
@@ -783,7 +783,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // A locked ghost deal is paid by the replay. The attested report would
     // be a second writer, and the server refuses it.
     if (fightRef.current?.verifiedLadder) {
-      bookBrawl(spec, { won, actions: movesOf(fightRef.current) });
+      brawlBookedRef.current = bookBrawl(openedRef.current, spec, { won, actions: movesOf(fightRef.current) });
       return true;
     }
     forgetFight(openedRef.current);
@@ -1685,7 +1685,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       if (brawlSpec && ladderResultPath(issued.deal) === 'verify') {
         brawlSettledRef.current = true;
         abandonHandledRef.current = true;
-        bookBrawl(brawlSpec, { won: false, actions: walkAwayLog() });
+        brawlBookedRef.current = bookBrawl(openedRef.current, brawlSpec, { won: false, actions: walkAwayLog() });
         // The Slate keeps it as a loss and says no more: there was no turn, no
         // health and nobody who walked out.
         useGameStore.getState().noteFight(false, { mode: 'ladder', deck: slateRef.current.deck });
