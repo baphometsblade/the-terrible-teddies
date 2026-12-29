@@ -120,7 +120,9 @@ For the server's economy (see The server's economy): `houseBattle.test.js`,
 `houseBattle.events.test.js` (recording what happened changes no result),
 `houseEngine.test.js`, `ladderReplay.test.js` and `houseSim.test.js` (the
 replay, its versions, the ghost's deal, and a floor under the new-player Easy
-win rate), `houseClient.test.js` (the queued retry), `coinGrants.test.js`,
+win rate), `GameBoard.rules.test.jsx` (the board's own rules against the same
+table), `verify-house-reward/index.test.js` (which version a page is dealt),
+`houseClient.test.js` (the queued retry), `coinGrants.test.js`,
 `saveEconomy.test.js`, `gemCharge.test.js` and `stores/gemReceipts.test.js` (the
 client's rules, and every order a gem receipt can arrive in) and
 `edgeImportGraph.test.js` (`verify-house-reward`'s imports are relative paths
@@ -1535,11 +1537,25 @@ mulligan and a concede included, goes through `applyHouseIntent`, a pure
 function of the state and the intent with no clock and no `Math.random`. The
 board draws what it returns (`publishFight`), and `fight.actions` is the log
 `verifyHouseResult` sends at the end. The table's rules are versioned:
-`houseEngine.js` has `LEGACY_HOUSE_ENGINE` (1) and `HOUSE_ENGINE_VERSION` (2, the
-live table: by difficulty, the crew's make-up and stat mods, energy, fatigue
-onset and the swing cap), the version is stamped on each deal, and a ticket with
-no stamp or an unknown one replays on the legacy table. The two are never edited
-into each other, because a log only replays on the version that produced it.
+`houseEngine.js` holds a table for versions 1 (`LEGACY_HOUSE_ENGINE`), 2 and 3
+(`HOUSE_ENGINE_VERSION`, the live one: by difficulty, the crew's make-up and stat
+mods, energy, fatigue onset and the swing cap), the version is stamped on each
+deal, and a ticket with no stamp or an unknown one replays on the legacy table.
+They are never edited into each other, because a log only replays on the version
+that produced it (`houseBattle.events.test.js` holds a golden set for each).
+Version 3 steps Chuck's energy on Easy (1, 2, 2, then 3, `chuckEnergy`; the board's
+own fight reads the same table), so that he stops passing with cards in his deck;
+a night's crew keeps its printed stats and Easy keeps its flat 1 there. It gives a
+ladder ghost a row of its own (`ladder`), starts Last Call's fatigue at turn 5
+(see The Nightly's poster) and readies the player's bears once a turn, so a
+Hungover one sits out as its card says. **The page and the function agree on a
+version**: the request names the versions the page can play (`HOUSE_ENGINES`, as
+`engines`), `sharedHouseEngine` picks the highest both know, and a page that names
+none, which is every tab older than version 3, is dealt version 2. A page newer
+than the function is stamped 2 by it and plays 2. `verify-house-reward/index.test.js`
+runs the four combinations, and the one where an open ticket already holds a deal
+this page cannot play (`reason: 'engine'`: the board deals its own). A fourth
+version is a new table, never an edit of the third.
 When the function does not answer, the board's own inline rules deal the fight,
 as before, and a ticket with no locked deal is opened so the account can count
 it. The board does not wait long for its deal, so
@@ -1556,12 +1572,19 @@ a target with no health; the player's energy is `playerEnergyForTurn`), and
 `createHouseFight({ events })` and `applyHouseIntent(state, intent, events)` take
 an optional array and push what happened, in order, each event with the table
 after it. Recording never changes a state or its hash
-(`houseBattle.events.test.js` holds a golden set for both engine versions), and
+(`houseBattle.events.test.js`, on every engine version), and
 the replay on the server passes no list. What an event says and shows comes from
 one presenter, `GameBoard/fightStory.js` (`tell`, `tellAll`, `tableFx`,
 `STORY_LINES`), used by the board's own rules and by dealt fights, so a new event
 is worded once; a `barService.js` line is worded to whoever plays the card, so one
-shown for Chuck's side goes through `hisWords`. **A dealt fight keeps a night
+shown for Chuck's side goes through `hisWords`. **One name per fight**: `foeNameOf`
+is Chuck, or on the ladder the rival whose deck it is, and the rail, the plaque,
+the health label, the log, the leave question and the result all take it from
+there. Chuck does not speak in a ladder fight, and the lines that joke about him
+have their own set for a rival (`RIVAL_LINES` in `houseLines.js`, `RIVAL_TITLES`
+and `RIVAL_SUBLINES` in `resultLines.js`: about the deck, never about the player
+who is not there; `houseLines.test.js` fails if one names Chuck). A name can be 24
+characters, so a slot too narrow for that leaves it out. **A dealt fight keeps a night
 for "Watch it back"** (`packHouseLog` / `playHouseLog` in `src/lib/replay/codec.js`):
 the log stores `walk: 'house'`, `v` still `ENGINE_VERSION` (so `replay_put` can
 keep it), the seed, the locked deal and `fight.actions`. Playback walks
@@ -1579,9 +1602,10 @@ report does. Play Again while the last verified result is still sending skips
 the new deal's ticket so that send is not closed; the fallback ticket then
 waits until that send has paid, and the account report waits with it. `src/lib/houseSim.js`
 (`node scripts/house-sim.mjs [fights] [seed0]`) plays seeded fights on the real
-house engine with two scripted policies and prints win rates by difficulty;
+house engine with two scripted policies and prints win rates by difficulty and
+the share of his turns Chuck passes with cards still in his deck;
 `houseSim.test.js` keeps the new-player Easy win rate from falling back under
-45%.
+45% and those passes on Easy under a quarter.
 
 **Chuck's dealt turn is shown, not waited for.** `fightRef.current` is the final
 state the moment End Turn is pressed; the screen catches up in beats (`beatsOf`
@@ -1682,8 +1706,9 @@ bundles `houseBattle.js` with much of the same set (`arrivals.js`,
 `barService.js`, `battleUtils.js`, `GameBoard/turn.js`, `opponentMind.js`) and
 walks a ticket against the copy it was deployed with, so a change to what
 those compute for an existing input changes what a ticket in flight replays to.
-`HOUSE_ENGINE_VERSION` versions only the house table (`houseEngine.js`), not the
-modules it shares.
+`HOUSE_ENGINE_VERSION` versions only the house table (`houseEngine.js`) and the two
+places `houseBattle.js` asks for the version (`playerAsFound`, and `nightOn` for the
+night's rule), not the modules it shares.
 
 **The live example is Eggnog.** `resolveArrival({ keepEarnedHangover })` makes
 its Nice coin hand back only the sitting its own pour added, not a hangover the
@@ -1792,6 +1817,14 @@ recent entries, not one line of text — Chuck's turn writes several entries in
 a single render. The log keeps 24 (`LOG_KEPT`) and the announcer the last 16
 (`LOG_SPOKEN`), enough for the longest Chuck turn hurried into one render.
 
+**Three things share the middle of the felt**: the turn plaque, the turn banner and
+the ability callout. The plaque steps aside (`invisible`, so nothing moves) while
+either of the others is up, or it covers the callout's first line; the callout
+prints the word on the card (`abilityLabel`), not the engine's key. The turn slip
+is one line under the felt on a phone, where a long one can end in an ellipsis (the
+log has it whole), and two reserved lines from md, where
+`e2e/combat-feel.spec.js` fits every line it can say.
+
 **Last call, the Tab and the words on the board.** `LAST_CALL_HP` (5, exported
 from gameStore) is the one number for last call and the comeback achievement.
 The first time either side is at or below it (and alive; a concede is not a last
@@ -1838,7 +1871,15 @@ only, because e2e loads it under node). `NIGHT_LOOKS` has one look per rule in
 `MODIFIERS`: a new rule needs one, and `nightlyPoster.test.js` fails without it
 and measures every ink on every surface, since axe cannot read a colour through
 the sunburst. The figures (`ruleGlance`) are worked out from the tables the fight
-reads and checked against a fight dealt by `createHouseFight`. `comingNights`
+reads and checked against a fight dealt by `createHouseFight`. **Last Call is one
+line**, `LAST_CALL_TURN` in `dailyFight.js`: its name, flavour, rule, figures, share
+text and fight all follow it. It is 5; at 8 the ten-card decks of Normal and Hard
+had run dry first and the night changed nothing. Engines 1 and 2 were dealt it at 8,
+so a deal or a replay on one of them plays and is described at 8 (`nightOn`), and a
+function older than the page, which would deal version 2 under a poster that says
+Five, has that one night's deal turned away (`nightAsPosted`, in `houseClient.js`):
+the board deals its own. Putting 8 back is safe until version 3 has dealt that night
+to players; after that a change of turn is a new engine version. `comingNights`
 names a crew only when it is certain, so the name is left out until the season
 snapshot has loaded and on a night a season opens or shuts part way through. The
 night turns over at the player's own midnight (`NightClock`, `localDateKey`): an
@@ -2022,8 +2063,11 @@ guards).
 deck (a `ladder_matches` row; its `deck` is the ten-id snapshot the challenger
 fights) is a ticket of kind `ladder` (see The server's economy):
 `verify-house-reward` takes the match id and the challenger's deck, deals the ghost
-from the snapshot (`prepareLadderDeal`: normal difficulty, the standard rule, the
-live house engine), and at the end replays the fight and books the result through
+from the snapshot (`prepareLadderDeal`: a mirror match under the standard rule, the
+ghost's cards as printed and the player's own 30 health, with Normal's energy and
+mind; the board's own fight against a ghost is the same one, and a deal stamped
+before house engine 3 was Normal's crew, buffs and 36 health included), and at the
+end replays the fight and books the result through
 `ladder_book_result`, the one place the rating, the wins and the caps move
 (`apply_verified_house_reward` and `report_ladder_result` both call it). It
 rate-limits against the challenger (10 in 10 minutes, `20261215130000`; from
@@ -3015,6 +3059,7 @@ it is applied.
 | Presence policy: `20261212100000` | Apply, then verify: `select has_function_privilege('authenticated','public.social_uuid(text)','execute')` is true, the presence policies exist in `pg_policies` for schema `realtime`, and a real signed-in client joins a presence channel; the policy has only been exercised against a Realtime stub. | Not exercised. |
 | Binder refusal: `20261205191100_pack_spend_races.sql` | Before relying on the refusal path in the live game. | Until applied the client keeps its earlier behaviour, which is safe. |
 | House and ladder rewards: `20261214120000`, `20261215120000`, `20261215130000`, then `verify-house-reward` | SQL first, in filename order, all three: `20261215130000` repairs `ladder_book_result` for the verified path (from `20261215120000` alone every verified ladder result raised "not signed in" inside the apply, which the function answers as `slow`, so the client sent it again and nothing booked). Then the function: it calls `issue_reward_ticket`, `lock_reward_deal` and `apply_verified_house_reward`, the workflow's filter gained twelve `src/` files for it, and it needs `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY` and `ALLOWED_ORIGIN` (the secrets table above). A cached client keeps working against the new SQL: the old branches of `record_pack_win`, `sync_battle_result`, `sync_player_level` and `report_ladder_result` stay (`TODO(house-reward)`, `TODO(ladder-legacy)`). | Function before the SQL, or the client before the function: the deal fails (`lock` from the function, `issue` for a ladder ticket before `20261215120000`) or never arrives, and a result the apply cannot take is answered `slow` and sent again, so the board deals the fight itself with no ticket and the server counts only the braked `sync_battle_result` report of it. No win is then counted toward packs, and a ladder fight falls back to the attested report. Nothing is paid twice, since a locked deal is never paid by both paths. |
+| House engine 3: the page, and `verify-house-reward` and `replay` | Either order, and no SQL. The two functions go together, as one merge or one script run sends them. | Page first: it is dealt version 2 (Easy, the ghost and Hungover as they were), its Last Call night is dealt on the device, and the `replay` function refuses to keep a night only if it was played on 3, which it cannot have been yet. Function first: a page that names no version is dealt 2 as before. Do not put an older `verify-house-reward` back once 3 has been dealt: it reads a stamp it does not know as version 1 and would replay those tickets on the wrong table. |
 | Server coin grants and the save's correction: `20261215190000`, `20261215200000`, `20261222120000` | In filename order, in the one run (above). `20261215190000` before a client that calls `claim_daily_bonus`, `claim_morning_bonus` or `extend_coin_doubler`; `20261222120000` before the gem till opens, and only after checking that nobody has bought gems (DEPLOYMENT.md, "Keep what players earn on their account"). `20261215200000` corrects every upload to the ledgers and `20261222120000` gives back what no ledger can know (a day's allowance, and the gem books and first-save marks that follow the save): from `20261215200000` alone the account's copy lacks Battle Pass tiles and challenge, level and plaque rewards, and a second device never sees them. No function redeploys with these. | SQL before the client: a tab still on an old bundle lays the corrected copy over its store and loses what the account could not explain, three seconds after earning it; the new client keeps its own amounts (`settleTill`). Client before the SQL: it degrades to what it was. A missing coin-grant function leaves the local grant (`coinGrantClient.js`), and a save the server does not correct is kept as sent. |
 | Where the two lines meet: `20261222130000` and `20261222130100` (and `20261222130200`, the idle clock above) | In the same run as the files before them, last (their names sort last). No function redeploys with either. `20261222130000` is `sync_battle_result` with both lines' rules; `20261222130100` puts `coin_grant_state`, `timed_coin_grants`, `coin_doubler_spans` and `economy_wallet` in the account file and names `save_tamper_log` as left out. | Without `20261222130000`, a project that took `20261215190000` has no 20-second gap and no ceiling of 200 results a 24-hour window (`scripts/check-migrations.sh` asserts both), and where `20261212110200` runs after `20261215190000` the client's coins are read again and a verified fight is paid twice. Without `20261222130100`, the account file leaves out rows that deleting the account removes (the harness refuses exactly that). |
 | The idle clock: `20261214235900`, then `20261222130200` | After the functions and the two Vault secrets, any time; `20261222130200` sorts after the file it redefines, so one run gives the right body. With `pg_cron` installed the first schedules `pvp-timeout`, `replay-prune` and `cron-detail-prune` itself; otherwise apply `supabase/ops/pub_brawl_schedule.sql`, which also schedules `reward-ticket-prune` and carries the second's body. No function changes: the early return is SQL. | Not exercised out of order. Before the Vault secrets exist, a due match logs `pvp cron vault secrets missing` and is not posted. With `20261214235900` alone the gate skips the matchmaker's minute: two stools whose tabs are hidden stay `waiting` until a tab returns to the front and polls. |

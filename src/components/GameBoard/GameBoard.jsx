@@ -962,9 +962,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const endTurnRef = useRef(null);
 
   // A line from one of the House's lists (BOARD_LINES, or RIVAL_LINES in a
-  // ladder fight), never the same one twice running. Picked where the line is written or the banner raised,
-  // never while rendering: the panel re-renders and a pick made there would
-  // change under the player.
+  // ladder fight), never the same one twice running. Picked where the line is
+  // written or the banner raised, never while rendering: the panel re-renders
+  // and a pick made there would change under the player.
   const lastLinesRef = useRef({});
   const boardLine = useCallback((key) => {
     const line = pickLine((brawlRef.current ? RIVAL_LINES : BOARD_LINES)[key], lastLinesRef.current[key]);

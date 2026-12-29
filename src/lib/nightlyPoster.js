@@ -91,7 +91,7 @@ export const ruleGlance = (modifier = {}, lead = null) => {
       unit: 'turn',
       unitFirst: true,
       // Of the fight, not of the night: an empty deck starts the same count, and
-      // on Normal and Hard that is turns before the night's own clock.
+      // on Normal and Hard that is turn 6, whatever the night's own clock says.
       line: `The first fatigue of the fight costs ${first} health. Each one after costs ${step} more.`,
       meter: { kind: 'turns', from: modifier.fatigueFromTurn, count: modifier.fatigueFromTurn + 4 },
     };

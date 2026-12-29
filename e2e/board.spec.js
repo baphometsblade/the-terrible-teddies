@@ -1433,11 +1433,14 @@ test.describe('last call', () => {
   };
 
   // The player does nothing but end turns. With Math.random pinned, Chuck's
-  // crew is fixed, and it hits for a few points a round, so the health walks
-  // down 30, 30, 26, 22 ... and lands in the last-call range (1-5) before it
-  // reaches 0. (A crew that skipped the range would fail the test by name.)
+  // crew is fixed, and it hits for a point a round until the empty deck joins
+  // in, so the health walks down 30, 30, 29, 28 ... 15, 10, 4: into the
+  // last-call range (1-5) on the player's own draw, with a turn left to stand
+  // in it. (A crew that skipped the range would fail the test by name. At 0.5
+  // the draw after the one that lit the room ends the fight, before Chuck has
+  // opened his mouth.)
   const startFight = async (page) => {
-    await page.addInitScript(() => { Math.random = () => 0.5; });
+    await page.addInitScript(() => { Math.random = () => 0.3; });
     await page.clock.install({ time: T0 });
     await bootToMainMenu(page);
     await page.getByRole('button', { name: 'Battle', exact: true }).click();
