@@ -18,6 +18,15 @@ const slim = (card) => ({
   h: card.currentHp ?? card.defense ?? 0,
 });
 
+const mark = (card) => ({
+  i: card.instanceId,
+  h: card.currentHp ?? card.defense ?? 0,
+  a: card.attack ?? 0,
+});
+
+const sameIds = (a, b) => a.length === b.length && a.every((id, i) => id === b[i]);
+const sameMarks = (a, b) => a.length === b.length && a.every((row, i) => row.i === b[i].i && row.h === b[i].h && row.a === b[i].a);
+
 const idsOf = (cards) => (cards || []).map((card) => card.instanceId);
 
 function rememberCards(into, cards) {
@@ -75,7 +84,14 @@ export function seeBoard(table) {
 export function noteBoard(step) {
   if (!tape || !step?.t) return;
   const table = tape.table;
-  tape.steps.push({
+  const hand = idsOf(table.hand);
+  const deck = idsOf(table.deck);
+  const pf = (table.pf || []).map(mark);
+  const of = (table.of || []).map(mark);
+  const prev = tape.seen || {
+    hand: tape.open.hand, deck: tape.open.deck, pf: [], of: tape.open.foeField.map(mark),
+  };
+  const row = {
     t: step.t,
     s: step.s || 'a',
     ...(step.i ? { i: step.i } : {}),
@@ -83,11 +99,15 @@ export function noteBoard(step) {
     ...(step.g ? { g: step.g } : {}),
     php: table.php,
     ohp: table.ohp,
-    hand: idsOf(table.hand),
-    deck: idsOf(table.deck),
-    pf: (table.pf || []).map(slim),
-    of: (table.of || []).map(slim),
-  });
+  };
+  // Only what changed is stored. A full table on every step does not fit
+  // the save budget of an ordinary fight.
+  if (!sameIds(prev.hand, hand)) row.hand = hand;
+  if (!sameIds(prev.deck, deck)) row.deck = deck;
+  if (!sameMarks(prev.pf, pf)) row.pf = pf;
+  if (!sameMarks(prev.of, of)) row.of = of;
+  tape.steps.push(row);
+  tape.seen = { hand, deck, pf, of };
 }
 
 export function takeBoardTape() {

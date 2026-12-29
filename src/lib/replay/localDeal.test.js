@@ -104,6 +104,31 @@ describe('a board-dealt house night', () => {
     expect(last.seats.b.field[0].id).toBe(goon.id);
   });
 
+  it('keeps an ordinary multi-turn board night inside the save budget', () => {
+    const player = COMBAT_CATALOG[0];
+    const goon = OPPONENT_GOONS[0];
+    const hand = Array.from({ length: 5 }, (_, i) => ({ ...player, instanceId: `p-${player.id}-${i}`, currentHp: player.defense }));
+    const foe = { ...goon, instanceId: `o-${goon.id}-0`, currentHp: goon.defense };
+    beginBoardTape({
+      hand, deck: [], foeField: [foe], foeDeck: [], php: 30, ohp: 30, energy: 1,
+    });
+    for (let turn = 0; turn < 16; turn += 1) {
+      seeBoard({ php: 30 - turn, ohp: 30, hand, deck: [], pf: [], of: [foe] });
+      noteBoard({ t: 'end', s: 'a' });
+      seeBoard({ php: 29 - turn, ohp: 30, hand, deck: [], pf: [], of: [{ ...foe, currentHp: Math.max(1, goon.defense - turn) }] });
+      noteBoard({ t: 'attack', s: 'b', a: foe.instanceId, g: 'face' });
+    }
+    seeBoard({ php: 0, ohp: 30, hand, deck: [], pf: [], of: [foe] });
+    noteBoard({ t: 'concede', s: 'a' });
+    const log = packBoardTape(takeBoardTape(), { names: ['Ada', 'Chuck'] });
+    expect(log).not.toBeNull();
+    expect(JSON.stringify(log).length).toBeLessThanOrEqual(8192);
+    const walked = playLog(log);
+    expect(walked.ok).toBe(true);
+    expect(walked.frames.at(-1).seats.a.health).toBe(0);
+    expect(walked.winner).toBe('opponent');
+  });
+
   it('refuses a deal whose ids the replay catalog does not hold', () => {
     expect(localHouseDeal({
       playerIds, opponentIds: [998], difficulty: 'easy', rule: 'standard',

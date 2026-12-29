@@ -2531,7 +2531,7 @@ describe('the recording of a fight that was never finished', () => {
     expect(tapes[0].board).toBe(1);
     const walked = playLog(tapes[0]);
     expect(walked.ok).toBe(true);
-    const beforeConcede = walked.frames.at(-2);
+    const beforeConcede = [...walked.frames].reverse().find((frame) => frame.seats.a.health > 0);
     expect(beforeConcede.seats.a.health).toBe(yours);
     expect(beforeConcede.seats.b.health).toBe(chuck);
     expect(walked.frames.at(-1).seats.a.health).toBe(0);

@@ -447,9 +447,12 @@ const BOARD_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 const boardCardOk = (row) => row && (typeof row.id === 'number' || typeof row.id === 'string')
   && typeof row.i === 'string' && BOARD_ID.test(row.i)
   && HOUSE_CATALOG.has(String(row.id));
+const boardMarkOk = (row) => row && typeof row.i === 'string' && BOARD_ID.test(row.i)
+  && Number.isFinite(row.h);
 const boardListOk = (list) => Array.isArray(list) && list.length <= REPLAY_DECK_MAX
   && list.every((id) => typeof id === 'string' && BOARD_ID.test(id));
-const boardFieldOk = (list) => Array.isArray(list) && list.length <= 8 && list.every(boardCardOk);
+const boardFieldOk = (list) => Array.isArray(list) && list.length <= 8
+  && list.every((row) => boardCardOk(row) || boardMarkOk(row));
 
 export function boardLogProblem(log) {
   if (log.board !== 1) return 'bad';
@@ -466,15 +469,24 @@ export function boardLogProblem(log) {
     if (!isPlain(row) || typeof row.t !== 'string' || row.t.length > 16) return 'bad';
     if (row.s !== 'a' && row.s !== 'b') return 'bad';
     if (!Number.isFinite(row.php) || !Number.isFinite(row.ohp)) return 'bad';
-    if (!boardListOk(row.hand) || !boardListOk(row.deck) || !boardFieldOk(row.pf) || !boardFieldOk(row.of)) return 'bad';
+    if (row.hand != null && !boardListOk(row.hand)) return 'bad';
+    if (row.deck != null && !boardListOk(row.deck)) return 'bad';
+    if (row.pf != null && !boardFieldOk(row.pf)) return 'bad';
+    if (row.of != null && !boardFieldOk(row.of)) return 'bad';
   }
   return null;
 }
 
-function dressBoard(row) {
-  const base = HOUSE_CATALOG.get(String(row.id)) || {};
+function dressBoard(row, known) {
+  const id = row.id ?? known?.id;
+  const base = HOUSE_CATALOG.get(String(id)) || {};
   return {
-    ...base, id: row.id, instanceId: row.i, attack: row.a, defense: row.d, currentHp: row.h,
+    ...base,
+    id,
+    instanceId: row.i,
+    attack: row.a ?? known?.attack ?? base.attack,
+    defense: row.d ?? known?.defense ?? base.defense,
+    currentHp: row.h ?? known?.currentHp ?? base.defense,
   };
 }
 
@@ -512,30 +524,39 @@ export function playBoardLog(log) {
   ];
   const cards = new Map(log.open.cards.map((row) => [row.i, dressBoard(row)]));
   const handOf = (ids) => ids.map((id) => cards.get(id)).filter(Boolean);
+  const fieldOf = (rows) => rows.map((row) => {
+    const dressed = dressBoard(row, cards.get(row.i));
+    cards.set(row.i, dressed);
+    return dressed;
+  });
   const lines = [];
+  let hand = log.open.hand;
+  let pf = [];
+  let of = log.open.foeField;
   const frames = [boardFrame(
-    names, log.open.php, log.open.ohp, handOf(log.open.hand), [], log.open.foeField.map(dressBoard), lines,
+    names, log.open.php, log.open.ohp, handOf(hand), [], fieldOf(of), lines,
   )];
   let php = log.open.php;
   let ohp = log.open.ohp;
   let winner = null;
   for (let i = 0; i < log.actions.length; i += 1) {
     const step = log.actions[i];
-    for (const row of [...step.pf, ...step.of]) cards.set(row.i, dressBoard(row));
+    if (step.hand) hand = step.hand;
+    if (step.pf) pf = step.pf;
+    if (step.of) of = step.of;
     php = step.php;
     ohp = step.ohp;
     const line = boardLine(step, names, cards);
     if (line) lines.push(line);
-    frames.push(boardFrame(names, php, ohp, handOf(step.hand), step.pf.map(dressBoard), step.of.map(dressBoard), [...lines]));
+    frames.push(boardFrame(names, php, ohp, handOf(hand), fieldOf(pf), fieldOf(of), [...lines]));
     if (step.t === 'concede' || php <= 0) winner = 'opponent';
     else if (ohp <= 0) winner = 'player';
   }
   if (!winner && (php <= 0 || ohp <= 0)) winner = php <= 0 ? 'opponent' : 'player';
-  const last = log.actions.length ? log.actions[log.actions.length - 1] : null;
   const hash = hashString(JSON.stringify({
     php, ohp, winner, names,
-    pf: (last?.pf || []).map((row) => row.i),
-    of: (last?.of || log.open.foeField).map((row) => row.i),
+    pf: pf.map((row) => row.i),
+    of: of.map((row) => row.i),
   }));
   if (log.hash && hash !== log.hash) return { ok: false, error: 'hash', frames, hash };
   return { ok: true, frames, hash, winner };

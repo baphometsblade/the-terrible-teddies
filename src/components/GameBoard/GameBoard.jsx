@@ -1929,6 +1929,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       setMvp(pickMvp(mvpRef.current));
       setRecap([...recapRef.current]);
       const tape = takeHouseTape();
+      seeBoard({ ...shownRef.current, php: playerHealth, ohp: opponentHealth });
+      noteBoard({ t: 'end', s: 'a' });
       const names = [useGameStore.getState().playerName || 'You', brawlRef.current?.rivalName || OPPONENT_NAME];
       const compiled = fightRef.current?.lockedDeal
         ? packHouseLog({
@@ -2009,6 +2011,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       setMvp(pickMvp(mvpRef.current));
       setRecap([...recapRef.current]);
       const lostTape = takeHouseTape();
+      seeBoard({ ...shownRef.current, php: playerHealth, ohp: opponentHealth });
+      noteBoard({ t: 'end', s: 'a' });
       const lostNames = [useGameStore.getState().playerName || 'You', brawlRef.current?.rivalName || OPPONENT_NAME];
       const lostLog = fightRef.current?.lockedDeal
         ? packHouseLog({
@@ -2109,8 +2113,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       nightlyFrom: spec?.modifier.fatigueFromTurn,
       profileFrom: difficultyProfile(HOUSE_ENGINE_VERSION, dealtDifficultyRef.current).fatigueFromTurn,
     });
+    let fatigueHit = 0;
     if (clock) {
       const amount = fatigueForEmptyDraw(playerFatigueRef.current);
+      fatigueHit = amount;
       playerFatigueRef.current = amount;
       setPlayerFatigue(amount);
       setPlayerHealth((prev) => Math.max(0, prev - amount));
@@ -2129,7 +2135,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     tellBoard(tell({ kind: 'draw', side: 'player', card: drawnCard, full }));
     const shown = shownRef.current;
     seeBoard({
-      php: clock ? Math.max(0, shown.php - playerFatigueRef.current) : shown.php,
+      php: Math.max(0, shown.php - fatigueHit),
       ohp: shown.ohp,
       hand: drawnCard ? [...shown.hand, drawnCard] : shown.hand,
       deck: drawnCard ? shown.deck.slice(1) : shown.deck,
@@ -2249,17 +2255,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // selection alone.
     if (card.type === 'special') {
       cancelTargeting();
-      applySpecialEffect(card);
+      const after = applySpecialEffect(card);
       setPlayerEnergy(prev => prev - cost);
       setPlayerHand(prev => prev.filter(c => c.instanceId !== card.instanceId));
       setPlayerMomentum(prev => Math.min(MOMENTUM_MAX, prev + 1));
       battleStatsRef.current.cardsPlayed += 1;
       noteHouse('a', { t: 'play', c: card.id });
-      seeBoard({
-        php: playerHealth, ohp: opponentHealth,
-        hand: playerHand.filter((c) => c.instanceId !== card.instanceId),
-        deck: playerDeck, pf: playerField, of: opponentField,
-      });
+      seeBoard(after);
       noteBoard({ t: 'play', s: 'a', i: card.instanceId });
       return true;
     }
@@ -2341,6 +2343,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // Apply special card effects. How each is told, and the toast for one that
   // did nothing, are in fightStory.js.
   const applySpecialEffect = (card) => {
+    const kept = playerHand.filter((c) => c.instanceId !== card.instanceId);
+    const shown = {
+      php: playerHealth, ohp: opponentHealth, hand: kept, deck: playerDeck, pf: playerField, of: opponentField,
+    };
     const bar = commitBarSpecial({
       health: playerHealth,
       maxHealth: PLAYER_MAX_HEALTH,
@@ -2368,7 +2374,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         result: bar,
         table: { ...tableNow(), playerHp: bar.health, playerField: bar.field },
       }], tableNow());
-      return;
+      return {
+        ...shown,
+        php: bar.health,
+        hand: bar.drawn > 0 ? bar.hand : kept,
+        deck: bar.drawn > 0 ? bar.deck : playerDeck,
+        pf: (bar.topped > 0 || bar.buff > 0) ? bar.field : playerField,
+      };
     }
     switch (card.effect) {
       case 'heal': {
@@ -2384,7 +2396,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         tellMove([{
           kind: 'special', side: 'player', card, plain: { healed }, table: { ...tableNow(), playerHp: playerHealth + healed },
         }], tableNow());
-        break;
+        return { ...shown, php: playerHealth + healed };
       }
       case 'draw': {
         // The card being played is still in playerHand here — playCard calls
@@ -2397,7 +2409,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         setPlayerHand(prev => [...prev, ...drawnCards]);
         setPlayerDeck(prev => prev.slice(cardsToDraw));
         tellMove([{ kind: 'special', side: 'player', card, plain: { drawn: cardsToDraw }, table: tableNow() }], tableNow());
-        break;
+        return { ...shown, hand: [...kept, ...drawnCards], deck: playerDeck.slice(cardsToDraw) };
       }
       case 'buff': {
         const pumped = playerField.map((c) => ({ ...c, attack: c.attack + card.amount }));
@@ -2405,12 +2417,12 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         tellMove([{
           kind: 'special', side: 'player', card, plain: { buff: card.amount }, table: { ...tableNow(), playerField: pumped },
         }], tableNow());
-        break;
+        return { ...shown, pf: pumped };
       }
       default:
         // Nothing resolves it. It is spent all the same, and says so.
         tellMove([{ kind: 'spent', side: 'player', card, table: tableNow() }], tableNow());
-        break;
+        return shown;
     }
   };
 
@@ -2893,8 +2905,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       nightlyFrom: spec?.modifier.fatigueFromTurn,
       profileFrom: difficultyProfile(HOUSE_ENGINE_VERSION, dealtDifficultyRef.current).fatigueFromTurn,
     });
+    let foeFatigue = 0;
     if (clock) {
       const amount = fatigueForEmptyDraw(opponentFatigueRef.current);
+      foeFatigue = amount;
       opponentFatigueRef.current = amount;
       setOpponentFatigue(amount);
       const hp = Math.max(0, opponentHealth - amount);
@@ -2902,6 +2916,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       battleStatsRef.current.damageDealt += Math.min(opponentHealth, amount);
       battleStatsRef.current.fatigueDealt += Math.min(opponentHealth, amount);
       tellFoe([{ kind: 'fatigue', side: 'opponent', amount }]);
+      seeBoard({
+        php: playerHealth, ohp: hp, hand: playerHand, deck: playerDeck, pf: playerField, of: opponentField,
+      });
+      noteBoard({ t: 'fatigue', s: 'b' });
       if (hp <= 0) return;
     }
 
@@ -2915,7 +2933,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // The mend is applied to the HP this turn plans from. A queued setState
     // would still show the pre-mend number to the heal check, and a later
     // absolute write for the tab would wipe the mend.
-    let hpNow = opponentHealth;
+    let hpNow = Math.max(0, opponentHealth - foeFatigue);
     if (houseRule.boss && bossMends(activeOpponentField)) {
       const room = Math.max(0, opponentMaxHealth - hpNow);
       const healed = Math.min(BOSS_HEAL, room);
@@ -2935,7 +2953,19 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     if (hpNow !== opponentHealth) setOpponentHealth(hpNow);
     if (owed.paid) {
       tellFoe([{ kind: 'tab', side: 'opponent', paid: owed.paid }]);
-      if (hpNow <= 0) return;
+      if (hpNow <= 0) {
+        seeBoard({
+          php: playerHealth, ohp: 0, hand: playerHand, deck: playerDeck, pf: playerField, of: activeOpponentField,
+        });
+        noteBoard({ t: 'tab', s: 'b' });
+        return;
+      }
+    }
+    if (hpNow !== opponentHealth || (houseRule.boss && bossMends(activeOpponentField))) {
+      seeBoard({
+        php: playerHealth, ohp: hpNow, hand: playerHand, deck: playerDeck, pf: playerField, of: activeOpponentField,
+      });
+      noteBoard({ t: 'mend', s: 'b' });
     }
     const energyBudget = energyAfterCut(
       (OPPONENT_ENERGY_BY_DIFFICULTY[dealtDifficultyRef.current] ?? OPPONENT_ENERGY_BY_DIFFICULTY.normal)
@@ -3117,7 +3147,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           swung.push({ kind: 'hit', side: 'opponent', attacker: card, target, dmg, overkill, survivor });
           noteHouse('b', { t: 'hit', c: card.id, g: target.id });
           seeBoard({
-            php: playerHealth, ohp: opponentSide.health, hand: playerHand, deck: playerDeck,
+            php: Math.max(0, wavePlayerHp - faceDamage - (survivor ? 0 : overkill)),
+            ohp: opponentSide.health, hand: playerHand, deck: playerDeck,
             pf: survivor ? livePlayerField.map((c) => (c.instanceId === target.instanceId ? survivor : c)) : livePlayerField.filter((c) => c.instanceId !== target.instanceId),
             of: opponentSide.field,
           });
@@ -3150,7 +3181,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           });
           noteHouse('b', { t: 'face', c: card.id });
           seeBoard({
-            php: playerHealth, ohp: Math.max(0, opponentSide.health - trapDamage), hand: playerHand, deck: playerDeck,
+            php: Math.max(0, wavePlayerHp - faceDamage), ohp: Math.max(0, opponentSide.health - trapDamageToOpponent), hand: playerHand, deck: playerDeck,
             pf: livePlayerField, of: opponentSide.field,
           });
           noteBoard({ t: 'attack', s: 'b', a: card.instanceId, g: 'face' });
@@ -3171,7 +3202,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           faceDamage += oppFaceDamage;
           noteHouse('b', { t: 'face', c: card.id });
           seeBoard({
-            php: Math.max(0, playerHealth - faceDamage), ohp: opponentSide.health, hand: playerHand, deck: playerDeck,
+            php: Math.max(0, wavePlayerHp - faceDamage), ohp: opponentSide.health, hand: playerHand, deck: playerDeck,
             pf: livePlayerField, of: opponentSide.field,
           });
           noteBoard({ t: 'attack', s: 'b', a: card.instanceId, g: 'face' });
@@ -3200,6 +3231,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         setOpponentHealth(prev => Math.max(0, prev - trapDamageToOpponent));
         battleStatsRef.current.damageDealt += trapDamageToOpponent;
       }
+      const phpNow = Math.max(0, wavePlayerHp - faceDamage);
+      const ohpNow = Math.max(0, Math.min(opponentMaxHealth, opponentSide.health + topped) - trapDamageToOpponent);
+      seeBoard({
+        php: phpNow, ohp: ohpNow, hand: playerHand, deck: playerDeck,
+        pf: livePlayerField, of: opponentSide.field,
+      });
+      noteBoard({ t: 'end', s: 'b' });
       tellFoe([...swung, ...(topped > 0 ? [{ kind: 'tip', side: 'opponent', healed: topped }] : [])]);
       const gloat = waveQuip(swung);
       if (gloat) speak(gloat);
@@ -3215,6 +3253,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         if (due) {
           setPlayerHealth((hp) => payTab(hp, due).health);
           tellFoe([{ kind: 'tab', side: 'player', due, paid: payTab(liveRef.current.playerHealth, due).paid }]);
+          const paid = payTab(liveRef.current.playerHealth, due);
+          seeBoard({
+            php: paid.health, ohp: opponentHealth, hand: playerHand, deck: playerDeck, pf: playerField, of: opponentField,
+          });
+          noteBoard({ t: 'tab', s: 'a' });
         }
         const nextEnergy = energyAfterCut(
           playerEnergyForTurn(turnCount + 1, { modifier: dailyRef.current?.modifier, rule: houseRule }),
