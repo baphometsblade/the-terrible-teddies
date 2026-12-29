@@ -1385,13 +1385,19 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   a win on that ticket is also a pack-win. The report waits until that ticket
   is open: sent while the previous locked deal is still the latest row, the
   account writes nothing. `sync_battle_result` still returns void, so the
-  client treats a report as delivered only when `players.total_battles` rises
-  (`fightReport.js`). Each fight keeps its own id: Play Again cannot mark the
-  next fight as sent, and a recovered report is flushed only after an unlocked
-  ticket is open. A skipped arm waits (bounded) for the previous redeem, then
+  client snapshots the books immediately before the send and treats a
+  board-dealt report as delivered only when those books moved by this fight
+  (`fightReport.js`): `total_battles` by one, and the win, loss, damage and
+  healing counters when the profile carries them. A rise from another fight
+  is not an ack, and a retry does not send again when the books cannot be
+  read. Each fight keeps its own id: Play Again cannot mark the
+  next fight as sent, a recovered report is flushed only after an unlocked
+  ticket is open, and a verified ranking call is sent before that ticket so
+  it stays a no-op. A skipped arm waits (bounded) for the previous redeem, then
   opens the fallback ticket. A tab that closes while the ticket is still
   opening keeps the report on the device (`pendingBattleSync.js`) and sends
-  it the next time the board deals.
+  it the next time the board deals. A report with no owner is not flushed
+  under whoever is signed in.
 - **Coins are the database's own** (`20261215190000_server_coin_grants.sql`;
   `src/lib/coinGrants.js`, `coinGrantClient.js`). `sync_battle_result` keeps its
   four-argument signature for cached clients and discards the fourth: a result

@@ -112,6 +112,8 @@ describe('ReplayPlayer modal accessibility and resilience', () => {
     expect(host.querySelector('[data-replay-root]')?.getAttribute('data-frame')).toBe('0');
     expect(host.textContent).toMatch(/Ada/);
     expect(host.textContent).toMatch(/Chuck/);
+    expect(host.textContent).toMatch(/left in the deck/);
+    expect(host.textContent).toMatch(/Beat 1 of /);
     await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent === 'On a beat').click(); });
     expect(host.querySelector('[data-replay-root]')?.getAttribute('data-frame')).toBe('1');
   });

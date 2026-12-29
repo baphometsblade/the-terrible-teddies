@@ -29,7 +29,7 @@ import { applyMulligan, mulliganKeptLine, mulliganOpponentDeck, mulliganOpponent
 import { MODIFIERS, liveNightlyStreak, nightlyReturn } from '@/lib/dailyFight';
 import { syncPlayerLevel } from '../../utils/supabaseClient';
 import { closeRewardTicket, syncPackWin } from '@/lib/packSync';
-import { armFallbackTicket, armRewardTicket, createRewardSlot, settleRewardTicket } from '@/lib/rewardTicket';
+import { armFallbackTicket, armRewardTicket, createRewardSlot, endsWithin, FALLBACK_WAIT_MS, settleRewardTicket } from '@/lib/rewardTicket';
 import { applyHouseIntent, createHouseFight, walkAwayLog } from '@/lib/houseBattle';
 import { capSwings, difficultyProfile, engineFromDeal, fatigueDue, HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
 import { consumeHouseDeal, issueFallbackHouseTicket, requestVerifiedHouseDeal, verifyHouseResult } from '@/lib/houseClient';
@@ -739,15 +739,22 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       fightId, won, damageDealt, healingDone, coinsEarned, owner, verified,
       battlesBefore: fight?.battlesBefore ?? null,
     };
-    const send = () => {
-      reportAccountFight(payload, null).catch((err) => console.error(failLabel, err));
-      after?.();
-    };
-    if (!verified && fight?.ready && !fight.takeId()) {
-      fight.ready.then(send, send);
+    const waitForTicket = (!verified && fight?.ready && !fight.takeId())
+      ? async () => {
+        try { await fight.ready; } catch { /* the flush retries a ticket that never opened */ }
+        // Settled is enough to try: a missing ticket is a no-op the books
+        // will not confirm, and the report stays on the device.
+        return true;
+      }
+      : null;
+    // Remember before the ticket wait: a tab that dies while the unlocked
+    // ticket is still opening still has the report on the device.
+    reportAccountFight(payload, waitForTicket).catch((err) => console.error(failLabel, err));
+    if (waitForTicket) {
+      waitForTicket().then(() => after?.(), () => after?.());
       return;
     }
-    send();
+    after?.();
   };
   const brawlSettledRef = useRef(false);
   const tauntRef = useRef(null);
@@ -1560,10 +1567,16 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     fightIdRef.current = newFightId();
     const pendingOwner = useGameStore.getState().ownerUserId;
     if (!practiceRef.current) {
+      const previousSettle = rewardRef.current.settled;
       await flushPendingReports(pendingOwner, {
-        openTicket: () => issueFallbackHouseTicket(
-          practiceRef.current ? 'practice' : 'house', pendingOwner,
-        ),
+        openTicket: async () => {
+          // A fallback win still recording its pack-win is not on the house
+          // queue. Issuing now would close that ticket before the redeem.
+          if (previousSettle) await endsWithin(Promise.resolve(previousSettle).catch(() => {}), FALLBACK_WAIT_MS);
+          return issueFallbackHouseTicket(
+            practiceRef.current ? 'practice' : 'house', pendingOwner,
+          );
+        },
       });
     }
     if (cancel) return;
