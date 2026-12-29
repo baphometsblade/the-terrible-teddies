@@ -1617,30 +1617,36 @@ board says what happened and never touches a ticket. The rules:
   (`isWhatWasAsked`: the deck in its order, the difficulty, the rule, the Nightly,
   the ladder's match) and its ticket has not been played on this page. Any other
   is closed and the deal asked for once more. So an e2e stub has to deal what it
-  was asked for, or the board deals its own fight.
+  was asked for, or the board deals its own fight. A brawl's deal that got no
+  answer at all is asked for once more too, since no other fight will do.
 - **A replay and a report are never both sent.** A fight the replay will not pay
   (a closed ticket, a receipt of some other fight) is reported instead.
 - **A report counts as delivered only when `players.total_battles` has risen**:
   `sync_battle_result` answers the same when it wrote nothing. It is not sent
   within `REPORT_GAP_MS` (21 s) of the last, or while the fight on the table holds
-  a locked deal.
+  a locked deal, in this tab or another: the ticket a report needs would close that
+  one. The book notes which account has such a table (`atATable`) until the fight
+  is finished or left, an hour at most, which is how long a tab that died holds
+  them up.
 - What failed is sent again after a wait that doubles, up to an hour, and at once
   at the sign-in, a return to the tab, a reconnection and as the page goes
-  (`useHouseRewards`). Nothing goes out under another account's session.
+  (`useHouseRewards`). Nothing goes out under another account's session. A row
+  filed by a clock that was ahead counts from now once the clock is right.
 
-The board waits `DEAL_WAIT_MS` (8 s) for its deal, the sends ahead of it included,
-and then deals its own fight. A brawl's deal is waited for up to a minute
-(`BRAWL_WAIT_MS`), since it locks its match and a fight dealt here would then not
-count, and a brawl the server says is over (`reason: 'match'`) is not dealt at
-all: the player goes back to the ladder, which says so. One whose locked deck this
-page cannot draw is conceded into the replay and ends on the Defeat panel, which
-says why (`DEALING.unbuilt`). **While a deal is out the board says so and claims
+The board waits `DEAL_WAIT_MS` (8 s) for its deal, the sends ahead of it
+included, and then deals its own fight. A brawl's deal is waited for up to a
+minute (`BRAWL_WAIT_MS`), since it locks its match and a fight dealt here would
+then not count, and a brawl the server says is over (`reason: 'match'`) is not
+dealt at all: the player goes back to the ladder, which says so. One whose
+locked deck this page cannot draw is conceded into the replay and ends on the
+Defeat panel, which says why (`DEALING.unbuilt`) and prints no tab, and the
+Slate has it as a loss. **While a deal is out the board says so and claims
 nothing else** (`dealt`, `data-dealing`): the plaque reads "Shuffling the cards"
-(`DEALING` in `houseLines.js`, `role="status"`), with a second line after 3 s, and
-the turn slip, the deck counts, the energy, the health and Concede wait for the
-fight. The rails hide theirs in place, so nothing on them moves when it comes. A
-practice hand has no ledger and asks for no deal: it is a guest's, and stays on
-the device.
+(`DEALING` in `houseLines.js`, `role="status"`), with a second line after 3 s,
+and the turn slip, the deck counts, the energy, the health and Concede wait for
+the fight. The rails hide theirs in place, so nothing on them moves when it
+comes. A practice hand has no ledger and asks for no deal: it is a guest's, and
+stays on the device.
 
 **Summoning sickness.** A creature cannot attack on the turn it arrives. It
 enters stamped `summoningSick` (shown as "Warming Up") and both per-turn flags

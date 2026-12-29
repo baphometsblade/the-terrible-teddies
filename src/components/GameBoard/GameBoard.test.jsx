@@ -2677,6 +2677,14 @@ it('a brawl whose locked deal cannot be drawn is a loss with a way on', async ()
   })]);
   expect(brawl.onVerified).toHaveBeenCalledTimes(1);
   expect(brawl.onSettled).not.toHaveBeenCalled();
+  // Nobody played it, so there is no tab to print and no bear to name: they
+  // pushed the one line that says what happened off the top of a phone.
+  expect(panel.textContent).not.toMatch(/Damage dealt|MVP/);
+  // It is a loss on the ladder, so the Slate has it: with nothing about a
+  // fight that never was, and not as one they walked out of.
+  expect(useGameStore.getState().fightLog.at(-1)).toEqual(
+    { t: expect.any(Number), w: 0, m: 'ladder', k: expect.any(String) },
+  );
   await act(async () => [...panel.querySelectorAll('button')].find((b) => /menu/i.test(b.textContent)).click());
   expect(onBackToMenu).toHaveBeenCalledTimes(1);
 });

@@ -888,6 +888,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     lastResultCopyRef.current = copy;
     setResultCopy(subline ? { ...copy, subline } : copy);
   }, []);
+  // The one line said for a fight that was over before it was dealt.
+  const neverDealt = resultCopy?.subline === DEALING.unbuilt;
   // The nearest reward one more fight earns (oneMore.js), for an ordinary
   // fight against the House: a practice hand, a Nightly sitting and a ladder
   // ticket have no Play Again to name one for. Picked once, right after the
@@ -1640,6 +1642,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           actions: walkAwayLog(),
           onAnswered: (receipt) => brawlSpec.onVerified?.(receipt, tauntRef.current),
         });
+        // The Slate keeps it as a loss and says no more: there was no turn, no
+        // health and nobody who walked out.
+        useGameStore.getState().noteFight(false, { mode: 'ladder', deck: slateRef.current.deck });
         startBattleLog([DEALING.unbuilt]);
         setBattleRewards(rewardsFrom(null, battleStatsRef.current));
         settleResultCopy(false, DEALING.unbuilt);
@@ -3849,16 +3854,23 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   footer (BarTab.jsx). It used to be two chips and a bar,
                   while a level-up paid 100 x the new level in coins without a
                   word. */}
-              <NightSlip
-                mvp={mvp}
-                recap={recap}
-                onWatch={replayId
-                  ? () => openReplay({ id: replayId })
-                  : replayLog
-                    ? () => openReplay({ log: replayLog })
-                    : null}
-              />
-              <BarTab rewards={battleRewards} footer={resultCopy?.footer} />
+              {/* Neither for a brawl whose deck would not lock: nobody played
+                  it, and a tab of noughts pushed the line that says so off the
+                  top of a phone. */}
+              {!neverDealt && (
+                <>
+                  <NightSlip
+                    mvp={mvp}
+                    recap={recap}
+                    onWatch={replayId
+                      ? () => openReplay({ id: replayId })
+                      : replayLog
+                        ? () => openReplay({ log: replayLog })
+                        : null}
+                  />
+                  <BarTab rewards={battleRewards} footer={resultCopy?.footer} />
+                </>
+              )}
               {/* A practice hand has no shop. The line says what signing up
                   keeps: the packs counted from the live save, so it never
                   names one that is not there. A guest whose sign-up waits on
