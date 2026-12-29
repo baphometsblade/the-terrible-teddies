@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, BookOpen } from 'lucide-react';
+import { Check, BookOpen, Star } from 'lucide-react';
 import { Progress } from '@/components/ui/progress';
 import { useGameStore, ALL_CARDS, coinsForDuplicate } from '../stores/gameStore';
 import { albumAttention, albumLead, bookOf } from '@/lib/collectionBook';
@@ -8,11 +8,13 @@ import { countdownMs, formatCountdown, showInAlbum } from '@/lib/seasons';
 import { useSeasonClock, useSeasonSnapshot, useVisibleSeasons } from '@/hooks/useSeasonSnapshot';
 import { closesLine, floorClock, floorProgress, ownedOf } from '@/lib/seasonFloorCopy';
 import VaultMark from './VaultMark';
-import { nextStarTarget, starCost, starSetReady, starringUnlocked, starCount } from '@/lib/cardStars';
+import { ArtOrEmoji } from './TeddyCard';
+import { STAR_CAP, nextStarTarget, starCost, starSetReady, starringUnlocked, starCount } from '@/lib/cardStars';
 import { starMark } from '@/lib/retentionMarks';
 import { claimRetentionMark } from '@/utils/supabaseClient';
 import { FOCUS_OUTLINE } from '@/lib/focus';
-import { RARITY_METAL } from '@/lib/rarity';
+import { ignoreKeyRepeat } from '@/lib/keyRepeat';
+import { RARITY, RARITY_METAL } from '@/lib/rarity';
 
 const rewardWords = (reward) => {
   const parts = [];
@@ -21,9 +23,29 @@ const rewardWords = (reward) => {
   return parts.join(' and ');
 };
 
+// What the last round bought: the card, small, with the star it came home with.
+const StarredCard = ({ card, stars }) => (
+  <div data-star-card={card.id} className="mt-3 flex items-center gap-3">
+    <span
+      aria-hidden="true"
+      className={`relative grid h-16 w-12 shrink-0 place-items-center overflow-hidden rounded-md bg-gradient-to-b ring-1 ring-white/10 ${RARITY[card.rarity].bg}`}
+    >
+      <ArtOrEmoji teddy={card} sizes="48px" emojiClassName="text-xl" imgClassName="absolute inset-0 h-full w-full object-cover" />
+    </span>
+    <div className="min-w-0">
+      <p className="text-sm font-semibold text-white">{card.name} came home again. Star {stars} of {STAR_CAP}.</p>
+      <span aria-hidden="true" className="mt-1 flex gap-1">
+        {Array.from({ length: STAR_CAP }, (_, i) => (
+          <Star key={i} className={`h-4 w-4 ${i < stars ? 'fill-brass-300 text-brass-300' : 'text-plush-300'}`} strokeWidth={2} />
+        ))}
+      </span>
+    </div>
+  </div>
+);
+
 // One rarity, owned and missing, with its completion reward. Missing names
 // stay behind a control so a set of twenty does not bury the next one.
-const SetRow = ({ row, claimed, onClaim, star, onStar, starReady, starClaimed, onStarClaim }) => {
+const SetRow = ({ row, claimed, onClaim, star, onStar, starred, starReady, starClaimed, onStarClaim }) => {
   const [open, setOpen] = useState(false);
   const percent = row.total ? (row.owned / row.total) * 100 : 0;
   return (
@@ -85,6 +107,7 @@ const SetRow = ({ row, claimed, onClaim, star, onStar, starReady, starClaimed, o
           <button
             type="button"
             onClick={onStar}
+            onKeyDown={ignoreKeyRepeat}
             aria-label={`${row.name}. Another round, ${star.cost} coins`}
             className={`btn-glass h-11 rounded-lg px-3 font-display text-sm font-bold ${FOCUS_OUTLINE}`}
           >
@@ -103,6 +126,13 @@ const SetRow = ({ row, claimed, onClaim, star, onStar, starReady, starClaimed, o
         )}
         {starClaimed && <span className="text-sm text-plush-300">The whole tier came home.</span>}
       </div>
+
+      {star && (
+        <p data-star-next="" className="mt-2 text-sm text-plush-300">
+          A round stars one card you own here, the least starred first. Next is {star.name}, star {star.next} of {STAR_CAP}.
+        </p>
+      )}
+      <div role="status">{starred && <StarredCard {...starred} />}</div>
 
       {open && row.missing.length > 0 && (
         <ul className="mt-3 space-y-1 border-t border-white/10 pt-3">
@@ -135,6 +165,8 @@ const CollectionBook = () => {
   const partyLeft = live ? countdownMs(live, snap.serverNow, elapsed) : null;
   const partyClock = partyLeft == null || partyLeft <= 0 ? '' : formatCountdown(partyLeft);
   const [said, setSaid] = useState('');
+  // The last round bought, drawn and said in the row it was bought in.
+  const [round, setRound] = useState(null);
   const starsOpen = starringUnlocked(ownedCards);
 
   const claim = (row) => {
@@ -146,7 +178,7 @@ const CollectionBook = () => {
   const star = (row) => {
     const paid = raiseCardStar(row.id);
     if (!paid) return;
-    setSaid(`${paid.name} came home again. Star ${paid.stars}.`);
+    setRound({ setId: row.id, card: evergreen.find((card) => card.id === paid.id), stars: paid.stars });
   };
 
   const starSet = (row) => {
@@ -210,8 +242,10 @@ const CollectionBook = () => {
             row={{ ...row, blurb: starsOpen && starred ? `${row.blurb} ${starred} starred.` : row.blurb }}
             claimed={claimedSets.includes(row.id)}
             onClaim={() => claim(row)}
-            star={target && cost != null && coins >= cost ? { cost } : null}
+            star={target && cost != null && coins >= cost
+              ? { cost, name: target.name, next: starCount(cardStars, target.id) + 1 } : null}
             onStar={() => star(row)}
+            starred={round?.setId === row.id ? { card: round.card, stars: round.stars } : null}
             starReady={starsOpen && starSetReady(evergreen, ownedCards, cardStars, row.id)}
             starClaimed={claimedStarSets.includes(row.id)}
             onStarClaim={() => starSet(row)}
