@@ -50,9 +50,13 @@
 .coach-bar { height: 3rem; margin-top: 0.25rem; }
 .coach-words { max-height: 2.125rem; overflow: hidden; }
 
-/* Too narrow for a whole joke, and half a joke is worse than none. */
+/* Too narrow for a whole joke, and half a joke is worse than none. A long
+   instruction still needs a third line here: two lines clip the words that
+   say what to press. */
 @media (max-width: 359px) {
   [data-coach-aside] { display: none; }
+  .coach-bar { height: 3.75rem; }
+  .coach-words { max-height: 3.25rem; }
 }
 
 @media (min-width: 640px) {
@@ -66,10 +70,10 @@
 @media (max-width: 389px) {
   html:is([data-text="large"], [data-text="larger"]) [data-coach-aside] { display: none; }
 }
-@media (max-width: 359px) {
-  html:is([data-text="large"], [data-text="larger"]) .coach-bar { height: 3.125rem; }
-  html:is([data-text="large"], [data-text="larger"]) .coach-words { max-height: 3rem; }
-  html:is([data-text="large"], [data-text="larger"]) [data-coach-say] { line-height: 1rem; }
+@media (max-width: 389px) {
+  html:is([data-text="large"], [data-text="larger"]) .coach-bar { height: 3.75rem; }
+  html:is([data-text="large"], [data-text="larger"]) .coach-words { max-height: 3.5rem; }
+  html:is([data-text="large"], [data-text="larger"]) [data-coach-say] { line-height: 1.15rem; }
   html:is([data-text="large"], [data-text="larger"]) [data-coached] [aria-label="Battle actions"] { gap: 0.25rem; }
   html:is([data-text="large"], [data-text="larger"]) [data-coached] [data-coach-id] { padding-inline: 0.5rem; }
 }
