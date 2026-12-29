@@ -233,10 +233,18 @@ const NotificationBlock = () => {
   const [prefs, setPrefs] = useState(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  // Why the account's choices could not be read, and how often it was asked.
+  const [unread, setUnread] = useState('');
+  const [asked, setAsked] = useState(0);
   useEffect(() => {
     let dead = false;
-    loadNotificationPrefs().then((result) => {
-      if (dead || result.ok === false) return;
+    setUnread('');
+    loadNotificationPrefs().catch(() => ({ ok: false, reason: 'failed' })).then((result) => {
+      if (dead) return;
+      if (result.ok === false) {
+        setUnread(result.reason === 'unavailable' ? PUSH_NOTES.unavailable : 'The bar could not read your pings. Nothing has changed.');
+        return;
+      }
       setPrefs({
         enabled: Boolean(result.enabled),
         friendsOnline: result.friends_online !== false,
@@ -248,7 +256,7 @@ const NotificationBlock = () => {
       });
     });
     return () => { dead = true; };
-  }, []);
+  }, [asked]);
 
   const write = async (next, subscribe) => {
     if (busy) return;
@@ -296,7 +304,25 @@ const NotificationBlock = () => {
   if (!pushConfigured()) {
     return <p className="text-sm leading-snug text-plush-200">Pings are not switched on for this bar yet.</p>;
   }
-  if (!prefs) return <p className="text-sm text-plush-200">Checking the bell.</p>;
+  if (!prefs) {
+    return (
+      <div>
+        <p role="status" className="text-sm leading-snug text-plush-200">{unread || 'Checking the bell.'}</p>
+        {/* It stays while the next try is out, so a press does not take the
+            focus away with it. */}
+        {(unread || asked > 0) && (
+          <button
+            type="button"
+            aria-disabled={!unread}
+            onClick={() => { if (unread) setAsked((times) => times + 1); }}
+            className={`${ACTION} btn-glass mt-2 aria-disabled:cursor-wait aria-disabled:opacity-60`}
+          >
+            Try again
+          </button>
+        )}
+      </div>
+    );
+  }
   const home = needsHomeScreen();
   return (
     <div>

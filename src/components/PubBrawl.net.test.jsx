@@ -50,7 +50,8 @@ import { cardsFor } from '@/lib/pvp/decks';
 import { SERVER_LINE } from '@/lib/pvp/lines';
 import { applyIntent, createMatch, projectFor } from '@/lib/combat/engine';
 import PubBrawl from './PubBrawl';
-import { GHOST_NONE, QUEUE_STUCK, TABLE } from './pub/pubLines';
+import { PUB_SEAT_KEY } from '@/lib/pubSeat';
+import { GHOST_NONE, QUEUE_STUCK, SEAT_ASKING, TABLE } from './pub/pubLines';
 
 const DECK = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const CODE = '0a1b2c3d4e';
@@ -78,7 +79,7 @@ describe('PubBrawl on a bad line', () => {
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     vi.useFakeTimers();
-    Object.assign(net, { sent: [], answer: null, session: signedIn });
+    Object.assign(net, { sent: [], answer: null, session: signedIn, down: false });
     unhandled = [];
     process.on('unhandledRejection', heard);
     vi.stubGlobal('fetch', (url, init) => {
@@ -201,6 +202,61 @@ describe('PubBrawl on a bad line', () => {
     await press('Take a stool');
     expect(host.textContent).toContain(line);
     expect(host.textContent).not.toContain(body.message);
+  });
+
+  // A reload in the middle of a match comes straight back to the pub, and the
+  // match's clock runs whether or not this one look was answered.
+  describe('when the look on opening is lost', () => {
+    const line = (then) => async ({ op }) => {
+      if (op === 'status' && net.down) return json(502, '<html>');
+      return then({ op });
+    };
+    beforeEach(() => {
+      net.down = true;
+      sessionStorage.setItem(PUB_SEAT_KEY, JSON.stringify({ uid: 'me', at: Date.now() }));
+    });
+    afterEach(() => sessionStorage.clear());
+
+    it('goes on asking until it has the table', async () => {
+      await open(line(seatedAt(table())));
+      expect(stage()).toBe('lobby');
+      expect(host.textContent).toContain(SEAT_ASKING);
+      await wait(7_000);
+      expect(stage()).toBe('lobby');
+      net.down = false;
+      await wait(4_000);
+      expect(stage()).toBe('table');
+    });
+
+    it('stops when there is no seat, and does not show a match that is over', async () => {
+      await open(line(async () => json(200, { ok: true, status: 'empty', view: table({ phase: 'over', youWon: true }) })));
+      net.down = false;
+      await wait(4_000);
+      expect(stage()).toBe('lobby');
+      expect(host.textContent).not.toContain(SEAT_ASKING);
+      const asked = count('status');
+      await wait(10_000);
+      expect(count('status')).toBe(asked);
+    });
+
+    it('says nothing about a table to a player who had none', async () => {
+      sessionStorage.clear();
+      await open(line(async () => json(200, { ok: true, status: 'empty' })));
+      expect(host.textContent).not.toContain(SEAT_ASKING);
+      net.down = false;
+      await wait(4_000);
+      expect(stage()).toBe('lobby');
+    });
+
+    it('asks again who is signed in while a token cannot be renewed', async () => {
+      net.down = false;
+      net.session = async () => ({ data: { session: null } });
+      await open(seatedAt(table()));
+      expect(stage()).toBe('lobby');
+      net.session = signedIn;
+      await wait(4_000);
+      expect(stage()).toBe('table');
+    });
   });
 
   // A function that failed may have done what it was asked first: the stool is

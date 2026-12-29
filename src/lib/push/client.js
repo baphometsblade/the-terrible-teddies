@@ -45,8 +45,9 @@ const failedCall = (error, status) => ({
 });
 
 export const loadNotificationPrefs = async () => {
-  const { data, error } = await supabase.rpc('my_notification_prefs');
-  if (error || !data || data.ok === false) return { ok: false, reason: 'unavailable' };
+  const { data, error, status } = await supabase.rpc('my_notification_prefs');
+  if (error) return failedCall(error, status);
+  if (!data || data.ok === false) return { ok: false, reason: 'unavailable' };
   return data;
 };
 

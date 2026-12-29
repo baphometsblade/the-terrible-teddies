@@ -44,7 +44,8 @@ const KEY_ART = ['Mama Mauls', 'The Godfluffer', 'Duke of Dumpsterfire']
 // (status 0) and a server that fell over (500 and up) as an
 // AuthRetryableFetchError rather than throwing: the first is the reset form's
 // words instead of "Failed to fetch", and the second is not the player's
-// connection.
+// connection. An AuthUnknownError is an answer that was not the server's (a
+// gateway's own page), and its message is the JSON parser's.
 const OFFLINE = "Couldn't reach the server. Check your connection and try again.";
 const SERVER_DOWN = "The server isn't answering properly. Try again in a minute.";
 const TAKEN = 'That email already has an account. Sign in, or reset the password.';
@@ -52,7 +53,7 @@ const TOO_LONG = 'No answer yet. Check your connection and try again.';
 const TAKEN_CODES = new Set(['user_already_exists', 'email_exists']);
 const requestErrorText = (error) => {
   if (TAKEN_CODES.has(error?.code)) return TAKEN;
-  if (error?.status >= 500) return SERVER_DOWN;
+  if (error?.status >= 500 || error?.name === 'AuthUnknownError') return SERVER_DOWN;
   return error?.name === 'AuthRetryableFetchError' || !error?.message ? OFFLINE : error.message;
 };
 // Which field a failure is about, and so where the focus goes after it: the

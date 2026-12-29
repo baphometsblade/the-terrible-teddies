@@ -627,9 +627,10 @@ above the email field, so the cookie notice never covers the only way in; on a
 device that already has an account Sign In leads and the hand is offered below, in
 glass. The cookie notice's own two answers are both glass. A refusal is said
 beside the password field and scrolled into view, in the words of
-`requestErrorText` (no text of the server's reaches the screen), and a request
-with no answer gives the form back after `AUTH_WAIT_MS` (15 s) while a late yes
-still signs the player in. `e2e/practice.spec.js` holds the first and the third
+`requestErrorText` (the account server's own refusals keep their words; a server
+that fell over and a gateway's page do not), and a request with no answer gives
+the form back after `AUTH_WAIT_MS` (15 s) while a late yes still signs the player
+in. `e2e/practice.spec.js` holds the first and the third
 at every phone size.
 
 While `loading` is true the app renders `BootScreen`, and that gate is longer
@@ -2122,7 +2123,9 @@ its figures held to `src/lib/pvp/timing.js` and the `pvp_rate` windows in the SQ
 by `pubLines.test.js`. PubBrawl must not import GameBoard: it is its own lazy
 chunk. On opening, `pvp-queue` `status` gives back a seat this account already
 has, in the queue or in a match; a finished match it names is remembered and never
-shown or paid again. An invite link (`?pub=`) opens the pub on its table by itself,
+shown or paid again. That look is asked again on the poll until it gets an answer
+(`SEAT_ASKING`), since a match's clock runs through a bad line. An invite link
+(`?pub=`) opens the pub on its table by itself,
 and so does a reload in the middle of a match: `src/lib/pubSeat.js` keeps the seat
 in sessionStorage, for this tab, this account and five minutes. Two players of one
 name are told apart on the table (`src/lib/pvp/lines.js`). The flag, "← Menu" and Back all go through `PubForfeit`, and
@@ -2590,7 +2593,8 @@ answers 503 "unconfigured"; the browser's half is `VITE_VAPID_PUBLIC_KEY`
   42883, 42P01) or the answer is not an answer; a call that did not work (no
   network, a 5xx, a refused session) is `failed` ("The bar could not keep that
   subscription. Try again in a moment."), and `saveNotificationPrefs` sorts its
-  errors the same way (its `failed` is Settings' "The bar could not save that.").
+  errors the same way (its `failed` is Settings' "The bar could not save that."),
+  as does `loadNotificationPrefs`, whose failure Settings says beside a Try again.
   Settings offers only the kinds something
   sends: no "Your turn" switch (nothing calls `push_your_turn`), and the Dares
   line promises a dare or an accepted friend request, not a dare picked up

@@ -6,7 +6,8 @@ import {
   GIVE_UP_MS, LIVE_POLL_MS, leaveOnTheWayOut, newActionId, pollDelay, pvpPost, watchViews,
 } from '@/lib/pvp/client';
 import { cardsFor, knownDeck } from '@/lib/pvp/decks';
-import { dropPubSeat, holdPubSeat } from '@/lib/pubSeat';
+import { QUEUE_POLL_MS } from '@/lib/pvp/timing';
+import { dropPubSeat, hasPubSeat, holdPubSeat } from '@/lib/pubSeat';
 import { collectiblePool, isCardAvailable, refreshPackSeasons } from '@/lib/seasons';
 import { cardsFromIds, toGhostId } from '@/lib/social/ghostDeck';
 import { drawGhost, loadSocial, ticketFrom } from '@/lib/social/client';
@@ -24,8 +25,8 @@ import PubTable from './pub/PubTable';
 import { takeMatch } from './pub/pubBook';
 import { focusLost } from './pub/pubKit';
 import {
-  ACCEPT_REFUSED, GHOST_FALLBACK, GHOST_NONE, INVITE, LOBBY, OVER, QUEUE_FALLBACK, QUEUE_LOST, QUEUE_STUCK, TABLE,
-  unfieldableLine,
+  ACCEPT_REFUSED, GHOST_FALLBACK, GHOST_NONE, INVITE, LOBBY, OVER, QUEUE_FALLBACK, QUEUE_LOST, QUEUE_STUCK,
+  SEAT_ASKING, TABLE, unfieldableLine,
 } from './pub/pubLines';
 import {
   acceptNotice, clockSkew, codeFrom, createNotice, deckCards, faceOf, moveNotice,
@@ -186,11 +187,21 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
 
   useEffect(() => {
     let live = true;
-    supabase.auth.getSession().then(({ data }) => {
-      if (live) setUserId(data.session?.user?.id || '');
-    }).catch(() => {});
+    let timer = null;
+    // Asked again until it says who this is: a token that needed renewing on a
+    // bad line reads as nobody, and nobody has no seat and hears of no match.
+    const whose = () => supabase.auth.getSession().catch(() => null).then((found) => {
+      if (!live) return;
+      const id = found?.data?.session?.user?.id;
+      if (id) setUserId(id);
+      else timer = setTimeout(whose, QUEUE_POLL_MS);
+    });
+    whose();
     refreshPackSeasons();
-    return () => { live = false; };
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
   }, []);
 
   const readRating = useCallback(() => loadSocial().then((mine) => {
@@ -206,7 +217,15 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     let live = true;
     readRating();
     pvpPost('pvp-queue', { op: 'status' }).then((status) => {
-      if (!live || !status?.ok) return;
+      if (!live) return;
+      if (!status?.ok) {
+        // Nobody knows whether there is a seat, and a match's clock does not
+        // wait for a bad line. The poll goes on asking until the bar says.
+        if (viewRef.current || queueRef.current || knowsLast.current) return;
+        unsure.current = true;
+        if (hasPubSeat(userId) && !busyRef.current) say('join', SEAT_ASKING);
+        return;
+      }
       if (status.view?.phase === 'over') done.current.add(status.view.matchId);
       knowsLast.current = true;
       if (viewRef.current) return;
@@ -219,7 +238,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       }
     });
     return () => { live = false; };
-  }, [userId, keep, readRating]);
+  }, [userId, keep, readRating, say]);
 
   useEffect(() => {
     if (!userId) return undefined;
@@ -271,8 +290,13 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       if (!status?.ok) return;
       const wondered = unsure.current && !busyRef.current;
       if (wondered) unsure.current = false;
+      // What the look on opening would have settled, when that one was lost.
+      const first = !knowsLast.current;
+      knowsLast.current = true;
+      if (wondered) setNote((was) => (was.text === SEAT_ASKING ? { where: '', text: '' } : was));
       if (status.view) {
-        if (status.view.phase !== 'over' || waiting || knowsLast.current) keep(status.view);
+        if (status.view.phase === 'over' && !waiting && first) done.current.add(status.view.matchId);
+        else keep(status.view);
         return;
       }
       if (!waiting) {

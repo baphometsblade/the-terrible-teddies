@@ -201,6 +201,7 @@ export const ACCEPT_FALLBACK = 'That invite is not open.';
 
 export const QUEUE_FALLBACK = 'The queue did not take that.';
 export const QUEUE_STUCK = 'The bar did not hear that. You may still be in the queue.';
+export const SEAT_ASKING = 'The bar is not answering. Still asking after your table.';
 export const QUEUE_LOST = 'Your place in the queue is gone. Take a stool again.';
 export const GHOST_NONE = 'Nobody left a deck that is in season.';
 export const GHOST_FALLBACK = 'No ghost on the bar.';
