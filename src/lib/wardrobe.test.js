@@ -37,8 +37,10 @@ describe('wardrobe catalog', () => {
       expect(item.swatch, item.id).toMatch(/^#[0-9a-f]{6}$/);
     }
     const css = readFileSync(resolve(process.cwd(), 'src/index.css'), 'utf8');
+    // The stylesheet writes a colour as a hex or as an rgba() of the same three.
+    const triple = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(', ');
     for (const item of WARDROBE) {
-      expect(css, `${item.id} swatch`).toContain(item.swatch);
+      expect(css.includes(item.swatch) || css.includes(`rgba(${triple(item.swatch)},`), `${item.id} swatch`).toBe(true);
     }
   });
 

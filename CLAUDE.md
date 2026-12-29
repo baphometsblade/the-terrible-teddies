@@ -80,8 +80,9 @@ expects from the live tables rather than restating a number, so retuning the
 game fails the build until the copy is retuned with it:
 `Tutorial.test.js` (the tutorial must name every ability a card can actually
 carry), `abilityNames.test.jsx` (an ability is said by the word its card prints,
-`ABILITY_LABELS`, never by the engine's key), `shopCopy.test.js` (no advertising exclusivity the pack pool does not
-enforce; BEST VALUE must sit on the cheapest tier; no hand-written odds — the
+`ABILITY_LABELS`, never by the engine's key), `shopCopy.test.js` (no advertising
+exclusivity the pack pool does not enforce; BEST VALUE must sit on the cheapest
+tier; no hand-written odds — the
 store files are scanned, and every odds percentage on a rendered store screen
 must come from `PACK_ODDS`), `cosmetics.test.js` (every `exclusive` the Battle
 Pass sells must be renderable, or players pay for a no-op),
@@ -784,8 +785,8 @@ with no user gesture (Daily Rewards by itself) may not hold Back in Chrome,
 which skips such entries.
 
 `useDialog(onClose)` is the dialog contract: focus in on open (the first
-control, or the one marked `data-autofocus`, as Play Again is), Tab trapped, Escape and Back to the top dialog only, focus
-restored on close, and `html[data-dialog]` set while any is open (index.css
+control, or the one marked `data-autofocus`, as Play Again is), Tab trapped,
+Escape and Back to the top dialog only, focus restored on close, and `html[data-dialog]` set while any is open (index.css
 moves toasts off the dialog's controls). `src/lib/screenFocus.js`'s
 `focusWhenReady` does the same between screens: onto the new screen's `h1`
 (`[data-screen-root]`), or back on the menu onto the tile it was left by
@@ -3279,7 +3280,7 @@ built from the earlier texts left a catalogue equal to a clean build's; a re-run
 over a current catalogue changes nothing). DEPLOYMENT.md (B3b) has the
 transaction wrapper and the recheck.
 
-**The series from `20261212100000` is 36 files**: the wave's 21 above, the seven
+**The series from `20261212100000` is 40 files**: the wave's 21 above, the seven
 that came with the server's economy and the idle clock (`20261214120000`,
 `20261214235900`, `20261215120000`, `20261215130000`, `20261215190000`,
 `20261215200000`, `20261222120000`), three written when the lines were merged
@@ -3290,9 +3291,9 @@ wave's three: `20261222125000_sold_shortcuts_on_read.sql`,
 `20261222140000_deck_ids_to_225.sql` and
 `20261222140100_legacy_wave_pack_catalog.sql`, which the script holds until the
 client and functions with those cards are out (DEPLOYMENT.md, "The first legacy
-wave"), and Pub Brawl's stools (`20261228130000_pvp_stool_heartbeat.sql`,
-`20261228130100_pvp_invite_gives_up_the_stool.sql`). The re-run measurement
-above is of the wave's 21 files, not of the 36. Only `sync_battle_result` is
+wave"), and the six of 28 December, described below them. The re-run measurement
+above is of the wave's 21 files; the 40 run again in order over a finished scratch
+database changed nothing either. Of the first two lines only `sync_battle_result` is
 defined by both lines, and `export_my_data` needed the economy's tables put in,
 which is what the first two do; the third closes a gap the idle clock left in the
 matchmaker's minute. The script applies every file the project's history does not list,
@@ -3305,9 +3306,22 @@ puts back the one body that has both. Stopping between them, or running
 `20261212110200` by hand after `20261215190000`, leaves a window in which a
 verified fight is paid twice and a client's coins are read again.
 
-**After them comes `20261228160000_replay_open_says_whose.sql`**: `replay_open`
-and `replay_mine`, each with one more field in its answer (the "Whose night it is"
-row below). Whoever redefines either starts from it.
+**The six of 28 December** can be applied with the rest or by themselves over a
+database that holds everything up to `20261222140100`, in filename order, and no
+function has to be redeployed for them. Whoever redefines one of these functions
+starts from the file named here:
+- `20261228120000_retention_levels_follow_the_track.sql`: `retention_earned`, whose
+  levels are now the ones the Back Room pays at (`retentionMarksSql.test.js`).
+- `20261228121000_board_level_follows_the_curve.sql`: `apply_verified_house_reward`
+  and `sync_player_level`, and two helpers that turn XP into the board's own scale.
+  It is the one file of the six that moves stored rows: once, it brings down
+  `players.experience` where replayed fights had pushed it above the level the
+  account is on.
+- `20261228130000_pvp_stool_heartbeat.sql` and
+  `20261228130100_pvp_invite_gives_up_the_stool.sql`: Pub Brawl's stools.
+- `20261228150000_pack_repeats_pay.sql`: `settle_pack_open`.
+- `20261228160000_replay_open_says_whose.sql`: `replay_open` and `replay_mine`, each
+  with one more field in its answer (the "Whose night it is" row below).
 
 **One of the seven was edited in place.** `20261222120000_save_allowance.sql` has
 three revisions (`git log --follow`; the later two add an account's first save to
@@ -3326,6 +3340,8 @@ it is applied.
 | Pub Brawl's stools: `20261228130000`, `20261228130100` | Any order with the client and the functions; no function redeploys with either (the function reads the same answers). After `20261222130200`, which filename order gives, and before `supabase/ops/pub_brawl_schedule.sql` is run again. Existing stools start with a fresh `seen_at`. | Client first: a closed page still gives its stool up by its own leave, and a friend's match asks for the stool itself; only a page that died without a word (a crash, a dead phone) keeps one, as before. SQL first: a tab still on an older bundle asks nothing while hidden, so its stool goes after five minutes and it says so when it returns. |
 | Replay: `20261212140000` to `140400`, then `replay` | SQL first, all five: the function asks `replay_throttle` before every save and calls `replay_unshare` for Stop sharing. | Function first: it answers the server error (a missing or unreachable throttle is "a server error, not a free pass"), so saves and Stop sharing fail until the SQL lands. |
 | Whose night it is: `20261228160000` | Any time, in either order with the client and with `replay`, which passes the answer on as it comes. | Until it is applied everybody who can watch a night is still shown the star and the share, a press that is refused says whose they are, and a brawl's second seat still sees the first seat's marks on their own list. |
+| Levels the account keeps: `20261228120000`, `20261228121000` | Any time, in either order with the client, and no function redeploys: `verify-house-reward` calls the same function and gets the same answer. After `20261215120000`, which filename order gives. | Until they are applied, the Back Room pays a level reward the account then refuses to record (nobody loses coins: the save pays them, and the refusal is silent), and each replayed win still adds half a level to a player's place on the leaderboard. When `121000` lands, the levels it brings down are visible on the board. |
+| Repeats in a pack: `20261228150000` | Any time, in either order with the client. After `20261215200000`, which filename order gives. | Until it is applied, a pack the server rolled answers as it did: a card of the starting deck counts as new the first time and sells back for nothing. |
 | Social identity and export: `20261212150000` to `150300`, `170000` and `180000` | SQL before the client or in the same step. `170000` needs `150100` first (its bodies call `social_name_reserved`), which filename order gives; `180000` is additive. `150000`, `150100` and `150200` were edited in place (above): a project whose history lists one keeps the earlier text, which from `150000` leaves a taken-down deck's dare-code follows and from `150200` seeds no `handles_for_pals` row. | The client degrades honestly against old SQL: the masked-handle sentences wait for the `handles_for_pals` row that `150200` seeds, and an old server hides the Blocked section. The data-export sentence describes the new `export_my_data` and is not true until `150300` is applied. |
 | Push: `20261212160000` and `send-push` | Either order. `160000` was edited in place (above): from its earlier text a sixth endpoint answers `capped`, and Settings shows the fallback line "The bar could not keep that subscription." | Safe both ways (the endpoint allow-list is enforced in the function and the SQL). |
 | Presence policy: `20261212100000` | Apply, then verify: `select has_function_privilege('authenticated','public.social_uuid(text)','execute')` is true, the presence policies exist in `pg_policies` for schema `realtime`, and a real signed-in client joins a presence channel; the policy has only been exercised against a Realtime stub. | Not exercised. |

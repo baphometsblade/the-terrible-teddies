@@ -62,7 +62,7 @@ export const packPrint = (tier, odds = PACK_ODDS, slots = PACK_SLOTS) => {
   if (tier === 'regular') return { tag: 'Card pack', contents };
   if (first === slots.regular.first) return { tag: 'Same odds as any', contents };
   const worst = RARITY_ORDER.find((rarity) => odds[first].some(([r, weight]) => r === rarity && weight > 0));
-  return { tag: `First card ${worst}${worst === RARITY_ORDER.at(-1) ? '' : ' or better'}`, contents };
+  return { tag: `First card ${worst}${worst === RARITY_ORDER[RARITY_ORDER.length - 1] ? '' : ' or better'}`, contents };
 };
 
 // The crimped seal along the top and bottom of a foil pack.

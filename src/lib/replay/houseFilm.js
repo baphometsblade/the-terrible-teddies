@@ -47,7 +47,7 @@ export function filmHouseLog(log) {
       // The engine has no event for a concession: the player got up and left.
       if (intent.t === 'concede') beats.push({ caption: `${names.player} concedes. That is a loss.` });
 
-      const { a: { hand }, b: { deckCount: left } } = frames.at(-1).seats;
+      const { a: { hand }, b: { deckCount: left } } = frames[frames.length - 1].seats;
       const last = beats.pop() || { caption: '' };
       // He has no hand: what he puts down comes off his deck.
       let gone = 0;

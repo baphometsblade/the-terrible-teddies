@@ -423,7 +423,7 @@ const putAside = (uid, payload, kept) => {
   }
   const held = cardsIn(kept);
   const covered = all.slice(1).reverse().find((b) => [...cardsIn(b.save)].every((id) => held.has(id)));
-  const gone = covered ?? all.at(-1);
+  const gone = covered ?? all[all.length - 1];
   writeBackups(uid, all.filter((b) => b !== gone));
   return covered ? null : gone;
 };
