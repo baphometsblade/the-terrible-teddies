@@ -26,18 +26,17 @@ import Coach from './Coach';
 import { PRACTICE, practiceResult } from '@/lib/practice';
 import { fatigueForEmptyDraw } from '@/lib/fatigue';
 import { applyMulligan, mulliganKeptLine, mulliganOpponentDeck, mulliganOpponentLine, mulliganSwapLine } from '@/lib/mulligan';
-import { MODIFIERS, liveNightlyStreak, nightlyReturn } from '@/lib/dailyFight';
+import { MODIFIERS, liveNightlyStreak, nightlyReturn, nightOn } from '@/lib/dailyFight';
 import { syncPlayerLevel } from '../../utils/supabaseClient';
 import { closeRewardTicket, syncPackWin } from '@/lib/packSync';
 import {
   armFallbackTicket, armRewardTicket, createRewardSlot, endsWithin, SEND_FIRST_MS, settleRewardTicket,
 } from '@/lib/rewardTicket';
 import { applyHouseIntent, createHouseFight, walkAwayLog } from '@/lib/houseBattle';
-import { capSwings, difficultyProfile, engineFromDeal, fatigueDue, HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
+import { capSwings, chuckEnergy, difficultyProfile, engineFromDeal, fatigueDue, HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
 import { consumeHouseDeal, issueFallbackHouseTicket, requestVerifiedHouseDeal, verifyHouseResult } from '@/lib/houseClient';
 import { ladderResultPath } from '@/lib/ladderDeal';
 import { OPPONENT_GOONS } from '@/data/opponentRoster';
-import { OPPONENT_ENERGY_BY_DIFFICULTY } from '../../utils/opponentAI';
 import { planOpponentPlays, planAttackTarget, orderAttackers, mindLine } from '../../utils/opponentMind';
 import { attackLabel, blockedAttackLabel, faceAside, previewStrike, strikeBadge, strikePrompt } from '@/lib/combatPreview';
 import { pulseImpact, motionReduced, strongestShake } from '@/lib/combatJuice';
@@ -592,6 +591,12 @@ function saveStillBelongsTo(dealtFor) {
   }
   return isOwnersGame(dealtFor, useGameStore.getState().ownerUserId);
 }
+
+// The first line of the log, whichever way the fight was dealt: who is across
+// the table and what they brought. A ghost's owner is not there to say anything.
+const openingLine = ({ brawl, crewName, difficulty }) => (brawl
+  ? `${brawl.rivalName || 'A rival'} stepped out. The deck stayed. Still warm.`
+  : `${OPPONENT_NAME} slams his deck on the table with ${crewName} at his back. Difficulty: ${difficulty.toUpperCase()}. ${crewTaunt(crewName)}`);
 
 // The result panel's figures, from what recordBattleResult reported (or
 // nothing yet): the battle's XP and coins, addXP's account of the level, and
@@ -1625,7 +1630,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       const playerCards = issued.deal.player_ids.map((id) => known.get(String(id))).filter(Boolean);
       const opponentCards = issued.deal.opponent_ids.map((id) => known.get(String(id))).filter(Boolean);
       if (playerCards.length === issued.deal.player_ids.length && opponentCards.length === issued.deal.opponent_ids.length) {
-        const nightly = issued.deal.modifier ? MODIFIERS.find((row) => row.id === issued.deal.modifier) || null : null;
+        // A deal locked by the function before engine versions has no
+        // engine field. That fight was dealt on the old table, so it plays
+        // engine 1, the same version the verifier replays it on.
+        const engine = engineFromDeal(issued.deal.engine);
+        const nightly = issued.deal.modifier ? nightOn(MODIFIERS.find((row) => row.id === issued.deal.modifier) || null, engine) : null;
         const dealt = [];
         const fight = createHouseFight({
           seed: issued.seed,
@@ -1634,10 +1643,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           difficulty: issued.deal.difficulty,
           ruleId: issued.deal.rule,
           nightly,
-          // A deal locked by the function before engine versions has no
-          // engine field. That fight was dealt on the old table, so it plays
-          // engine 1, the same version the verifier replays it on.
-          engine: engineFromDeal(issued.deal.engine),
+          engine,
           events: dealt,
         });
         fight.ticketId = issued.ticket_id;
@@ -1677,9 +1683,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         setDeckReady(false);
         setTurnSlip(emptySlip());
         setFoeNote('');
-        const intro = [ghost
-          ? `${brawlSpec.rivalName || 'A rival'} stepped out. The deck stayed. Still warm.`
-          : `${OPPONENT_NAME} slams his deck on the table with ${crewName} at his back. Difficulty: ${(issued.deal.difficulty || aiDifficulty).toUpperCase()} ${crewTaunt(crewName)}`];
+        const intro = [openingLine({ brawl: brawlSpec, crewName, difficulty: issued.deal.difficulty || aiDifficulty })];
         if (!ghost && !nightly) intro.push(mindLine(issued.deal.difficulty || aiDifficulty));
         if (!ghost && issued.deal.rule && issued.deal.rule !== 'standard') {
           const rule = houseRuleById(issued.deal.rule);
@@ -1727,9 +1731,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         .then(() => snapshotBattles(ownerUserId))
         .then((n) => { if (fight) fight.battlesBefore = n; });
     }
-    // No locked deal. A saved deck is piloted at normal on the live engine
-    // (version 2: energy, fatigue onset, and the swing cap below), whatever
-    // the player has Chuck set to. A locked ticket never reaches here.
+    // No locked deal. A saved deck is piloted at normal, whatever the player
+    // has Chuck set to: the live engine's row for a ghost (houseEngine.js) is
+    // Normal's energy and mind, with the cards as printed and the player's own
+    // bar, which is how it is dealt below. A locked ticket never reaches here.
     dealtDifficultyRef.current = brawlSpec ? 'normal' : aiDifficulty;
     // Build player deck from store's currentDeck (card IDs mapped to ALL_CARDS)
     const playerDeckCards = currentDeck
@@ -1857,9 +1862,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // the hand-over, in the order it is said.
     setTurnSlip(emptySlip());
     setFoeNote('');
-    const intro = [brawlSpec
-      ? `${brawlSpec.rivalName || 'A rival'} stepped out. The deck stayed. Still warm.`
-      : `${OPPONENT_NAME} slams his deck on the table with ${crewName} at his back. Difficulty: ${aiDifficulty.toUpperCase()} ${crewTaunt(crewName)}`];
+    const intro = [openingLine({ brawl: brawlSpec, crewName, difficulty: aiDifficulty })];
     // Chuck's mood is his. A ghost fight is someone else's deck, so it gets their greeting instead.
     if (!brawlSpec) intro.push(mindLine(aiDifficulty));
     if (!brawlSpec && rule.id !== 'standard') intro.push(rule.blurb);
@@ -2433,10 +2436,22 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     }
     if (!selectedCard || !targetingMode) return;
 
+    // Re-read the attacker from the live field instead of trusting the
+    // selection snapshot. selectedCard is captured when targeting opens, but
+    // the board can change while targeting is still up — Rally is the reachable
+    // case: it replaces every field card with a +1-attack, fully-restuffed copy,
+    // so attacking after rallying mid-targeting resolved with the stale
+    // pre-Rally attack and silently ate the buff the player just spent a full
+    // momentum gauge on.
+    const attacker = playerField.find(c => c.instanceId === selectedCard.instanceId) || selectedCard;
+
     // Only creatures are valid targets (traps spring on their own and are
     // triggered by going face — see attackOpponentDirectly).
     const validTargets = getValidTargets(playerField, opponentField);
-    if (!validTargets.find(t => t.instanceId === target.instanceId)) {
+    // A Blackout picks for itself, so a tap on any card over there sends it in,
+    // as in a fight the server dealt: only an empty choice is refused.
+    const blind = attacker.ability === 'blackout' && validTargets.length > 0;
+    if (!blind && !validTargets.find(t => t.instanceId === target.instanceId)) {
       // Say WHY, for every reason a target can be blocked. This branch used to
       // cover only taunt and, worse, could not run at all: the click handler
       // was gated on isValidTarget, so tapping a blocked teddy did nothing
@@ -2450,14 +2465,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       return;
     }
 
-    // Re-read the attacker from the live field instead of trusting the
-    // selection snapshot. selectedCard is captured when targeting opens, but
-    // the board can change while targeting is still up — Rally is the reachable
-    // case: it replaces every field card with a +1-attack, fully-restuffed copy,
-    // so attacking after rallying mid-targeting resolved with the stale
-    // pre-Rally attack and silently ate the buff the player just spent a full
-    // momentum gauge on.
-    const attacker = playerField.find(c => c.instanceId === selectedCard.instanceId) || selectedCard;
     // The live card also answers whether it may still swing: what was legal
     // when targeting opened can have changed under it (a kiss across the table,
     // a play that hung the bear over), and a swing that is no longer legal must
@@ -2468,7 +2475,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       cancelTargeting();
       return;
     }
-    const struck = attacker.ability === 'blackout' ? (pickBlackoutTarget(validTargets) || target) : target;
+    const struck = blind ? pickBlackoutTarget(validTargets) : target;
 
     // Resolve against the target's HP: it survives a non-lethal hit (and its
     // fury fires), or dies and trample overkill spills to the opponent's face.
@@ -2810,16 +2817,21 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       nightlyFrom: spec?.modifier.fatigueFromTurn,
       profileFrom: difficultyProfile(HOUSE_ENGINE_VERSION, dealtDifficultyRef.current).fatigueFromTurn,
     });
+    // His bar as the turn goes on: the fatigue, then Donna's mend, then the
+    // tab, then what he plays, each off what the last one left. The state is
+    // written from this, never the other way round, because this closure only
+    // ever sees the bar he started the turn with.
+    let hpNow = opponentHealth;
     if (clock) {
       const amount = fatigueForEmptyDraw(opponentFatigueRef.current);
       opponentFatigueRef.current = amount;
       setOpponentFatigue(amount);
-      const hp = Math.max(0, opponentHealth - amount);
-      setOpponentHealth(hp);
-      battleStatsRef.current.damageDealt += Math.min(opponentHealth, amount);
-      battleStatsRef.current.fatigueDealt += Math.min(opponentHealth, amount);
+      battleStatsRef.current.damageDealt += Math.min(hpNow, amount);
+      battleStatsRef.current.fatigueDealt += Math.min(hpNow, amount);
+      hpNow = Math.max(0, hpNow - amount);
+      setOpponentHealth(hpNow);
       tellFoe([{ kind: 'fatigue', side: 'opponent', amount }]);
-      if (hp <= 0) return;
+      if (hpNow <= 0) return;
     }
 
     // Remove stealth from opponent cards. Compute the cleared field once and
@@ -2829,10 +2841,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // of attacks.
     const activeOpponentField = opponentField.map(c => ({ ...c, stealthActive: false }));
     setOpponentField(prev => prev.map(c => ({ ...c, stealthActive: false })));
-    // The mend is applied to the HP this turn plans from. A queued setState
-    // would still show the pre-mend number to the heal check, and a later
-    // absolute write for the tab would wipe the mend.
-    let hpNow = opponentHealth;
     if (houseRule.boss && bossMends(activeOpponentField)) {
       const room = Math.max(0, opponentMaxHealth - hpNow);
       const healed = Math.min(BOSS_HEAL, room);
@@ -2849,13 +2857,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     const owed = payTab(hpNow, barRef.current.opponentTab);
     barRef.current.opponentTab = 0;
     hpNow = owed.health;
-    if (hpNow !== opponentHealth) setOpponentHealth(hpNow);
+    setOpponentHealth(hpNow);
     if (owed.paid) {
       tellFoe([{ kind: 'tab', side: 'opponent', paid: owed.paid }]);
       if (hpNow <= 0) return;
     }
     const energyBudget = energyAfterCut(
-      (OPPONENT_ENERGY_BY_DIFFICULTY[dealtDifficultyRef.current] ?? OPPONENT_ENERGY_BY_DIFFICULTY.normal)
+      chuckEnergy(HOUSE_ENGINE_VERSION, dealtDifficultyRef.current, turnCount, dailyRef.current?.modifier)
       + openingBonus(dailyRef.current?.modifier, turnCount)
       + (houseRule.energy || 0),
       barRef.current.opponentCut,
@@ -2877,7 +2885,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // run their arrivals on a ready copy of the player's field, so a kiss or
     // an eggnog survives the wave's write-back.
     let opponentSide = {
-      health: owed.paid ? owed.health : opponentHealth,
+      health: hpNow,
       maxHealth: opponentMaxHealth,
       field: activeOpponentField,
       deck: remainingDeck,
@@ -2886,9 +2894,12 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     };
     const bodies = [];
     const played = [];
+    // The player's bar as he finds it, which the tab may have tipped up as the
+    // turn ended: after this closure's own copy was taken.
+    const standingHp = liveRef.current.playerHealth;
     // The table each card left, for the numbers it floats.
     let laid = {
-      playerHp: playerHealth, opponentHp: opponentSide.health, playerField: readyCreatures(playerField), opponentField: activeOpponentField,
+      playerHp: standingHp, opponentHp: opponentSide.health, playerField: readyCreatures(playerField), opponentField: activeOpponentField,
     };
     scene = laid;
     for (const c of plays) {
@@ -2914,7 +2925,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     }
     let wavePlayer = readyCreatures(playerField);
     let waveOpp = [...opponentSide.field];
-    let wavePlayerHp = playerHealth;
+    let wavePlayerHp = standingHp;
     let waveOppHp = opponentSide.health;
     for (const raw of bodies) {
       const card = {
@@ -2961,8 +2972,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       setOpponentDeck(opponentSide.deck);
       setOpponentField(waveOpp);
       setPlayerField(wavePlayer);
-      if (waveOppHp !== opponentHealth) setOpponentHealth(waveOppHp);
-      if (wavePlayerHp !== playerHealth) setPlayerHealth(wavePlayerHp);
+      setOpponentHealth(waveOppHp);
+      setPlayerHealth(wavePlayerHp);
       tellFoe(played);
       plays.forEach(c => noteHouse('b', { t: 'play', c: c.id }));
       speak('oppPlays');
@@ -3313,6 +3324,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       });
     }
   }
+  const blindSwing = [...aimMarks.values()].find((mark) => mark.blind)?.label;
   const faceAimId = 'battle-face-attack-desc';
   const faceLine = directTargets && liveAttacker
     ? faceAside({
@@ -4186,8 +4198,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   const blind = Boolean(mark?.blind);
                   // A bear the rules exclude is still a button, so the click
                   // can say why. Its name must not be the bare "Attack <name>"
-                  // a legal target uses when the outcome failed to render.
-                  const attackName = hittable ? mark.label : blockedAttackLabel(card, opponentField);
+                  // a legal target uses when the outcome failed to render. A
+                  // Blackout swings at one of the legal ones whichever is
+                  // pressed, and every name says so.
+                  const attackName = mark?.label ?? blindSwing ?? blockedAttackLabel(card, opponentField);
                   const press = {
                     ...describedPress(
                       pressable((e) => attackTarget(card, e), attackName, targetingMode),
