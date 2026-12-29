@@ -1581,11 +1581,12 @@ shown for Chuck's side goes through `hisWords`. **One name per fight**: `foeName
 is Chuck, or on the ladder the rival whose deck it is, and the rail, the plaque,
 the health label, the log, the leave question and the result all take it from
 there. Chuck does not speak in a ladder fight, and the lines that joke about him
-have their own set for a rival (`RIVAL_LINES` in `houseLines.js`, `RIVAL_TITLES`
-and `RIVAL_SUBLINES` in `resultLines.js`: about the deck, never about the player
-who is not there; `houseLines.test.js` fails if one names Chuck). A name can be 24
-characters, so a slot too narrow for that leaves it out. **A dealt fight keeps a night
-for "Watch it back"** (`packHouseLog` / `playHouseLog` in `src/lib/replay/codec.js`):
+have their own set for a rival (`RIVAL_LINES` and `RIVAL_EMOTES` in `houseLines.js`,
+`RIVAL_TITLES` and `RIVAL_SUBLINES` in `resultLines.js`, the `ladder` lines of
+`RESULT_NUDGE`: about the deck, never about the player who is not there;
+`houseLines.test.js` and `oneMoreLines.test.js` fail if one names Chuck). A name can
+be 24 characters, so a slot too narrow for that leaves it out. **A dealt fight keeps
+a night for "Watch it back"** (`packHouseLog` / `playHouseLog` in `src/lib/replay/codec.js`):
 the log stores `walk: 'house'`, `v` still `ENGINE_VERSION` (so `replay_put` can
 keep it), the seed, the locked deal and `fight.actions`. Playback walks
 `applyHouseIntent` and never the Pub Brawl engine. The result slip opens that
