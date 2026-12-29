@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Share2 } from 'lucide-react';
 import { ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { trackProduct } from '@/lib/productEvents';
-import { canPaint, SHARE_NOTES } from '@/lib/social/victoryCard';
+import { paintedCard, SHARE_NOTES } from '@/lib/social/victoryCard';
 import {
-  canvasBlob, drawNightlyCard, nightlySpecFor, shareNightly, NIGHTLY_H, NIGHTLY_SHARE, NIGHTLY_W,
+  drawNightlyCard, nightlySpecFor, shareNightly, NIGHTLY_SHARE,
 } from '@/lib/social/nightlyShare';
 
 // Share one sat Nightly: the result panel's and the briefing's control. What
@@ -30,13 +30,7 @@ const NightlyShare = ({
   useEffect(() => {
     let dead = false;
     prepared.current = null;
-    if (!spec || !canPaint()) return undefined;
-    const canvas = document.createElement('canvas');
-    canvas.width = NIGHTLY_W;
-    canvas.height = NIGHTLY_H;
-    const ctx = canvas.getContext('2d');
-    if (ctx) drawNightlyCard(ctx, spec);
-    canvasBlob(canvas).then((blob) => {
+    paintedCard(drawNightlyCard, spec).then((blob) => {
       if (!dead) prepared.current = blob;
     });
     return () => { dead = true; };

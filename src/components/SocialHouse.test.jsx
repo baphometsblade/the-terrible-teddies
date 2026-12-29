@@ -26,11 +26,17 @@ vi.mock('@/lib/social/client', () => ({
 // The room has its own server calls and its own tests.
 vi.mock('@/components/SocialRoom', () => ({ default: () => null }));
 vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
+// The type and the bear a card waits for. A test can keep them waiting.
+vi.mock('@/lib/social/shareFrame', async (importOriginal) => {
+  const real = await importOriginal();
+  return { ...real, shareInk: vi.fn(real.shareInk) };
+});
 
 import SocialHouse from './SocialHouse';
 import { loadCard, loadWeekly, openChallenge, reasonText, slipUrl, ticketFrom, unpublishGhost } from '@/lib/social/client';
 import { challengeUrl } from '@/lib/social/ladder';
 import { CARD_W, SHARE_NOTES, victorySpec } from '@/lib/social/victoryCard';
+import { shareInk } from '@/lib/social/shareFrame';
 import { useGameStore } from '@/stores/gameStore';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -141,7 +147,7 @@ const expectDrawn = (standing) => {
   const spec = specFor(standing);
   expect(card().width).toBe(CARD_W);
   expect(card().getAttribute('aria-label')).toBe(spec.aria);
-  expect(card().drawn).toEqual(expect.arrayContaining([spec.title, spec.name, spec.line, spec.footer]));
+  expect(card().drawn).toEqual(expect.arrayContaining([spec.title, spec.name, spec.tier, spec.rating, spec.footer]));
 };
 
 // The canvas is on the card's tab only, so every trip to another tab drops
@@ -210,6 +216,25 @@ describe('the ladder card', () => {
     expect(shared).toHaveLength(1);
     expect(shared[0].url).toBe(challengeUrl(withDare.code));
     expect(await textOf(shared[0].files[0])).toBe(card().drawn.join('|'));
+  });
+
+  // The press can beat the type and the bear to the table. What goes is the
+  // finished card then, not the bare canvas.
+  it.each(['Show it off', 'Keep the picture'])('waits for the picture when "%s" is pressed before it is drawn', async (name) => {
+    let arrive;
+    vi.mocked(shareInk).mockImplementationOnce(() => new Promise((resolve) => { arrive = resolve; }));
+    standings.answers = [withDare];
+    await open();
+    expect(card().drawn).toEqual([]);
+    await press(name);
+    expect(shared).toHaveLength(0);
+    expect(saved).toHaveLength(0);
+
+    await act(async () => { arrive(null); });
+    await flush();
+    expectDrawn(withDare);
+    const sent = name === 'Show it off' ? shared[0].files[0] : saved[0];
+    expect(await textOf(sent)).toBe(card().drawn.join('|'));
   });
 
   // Without a sheet the line and the dare go to the clipboard instead, and

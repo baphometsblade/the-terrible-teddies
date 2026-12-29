@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Share2 } from 'lucide-react';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { ignoreKeyRepeat } from '@/lib/keyRepeat';
-import { canvasBlob, drawPullCard, pullSpec, sharePull, PULL_W, PULL_H } from '@/lib/social/pullShare';
-import { canPaint, SHARE_NOTES as NOTE } from '@/lib/social/victoryCard';
+import { drawPullCard, pullSpec, sharePull } from '@/lib/social/pullShare';
+import { paintedCard, SHARE_NOTES as NOTE } from '@/lib/social/victoryCard';
 import { trackProduct } from '@/lib/productEvents';
 
 const ACTION = `inline-flex items-center justify-center gap-2 h-11 rounded-xl px-4 font-display text-base font-bold whitespace-nowrap ${FOCUS_OUTLINE}`;
@@ -23,14 +23,7 @@ const PullShare = ({ cards }) => {
   useEffect(() => {
     let dead = false;
     prepared.current = null;
-    if (!canPaint()) return undefined;
-    const drawn = pullSpec(cards);
-    const canvas = document.createElement('canvas');
-    canvas.width = PULL_W;
-    canvas.height = PULL_H;
-    const ctx = canvas.getContext('2d');
-    if (ctx) drawPullCard(ctx, drawn);
-    canvasBlob(canvas).then((blob) => {
+    paintedCard(drawPullCard, pullSpec(cards)).then((blob) => {
       if (!dead) prepared.current = blob;
     });
     return () => { dead = true; };
