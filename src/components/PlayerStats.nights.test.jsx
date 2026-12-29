@@ -9,6 +9,7 @@ vi.mock('@/lib/replay/client', () => ({
 
 import PlayerStats from './PlayerStats';
 import { listReplays, openReplay } from '@/lib/replay/client';
+import { markNight } from '@/lib/replay/marks';
 import { useGameStore } from '@/stores/gameStore';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -105,6 +106,20 @@ describe("Player Stats' nights", () => {
     expect(rows[0]).toContain('House fight');
     expect(rows[2]).toContain('Ladder fight');
     expect(titles()).toEqual(['Ada · Chuck', 'Ada · Chuck', 'Ada · Chuck']);
+  });
+
+  // The night is opened over this list, which stays up behind it.
+  it('shows a star given or a share taken back while the night was open', async () => {
+    await mount([
+      { id: 'n1', kind: 'house', privacy: 'participants', starred: false, names: ['Ada', 'Chuck'] },
+      { id: 'n2', kind: 'house', privacy: 'public', starred: false, names: ['Ada', 'Bea'] },
+    ]);
+    const notes = () => watchButtons().map((b) => b.children[1].textContent);
+    expect(notes()).toEqual(['House fight · Shared', 'House fight']);
+    act(() => { markNight('n1', { starred: true }); });
+    act(() => { markNight('n2', { privacy: 'participants' }); });
+    expect(titles()).toEqual(['Ada · Chuck', 'Ada · Bea']);
+    expect(notes()).toEqual(['House fight · Starred', 'House fight']);
   });
 
   it('lists no nights section when there are none', async () => {

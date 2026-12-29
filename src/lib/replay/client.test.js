@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '@/utils/supabaseClient';
+import { onNightMarked } from './marks.js';
 import { listReplays, loadReplay, REPLAY_TIMEOUT_MS, shareReplay, starReplay, unshareReplay } from './client.js';
 
 afterEach(() => {
@@ -84,6 +85,40 @@ describe('an answer that is not ours', () => {
     await expect(starReplay('night-1', true)).resolves.toEqual({ ok: false, error: 'auth' });
     answers(200, { ok: false, error: 'full' });
     await expect(starReplay('night-1', true)).resolves.toEqual({ ok: false, error: 'full' });
+  });
+});
+
+// The list a night was opened from is still on the page behind it.
+describe('a star or a share the bar took', () => {
+  const answer = (body) => {
+    vi.spyOn(supabase.auth, 'getSession').mockResolvedValue(session('user-jwt'));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ status: 200, json: async () => body });
+  };
+  const heard = [];
+  let stop;
+  beforeEach(() => { heard.length = 0; stop = onNightMarked((id, marks) => heard.push([id, marks])); });
+  afterEach(() => stop());
+
+  it('is told to whoever lists the night', async () => {
+    answer({ ok: true, code: 'abc' });
+    await starReplay('night-1', true);
+    await shareReplay('night-1', 'public');
+    await unshareReplay('night-1');
+    await starReplay('night-1', false);
+    expect(heard).toEqual([
+      ['night-1', { starred: true }],
+      ['night-1', { privacy: 'public' }],
+      ['night-1', { privacy: 'participants' }],
+      ['night-1', { starred: false }],
+    ]);
+  });
+
+  it('is not told when it was refused', async () => {
+    answer({ ok: false, error: 'full' });
+    await expect(starReplay('night-1', true)).resolves.toEqual({ ok: false, error: 'full' });
+    await shareReplay('night-1', 'public');
+    await unshareReplay('night-1');
+    expect(heard).toEqual([]);
   });
 });
 

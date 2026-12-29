@@ -4961,6 +4961,12 @@ BEGIN
   IF v_out->'mine' IS DISTINCT FROM 'false'::jsonb THEN
     RAISE EXCEPTION 'the second seat was told the night is theirs (%)', v_out;
   END IF;
+  -- The list says it row by row: the star and the share on this one are the
+  -- first seat's.
+  SELECT public.replay_mine() INTO v_out;
+  IF jsonb_array_length(v_out->'rows') <> 1 OR v_out->'rows'->0->'mine' IS DISTINCT FROM 'false'::jsonb THEN
+    RAISE EXCEPTION 'the second seat''s list says the night is theirs, or lacks it (%)', v_out;
+  END IF;
   RESET ROLE;
 
   EXECUTE 'SET LOCAL ROLE service_role';
@@ -5001,6 +5007,11 @@ BEGIN
   v_code := v_out->>'code';
   IF v_code IS NULL THEN RAISE EXCEPTION 'sharing did not mint a code (%)', v_out; END IF;
   SELECT public.replay_star(v_id, true) INTO v_out;
+  SELECT public.replay_mine() INTO v_out;
+  IF jsonb_array_length(v_out->'rows') <> 2
+     OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_out->'rows') AS r(v) WHERE r.v->'mine' IS DISTINCT FROM 'true'::jsonb) THEN
+    RAISE EXCEPTION 'the owner''s list does not say their nights are theirs (%)', v_out;
+  END IF;
   RESET ROLE;
   PERFORM set_config('request.jwt.claims', '', true);
 

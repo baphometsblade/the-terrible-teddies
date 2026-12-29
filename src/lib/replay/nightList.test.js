@@ -22,6 +22,24 @@ describe('nightNote', () => {
   });
 });
 
+// A Pub Brawl is one row on both players' lists, and the star and the share on
+// it are the first seat's. The second seat can undo neither.
+describe('a night that is the other player\'s', () => {
+  const theirs = { id: 2, kind: 'pvp', starred: true, privacy: 'public', mine: false };
+
+  it('is not said to be starred or shared, nor put with the kept ones', () => {
+    expect(nightNote(theirs, now)).toBe('Pub Brawl');
+    expect(listedNights([{ id: 1 }, theirs, { id: 3, starred: true, mine: true }]).map((row) => row.id)).toEqual([3, 1, 2]);
+  });
+
+  it('is marked as it was where the database does not say whose it is', () => {
+    const { mine, ...unsaid } = theirs;
+    expect(mine).toBe(false);
+    expect(nightNote(unsaid, now)).toBe('Pub Brawl · Starred, shared');
+    expect(listedNights([{ id: 1 }, unsaid]).map((row) => row.id)).toEqual([2, 1]);
+  });
+});
+
 describe('listedNights', () => {
   it('puts the kept ones first, drops none and keeps the order they came in', () => {
     const rows = [

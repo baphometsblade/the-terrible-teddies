@@ -1,4 +1,5 @@
 import { supabase, supabaseAnonKey, supabaseUrl } from '../../utils/supabaseClient.js';
+import { markNight } from './marks.js';
 
 // How long the bar is given to answer. Past it the player is told it could not
 // be reached rather than left on an empty table.
@@ -59,9 +60,17 @@ export const loadReplay = ({ id, code } = {}) => post({ op: 'open', id: id || nu
 export const listReplays = () => post({ op: 'mine' });
 export const feedReplays = () => post({ op: 'feed' });
 export const replayForMatch = (matchId) => post({ op: 'for-match', matchId });
-export const starReplay = (id, on) => post({ op: 'star', id, on });
-export const shareReplay = (id, privacy) => post({ op: 'share', id, privacy });
-export const unshareReplay = (id) => post({ op: 'unshare', id });
+
+// What the bar took is told to the list the night is on (marks.js).
+async function mark(id, body, marks) {
+  const result = await post({ ...body, id });
+  if (result.ok) markNight(id, marks);
+  return result;
+}
+
+export const starReplay = (id, on) => mark(id, { op: 'star', on }, { starred: on });
+export const shareReplay = (id, privacy) => mark(id, { op: 'share', privacy }, { privacy });
+export const unshareReplay = (id) => mark(id, { op: 'unshare' }, { privacy: 'participants' });
 
 let listener = null;
 
