@@ -135,12 +135,24 @@ function askForBonus(row, uid) {
 
 // One more fight on the account's books. A report sent earlier, whose answer
 // never came, knows its own landing by a rise in them, and must not take this
-// one for it.
-const countOne = (uid, fight) => rowsFor(uid).filter((row) => row.before)
+// one for it. Only books read before this one went out are short of it: counted
+// into books that had it on them already, it hid the other's own landing, and
+// that report was sent and paid again.
+const countOne = (uid, fight, wentOut = Infinity) => rowsFor(uid)
+  .filter((row) => row.before && (row.beforeAt || 0) < wentOut)
   .forEach(({ id }) => editRow(id, (row) => ({ ...row, before: withFight(row.before, fight) })));
 
+// Every tab sends the same list. The first to hear settles the row and counts
+// the fight, and the others only tell their own board.
+const stillOwed = (uid, row) => rowsFor(uid).find((kept) => kept.id === row.id && owes(kept) === owes(row));
+
 // The function has answered for a fight it dealt.
-function settle(row, answer, uid) {
+function settle(sent, answer, uid) {
+  const row = stillOwed(uid, sent);
+  if (!row) {
+    tell(sent.id, answer);
+    return;
+  }
   // The server has no such ticket for the account that asked. For a result
   // that does not say whose it is, that settles only that it is not theirs.
   if (answer.reason === 'missing' && !row.owner) {
@@ -159,10 +171,10 @@ function settle(row, answer, uid) {
     && !(answer.replay && answer.coins === null);
   if (paid) {
     editRow(row.id, (kept) => ({ id: kept.id, owner: uid, at: kept.at, ticketId: kept.ticketId, paid: true }));
-    // A receipt handed out again is of a fight that was on them already, and one
-    // with no coins is a brawl's, which is not on them at all (a row an older
-    // bundle left does not say that it is one).
-    if (!answer.replay && Number.isInteger(answer.coins)) countOne(uid, row);
+    // A receipt handed out again is of a fight that landed on an earlier send
+    // nobody heard back from. One with no coins is a brawl's, which is not on the
+    // books at all (a row an older bundle left does not say that it is one).
+    if (Number.isInteger(answer.coins)) countOne(uid, row, answer.replay ? row.sentAt || 0 : Infinity);
     askForBonus(row, uid);
     tell(row.id, answer);
     return;
@@ -170,7 +182,7 @@ function settle(row, answer, uid) {
   // No replay will pay it now, so it is reported like a fight the board dealt.
   // One from before rows kept the result has nothing to report.
   editRow(row.id, (kept) => (typeof kept.won === 'boolean'
-    ? { ...kept, actions: undefined, ticketId: undefined, tries: 0, next: 0 }
+    ? { ...kept, actions: undefined, ticketId: undefined, sentAt: undefined, tries: 0, next: 0 }
     : null));
 }
 
@@ -187,6 +199,7 @@ async function redeem(uid, force) {
       if (!answer || AGAIN.includes(answer.reason)) later(row.id);
       else editRow(row.id, (kept) => ({ ...kept, ticketId: undefined, tries: 0, next: 0 }));
     } else if (!deaf) {
+      if (!row.sentAt) editRow(row.id, (kept) => ({ ...kept, sentAt: Date.now() }));
       const answer = await askHouse({ op: 'verify', ticket_id: row.ticketId, actions: row.actions }, uid);
       deaf = !answer;
       if (!answer || AGAIN.includes(answer.reason)) later(row.id);
@@ -220,18 +233,20 @@ async function report(uid, force) {
   if (!row || Date.now() < reportsFrom(uid)) return;
   const books = await booksOf(uid);
   // An earlier send landed and its answer was lost.
-  let landed = Boolean(books && row.before) && hasLanded(row, row.before, books);
+  const earlier = Boolean(books && row.before) && hasLanded(row, row.before, books);
+  let landed = earlier;
   if (books && !landed) {
     if (plain !== uid || row.tries) await openPlain(uid);
-    editRow(row.id, (kept) => ({ ...kept, before: books }));
+    editRow(row.id, (kept) => ({ ...kept, before: books, beforeAt: Date.now() }));
     noteSent(uid);
     await answered(syncBattleResult(row.won, row.damage, row.healing, row.coins, uid));
     const after = await booksOf(uid);
     landed = Boolean(after) && hasLanded(row, books, after);
   }
   if (landed) {
+    const mine = stillOwed(uid, row);
     editRow(row.id, () => null);
-    countOne(uid, row);
+    if (mine) countOne(uid, row, earlier ? row.beforeAt || 0 : Infinity);
     tell(row.id, null);
   } else {
     later(row.id);

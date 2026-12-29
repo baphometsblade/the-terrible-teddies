@@ -39,7 +39,6 @@ import { pulseImpact, motionReduced, strongestShake } from '@/lib/combatJuice';
 import { emptySlip, foeLine, shownRound } from '@/lib/turnSlip';
 import './combatFeel.css';
 import { buildOpponentDeck, OPPONENT_HEALTH_MOD_BY_DIFFICULTY } from '../../utils/opponentDeck';
-import { TAUNTS, tauntLine } from '@/lib/social/taunts';
 import { pressable } from '@/lib/a11y';
 import { useDialog } from '@/hooks/useDialog';
 import { bestOwnedBorder, ownedEmotes, cosmeticLong } from '@/lib/cosmetics';
@@ -59,8 +58,10 @@ import { packHouseLog } from '@/lib/replay/codec';
 import { openReplay, saveReplay } from '@/lib/replay/client';
 import FlavorLine from '../FlavorLine';
 import LeaveBattleDialog from './LeaveBattleDialog';
+import { tauntLine } from '@/lib/social/taunts';
 import BarTab, { REWARD_BEATS } from './BarTab';
 import ResultPanel from './ResultPanel';
+import LeaveLine from './LeaveLine';
 import { battlePassTier } from './battlePassTiers';
 import { placePreview, CARD_W, CAPTION_W, CAPTION_ROW_W } from './previewPlacement';
 import { lastCallDue, nearDeathDue } from './lastCall';
@@ -756,8 +757,21 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     onAnswered: syncLevelToServer,
   });
   const brawlSettledRef = useRef(false);
-  const tauntRef = useRef(null);
-  const [tauntPick, setTauntPick] = useState(null);
+  // What the ladder answered for this brawl, once it has. The line a player
+  // leaves the rival waits for it: the server takes one on a booked fight only.
+  const brawlBookedRef = useRef(null);
+  const bookBrawl = (spec, result) => {
+    brawlBookedRef.current = new Promise((resolve) => {
+      finishFight(openedRef.current, {
+        ...result,
+        onAnswered: (receipt) => { spec.onVerified?.(receipt); resolve(receipt); },
+      });
+    });
+  };
+  const leaveLine = async (id) => {
+    const booked = await brawlBookedRef.current;
+    return booked?.ok ? brawlRef.current?.onLine?.(id) : { ok: false, reason: booked ? 'fight' : 'unreachable' };
+  };
   // One attested result. Also marks the battle finished for the unmount
   // path, so a win cannot be booked again as a walk-away.
   const settleBrawl = (won) => {
@@ -769,15 +783,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // A locked ghost deal is paid by the replay. The attested report would
     // be a second writer, and the server refuses it.
     if (fightRef.current?.verifiedLadder) {
-      finishFight(openedRef.current, {
-        won,
-        actions: movesOf(fightRef.current),
-        onAnswered: (receipt) => spec.onVerified?.(receipt, tauntRef.current),
-      });
+      bookBrawl(spec, { won, actions: movesOf(fightRef.current) });
       return true;
     }
     forgetFight(openedRef.current);
-    if (typeof spec.onSettled === 'function') spec.onSettled(won, tauntRef.current);
+    brawlBookedRef.current = spec.onSettled?.(won);
     return true;
   };
   const dailySettledRef = useRef(false);
@@ -1675,11 +1685,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       if (brawlSpec && ladderResultPath(issued.deal) === 'verify') {
         brawlSettledRef.current = true;
         abandonHandledRef.current = true;
-        finishFight(opened.fight, {
-          won: false,
-          actions: walkAwayLog(),
-          onAnswered: (receipt) => brawlSpec.onVerified?.(receipt, tauntRef.current),
-        });
+        bookBrawl(brawlSpec, { won: false, actions: walkAwayLog() });
         // The Slate keeps it as a loss and says no more: there was no turn, no
         // health and nobody who walked out.
         useGameStore.getState().noteFight(false, { mode: 'ladder', deck: slateRef.current.deck });
@@ -3992,20 +3998,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               {brawl && (
                 <div className="relative mb-4">
                   <p className="mb-3 text-sm text-plush-200">The ladder takes the finish. The till keeps its hands to itself.</p>
-                  <p className="label-caps mb-2 text-plush-300">Leave them a line</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {TAUNTS.map((taunt) => (
-                      <button
-                        key={taunt.id}
-                        type="button"
-                        aria-pressed={tauntPick === taunt.id}
-                        onClick={() => { tauntRef.current = taunt.id; setTauntPick(taunt.id); }}
-                        className={`btn-glass h-11 rounded-xl px-2 text-sm font-bold ${FOCUS_OUTLINE} ${tauntPick === taunt.id ? 'border-2 border-brass-300' : ''}`}
-                      >
-                        {taunt.short}
-                      </button>
-                    ))}
-                  </div>
+                  <LeaveLine onLeave={leaveLine} />
                 </div>
               )}
               {!neverDealt && (

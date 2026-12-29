@@ -79,6 +79,8 @@ vi.mock('../../utils/opponentDeck', async (importOriginal) => {
 });
 
 import GameBoard from './GameBoard';
+import { LEAVE_LINE } from './LeaveLine';
+import { TAUNTS } from '@/lib/social/taunts';
 import { askForCoach, COACH_KEY } from '@/lib/coach';
 import { useGameStore, LAST_CALL_HP } from '../../stores/gameStore';
 import { celebrate } from '@/lib/celebrate';
@@ -541,7 +543,7 @@ describe('GameBoard', () => {
     expect(body()).toBe('It counts as a loss.');
     expect(body()).not.toContain('streak');
     await act(async () => button('Concede — counts as a loss').click());
-    expect(onSettled).toHaveBeenCalledWith(false, null);
+    expect(onSettled).toHaveBeenCalledWith(false);
     expect(useGameStore.getState().currentWinStreak).toBe(4);
   });
 
@@ -1274,7 +1276,7 @@ describe('GameBoard victory', () => {
     await advanceUntil(() => container.querySelector('[role="dialog"][aria-label="Victory"]'));
 
     expect(onSettled).toHaveBeenCalledTimes(1);
-    expect(onSettled).toHaveBeenCalledWith(true, null);
+    expect(onSettled).toHaveBeenCalledWith(true);
     expect(useGameStore.getState().totalWins).toBe(before.totalWins);
     expect(useGameStore.getState().coins).toBe(before.coins);
     expect(useGameStore.getState().xp).toBe(before.xp);
@@ -2380,7 +2382,7 @@ describe('a brawl the server will not deal', () => {
     expect(container.querySelector('[role="log"]')?.textContent).toMatch(/Ada/);
     await act(async () => container.querySelector('button[title="Concede"]').click());
     await act(async () => button('Concede — counts as a loss').click());
-    expect(spec.onSettled).toHaveBeenCalledWith(false, null);
+    expect(spec.onSettled).toHaveBeenCalledWith(false);
   });
 });
 
@@ -2682,6 +2684,7 @@ it('a brawl whose locked deal cannot be drawn is a loss with a way on', async ()
   })]);
   expect(brawl.onVerified).toHaveBeenCalledTimes(1);
   expect(brawl.onSettled).not.toHaveBeenCalled();
+  expect(panel.textContent).toContain(LEAVE_LINE.title);
   // Nobody played it, so there is no tab to print and no bear to name: they
   // pushed the one line that says what happened off the top of a phone.
   expect(panel.textContent).not.toMatch(/Damage dealt|MVP/);
@@ -2690,8 +2693,69 @@ it('a brawl whose locked deal cannot be drawn is a loss with a way on', async ()
   expect(useGameStore.getState().fightLog.at(-1)).toEqual(
     { t: expect.any(Number), w: 0, m: 'ladder', k: expect.any(String) },
   );
-  await act(async () => [...panel.querySelectorAll('button')].find((b) => /menu/i.test(b.textContent)).click());
+  await act(async () => [...panel.querySelectorAll('[data-result-foot] button')].find((b) => /menu/i.test(b.textContent)).click());
   expect(onBackToMenu).toHaveBeenCalledTimes(1);
+});
+
+// The line a player leaves was read as the receipt landed, a second after the
+// fight, so one picked after that never left the page.
+describe('the line left on a ladder fight', () => {
+  const matchId = '11111111-1111-4111-8111-111111111111';
+  const pickFirst = async () => {
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 850); }); });
+    await act(async () => { button(TAUNTS[0].line).click(); });
+  };
+  const status = () => container.querySelector('[data-leave-line] [role="status"]').textContent;
+  const lose = async () => {
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+  };
+
+  it.each([
+    ['the board dealt', false], ['the server dealt', true],
+  ])('goes to the server when it is picked, on a fight %s', async (_name, locked) => {
+    const ids = ALL_CARDS.slice(0, 10).map((card) => card.id);
+    if (locked) {
+      ledger.current = {
+        ticket_id: 'ladder-ticket', seed: 11, kind: 'ladder',
+        deal: { player_ids: ids, opponent_ids: ids, ghost_deck: ids, match_id: matchId, difficulty: 'ladder', rule: 'standard', engine: HOUSE_ENGINE_VERSION },
+      };
+    }
+    const onLine = vi.fn(async (id) => ({ ok: true, taunt: id }));
+    let booked;
+    await renderBoard({
+      onBackToMenu: () => {},
+      brawl: {
+        matchId, rivalName: 'Ada', label: 'Saved deck', cards: ALL_CARDS.slice(0, 10),
+        onSettled: vi.fn(() => new Promise((resolve) => { booked = resolve; })), onVerified: vi.fn(), onLine,
+      },
+    });
+    await lose();
+    await pickFirst();
+    if (!locked) {
+      // The server takes a line on a booked fight only.
+      expect(onLine).not.toHaveBeenCalled();
+      expect(status()).toBe(LEAVE_LINE.going);
+      await act(async () => { booked({ ok: true }); });
+    }
+    expect(onLine.mock.calls).toEqual([[TAUNTS[0].id]]);
+    expect(status()).toContain(TAUNTS[0].line);
+  });
+
+  it('has nowhere to go when the ladder turned the fight down', async () => {
+    const onLine = vi.fn();
+    await renderBoard({
+      onBackToMenu: () => {},
+      brawl: {
+        matchId, rivalName: 'Ada', label: 'Saved deck', cards: ALL_CARDS.slice(0, 10),
+        onSettled: async () => ({ ok: false, reason: 'closed' }), onVerified: vi.fn(), onLine,
+      },
+    });
+    await lose();
+    await pickFirst();
+    expect(status()).toBe(LEAVE_LINE.noFight);
+    expect(onLine).not.toHaveBeenCalled();
+  });
 });
 
 describe('felt-table stitched seam clearance', () => {

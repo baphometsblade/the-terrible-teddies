@@ -6,13 +6,14 @@
 // before it fetches the code that sends it (useHouseRewards).
 //
 // { id, owner, at, won, damage, healing, coins, ticketId, ticketAt, actions,
-//   paid, before, tries, next, ladder, notFor }
+//   paid, sentAt, before, beforeAt, tries, next, ladder, notFor }
 //
 // `owner` is the account the fight was dealt for, `at` when it ended. `before`
 // is the account's books when the report was last sent ({ battles, wins, damage,
-// healing }), and `next` when a row may be sent again after `tries` that failed. Beside the
-// rows, `tables` says which account has a fight the server dealt on a table on
-// this device: { id, at } by account, whichever tab it is in.
+// healing }) and `beforeAt` when they were read, `sentAt` is when a log first
+// went to the replay, and `next` when a row may be sent again after `tries` that
+// failed. Beside the rows, `tables` says which account has a fight the server
+// dealt on a table on this device: { id, at } by account, whichever tab it is in.
 
 export const FIGHT_BOOK_KEY = 'terrible-teddies-fight-ledger';
 // Where a bundle from before the book left what was waiting, and may again

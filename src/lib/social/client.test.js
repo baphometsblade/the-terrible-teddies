@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '../supabase.js';
 import {
-  challengeFriend, finishVerifiedLadder, redeemFriendInvite, reportLadderResult, ticketFrom, reasonText, isMissingRpc,
+  challengeFriend, leaveLine, redeemFriendInvite, reportLadderResult, ticketFrom, reasonText, isMissingRpc,
   loadWeekly, unpublishGhost, blockPlayer, drawGhost, findPlayers, loadFriends, loadLineup, loadRoom, loadSocial,
   loadSuggestions, matchAside, publishGhost,
 } from './client.js';
@@ -31,13 +31,10 @@ describe('ladder client', () => {
     expect(supabase.rpc).toHaveBeenCalledTimes(2);
   });
 
-  it('shows a verified receipt without reporting the win again', async () => {
-    supabase.rpc.mockResolvedValueOnce({ data: { ok: true }, error: null });
-    const receipt = await finishVerifiedLadder('match-9', { ok: true, won: true, delta: 12, rating: 1012 }, 3);
-    expect(receipt).toMatchObject({ ok: true, delta: 12, match_id: 'match-9' });
-    expect(supabase.rpc).toHaveBeenCalledTimes(1);
-    expect(supabase.rpc).toHaveBeenCalledWith('set_match_taunt', { p_match_id: 'match-9', p_taunt: 3 });
-    expect(supabase.rpc).not.toHaveBeenCalledWith('report_ladder_result', expect.anything());
+  it('leaves one line on a fight, and passes on that it has one already', async () => {
+    supabase.rpc.mockResolvedValueOnce({ data: { ok: false, reason: 'closed' }, error: null });
+    expect(await leaveLine('match-9', 3)).toEqual({ ok: false, reason: 'closed' });
+    expect(supabase.rpc.mock.calls).toEqual([['set_match_taunt', { p_match_id: 'match-9', p_taunt: 3 }]]);
   });
 
   it('treats a missing function as the ladder being closed', async () => {

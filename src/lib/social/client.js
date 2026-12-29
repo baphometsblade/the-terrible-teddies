@@ -78,7 +78,7 @@ const inflight = new Map();
  * already booked, and refuses a win that arrives before a fight could have
  * happened. That refusal is retried once, after the floor.
  */
-export function reportLadderResult(matchId, won, wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), taunt = null) {
+export function reportLadderResult(matchId, won, wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); })) {
   const key = String(matchId);
   if (inflight.has(key)) return inflight.get(key);
   const job = (async () => {
@@ -87,10 +87,6 @@ export function reportLadderResult(matchId, won, wait = (ms) => new Promise((res
       await wait(LADDER_RETRY_MS);
       receipt = await call('report_ladder_result', { p_match_id: matchId, p_won: won });
     }
-    const tauntId = Number(taunt);
-    if (receipt.ok && Number.isInteger(tauntId) && tauntId >= 1 && tauntId <= 8) {
-      await call('set_match_taunt', { p_match_id: matchId, p_taunt: tauntId });
-    }
     if (receipt && typeof receipt === 'object') receipt.match_id = matchId;
     return receipt;
   })().finally(() => { inflight.delete(key); });
@@ -98,19 +94,8 @@ export function reportLadderResult(matchId, won, wait = (ms) => new Promise((res
   return job;
 }
 
-/**
- * The replay already paid this ladder fight. Attach the taunt, if the
- * player left one, and hand the receipt back with the match id on it.
- * Does not call report_ladder_result.
- */
-export async function finishVerifiedLadder(matchId, receipt, taunt = null) {
-  if (!receipt || typeof receipt !== 'object') return null;
-  const tauntId = Number(taunt);
-  if (receipt.ok && Number.isInteger(tauntId) && tauntId >= 1 && tauntId <= 8) {
-    await call('set_match_taunt', { p_match_id: matchId, p_taunt: tauntId });
-  }
-  return { ...receipt, match_id: matchId };
-}
+/** Leave the rival one line on a fight the ladder has booked. It takes one, once ('closed'). */
+export const leaveLine = (matchId, line) => call('set_match_taunt', { p_match_id: matchId, p_taunt: line });
 
 /** Walk away from the open ticket. The server books it as a loss. */
 export const forfeitOpen = () => call('forfeit_open_match');

@@ -1798,7 +1798,9 @@ board says what happened and never touches a ticket. The rules:
   again keeps the first (`before`). One fight more is this one only when the wins,
   the damage and the healing went up by its own figures; of two or more nobody can
   say, and it is taken for landed. Nothing goes out while the books cannot be read,
-  and every fight the ledger itself sees counted moves the `before` of the others.
+  and every fight the ledger itself sees counted moves the `before` of the others,
+  where it was read (`beforeAt`) before that fight went out: a later reading has it
+  already. A row is counted by the one tab that takes it off the list.
 - **When a report goes.** Not within `REPORT_GAP_MS` (21 s) of the last, or while
   the fight on the table holds
   a locked deal, in this tab or another: the ticket a report needs would close that
@@ -2279,10 +2281,13 @@ locked deal it answers `unverified` to a win the replay has not paid and books o
 an explicit forfeit (`p_forfeit`: one loss, and the ticket is closed so a later
 replay cannot add a win). GameBoard takes the replay's path when
 `ladderResultPath(deal)` is `verify`: a walk-away from such a fight is conceded
-into the replay (one loss), the receipt reaches the ladder through
-`finishVerifiedLadder` (`src/lib/social/client.js`), which attaches the taunt and
-does not call the report again, and a locked deal the board cannot build is
-conceded as a loss. A ticket already open when a deck is taken off the bar keeps
+into the replay (one loss), the receipt reaches the ladder from the replay's own
+answer (`onVerified`) and nothing is reported again, and a locked deal the board
+cannot build is conceded as a loss. The line a player leaves the rival
+(`GameBoard/LeaveLine.jsx`) goes as it is picked, once the ladder has booked the
+fight, because `set_match_taunt` takes one line, once, on a booked fight: it was
+once read as the receipt landed, a second after the fight, and no line picked
+after that ever left the page. A ticket already open when a deck is taken off the bar keeps
 the deck it was dealt (the snapshot is on the match).
 
 ### Replays and sharing

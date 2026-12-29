@@ -408,18 +408,10 @@ function AppScreens() {
   // and is not reported again. dealBrawl takes both of these as the brawl
   // starts, so `userId` is the account that fought it, whoever is here by the
   // time the receipt is.
-  const reportBrawl = useCallback((matchId, won, taunt) => {
-    import('./lib/social/client')
-      .then(({ reportLadderResult }) => reportLadderResult(matchId, won, undefined, taunt))
-      .then((receipt) => { if (receipt) setSocialReceipt(receipt, userId); })
-      .catch(() => setSocialReceipt({ ok: false, reason: 'unreachable' }, userId));
-  }, [setSocialReceipt, userId]);
-  const noteVerifiedBrawl = useCallback((matchId, receipt, taunt) => {
-    import('./lib/social/client')
-      .then(({ finishVerifiedLadder }) => finishVerifiedLadder(matchId, receipt, taunt))
-      .then((row) => { if (row) setSocialReceipt(row, userId); })
-      .catch(() => setSocialReceipt({ ok: false, reason: 'unreachable' }, userId));
-  }, [setSocialReceipt, userId]);
+  const reportBrawl = useCallback((matchId, won) => import('./lib/social/client')
+    .then(({ reportLadderResult }) => reportLadderResult(matchId, won))
+    .catch(() => ({ ok: false, reason: 'unreachable' }))
+    .then((receipt) => { setSocialReceipt(receipt, userId); return receipt; }), [setSocialReceipt, userId]);
   // A fight with Chuck. Every way into a battle says which fight it is (this,
   // dealBrawl, the Nightly's onStart), because one whose board never opened
   // can still be in state: Battle once dealt the ranked brawl just turned
@@ -440,8 +432,9 @@ function AppScreens() {
       // The dare the ladder was open on, if any: a reload the board needs
       // goes back there, where the server has this fight as half-finished.
       dare: duelCode,
-      onSettled: (won, taunt) => reportBrawl(spec.matchId, won, taunt),
-      onVerified: (receipt, taunt) => noteVerifiedBrawl(spec.matchId, receipt, taunt),
+      onSettled: (won) => reportBrawl(spec.matchId, won),
+      onVerified: (receipt) => { if (receipt) setSocialReceipt({ ...receipt, match_id: spec.matchId }, userId); },
+      onLine: (id) => import('./lib/social/client').then(({ leaveLine }) => leaveLine(spec.matchId, id)),
       // It was over before the board could deal it. The ladder says so.
       onOver: () => {
         setSocialReceipt({ ok: false, reason: 'closed' }, userId);
@@ -451,7 +444,7 @@ function AppScreens() {
       },
     });
     navigateTo('game');
-  }, [navigateTo, openSocial, setSocialReceipt, userId, reportBrawl, noteVerifiedBrawl, duelCode]);
+  }, [navigateTo, openSocial, setSocialReceipt, userId, reportBrawl, duelCode]);
   const startBrawl = useCallback((spec) => {
     closeSocial();
     const pub = pubRef.current;

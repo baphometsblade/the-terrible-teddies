@@ -459,6 +459,70 @@ describe('a fight the board dealt itself', () => {
     expect(waiting()).toEqual([]);
   });
 
+  // The second went out after the first had landed, so the books it noted as it
+  // went have the first on them already.
+  it('is not sent again once the one before it turns out to have landed', async () => {
+    server.net.report = ['lost', 'unheard', 'unheard'];
+    server.net.profile = [undefined, undefined, undefined, 'lost', undefined, 'lost'];
+    await play({ damage: 3 });
+    await pass(24 * SECOND);
+    expect(waiting()).toEqual([expect.objectContaining({ damage: 3, tries: 2, before: expect.objectContaining({ battles: 0 }) })]);
+    await play({ lasts: 22 * SECOND, damage: 5 });
+    await pass(SECOND);
+    expect(waiting().map(({ before }) => before.battles)).toEqual([0, 1]);
+    await pass(10 * 60 * SECOND);
+    expect(of('anna')).toMatchObject({ battles: 2, damage: 8 });
+    expect(sent('report')).toHaveLength(3);
+    expect(waiting()).toEqual([]);
+  });
+
+  // Both tabs find the first landed, and only one of them takes it off the list.
+  it('is not sent again when another tab found the one before it landed as well', async () => {
+    const books = { battles: 0, wins: 0, damage: 0, healing: null };
+    Object.assign(of('anna'), { battles: 2, wins: 2, damage: 8 });
+    const row = { owner: 'anna', at: Date.now(), won: true, healing: 1, coins: 30, tries: 1, next: 0, beforeAt: Date.now() };
+    book.addRow({ ...row, id: 'a', damage: 3, before: books });
+    book.addRow({ ...row, id: 'b', damage: 5, before: books });
+    // The other tab settles it between this one's look at the books and its
+    // reading of them.
+    const looks = vi.spyOn(await import('@/utils/supabaseClient'), 'fetchPlayerProfile');
+    looks.mockImplementationOnce(async () => {
+      book.editRow('a', () => null);
+      book.editRow('b', (kept) => ({ ...kept, before: { battles: 1, wins: 1, damage: 3, healing: null } }));
+      return { total_battles: 2, total_wins: 2, total_damage_dealt: 8 };
+    });
+    ledger.deliver({ force: true });
+    await pass(10 * 60 * SECOND);
+    expect(of('anna').battles).toBe(2);
+    expect(sent('report')).toEqual([]);
+    expect(waiting()).toEqual([]);
+  });
+
+  // The replay's answer was lost, and its receipt says only that it was paid
+  // some time ago. It was after this one's books were read.
+  it('is still sent when two the server dealt have landed since, unheard', async () => {
+    const at = Date.now() - 60 * SECOND;
+    server.net.report = ['lost'];
+    server.owned = false;
+    await play({ damage: 3 });
+    await pass(1000);
+    expect(waiting()).toEqual([expect.objectContaining({ before: expect.objectContaining({ battles: 0 }) })]);
+    // The two, as redeem files them: a ticket each, and the answer never came.
+    server.net.verify = ['unheard', 'unheard'];
+    server.owned = true;
+    for (const id of ['x', 'y']) {
+      of('anna').tickets.push({ id, kind: 'house', at, open: true, deal: { opponent_ids: [1] } });
+      book.addRow({ id, owner: 'anna', at, ticketId: id, ticketAt: at, actions: [{ t: id }], won: true, damage: 9, healing: 1, coins: 30 });
+    }
+    ledger.deliver({ force: true });
+    await pass(20 * SECOND);
+    ledger.deliver({ force: true });
+    await pass(20 * SECOND);
+    await pass(2 * HOUR);
+    expect(of('anna')).toMatchObject({ battles: 3, damage: 21 });
+    expect(waiting()).toEqual([]);
+  });
+
   it('is reported for the account that claimed the save it was dealt from', async () => {
     const { fight } = await open(ASK, null);
     expect(server.calls).toEqual([]);
