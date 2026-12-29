@@ -1988,6 +1988,48 @@ describe('two saves that did not match: what the kept one takes over', () => {
     expect(get().ownedCards).toHaveLength(41);
   });
 
+  // The season can turn under a tab nobody has brought back to the menu, so
+  // either save may still be stamped with the last one.
+  it('a save from last season is brought up to today first: the new season\'s Premium Pass is not left behind', async () => {
+    useGameStore.setState({ ownerUserId: A, level: 2, seasonKey: 'season-2' });
+    await signIn(A);
+    stopCloudSync();
+    server.write(A, played({ level: 4, totalBattles: 1, hasBattlePassPremium: true, seasonXP: 40 }));
+    useGameStore.setState({ level: 20, totalBattles: 200, seasonKey: 'season-2', hasBattlePassPremium: false });
+    expect((await signIn(A)).out).toBe('pushed');
+    for (const save of [get(), server.rows.get(A).save]) {
+      expect(save).toMatchObject({ level: 20, seasonKey: 'season-3', hasBattlePassPremium: true });
+    }
+  });
+
+  it('nor are the cards last season still owed the other save', async () => {
+    const owedCard = BATTLE_PASS_REWARDS.find((row) => row.premium?.type === 'card');
+    const id = owedCard.premium.cardId;
+    const lastSeason = { seasonKey: 'season-2', seasonXP: owedCard.xpRequired, hasBattlePassPremium: true };
+    useGameStore.setState({ ownerUserId: A, level: 2 });
+    await signIn(A);
+    stopCloudSync();
+    server.write(A, played({ level: 4, totalBattles: 1, ...lastSeason }));
+    useGameStore.setState({ level: 20, totalBattles: 200, coins: 640 });
+    expect((await signIn(A)).out).toBe('pushed');
+    expect(get()).toMatchObject({ seasonKey: 'season-3', hasBattlePassPremium: false, coins: 640 });
+    expect(get().ownedCards).toContain(id);
+
+    // And the other way round.
+    stopCloudSync();
+    useGameStore.setState(useGameStore.getInitialState(), true);
+    localStorage.clear();
+    server.reset();
+    useGameStore.setState({ ownerUserId: A, level: 2 });
+    await signIn(A);
+    stopCloudSync();
+    server.write(A, played({ level: 12, coins: 4321 }));
+    useGameStore.setState({ level: 3, ...lastSeason });
+    expect((await signIn(A)).out).toBe('adopted');
+    expect(get()).toMatchObject({ level: 12, coins: 4321, hasBattlePassPremium: false });
+    expect(get().ownedCards).toContain(id);
+  });
+
   it('a save reset since keeps what it kept, and takes nothing over', async () => {
     useGameStore.setState({ ownerUserId: A, level: 9, totalBattles: 80 });
     await signIn(A);
@@ -2054,7 +2096,9 @@ describe('the backup', () => {
     toasts.length = 0;
     await meet({ level: 4, ownedCards: [...starters, 154], resetCount: 1 });
     expect(readBackups(A).map((b) => b.level)).toEqual([4, 3, 2]);
-    const notice = toasts.find((t) => t.title === 'Oldest other save dropped');
+    // After the news that there is another save, not before it.
+    expect(toasts.map((t) => t.title)).toEqual(['Two saves didn’t match', 'Oldest other save dropped']);
+    const [, notice] = toasts;
     expect(notice).toMatchObject({ queue: true });
     expect(notice.description).toMatch(/^This device keeps 3\. The one that went was Level 1, 12 cards, kept .+\.$/);
   });

@@ -409,7 +409,9 @@ theirs from one starting point and a sum would pay it twice. The claim ledgers
 follow: a reward the other save took in amounts stays claimable, while a Battle
 Pass tile or a login day whose card or cosmetic has just come across is marked
 claimed with it, and an achievement the merged save meets is left for the
-sign-in to pay, once. Nothing is taken over when `resetCount` differs.
+sign-in to pay, once. Both are brought up to today first (`mergeInto`), or a season
+that had turned on one of them alone left the new Premium Pass behind. Nothing is
+taken over when `resetCount` differs.
 Before it, a card opened on the losing device was in the backup alone, and the
 next mismatch overwrote that. A new field that can only grow joins `takeOver`; a
 new reward that pays a card or a cosmetic needs its claim carried there.

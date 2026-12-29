@@ -173,6 +173,18 @@ const rollStoreForward = () => {
   useGameStore.getState().syncPeriods();
 };
 
+// What only grows, taken over from `other` by the save in the store (rule 6,
+// saveMerge.js). Both are brought up to today first: a season can have turned on
+// one of them only, and its pass and the cards it still owed go by the season.
+// `mine`: the store's save before it.
+const mergeInto = (other) => {
+  rollStoreForward();
+  const mine = cloudPayload(useGameStore.getState());
+  const kept = takeOver(mine, rollForward(other));
+  useGameStore.setState(kept);
+  return { mine, kept };
+};
+
 // The save as this device last synced it, per account, newest only: what
 // rule 4 rolls forward. Kept beside the game save rather than in it, so the
 // save written on every change does not carry a second copy of itself; it is
@@ -874,14 +886,13 @@ async function decide(c, trigger, conflicts = 0, inner = false) {
     outcome = 'in-sync';
   } else if (verdict.action === 'push') {
     if (verdict.backup === 'server') {
-      const kept = takeOver(localPayload, server.payload);
       // Quietly: the send below carries it.
-      quietly(() => useGameStore.setState(kept));
-      setAside(server.payload, kept);
+      const { mine, kept } = quietly(() => mergeInto(server.payload));
       tell({
         title: 'Two saves didn’t match',
-        description: `Kept this device’s save (${summarise(kept)})${withCards(kept, localPayload, 'the other’s cards')}. Your account’s other save is in Settings if you want it back.`,
+        description: `Kept this device’s save (${summarise(kept)})${withCards(kept, mine, 'the other’s cards')}. Your account’s other save is in Settings if you want it back.`,
       });
+      setAside(server.payload, kept);
     }
     outcome = await push(c, { base: verdict.baseRev, conflicts, inner: true });
     if (c !== ctx) return 'stale';
@@ -889,18 +900,16 @@ async function decide(c, trigger, conflicts = 0, inner = false) {
     const taken = adopt(c, server, gemMark);
     setStatus({ phase: 'saved', savedAt: server.updatedAt ?? Date.now() });
     // After the status: a rollover is a change waiting to go ('pending').
-    rollStoreForward();
     if (verdict.backup === 'local') {
-      // Rolled forward first, so that the two are in the same season. An
-      // ordinary change as well: the account has not got this device's cards.
-      const kept = takeOver(cloudPayload(useGameStore.getState()), localPayload);
-      useGameStore.setState(kept);
-      setAside(localPayload, kept);
+      // An ordinary change: the account has not got this device's cards.
+      const { mine, kept } = mergeInto(localPayload);
       tell({
         title: 'Two saves didn’t match',
-        description: `Loaded your account’s save (${summarise(kept)}), which had more progress${withCards(kept, taken, 'this device’s cards')}. This device’s is in Settings if you want it back.`,
+        description: `Loaded your account’s save (${summarise(kept)}), which had more progress${withCards(kept, mine, 'this device’s cards')}. This device’s is in Settings if you want it back.`,
       });
+      setAside(localPayload, kept);
     } else {
+      rollStoreForward();
       tell({
         title: 'Save loaded from your account',
         description: `${summarise(taken)}: picked up where you left off.`,
