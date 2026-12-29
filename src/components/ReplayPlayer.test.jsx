@@ -139,7 +139,7 @@ describe('ReplayPlayer modal accessibility and resilience', () => {
 
     expect(starBtn.textContent).toBe('Star it');
     expect(starBtn.getAttribute('aria-pressed')).toBe('false');
-    expect(host.querySelector('[role="status"]')?.textContent).toContain('Could not update star');
+    expect(words()).toContain('Could not update star');
   });
 
   const button = (label) => [...host.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') || b.textContent) === label);
@@ -231,6 +231,29 @@ describe('ReplayPlayer modal accessibility and resilience', () => {
     expect(words()).toBe('Line 0.');
   });
 
+  // Watch it back is pressed as the result lands, with the save still out: the
+  // tape plays, and the star and the shares come once there is a row for them.
+  it('offers the star once a save that was still out has its row, without touching the tape', async () => {
+    let save;
+    loadReplayMock.mockResolvedValue({ ok: true, id: 'r10', mine: true, starred: false, log: tape(5) });
+    await open({ id: null, log: tape(3), saving: new Promise((resolve) => { save = resolve; }) });
+    expect(loadReplayMock).not.toHaveBeenCalled();
+    await press('On a beat');
+    await act(async () => { save('r10'); });
+    expect(loadReplayMock).toHaveBeenCalledWith({ id: 'r10' });
+    expect(button('Star it')).toBeDefined();
+    expect(frameNow()).toBe('1');
+    expect(host.querySelector('#replay-scrub').max).toBe('2');
+  });
+
+  it('plays on without the star when that save did not take', async () => {
+    await open({ id: null, log: tape(3), saving: Promise.resolve(null) });
+    expect(loadReplayMock).not.toHaveBeenCalled();
+    expect(host.querySelector('.felt-table')).not.toBeNull();
+    expect(button('Star it')).toBeUndefined();
+    expect(words()).toBe('Line 0.');
+  });
+
   it('asks for nothing when the target is only a log', async () => {
     await open({ log: tape(2) });
     expect(loadReplayMock).not.toHaveBeenCalled();
@@ -312,6 +335,33 @@ describe('ReplayPlayer modal accessibility and resilience', () => {
     await act(async () => { answer({ ok: true, id: 'r8', log: tape(3) }); });
     expect(frameNow()).toBe('0');
     expect(host.querySelector('.felt-table')).not.toBeNull();
+  });
+
+  // On a phone the heading is off the top by the time the star is in reach.
+  it('answers a star or a share beside the control, and a tape that did not load under the heading', async () => {
+    const after = (one, two) => Boolean(one.compareDocumentPosition(two) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const line = (text) => [...host.querySelectorAll('[role="status"]')].find((node) => node.textContent.startsWith(text));
+    loadReplayMock.mockResolvedValue({ ok: true, id: 'r11', mine: true, starred: false, log: tape(2) });
+    starReplayMock.mockResolvedValue({ ok: false, error: 'slow' });
+    await open({ id: 'r11' });
+    await press('Star it');
+    expect(after(host.querySelector('#replay-scrub'), line('The bar needs a minute.'))).toBe(true);
+    loadReplayMock.mockResolvedValue({ ok: false, error: 'missing' });
+    await open({ id: 'r12' });
+    expect(after(line('That night is gone'), button('Play the night'))).toBe(true);
+  });
+
+  // Every beat deals or clears something, and a row that wrapped moved the
+  // controls under the finger.
+  it('keeps each side to one row, and says every card by name', async () => {
+    const card = (n) => ({ instanceId: `c${n}`, id: n, name: `Bear ${n}`, type: 'action', attack: 2, defense: 3, currentHp: 1, ability: null });
+    const seats = { a: { ...seatOf('Ada'), hand: Array.from({ length: 10 }, (_, n) => card(n + 1)), field: [card(20)] }, b: seatOf('Bea') };
+    await open({ log: { frames: [{ log: ['Line 0.'], seats }] } });
+    const hand = host.querySelector('[data-row="hand"]');
+    expect(hand.className).not.toMatch(/flex-wrap/);
+    expect(hand.children).toHaveLength(10);
+    expect(host.querySelector('[data-row="a"] .sr-only').textContent).toBe('Bear 20. 2 attack, 1 of 3 HP.');
+    expect(host.querySelector('[data-row="a"] [aria-hidden]')).not.toBeNull();
   });
 
   it('offers nothing to press while there is no tape to play', async () => {

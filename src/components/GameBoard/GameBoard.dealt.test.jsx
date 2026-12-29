@@ -641,4 +641,14 @@ describe('Watch it back on the result', () => {
     await press(button('Watch it back'));
     expect(opened).toEqual([{ id: 'fight-1', log: tapes[0] }]);
   });
+
+  it('hands over the save itself while it is still out, so the row can follow the tape', async () => {
+    const save = held();
+    await sitDown(LOSING);
+    await concede();
+    await press(button('Watch it back'));
+    expect(opened.at(-1).log).toBe(tapes[0]);
+    await save({ ok: true, id: 'fight-1' });
+    await expect(opened.at(-1).saving).resolves.toBe('fight-1');
+  });
 });

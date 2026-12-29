@@ -1,8 +1,12 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, seedSignedIn, stubSupabase, SLOW } from './helpers/session.js';
 import { cardsFor } from '../src/lib/pvp/decks.js';
 import { packHouseLog, packLog } from '../src/lib/replay/codec.js';
 import { createMatch, applyIntent } from '../src/lib/combat/engine.js';
 import { HOUSE_ENGINE_VERSION } from '../src/lib/houseEngine.js';
+import { createHouseFight } from '../src/lib/houseBattle.js';
+import { rewardCatalog } from '../src/lib/houseCards.js';
+import { fuzzFight } from '../src/lib/houseFuzz.js';
 
 const ids = [1, 2, 3, 4, 5, 6, 30, 40, 41, 42];
 
@@ -109,6 +113,96 @@ test('a house night the server dealt plays back beat by beat', async ({ page }) 
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 });
+
+// A whole fight, played by somebody who takes any legal move: full tables on
+// both sides, hands that come and go, and every kind of line under them.
+function longNight(seed = 5) {
+  const cards = (ids) => ids.map((id) => rewardCatalog().find((card) => card.id === id));
+  const { state } = fuzzFight(seed, {
+    engine: HOUSE_ENGINE_VERSION,
+    deal: () => createHouseFight({
+      seed, engine: HOUSE_ENGINE_VERSION, playerCards: cards(DECK), opponentCards: cards(CREW),
+      difficulty: DEAL.difficulty, ruleId: DEAL.rule, nightly: null,
+    }),
+  });
+  return packHouseLog({
+    seed, engine: HOUSE_ENGINE_VERSION, deal: DEAL, names: ['Unprintable Nigel', 'Chuck'], kind: 'house', actions: state.actions,
+  });
+}
+
+// Watching is the point, so nothing has to be scrolled to while a night plays:
+// Chuck's row, the line and the player's row stay over the controls, and the
+// controls stay where the finger is, whatever a beat deals or clears.
+for (const [width, height] of [[390, 844], [390, 664], [320, 568], [1280, 720]]) {
+  test(`both sides of the table and the controls fit the screen on every beat, at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await stubSupabase(page);
+    await seedSignedIn(page);
+    await page.addInitScript((tape) => {
+      sessionStorage.setItem('tt-replay', JSON.stringify(tape));
+    }, longNight());
+    await page.goto('/');
+    const root = page.locator('[data-replay-root]');
+    await expect(root).toBeVisible(SLOW);
+    const scrub = page.locator('#replay-scrub');
+    const last = Number(await scrub.getAttribute('max'));
+    expect(last).toBeGreaterThan(20);
+    const seen = [];
+    for (let beat = 0; beat <= last; beat += 1) {
+      await scrub.fill(String(beat));
+      await expect(root).toHaveAttribute('data-frame', String(beat));
+      seen.push(await page.evaluate(() => {
+        const box = (selector) => document.querySelector(`[data-replay-root] ${selector}`).getBoundingClientRect();
+        const play = box('[data-play]');
+        return {
+          theirs: box('[data-row="b"]').top,
+          line: box('[data-caption]').bottom,
+          mine: box('[data-row="a"]').bottom,
+          bar: box('[data-transport]').top,
+          play: `${Math.round(play.left)},${Math.round(play.top)}`,
+          foot: box('#replay-scrub').bottom,
+          wide: document.documentElement.scrollWidth,
+        };
+      }));
+    }
+    for (const [beat, at] of seen.entries()) {
+      const where = `beat ${beat}: ${JSON.stringify(at)}`;
+      expect(at.theirs, where).toBeGreaterThanOrEqual(0);
+      expect(at.line, where).toBeLessThanOrEqual(at.bar);
+      expect(at.mine, where).toBeLessThanOrEqual(at.bar);
+      expect(at.foot, where).toBeLessThanOrEqual(height);
+      expect(at.wide, where).toBeLessThanOrEqual(width);
+    }
+    expect([...new Set(seen.map((at) => at.play))]).toHaveLength(1);
+  });
+}
+
+// The star and the shares are under the controls, and a refusal is answered
+// there: over the table it was off the top of a phone.
+for (const [width, height] of [[390, 664], [320, 568]]) {
+  test(`a refused star is answered where it was pressed, at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await stubSupabase(page);
+    await page.route('**testproject.supabase.co/functions/v1/replay', (route) => route.fulfill({
+      json: route.request().postDataJSON()?.op === 'open'
+        ? { ok: true, id: '22222222-2222-4222-8222-222222222222', kind: 'house', privacy: 'public', starred: false, mine: true, share_code: 'abc', log: longNight() }
+        : { ok: false, error: 'full' },
+    }));
+    await seedSignedIn(page);
+    await page.goto('/?replay=abc');
+    const dialog = page.getByRole('dialog', { name: 'Watch it back' });
+    await dialog.locator('#replay-scrub').fill('18', SLOW);
+    await dialog.getByRole('button', { name: 'Star it' }).click();
+    const word = dialog.getByText('The bar will not keep any more nights for you.');
+    await expect(word).toBeInViewport({ ratio: 1 });
+    for (const control of await dialog.getByRole('button').all()) {
+      const box = await control.boundingBox();
+      expect(Math.min(box.width, box.height), await control.textContent()).toBeGreaterThanOrEqual(43.9);
+    }
+    const results = await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`)).toEqual([]);
+  });
+}
 
 // The board's own way in: a dealt fight, given up, and the slip's button. It
 // is the player's hundredth, so an achievement's toast is up over the dialog.

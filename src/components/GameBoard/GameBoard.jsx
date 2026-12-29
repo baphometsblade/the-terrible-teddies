@@ -1293,17 +1293,19 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const [mvp, setMvp] = useState(null);
   const [recap, setRecap] = useState([]);
   // The night this result can play back: `{ log, id }`, the packed log and,
-  // once the bar has answered the save, the row it was kept in. The log is
+  // once the bar has answered the save, the row it was kept in (`saving` until
+  // then: that row's id, or null for a save that did not take). The log is
   // there at once, so Watch it back never waits for the network, nor for a
   // replay function that still refuses a house log.
   const [keptNight, setKeptNight] = useState(null);
   const keepNight = useCallback((log) => {
     if (!log) return;
-    setKeptNight({ log, id: null });
+    const saving = saveReplay(log).then((saved) => saved?.id || null);
+    setKeptNight({ log, id: null, saving });
     // The answer can be a fight late, after Play Again: it is a row for this
     // log and for no other.
-    saveReplay(log).then((saved) => {
-      if (saved?.id) setKeptNight((night) => (night?.log === log ? { log, id: saved.id } : night));
+    saving.then((id) => {
+      if (id) setKeptNight((night) => (night?.log === log ? { log, id } : night));
     });
   }, []);
   const mvpRef = useRef({});

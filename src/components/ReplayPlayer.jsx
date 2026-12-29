@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useDialog } from '@/hooks/useDialog';
 import TeddyCard from '@/components/TeddyCard';
 import { DialogClose } from '@/components/ui/game-chrome';
 import { comboLine } from '@/lib/comboTalk';
 import { spokenBarLog } from '@/lib/barService';
+import { describeCard } from '@/lib/abilities';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { tauntLine } from '@/lib/social/taunts';
 import { playLog } from '@/lib/replay/codec';
@@ -82,12 +83,56 @@ function calloutFor(frames, index) {
   return line;
 }
 
-function Row({ cards }) {
+// The three rows of cards share the height the screen has left once the heading,
+// the names, the line and the controls have theirs, so a night is watched with
+// both sides of the table and the controls in view. In rem, as all of it grows
+// with Settings' text size: `rest` is what is not cards, `side` what is not a
+// row's width, and `least` the smallest a card is drawn. On a phone that is the
+// size of the battle board's on a short one; from sm a card keeps its name, and
+// the hand may pass under the controls instead.
+const FIT = {
+  phone: { rest: 24.4, side: 4.7, gap: 0.375, least: 0.6 },
+  wide: { rest: 20.6, side: 7.2, gap: 0.5, least: 0.8 },
+};
+const CARD_REM = { w: 6, h: 9 };
+// The most cards a side can have down (MAX_FIELD_SIZE), which is what a row has
+// to hold side by side. A hand is longer, and overlaps.
+const ROW_CARDS = 3;
+// Below this a card's 10px name is under 8px, and the card drops it: its words,
+// beside it, still name it (as on the battle board).
+const NAMELESS_BELOW = 0.8;
+
+function rowZoom(root) {
+  const px = (style, side) => parseFloat(style?.[side]) || 0;
+  const rem = px(getComputedStyle(document.documentElement), 'fontSize') || 16;
+  // The scrim's own padding, which is where an installed phone's status bar and
+  // home indicator are.
+  const scrim = root?.closest('.dialog-scrim');
+  const pads = scrim ? getComputedStyle(scrim) : null;
+  const high = (window.innerHeight - px(pads, 'paddingTop') - px(pads, 'paddingBottom')) / rem;
+  const { rest, side, gap, least } = window.innerWidth < 640 ? FIT.phone : FIT.wide;
+  const tall = (high - rest) / (3 * CARD_REM.h);
+  const across = (window.innerWidth / rem - side) / (ROW_CARDS * CARD_REM.w + (ROW_CARDS - 1) * gap);
+  return Math.max(least, Math.floor(Math.min(1, tall, across) * 100) / 100);
+}
+
+// One line of cards, always: they overlap when there are more than fit (the
+// last one whole), so a beat that deals or plays a card never makes the table
+// taller. Each card is said once, in words, and its face is for the eye.
+function Row({ cards, zoom, side }) {
   return (
-    <ul className="flex min-h-36 flex-wrap justify-center gap-1.5 sm:gap-2">
+    <ul data-row={side} className="flex h-36 justify-center gap-1.5 sm:gap-2" style={{ zoom }}>
       {cards.map((card) => (
-        <li key={card.instanceId} className="w-24">
-          <TeddyCard teddy={{ ...card, rarity: card.rarity || 'common' }} variant="board" />
+        <li key={card.instanceId} className="isolate w-24 min-w-0 last:shrink-0">
+          <span className="sr-only">{`${card.name}. ${describeCard(card)}`}</span>
+          <div aria-hidden="true" className="w-24">
+            <TeddyCard
+              teddy={{ ...card, rarity: card.rarity || 'common' }}
+              variant="board"
+              zoom={zoom}
+              nameless={zoom < NAMELESS_BELOW}
+            />
+          </div>
         </li>
       ))}
     </ul>
@@ -102,6 +147,14 @@ const ReplayPlayer = ({ target, onClose }) => {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [notice, setNotice] = useState('');
+  const [zoom, setZoom] = useState(1);
+
+  useLayoutEffect(() => {
+    const fit = () => setZoom(rowZoom(dialogRef.current));
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [dialogRef]);
 
   // An answer lands on the night it was asked about and on nothing else, and on
   // what the view holds by the time it arrives: a star can come back while a
@@ -111,7 +164,8 @@ const ReplayPlayer = ({ target, onClose }) => {
   // A target that brings its log (the board's result slip) plays at once, and
   // the bar is asked only for the row under it: whose night this is, and
   // whether it is starred or shared. So a bar out of reach costs that row and
-  // never the tape.
+  // never the tape. A night whose save is still out is asked about once that
+  // has said which row it went to.
   useEffect(() => {
     let live = true;
     const inHand = target?.log || null;
@@ -120,7 +174,7 @@ const ReplayPlayer = ({ target, onClose }) => {
     setIndex(0);
     setPlaying(false);
     setNotice('');
-    if (inHand && !target.id && !target.code) return undefined;
+    if (inHand && !target.id && !target.code && !target.saving) return undefined;
     const settle = (result) => {
       if (!live) return;
       if (result?.log) {
@@ -128,7 +182,10 @@ const ReplayPlayer = ({ target, onClose }) => {
         if (!inHand) setLog(result.log);
       } else if (!inHand) setNotice(LOAD_REFUSALS[result?.error] || OUT_OF_REACH);
     };
-    loadReplay({ id: target?.id, code: target?.code }).then(settle, () => settle(null));
+    const asked = target?.saving
+      ? target.saving.then((id) => (live && id ? loadReplay({ id }) : null))
+      : loadReplay({ id: target?.id, code: target?.code });
+    asked.then(settle, () => settle(null));
     return () => { live = false; };
   }, [target]);
 
@@ -186,13 +243,15 @@ const ReplayPlayer = ({ target, onClose }) => {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const word = notice && <p className="mt-3 text-sm text-orange-200" role="status">{notice}</p>;
+
   return (
     <div ref={dialogRef} className="game-surface text-white" data-replay-root="" data-frame={index} role="dialog" aria-modal="true" aria-label="Watch it back">
       <div className="flex items-center justify-between gap-3">
         <h2 className="font-display text-2xl font-extrabold text-brass-200">Watch it back</h2>
         <DialogClose label="Close" onClick={onClose} />
       </div>
-      {notice && <p className="mt-3 text-sm text-orange-200" role="status">{notice}</p>}
+      {!frame && word}
       {walked && !walked.ok && !notice && (
         <p className="mt-3 text-sm text-orange-200" role="status">
           {walked.error === 'incompatible' ? TOO_OLD : 'The log does not walk. Nothing was invented in its place.'}
@@ -201,49 +260,58 @@ const ReplayPlayer = ({ target, onClose }) => {
       {frame && (
         <div className="felt-table mt-4 rounded-2xl p-2 sm:p-4">
           <p className="text-center text-sm text-plush-100">{frame.seats.b.name} · {frame.seats.b.health}</p>
-          <Row cards={frame.seats.b.field} />
-          {/* The longest line's room on a phone, and a row's for each side's
-              cards, whether or not they are filled: a beat that says nothing
-              or clears a side does not fold the table up. */}
+          <Row cards={frame.seats.b.field} zoom={zoom} side="b" />
+          {/* The longest line's room on a phone, whether or not it is filled: a
+              beat that says nothing does not fold the table up. */}
           <p data-caption="" className="my-2 grid min-h-[3.75rem] place-items-center text-center text-sm text-brass-200 sm:min-h-10" role="status">{calloutFor(frames, index)}</p>
-          <Row cards={frame.seats.a.field} />
+          <Row cards={frame.seats.a.field} zoom={zoom} side="a" />
           <p className="text-center text-sm text-plush-100">{frame.seats.a.name} · {frame.seats.a.health}</p>
           <div className="mt-3">
-            <Row cards={frame.seats.a.hand} />
+            <Row cards={frame.seats.a.hand} zoom={zoom} side="hand" />
           </div>
         </div>
       )}
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        <button type="button" className={`${btn} btn-brass`} disabled={still} onClick={togglePlay}>
-          {playing ? 'Pause' : 'Play the night'}
-        </button>
-        <button type="button" className={`${btn} btn-glass`} disabled={still} onClick={() => goTo(index - 1)}>Back a beat</button>
-        <button type="button" className={`${btn} btn-glass`} disabled={still} onClick={() => goTo(index + 1)}>On a beat</button>
-        {[1, 2, 4].map((rate) => (
-          <button
-            key={rate}
-            type="button"
-            aria-pressed={speed === rate}
-            className={`${btn} ${speed === rate ? 'btn-brass' : 'btn-glass'}`}
-            onClick={() => setSpeed(rate)}
-          >
-            {rate}x
+      {/* At the foot of the screen for as long as the table runs under it, over
+          the scrim's own padding there. Not on a screen so short that it would
+          leave no table to see (a phone on its side, a page zoomed right in). */}
+      <div
+        data-transport=""
+        className="z-20 mt-2 bg-[var(--bar-panel)] pt-2 pb-2 [@media(min-height:480px)]:sticky [@media(min-height:480px)]:bottom-[calc(-0.75rem-env(safe-area-inset-bottom))] [@media(min-height:480px)]:pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:[@media(min-height:480px)]:bottom-[calc(-1.5rem-env(safe-area-inset-bottom))]"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" data-play="" className={`${btn} btn-brass`} disabled={still} onClick={togglePlay}>
+            {playing ? 'Pause' : 'Play the night'}
           </button>
-        ))}
+          <button type="button" className={`${btn} btn-glass`} disabled={still} onClick={() => goTo(index - 1)}>Back a beat</button>
+          <button type="button" className={`${btn} btn-glass`} disabled={still} onClick={() => goTo(index + 1)}>On a beat</button>
+          {[1, 2, 4].map((rate) => (
+            <button
+              key={rate}
+              type="button"
+              aria-pressed={speed === rate}
+              className={`${btn} ${speed === rate ? 'btn-brass' : 'btn-glass'}`}
+              onClick={() => setSpeed(rate)}
+            >
+              {rate}x
+            </button>
+          ))}
+        </div>
+        <label className="mt-1 flex items-center gap-3 text-sm text-plush-200" htmlFor="replay-scrub">
+          Scrub the night
+          <input
+            id="replay-scrub"
+            className="block min-h-11 min-w-0 flex-1"
+            type="range"
+            min="0"
+            max={last}
+            value={Math.min(index, last)}
+            disabled={still}
+            onChange={(event) => goTo(Number(event.target.value))}
+          />
+        </label>
       </div>
-      <label className="mt-3 block text-sm text-plush-200" htmlFor="replay-scrub">
-        Scrub the night
-        <input
-          id="replay-scrub"
-          className="mt-1 block w-full min-h-11"
-          type="range"
-          min="0"
-          max={last}
-          value={Math.min(index, last)}
-          disabled={still}
-          onChange={(event) => goTo(Number(event.target.value))}
-        />
-      </label>
+      {/* Beside what was pressed: over the table it was off the top of a phone. */}
+      {frame && word}
       {/* Only the player whose night it is can use these. A database that does
           not say (no `mine` in its answer) leaves them up, as they were. */}
       {meta?.id && meta.mine !== false && (
