@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import CollectionBook from './CollectionBook';
-import { useGameStore, ALL_CARDS } from '@/stores/gameStore';
+import { useGameStore, ALL_CARDS, ACHIEVEMENTS } from '@/stores/gameStore';
 import { evergreenCards } from '@/data/seasonsCatalog';
 import { menuFacts } from '@/lib/tonight';
 
@@ -74,8 +74,13 @@ describe('another round', () => {
   const second = () => commons()[1];
   const row = () => host.querySelector('button[aria-label^="The Easy Yes. Another round"]').closest('section');
   const seen = (node) => node.textContent && !node.closest('.sr-only');
-  const press = () => act(() => {
+  // Each press past the double tap of the last one, unless a test says less.
+  let now = 0;
+  const press = (after = 1000) => act(() => {
+    now += after;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
     host.querySelector('button[aria-label^="The Easy Yes. Another round"]').click();
+    clock.mockRestore();
   });
 
   it('says what it buys before it is pressed, and names the card that is next', () => {
@@ -108,5 +113,48 @@ describe('another round', () => {
     const held = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
     act(() => { host.querySelector('button[aria-label^="The Easy Yes. Another round"]').dispatchEvent(held); });
     expect(held.defaultPrevented).toBe(true);
+  });
+
+  it('takes the second tap of a double tap for no round at all', () => {
+    useGameStore.setState({ ownedCards: commons().map((card) => card.id), cardStars: {}, claimedSets: ['common'], coins: 500 });
+    render();
+    press();
+    const { coins } = useGameStore.getState();
+    press(200);
+    expect(useGameStore.getState().coins).toBe(coins);
+    expect(useGameStore.getState().cardStars).toEqual({ [String(first().id)]: 1 });
+    press();
+    expect(useGameStore.getState().cardStars).toEqual({ [String(first().id)]: 1, [String(second().id)]: 1 });
+  });
+
+  // The last round the coins stretch to takes its own button away, as Claim
+  // does, and the focus used to go to the top of the page with it.
+  it('keeps the focus in the row when the press takes its button away', () => {
+    useGameStore.setState({
+      ownedCards: commons().map((card) => card.id), cardStars: {}, claimedSets: [], coins: 0,
+      // Nothing an achievement pays may cover the next round.
+      completedAchievements: ACHIEVEMENTS.map((achievement) => achievement.id),
+    });
+    render();
+    const heading = [...host.querySelectorAll('h2')].find((h) => h.textContent === 'The Easy Yes');
+    const claim = host.querySelector('button[aria-label="Claim The Easy Yes"]');
+    claim.focus();
+    act(() => claim.click());
+    expect(document.activeElement).toBe(heading);
+
+    act(() => useGameStore.setState({ coins: 10 }));
+    host.querySelector('button[aria-label^="The Easy Yes. Another round"]').focus();
+    press();
+    expect(host.querySelector('button[aria-label^="The Easy Yes. Another round"]')).toBeNull();
+    expect(document.activeElement).toBe(heading);
+  });
+
+  it('leaves the focus on the button while there is another round to buy', () => {
+    useGameStore.setState({ ownedCards: commons().map((card) => card.id), cardStars: {}, claimedSets: ['common'], coins: 500 });
+    render();
+    const button = host.querySelector('button[aria-label^="The Easy Yes. Another round"]');
+    button.focus();
+    press();
+    expect(document.activeElement).toBe(button);
   });
 });

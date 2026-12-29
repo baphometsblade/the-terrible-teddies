@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Check, BookOpen, Star } from 'lucide-react';
 import { Progress } from '@/components/ui/progress';
 import { useGameStore, ALL_CARDS, coinsForDuplicate } from '../stores/gameStore';
@@ -13,7 +13,7 @@ import { STAR_CAP, nextStarTarget, starCost, starSetReady, starringUnlocked, sta
 import { starMark } from '@/lib/retentionMarks';
 import { claimRetentionMark } from '@/utils/supabaseClient';
 import { FOCUS_OUTLINE } from '@/lib/focus';
-import { ignoreKeyRepeat } from '@/lib/keyRepeat';
+import { DOUBLE_PRESS_MS, ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { RARITY, RARITY_METAL } from '@/lib/rarity';
 
 const rewardWords = (reward) => {
@@ -57,7 +57,7 @@ const SetRow = ({ row, claimed, onClaim, star, onStar, starred, starReady, starC
           style={{ background: RARITY_METAL[row.id] }}
         />
         <div className="min-w-0 flex-1">
-          <h2 className="font-display text-lg font-extrabold leading-tight text-white">{row.name}</h2>
+          <h2 data-tier={row.id} tabIndex={-1} className="font-display text-lg font-extrabold leading-tight text-white focus:outline-none">{row.name}</h2>
           <p className="mt-0.5 text-sm text-plush-200">{row.blurb}</p>
           <p className="mt-0.5 text-sm text-plush-300">
             <span className="tabular-nums">{row.owned} of {row.total}</span>
@@ -168,16 +168,34 @@ const CollectionBook = () => {
   // The last round bought, drawn and said in the row it was bought in.
   const [round, setRound] = useState(null);
   const starsOpen = starringUnlocked(ownedCards);
+  const quietUntil = useRef(0);
+
+  // Claim goes once it is pressed, and so does a round the coins no longer
+  // stretch to. The focus went to the top of the page with them; it stays in
+  // the tier they were pressed in.
+  const book = useRef(null);
+  const pressed = useRef(null);
+  useLayoutEffect(() => {
+    const tier = pressed.current;
+    pressed.current = null;
+    if (tier === null || document.activeElement !== document.body) return;
+    book.current?.querySelector(`[data-tier="${tier}"]`)?.focus({ preventScroll: true });
+  });
 
   const claim = (row) => {
     const paid = claimCollectionSet(row.id);
     if (!paid) return;
+    pressed.current = row.id;
     setSaid(`${row.name} claimed: ${rewardWords(paid)}.`);
   };
 
+  // The second tap of a double tap is not another round.
   const star = (row) => {
+    if (Date.now() < quietUntil.current) return;
     const paid = raiseCardStar(row.id);
     if (!paid) return;
+    quietUntil.current = Date.now() + DOUBLE_PRESS_MS;
+    pressed.current = row.id;
     setRound({ setId: row.id, card: evergreen.find((card) => card.id === paid.id), stars: paid.stars });
   };
 
@@ -185,11 +203,12 @@ const CollectionBook = () => {
     const paid = claimStarSet(row.id);
     if (!paid) return;
     claimRetentionMark(starMark(row.id));
+    pressed.current = row.id;
     setSaid(`${row.name}: they all stayed. ${rewardWords(paid)}.`);
   };
 
   return (
-    <div className="mb-8 space-y-3">
+    <div ref={book} className="mb-8 space-y-3">
       <div className="flex items-center gap-2 px-1">
         <BookOpen aria-hidden="true" className="h-4 w-4 text-brass-300" strokeWidth={2.2} />
         <p className="text-sm text-plush-300">
