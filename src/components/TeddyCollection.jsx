@@ -543,6 +543,16 @@ const TeddyCollection = ({ openBook = false }) => {
         data-collection-filters=""
         className="dialog-panel sticky top-[env(safe-area-inset-top)] z-20 mb-4 rounded-2xl px-2 py-2 sm:mb-6 sm:px-4 sm:py-3"
       >
+        {/* Phone: search on its own row, so the filter chips keep the width
+            they had. In the scrolling row it pushed Missing off the strip. */}
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search"
+          aria-label="Search cards"
+          className="mb-2 h-11 w-full rounded-lg bg-night-950/60 px-3 text-sm text-white ring-1 ring-inset ring-white/10 placeholder:text-plush-400 sm:hidden"
+        />
         <div className="flex items-center gap-1">
         <div
           ref={filterRowRef}

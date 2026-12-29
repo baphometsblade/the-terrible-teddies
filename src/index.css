@@ -1201,6 +1201,20 @@ html[data-screen="battle"] body { overscroll-behavior: none; }
   background: radial-gradient(circle at 50% 45%, #e7c98a 0%, transparent 62%);
 }
 .card-back[data-card-back="brass-frame"] .card-back-ring { border-color: rgba(214, 178, 94, 0.9); }
+/* A portrait that has gone back to the artist: a quiet empty frame, not the
+   teddy of a face-down card and not the loading back. */
+.card-back[data-art-frame="out"] {
+  color: #d6c4a8;
+  border-color: #3f342c;
+  background-image: linear-gradient(to bottom, #2a221c, #161210 70%, #0c0a09);
+}
+.card-back[data-art-frame="out"] .card-back-glow {
+  background: radial-gradient(circle at 50% 38%, rgba(214, 196, 168, 0.18) 0%, transparent 62%);
+}
+.card-back[data-art-frame="out"] .card-back-ring {
+  border-color: rgba(214, 196, 168, 0.45);
+  border-style: dashed;
+}
 
 /* Table cloths. The house felt is .felt-table itself; these only repaint a
    cloth the player has put on. Text on the felt does not change colour. */

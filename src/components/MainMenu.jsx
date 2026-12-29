@@ -389,6 +389,7 @@ const MainMenu = ({
             cosmeticBorder={cosmeticBorder}
             className="w-[230px] h-[200px] md:w-[270px] md:h-[236px] [@media(max-height:700px)]:!h-[156px]"
             cardClassName="scale-[1.3] md:scale-[1.5] [@media(max-height:700px)]:!scale-100"
+            artLoading="eager"
           />
 
           {/* Battle: the primary action, and the only brass button on screen. */}

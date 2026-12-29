@@ -39,6 +39,18 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }
   test.describe(`collection on a ${viewport.width}x${viewport.height} phone`, () => {
     test.use({ viewport });
 
+    test('lets a phone search the album by name', async ({ page }) => {
+      await openCollection(page);
+      const search = page.getByRole('searchbox', { name: 'Search cards' });
+      await expect(search).toBeVisible();
+      const box = await search.boundingBox();
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      await search.fill('Shitstarter');
+      await expect(page.getByRole('button', { name: 'View Shitstarter Ted' })).toBeVisible();
+      await expect(page.getByRole('button', { name: /^View / })).toHaveCount(1);
+    });
+
     test('opens on at least one full row of cards', async ({ page }) => {
       await openCollection(page);
       const tiles = page.getByRole('button', { name: /^View / });

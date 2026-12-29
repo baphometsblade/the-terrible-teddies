@@ -21,6 +21,34 @@ describe('preloading a fight\'s pictures', () => {
     expect(urls.every(isThumbUrl)).toBe(true);
   });
 
+  it('waits for the AVIF probe so a fight does not fetch every thumb twice', async () => {
+    resetArtFormatProbe();
+    const asked = [];
+    const doc = {
+      createElement: () => {
+        const img = {};
+        Object.defineProperty(img, 'src', {
+          set(value) { asked.push(value); },
+        });
+        return img;
+      },
+    };
+    let finish;
+    const Img = class {
+      set src(value) {
+        this._src = value;
+        finish = () => { this.width = 1; this.onload?.(); };
+      }
+    };
+    const probe = detectAvif(Img);
+    expect(preloadCardThumbs([3], doc)).toEqual([]);
+    expect(asked).toEqual([]);
+    finish();
+    await probe;
+    expect(asked).toEqual(['/cards/thumbs/3.avif']);
+    resetArtFormatProbe();
+  });
+
   it('rejects an id that is not a card', () => {
     expect(thumbUrl(3)).toBe('/cards/thumbs/3.webp');
     expect(thumbUrl(0)).toBeNull();

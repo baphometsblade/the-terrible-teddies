@@ -31,6 +31,7 @@ describe('a card whose picture is away', () => {
         expect(html, `${id} ${variant}`).toContain('data-art-frame="out"');
         expect(html, `${id} ${variant}`).not.toContain('<img');
         expect(html, `${id} ${variant}`).not.toContain('/cards/');
+        expect(html, `${id} ${variant}`).not.toContain('🧸');
       }
     }
   });
