@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_CARDS, DAILY_REWARDS, PACK_ODDS, PACK_SLOTS } from '@/stores/gameStore';
+import { ALL_CARDS, DAILY_REWARDS, FRESH_START, PACK_ODDS, PACK_SLOTS, SAVE_FIELDS } from '@/stores/gameStore';
+import { latestFunction } from './migrationSql';
 import {
   BONUS_COINS, BONUS_EVERY, EARNED_OPENS_PER_DAY, PITY_EVERY, SELLBACK_RATE, fullSellback, splitPackCoins, steadyReturn,
 } from './packEconomy';
@@ -90,5 +91,31 @@ describe('what a server receipt paid for', () => {
 
   it('counts the second copy of a card new to this pack as sold', () => {
     expect(splitPackCoins({ cards: [NEW, NEW], keptIds: ['71'], coins: repeat })).toEqual({ dupeCoins: repeat, bonusCoins: 0 });
+  });
+});
+
+// The page and the database each decide which cards of a pack are repeats, and
+// the coins are the database's. Where the two lists differ the player is shown
+// a card they hold selling for nothing.
+describe('what the database counts as a repeat', () => {
+  const { body } = latestFunction('settle_pack_open');
+
+  it('is every card a new player starts with', () => {
+    const listed = /v_held\s+TEXT\[\] := ARRAY\[([^\]]*)\]/.exec(body)[1];
+    expect(listed.split(',').map((id) => id.trim().replace(/'/g, '')))
+      .toEqual(FRESH_START.cardIds.map(String));
+  });
+
+  it('is what the save holds, under the name the save keeps it by', () => {
+    expect(SAVE_FIELDS).toContain('ownedCards');
+    expect(body).toMatch(/v_save->'ownedCards'/);
+  });
+
+  it('sells for what the page sells it for, and says the same bonus', () => {
+    for (const rarity of ['common', 'uncommon', 'rare', 'epic']) {
+      expect(body, rarity).toContain(`WHEN '${rarity}' THEN ${fullSellback(rarity)}\n`);
+    }
+    expect(body).toMatch(new RegExp(`ELSE ${fullSellback('legendary')}\\s+END;`));
+    expect(body).toContain(`% ${BONUS_EVERY} = 0 THEN ${BONUS_COINS} ELSE 0`);
   });
 });

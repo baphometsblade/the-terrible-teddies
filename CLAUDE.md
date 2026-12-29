@@ -1210,7 +1210,18 @@ Rules on the client side of the money:
 - **`PACK_ODDS` / `PACK_SLOTS`** are the table the pack roll uses (`rollRarity`)
   and the only source of posted odds: `src/components/PackOdds.jsx` renders the
   disclosure from them before purchase, and `shopCopy.test.js` fails on a
-  hand-written percentage in the store files or on a rendered store screen.
+  hand-written percentage in the store files or on a rendered store screen. What
+  a wrapper prints about its cards is worked out from the same two (`packPrint`
+  in `PackArt.jsx`).
+- **A repeat in a pack is a card the account holds, whoever dealt it.** The page
+  asks its own collection; `settle_pack_open` asks the pack ledger, the starting
+  deck (its list is held to `FRESH_START.cardIds` by `packEconomy.test.js`) and
+  the account's accepted save (`20261228150000_pack_repeats_pay.sql`). The save can
+  only turn a new card into that card's sell-back, once, so nothing is gained by
+  forging one; the ledger takes the card either way, since Pub Brawl reads it. The
+  receipt's coins are one figure, and `splitPackCoins` (`src/lib/packEconomy.js`)
+  says how much was sold and how much was the sixth pack's bonus, working it out
+  where the receipt has no `bonus` (an older server).
 - **`src/lib/battlePass.js`** is the reward table and its arithmetic, a data
   module with no store import (so the store can import it): the menu badges its
   tile from it on the boot path, the store delivers from it, Card Packs and the

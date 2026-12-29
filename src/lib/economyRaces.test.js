@@ -1,10 +1,12 @@
 // The race fixes live in two migrations. These pins fail if a later edit
 // puts the cap back on a path a parallel first-call can skip, or lets a
-// client pass its own limit into the helper that actually counts.
+// client pass its own limit into the helper that actually counts. The pack
+// opening has been written again since, so it is read where it was last defined.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { latestFunction } from './migrationSql';
 
 const rateSql = readFileSync(
   resolve(process.cwd(), 'supabase/migrations/20261205191000_atomic_rate_limits.sql'),
@@ -74,7 +76,7 @@ describe('atomic rate limits', () => {
 
 describe('pack and gem races', () => {
   it('replays a pack nonce only after the lock', () => {
-    const body = bodyOf(spendSql, 'settle_pack_open');
+    const body = latestFunction('settle_pack_open').body;
     const lockAt = body.indexOf('pg_advisory_xact_lock');
     const readAt = body.indexOf('FROM public.pack_receipts');
     expect(lockAt).toBeGreaterThan(-1);
@@ -108,7 +110,7 @@ describe('pack and gem races', () => {
   });
 
   it('uses one receipt lock and will not replay a pack as a shortcut', () => {
-    const pack = bodyOf(spendSql, 'settle_pack_open');
+    const pack = latestFunction('settle_pack_open').body;
     const shortcut = bodyOf(spendSql, 'buy_convenience');
     const key = "hashtext('receipt:' || v_uid::text)";
     expect(pack).toContain(key);

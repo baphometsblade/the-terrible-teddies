@@ -1829,6 +1829,24 @@ select position('> 225' in pg_get_functiondef('public.publish_ghost(integer[], t
        position('convenience_unlocks' in pg_get_functiondef('public.project_uploaded_save(uuid, jsonb)'::regprocedure)) > 0 as shortcuts;
 ```
 
+### Repeats in a pack pay (`20261228150000_pack_repeats_pay.sql`)
+
+Redefines `settle_pack_open` and adds a nullable column, `pack_receipts.bonus`.
+A card the account already holds by its starting deck or its accepted save now
+sells back the first time a pack deals it, as the page shows it; before, the
+server called it new and paid nothing. It touches no stored row, no function
+redeploys with it, and the client may go out before or after it: against the
+older function a pack answers as it does today. It needs
+`20261215200000_server_save_economy.sql` in before it, which filename order gives,
+and it is one more `would apply` line than part C counts. The check:
+
+```sql
+select position('ownedCards' in pg_get_functiondef('public.settle_pack_open(text, text)'::regprocedure)) > 0 as repeats_pay,
+       has_function_privilege('anon', 'public.settle_pack_open(text, text)', 'execute') as anon_can_open;
+```
+
+`t` and `f`.
+
 ### Cloud saves and the server-side rank (`20261023000000_cloud_saves_and_rank.sql`)
 
 This migration moves each player's progress onto their account and ranks the
