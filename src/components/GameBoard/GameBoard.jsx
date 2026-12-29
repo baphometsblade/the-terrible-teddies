@@ -132,6 +132,8 @@ const LOG_KEPT = 24;
 const LOG_SPOKEN = 16;
 // The wait between a card arriving in the hand and the turn proper.
 const DRAW_MS = 500;
+// How long the cards may be shuffled before the board says why (DEALING.slow).
+const SLOW_DEAL_MS = 3000;
 // Where Enter and Space already mean something of their own.
 const OWN_KEYS = 'button, a[href], input, select, textarea, [role="button"], [role="region"], [role="dialog"], [contenteditable]';
 
@@ -3147,6 +3149,22 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     setGameId(prev => prev + 1);
   };
 
+  // Nothing is on the table: the deal is still out (openFight). Until it lands
+  // the board says so and draws none of a fight's figures, which would be the
+  // last fight's or nobody's. `undealt` hides them in place, so nothing moves
+  // when the cards arrive.
+  const dealt = deckReady || mulliganOpen;
+  const undealt = dealt ? '' : 'invisible';
+  const [slowDeal, setSlowDeal] = useState(false);
+  useEffect(() => {
+    if (dealt || gameOver) return undefined;
+    const timer = setTimeout(setSlowDeal, SLOW_DEAL_MS, true);
+    return () => {
+      clearTimeout(timer);
+      setSlowDeal(false);
+    };
+  }, [dealt, gameOver]);
+
   const won = winner === 'player';
   // A Nightly sitting can be shared once the store has booked this game's
   // result for tonight (settleDaily). Not before, and not when another tab
@@ -3995,7 +4013,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               {daily && (
                 <div data-daily="" className="truncate text-[11px] font-semibold text-brass-200 max-w-[8rem] sm:max-w-none">{daily.modifier.name}</div>
               )}
-              <div className="text-red-200/80 text-[11px] whitespace-nowrap">
+              <div data-foe-deck="" className={`text-red-200/80 text-[11px] whitespace-nowrap ${undealt}`}>
                 Deck: {opponentDeck.length}
                 {opponentDeck.length === 0 && (
                   <span className="text-brass-200" data-fatigue="opponent"> · next {opponentFatigue + 1}</span>
@@ -4011,13 +4029,15 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               </div>
             )}
           </div>
-          <HealthMeter
-            hp={opponentHealth}
-            max={opponentMaxHealth}
-            side="opponent"
-            fill="[&>div]:bg-gradient-to-r [&>div]:from-red-600 [&>div]:to-rose-400"
-            label={`${OPPONENT_NAME} health: ${opponentHealth} of ${opponentMaxHealth}`}
-          />
+          <div className={undealt}>
+            <HealthMeter
+              hp={opponentHealth}
+              max={opponentMaxHealth}
+              side="opponent"
+              fill="[&>div]:bg-gradient-to-r [&>div]:from-red-600 [&>div]:to-rose-400"
+              label={`${OPPONENT_NAME} health: ${opponentHealth} of ${opponentMaxHealth}`}
+            />
+          </div>
         </div>
 
         {/* The table, and beside it from md up the log and the controls. */}
@@ -4196,17 +4216,28 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                 <div className="flex w-full items-center gap-2 sm:gap-3">
                   <MomentumMeter value={playerMomentum} glow={!gameOver} />
                   <span className="h-px flex-1 bg-gradient-to-r from-transparent to-brass-300/45" aria-hidden="true" />
-                  <div
-                    data-turn-plaque=""
-                    className={`relative z-50 shrink-0 rounded-lg px-3 sm:px-4 py-1 font-display font-extrabold text-sm sm:text-base whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_14px_-6px_rgba(0,0,0,0.8)] ${playerTurn ? 'text-night-950' : 'text-white'} ${banner ? 'invisible' : ''}`}
-                    style={{ background: playerTurn ? PLAQUE_BRASS : PLAQUE_CRIMSON }}
-                  >
-                    Turn {turnCount}
-                    <span className="mx-1.5 opacity-60" aria-hidden="true">·</span>
-                    {playerTurn
-                      ? <>You<span className="hidden min-[360px]:inline">r move</span></>
-                      : <>{OPPONENT_NAME}<span className="hidden min-[360px]:inline">&apos;s turn</span></>}
-                  </div>
+                  {dealt ? (
+                    <div
+                      data-turn-plaque=""
+                      className={`relative z-50 shrink-0 rounded-lg px-3 sm:px-4 py-1 font-display font-extrabold text-sm sm:text-base whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_14px_-6px_rgba(0,0,0,0.8)] ${playerTurn ? 'text-night-950' : 'text-white'} ${banner ? 'invisible' : ''}`}
+                      style={{ background: playerTurn ? PLAQUE_BRASS : PLAQUE_CRIMSON }}
+                    >
+                      Turn {turnCount}
+                      <span className="mx-1.5 opacity-60" aria-hidden="true">·</span>
+                      {playerTurn
+                        ? <>You<span className="hidden min-[360px]:inline">r move</span></>
+                        : <>{OPPONENT_NAME}<span className="hidden min-[360px]:inline">&apos;s turn</span></>}
+                    </div>
+                  ) : (
+                    <div
+                      role="status"
+                      data-dealing=""
+                      className={`shrink-0 rounded-lg px-3 sm:px-4 py-1 font-display font-extrabold text-sm sm:text-base whitespace-nowrap text-night-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_14px_-6px_rgba(0,0,0,0.8)] ${gameOver ? 'invisible' : ''}`}
+                      style={{ background: PLAQUE_BRASS }}
+                    >
+                      {DEALING.plaque}
+                    </div>
+                  )}
                   <span className="h-px flex-1 bg-gradient-to-l from-transparent to-brass-300/45" aria-hidden="true" />
                   <span className="hidden lg:block w-32 shrink-0" aria-hidden="true" />
                 </div>
@@ -4215,7 +4246,17 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     they run to 63 characters, and one line at 390px holds
                     about 42, which cut most of them before the punchline. */}
                 <div className="flex min-h-8 xl:min-h-[1.5rem] max-w-full items-center justify-center">
-                  {targetingMode ? (
+                  {!dealt ? (
+                    /* Here from the first moment, empty, so that a screen
+                       reader hears the line when it comes. */
+                    <p
+                      role="status"
+                      data-dealing-slow=""
+                      className={slowDeal ? 'max-w-full rounded-2xl bg-night-950/80 ring-1 ring-white/5 px-3 py-0.5 text-balance text-center text-xs leading-[14px] text-plush-200' : ''}
+                    >
+                      {slowDeal ? DEALING.slow : ''}
+                    </p>
+                  ) : targetingMode ? (
                     <div
                       data-strike-preview=""
                       className="relative flex max-w-full items-center gap-1.5 rounded-full bg-red-950/90 px-3 py-1 text-xs font-bold text-red-100"
@@ -4556,7 +4597,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                 Opening hand. Throw any back. Once.
               </p>
             )}
-            <p data-turn-slip="" className="max-w-full truncate px-2 text-center text-[11px] leading-4 text-plush-200">
+            <p data-turn-slip="" className={`max-w-full truncate px-2 text-center text-[11px] leading-4 text-plush-200 ${undealt}`}>
               {foeTally || shownRound(turnSlip, foeNote)}
             </p>
             <div role="group" aria-label="Battle actions" className="flex min-h-11 flex-row flex-wrap items-center justify-center gap-2 md:flex-col md:items-stretch">
@@ -4665,7 +4706,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   End Turn
                 </button>
               )}
-              {!gameOver && playerTurn && (
+              {dealt && !gameOver && playerTurn && (
                 <button
                   type="button"
                   title="Concede"
@@ -4827,7 +4868,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   "Deck: 4 | Hand: 5" did not fit a 320px rail and ran under
                   the sound button. The words a screen reader hears follow
                   what is shown. */}
-              <div data-rail-counts="" className="flex items-center gap-2 overflow-hidden whitespace-nowrap text-[11px] text-emerald-200/80">
+              <div data-rail-counts="" className={`flex items-center gap-2 overflow-hidden whitespace-nowrap text-[11px] text-emerald-200/80 ${undealt}`}>
                 <span className="inline-flex items-center gap-0.5">
                   <span className="hidden sm:inline">Deck: </span>
                   <Layers className="h-3 w-3 sm:hidden" aria-hidden="true" />
@@ -4880,7 +4921,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   : <VolumeX className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />}
               </span>
             </button>
-            <div className="flex items-center gap-1.5">
+            <div className={`flex items-center gap-1.5 ${undealt}`}>
               <span
                 className="grid h-7 w-7 place-items-center rounded-full shadow-[inset_0_1px_0_rgba(255,255,255,0.6),0_3px_8px_-3px_rgba(0,0,0,0.8)]"
                 style={{ background: PLAQUE_BRASS }}
@@ -4895,13 +4936,15 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               </span>
               <span className="sr-only">{playerEnergy} of {energyMax} energy</span>
             </div>
-            <HealthMeter
-              hp={playerHealth}
-              max={PLAYER_MAX_HEALTH}
-              side="player"
-              fill="[&>div]:bg-gradient-to-r [&>div]:from-emerald-600 [&>div]:to-emerald-300"
-              label={`Your health: ${playerHealth} of ${PLAYER_MAX_HEALTH}`}
-            />
+            <div className={undealt}>
+              <HealthMeter
+                hp={playerHealth}
+                max={PLAYER_MAX_HEALTH}
+                side="player"
+                fill="[&>div]:bg-gradient-to-r [&>div]:from-emerald-600 [&>div]:to-emerald-300"
+                label={`Your health: ${playerHealth} of ${PLAYER_MAX_HEALTH}`}
+              />
+            </div>
           </div>
         </div>
       </div>

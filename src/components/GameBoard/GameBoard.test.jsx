@@ -2581,6 +2581,78 @@ describe('what the board asks to have dealt', () => {
   });
 });
 
+// The deal can be out for seconds. The board drew the fight that was not there
+// yet: "Turn 1, your move" over an empty table, "Deck: 0, next 1", and after
+// Play Again the last fight's health.
+describe('a board whose deal is still out', () => {
+  const dealing = () => container.querySelector('[data-dealing]');
+  const slow = () => container.querySelector('[data-dealing-slow]');
+  const figures = () => [
+    '[data-foe-deck]', '[data-rail-counts]', '[data-turn-slip]', '[aria-label^="Your health"]', '[aria-label^="Chuck health"]',
+  ].map((what) => container.querySelector(what));
+  let deal;
+  beforeEach(() => {
+    ledger.gate = new Promise((resolve) => { deal = resolve; });
+    useGameStore.setState({ firstFightSeen: true });
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('says so, and draws none of the fight\'s figures until there is one', async () => {
+    await renderBoard({ onBackToMenu: () => {} }, { keep: false });
+    expect(dealing().textContent).toBe(DEALING.plaque);
+    expect(dealing().getAttribute('role')).toBe('status');
+    expect(container.querySelector('[data-turn-plaque]')).toBeNull();
+    expect(figures().every((el) => el.closest('.invisible'))).toBe(true);
+    // There is no fight to concede, and the way out is where it always is.
+    expect(container.querySelector('button[title="Concede"]')).toBeNull();
+    expect(button('End Turn')).toBeFalsy();
+    expect(button('← Menu')).toBeTruthy();
+
+    await act(async () => { deal(); });
+    expect(button('Keep hand')).toBeTruthy();
+    expect(dealing()).toBeNull();
+    expect(container.querySelector('[data-turn-plaque]').textContent).toMatch(/^Turn 1/);
+    expect(figures().some((el) => el.closest('.invisible'))).toBe(false);
+  });
+
+  it('says why after three seconds, in a line a screen reader is already listening to', async () => {
+    vi.useFakeTimers();
+    await renderBoard({ onBackToMenu: () => {} }, { keep: false });
+    expect(slow().getAttribute('role')).toBe('status');
+    expect(slow().textContent).toBe('');
+    await act(async () => { vi.advanceTimersByTime(2900); });
+    expect(slow().textContent).toBe('');
+    await act(async () => { vi.advanceTimersByTime(200); });
+    expect(slow().textContent).toBe(DEALING.slow);
+  });
+
+  it('shows none of the last fight while Play Again\'s is out', async () => {
+    deal();
+    await renderBoard({ onBackToMenu: () => {} });
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+    ledger.gate = new Promise((resolve) => { deal = resolve; });
+    await act(async () => button('Play Again').click());
+    expect(dealing()).not.toBeNull();
+    expect(figures().every((el) => el.closest('.invisible'))).toBe(true);
+  });
+
+  it('is left without a question and without a loss', async () => {
+    const onBackToMenu = vi.fn();
+    const { totalLosses } = useGameStore.getState();
+    await renderBoard({ onBackToMenu }, { keep: false });
+    await act(async () => button('← Menu').click());
+    expect(leaveTitle()).toBeNull();
+    expect(onBackToMenu).toHaveBeenCalledTimes(1);
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await act(async () => { deal(); });
+    expect(useGameStore.getState().totalLosses).toBe(totalLosses);
+    expect(ledger.booked).toEqual([]);
+    expect(ledger.forgotten).toHaveLength(ledger.asked.length);
+  });
+});
+
 // The match is locked to a deal this copy of the game cannot draw. The board
 // said so in the log of an empty table and stopped there, with nothing to press.
 it('a brawl whose locked deal cannot be drawn is a loss with a way on', async () => {
