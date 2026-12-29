@@ -39,9 +39,11 @@ const PublicLanding = ({ onEnter }) => {
   // The button opens the door and nothing else, so the door's chunk comes once
   // this page is whole and the browser has nothing better to do. The game
   // behind the door does not: it is several times the size, and whoever turns
-  // round here never needs it.
+  // round here never needs it. Where the tour never came neither would this,
+  // and some browsers keep a failed import for as long as the page is open:
+  // there the press asks, by when the connection may be back.
   useEffect(() => {
-    if (tour === undefined) return undefined;
+    if (!tour) return undefined;
     // Safari has no requestIdleCallback; there a short pause stands in for it.
     if (!window.requestIdleCallback) {
       const id = setTimeout(warmTheDoor, 400);

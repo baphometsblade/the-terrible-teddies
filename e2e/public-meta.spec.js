@@ -254,7 +254,12 @@ test.describe('the front page', () => {
     await expect(page.getByRole('heading', { name: 'ID.', level: 1 })).toBeVisible(SLOW);
   });
 
+  // The connection has just dropped a file twice. A door asked for now would
+  // likely go the same way, and a browser that remembers a failed import for as
+  // long as the page is open would then have none to show when it is pressed.
   test('still has its way in when the drawn half never comes', async ({ page }) => {
+    const asked = [];
+    page.on('request', (r) => asked.push(r.url()));
     await page.route('**/components/landing/**', (route) => route.abort());
     await stubSupabase(page);
     await page.setViewportSize({ width: 390, height: 844 });
@@ -264,6 +269,8 @@ test.describe('the front page', () => {
     // After its second try it gives the kept room back.
     await expect.poll(async () => (await page.locator('footer').boundingBox()).y, SLOW).toBeLessThan(844);
     await expect(page.getByRole('link', { name: 'Privacy' })).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(asked.filter((url) => /TheDoor/.test(url))).toEqual([]);
     await enter.click();
     await expect(page.getByRole('heading', { name: 'ID.', level: 1 })).toBeVisible(SLOW);
   });
