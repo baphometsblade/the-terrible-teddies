@@ -162,7 +162,7 @@ test('a fresh device can sit one hand, then is asked to keep the tab', async ({ 
     await expect(tease).not.toContainText('odds');
     const cast = page.getByText('Mama Mauls · The Godfluffer · Duke of Dumpsterfire');
     // Desktop draws the fan instead. A 320x568 screen keeps the names for
-    // assistive tech and spends the pixels on Sign In.
+    // assistive tech and spends the pixels on the form.
     if (viewport.width >= 1024 || viewport.height <= 640) await expect(cast).toBeAttached();
     else await expect(cast).toBeVisible();
     const offer = page.getByRole('button', { name: PRACTICE.offer });
@@ -177,17 +177,17 @@ test('a fresh device can sit one hand, then is asked to keep the tab', async ({ 
     await settle(page);
 
     const signInBox = await signIn.boundingBox();
+    // The hand leads on a new device. Both fit a laptop and an ordinary phone;
+    // at 320x568 the form under it runs past the fold.
     expect(signInBox.y, `Sign In starts above the screen at ${viewport.width}`).toBeGreaterThanOrEqual(0);
-    expect(signInBox.y + signInBox.height, `Sign In is below the fold at ${viewport.width}`).toBeLessThanOrEqual(viewport.height);
+    if (viewport.name !== 'narrow') {
+      expect(signInBox.y + signInBox.height, `Sign In is below the fold at ${viewport.width}`).toBeLessThanOrEqual(viewport.height);
+    }
     const offerBox = await offer.boundingBox();
     expect(offerBox.height).toBeGreaterThanOrEqual(44);
     expect(offerBox.width).toBeGreaterThanOrEqual(44);
-    // At 320x568 the buttons stack, and the hand sits under Sign Up, past
-    // the fold; Sign In is the one held above it there.
-    if (viewport.name !== 'narrow') {
-      expect(offerBox.y, `the hand starts above the screen at ${viewport.width}`).toBeGreaterThanOrEqual(0);
-      expect(offerBox.y + offerBox.height, `the hand is below the fold at ${viewport.width}`).toBeLessThanOrEqual(viewport.height);
-    }
+    expect(offerBox.y, `the hand starts above the screen at ${viewport.width}`).toBeGreaterThanOrEqual(0);
+    expect(offerBox.y + offerBox.height, `the hand is below the fold at ${viewport.width}`).toBeLessThanOrEqual(viewport.height);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, `sideways scroll at ${viewport.width}`).toBeLessThanOrEqual(1);
     await axe(page);

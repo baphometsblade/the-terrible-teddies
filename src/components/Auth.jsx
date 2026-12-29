@@ -329,9 +329,11 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
           />
         )}
         {/* Title card: the brass medallion the boot screen turns around, so
-            loading and signing in read as the same place. */}
+            loading and signing in read as the same place. Where the fan is
+            beside it on a laptop's height it goes, or Sign In is below the
+            fold. */}
         <header className="mb-3 flex flex-col items-center text-center [@media(min-height:720px)]:mb-8">
-          <div className="relative mb-3 hidden h-16 w-16 place-items-center [@media(min-height:640px)]:grid [@media(min-height:720px)]:mb-5 [@media(min-height:720px)]:h-24 [@media(min-height:720px)]:w-24" aria-hidden="true">
+          <div className="relative mb-3 hidden h-16 w-16 place-items-center [@media(min-height:640px)]:grid [@media(min-height:720px)]:mb-5 [@media(min-height:720px)]:h-24 [@media(min-height:720px)]:w-24 lg:[@media(max-height:899px)]:!hidden" aria-hidden="true">
             <div className="absolute -inset-10 rounded-full bg-[radial-gradient(closest-side,rgba(251,191,36,0.18),transparent)]" />
             <div
               className="relative h-14 w-14 rounded-full p-[3px] shadow-[0_14px_30px_-12px_rgba(0,0,0,0.9)] [@media(min-height:720px)]:h-20 [@media(min-height:720px)]:w-20"
