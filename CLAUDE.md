@@ -751,6 +751,16 @@ clear of itself through `src/lib/keepClear.js` — never page-level
 `scroll-padding`, which also moved the page for the sticky chrome's own
 controls.
 
+A screen's top edge is `var(--top-room)`, not the inset itself: index.css sets it
+to `env(safe-area-inset-top)`, and `BackendNotice`, the outage line across the top
+of the page, writes its measured height there while it is up, so "← Menu" and the
+menu's header start below it instead of under it. **A new control at the top of a
+screen is placed from `--top-room`.** Two things are not: a dialog's scrim, which
+opens over the line, and the battle board, which is played without it (as without
+the cookie bar), because at 375x553 its rows are already as small as they go. The
+Pub Brawl table has the room and gives it. `OfflineNotice` sits at the foot and
+takes no taps. `e2e/platform.spec.js` and `pub-brawl.spec.js` hold all of it.
+
 The manifest's shortcuts arrive as `?action=battle|shop|rewards`, and a ping's
 tap as `?social=room` (App reads and strips both once signed in: `settledAddress`
 in `src/lib/arrival.js` takes out every word the app has acted on and keeps the

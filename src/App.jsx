@@ -196,14 +196,15 @@ const comeBackTo = (words) => {
 // remounted the "← Menu" control mid-screen, replaying its mount and dropping
 // keyboard focus. Takes its navigate handler as a prop.
 // A plain button on the glass material (the shadcn Button's bg-primary is a
-// utility and would beat it). Offset by the safe area so it clears a notch
-// when the game is installed full-screen, as the screen's content is (its
-// SCREEN_PAD), so the two keep their spacing. 44px tall, the smallest
-// comfortable touch target, and the content starts 12px below it (pt-14).
+// utility and would beat it). Offset by --top-room so it clears a notch when
+// the game is installed full-screen, and the outage line while that is up, as
+// the screen's content does (its SCREEN_PAD), so the two keep their spacing.
+// 44px tall, the smallest comfortable touch target, and the content starts
+// 12px below it (pt-14).
 const BackButton = ({ onClick }) => (
   <button
     type="button"
-    className={`btn-glass absolute top-[calc(1rem+env(safe-area-inset-top))] left-[calc(1rem+env(safe-area-inset-left))] z-40 inline-flex h-11 items-center rounded-xl px-4 text-sm font-semibold ${FOCUS_OUTLINE}`}
+    className={`btn-glass absolute top-[calc(1rem+var(--top-room))] left-[calc(1rem+env(safe-area-inset-left))] z-40 inline-flex h-11 items-center rounded-xl px-4 text-sm font-semibold ${FOCUS_OUTLINE}`}
     onClick={onClick}
   >
     ← Menu
