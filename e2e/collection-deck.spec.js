@@ -507,6 +507,13 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       await expect(page.locator('.toast-viewport > li'), 'the refusal lies over the panel').toHaveCount(0, { timeout: 2000 });
       const out = panel.getByRole('button', { name: `out for ${name}` });
       await expect(out).toHaveCount(10);
+      const short = await panel.getByRole('button').evaluateAll((els) => els
+        .map((el) => [el.getAttribute('aria-label') || el.textContent.trim(), el.getBoundingClientRect()])
+        .filter(([, r]) => Math.round(r.width) < 44 || Math.round(r.height) < 44)
+        .map(([label, r]) => `${label} ${Math.round(r.width)}x${Math.round(r.height)}`));
+      expect(short, 'controls under 44px').toEqual([]);
+      const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(' ')}`)).toEqual([]);
       await out.first().click();
       await expect(panel.locator('[data-deck-note]')).toHaveText(`${name} in, one out.`);
       await expect.poll(() => deckNames(page).then((n) => n.length)).toBe(10);
