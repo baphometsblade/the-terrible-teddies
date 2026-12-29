@@ -827,7 +827,9 @@ has to be measured against `e2e/meta-screens.spec.js`. Escape over a dialog
 closes the dialog only and the toast plays on (`leaveEscapeToDialog` in
 toaster.jsx); a toast reached with F8 takes Escape itself, and the focus goes
 back where F8 took it from. Over a battle's result (`html[data-result]`) that
-corner is the headline, so below 1136px the toast stands on the panel's foot. On the
+corner is the headline, so below 1136px the toast stands on the panel's foot,
+while the result is the only dialog open: `html[data-dialog]` is the count of open
+dialogs, and a replay over the result puts the toast back in the corner. On the
 battle board toasts sit on the measured centre line on phones and in the log
 column from md (see Battle System); on the Deck Builder
 (`html[data-screen="deck"]`) they lift clear of the deck bar between sm and
@@ -2062,7 +2064,10 @@ frame, `shareFrame.js`: felt, brass rim, the wordmark and one of the front page'
 drawn bears, never card art, because a stranger sees them. A canvas asks for no
 font and draws the next face along, so every draw waits for `shareInk` (Baloo 2's
 two weights and the bear, 3 s at most; `paintedCard` does both), and a missing bear
-is the mark from the back of a card. It reads no classes either:
+is the mark from the back of a card. A press that beats the picture waits for it:
+800 ms for the pull and the Nightly (`inTime`; the words go alone after that, while
+the tap still opens the sheet), and as long as the drawing takes on the ladder. It
+reads no classes either:
 `shareFrame.test.js` holds its colours to tailwind.config.js and index.css. The
 bears are JSX, so `shareBear.jsx` is a lazy chunk of its own.
 
