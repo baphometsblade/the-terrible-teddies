@@ -2252,6 +2252,16 @@ authenticated only, and an anon bearer is a 401.
   `'export'`, `'delete'` or `'staff'`, and `accountData.test.js` fails a call
   naming none). The shared `slow` line ("The bar needs a minute.") is still
   wrong for an hour or day window outside the invite and account paths (open).
+- **What the database says of itself is not shown.** `playerFacingError`
+  (`src/lib/network.js`) decides on the code: a sentence our own SQL raised (PT...,
+  P0001 or 22023, starting with a capital) and an `Error` the game threw keep their
+  words, a session the server no longer takes is "Your session ended. Sign in
+  again.", and everything else (PGRST..., a statement timeout, a permission, a
+  gateway's page) is the caller's fallback. So a RAISE meant for a player starts
+  with a capital, and one meant for the client does not. A caller whose call
+  changes something passes `{ writes: true }` (in `social/client.js`, every call
+  not in `READS`): with no answer it hears "Check before you try again", since
+  "Nothing was changed" is only true of a read.
 - **Invites and dares.** `useFriendInvite` (`src/hooks/useFriendInvite.js`,
   called from App) takes the `?friend=` link. **The first account that signs in
   after it claims it, and no one after them is befriended by it**: claiming

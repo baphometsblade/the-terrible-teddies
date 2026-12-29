@@ -183,12 +183,12 @@ export const setPlayerUsername = async (username, userId = null) => {
     });
     if (error) {
       console.error('Error setting username:', error);
-      return { ok: false, message: playerFacingError(error, NAME_NOT_SAVED), refused: nameRefused(error) };
+      return { ok: false, message: playerFacingError(error, NAME_NOT_SAVED, { writes: true }), refused: nameRefused(error) };
     }
     return { ok: true, name: typeof data === 'string' && data !== '' ? data : username };
   } catch (err) {
     console.error('Error setting username:', err);
-    return { ok: false, message: playerFacingError(err, NAME_NOT_SAVED), refused: false };
+    return { ok: false, message: playerFacingError(err, NAME_NOT_SAVED, { writes: true }), refused: false };
   }
 };
 

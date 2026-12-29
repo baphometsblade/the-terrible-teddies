@@ -149,6 +149,20 @@ describe('accountActionMessage', () => {
     expect(accountActionMessage(null, 'The copy did not come back.')).toBe('The copy did not come back.');
   });
 
+  // The account may be gone, with only the answer lost on the way back.
+  it('never says nothing was changed of a deletion nobody answered', () => {
+    const fallback = 'The account was not deleted. Nothing was changed.';
+    for (const error of [
+      { code: '', message: 'TypeError: Failed to fetch' },
+      { code: '', message: 'AbortError: The request timed out.' },
+      { message: '<html>504 Gateway Time-out</html>' },
+    ]) {
+      expect(accountActionMessage(error, fallback, 'delete')).toBe('No answer from the server. Check before you try again.');
+    }
+    // The database gave up on it and rolled it back: it answered, and that is true.
+    expect(accountActionMessage({ code: '57014', message: 'canceling statement due to statement timeout' }, fallback, 'delete')).toBe(fallback);
+  });
+
   it('is plain: whole sentences, no shouting, no exclamation marks', () => {
     for (const line of [...Object.values(SLOW_DOWN_LINES), SLOW_DOWN_ANY]) {
       expect(line).toMatch(/\.$/);

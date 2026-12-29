@@ -14,14 +14,16 @@ const MISSING = new Set(['PGRST202', 'PGRST205', '42883', '42P01']);
 export const isMissingRpc = (error, status) =>
   status === 404 || MISSING.has(String(error?.code || ''));
 
-const fail = (error, status) => {
-  if (isMissingRpc(error, status)) return { ok: false, reason: 'unavailable' };
-  return { ok: false, reason: 'server', message: playerFacingError(error, 'The bar could not do that.') };
-};
+// The calls that only look. Lost on the way, any other may have landed.
+const READS = new Set(['my_social', 'my_room', 'match_aside', 'lineup', 'find_players', 'suggest_friends']);
 
 async function call(name, args) {
   const { data, error, status } = await supabase.rpc(name, args);
-  if (error) return fail(error, status);
+  if (error) {
+    if (isMissingRpc(error, status)) return { ok: false, reason: 'unavailable' };
+    const message = playerFacingError(error, 'The bar could not do that.', { writes: !READS.has(name) });
+    return { ok: false, reason: 'server', message };
+  }
   if (!data || typeof data !== 'object') return { ok: false, reason: 'unavailable' };
   return data;
 }
