@@ -293,7 +293,11 @@ describe('who a ladder fight is against', () => {
   let eye;
   const watchForChuck = () => {
     sightings = new Set();
-    const look = () => everything().split('\n').filter((text) => text.includes('Chuck')).forEach((text) => sightings.add(text.slice(Math.max(0, text.indexOf('Chuck') - 40), text.indexOf('Chuck') + 60)));
+    // In any case: the receipt prints his bill as CHUCK'S TAB.
+    const look = () => everything().split('\n').forEach((text) => {
+      const at = text.search(/chuck/i);
+      if (at >= 0) sightings.add(text.slice(Math.max(0, at - 40), at + 60));
+    });
     eye = new MutationObserver(look);
     eye.observe(container, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['aria-label', 'title'] });
   };
