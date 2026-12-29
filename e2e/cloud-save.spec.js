@@ -389,6 +389,44 @@ test('when this device and the account both moved, the other save is kept and ca
   await expect(dialog.getByText(/^Saved to your account · /)).toBeVisible();
 });
 
+// Three is the most a device keeps, on the narrowest phone the game is held to.
+test('three other saves fit a phone, each with its own time and a button a finger can meet', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const keptAt = [THURSDAY, WEDNESDAY, new Date(2026, 8, 30, 23, 59)].map((day) => day.getTime());
+  const [newest, ...older] = [9, 31, 14].map((level, i) => ({
+    savedAt: keptAt[i], level, cards: 17, save: accountSave({ level, cloudRev: 1, playerName: `Bear ${level}` }),
+  }));
+  await page.addInitScript(([key, kept]) => localStorage.setItem(key, JSON.stringify(kept)),
+    [`terrible-teddies-backup:${SESSION.user.id}`, { ...newest, older }]);
+  await boot(page, {
+    store: { ...stampedOn(new Date()), ownerUserId: SESSION.user.id, level: 3, totalBattles: 9, tutorialCompleted: true },
+  });
+
+  const dialog = await openSettings(page);
+  await expect(dialog.getByText('Other saves on this device')).toBeVisible();
+  await expect(dialog.getByText(/^Level \d+ · 17 cards · kept /)).toHaveCount(3);
+  const buttons = dialog.getByRole('button', { name: 'Switch to this save' });
+  await expect(buttons).toHaveCount(3);
+  for (const [i, level] of [9, 31, 14].entries()) {
+    await expect(buttons.nth(i)).toHaveAccessibleDescription(new RegExp(`^Level ${level} · 17 cards · kept `));
+    await buttons.nth(i).scrollIntoViewIfNeeded();
+    const box = await buttons.nth(i).boundingBox();
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.x + box.width).toBeLessThanOrEqual(320);
+  }
+  expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth), 'Settings scrolls sideways').toBeLessThanOrEqual(1);
+  await expect.poll(async () => new AxeBuilder({ page }).withTags(AXE_TAGS).analyze().then((r) => r.violations.map((v) => v.id)))
+    .toEqual([]);
+
+  // The save in play joins the list for the one switched to, and the button
+  // that was pressed keeps the focus.
+  await buttons.nth(1).press('Enter');
+  await expect(dialog.getByRole('status').filter({ hasText: 'Switched to the Level 31 save' })).toBeVisible();
+  await expect(dialog.getByText(/^Level \d+ · /)).toHaveCount(3);
+  await expect(buttons.nth(1)).toBeFocused();
+  await expect.poll(async () => (await saved(page)).playerName).toBe('Bear 31');
+});
+
 // The notice can land over a dialog: decisions run on each return to the tab,
 // whatever is open. Over a dialog only a season's delivery is cut to two
 // lines (index.css's toast-clamp). Cut there too, this one lost where the
