@@ -63,6 +63,16 @@ export const LAST_CALL_BANNER = 'Last call';
 export const lastCallLog = (side, hp, name = OPPONENT_NAME) =>
   `Last call. House lights up — ${side === 'player' ? "you're" : `${name}'s`} down to ${hp} HP.`;
 
+// The table before its cards are on it. Plain, because there is nothing to
+// play yet and the player has to know it: the plaque where the turn will be,
+// the line under it when the deal is slow, and what the result panel says of a
+// ladder fight whose locked deck this page cannot draw.
+export const DEALING = {
+  plaque: 'Shuffling the cards',
+  slow: 'The bar is slow to answer. Your cards are on their way.',
+  unbuilt: 'The deck would not lock. The fight is a loss. Reload before the next one.',
+};
+
 // The words on The Tab. Each row label sits on a receipt line with its figure
 // and a dotted leader between; "title" is decoration (aria-hidden) and
 // "header" is the receipt's header line, the name the result panel's rewards

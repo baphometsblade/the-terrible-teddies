@@ -582,10 +582,14 @@ does not finish pays nothing. One that does is booked by
 `reported`) and touches no coin. The ticket keeps a hash of the log and not the
 log, so a second post finds the receipt and pays nothing. A result the server
 cannot take yet (`early`, `slow`, or no answer) waits on the device under the
-account that fought it (`terrible-teddies-house-reward`, four at most for each
-account) and is sent again after 16 seconds, then after a wait that doubles, up
-to an hour, until the server answers, at each sign-in, before the next deal and
-whenever the tab hides.
+account that fought it (`terrible-teddies-fight-ledger`, twenty fights at most
+for each account, three days at most) and is sent again after 16 seconds, then
+after a wait that doubles, up to an hour, until the server answers, and at once
+at each sign-in, before the next deal, when the connection or the tab comes back
+and as the page goes. The database hands back a ladder ticket it opened in the
+last 15 seconds, so the function and the board both check that a deal is of the
+match and the deck it was asked for, and close it and ask once more when it is
+not.
 
 **Attested.** A client with no locked deal (a bundle from before this path, a
 function that is not deployed or will not lock, a deck the account's save does
@@ -1146,7 +1150,7 @@ that carries its own figures calls it directly, as `ladder_book_result` and
 | Creating a gang answers "That name is spoken for" | The name passes for the house (see Names). Expected. |
 | A ladder fight ends and the rating did not move | Look at the match in `ladder_matches` (`status`, `won`, `delta`) and its ticket in `reward_tickets` (kind `ladder`, the match id inside `deal`; a `proof_hash` means the replay paid it). The usual causes: the fight was under 15 seconds old (the client sends again after 16); the player's day already held 24 won results (`capped`: the match closes and no rating moves); the replay was refused, either a log that does not play, or an apply that raised and was answered `slow`, which never clears (`20261215130000` is not applied); or a win was reported by hand for a match whose deal is locked (`unverified`). See How a ladder fight is paid. |
 | Every ladder fight is paid the attested way | No ticket in `reward_tickets` carries a `deal` for the matches: `verify-house-reward` is not deployed, or `20261214120000` and `20261215120000` are not applied, so no ladder ticket can be issued, or the browser's call is refused by CORS because `ALLOWED_ORIGIN` does not name the site, or the player's deck holds a card the account's saved copy does not list (`deck`). The board then plays the ghost cards it was given and reports its own result, within the attested limits, and nothing in the game says so. |
-| A ghost fight ends before it starts with "The deck would not lock. The fight is a loss." | The server locked a deal, and the board could not find every card of it in its own catalogue (a browser still on a bundle older than the server's card tables would do it). The board concedes the fight, and the replay books it as a loss. |
+| A ghost fight ends before it starts, on the Defeat panel, with "The deck would not lock. The fight is a loss. Reload before the next one." | The server locked a deal, and the board could not find every card of it in its own catalogue (a browser still on a bundle older than the server's card tables would do it). The board concedes the fight, and the replay books it as a loss. A reload brings the new bundle. |
 | Stop sharing answers "The bar could not stop that share." | `20261212140400` is not applied, or the `replay` function is older than it. |
 | A share or a star answers "Could not share this night right now.", "Could not create a share link right now." or "Could not update star right now." | The bar had no line for what went wrong: the network failed, or the `replay` function answered an error the game does not word (`server`, `auth`, `bad`, `missing`). The two refusals it does word say so (`full` and `slow`, above). |
 | No "Watch it back" on the result slip | After a fight the board dealt itself, the night was not stored: the `replay` function is not deployed, was deployed before the SQL, or refused the save, and the game ignores that. A fight the server dealt still offers Watch it back from the packed house log on the result slip, even when that save is refused; the night is listed under Player Stats only once the `replay` function walks `walk: 'house'` logs. |

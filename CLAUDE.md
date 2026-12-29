@@ -122,8 +122,11 @@ For the server's economy (see The server's economy): `houseBattle.test.js`,
 `houseEngine.test.js`, `ladderReplay.test.js` and `houseSim.test.js` (the
 replay, its versions, the ghost's deal, and a floor under the new-player Easy
 win rate), `GameBoard.rules.test.jsx` (the board's own rules against the same
-table), `verify-house-reward/index.test.js` (which version a page is dealt),
-`houseClient.test.js` (the queued retry), `coinGrants.test.js`,
+table), `verify-house-reward/index.test.js`, `engines.test.js` and
+`tickets.test.js` beside it (which version a page is dealt, and on which ticket),
+`houseDeal.test.js` (a deal is of the fight that was asked for),
+`fightLedger.test.js` and `fightBook.test.js` (a finished fight is kept until the
+account holds it, and is counted once), `coinGrants.test.js`,
 `saveEconomy.test.js`, `gemCharge.test.js` and `stores/gemReceipts.test.js` (the
 client's rules, and every order a gem receipt can arrive in) and
 `edgeImportGraph.test.js` (`verify-house-reward`'s imports are relative paths
@@ -1178,7 +1181,7 @@ Rules on the client side of the money:
   (`src/lib/resetSummary.js`, which lists the kept Shortcuts), so the copy
   cannot promise more or less than the reset does.
 - **Battle results are proved where the server dealt the fight, and braked
-  where it did not.** A house, practice, nightly or ladder fight dealt by
+  where it did not.** A house, nightly or ladder fight dealt by
   `verify-house-reward` is replayed from the seed the database drew, and pays only
   what the replay says happened (see The server's economy). What a client with no
   locked deal reports still goes to `sync_battle_result`, which takes `won` from
@@ -1458,10 +1461,10 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
 
 - **Fights are dealt, replayed and paid**
   (`20261214120000_house_reward_replay.sql`, `20261215120000_ladder_ghost_replay.sql`,
-  `supabase/functions/verify-house-reward/`; `src/lib/houseClient.js`,
-  `houseBattle.js`, `houseDeal.js`, `ladderDeal.js`). When a house, practice,
-  nightly or ladder fight starts, the board asks the function for a ticket (op
-  `issue`). It checks the deck (every card on the house's own list of ten,
+  `supabase/functions/verify-house-reward/`; `src/lib/fightLedger.js`,
+  `fightBook.js`, `houseBattle.js`, `houseDeal.js`, `ladderDeal.js`). When a
+  house, nightly or ladder fight starts, the board asks the function for a ticket
+  (op `issue`). It checks the deck (every card on the house's own list of ten,
   `HOUSE_STARTER_IDS` in `houseDeal.js`, or named by the account's stored save;
   that list is not the account's starting collection, so with no save row yet the
   starting deck is refused as `deck`), has `issue_reward_ticket` draw the seed
@@ -1469,7 +1472,10 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   (`prepareHouseDeal`; a ladder ghost comes from the match's own ten-id
   snapshot, `prepareLadderDeal`) and locks the deal on the ticket with
   `lock_reward_deal`, which only the service role can call, so the client never
-  chooses its opponent. At the end `verifyHouseResult` sends
+  chooses its opponent. `issue_reward_ticket` hands back an open ticket of the
+  same kind for 15 seconds, whatever it was locked for, so the function and the
+  client both ask `isWhatWasAsked` (`houseDeal.js`) and close one that is of
+  another fight (see "So does its server ticket"). At the end the client sends
   the log of moves (op `verify`, at most 400); the function replays it from the
   seed and the locked deal (`replayHouseFight`), refuses a log that is illegal or
   unfinished, and calls `apply_verified_house_reward` with what the replay found
@@ -1478,45 +1484,26 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   streak it makes, at most 1,000, and 50 XP; a loss is 5 coins and 20 XP
   (`HOUSE_BATTLE_XP`); a win counts toward packs up to 48 a UTC day. A ticket
   pays once (a second apply of the same proof returns the stored receipt), not
-  before 15 seconds after it was issued (`early`: the client keeps the result in
-  `terrible-teddies-house-reward` and sends it again, see "So does its server
-  ticket"), not for a second win inside 2 seconds (`repeat`), and
-  within 12 results a minute; tickets themselves are 30 in 10 minutes. A ladder
-  ticket pays the rating through `ladder_book_result` and leaves the till alone.
+  before 15 seconds after it was issued (`early`: the client keeps the result on
+  the device and sends it once they are up), not for a second win inside 2
+  seconds (`repeat`), and within 12 results a minute; tickets themselves are 30 in
+  10 minutes. A ladder ticket pays the rating through `ladder_book_result` and leaves the till alone.
   Closed tickets are kept 30 days so that a repeat apply finds its receipt, and
   open ones with no receipt go after 2 days (`reward-ticket-prune`, 04:40 UTC,
   scheduled by the migration where `pg_cron` is installed). A walk-away (the page
-  closing, or leaving by "← Menu" or Back) from a house, practice or nightly
+  closing, or leaving by "← Menu" or Back) from a house or nightly
   fight is left as Concede leaves it: the log so far and a concede
   (`walkAwayLog`) go to the replay, which pays a loss and breaks the server's
-  streak with the local one, and the `sync_battle_result` report that follows
-  returns at its locked-deal check, so it pays nothing on top. A ticket with no
-  fight behind it (a deal that never came) is only closed, as not won
-  (`close_reward_ticket`). From a ladder fight with a locked deal it is conceded
-  into the replay in the same way (`settleBrawl`), and the ladder books one loss
-  (see The ghost ladder is settled apart from the live game). A concede is an
-  ordinary defeat, replayed and paid as one. A fight the function does not deal
-  (no session, offline, the function down or refusing the deck) is played on
-  the board's own rules. When a session is there, the board then opens a ticket
-  with no locked deal so the braked `sync_battle_result` report can count it;
-  a win on that ticket is also a pack-win. The report waits until that ticket
-  is open: sent while the previous locked deal is still the latest row, the
-  account writes nothing. `sync_battle_result` still returns void, so the
-  client snapshots the books immediately before the send, writes that
-  snapshot onto the pending report, and treats a board-dealt report as
-  delivered only when those books moved by this fight
-  (`fightReport.js`): `total_battles` by one, and the win, loss, damage and
-  healing counters when the profile carries them. A rise from another fight
-  is not an ack, and a retry does not send again when the books cannot be
-  read. A reload between a successful write and the ack finds the snapshot
-  and does not send the report again. Each fight keeps its own id: Play Again cannot mark the
-  next fight as sent, a recovered report is flushed only after an unlocked
-  ticket is open, and a verified ranking call is sent before that ticket so
-  it stays a no-op. A skipped arm waits (bounded) for the previous redeem, then
-  opens the fallback ticket. A tab that closes while the ticket is still
-  opening keeps the report on the device (`pendingBattleSync.js`) and sends
-  it the next time the board deals. A report with no owner is not flushed
-  under whoever is signed in.
+  streak with the local one. A hand never kept is not a fight, and its ticket is
+  only closed, as not won (`close_reward_ticket`). From a ladder fight with a
+  locked deal it is conceded into the replay in the same way (`settleBrawl`), and
+  the ladder books one loss (see The ghost ladder is settled apart from the live
+  game). A concede is an ordinary defeat, replayed and paid as one. A fight the
+  function does not deal (no session, offline, the function down or refusing the
+  deck) is played on the board's own rules and reported with the braked
+  `sync_battle_result`, which writes nothing while the account's newest ticket has
+  a locked deal, so a ticket without one is opened first; a win on that ticket is
+  also a pack-win. A fight the replay has paid is not reported as well.
 - **Coins are the database's own** (`20261215190000_server_coin_grants.sql`;
   `src/lib/coinGrants.js`, `coinGrantClient.js`). `sync_battle_result` keeps its
   four-argument signature for cached clients and discards the fourth: a result
@@ -1526,7 +1513,7 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   returns before that, because the replay paid its base;
   `claim_verified_fight_bonus(ticket)` adds only the Doubler and night extra, on
   the ticket's own coins, and the client asks for it after the replay
-  (`houseClient.js`; a ladder ticket is not paid here). The daily and morning
+  (`fightLedger.js`; a ladder ticket is not paid here). The daily and morning
   gifts are `claim_daily_bonus()` and `claim_morning_bonus()`, which take no
   amount: the day, the streak, the shield and the comeback come from the UTC date
   and the account's `coin_grant_state`, one grant per period in
@@ -1640,11 +1627,10 @@ win (24 a day, the 15-second floor, 80 rating a day each way:
   (`facts`, `slateRef.current.facts(won)`, is what the fight log keeps beyond the
   result, and the difficulty that was dealt), which returns `{ xpGain, coinsGain, progress }` (`progress` is `addXP`'s
   account of the level, bar and bonus coins, which the result panel draws). The
-  account hears of the fight twice: `verifyHouseResult` sends the moves for the
-  replay that pays a fight the server dealt, and `syncBattleResult` reports it for
-  the ranking, which for a fight with a locked deal pays nothing more and for any
-  other takes the browser's word and is braked, not proved (see The server's
-  economy and Monetization)
+  account hears of the fight once, through `finishFight` (`src/lib/fightLedger.js`):
+  a fight the server dealt goes as its moves, for the replay that pays it, and any
+  other as a `syncBattleResult` report, which takes the browser's word and is
+  braked, not proved (see The server's economy and Monetization)
 
 **A game is dealt from a snapshot.** The deck and the difficulty are read from
 the store once, at the deal, keyed on `gameId` (Play Again bumps it). The deal
@@ -1655,8 +1641,8 @@ restarted — under the same table and turn. Nothing the store does mid-game may
 reach a game in progress; `GameBoard.test.jsx` and `e2e/smoke.spec.js` pin it.
 
 **A fight the server dealt is played by the house engine.** When a house,
-practice, nightly or ladder fight starts, the board asks `verify-house-reward`
-for a ticket (`requestVerifiedHouseDeal`, `src/lib/houseClient.js`; see The
+nightly or ladder fight starts, the board asks `verify-house-reward`
+for a ticket (`openFight`, `src/lib/fightLedger.js`; see The
 server's economy). An answer with a seed and a locked deal (`player_ids`,
 `opponent_ids`, difficulty, rule, nightly modifier, `engine`) is played through
 `src/lib/houseBattle.js`: `createHouseFight` builds the fight from them (the
@@ -1664,7 +1650,7 @@ opponent's cards are the server's, shuffled by the seed), and every move, the
 mulligan and a concede included, goes through `applyHouseIntent`, a pure
 function of the state and the intent with no clock and no `Math.random`. The
 board draws what it returns (`publishFight`), and `fight.actions` is the log
-`verifyHouseResult` sends at the end. The table's rules are versioned:
+`finishFight` sends at the end. The table's rules are versioned:
 `houseEngine.js` holds a table for versions 1 (`LEGACY_HOUSE_ENGINE`), 2 and 3
 (`HOUSE_ENGINE_VERSION`, the live one: by difficulty, the crew's make-up and stat
 mods, energy, fatigue onset and the swing cap), the version is stamped on each
@@ -1684,14 +1670,9 @@ than the function is stamped 2 by it and plays 2. `verify-house-reward/index.tes
 runs the four combinations, and the one where an open ticket already holds a deal
 this page cannot play (`reason: 'engine'`: the board deals its own). A fourth
 version is a new table, never an edit of the third.
-When the function does not answer, the board's own inline rules deal the fight,
-as before, and a ticket with no locked deal is opened so the account can count
-it. The board does not wait long for its deal, so
-that a dead connection falls back to the board's own instead of an empty felt
-(`DEAL_WAIT_MS`; see "So does its server ticket" below), and
-`requestVerifiedHouseDeal` shares one answer between the deal effect's two runs
-but keeps it only until the fight is dealt: an answer that was no deal (nothing,
-a refusal, no seed) is not handed to the next fight with the same deck. The
+When the function does not answer in time, or stamps a version on which the
+night plays another way than the poster just said (`nightAsPosted`), the board's
+own inline rules deal the fight (see "So does its server ticket" below). The
 engine plays Chuck's table by the board's own rules (a creature
 opens, `openerFirst`; his plain specials are spent where they are played, by
 `playPlainSpecial(...) || commitBarSpecial(...)`, and none sits among his bears as
@@ -1732,17 +1713,8 @@ cannot open the fight before it). Opened before that, the target carries the sav
 that is out (`saving`, the row's id or null), and the star and the share follow it
 without the tape starting over. It plays even when the live `replay` function
 still refuses it, until that function is redeployed with this codec.
-`ENGINE_VERSION`, Pub Brawl `stateHash` /
-`state.log`, `houseHash` and `verify-house-reward` are unchanged. A fight the
-board deals itself now opens a ticket with no locked deal
-(`issueFallbackHouseTicket`), after closing any deal that arrived too late, so
-`sync_battle_result` can count it: the previous locked ticket would otherwise
-stay the latest row and the account would write nothing. A fallback win is a
-pack-win (`record_pack_win`); the ranking still goes through
-`sync_battle_result`. The table does not wait on that ticket; the account
-report does. Play Again while the last verified result is still sending skips
-the new deal's ticket so that send is not closed; the fallback ticket then
-waits until that send has paid, and the account report waits with it. `src/lib/houseSim.js`
+`ENGINE_VERSION`, Pub Brawl `stateHash` / `state.log` and `houseHash` are
+unchanged. `src/lib/houseSim.js`
 (`node scripts/house-sim.mjs [fights] [seed0]`) plays seeded fights on the real
 house engine with two scripted policies and prints win rates by difficulty and
 the share of his turns Chuck passes with cards still in his deck;
@@ -1784,26 +1756,63 @@ naming the streaks in the store, which are the other account's by then; a
 hidden tab re-reads the save before it asks, because its own copy can be
 older. `GameBoard.twoTabs.test.jsx` pins it.
 
-**So does its server ticket.** A fight the server dealt is paid by a replay
-(`src/lib/houseClient.js`), and the server knows a ticket only to the account
-it was issued to. The deal is asked for, and the result sent, for the account
-dealt for, never under another's session. A result is put in localStorage
-(`terrible-teddies-house-reward`) under that account before it is sent, each
-account with its own cap, and goes once the server has answered. Until then it
-is sent again after a wait that doubles, up to an hour, for three days at most
-from when it was put there: the server prunes the ticket by then. A result sent
-twice is paid once (`apply_verified_house_reward` locks the ticket and answers
-with the first receipt). The next fight's deal closes the ticket of the one
-before, so a deal sends what is waiting first (`requestVerifiedHouseDeal`), and
-the sign-in does too (`useHouseRewards`), for a player who opens no fight. The
-board is an empty table until its deal comes, so neither the send
-(`SEND_FIRST_MS`) nor the deal (`DEAL_WAIT_MS`) is waited for longer than that:
-the board deals its own fight instead. Only a brawl's deal is waited out, since
-it locks its match and a fight dealt here would then not count, and a brawl the
-server says is over (`reason: 'match'`) is not dealt at all: the player goes
-back to the ladder, which says so. The
-Coin Doubler's and the night's share is a second call on the paid ticket; the
-row stays, marked `paid`, until that is answered.
+**So does its server ticket, and one ledger settles every fight.**
+`src/lib/fightLedger.js` is the only code that talks to the server about a fight:
+`openFight` when one begins, `finishFight` when it ends, `forgetFight` for a board
+that goes without a result, `refuseDeal` for a deal this page cannot draw. The
+board says what happened and never touches a ticket. The rules:
+- **A finished fight is a row on the device before anything is awaited**
+  (`src/lib/fightBook.js`, `terrible-teddies-fight-ledger`, twenty for each
+  account, three days at most, since the server prunes the ticket by then), and
+  the row goes only when the account is known to hold the fight. `owes(row)` says
+  what is sent next: its log for the replay, the Doubler's and the night's share
+  of a paid one, the pack-win of a fight the board dealt, or the report. The two
+  keys older bundles wrote (`terrible-teddies-house-reward`,
+  `terrible-teddies-pending-battle-sync`) are taken over when the book is read.
+- **One call at a time**, because every ticket opened closes the one before it.
+  Each call is given up after `CALL_MS` (15 s). What is owed on a ticket goes
+  before the next deal is asked for; while it cannot be sent, the next house fight
+  is dealt by the board, and reports wait up to an hour for it.
+- **A deal is played only when it is of the fight that was asked for**
+  (`isWhatWasAsked`: the deck in its order, the difficulty, the rule, the Nightly,
+  the ladder's match) and its ticket has not been played on this page. Any other
+  is closed and the deal asked for once more. So an e2e stub has to deal what it
+  was asked for, or the board deals its own fight. A brawl's deal that got no
+  answer at all is asked for once more too, since no other fight will do.
+- **A replay and a report are never both sent.** A fight the replay will not pay
+  (a closed ticket, a receipt of some other fight) is reported instead.
+- **A report counts as delivered only when it is on the account's books**:
+  `sync_battle_result` answers the same when it wrote nothing. `hasLanded` reads
+  the player's row before the send and after it, and a row waiting to be sent
+  again keeps the first (`before`). One fight more is this one only when the wins,
+  the damage and the healing went up by its own figures; of two or more nobody can
+  say, and it is taken for landed. Nothing goes out while the books cannot be read,
+  and every fight the ledger itself sees counted moves the `before` of the others.
+- **When a report goes.** Not within `REPORT_GAP_MS` (21 s) of the last, or while
+  the fight on the table holds
+  a locked deal, in this tab or another: the ticket a report needs would close that
+  one. The book notes which account has such a table (`atATable`) until the fight
+  is finished or left, an hour at most, which is how long a tab that died holds
+  them up.
+- What failed is sent again after a wait that doubles, up to an hour, and at once
+  at the sign-in, a return to the tab, a reconnection and as the page goes
+  (`useHouseRewards`). Nothing goes out under another account's session. A row
+  filed by a clock that was ahead counts from now once the clock is right.
+
+The board waits `DEAL_WAIT_MS` (8 s) for its deal, the sends ahead of it
+included, and then deals its own fight. A brawl's deal is waited for up to a
+minute (`BRAWL_WAIT_MS`), since it locks its match and a fight dealt here would
+then not count, and a brawl the server says is over (`reason: 'match'`) is not
+dealt at all: the player goes back to the ladder, which says so. One whose
+locked deck this page cannot draw is conceded into the replay and ends on the
+Defeat panel, which says why (`DEALING.unbuilt`) and prints no tab, and the
+Slate has it as a loss. **While a deal is out the board says so and claims
+nothing else** (`dealt`, `data-dealing`): the plaque reads "Shuffling the cards"
+(`DEALING` in `houseLines.js`, `role="status"`), with a second line after 3 s,
+and the turn slip, the deck counts, the energy, the health and Concede wait for
+the fight. The rails hide theirs in place, so nothing on them moves when it
+comes. A practice hand has no ledger and asks for no deal: it is a guest's, and
+stays on the device.
 
 **Summoning sickness.** A creature cannot attack on the turn it arrives. It
 enters stamped `summoningSick` (shown as "Warming Up") and both per-turn flags
@@ -2019,7 +2028,7 @@ text and fight all follow it. It is 5; at 8 the ten-card decks of Normal and Har
 had run dry first and the night changed nothing. Engines 1 and 2 were dealt it at 8,
 so a deal or a replay on one of them plays and is described at 8 (`nightOn`), and a
 function older than the page, which would deal version 2 under a poster that says
-Five, has that one night's deal turned away (`nightAsPosted`, in `houseClient.js`):
+Five, has that one night's deal turned away (`nightAsPosted`, asked by `fightLedger.js`):
 the board deals its own. Putting 8 back is safe until version 3 has dealt that night
 to players; after that a change of turn is a new engine version. `comingNights`
 names a crew only when it is certain, so the name is left out until the season
@@ -2634,9 +2643,10 @@ browser is idle, because the practice hand is the way in for a new device
 (`Auth.jsx`). Further lazy edges: `cloudSave` (App, with the sign-in), the
 social client, presence, links and the push runtime (App, after sign-in), the
 push client (its own chunk, imported by the runtime, Settings and `auth.jsx`),
-`houseClient` (App, at a sign-in with a fight's result still waiting; otherwise with
-GameBoard), the coin-grant client (`coinGrantClient`: Daily Rewards, the Doubler's
-purchase and `houseClient`), `productEvents` (and `web-vitals` behind it),
+`fightLedger` (App, at a sign-in with a fight still waiting in `fightBook`, which
+App's own chunk reads; otherwise with GameBoard), the coin-grant client
+(`coinGrantClient`: Daily Rewards, the Doubler's purchase and `fightLedger`),
+`productEvents` (and `web-vitals` behind it),
 `PasswordRecovery` (auth.jsx, a recovery landing only), `ForgotPassword`
 (Auth.jsx), `LegalPage` (main.jsx, by address), `GameShell` (main.jsx, behind the
 door) and `AdminDashboard` (`GameShell`, by address), the drawn achievement toast

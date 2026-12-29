@@ -5,7 +5,7 @@
 
 import { test, expect, stubSupabase, seedSignedIn, SESSION, SLOW } from './helpers/session.js';
 import { artifactPath } from './helpers/artifacts.js';
-import { HOUSE_QUEUE_KEY } from '../src/lib/rewardTicket.js';
+import { FIGHT_BOOK_KEY, OLD_RESULTS_KEY } from '../src/lib/fightBook.js';
 
 const TICKET = '11111111-1111-4111-8111-111111111111';
 
@@ -24,7 +24,14 @@ const dealFor = (body, ticketId) => ({
     crew: 'the Proof Crew',
   },
 });
-const waiting = (page) => page.evaluate((key) => JSON.parse(localStorage.getItem(key) || '[]'), HOUSE_QUEUE_KEY);
+const waiting = (page) => page.evaluate((key) => JSON.parse(localStorage.getItem(key) || '{"rows":[]}').rows, FIGHT_BOOK_KEY);
+// The board plays a deal only when it is of the fight it asked for, so the deck
+// and the difficulty a test deals are the ones the player is set to.
+const setTable = (page, currentDeck, difficulty) => page.addInitScript(([deck, level]) => {
+  const save = JSON.parse(localStorage.getItem('terrible-teddies-storage'));
+  Object.assign(save.state, { currentDeck: deck, ownedCards: [...new Set(deck)], difficulty: level });
+  localStorage.setItem('terrible-teddies-storage', JSON.stringify(save));
+}, [currentDeck, difficulty]);
 
 test('a server seed deals the fight and a win is not the old pack RPC', async ({ page }, testInfo) => {
   const rpcNames = [];
@@ -58,8 +65,9 @@ test('a server seed deals the fight and a win is not the old pack RPC', async ({
   expect(rpcNames).not.toContain('record_pack_win');
 });
 
-// The page that fought them is gone. App sends them at the sign-in
-// (useHouseRewards), with no battle opened, and only the account's own.
+// The page that fought them is gone, and was an older bundle's, which kept them
+// under a key of its own. App sends them at the sign-in (useHouseRewards), with
+// no battle opened, and only the account's own.
 test('a result left by an earlier page is sent at the sign-in, and another account\'s stays', async ({ page }) => {
   const sent = [];
   const claimed = [];
@@ -76,7 +84,7 @@ test('a result left by an earlier page is sent at the sign-in, and another accou
   const actions = [{ t: 'mulligan', toss: [] }, { t: 'concede' }];
   await page.addInitScript(([key, rows]) => {
     localStorage.setItem(key, JSON.stringify(rows.map((row) => ({ ...row, at: Date.now() }))));
-  }, [HOUSE_QUEUE_KEY, [
+  }, [OLD_RESULTS_KEY, [
     { ticketId: 'mine', actions, owner: SESSION.user.id },
     { ticketId: 'theirs', actions, owner: '22222222-2222-4222-8222-222222222222' },
   ]]);
@@ -139,10 +147,11 @@ test.describe('a round of a fight the server dealt', () => {
       }
       const issued = dealFor(body, TICKET);
       await route.fulfill({
-        json: { ...issued, seed: SEED, deal: { ...issued.deal, player_ids: DECK, opponent_ids: CREW, difficulty: 'hard', engine: 2 } },
+        json: { ...issued, seed: SEED, deal: { ...issued.deal, opponent_ids: CREW, engine: 2 } },
       });
     });
     await seedSignedIn(page);
+    await setTable(page, DECK, 'hard');
     await page.goto('/');
     await page.getByRole('button', { name: 'Battle', exact: true }).click();
     await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
@@ -222,13 +231,14 @@ test.describe('with motion on', () => {
             ...issued,
             seed: 21,
             deal: {
-              ...issued.deal, player_ids: [17, 17, 9, 9, 19, 21, 40, 41, 44, 30], opponent_ids: [101, 102, 103, 104, 105, 106, 108, 2], engine: 2,
+              ...issued.deal, opponent_ids: [101, 102, 103, 104, 105, 106, 108, 2], engine: 2,
             },
           }
           : { ok: false, reason: 'unfinished' },
       });
     });
     await seedSignedIn(page);
+    await setTable(page, [17, 17, 9, 9, 19, 21, 40, 41, 44, 30], 'easy');
     // What floats is up for about a second. Keep a note of each as it is drawn.
     await page.addInitScript(() => {
       window.__floated = [];

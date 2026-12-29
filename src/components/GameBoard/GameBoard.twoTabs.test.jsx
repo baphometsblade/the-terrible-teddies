@@ -8,15 +8,21 @@ import { MODIFIERS } from '@/lib/dailyFight';
 // of one account's battle may go to the server under another's name.
 vi.mock('@/utils/sounds', () => ({ playSound: () => {} }));
 const serverSyncs = vi.hoisted(() => []);
-const battleBooks = vi.hoisted(() => ({ n: 0 }));
 vi.mock('../../utils/supabaseClient', () => ({
-  syncBattleResult: (...args) => {
-    serverSyncs.push(['syncBattleResult', ...args]);
-    battleBooks.n += 1;
-    return Promise.resolve(true);
-  },
   syncPlayerLevel: (...args) => { serverSyncs.push(['syncPlayerLevel', ...args]); return Promise.resolve(); },
-  fetchPlayerProfile: async () => ({ total_battles: battleBooks.n }),
+}));
+// The account each fight was handed in for, which is what the ledger sends it
+// as (fightLedger.js): the one it was dealt for, or the one that has claimed a
+// save nobody owned.
+vi.mock('@/lib/fightLedger', () => ({
+  openFight: async ({ owner }) => ({ fight: { owner }, deal: null }),
+  finishFight: (fight, { owner, onAnswered }) => {
+    if (!fight) return;
+    serverSyncs.push(['finishFight', fight.owner ?? owner]);
+    onAnswered();
+  },
+  forgetFight: () => {},
+  refuseDeal: () => {},
 }));
 vi.mock('@/lib/celebrate', () => ({ celebrate: vi.fn() }));
 vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
@@ -54,7 +60,6 @@ const hide = () => Object.defineProperty(document, 'visibilityState', { value: '
 beforeEach(() => {
   localStorage.clear();
   serverSyncs.length = 0;
-  battleBooks.n = 0;
   // This module's store is tab A. Its save is in storage, as every set puts it.
   useGameStore.setState(useGameStore.getInitialState(), true);
   useGameStore.setState({
@@ -454,12 +459,8 @@ describe('a battle whose save another account has taken over', () => {
       ownerUserId: 'account-x', totalBattles: 10, totalWins: 10, currentWinStreak: 4,
       dailyKey: TONIGHT, dailyResult: 'win', dailyStreak: 3,
     });
-    await waitFor(
-      () => serverSyncs.some(([name]) => name === 'syncBattleResult'),
-      'the win was never reported',
-    );
-    expect(serverSyncs.map(([name, ...args]) => [name, args.at(-1)]).sort()).toEqual([
-      ['syncBattleResult', 'account-x'], ['syncPlayerLevel', 'account-x'],
+    expect(serverSyncs.map(([name, ...args]) => [name, args.at(-1)])).toEqual([
+      ['finishFight', 'account-x'], ['syncPlayerLevel', 'account-x'],
     ]);
     expect(left).not.toHaveBeenCalled();
   });
@@ -558,12 +559,8 @@ describe('a battle whose save another account has taken over', () => {
     expect(stored()).toMatchObject({
       ownerUserId: 'account-y', totalBattles: theirs.totalBattles + 1, totalLosses: 1, totalWins: theirs.totalWins,
     });
-    await waitFor(
-      () => serverSyncs.some(([name]) => name === 'syncBattleResult'),
-      'Play Again never reported',
-    );
-    expect(serverSyncs.map(([name, ...args]) => [name, args.at(-1)]).sort()).toEqual([
-      ['syncBattleResult', 'account-y'], ['syncPlayerLevel', 'account-y'],
+    expect(serverSyncs.map(([name, ...args]) => [name, args.at(-1)])).toEqual([
+      ['finishFight', 'account-y'], ['syncPlayerLevel', 'account-y'],
     ]);
     expect(left).not.toHaveBeenCalled();
   });
@@ -601,12 +598,8 @@ describe('a battle whose save another account has taken over', () => {
       expect(stored()).toMatchObject({
         ownerUserId: 'account-x', totalBattles: 11, totalWins: 10, totalLosses: 1, currentWinStreak: 0,
       });
-      await waitFor(
-        () => serverSyncs.some(([name]) => name === 'syncBattleResult'),
-        'the claimed save never reported',
-      );
-      expect(serverSyncs.map(([name, ...args]) => [name, args.at(-1)]).sort()).toEqual([
-        ['syncBattleResult', 'account-x'], ['syncPlayerLevel', 'account-x'],
+      expect(serverSyncs.map(([name, ...args]) => [name, args.at(-1)])).toEqual([
+        ['finishFight', 'account-x'], ['syncPlayerLevel', 'account-x'],
       ]);
     });
 

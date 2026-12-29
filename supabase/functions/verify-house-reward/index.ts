@@ -6,7 +6,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.104.1";
 import { userIdFromAuth } from "../_shared/jwt.ts";
 import { captureEdgeError } from "../_shared/sentry.ts";
-import { HOUSE_STARTER_IDS, lookupCards, prepareHouseDeal } from "../../../src/lib/houseDeal.js";
+import { HOUSE_STARTER_IDS, isWhatWasAsked, lookupCards, prepareHouseDeal } from "../../../src/lib/houseDeal.js";
 import { rewardCatalog } from "../../../src/lib/houseCards.js";
 import { actionProofHash, replayHouseFight } from "../../../src/lib/houseBattle.js";
 import { engineFromDeal, sharedHouseEngine } from "../../../src/lib/houseEngine.js";
@@ -50,6 +50,28 @@ function asUser(authHeader: string) {
     auth: { persistSession: false },
     global: { headers: { Authorization: authHeader } },
   });
+}
+
+type Ask = {
+  kind: string;
+  player_ids: unknown[];
+  match_id?: string;
+  difficulty?: string;
+  rule?: string;
+  nightly?: string | null;
+};
+
+// The database hands back a ticket it opened in the last 15 seconds, so that a
+// board drawn twice gets one fight, and it looks at nothing but the kind. One
+// locked for another fight than this is closed, and a new one opened.
+async function openTicket(authHeader: string, ask: Ask) {
+  const userClient = asUser(authHeader);
+  const issue = () => userClient.rpc("issue_reward_ticket", { p_kind: ask.kind });
+  const issued = await issue();
+  const deal = issued.data?.deal;
+  if (!deal?.opponent_ids || isWhatWasAsked(deal, ask)) return issued;
+  const closed = await userClient.rpc("close_reward_ticket", { p_ticket: issued.data.ticket_id });
+  return closed.error ? closed : issue();
 }
 
 type SeasonSnap = { status: string; card_ids: string[] };
@@ -148,8 +170,7 @@ async function answer(req: Request, headers: Record<string, string>) {
       if (!probe.ok) return json(probe, 200, headers);
       const owned = await ownedIds(user);
       if (!deckAllowed(playerIds, owned)) return json({ ok: false, reason: "deck" }, 200, headers);
-      const userClient = asUser(authHeader);
-      const issued = await userClient.rpc("issue_reward_ticket", { p_kind: "ladder" });
+      const issued = await openTicket(authHeader, { kind, player_ids: playerIds, match_id: matchId });
       if (issued.error || !issued.data?.ticket_id) {
         return json({ ok: false, reason: "issue" }, 200, headers);
       }
@@ -191,8 +212,7 @@ async function answer(req: Request, headers: Record<string, string>) {
     const owned = await ownedIds(user);
     if (!deckAllowed(playerIds, owned)) return json({ ok: false, reason: "deck" }, 200, headers);
 
-    const userClient = asUser(authHeader);
-    const issued = await userClient.rpc("issue_reward_ticket", { p_kind: kind });
+    const issued = await openTicket(authHeader, { kind, player_ids: playerIds, difficulty, rule, nightly: nightlyKey });
     if (issued.error || !issued.data?.ticket_id) {
       return json({ ok: false, reason: "issue" }, 200, headers);
     }

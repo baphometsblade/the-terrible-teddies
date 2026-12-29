@@ -19,7 +19,7 @@ import { oneMoreFor } from '@/lib/oneMore';
 import { trackProduct } from '@/lib/productEvents';
 import { RESULT_NUDGE } from '@/lib/oneMoreLines';
 import { paymentProvider } from '@/lib/paymentProvider';
-import { LAST_CALL_BANNER, lastCallLog, BOARD_LINES, RIVAL_EMOTES, RIVAL_LINES, fillLine, pickLine } from '@/lib/houseLines';
+import { LAST_CALL_BANNER, lastCallLog, BOARD_LINES, DEALING, RIVAL_EMOTES, RIVAL_LINES, fillLine, pickLine } from '@/lib/houseLines';
 import { noteBooth, retireBooth } from '@/lib/boothAi';
 import { coachDue } from '@/lib/coach';
 import Coach from './Coach';
@@ -28,13 +28,9 @@ import { fatigueForEmptyDraw } from '@/lib/fatigue';
 import { applyMulligan, mulliganKeptLine, mulliganOpponentDeck, mulliganOpponentLine, mulliganSwapLine } from '@/lib/mulligan';
 import { MODIFIERS, liveNightlyStreak, nightlyReturn, nightOn } from '@/lib/dailyFight';
 import { syncPlayerLevel } from '../../utils/supabaseClient';
-import { closeRewardTicket, syncPackWin } from '@/lib/packSync';
-import {
-  armFallbackTicket, armRewardTicket, createRewardSlot, endsWithin, SEND_FIRST_MS, settleRewardTicket,
-} from '@/lib/rewardTicket';
+import { finishFight, forgetFight, openFight, refuseDeal } from '@/lib/fightLedger';
 import { applyHouseIntent, createHouseFight, walkAwayLog } from '@/lib/houseBattle';
 import { capSwings, chuckEnergy, difficultyProfile, engineFromDeal, fatigueDue, HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
-import { consumeHouseDeal, issueFallbackHouseTicket, requestVerifiedHouseDeal, verifyHouseResult } from '@/lib/houseClient';
 import { ladderResultPath } from '@/lib/ladderDeal';
 import { OPPONENT_GOONS } from '@/data/opponentRoster';
 import { planOpponentPlays, planAttackTarget, orderAttackers, mindLine } from '../../utils/opponentMind';
@@ -61,8 +57,6 @@ import NightlyShare from '../NightlyShare';
 import { beginHouseTape, compileTape, noteHouse, takeHouseTape } from '@/lib/replay/houseTape';
 import { packHouseLog } from '@/lib/replay/codec';
 import { openReplay, saveReplay } from '@/lib/replay/client';
-import { flushPendingReports, reportAccountFight, snapshotBattles } from '@/lib/fightReport';
-import { newFightId } from '@/lib/pendingBattleSync';
 import FlavorLine from '../FlavorLine';
 import LeaveBattleDialog from './LeaveBattleDialog';
 import BarTab, { REWARD_BEATS } from './BarTab';
@@ -138,6 +132,8 @@ const LOG_KEPT = 24;
 const LOG_SPOKEN = 16;
 // The wait between a card arriving in the hand and the turn proper.
 const DRAW_MS = 500;
+// How long the cards may be shuffled before the board says why (DEALING.slow).
+const SLOW_DEAL_MS = 3000;
 // Where Enter and Space already mean something of their own.
 const OWN_KEYS = 'button, a[href], input, select, textarea, [role="button"], [role="region"], [role="dialog"], [contenteditable]';
 
@@ -574,6 +570,10 @@ function syncLevelToServer() {
     .catch(err => console.error('Level sync failed:', err));
 }
 
+// What the server replays of a fight it dealt: the moves so far, and the
+// concede that a fight walked out of ends on, as the Concede button leaves one.
+const movesOf = (fight) => (fight?.phase === 'over' ? fight.actions : walkAwayLog(fight?.actions));
+
 // Whether a save owned by `owner` is the one a game dealt for `dealtFor` came
 // from (saveStillBelongsTo, below, says why it may not be). Pure, for a render.
 const isOwnersGame = (dealtFor, owner) => dealtFor === null || owner === dealtFor;
@@ -728,50 +728,30 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   brawlRef.current = brawl;
   const practiceRef = useRef(practice);
   practiceRef.current = practice;
-  // The server ticket for this fight. A ladder brawl uses the same ticket
-  // when the server locked the ghost deck. With no lock, the old report
-  // still attests the result.
-  const rewardRef = useRef(createRewardSlot());
   // Set only when the server locked a seed. The legacy deal leaves it null.
   const fightRef = useRef(null);
-  // The fight being played. Each deal gets its own id, so a late ticket or a
-  // Play Again cannot mark the next fight as already reported.
-  const fightIdRef = useRef(null);
-  // A fight the board dealt itself opens its unlocked ticket after the table
-  // starts. The account report writes nothing while the latest ticket still
-  // holds a locked deal, and a successful RPC is not proof that it counted.
-  const syncAccountBattleResult = (won, damageDealt, healingDone, coinsEarned, failLabel, after) => {
-    const owner = useGameStore.getState().ownerUserId;
-    const fight = rewardRef.current.current;
-    const verified = Boolean(fightRef.current?.ticketId);
-    const fightId = fight?.id || fightIdRef.current || newFightId();
-    fightIdRef.current = fightId;
-    if (fight?.accountSent) {
-      after?.();
-      return;
-    }
-    if (fight) fight.accountSent = true;
-    const payload = {
-      fightId, won, damageDealt, healingDone, coinsEarned, owner, verified,
-      battlesBefore: fight?.battlesBefore ?? null,
-    };
-    const waitForTicket = (!verified && fight?.ready && !fight.takeId())
-      ? async () => {
-        try { await fight.ready; } catch { /* the flush retries a ticket that never opened */ }
-        // Settled is enough to try: a missing ticket is a no-op the books
-        // will not confirm, and the report stays on the device.
-        return true;
-      }
-      : null;
-    // Remember before the ticket wait: a tab that dies while the unlocked
-    // ticket is still opening still has the report on the device.
-    reportAccountFight(payload, waitForTicket).catch((err) => console.error(failLabel, err));
-    if (waitForTicket) {
-      waitForTicket().then(() => after?.(), () => after?.());
-      return;
-    }
-    after?.();
-  };
+  // This fight as the account's ledger has it (fightLedger.js): opened at the
+  // deal and handed back with the result. A practice hand has none. It is a
+  // guest's and stays on this device: it never reaches an account's row, not
+  // even one whose session has turned up under the hand.
+  const openedRef = useRef(null);
+  // `coins` is what the local save granted. sync_battle_result still takes
+  // p_coins_earned so a server that has not applied the grant migration keeps
+  // the old credit. Once that migration is on, the argument is discarded and
+  // the formula (and a server doubler span) is the grant.
+  const bookFight = (won, coins) => finishFight(openedRef.current, {
+    owner: useGameStore.getState().ownerUserId,
+    won,
+    damage: battleStatsRef.current.damageDealt,
+    healing: battleStatsRef.current.healingDone,
+    coins,
+    actions: movesOf(fightRef.current),
+    // recordBattleResult ran addXP synchronously, so the store's level and xp
+    // are current. Pushed so the leaderboard's rival rows stop reading as
+    // Level 1 (players.experience is otherwise never written), and only once
+    // the account holds the fight, whose XP is what it checks the level by.
+    onAnswered: syncLevelToServer,
+  });
   const brawlSettledRef = useRef(false);
   const tauntRef = useRef(null);
   const [tauntPick, setTauntPick] = useState(null);
@@ -783,30 +763,17 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     brawlSettledRef.current = true;
     abandonHandledRef.current = true;
     useGameStore.getState().noteFight(won, slateRef.current.facts(won));
-    const fight = fightRef.current;
     // A locked ghost deal is paid by the replay. The attested report would
     // be a second writer, and the server refuses it.
-    if (fight?.verifiedLadder && fight.ticketId) {
-      let actions = fight.actions || [];
-      if (fight.phase !== 'over') {
-        let state = fight;
-        if (state.phase === 'mulligan') {
-          const kept = applyHouseIntent(state, { t: 'mulligan', toss: [] });
-          if (kept.ok) state = kept.state;
-        }
-        const step = applyHouseIntent(state, { t: 'concede' });
-        if (step.ok) {
-          fightRef.current = step.state;
-          actions = step.state.actions;
-        }
-      }
-      const taunt = tauntRef.current;
-      verifyHouseResult(fight.ticketId, actions, dealtForRef.current).then((receipt) => {
-        if (!receipt || receipt.reason === 'early' || receipt.reason === 'slow') return;
-        if (typeof spec.onVerified === 'function') spec.onVerified(receipt, taunt);
-      }).catch(() => {});
+    if (fightRef.current?.verifiedLadder) {
+      finishFight(openedRef.current, {
+        won,
+        actions: movesOf(fightRef.current),
+        onAnswered: (receipt) => spec.onVerified?.(receipt, tauntRef.current),
+      });
       return true;
     }
+    forgetFight(openedRef.current);
     if (typeof spec.onSettled === 'function') spec.onSettled(won, tauntRef.current);
     return true;
   };
@@ -930,12 +897,14 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const [resultCopy, setResultCopy] = useState(null);
   const lastResultCopyRef = useRef(null);
   const resultPanelRef = useRef(null);
-  const settleResultCopy = useCallback((won) => {
+  const settleResultCopy = useCallback((won, subline = null) => {
     const rival = brawlRef.current ? foeNameOf(brawlRef.current) : null;
     const copy = pickResultCopy(won, lastResultCopyRef.current, rival);
     lastResultCopyRef.current = copy;
-    setResultCopy(copy);
+    setResultCopy(subline ? { ...copy, subline } : copy);
   }, []);
+  // The one line said for a fight that was over before it was dealt.
+  const neverDealt = resultCopy?.subline === DEALING.unbuilt;
   // The nearest reward one more fight earns (oneMore.js), for an ordinary
   // fight against the House: a practice hand, a Nightly sitting and a ladder
   // ticket have no Play Again to name one for. Picked once, right after the
@@ -1121,35 +1090,18 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       abandonWonRef.current = won;
       if (settleBrawl(won)) return;
       abandonHandledRef.current = true;
-      if (!rewardRef.current.settled) {
-        // A fight the server dealt is left the way the Concede button leaves
-        // it: the log so far and a concede, replayed there as a loss, so the
-        // server's streak (the one that prices the next win) breaks with the
-        // local one. Closing the ticket moved only the ticket. A ticket with
-        // no fight behind it (a deal that never came) is just closed.
-        settleRewardTicket(
-          rewardRef.current,
-          Boolean(fight?.ticketId),
-          (id) => verifyHouseResult(id, decided ? fight.actions : walkAwayLog(fight.actions), dealtForRef.current),
-          (id) => closeRewardTicket(id, dealtForRef.current),
-        ).catch(() => {});
-      }
       settleDaily(won);
       const stats = battleStatsRef.current;
       // The local record persists synchronously through the store — that is what
-      // closes the streak exploit even mid-unload. The server syncs are best-effort.
+      // closes the streak exploit even mid-unload. So does the row the account's
+      // copy is sent from (finishFight): if this page goes before the answer
+      // comes, the next one sends it again.
       abandonRewardsRef.current = useGameStore.getState()
         .recordBattleResult(won, stats.damageDealt, stats.healingDone, hp, stats.cardsPlayed, stats.damageTaken, slateRef.current.facts(won));
-      // The coins the local save granted. sync_battle_result still takes
-      // p_coins_earned so a server that has not applied the grant migration
-      // keeps the old credit. Once that migration is on, the argument is
-      // discarded and the formula (and a server doubler span) is the grant.
-      const abandonCoins = abandonRewardsRef.current?.coinsGain ?? 5;
-      // A practice hand is a guest's and stays on this device. It never
-      // reaches an account's row, not even one whose session has turned up
-      // under the hand: syncBattleResult finds whatever session there is.
-      if (practiceRef.current) return;
-      syncAccountBattleResult(won, stats.damageDealt, stats.healingDone, abandonCoins, 'Abandon sync failed:', syncLevelToServer);
+      // A fight the server dealt goes with its log so far and a concede,
+      // replayed there as a loss, so the server's streak (the one that prices
+      // the next win) breaks with the local one.
+      bookFight(won, abandonRewardsRef.current?.coinsGain ?? 5);
     };
     // Back/forward-cache restore. pagehide fires when the page ENTERS bfcache
     // too (pagehide listeners never block caching), so the loss above is
@@ -1603,21 +1555,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     (async () => {
     barRef.current = { playerCut: 0, opponentCut: 0, playerTab: 0, opponentTab: 0 };
     fightRef.current = null;
-    fightIdRef.current = newFightId();
-    // A report an earlier fight left behind goes before this deal, because the
-    // account writes nothing while its latest ticket holds a locked deal. It
-    // is not waited for longer than the last fight's own result would be. One
-    // that is still going then may yet open its ticket, which would close a
-    // locked one, so this fight asks for none and the board deals its own. A
-    // brawl cannot do without its lock: the report waits for a house fight.
-    let reportsDone = true;
-    if (!practiceRef.current && !brawlRef.current) {
-      const pendingOwner = useGameStore.getState().ownerUserId;
-      reportsDone = await endsWithin(flushPendingReports(pendingOwner, {
-        openTicket: () => issueFallbackHouseTicket('house', pendingOwner),
-      }), SEND_FIRST_MS);
-    }
-    if (cancel) return;
+    openedRef.current = null;
     // A recording left over goes first. Only a finished battle takes its own,
     // so one that was left, taken away or stranded is still there, and a fight
     // the server deals starts none: it would add its plays to the old one and
@@ -1628,33 +1566,24 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     dealtForRef.current = ownerUserId;
     const brawlSpec = brawlRef.current;
     const ruleNow = (dailyRef.current || brawlSpec) ? STANDARD_RULE : readHouseRule();
-    let issued = null;
     const committed = cardsForDeck(currentDeck);
     Object.assign(slateRef.current, { deck: committed.map((card) => card.id), gaveUpAt: null });
-    if (!brawlSpec) {
-      issued = await armRewardTicket(
-        rewardRef.current,
-        practiceRef.current ? 'practice' : 'house',
-        () => (reportsDone ? requestVerifiedHouseDeal({
-          kind: practiceRef.current ? 'practice' : 'house',
-          player_ids: committed.map((card) => card.id),
-          difficulty: aiDifficulty,
-          rule: ruleNow.id,
+    const playerIds = committed.map((card) => card.id);
+    const opened = await (practiceRef.current || (brawlSpec && !brawlSpec.matchId) ? null : openFight({
+      owner: ownerUserId,
+      ask: brawlSpec
+        ? { kind: 'ladder', match_id: brawlSpec.matchId, player_ids: playerIds }
+        : {
+          kind: 'house', player_ids: playerIds, difficulty: aiDifficulty, rule: ruleNow.id,
           nightly: dailyRef.current?.key || null,
-        }, ownerUserId) : null),
-      );
-    } else if (brawlSpec.matchId) {
-      issued = await armRewardTicket(
-        rewardRef.current,
-        'ladder',
-        () => requestVerifiedHouseDeal({
-          kind: 'ladder',
-          match_id: brawlSpec.matchId,
-          player_ids: committed.map((card) => card.id),
-        }, ownerUserId),
-      );
+        },
+    }));
+    if (cancel) {
+      forgetFight(opened?.fight);
+      return;
     }
-    if (cancel) return;
+    openedRef.current = opened?.fight ?? null;
+    const issued = opened?.deal;
     // The brawl is over already: its result had been waiting to be sent, and
     // went ahead of this deal, or it was finished in another tab. Nothing
     // played here could count, so nothing is dealt and nothing is reported.
@@ -1685,13 +1614,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           engine,
           events: dealt,
         });
-        fight.ticketId = issued.ticket_id;
         fight.verifiedLadder = Boolean(brawlSpec) && ladderResultPath(issued.deal) === 'verify';
         // The original deal ids, kept on the fight so a finished night can be
         // packed for "Watch it back". applyHouseIntent clones every key.
         fight.lockedDeal = issued.deal;
         fightRef.current = fight;
-        consumeHouseDeal();
         mvpRef.current = {};
         setMvp(null);
         setRecap([]);
@@ -1740,35 +1667,28 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         noteBooth(addToBattleLog, lastBoothRef);
         return;
       }
-      // Cards this copy of the game does not know. The next board asks afresh.
-      consumeHouseDeal();
+      // Cards this copy of the game does not know. The match is locked to that
+      // deal, so a brawl is over before it began, and the panel says so: the
+      // board used to stay an empty table with no way on from it.
       if (brawlSpec && ladderResultPath(issued.deal) === 'verify') {
-        verifyHouseResult(issued.ticket_id, [{ t: 'mulligan', toss: [] }, { t: 'concede' }], ownerUserId).catch(() => {});
         brawlSettledRef.current = true;
         abandonHandledRef.current = true;
-        startBattleLog(['The deck would not lock. The fight is a loss.']);
+        finishFight(opened.fight, {
+          won: false,
+          actions: walkAwayLog(),
+          onAnswered: (receipt) => brawlSpec.onVerified?.(receipt, tauntRef.current),
+        });
+        // The Slate keeps it as a loss and says no more: there was no turn, no
+        // health and nobody who walked out.
+        useGameStore.getState().noteFight(false, { mode: 'ladder', deck: slateRef.current.deck });
+        startBattleLog([DEALING.unbuilt]);
+        setBattleRewards(rewardsFrom(null, battleStatsRef.current));
+        settleResultCopy(false, DEALING.unbuilt);
+        setWinner('opponent');
+        setGameOver(true);
         return;
       }
-      closeRewardTicket(issued.ticket_id, ownerUserId).catch(() => {});
-      rewardRef.current.current?.holdId(null);
-    }
-    if (cancel) return;
-    // The verified deal did not land. Open a ticket with no locked deal so
-    // this fight can still be counted: the previous locked ticket would
-    // otherwise stay the latest row, and the account would write nothing.
-    // The table does not wait on that ticket; settlement does.
-    if (!brawlSpec) {
-      const fight = rewardRef.current.current;
-      armFallbackTicket(
-        rewardRef.current,
-        () => issueFallbackHouseTicket(practiceRef.current ? 'practice' : 'house', ownerUserId),
-      )
-        // How many fights the account has on its books before this one: what
-        // tells a counted report from one the server let drop. Read once the
-        // last fight's own result is in. A fight the server deals has no use
-        // for it, and no fight waits for it.
-        .then(() => snapshotBattles(ownerUserId))
-        .then((n) => { if (fight) fight.battlesBefore = n; });
+      refuseDeal(opened.fight);
     }
     // No locked deal. A saved deck is piloted at normal, whatever the player
     // has Chuck set to: the live engine's row for a ghost (houseEngine.js) is
@@ -1918,8 +1838,14 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     noteBooth(addToBattleLog, lastBoothRef);
     // The draw waits on the mulligan. deckReady is set when they keep or swap.
     })();
-    return () => { cancel = true; retireBooth(); };
-  }, [startBattleLog, addToBattleLog, gameId, speak, setTurnSlip]);
+    return () => {
+      cancel = true;
+      // Only a fight that was left with nothing to book is still open here: at
+      // the mulligan, or in a save that has changed hands.
+      forgetFight(openedRef.current);
+      retireBooth();
+    };
+  }, [startBattleLog, addToBattleLog, gameId, speak, setTurnSlip, settleResultCopy]);
 
   // Check for game over. Opponent death is checked first so that a simultaneous
   // lethal (both reach 0 in the same commit) counts as a win for the player who
@@ -1979,30 +1905,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           battleStatsRef.current.damageTaken,
           slateRef.current.facts(true)
         );
-        settleRewardTicket(
-          rewardRef.current,
-          true,
-          (id) => (fightRef.current?.ticketId
-            ? verifyHouseResult(id, fightRef.current?.actions || [], dealtForRef.current)
-            : syncPackWin(id, undefined, dealtForRef.current)),
-          (id) => closeRewardTicket(id, dealtForRef.current),
-        ).catch(() => {});
+        bookFight(true, result.coinsGain);
         settleOneMore(true);
-        const { coinsGain } = result;
         setBattleRewards(rewardsFrom(result, battleStatsRef.current));
         showLevelUp(result.progress);
-
-        // Sync to server (fire and forget - don't block UI). Not a practice
-        // hand: it stays on this device (see recordAbandonment).
-        if (!practiceRef.current) {
-          syncAccountBattleResult(
-            true, battleStatsRef.current.damageDealt, battleStatsRef.current.healingDone, coinsGain, 'Battle sync failed:',
-            syncLevelToServer,
-          );
-          // recordBattleResult ran addXP synchronously, so the store level/xp are
-          // now current. Push them so the leaderboard's rival rows stop reading as
-          // Level 1 (players.experience is otherwise never written).
-        }
       }
 
       // Victory confetti
@@ -2049,29 +1955,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
           battleStatsRef.current.healingDone,
           playerHealth,
           battleStatsRef.current.cardsPlayed,
-          0,
+          battleStatsRef.current.damageTaken,
           slateRef.current.facts(false)
         );
-        settleRewardTicket(
-          rewardRef.current,
-          Boolean(fightRef.current?.ticketId),
-          (id) => verifyHouseResult(id, fightRef.current?.actions || [], dealtForRef.current),
-          (id) => closeRewardTicket(id, dealtForRef.current),
-        ).catch(() => {});
+        bookFight(false, result.coinsGain);
         settleOneMore(false);
-        const { coinsGain } = result;
         setBattleRewards(rewardsFrom(result, battleStatsRef.current));
         showLevelUp(result.progress);
-
-        // Sync to server (fire and forget - don't block UI). Not a practice
-        // hand: it stays on this device (see recordAbandonment).
-        if (!practiceRef.current) {
-          syncAccountBattleResult(
-            false, battleStatsRef.current.damageDealt, battleStatsRef.current.healingDone, coinsGain, 'Battle sync failed:',
-            syncLevelToServer,
-          );
-          // Keep the server level/xp current even on a loss (a loss still grants XP).
-        }
       }
     }
   }, [playerHealth, opponentHealth, gameOver, foeActing, playSound, recordBattleResult, clearAllTimeouts, showLevelUp, settleResultCopy, settleOneMore, keepNight, strand]);
@@ -3296,7 +3186,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     abandonRewardsRef.current = null;
     abandonWonRef.current = false;
     strandedRef.current = false;
-    fightIdRef.current = null;
     setKeptNight(null);
 
     // Increment gameId to trigger deck re-initialization useEffect
@@ -3306,6 +3195,22 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // The one name for whoever is across the table, wherever it is said.
   const foeName = foeNameOf(brawl);
   const hurryWords = brawl ? STORY_LINES.hurryDeck : STORY_LINES.hurry;
+  // Nothing is on the table: the deal is still out (openFight). Until it lands
+  // the board says so and draws none of a fight's figures, which would be the
+  // last fight's or nobody's. `undealt` hides them in place, so nothing moves
+  // when the cards arrive.
+  const dealt = deckReady || mulliganOpen;
+  const undealt = dealt ? '' : 'invisible';
+  const [slowDeal, setSlowDeal] = useState(false);
+  useEffect(() => {
+    if (dealt || gameOver) return undefined;
+    const timer = setTimeout(setSlowDeal, SLOW_DEAL_MS, true);
+    return () => {
+      clearTimeout(timer);
+      setSlowDeal(false);
+    };
+  }, [dealt, gameOver]);
+
   const won = winner === 'player';
   const standingCopy = resultLines(won, brawl ? foeName : null);
   // A Nightly sitting can be shared once the store has booked this game's
@@ -4009,12 +3914,19 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   footer (BarTab.jsx). It used to be two chips and a bar,
                   while a level-up paid 100 x the new level in coins without a
                   word. */}
-              <NightSlip
-                mvp={mvp}
-                recap={recap}
-                onWatch={keptNight && (() => openReplay(keptNight))}
-              />
-              <BarTab rewards={battleRewards} footer={resultCopy?.footer} ladder={Boolean(brawl)} />
+              {/* Neither for a brawl whose deck would not lock: nobody played
+                  it, and a tab of noughts pushed the line that says so off the
+                  top of a phone. */}
+              {!neverDealt && (
+                <>
+                  <NightSlip
+                    mvp={mvp}
+                    recap={recap}
+                    onWatch={keptNight && (() => openReplay(keptNight))}
+                  />
+                  <BarTab rewards={battleRewards} footer={resultCopy?.footer} ladder={Boolean(brawl)} />
+                </>
+              )}
               {/* A practice hand has no shop. The line says what signing up
                   keeps: the packs counted from the live save, so it never
                   names one that is not there. A guest whose sign-up waits on
@@ -4169,7 +4081,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               {daily && (
                 <div data-daily="" className="truncate text-[11px] font-semibold text-brass-200 max-w-[8rem] sm:max-w-none">{daily.modifier.name}</div>
               )}
-              <div className="text-red-200/80 text-[11px] whitespace-nowrap">
+              <div data-foe-deck="" className={`text-red-200/80 text-[11px] whitespace-nowrap ${undealt}`}>
                 Deck: {opponentDeck.length}
                 {opponentDeck.length === 0 && (
                   <span className="text-brass-200" data-fatigue="opponent"> · next {opponentFatigue + 1}</span>
@@ -4185,13 +4097,15 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               </div>
             )}
           </div>
-          <HealthMeter
-            hp={opponentHealth}
-            max={opponentMaxHealth}
-            side="opponent"
-            fill="[&>div]:bg-gradient-to-r [&>div]:from-red-600 [&>div]:to-rose-400"
-            label={`${foeName} health: ${opponentHealth} of ${opponentMaxHealth}`}
-          />
+          <div className={undealt}>
+            <HealthMeter
+              hp={opponentHealth}
+              max={opponentMaxHealth}
+              side="opponent"
+              fill="[&>div]:bg-gradient-to-r [&>div]:from-red-600 [&>div]:to-rose-400"
+              label={`${foeName} health: ${opponentHealth} of ${opponentMaxHealth}`}
+            />
+          </div>
         </div>
 
         {/* The table, and beside it from md up the log and the controls. */}
@@ -4373,19 +4287,30 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                 <div className="flex w-full items-center gap-2 sm:gap-3">
                   <MomentumMeter value={playerMomentum} glow={!gameOver} />
                   <span className="h-px flex-1 bg-gradient-to-r from-transparent to-brass-300/45" aria-hidden="true" />
-                  <div
-                    data-turn-plaque=""
-                    className={`relative z-50 shrink-0 rounded-lg px-3 sm:px-4 py-1 font-display font-extrabold text-sm sm:text-base whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_14px_-6px_rgba(0,0,0,0.8)] ${playerTurn ? 'text-night-950' : 'text-white'} ${banner || showAbilityPopup ? 'invisible' : ''}`}
-                    style={{ background: playerTurn ? PLAQUE_BRASS : PLAQUE_CRIMSON }}
-                  >
-                    Turn {turnCount}
-                    <span className="mx-1.5 opacity-60" aria-hidden="true">·</span>
-                    {playerTurn
-                      ? <>You<span className="hidden min-[360px]:inline">r move</span></>
-                      // A rival's name runs to 24 characters, and the meter
-                      // beside the plaque needs its room on a phone.
-                      : <><span className="inline-block max-w-[4rem] truncate align-bottom sm:max-w-[10rem]">{foeName}</span><span className="hidden min-[360px]:inline">&apos;s turn</span></>}
-                  </div>
+                  {dealt ? (
+                    <div
+                      data-turn-plaque=""
+                      className={`relative z-50 shrink-0 rounded-lg px-3 sm:px-4 py-1 font-display font-extrabold text-sm sm:text-base whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_14px_-6px_rgba(0,0,0,0.8)] ${playerTurn ? 'text-night-950' : 'text-white'} ${banner || showAbilityPopup ? 'invisible' : ''}`}
+                      style={{ background: playerTurn ? PLAQUE_BRASS : PLAQUE_CRIMSON }}
+                    >
+                      Turn {turnCount}
+                      <span className="mx-1.5 opacity-60" aria-hidden="true">·</span>
+                      {playerTurn
+                        ? <>You<span className="hidden min-[360px]:inline">r move</span></>
+                        // A rival's name runs to 24 characters, and the meter
+                        // beside the plaque needs its room on a phone.
+                        : <><span className="inline-block max-w-[4rem] truncate align-bottom sm:max-w-[10rem]">{foeName}</span><span className="hidden min-[360px]:inline">&apos;s turn</span></>}
+                    </div>
+                  ) : (
+                    <div
+                      role="status"
+                      data-dealing=""
+                      className={`shrink-0 rounded-lg px-3 sm:px-4 py-1 font-display font-extrabold text-sm sm:text-base whitespace-nowrap text-night-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_14px_-6px_rgba(0,0,0,0.8)] ${gameOver ? 'invisible' : ''}`}
+                      style={{ background: PLAQUE_BRASS }}
+                    >
+                      {DEALING.plaque}
+                    </div>
+                  )}
                   <span className="h-px flex-1 bg-gradient-to-l from-transparent to-brass-300/45" aria-hidden="true" />
                   <span className="hidden lg:block w-32 shrink-0" aria-hidden="true" />
                 </div>
@@ -4394,7 +4319,17 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     they run to 63 characters, and one line at 390px holds
                     about 42, which cut most of them before the punchline. */}
                 <div className="flex min-h-8 xl:min-h-[1.5rem] max-w-full items-center justify-center">
-                  {targetingMode ? (
+                  {!dealt ? (
+                    /* Here from the first moment, empty, so that a screen
+                       reader hears the line when it comes. */
+                    <p
+                      role="status"
+                      data-dealing-slow=""
+                      className={slowDeal ? 'max-w-full rounded-2xl bg-night-950/80 ring-1 ring-white/5 px-3 py-0.5 text-balance text-center text-xs leading-[14px] text-plush-200' : ''}
+                    >
+                      {slowDeal ? DEALING.slow : ''}
+                    </p>
+                  ) : targetingMode ? (
                     <div
                       data-strike-preview=""
                       className="relative flex max-w-full items-center gap-1.5 rounded-full bg-red-950/90 px-3 py-1 text-xs font-bold text-red-100"
@@ -4744,7 +4679,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                 kept: the log above would step up and down with the words. */}
             <p
               data-turn-slip=""
-              className="max-w-full truncate px-2 text-center text-[11px] leading-4 text-plush-200 md:line-clamp-2 md:h-8 md:whitespace-normal md:px-0"
+              className={`max-w-full truncate px-2 text-center text-[11px] leading-4 text-plush-200 md:line-clamp-2 md:h-8 md:whitespace-normal md:px-0 ${undealt}`}
             >
               {foeTally || shownRound(turnSlip, foeNote)}
             </p>
@@ -4854,7 +4789,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   End Turn
                 </button>
               )}
-              {!gameOver && playerTurn && (
+              {dealt && !gameOver && playerTurn && (
                 <button
                   type="button"
                   title="Concede"
@@ -5017,7 +4952,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   "Deck: 4 | Hand: 5" did not fit a 320px rail and ran under
                   the sound button. The words a screen reader hears follow
                   what is shown. */}
-              <div data-rail-counts="" className="flex items-center gap-2 overflow-hidden whitespace-nowrap text-[11px] text-emerald-200/80">
+              <div data-rail-counts="" className={`flex items-center gap-2 overflow-hidden whitespace-nowrap text-[11px] text-emerald-200/80 ${undealt}`}>
                 <span className="inline-flex items-center gap-0.5">
                   <span className="hidden sm:inline">Deck: </span>
                   <Layers className="h-3 w-3 sm:hidden" aria-hidden="true" />
@@ -5070,7 +5005,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   : <VolumeX className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />}
               </span>
             </button>
-            <div className="flex items-center gap-1.5">
+            <div className={`flex items-center gap-1.5 ${undealt}`}>
               <span
                 className="grid h-7 w-7 place-items-center rounded-full shadow-[inset_0_1px_0_rgba(255,255,255,0.6),0_3px_8px_-3px_rgba(0,0,0,0.8)]"
                 style={{ background: PLAQUE_BRASS }}
@@ -5085,13 +5020,15 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               </span>
               <span className="sr-only">{playerEnergy} of {energyMax} energy</span>
             </div>
-            <HealthMeter
-              hp={playerHealth}
-              max={PLAYER_MAX_HEALTH}
-              side="player"
-              fill="[&>div]:bg-gradient-to-r [&>div]:from-emerald-600 [&>div]:to-emerald-300"
-              label={`Your health: ${playerHealth} of ${PLAYER_MAX_HEALTH}`}
-            />
+            <div className={undealt}>
+              <HealthMeter
+                hp={playerHealth}
+                max={PLAYER_MAX_HEALTH}
+                side="player"
+                fill="[&>div]:bg-gradient-to-r [&>div]:from-emerald-600 [&>div]:to-emerald-300"
+                label={`Your health: ${playerHealth} of ${PLAYER_MAX_HEALTH}`}
+              />
+            </div>
           </div>
         </div>
       </div>

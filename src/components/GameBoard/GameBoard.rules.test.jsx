@@ -15,12 +15,11 @@ vi.mock('@/lib/celebrate', () => ({ celebrate: vi.fn() }));
 vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
 vi.mock('@/lib/replay/client', () => ({ saveReplay: () => Promise.resolve(null), openReplay: () => {} }));
 const server = vi.hoisted(() => ({ deal: null }));
-vi.mock('@/lib/houseClient', () => ({
-  requestVerifiedHouseDeal: () => Promise.resolve(server.deal),
-  consumeHouseDeal: () => {},
-  issueFallbackHouseTicket: () => Promise.resolve(null),
-  verifyHouseResult: () => Promise.resolve({ ok: true }),
-  flushHouseRewards: () => Promise.resolve(),
+vi.mock('@/lib/fightLedger', () => ({
+  openFight: async () => ({ fight: {}, deal: server.deal }),
+  finishFight: () => {},
+  forgetFight: () => {},
+  refuseDeal: () => {},
 }));
 vi.mock('@/lib/packSync', () => ({
   closeRewardTicket: () => Promise.resolve({ ok: true }),
@@ -237,7 +236,7 @@ describe('what the first lines of the log say', () => {
   });
 
   // The night's words are the ones the deal is played by. A page only takes a
-  // deal that matches its poster (houseClient.js), and a night locked before
+  // deal that matches its poster (fightLedger.js), and a night locked before
   // that is still played as it was dealt.
   const lastCall = MODIFIERS.find((row) => row.id === 'last-call');
   it.each([
