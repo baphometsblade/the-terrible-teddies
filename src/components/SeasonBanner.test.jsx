@@ -100,7 +100,22 @@ describe('the season door', () => {
     expect(open.querySelector('[data-season-progress]').textContent).toBe(floorProgress(2, 10));
     expect(open.textContent).not.toContain('Same odds');
     expect(open.querySelector('button').textContent).toBe(FLOOR_BUTTON);
-    expect(open.querySelector('button').className).toContain('btn-brass');
+    // Battle is the menu's one brass button; this one opens a page.
+    expect(open.querySelector('button').className).toContain('btn-glass');
+    expect(open.querySelector('button').className).not.toContain('btn-brass');
+  });
+
+  // The picture was painted at 40% under an 80% fill: a brown smudge. The dark
+  // is a fade now, under the words and off the bear.
+  it('shows its picture, dark only where the words are', () => {
+    for (const status of ['active', 'upcoming']) {
+      load(status);
+      const host = render({ onOpen() {} });
+      expect(host.querySelector('img').className, status).not.toMatch(/\bopacity-/);
+      expect(host.querySelector('[data-season-fade]'), status).not.toBeNull();
+      const flat = [...host.querySelectorAll('section *')].filter((el) => /(^|\s)bg-night-950\//.test(el.className));
+      expect(flat, status).toEqual([]);
+    }
   });
 
   it('says the door is due to close without inventing a new season locally', () => {

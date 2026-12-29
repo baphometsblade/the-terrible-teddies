@@ -76,28 +76,41 @@ const SeasonBanner = ({ onOpen }) => {
 
   return (
     <section
-      className="relative z-10 mx-auto mt-4 w-full max-w-6xl overflow-hidden rounded-2xl panel-glass"
+      className="relative z-10 mx-auto mt-4 w-full max-w-6xl overflow-hidden rounded-2xl panel-glass bg-night-950"
       aria-labelledby={headingId}
       data-season-state={state}
       style={{
-        backgroundImage: art ? undefined : 'linear-gradient(90deg, rgba(127,29,29,0.35), rgba(6,78,59,0.28))',
+        backgroundImage: art ? 'none' : 'linear-gradient(90deg, rgba(127,29,29,0.35), rgba(6,78,59,0.28))',
       }}
     >
+      {/* The picture stands where nothing is written: above the button on a
+          phone, between the words and the button from md. The dark is a fade,
+          solid under the words and nearly gone over the bear (less so while
+          his door is shut), whose face the crop is set by. */}
       {art && (
-        <img
-          src={BANNER}
-          alt=""
-          width={1280}
-          height={420}
-          decoding="async"
-          fetchPriority="low"
-          loading="lazy"
-          className={`pointer-events-none absolute inset-0 h-full w-full object-cover ${upcoming ? 'opacity-25' : 'opacity-40'}`}
-          onError={() => setArt(false)}
-        />
+        <div className="pointer-events-none absolute bottom-[4.25rem] left-1/4 right-0 top-0 md:bottom-0 md:left-auto md:right-44 md:w-[26rem]" aria-hidden="true">
+          <img
+            src={BANNER}
+            alt=""
+            width={1344}
+            height={768}
+            decoding="async"
+            fetchPriority="low"
+            loading="lazy"
+            className="h-full w-full object-cover object-[50%_12%]"
+            onError={() => setArt(false)}
+          />
+          <div
+            data-season-fade=""
+            className={`absolute inset-0 bg-gradient-to-r from-night-950 from-25% to-55% ${upcoming ? 'to-night-950/50' : 'to-night-950/20'}`}
+          />
+          {/* Its far edge, so it melts into the panel: the bottom on a phone,
+              the button's side from md. */}
+          <div className="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-night-950 to-transparent md:inset-y-0 md:left-auto md:right-0 md:h-auto md:w-20 md:bg-gradient-to-l" />
+        </div>
       )}
-      <div className="relative flex flex-col gap-3 bg-night-950/80 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center">
-        <div className="min-w-0 flex-1">
+      <div className="relative flex flex-col gap-3 px-4 py-3 md:flex-row md:items-center md:justify-between">
+        <div className="min-w-0 max-w-[64%] md:max-w-[22rem]">
           <p className={`label-caps ${upcoming ? 'text-brass-200' : 'text-red-200'}`}>
             {upcoming ? DOOR_KICKER : preview ? 'Limited' : FLOOR_KICKER}
           </p>
@@ -141,7 +154,7 @@ const SeasonBanner = ({ onOpen }) => {
           <button
             type="button"
             onClick={onOpen}
-            className={`${upcoming ? 'btn-glass' : 'btn-brass'} h-11 w-full shrink-0 rounded-xl px-4 font-display text-sm font-bold sm:w-auto ${FOCUS_OUTLINE}`}
+            className={`btn-glass h-11 w-full shrink-0 rounded-xl px-4 font-display text-sm font-bold md:w-auto ${FOCUS_OUTLINE}`}
           >
             {upcoming ? DOOR_BUTTON : (door?.open && !door.claimed && !preview ? PARTY_SEE : FLOOR_BUTTON)}
           </button>

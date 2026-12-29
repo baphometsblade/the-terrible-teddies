@@ -8,7 +8,7 @@
 import { formatSeasonEnd } from '@/utils/season';
 
 export const FLOOR_KICKER = 'On the floor';
-export const FLOOR_BUTTON = 'The Naughty List';
+export const FLOOR_BUTTON = "See who's on it";
 export const FLOOR_DUE = 'Last call. The server has not closed the door yet.';
 
 // Two is "twice", not "two times". Past ten the digits are the boost itself.

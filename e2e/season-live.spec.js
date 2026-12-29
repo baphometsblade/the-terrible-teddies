@@ -6,7 +6,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { test, expect, stubSupabase, seedSignedIn, SLOW } from './helpers/session.js';
 import { artifactPath } from './helpers/artifacts.js';
 import { NAUGHTY_LIST_SEASON } from '../src/data/naughtyList.js';
-import { floorClock, floorPacks, floorProgress, weightLine } from '../src/lib/seasonFloorCopy.js';
+import { FLOOR_BUTTON, floorClock, floorPacks, floorProgress, weightLine } from '../src/lib/seasonFloorCopy.js';
 import { peekLine } from '../src/lib/seasonDoorCopy.js';
 
 const SERVER_NOW = '2026-12-03T00:00:00.000Z';
@@ -61,7 +61,7 @@ test('counts down to the close and shows who is already on the list', async ({ p
 });
 
 test('the shop names the weight, the ten, and a quest that is ready', async ({ page }) => {
-  await page.getByRole('button', { name: 'The Naughty List', exact: true }).click();
+  await page.getByRole('button', { name: FLOOR_BUTTON, exact: true }).click();
   const shop = page.getByRole('dialog', { name: 'Shop' });
   await expect(shop).toBeVisible(SLOW);
   const panel = shop.locator('[data-season-state="active"]');
@@ -122,7 +122,7 @@ test('fits the desk and the phone, and has no WCAG 2.1 A/AA violations', async (
     const box = await banner.boundingBox();
     expect(box.y, 'the banner covers Battle').toBeGreaterThanOrEqual(cta.y + cta.height - 1);
     expect(box.x + box.width, 'banner runs off the right edge').toBeLessThanOrEqual(viewport.width + 1);
-    const button = await page.getByRole('button', { name: 'The Naughty List', exact: true }).boundingBox();
+    const button = await page.getByRole('button', { name: FLOOR_BUTTON, exact: true }).boundingBox();
     expect(button.height).toBeGreaterThanOrEqual(44);
     expect(button.width).toBeGreaterThanOrEqual(44);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -130,7 +130,7 @@ test('fits the desk and the phone, and has no WCAG 2.1 A/AA violations', async (
     await axe(page);
     await page.screenshot({ path: artifactPath(testInfo, 'season-live', `menu-${viewport.name}.png`), fullPage: true });
 
-    await page.getByRole('button', { name: 'The Naughty List', exact: true }).click();
+    await page.getByRole('button', { name: FLOOR_BUTTON, exact: true }).click();
     const shop = page.getByRole('dialog', { name: 'Shop' });
     await expect(shop.locator('[data-season-state="active"]')).toBeVisible(SLOW);
     await settle(page);

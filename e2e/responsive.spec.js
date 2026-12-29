@@ -105,6 +105,30 @@ for (const viewport of [
   });
 }
 
+// The player's own name in the corner of the menu. It was cut at 144px on every
+// phone with the rest of the row empty beside it. It takes the room there is,
+// and only a name with no room left is cut, inside the screen.
+for (const width of [320, 390]) {
+  test(`the player's name is whole on the menu at ${width}, and a name too long for the row stays on the screen`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    for (const [playerName, whole] of [['Grizzly Adams-Smith', true], ['WWWWWWWWWWWWWWWWWWWW', false]]) {
+      await page.addInitScript((name) => {
+        const stored = JSON.parse(localStorage.getItem('terrible-teddies-storage'));
+        stored.state.playerName = name;
+        localStorage.setItem('terrible-teddies-storage', JSON.stringify(stored));
+      }, playerName);
+      await page.reload();
+      const name = page.locator('#menu-player-summary').getByText(playerName, { exact: true });
+      await expect(name).toBeVisible(SLOW);
+      await page.waitForTimeout(800); // entrance animations
+      if (whole) expect(await name.evaluate((el) => el.scrollWidth - el.clientWidth), `"${playerName}" is cut`).toBeLessThanOrEqual(0);
+      const chip = await page.getByRole('button', { name: 'View player stats' }).boundingBox();
+      expect(chip.x, 'the chip starts off the left edge').toBeGreaterThanOrEqual(0);
+      expect(chip.x + chip.width, 'the chip runs off the right edge').toBeLessThanOrEqual(width);
+    }
+  });
+}
+
 // The menu's bar-clock sign (src/lib/barClock.js) and the Battle button's line.
 // Below lg there is no sign: it is hung in the hero's corner from lg up, so it
 // can take no room that Battle's place above the fold depends on, and the clock

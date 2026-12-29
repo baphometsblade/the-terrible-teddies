@@ -1706,10 +1706,9 @@ html[data-cb="safe"] [data-rarity-gem="legendary"] {
   50% { transform: translateX(55%); opacity: 0.95; }
 }
 [data-motion="off"] .rarity-gleam,
-[data-motion="off"] .card-holo::after,
-[data-motion="off"] .bar-lamp { animation: none; }
+[data-motion="off"] .card-holo::after { animation: none; }
 @media (prefers-reduced-motion: reduce) {
-  .rarity-gleam, .card-holo::after, .bar-lamp { animation: none; }
+  .rarity-gleam, .card-holo::after { animation: none; }
 }
 
 /* Profile rings. The same three the wardrobe sells, on the menu chip, the
@@ -1732,44 +1731,6 @@ html[data-cb="safe"] [data-rarity-gem="legendary"] {
 .card-profile-ring[data-avatar="lipstick"] { box-shadow: inset 0 0 0 2px rgba(251, 113, 133, 0.9); }
 .card-profile-ring[data-avatar="high-roller"] {
   box-shadow: inset 0 0 0 2px rgba(255, 47, 134, 0.85), inset 0 0 10px rgba(255, 154, 44, 0.4);
-}
-
-/* The living bar, desktop and tablet only, so a phone's Battle button
-   does not move. Bottles and a lamp, decoration. */
-.bar-life {
-  position: absolute;
-  left: 4%;
-  bottom: 12%;
-  z-index: 0;
-  display: none;
-  width: 7rem;
-  height: 4.5rem;
-  pointer-events: none;
-}
-@media (min-width: 1440px) and (min-height: 700px) {
-  .bar-life { display: block; }
-}
-.bar-bottle {
-  position: absolute;
-  bottom: 0;
-  width: 0.7rem;
-  height: 2.1rem;
-  border-radius: 0.2rem 0.2rem 0.15rem 0.15rem;
-  background: linear-gradient(#67e8f9, #0e7490);
-  opacity: 0.55;
-}
-.bar-bottle:nth-child(1) { left: 0.4rem; height: 1.7rem; }
-.bar-bottle:nth-child(2) { left: 1.4rem; transform: rotate(-8deg); background: linear-gradient(#fda4af, #9f1239); }
-.bar-bottle:nth-child(3) { left: 2.4rem; height: 2.4rem; background: linear-gradient(#fde68a, #b45309); }
-.bar-lamp {
-  position: absolute;
-  right: 0;
-  top: 0;
-  width: 2.2rem;
-  height: 2.2rem;
-  border-radius: 999px;
-  background: radial-gradient(circle, rgba(251, 191, 36, 0.55), transparent 70%);
-  animation: rarity-gleam 2.8s ease-in-out infinite;
 }
 
 /* The album's tiles come in once, staggered (TeddyCollection sets each
