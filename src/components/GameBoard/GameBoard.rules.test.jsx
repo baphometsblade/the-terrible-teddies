@@ -237,11 +237,12 @@ describe('what the first lines of the log say', () => {
   // The night's words are the ones the deal is played by. A page only takes a
   // deal that matches its poster (houseClient.js), and a night locked before
   // that is still played as it was dealt.
+  const lastCall = MODIFIERS.find((row) => row.id === 'last-call');
   it.each([
-    [HOUSE_ENGINE_VERSION, 'Last Call at Five. From turn 5'],
+    [HOUSE_ENGINE_VERSION, `${lastCall.name}. From turn ${lastCall.fatigueFromTurn}`],
     [2, 'Last Call at Eight. From turn 8'],
   ])('tells Last Call by the turn engine %s starts it on', async (engine, words) => {
-    const modifier = MODIFIERS.find((row) => row.id === 'last-call');
+    const modifier = lastCall;
     server.deal = houseTicket(engine);
     server.deal.deal = { ...server.deal.deal, modifier: modifier.id };
     await sitDown({ daily: night({ modifier }) });
