@@ -42,6 +42,7 @@ vi.mock('@/stores/gameStore', async (importOriginal) => ({
 vi.mock('@/lib/social/client', async (importOriginal) => ({
   ...(await importOriginal()),
   loadSocial: async () => ({ ok: false, reason: 'auth' }),
+  drawGhost: async () => ({ ok: false, reason: 'empty' }),
 }));
 vi.mock('./pub/pubBook', () => ({ takeMatch: () => true }));
 
@@ -49,7 +50,7 @@ import { cardsFor } from '@/lib/pvp/decks';
 import { SERVER_LINE } from '@/lib/pvp/lines';
 import { applyIntent, createMatch, projectFor } from '@/lib/combat/engine';
 import PubBrawl from './PubBrawl';
-import { TABLE } from './pub/pubLines';
+import { GHOST_NONE, QUEUE_STUCK, TABLE } from './pub/pubLines';
 
 const DECK = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const CODE = '0a1b2c3d4e';
@@ -200,6 +201,67 @@ describe('PubBrawl on a bad line', () => {
     await press('Take a stool');
     expect(host.textContent).toContain(line);
     expect(host.textContent).not.toContain(body.message);
+  });
+
+  // A function that failed may have done what it was asked first: the stool is
+  // written before the answer is put together, and the match before its view.
+  describe('when the bar fails half way', () => {
+    const fails = () => json(500, { ok: false, error: 'server', message: SERVER_LINE });
+
+    it('looks for a stool that was given before it did', async () => {
+      await open(async ({ op }) => (op === 'join' ? fails() : json(200, { ok: true, status: net.at || 'empty', rating: 1000 })));
+      net.at = 'waiting';
+      await press('Take a stool');
+      expect(stage()).toBe('lobby');
+      expect(host.textContent).toContain(SERVER_LINE);
+      await wait(4_000);
+      expect(stage()).toBe('queue');
+    });
+
+    it('looks for a match that was opened on an invite before it did', async () => {
+      const seat = table({ kind: 'friend' });
+      await open(async ({ op }) => {
+        if (op === 'accept') return fails();
+        if (op === 'preview') return json(200, { ok: true, name: 'DreadBear', rules: { id: 'standard' } });
+        return json(200, net.at ? { ok: true, status: 'active', view: seat } : { ok: true, status: 'empty' });
+      }, { initialCode: CODE });
+      await wait(400);
+      net.at = 'active';
+      await press('Sit at their table');
+      expect(host.textContent).toContain(SERVER_LINE);
+      await wait(4_000);
+      expect(stage()).toBe('table');
+    });
+
+    it('says a stool may still be held, and gives it up with the page', async () => {
+      await queuedUp();
+      net.answer = async ({ op }) => (op === 'leave' ? fails() : new Promise(() => {}));
+      await press('Leave the queue');
+      expect(stage()).toBe('lobby');
+      expect(host.textContent).toContain(QUEUE_STUCK);
+      await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+      expect(count('leave')).toBe(2);
+    });
+  });
+
+  it('opens no table and no queue on a line that has since come back', async () => {
+    let bar = 'waiting';
+    await open(async ({ op }) => {
+      if (bar === 'down') return json(503, {});
+      if (op === 'leave') bar = 'left';
+      if (op === 'join') bar = 'waiting';
+      return json(200, { ok: true, status: op === 'status' && !count('join') ? 'empty' : bar, rating: 1000, offerGhost: true });
+    });
+    await press('Take a stool');
+    bar = 'down';
+    await wait(7_000);
+    expect(host.textContent).toContain(TABLE.offline);
+    bar = 'waiting';
+    await press('Nobody human. Fight a ghost.');
+    expect(host.textContent).toContain(GHOST_NONE);
+    await press('Take a stool');
+    expect(stage()).toBe('queue');
+    expect(host.textContent).not.toContain(TABLE.offline);
   });
 
   // A stool left by a closed tab was dealt a rated match hours later.

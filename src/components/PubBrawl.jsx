@@ -43,6 +43,9 @@ const inPlay = (view) => !!(view?.matchId && view.phase !== 'over');
 // 'claimed' is a stool whose match is being dealt at this moment.
 const seated = (status) => status.status === 'waiting' || status.status === 'claimed';
 const unreachable = () => ({ ok: false, error: 'unreachable' });
+// Nothing came back, or the bar failed with the work perhaps half done: a stool
+// is written before the answer that says so. What it did is not known.
+const lost = (result) => result?.error === 'unreachable' || result?.error === 'server';
 const patiently = (call) => Promise.race([
   call,
   new Promise((resolve) => { setTimeout(() => resolve(unreachable()), GIVE_UP_MS); }),
@@ -106,8 +109,8 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   const done = useRef(new Set());
   const booked = useRef(new Set());
   const knowsLast = useRef(false);
-  // A seat was asked for or given up and no answer came back, so the bar may be
-  // holding one.
+  // A seat was asked for or given up and the answer did not say how it went
+  // (`lost`), so the bar may be holding one.
   const unsure = useRef(false);
   const leaveSent = useRef(null);
   // The request that is out, and how many times the player has walked away from
@@ -448,7 +451,8 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     say('', '');
     deckRef.current.queue = deck?.cards || null;
     const result = await patiently(pvpPost('pvp-queue', { op: 'join', deck: deckIds, name: playerName }));
-    unsure.current = result?.error === 'unreachable';
+    unsure.current = lost(result);
+    if (result?.ok) hear(result);
     if (result?.view && keep(result.view)) return;
     if (result?.ok) {
       setSince(Date.now() - (Number(result.waitMs) || 0));
@@ -465,7 +469,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     hear(null);
     leaveSent.current = patiently(pvpPost('pvp-queue', { op: 'leave' }));
     const result = await leaveSent.current;
-    if (result?.error !== 'unreachable') return;
+    if (!lost(result)) return;
     unsure.current = true;
     say('join', QUEUE_STUCK);
   };
@@ -538,13 +542,14 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     const result = await patiently(pvpPost('pvp-invite', {
       op: 'accept', code: codeFrom(code), deck: deckIds, name: playerName,
     }));
-    unsure.current = result?.error === 'unreachable';
+    unsure.current = lost(result);
     if (result?.view && keep(result.view)) {
+      hear(result);
       setCode('');
       setArrived(false);
     } else {
       // Turned away, so an invite of the player's own is still the deck it was.
-      if (result?.ok === false && result.error !== 'unreachable') deckRef.current.invite = hosting;
+      if (result?.ok === false && !lost(result)) deckRef.current.invite = hosting;
       say('code', acceptNotice(result));
     }
   });
