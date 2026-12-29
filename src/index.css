@@ -1148,9 +1148,11 @@ html[data-screen="battle"] body { overscroll-behavior: none; }
    top but the verdict. So below 1136px, where the corner beside the panel is
    too narrow for a toast, it stands on the panel's foot instead (--result-foot,
    measured there): over the receipt, which scrolls, and clear of the headline
-   and the buttons. It pops in place, as on the battle board. */
+   and the buttons. It pops in place, as on the battle board. Only while the
+   result is the one dialog open: with the replay over it, the foot is the
+   replay's controls and the corner is clear again. */
 @media (max-width: 1135.98px) {
-  :root[data-dialog][data-result]:not([data-screen="battle"]) .toast-viewport {
+  :root[data-dialog="1"][data-result]:not([data-screen="battle"]) .toast-viewport {
     top: auto;
     bottom: var(--result-foot, 5rem);
     left: 50%;
@@ -1159,7 +1161,7 @@ html[data-screen="battle"] body { overscroll-behavior: none; }
     padding: 0 0 0.5rem;
     transform: translateX(-50%);
   }
-  :root[data-dialog][data-result]:not([data-screen="battle"]):not([data-motion="off"]) .toast-viewport > li[data-state] {
+  :root[data-dialog="1"][data-result]:not([data-screen="battle"]):not([data-motion="off"]) .toast-viewport > li[data-state] {
     --tw-enter-translate-y: 0;
     --tw-enter-scale: 0.9;
     --tw-exit-translate-x: 0;

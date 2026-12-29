@@ -230,10 +230,38 @@ test.describe('with larger text', () => {
     const panel = await FIGHTS['a house win with a level-up'](page, { textSize: 'larger' });
     await announce(page);
     await expect(page.locator('.toast-viewport > li').filter({ hasText: 'the bar owes you a drink' })).toBeVisible(SLOW);
-    for (const size of PHONES) {
+    // 1136 is the narrowest window with the toast in the corner, and the panel
+    // and the toast both grow with the text.
+    for (const size of [...PHONES, { width: 1136, height: 768 }]) {
       await page.setViewportSize(size);
       await expectBothEnds(page, panel, `${size.width}x${size.height}, larger text`);
       await page.screenshot({ path: artifactPath(testInfo, 'result-panel', `larger-text-${size.width}x${size.height}.png`) });
     }
+  });
+});
+
+// The replay opens over the result. The announcement's place on the result's
+// foot is the replay's controls, so there it goes back to the corner every
+// other dialog keeps clear.
+test.describe('with the replay open over it', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('an announcement goes to the corner, as over any other dialog', async ({ page }) => {
+    const panel = await FIGHTS['a Nightly'](page);
+    await announce(page);
+    const toast = page.locator('.toast-viewport > li').filter({ hasText: 'the bar owes you a drink' });
+    const middle = () => toast.evaluate((el) => {
+      const { top, bottom } = el.getBoundingClientRect();
+      return (top + bottom) / 2 / window.innerHeight;
+    });
+    await expect(toast).toBeVisible(SLOW);
+    await expect.poll(middle, 'over the result it stands on the foot').toBeGreaterThan(0.5);
+    await panel.getByRole('button', { name: 'Watch it back' }).click();
+    const replay = page.locator('[data-replay-root]');
+    await expect(replay).toBeVisible(SLOW);
+    await expect.poll(middle, 'over the replay it is in the corner').toBeLessThan(0.2);
+    await page.keyboard.press('Escape');
+    await expect(replay).toHaveCount(0);
+    await expect.poll(middle, 'and back on the foot once the replay is shut').toBeGreaterThan(0.5);
   });
 });

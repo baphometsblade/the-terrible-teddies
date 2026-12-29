@@ -15,9 +15,13 @@ const dialogStack = [];
 // see it: index.css moves toasts off the dialog's controls while it is set
 // (they sit above every dialog, and in their usual places a claim's toast
 // covered Close on a phone and the bonus Claim on a desktop). Counted from
-// the stack, so closing one of two stacked dialogs leaves it set.
+// the stack, so closing one of two stacked dialogs leaves it set. Its value is
+// how many are open: a place kept for the toast on one dialog alone (the
+// battle's result) is another dialog's controls once one opens over it.
 const markOpen = () => {
-  document.documentElement.toggleAttribute('data-dialog', dialogStack.length > 0);
+  const { dataset } = document.documentElement;
+  if (dialogStack.length > 0) dataset.dialog = String(dialogStack.length);
+  else delete dataset.dialog;
 };
 
 /**
