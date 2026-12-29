@@ -37,19 +37,29 @@ let starting = false;
 // downloads the SDK and never queues an error to send later.
 let admitted = false;
 
-export function readSentryDsn(env = import.meta.env) {
+// The four build variables this file reads, each by name. Vite puts an object
+// of every VITE_ variable in the bundle wherever import.meta.env is passed
+// whole, and Vercel's hold the commit message (src/utils/envGuard.test.js).
+const buildEnv = () => ({
+  PROD: import.meta.env.PROD,
+  VITE_SENTRY_DSN: import.meta.env.VITE_SENTRY_DSN,
+  VITE_SENTRY_RELEASE: import.meta.env.VITE_SENTRY_RELEASE,
+  VITE_SENTRY_ENVIRONMENT: import.meta.env.VITE_SENTRY_ENVIRONMENT,
+});
+
+export function readSentryDsn(env = buildEnv()) {
   const raw = String(env?.VITE_SENTRY_DSN ?? '').trim();
   return DSN_RE.test(raw) ? raw : '';
 }
 
 // Release and environment are baked in by vite.config.js from Vercel's build
 // variables (the commit SHA, and production / preview).
-export const sentryRelease = (env = import.meta.env) => String(env?.VITE_SENTRY_RELEASE ?? '').trim() || undefined;
-export const sentryEnvironment = (env = import.meta.env) => String(env?.VITE_SENTRY_ENVIRONMENT ?? '').trim() || 'production';
+export const sentryRelease = (env = buildEnv()) => String(env?.VITE_SENTRY_RELEASE ?? '').trim() || undefined;
+export const sentryEnvironment = (env = buildEnv()) => String(env?.VITE_SENTRY_ENVIRONMENT ?? '').trim() || 'production';
 
 // Monitoring runs in production builds only: dev and the test suites never
 // report, whatever the env holds.
-export const sentryEnabled = (env = import.meta.env) => Boolean(env?.PROD) && Boolean(readSentryDsn(env));
+export const sentryEnabled = (env = buildEnv()) => Boolean(env?.PROD) && Boolean(readSentryDsn(env));
 
 // Performance traces: one visit in twenty, and only while analytics are
 // allowed. The Privacy page derives its "one visit in N" from this number.
@@ -173,7 +183,7 @@ function start(env, load) {
 // else calls it: a call from anywhere else would admit a device the door has
 // not. `env` and `load` are for tests, which pass their own `load` so a missing
 // DSN can be shown never to fetch the SDK. Production uses the defaults.
-export function initializeSentry(env = import.meta.env, load = loadSdk) {
+export function initializeSentry(env = buildEnv(), load = loadSdk) {
   admitted = true;
   start(env, load);
 }
@@ -189,7 +199,7 @@ export function captureSentry(error, context) {
       return;
     }
     if (queue.length < MAX_QUEUE) queue.push([error, context]);
-    start(import.meta.env, loadSdk);
+    start(buildEnv(), loadSdk);
   } catch (err) {
     console.error('Failed to report an error:', err);
   }

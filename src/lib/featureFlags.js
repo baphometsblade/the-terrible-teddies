@@ -50,13 +50,17 @@ export function flagEnabled(key, fallback = false) {
   return flags[key] === true;
 }
 
+// Plain http is for a Supabase stack on this machine. To anywhere else the
+// answer could be changed on its way.
+const SERVER_URL = /^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$))/i;
+
 // A REST read, not the Supabase client. Importing that client pulls
 // supabase-js into the age-gate entry, and the landing only needs this
 // table. The key is the public anon key Vite already inlines.
 export function featureFlagRequest(supabaseUrl, anonKey, columns = 'key,enabled') {
   const url = String(supabaseUrl || '').trim().replace(/\/$/, '');
   const key = String(anonKey || '').trim();
-  if (!/^https:\/\//i.test(url) || !key) return null;
+  if (!SERVER_URL.test(url) || !key) return null;
   return {
     href: `${url}/rest/v1/feature_flags?select=${encodeURIComponent(columns)}`,
     headers: {
@@ -67,12 +71,7 @@ export function featureFlagRequest(supabaseUrl, anonKey, columns = 'key,enabled'
   };
 }
 
-function fetchFlags() {
-  const req = featureFlagRequest(
-    import.meta.env.VITE_SUPABASE_URL,
-    import.meta.env.VITE_SUPABASE_ANON_KEY,
-  );
-  if (!req) return Promise.resolve({ data: null, error: { message: 'not configured', status: 0 } });
+function fetchFlags(req) {
   return fetch(req.href, { headers: req.headers }).then(async (res) => {
     if (!res.ok) return { data: null, error: { message: `HTTP ${res.status}`, status: res.status } };
     return { data: await res.json(), error: null };
@@ -82,9 +81,16 @@ function fetchFlags() {
 export function loadFeatureFlags(client) {
   if (loaded) return Promise.resolve(cache || {});
   if (inflight) return inflight;
+  const req = featureFlagRequest(
+    import.meta.env.VITE_SUPABASE_URL,
+    import.meta.env.VITE_SUPABASE_ANON_KEY,
+  );
+  // A build with no server has nobody to ask, which is not a server that has
+  // stopped answering.
+  if (!client && !req) return Promise.resolve(readCachedFlags());
   const read = client
     ? () => client.from('feature_flags').select('key, enabled')
-    : fetchFlags;
+    : () => fetchFlags(req);
   inflight = withRetry(
     read,
     { onFailure: noteFailure },

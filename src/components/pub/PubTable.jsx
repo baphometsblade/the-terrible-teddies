@@ -262,7 +262,7 @@ export default function PubTable({
       data-turn={yours ? 'yours' : 'theirs'}
       data-pub-table=""
       onKeyDown={onKeyDown}
-      className="game-surface fixed inset-0 z-10 mx-auto flex w-full max-w-[70rem] flex-col gap-1.5 px-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pl-[calc(0.5rem+env(safe-area-inset-left))] pr-[calc(0.5rem+env(safe-area-inset-right))] pt-[calc(1rem+env(safe-area-inset-top))] sm:gap-2 md:px-4 md:pb-[calc(0.75rem+env(safe-area-inset-bottom))]"
+      className="game-surface fixed inset-0 z-10 mx-auto flex w-full max-w-[70rem] flex-col gap-1.5 px-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pl-[calc(0.5rem+env(safe-area-inset-left))] pr-[calc(0.5rem+env(safe-area-inset-right))] pt-[calc(1rem+var(--top-room))] sm:gap-2 md:px-4 md:pb-[calc(0.75rem+env(safe-area-inset-bottom))]"
     >
       <div className="rotate-hint">
         <RotateCw aria-hidden="true" className="h-8 w-8 text-brass-300" strokeWidth={2} />

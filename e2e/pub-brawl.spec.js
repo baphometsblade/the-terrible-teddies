@@ -415,6 +415,40 @@ for (const viewport of SIZES) {
   });
 }
 
+// The line that says the server is not answering lies across the top, where the
+// rival's rail and "← Menu" are. The table starts below it.
+for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 664 }]) {
+  test(`the table makes room for the outage line at ${viewport.width}x${viewport.height}`, async ({ browser }) => {
+    test.skip(!!process.env.E2E_PREVIEW, 'reaches into the health module from /src');
+    const bar = room({ seed: 21 });
+    const page = await seat(browser, bar, { viewport });
+    await enterPub(page);
+    await button(page, 'Take a stool').click();
+    await stage(page, 'queue');
+    bar.handle(B, 'pvp-queue', { op: 'join', deck: HOUSE_DECK });
+    await button(page, 'Keep the hand').click(SLOW);
+    await expect.poll(() => bar.view(A).mulliganDone).toBe(true);
+    bar.move(B, { type: 'mulligan', toss: [] });
+    untilSwing(bar);
+    await expect(page.locator('[data-lit="ready"]').first()).toBeVisible(SLOW);
+    await page.evaluate(async () => {
+      const health = await import('/src/lib/supabaseHealth.js');
+      health.noteFailure();
+      health.noteFailure();
+    });
+    const line = page.getByRole('status').filter({ hasText: "The club's books aren't answering" });
+    await expect(line).toBeVisible();
+    await expect.poll(() => line.evaluate((el) => {
+      const foot = el.getBoundingClientRect().bottom;
+      return [...document.querySelectorAll('button, [data-pub-foe], [data-pub-table] li')]
+        .filter((on) => !el.contains(on) && on.getClientRects().length)
+        .filter((on) => { const r = on.getBoundingClientRect(); return r.top < foot || r.bottom > window.innerHeight + 1; })
+        .map((on) => on.getAttribute('aria-label') || on.textContent.slice(0, 40));
+    }), { message: 'under the line, or pushed off the screen' }).toEqual([]);
+    await page.context().close();
+  });
+}
+
 // Leaving the pub drops the invite the player arrived with. A ghost fight is a
 // way out too, and used to leave the old code waiting in the field.
 test('an invite link\'s code is gone from the pub after a ghost fight', async ({ page }) => {

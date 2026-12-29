@@ -18,17 +18,21 @@ const ESCAPE = {
 export const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ESCAPE[ch]);
 
 /**
- * @param {{ code?: string, name?: string|null, tier?: string|null }} page
+ * `gone` is for a code with no deck behind it: taken off the bar, or not a
+ * whole code. The page then says so and leads to the front door.
+ *
+ * @param {{ code?: string, name?: string|null, tier?: string|null, gone?: boolean }} page
  * @returns {string}
  */
-export function renderDuelPage({ code = '', name = null, tier = null } = {}) {
-  const safeCode = /^[0-9a-f]{10}$/i.test(code) ? code.toLowerCase() : '';
+export function renderDuelPage({ code = '', name = null, tier = null, gone = false } = {}) {
+  const safeCode = !gone && /^[0-9a-f]{10}$/i.test(code) ? code.toLowerCase() : '';
   const who = name ? String(name) : 'Someone';
   const rung = tier ? String(tier) : '';
-  const title = 'A deck was left out';
-  const description = rung
+  const title = gone ? 'No deck at this link' : 'A deck was left out';
+  let description = rung
     ? `${who} left a deck on the bar. ${rung}. Your move.`
     : `${who} left a deck on the bar. Your move.`;
+  if (gone) description = 'The deck is off the bar, or the link was cut short.';
   // Preview tags always name the public site, not whatever host rendered them.
   const image = `${PUBLIC_ORIGIN}${OG_IMAGE.path}`;
   const play = safeCode ? `/?duel=${safeCode}` : '/';
@@ -64,7 +68,7 @@ ${canonical ? `<meta property="og:url" content="${escapeHtml(canonical)}">` : ''
   <h1>${title}</h1>
   <p>${escapeHtml(description)}</p>
   <p>18+. The filth stays inside, where it belongs.</p>
-  <a href="${escapeHtml(play)}" rel="noreferrer">Your move</a>
+  <a href="${escapeHtml(play)}" rel="noreferrer">${gone ? 'Back to the bar' : 'Your move'}</a>
 </main>
 </body>
 </html>

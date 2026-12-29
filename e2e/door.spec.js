@@ -543,6 +543,27 @@ test.describe('a device that has passed', () => {
   });
 });
 
+test.describe('what a device at the door downloads', () => {
+  // The game is five times the size of the door, and on a phone's connection
+  // the two shared the line while the player looked at a loading screen.
+  test('is the door first, and the game behind it once the door is here', async ({ page }) => {
+    const game = [];
+    page.on('request', (r) => { if (/GameShell|\/App\.jsx/.test(r.url())) game.push(new URL(r.url()).pathname); });
+    let release;
+    const held = new Promise((go) => { release = go; });
+    await page.route('**/components/TheDoor.jsx*', async (route) => { await held; await route.continue(); });
+    await stubSupabase(page);
+    // A shortcut from the home screen, which skips the front page.
+    await page.goto('/?action=battle');
+    await expect(page.getByRole('heading', { name: /Loading/ })).toBeVisible(SLOW);
+    await page.waitForTimeout(500);
+    expect(game).toEqual([]);
+    release();
+    await expect(page.getByRole('heading', { name: 'ID.', level: 1 })).toBeVisible(SLOW);
+    await expect.poll(() => game.some((p) => p.endsWith('/GameShell.jsx')) && game.some((p) => p.endsWith('/App.jsx')), SLOW).toBe(true);
+  });
+});
+
 test.describe('a device that was turned away', () => {
   // The turning away is drawn by the static gate: a declined device fetches
   // neither the door's chunk nor Bruno's art, and a chunk that cannot arrive

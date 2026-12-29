@@ -91,6 +91,10 @@
     --bar-magenta: theme("colors.neon.pink.glow");
     --bar-cyan: theme("colors.neon.teal.glow");
   }
+  /* What lies across the top of a page: the phone's status bar where the game
+     is installed, nothing elsewhere. BackendNotice writes its own height here
+     while it is up (src/lib/safeArea.js). */
+  :root { --top-room: env(safe-area-inset-top, 0px); }
   body {
     @apply bg-night-900 text-plush-100;
   }
@@ -1547,6 +1551,16 @@ html[data-consent="open"] .auth-frame {
   /* Set by ConsentNotice when the frame's bottom edge would cut a control. */
   height: var(--auth-fit, calc(100vh - var(--consent-bar, 11rem)));
   height: var(--auth-fit, calc(100dvh - var(--consent-bar, 11rem)));
+}
+
+/* The outage line across the top (BackendNotice). The other screens start
+   below it by their own padding; the sign-in frame's is a utility that knows
+   no inset, so it takes the room here, while the line is up. Over the cookie
+   bar that frame scrolls inside itself, under the line, so the browser is told
+   where the top is: Tab once put the email field's focus out of sight. */
+html[data-outage="open"] .auth-frame {
+  padding-top: calc(var(--top-room) + 1rem);
+  scroll-padding-top: var(--top-room);
 }
 
 /* Text size. Only the root font size moves, and only when the player asks:

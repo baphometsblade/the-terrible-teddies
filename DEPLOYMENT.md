@@ -2218,7 +2218,9 @@ transaction); unset, they offer none.
 `vercel.json` serves `/assets/` for a year as immutable (the file names carry a
 hash) and serves the page itself (`/` and `/index.html`) and the service worker
 (`/sw.js`) `no-cache`, so a returning visitor's next page load fetches the new
-bundle and only a tab that was already open keeps the old one (part A). The build
+bundle and only a tab that was already open keeps the old one (part A). A name
+under `/assets/`, `/cards/` or `/sounds/` that the deploy does not hold is answered
+by `api/missing-asset.js` (404, never stored). The build
 fails when the age-gate entry chunk is over its gzip budget (`docs/LOCAL_CI.md`,
 "What the build checks"), so a deploy cannot ship a heavier first paint than the
 budget allows.

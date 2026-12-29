@@ -13,6 +13,7 @@ import {
 import { ARRIVALS } from './arrival';
 import { PATREON_SURFACES, PATREON_URL, patreonHref } from './patreon';
 import { flagEnabled, featureFlagRequest, loadFeatureFlags, parseFlagRows, resetFlagsForTests } from './featureFlags';
+import { outageActive, resetHealthForTests } from './supabaseHealth';
 import { accountActionMessage, clearLocalAccount, isExportPayload } from './accountData';
 import { readSentryDsn } from './sentry';
 import { scrubSentryEvent } from './sentryScrub';
@@ -278,6 +279,34 @@ describe('feature flags', () => {
     expect(featureFlagRequest('https://example.supabase.co', '')).toBeNull();
     const source = readFileSync(resolve(process.cwd(), 'src/lib/featureFlags.js'), 'utf8');
     expect(source).not.toMatch(/supabaseClient/);
+  });
+
+  it('takes plain http from this machine only', () => {
+    for (const url of ['http://localhost:54321', 'http://127.0.0.1:54321/', 'http://localhost']) {
+      expect(featureFlagRequest(url, 'k')?.href, url).toBe(`${url.replace(/\/$/, '')}/rest/v1/feature_flags?select=key%2Cenabled`);
+    }
+    for (const url of ['http://example.supabase.co', 'http://localhost.example.com', 'http://localhost:1@example.com', 'http://127.0.0.1.example.com', 'ftp://localhost']) {
+      expect(featureFlagRequest(url, 'k'), url).toBeNull();
+    }
+  });
+
+  // A build with no address has nobody to ask. It was counted as two failures
+  // to answer, and the game told the player that the club's books were down.
+  it('does not call a build with no server an outage', async () => {
+    resetHealthForTests();
+    vi.stubEnv('VITE_SUPABASE_URL', '');
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', '');
+    const asked = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
+    localStorage.setItem('terrible-teddies-flags', JSON.stringify({ public_landing: false }));
+    try {
+      expect(await loadFeatureFlags()).toEqual({ public_landing: false });
+      expect(asked).not.toHaveBeenCalled();
+      expect(outageActive()).toBe(false);
+    } finally {
+      asked.mockRestore();
+      vi.unstubAllEnvs();
+      resetHealthForTests();
+    }
   });
 });
 

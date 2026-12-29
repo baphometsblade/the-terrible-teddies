@@ -820,7 +820,12 @@ take a deck down yet. Yours is still on the bar."
 The pages that print a dare link or a watch link, `/duel/<code>`
 (`api/duel.js`) and `/slip/<id>` (`api/slip.js`), answer with
 `Cache-Control: public, max-age=60`. A cache that honours it can keep showing a
-pulled deck, or a link that is already dead, for up to a minute.
+pulled deck, or a link that is already dead, for up to a minute. After that a
+code with no deck, an id with no slip (and no shared night) and a link that was
+cut short are a 404 page that says there is nothing at the link and leads to the
+front door. The database gets 2.5 seconds: past that, or when it refuses, the
+page goes out in its general form ("Someone left a deck on the bar.") and is kept
+for ten seconds only.
 
 ### Linked handles: who can see them
 

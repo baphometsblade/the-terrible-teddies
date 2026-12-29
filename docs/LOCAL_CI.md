@@ -6,9 +6,11 @@ reimplement those commands: every job calls the same script with `--step`
 (for example `bash scripts/ci-local.sh --no-install --step lint`). A laptop
 and GitHub therefore run the exact same lint, typecheck, build, unit, e2e,
 e2e-prod, migrations, and lighthouse steps. The workflow runs on pull
-requests to `main` and on pushes to it; its jobs are `build` (Node 20.x and
-22.x: install, lint, typecheck, build, unit), `e2e`, `e2e-prod`, `migrations`
-and `lighthouse`. A new push cancels a superseded run on the same ref.
+requests to `main` and on pushes to it; its jobs are `build` (install, lint,
+typecheck, build, unit), `e2e`, `e2e-prod`, `migrations` and `lighthouse`, on
+Node 24.x, the major `package.json`'s engines names. A laptop runs whatever Node
+it has, and the script prints which, so a pass on another major is not a pass on
+that one. A new push cancels a superseded run on the same ref.
 
 The same rule applies to Supabase deploys. `.github/workflows/deploy-supabase.yml`
 calls `scripts/deploy-supabase.sh` (`npm run deploy:supabase`): job `migrate`
@@ -152,11 +154,17 @@ and needs a clean production preview. GitHub still runs that job via
 Besides compiling, `npm run build` holds the age-gate entry to a budget. The
 entry is the script `index.html` loads, and its budget is `ENTRY_GZIP_BUDGET`,
 18 KiB gzipped (`src/lib/entryBudget.js`). `entryBudgetPlugin` in
-`vite.config.js` measures it as the bundle is written and fails the build over
+`vite.config.js` measures the file once it is written and fails the build over
 it, so a change that is clean for lint, typecheck and the unit suite but drags
 the account client or the game back into `src/main.jsx` is stopped here, not in
 a player's first paint. `node scripts/check-entry-budget.mjs` reads the same
 number out of a finished `dist/`.
+
+The `build` step also builds as Vercel does. Vercel sets
+`VITE_VERCEL_GIT_COMMIT_MESSAGE`, and Vite inlines every `VITE_` variable for
+code that passes `import.meta.env` around whole, so the step sets a random
+2,048-character message (with placeholder Sentry and push keys where none are
+set) and fails, naming the file, if anything in `dist/` holds it.
 
 The entry stays small because the door's scene, the legal pages, `GameShell`
 (the account provider and the notices around the game) and `App` are lazy

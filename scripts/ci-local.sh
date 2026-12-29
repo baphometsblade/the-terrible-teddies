@@ -283,6 +283,24 @@ install_playwright_chromium() {
   BROWSERS_READY=1
 }
 
+# The build as Vercel makes it. Vercel hands a Vite project the commit message
+# as a VITE_ variable, up to 2,048 characters, and Vite puts every VITE_
+# variable in the bundle for code that reads import.meta.env whole. That has to
+# pass the entry budget with the optional services switched on, and the message
+# must be in no file a browser is served. Random, so gzip cannot hide its size.
+run_build() {
+  local message=""
+  message="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(1536).toString("base64"))')" || return 1
+  VITE_VERCEL_GIT_COMMIT_MESSAGE="$message" \
+    VITE_SENTRY_DSN="${VITE_SENTRY_DSN:-https://0123456789abcdef0123456789abcdef@o0.ingest.us.sentry.io/1}" \
+    VITE_VAPID_PUBLIC_KEY="${VITE_VAPID_PUBLIC_KEY:-ci-placeholder-public-key}" \
+    npm run build --if-present || return 1
+  if grep -rlF "$(printf '%.64s' "$message")" dist >&2; then
+    echo "The commit message is in the file(s) above. Read import.meta.env by name, never whole." >&2
+    return 1
+  fi
+}
+
 run_e2e_prod() {
   echo "Building production bundle with test Supabase credentials (same as the e2e-prod job)."
   VITE_SUPABASE_URL=https://testproject.supabase.co \
@@ -381,7 +399,7 @@ invoke_step() {
       ensure_node_modules && npm run typecheck
       ;;
     build)
-      ensure_node_modules && npm run build --if-present
+      ensure_node_modules && run_build
       ;;
     unit)
       ensure_node_modules && npm test

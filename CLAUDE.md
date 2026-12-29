@@ -90,7 +90,8 @@ class naming a shade the palette lacks generates no CSS and no error),
 `csp.test.js` (vercel.json's script-src hash must match index.html's one
 inline script, or the loader never leaves), `cacheHeaders.test.js` (the
 document and the service worker are `no-cache`, hashed assets are immutable,
-and nothing whose name is not hashed is), `migrations.test.js` +
+nothing whose name is not hashed is, and a missing file is a 404 nobody keeps),
+`migrations.test.js` +
 `scripts/check-migrations.sh` (the SQL must apply to a real Postgres and the
 security properties must hold), `stubs/supabase-stubs.test.js`,
 `stubs/realtimeChunks.test.js` and `lib/entryBudget.test.js` (see Code
@@ -213,12 +214,15 @@ lists it in `completedAchievements`.
 
 CI (`.github/workflows/node.js.yml`, on every push to and pull request against
 `main`) calls `scripts/ci-local.sh --step <name>` once per step it runs, so a
-laptop and GitHub run the same commands: the `build` job (Node 20 and 22) runs
+laptop and GitHub run the same commands: the `build` job runs
 install, lint, typecheck, build and unit that way; `e2e`, `e2e-prod` and
 `lighthouse` run install and then their own step; `migrations` is that step
 alone. `e2e-prod` reruns the smoke spec against a real `vite preview` of `dist/`
 (a prod-only break — chunking, minification, a stale CSP hash — is invisible to
-the dev-server run).
+the dev-server run). **One Node, everywhere**: package.json's `engines` names a
+single major (24.x), because Vercel builds the site and runs `api/` on the newest
+one a range allows. The CI jobs, `netlify.toml` and the documents name the same
+one, held by `src/utils/nodeVersion.test.js`: move them together.
 
 `migrations` replays every SQL file against a postgres:16
 service container and asserts the resulting grants, then runs
@@ -552,7 +556,11 @@ behind the door, and none of them is on the landing's or the door's first paint
 door. The hero (wordmark, line, button, an empty table) is in the entry chunk;
 the drawn fight on the table, the three steps, what is in the box and the second
 way in are the lazy `landing/LandingTour.js`, which lands in room kept for it so
-nothing moves, and the page is whole without it. Its bears are drawn
+nothing moves, and the page is whole without it. Once that has come and the
+browser is idle, or as the button is pressed or focused, the page fetches the
+door's chunk (`warmTheDoor`) and nothing behind it, so the press opens the door
+and not a loading screen (a tour that never came warms nothing: a browser that
+remembers a failed import would have no door left to show). Its bears are drawn
 (`landing/bears.jsx`), never card art, and it names three cards only, picked
 because their names are clean (`CAST` in `landing/copy.js`; `landing.test.js` fails
 on a fourth). Its title never
@@ -564,7 +572,8 @@ there for a device that has not answered it, unless the `public_landing` flag is
 off (`feature_flags`, readable by clients and cached; a missing table or row
 means on; it is read with a plain `fetch` of the REST endpoint and the anon key,
 `featureFlagRequest` in `src/lib/featureFlags.js`, so that the landing does not
-load supabase-js) or the visit is a shortcut (`?action=`) or a recovery link
+load supabase-js; plain http only from `localhost` or `127.0.0.1`, and a build
+with no server address asks nobody and does not count as an outage) or the visit is a shortcut (`?action=`) or a recovery link
 (`showPublicLanding`, `src/lib/publicPaths.js`). `ConsentNotice` asks the cookie
 question once per device (`terrible-teddies-consent`, `src/lib/consent.js`:
 anything unreadable is "not yet", never a yes) and leaves analytics off until
@@ -662,7 +671,7 @@ now, and the door carries its own.
   run, because `ErrorBoundary` sits outside the door and a device that was
   turned away would otherwise report itself. What it does *not* hold back: the
   account client and the game's code. `GameShell`, the `supabase` chunk it
-  imports and `App` are fetched while the door is up, and at once for a device
+  imports and `App` are fetched once the door is here, and at once for a device
   that has passed, so supabase-js restores or refreshes a stored session at
   import then, before the answer. `?action=` and a password-recovery link
   survive the door (authLanding and supabase-js read the address at module load;
@@ -670,14 +679,17 @@ now, and the door carries its own.
   still shows the set-password panel). The crash screen's "Clear Data" keeps
   the door record (`ErrorBoundary.handleClearData`).
 - **The shell and the game are two chunks behind the gate, fetched together.**
-  While the door is up (state `ask`, never under test) DoorGate starts fetching
-  `GameShell` and `App` (`warmTheGame`), so both are usually parsed before the
+  At the door (state `ask`, never under test) DoorGate starts fetching
+  `GameShell` and `App` (`warmTheGame`) as soon as the door's own chunk has
+  settled, never beside it, so both are usually parsed before the
   swing ends; a stored pass starts the same two fetches as DoorGate itself is
   evaluated (not under test either). The shell still renders `App` itself, but
   left to ask for it only then, the answer at the door waited on a second round
   trip (`e2e/door.spec.js`, "no ceremony at all", holds the hand-over to 700 ms).
   A declined device fetches none of the door, the shell and the game, and the
-  public landing, which stands in front of all of this, fetches none of them.
+  public landing, which stands in front of all of this, fetches the door alone.
+  DoorGate draws a door it already holds directly (`doorInHand`): `React.lazy` is
+  a tick behind even then, and that tick is a loading screen.
 - **SFW until let in.** DoorGate sets `html[data-content]` before its children
   render (`contentMode`): `nsfw` only for a pass, `sfw` for the landing, the
   swing, a decline, the legal pages and the staff desk. While it is `sfw`
@@ -754,6 +766,16 @@ clear of itself through `src/lib/keepClear.js` — never page-level
 `scroll-padding`, which also moved the page for the sticky chrome's own
 controls.
 
+A screen's top edge is `var(--top-room)`, not the inset itself: index.css sets it
+to `env(safe-area-inset-top)`, and `BackendNotice`, the outage line across the top
+of the page, writes its measured height there while it is up, so "← Menu" and the
+menu's header start below it instead of under it. **A new control at the top of a
+screen is placed from `--top-room`.** Two things are not: a dialog's scrim, which
+opens over the line, and the battle board, which is played without it (as without
+the cookie bar), because at 375x553 its rows are already as small as they go. The
+Pub Brawl table has the room and gives it. `OfflineNotice` sits at the foot and
+takes no taps. `e2e/platform.spec.js` and `pub-brawl.spec.js` hold all of it.
+
 The manifest's shortcuts arrive as `?action=battle|shop|rewards`, and a ping's
 tap as `?social=room` (App reads and strips both once signed in: `settledAddress`
 in `src/lib/arrival.js` takes out every word the app has acted on and keeps the
@@ -776,7 +798,21 @@ connection had only dropped, into the browser's offline page, and was taken out
 for this.) `ErrorBoundary`'s Try Again cannot recover a failed lazy import. The
 document itself is never cached (`/` and `/index.html` are `no-cache` in
 `vercel.json`, which `cacheHeaders.test.js` holds, and in `netlify.toml`), so a
-reload after a deploy asks for the new chunk names.
+reload after a deploy asks for the new chunk names. A header rule sees the
+address, not the status, so a missing `/assets`, `/cards` or `/sounds` file would
+go out with that folder's cache time, a year for a hashed name. The last rewrite in
+`vercel.json` sends it to `api/missing-asset.js` instead (404, `no-store`; a file
+that exists is served before any rewrite, and a function's own `Cache-Control`
+wins): keep it last. The Netlify preview has no such function, so `/assets` has no
+cache rule there.
+
+**No network at all.** `public/sw.js` answers a navigation that cannot reach the
+site with its own page (200, `no-store`, nothing cached), drawn at the address that
+was asked for. It reloads that address, never `/`: a friend's link or a dare
+opened with no signal has to survive. It does so by its button, on the `online`
+event, and when the site answers the `HEAD` it sends every 5 s while in view,
+because a weak signal never raises that event (`src/swOffline.test.js`, and
+`house-preview.spec.js` with a real worker).
 
 **A ping's tap.** `public/sw.js` answers `notificationclick` by posting
 `{ type: 'open-url', url }` to the first open window and focusing it, and opens a
@@ -2126,6 +2162,13 @@ authenticated only, and an anon bearer is a 401.
   bar" in `SocialHouse`, a two-press button (armed for 6 s) with the double-tap
   and key-repeat guards; against an old server it says "This server cannot take
   a deck down yet. Yours is still on the bar."
+- **The pages a shared link opens** (`/duel/<code>` and `/slip/<id>`:
+  `api/duel.js` and `api/slip.js`, drawn by `duelPage.js` and `slipPage.js` in
+  `src/lib/social/`) tell three answers apart: found; gone (no row, or half a
+  code), a 404 that says there is nothing at the link; and no answer, the general
+  page. The database gets 2.5 s (`PREVIEW_WAIT_MS`), because a person looks at a
+  blank tab until then. `sharePages.test.js` calls both handlers; it is in `src/`
+  because the host publishes every file in `api/` as a function.
 - **Who sees a linked handle** (`20261212150200`). A pal sees both the Discord and
   X handle (`list_friends`, `find_players`); a stranger sees a Discord handle only
   by typing all of it into `find_players` (exact, case folded, 2 to 32
@@ -2346,20 +2389,26 @@ its way. `index.html` preloads one chunk, `react`: `modulePreloadDeps` in
 preload list drops the `sentry`, `web-vitals` and `webVitals` chunks (all fetched
 on demand) and keeps the rest, so the shell's `supabase` chunk still starts with
 the shell. A device with no answer at the door starts fetching the shell and the
-game while the door is on screen (`DoorGate`, `warmTheGame`, state `ask`, not
+game once the door's chunk is here (`DoorGate`, `warmTheGame`, state `ask`, not
 under test); a stored pass starts the same two fetches as `DoorGate` is
 evaluated (not under test either), so both are requested at once and
 `BootScreen` covers the wait; a declined device fetches none of the door, the
-shell and the game, and the public landing fetches none of them, since the shell
-once delayed its first paint. The door asks for `App` as well as the shell
+shell and the game, and the public landing fetches only the door, once it is idle
+(`public-meta.spec.js`), since the shell once delayed its first paint. The door asks for `App` as well as the shell
 because, left to the shell, the game was a second round trip behind the answer
 at the door; with both asked for from the entry, the modules the two share (the
 account hook, `useSupabaseAuth.js`, among them) are a chunk of their own,
 `useSupabaseAuth` (see Where it stands). The entry carries a budget:
 `ENTRY_GZIP_BUDGET` in `src/lib/entryBudget.js` is 18 KiB gzipped, and
 `entryBudgetPlugin` in `vite.config.js` fails `npm run build` when the entry
-chunk is over it (`node scripts/check-entry-budget.mjs` reads the same number out
-of a finished `dist/`). `src/components/ui/coin.test.js` pins the split by
+file as written is over it (`node scripts/check-entry-budget.mjs` reads the same
+number out of a finished `dist/`). **Read a build variable by its name**
+(`import.meta.env.VITE_X`), never pass `import.meta.env` whole: Vite then puts
+every `VITE_` variable of the build machine in the bundle, and Vercel's include
+the commit message, which is public there and once took the entry over its budget.
+`envGuard.test.js` scans `src/` for it, and the CI build step builds with a
+2,048-character message and fails if a file in `dist/` holds it.
+`src/components/ui/coin.test.js` pins the split by
 walking static imports: from `main.jsx` it must not reach App, `GameShell`, the
 store, the menu, `productEvents`, `utils/supabaseClient.js` or
 `integrations/supabase/auth.jsx`, nor the Sentry or PostHog SDKs, nor
@@ -2525,8 +2574,7 @@ with the account client in it) are not comparable.
 package.json's `overrides` holds one of them down: jsdom 25 asks for parse5 7,
 whose denial of service on malformed text (GHSA-wp8c-jm64-5g84) is fixed only
 in 8.1.1, so parse5 is pinned to 8 for it. jsdom 31 carries the fix itself but
-drops Node 20, which CI still runs, and breaks three tests; drop the override
-when the project moves there. Before treating a new advisory as player-facing, check
+breaks three tests; drop the override when the project moves there. Before treating a new advisory as player-facing, check
 whether it reaches `dist/`: dompurify and fflate looked like they did, arriving
 through posthog-js, but no emitted chunk contains either. Not reaching `dist/`
 is not the same as harmless, though: Vite before 7.3.8 let anyone who could
@@ -2948,7 +2996,8 @@ a missing secret only logs the warning `pvp cron vault secrets missing`.
 `src/utils/envGuard.test.js` holds the tracked `.env` to public keys: no
 credential shapes, and a variable whose name says it is a secret may have no
 value even as a placeholder; its failure names the file, line and rule, never
-the value. `.gitignore` also excludes `supabase/.temp/`, `supabase/.branches/`
+the value. It also fails source that reads `import.meta.env` whole (see Code
+Splitting). `.gitignore` also excludes `supabase/.temp/`, `supabase/.branches/`
 and `*.pem`, `*.key` and `*.p12`. Keys in `.env`'s earlier history belong to an
 older Supabase project this repository no longer uses (whether it still exists
 is for the owner to check); rotating or deleting it is the owner's job, a key
