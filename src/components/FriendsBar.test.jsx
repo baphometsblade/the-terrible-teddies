@@ -1,4 +1,4 @@
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -95,8 +95,19 @@ const flush = async () => {
     await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0); }); });
   }
 };
+// The bar says what it did through the ladder's own line (SocialHouse, which
+// draws it outside the part that scrolls). This is that line.
+const Ladder = () => {
+  const [notice, setNotice] = useState(null);
+  return (
+    <>
+      {notice && <p role="status">{notice}</p>}
+      <FriendsBar onStartBrawl={() => {}} setNotice={setNotice} />
+    </>
+  );
+};
 const open = async () => {
-  await act(async () => { root.render(<FriendsBar onStartBrawl={() => {}} />); });
+  await act(async () => { root.render(<Ladder />); });
   await flush();
 };
 const paragraphs = () => [...host.querySelectorAll('p')].map((p) => p.textContent.trim());

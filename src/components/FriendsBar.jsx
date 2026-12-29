@@ -89,7 +89,9 @@ const QrCode = ({ text }) => {
   );
 };
 
-const FriendsBar = ({ onStartBrawl }) => {
+// What a press came to is said through the ladder's own line (SocialHouse):
+// `setNotice`.
+const FriendsBar = ({ onStartBrawl, setNotice }) => {
   const [ready, setReady] = useState(false);
   const [closed, setClosed] = useState(false);
   const [friends, setFriends] = useState([]);
@@ -104,7 +106,6 @@ const FriendsBar = ({ onStartBrawl }) => {
   const [found, setFound] = useState([]);
   const [invite, setInvite] = useState('');
   const [profile, setProfile] = useState(null);
-  const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   // Whether the server keeps a linked handle from a stranger's search. Not
   // assumed: the client deploys before the migration that does it, so the line
@@ -308,7 +309,6 @@ const FriendsBar = ({ onStartBrawl }) => {
   return (
     <section aria-labelledby="pals-heading" className="space-y-4">
       <h3 id="pals-heading" className="label-caps text-plush-300">Pals</h3>
-      {notice && <p role="status" className="text-sm text-plush-200">{notice}</p>}
 
       <div className="flex flex-wrap items-center gap-2">
         <button
@@ -571,11 +571,10 @@ const FriendsBar = ({ onStartBrawl }) => {
               {armed ? 'Press again to block' : 'Block'}
             </button>
           </div>
-          {/* What the first press says, for a screen reader. Not the notice at
-              the top of the panel: a line that appears up there moves this
-              button down the page, where a browser that does not anchor the
-              scroll puts "Stand up" under the finger that was about to press
-              Block again. This one takes no room. */}
+          {/* What the first press says, for a screen reader. Not the notice
+              above the panel: a line that appears up there can move this
+              button down the page, and put "Stand up" under the finger that
+              was about to press Block again. This one takes no room. */}
           <span className="sr-only" aria-live="polite" aria-atomic="true">
             {armed ? blockAsk(safeName(profile.username, 'this player'), blocked !== null) : ''}
           </span>

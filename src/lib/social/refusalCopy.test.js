@@ -30,6 +30,7 @@ const ASKS = {
   forfeit: ['forfeit_open_match'],
   'ladder-queue': ['draw_ghost'],
   'ladder-challenge': ['open_challenge', 'challenge_friend'],
+  referral: ['redeem_referral'],
   invite: ['redeem_friend_invite'],
 };
 

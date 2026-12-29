@@ -23,8 +23,13 @@ vi.mock('@/lib/social/client', () => ({
   slipUrl: vi.fn(() => ''),
   challengeFriend: vi.fn(),
 }));
-// The room has its own server calls and its own tests.
-vi.mock('@/components/SocialRoom', () => ({ default: () => null }));
+// The room has its own server calls and its own tests. This one only answers a
+// press, as the real one does, through the line the ladder lends it.
+vi.mock('@/components/SocialRoom', () => ({
+  default: ({ setNotice }) => (
+    <button type="button" onClick={() => setNotice('That is not a code.')}>Ask the room</button>
+  ),
+}));
 vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
 
 import SocialHouse from './SocialHouse';
@@ -134,7 +139,9 @@ const textOf = (blob) => new Promise((resolve) => {
   reader.onload = () => resolve(reader.result);
   reader.readAsText(blob);
 });
-const status = () => host.querySelector('[role="status"]')?.textContent;
+// What the last press came to is one line above the panel; the receipt of a
+// brawl is its own, at the top of the panel.
+const status = () => [...host.querySelectorAll('[role="status"]')].map((node) => node.textContent).join('');
 // The card on screen, and whether it is drawn with this standing's words.
 const card = () => host.querySelector('canvas');
 const expectDrawn = (standing) => {
@@ -421,6 +428,38 @@ describe('taking the deck off the bar', () => {
     expect(labels()).toContain(PULL);
     expect(labels()).not.toContain(ARMED);
     expect(host.querySelector('button[disabled]')).toBeNull();
+  });
+});
+
+// The line that answers a press sat at the top of the panel, inside the part
+// that scrolls, so a button two screens down answered out of sight and looked
+// dead. It is outside that part now, and it is one line for every tab.
+describe('the line that answers a press', () => {
+  const line = () => [...host.querySelectorAll('[role="status"]')].find((node) => node.textContent);
+
+  it('is outside the part that scrolls, for the ladder and for the room', async () => {
+    standings.answers = [noDare];
+    await open();
+    await press('Show it off');
+    expect(line().textContent).toBe('Sent. Let them squirm.');
+    expect(line().closest('[role="tabpanel"]')).toBeNull();
+    await tab('The room');
+    await press('Ask the room');
+    expect(line().textContent).toBe('That is not a code.');
+    expect(line().closest('[role="tabpanel"]')).toBeNull();
+  });
+
+  it('goes with the tab it was said on', async () => {
+    standings.answers = [withDare];
+    await open();
+    await tab('Brawls');
+    await press('Take it off the bar');
+    expect(status()).not.toBe('');
+    await tab('This week');
+    expect(status()).toBe('');
+    // And the control it had armed is not still armed on the way back.
+    await tab('Brawls');
+    expect([...host.querySelectorAll('button')].map((b) => b.textContent.trim())).toContain('Take it off the bar');
   });
 });
 

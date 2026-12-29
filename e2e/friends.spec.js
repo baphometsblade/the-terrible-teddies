@@ -164,6 +164,47 @@ test.describe('pals on a narrow phone', () => {
   });
 });
 
+// The room is three phones tall and used to answer every press at the top of
+// itself, so a wrong tag, a refused gang and a copied code all looked like
+// nothing had happened. On the shortest phone the whole dialog scrolls rather
+// than the panel, and the answer has to be in sight there too.
+for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 568 }]) {
+  test(`the room answers where the player is looking at ${viewport.width}x${viewport.height}`, async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.setViewportSize(viewport);
+    await boot(page);
+    await page.route('**/rest/v1/rpc/join_gang', (route) => route.fulfill({ json: { ok: false, reason: 'missing' } }));
+    await page.route('**/rest/v1/rpc/set_greeting', (route) => route.fulfill({ json: { ok: false, reason: 'deck' } }));
+    const dialog = await openRoom(page);
+    const answers = async (button, said) => {
+      await button.scrollIntoViewIfNeeded();
+      await button.click();
+      const line = dialog.getByRole('status').getByText(said, { exact: true });
+      await expect(line).toBeVisible();
+      // On the screen, and nothing drawn over it.
+      await expect.poll(() => line.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        const middle = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return box.top >= 0 && box.bottom <= window.innerHeight && (middle === node || node.contains(middle));
+      })).toBe(true);
+      // And the button is still in sight under it.
+      await expect(button).toBeInViewport();
+    };
+    const button = (name) => dialog.getByRole('button', { name, exact: true });
+    await answers(button('Start a gang'), 'A gang needs a name and a 3 or 4 letter tag.');
+    await dialog.getByLabel('Join one').fill('ABCD');
+    await answers(button('Join that tag'), 'No gang wears that tag.');
+    await answers(button('Follow'), 'That is not a code.');
+    await answers(button('I go all night. Your deck will not.'), 'Leave a deck on the bar first.');
+    await answers(button('Copy your code'), 'Code copied. Give it to someone who owes you.');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(room.referral_code);
+    await answers(button('Cash a referral'), 'That is not a code.');
+    // Said on one tab, gone on the next.
+    await dialog.getByRole('tab', { name: 'Brawls' }).click();
+    await expect(dialog.getByText('That is not a code.')).toHaveCount(0);
+  });
+}
+
 // A block used to be one press with no way back. It takes two now, and a
 // server that has list_blocked_players shows who is blocked with an Unblock
 // beside each. The suite's catch-all answers every RPC it was not told about

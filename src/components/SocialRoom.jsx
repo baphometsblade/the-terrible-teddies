@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
+import { Check, ChevronDown } from 'lucide-react';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { useGameStore, ALL_CARDS } from '@/stores/gameStore';
-import { safeName, cleanCode, PUBLIC_ORIGIN } from '@/lib/social/ladder';
+import { safeName, cleanCode } from '@/lib/social/ladder';
 import { cardsFromIds } from '@/lib/social/ghostDeck';
 import { collectiblePool } from '@/lib/seasons';
-import { cleanTag, cleanGangName, REPORT_REASONS } from '@/lib/social/room';
+import { cleanTag, cleanGangName, REFERRAL_BONUS, REFERRAL_CAP, REPORT_REASONS } from '@/lib/social/room';
 import { TAUNTS } from '@/lib/social/taunts';
 import { copyText } from '@/lib/social/victoryCard';
 import { loadRoom, loadFollows, loadGangs, loadCup, followPlayer, unfollowPlayer,
@@ -33,19 +34,43 @@ const startFrom = (ticket, onStart, setNotice, greeting) => {
   });
 };
 
-const SocialRoom = ({ onStartBrawl }) => {
+// One of a short list, said in full: a greeting, or what is wrong with a deck.
+const Choice = ({ on, onPick, disabled, children }) => (
+  <button
+    type="button"
+    aria-pressed={on}
+    onClick={onPick}
+    disabled={disabled}
+    className={`flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-semibold text-plush-100 btn-glass ${FOCUS_OUTLINE}`}
+  >
+    <span
+      aria-hidden="true"
+      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${on ? 'border-brass-300 bg-brass-300 text-night-950' : 'border-plush-300'}`}
+    >
+      {on && <Check className="h-3.5 w-3.5" strokeWidth={3.5} />}
+    </span>
+    {children}
+  </button>
+);
+
+// What a press came to is said through the ladder's own line (SocialHouse):
+// `setNotice`.
+const SocialRoom = ({ onStartBrawl, setNotice }) => {
   const [room, setRoom] = useState(null);
   const [follows, setFollows] = useState([]);
   const [feed, setFeed] = useState([]);
   const [gangs, setGangs] = useState([]);
   const [cup, setCup] = useState([]);
-  const [notice, setNotice] = useState(null);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState('');
   const [gangName, setGangName] = useState('');
   const [gangTag, setGangTag] = useState('');
   const [joinTag, setJoinTag] = useState('');
   const [lineup, setLineup] = useState(null);
+  const [referral, setReferral] = useState('');
+  // The report: whether its block is open, and the reason picked in it.
+  const [reporting, setReporting] = useState(false);
+  const [reason, setReason] = useState(null);
 
   const refresh = async () => {
     const [mine, people, houses, table] = await Promise.all([
@@ -88,11 +113,13 @@ const SocialRoom = ({ onStartBrawl }) => {
     await refresh();
   });
 
-  const onReport = (reason) => run(async () => {
+  const onReport = () => run(async () => {
     const clean = cleanCode(code);
     if (!clean) { setNotice('That is not a code.'); return; }
     const result = await submitReport(clean, reason);
     if (result.ok === false) { setNotice(reasonText(result)); return; }
+    setReporting(false);
+    setReason(null);
     setNotice('The bar has it. They do not get a copy.');
   });
 
@@ -117,10 +144,10 @@ const SocialRoom = ({ onStartBrawl }) => {
   };
 
   const onRefer = () => run(async () => {
-    const clean = cleanCode(code);
+    const clean = cleanCode(referral);
     if (!clean) { setNotice('That is not a code.'); return; }
     const result = await redeemReferral(clean);
-    if (result.ok === false) { setNotice(reasonText(result)); return; }
+    if (result.ok === false) { setNotice(reasonText(result, 'referral')); return; }
     setNotice(`The bar slipped you ${result.bonus} rating. Do not spend it all in one place.`);
     await refresh();
   });
@@ -161,11 +188,9 @@ const SocialRoom = ({ onStartBrawl }) => {
     await refresh();
   });
 
-  const copyRefer = () => run(async () => {
-    const url = room?.referral_code ? `${PUBLIC_ORIGIN}/?refer=${room.referral_code}` : '';
-    if (!url) { setNotice('Open the ladder once so the bar can write you a code.'); return; }
-    const ok = await copyText(url);
-    setNotice(ok ? 'Invite copied. Send it to someone who owes you.' : url);
+  const onCopyReferral = () => run(async () => {
+    const ok = await copyText(room.referral_code);
+    setNotice(ok ? 'Code copied. Give it to someone who owes you.' : room.referral_code);
   });
 
   if (unavailable) {
@@ -174,9 +199,7 @@ const SocialRoom = ({ onStartBrawl }) => {
 
   return (
     <div className="space-y-6">
-      {notice && <p role="status" className="text-sm text-plush-200">{notice}</p>}
-
-      <FriendsBar onStartBrawl={onStartBrawl} />
+      <FriendsBar onStartBrawl={onStartBrawl} setNotice={setNotice} />
 
       <section>
         <h3 className="label-caps text-plush-300">Ribbon</h3>
@@ -207,14 +230,6 @@ const SocialRoom = ({ onStartBrawl }) => {
           <button type="button" onClick={onFollow} disabled={busy} className={`${btn} btn-brass`}>Follow</button>
           <button type="button" onClick={onRival} disabled={busy} className={`${btn} btn-glass`}>Make them the rival</button>
           <button type="button" onClick={onLineup} disabled={busy} className={`${btn} btn-glass`}>Peek at the lineup</button>
-          <button type="button" onClick={onRefer} disabled={busy} className={`${btn} btn-glass`}>Cash a referral</button>
-        </div>
-        <div className="mt-2 flex flex-wrap gap-2">
-          {REPORT_REASONS.map((reason) => (
-            <button key={reason.id} type="button" onClick={() => onReport(reason.id)} disabled={busy} className={`${btn} btn-glass`}>
-              {reason.label}
-            </button>
-          ))}
         </div>
         {lineup && (
           <div className="mt-3">
@@ -223,6 +238,28 @@ const SocialRoom = ({ onStartBrawl }) => {
               {lineup.cards.map((card) => <li key={card.instanceId}>{card.name}</li>)}
             </ul>
             <button type="button" onClick={onKeep} className={`${btn} btn-brass mt-3`}>Keep what you own</button>
+          </div>
+        )}
+        <button
+          type="button"
+          id="room-report"
+          aria-expanded={reporting}
+          aria-controls={reporting ? 'room-report-reasons' : undefined}
+          onClick={() => { setReporting(!reporting); setReason(null); }}
+          className={`${btn} btn-glass mt-4`}
+        >
+          Report this deck
+          <ChevronDown aria-hidden="true" className={`h-4 w-4 ${reporting ? 'rotate-180' : ''}`} strokeWidth={2.4} />
+        </button>
+        {reporting && (
+          <div id="room-report-reasons" role="group" aria-labelledby="room-report" className="mt-2 space-y-2">
+            <p className="text-sm text-plush-200">Pick what is wrong with the deck behind that code, then send it to the bar.</p>
+            {REPORT_REASONS.map((row) => (
+              <Choice key={row.id} on={reason === row.id} onPick={() => setReason(row.id)} disabled={busy}>{row.label}</Choice>
+            ))}
+            <button type="button" onClick={onReport} disabled={busy || !reason} className={`${btn} btn-brass w-full`}>
+              Send the report
+            </button>
           </div>
         )}
       </section>
@@ -310,20 +347,29 @@ const SocialRoom = ({ onStartBrawl }) => {
 
       <section>
         <h3 className="label-caps text-plush-300">What you say when they sit</h3>
-        <div className="mt-2 grid grid-cols-2 gap-2">
+        <div className="mt-2 space-y-2">
           {TAUNTS.map((taunt) => (
-            <button key={taunt.id} type="button" onClick={() => onGreet(taunt.id)} disabled={busy} aria-pressed={room?.greeting === taunt.id} className={`${btn} ${room?.greeting === taunt.id ? 'btn-brass' : 'btn-glass'} w-full`}>
-              {taunt.short}
-            </button>
+            <Choice key={taunt.id} on={room?.greeting === taunt.id} onPick={() => onGreet(taunt.id)} disabled={busy}>{taunt.line}</Choice>
           ))}
         </div>
       </section>
 
       <section>
-        <h3 className="label-caps text-plush-300">Bring someone</h3>
-        <p className="mt-2 text-sm text-plush-200">They fight once, then cash the code. You both get a little rating. Five a week, and not yourself.</p>
-        <button type="button" onClick={copyRefer} disabled={busy} className={`${btn} btn-glass mt-2 w-full`}>Copy the invite</button>
-        {room?.referral_code && <p className="mt-2 break-all text-xs text-plush-300">{room.referral_code}</p>}
+        <h3 className="label-caps text-plush-300">Referral codes</h3>
+        <p className="mt-2 text-sm text-plush-200">
+          They finish a ladder fight, then type your code in here. You both get up to {REFERRAL_BONUS} rating. A player cashes one code, once, and yours pays you {REFERRAL_CAP} times a week.
+        </p>
+        {room?.referral_code && (
+          <div className="mt-2 flex min-h-11 flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-plush-100">Yours: <span className="font-bold tabular-nums">{room.referral_code}</span></p>
+            <button type="button" onClick={onCopyReferral} disabled={busy} className={`${btn} btn-glass`}>Copy your code</button>
+          </div>
+        )}
+        <label className="mt-2 block text-sm text-plush-200" htmlFor="referral-code">
+          Their referral code
+          <input id="referral-code" value={referral} onChange={(e) => setReferral(e.target.value)} autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={40} className={field} />
+        </label>
+        <button type="button" onClick={onRefer} disabled={busy} className={`${btn} btn-glass mt-2 w-full`}>Cash a referral</button>
       </section>
     </div>
   );

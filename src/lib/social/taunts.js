@@ -3,14 +3,14 @@
 // print. Ids are 1..8, and the server rejects anything else.
 
 export const TAUNTS = Object.freeze([
-  { id: 1, short: 'Sit', line: 'Come here. I saved you the sticky stool.', public: 'They saved you a seat.' },
-  { id: 2, short: 'Deck', line: 'That deck has been around. Same as you.', public: 'They noticed the effort.' },
-  { id: 3, short: 'Drink', line: 'Buy me a drink and I might let you finish.', public: 'They offered a round.' },
-  { id: 4, short: 'Eyes', line: 'Eyes up. The rest is not on the menu. Yet.', public: 'They told you to look up.' },
-  { id: 5, short: 'Night', line: 'I go all night. Your deck will not.', public: 'They said they had all night.' },
-  { id: 6, short: 'Leave', line: 'Leave with me or lose. Both are traditional.', public: 'They offered you the door.' },
-  { id: 7, short: 'Stare', line: 'You are staring. Good.', public: 'They caught you looking.' },
-  { id: 8, short: 'Gentle', line: 'Tell them I was gentle. Lie if you have to.', public: 'They asked you to be kind.' },
+  { id: 1, line: 'Come here. I saved you the sticky stool.', public: 'They saved you a seat.' },
+  { id: 2, line: 'That deck has been around. Same as you.', public: 'They noticed the effort.' },
+  { id: 3, line: 'Buy me a drink and I might let you finish.', public: 'They offered a round.' },
+  { id: 4, line: 'Eyes up. The rest is not on the menu. Yet.', public: 'They told you to look up.' },
+  { id: 5, line: 'I go all night. Your deck will not.', public: 'They said they had all night.' },
+  { id: 6, line: 'Leave with me or lose. Both are traditional.', public: 'They offered you the door.' },
+  { id: 7, line: 'You are staring. Good.', public: 'They caught you looking.' },
+  { id: 8, line: 'Tell them I was gentle. Lie if you have to.', public: 'They asked you to be kind.' },
 ].map((row) => Object.freeze(row)));
 
 const BY_ID = new Map(TAUNTS.map((row) => [row.id, row]));
