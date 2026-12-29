@@ -88,11 +88,19 @@ export function readPendingBattleSync() {
 export function rememberPendingBattleSync(row) {
   const next = asRow(row);
   if (!next) return null;
-  const rows = readPendingBattleSyncs().filter((held) => held.fightId !== next.fightId);
-  const theirs = rows.filter((held) => (held.owner ?? null) === next.owner);
+  const held = readPendingBattleSyncs();
+  const prior = held.find((item) => item.fightId === next.fightId);
+  // A second remember of the same fight must not drop the snapshot taken
+  // before a send. A reload reads that snapshot and will not send again.
+  if (prior?.attempted && !next.attempted) {
+    next.attempted = true;
+    next.sentBooks = prior.sentBooks;
+  }
+  const rows = held.filter((item) => item.fightId !== next.fightId);
+  const theirs = rows.filter((item) => (item.owner ?? null) === next.owner);
   const over = theirs.slice(0, Math.max(0, theirs.length + 1 - QUEUE_MAX));
   writeRows([
-    ...rows.filter((held) => !over.includes(held)),
+    ...rows.filter((item) => !over.includes(item)),
     next,
   ]);
   return next;

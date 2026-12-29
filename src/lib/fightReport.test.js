@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const books = vi.hoisted(() => ({
   battles: 0, wins: 0, losses: 0, damage: 0, healing: 0,
-  writes: true, profile: true, sends: 0,
+  writes: true, profile: true, sends: 0, snapshotAtSend: null,
 }));
 vi.mock('@/utils/supabaseClient', () => ({
   fetchPlayerProfile: async () => (books.profile ? {
@@ -14,6 +14,7 @@ vi.mock('@/utils/supabaseClient', () => ({
   } : null),
   syncBattleResult: async (won, damageDealt, healingDone) => {
     books.sends += 1;
+    books.snapshotAtSend = JSON.parse(localStorage.getItem('terrible-teddies-pending-battle-sync') || 'null');
     if (books.writes) {
       books.battles += 1;
       if (won) books.wins += 1;
@@ -41,6 +42,7 @@ describe('fight report delivery', () => {
     books.writes = true;
     books.profile = true;
     books.sends = 0;
+    books.snapshotAtSend = null;
   });
 
   it('acks only after this send moves the books', async () => {
@@ -74,6 +76,38 @@ describe('fight report delivery', () => {
     await expect(deliverPendingReport(row, { retry: true })).resolves.toBe(true);
     expect(books.sends).toBe(1);
     expect(books.battles).toBe(6);
+    expect(readPendingBattleSyncs()).toEqual([]);
+  });
+
+  it('writes the pre-send snapshot before the RPC, so a reload can see it', async () => {
+    const row = rememberPendingBattleSync({
+      fightId: 'a', won: false, damageDealt: 1, healingDone: 0, coinsEarned: 5,
+      owner: 'anna', battlesBefore: 4,
+    });
+    books.writes = false;
+    await deliverPendingReport(row);
+    expect(books.snapshotAtSend?.rows?.[0]).toMatchObject({
+      fightId: 'a', attempted: true,
+      sentBooks: { battles: 4, wins: 2, losses: 2, damage: 10, healing: 1 },
+    });
+  });
+
+  it('does not send again after a reload when the lost ack already wrote', async () => {
+    rememberPendingBattleSync({
+      fightId: 'a', won: false, damageDealt: 1, healingDone: 0, coinsEarned: 5,
+      owner: 'anna', battlesBefore: 4,
+    });
+    const { markPendingAttempt } = await import('./pendingBattleSync');
+    markPendingAttempt('a', { battles: 4, wins: 2, losses: 2, damage: 10, healing: 1 });
+    books.battles = 5;
+    books.losses = 3;
+    books.damage = 11;
+    // The caller still holds the row from before the send. Recovery must
+    // read the stored snapshot, including when this is not marked a retry.
+    await expect(deliverPendingReport({
+      fightId: 'a', won: false, damageDealt: 1, healingDone: 0, coinsEarned: 5, owner: 'anna',
+    })).resolves.toBe(true);
+    expect(books.sends).toBe(0);
     expect(readPendingBattleSyncs()).toEqual([]);
   });
 

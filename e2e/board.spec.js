@@ -285,6 +285,9 @@ test.describe('with a mouse and a keyboard', () => {
     // since Cancel leaves with the targeting), pick it again and hit a
     // target, all from the keys.
     const attacker = page.getByRole('button', { name: 'Select Bar-Fight Barry to attack' });
+    // Barry is summoning-sick until this turn, and the button is not a
+    // control until he can swing. Focusing it before that waits out the test.
+    await expect(attacker).toBeVisible(SLOW);
     await attacker.focus();
     await page.keyboard.press('Enter');
     await page.getByRole('button', { name: 'Cancel' }).focus();

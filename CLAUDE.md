@@ -1385,12 +1385,14 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   a win on that ticket is also a pack-win. The report waits until that ticket
   is open: sent while the previous locked deal is still the latest row, the
   account writes nothing. `sync_battle_result` still returns void, so the
-  client snapshots the books immediately before the send and treats a
-  board-dealt report as delivered only when those books moved by this fight
+  client snapshots the books immediately before the send, writes that
+  snapshot onto the pending report, and treats a board-dealt report as
+  delivered only when those books moved by this fight
   (`fightReport.js`): `total_battles` by one, and the win, loss, damage and
   healing counters when the profile carries them. A rise from another fight
   is not an ack, and a retry does not send again when the books cannot be
-  read. Each fight keeps its own id: Play Again cannot mark the
+  read. A reload between a successful write and the ack finds the snapshot
+  and does not send the report again. Each fight keeps its own id: Play Again cannot mark the
   next fight as sent, a recovered report is flushed only after an unlocked
   ticket is open, and a verified ranking call is sent before that ticket so
   it stays a no-op. A skipped arm waits (bounded) for the previous redeem, then

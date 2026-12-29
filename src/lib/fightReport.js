@@ -67,21 +67,25 @@ export function booksMatchReport(before, after, row) {
  * fight's ranking call is a no-op: it is cleared once the RPC returns
  * without error, and only while that call is still a no-op.
  */
-export async function deliverPendingReport(row, { ticketReady = true, retry = false } = {}) {
+export async function deliverPendingReport(row, { ticketReady = true } = {}) {
   if (!row?.fightId) return false;
   if (inflight.has(row.fightId)) return false;
   inflight.add(row.fightId);
   try {
-    return await deliverPendingReportNow(row, { ticketReady, retry });
+    return await deliverPendingReportNow(row, { ticketReady });
   } finally {
     inflight.delete(row.fightId);
   }
 }
 
-async function deliverPendingReportNow(row, { ticketReady = true, retry = false } = {}) {
+async function deliverPendingReportNow(row, { ticketReady = true } = {}) {
+  // Recovery reads the device, not the caller's copy. A reload between the
+  // write and the ack leaves attempted and sentBooks on the stored row.
+  const stored = readPendingBattleSyncs().find((held) => held.fightId === row.fightId);
+  if (stored) row = stored;
   const owner = row.owner;
 
-  if (retry && !row.verified && row.attempted && row.sentBooks) {
+  if (!row.verified && row.attempted && row.sentBooks) {
     const now = await snapshotBooks(owner);
     if (now == null) return false;
     if (booksMatchReport(row.sentBooks, now, row)) {
@@ -96,7 +100,10 @@ async function deliverPendingReportNow(row, { ticketReady = true, retry = false 
   if (!row.verified) {
     const before = await snapshotBooks(owner);
     if (!before) return false;
-    markPendingAttempt(row.fightId, before);
+    // Written before the RPC. sync_battle_result is not idempotent, so a
+    // reload after it succeeds has to find this snapshot and not send again.
+    const marked = markPendingAttempt(row.fightId, before);
+    if (!marked?.sentBooks) return false;
     let sent = null;
     try {
       sent = await syncBattleResult(
