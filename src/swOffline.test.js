@@ -52,6 +52,60 @@ describe('the offline page', () => {
     expect(left).toHaveLength(2);
   });
 
+  // A phone with a bar of signal, or a Wi-Fi with nothing behind it, never went
+  // offline as far as the browser can tell, so there is no `online` event when
+  // the bar can be reached again. The page has to look for itself.
+  describe('when the device never thought it was offline', () => {
+    const nothing = 'Not implemented: navigation (except hash changes)';
+    async function waiting({ hidden = false } = {}) {
+      const asked = [];
+      let tick;
+      const page = await open('https://bar.example/?friend=abc', {
+        runScripts: 'dangerously',
+        pretendToBeVisual: !hidden,
+        beforeParse(window) {
+          window.setInterval = (look) => { tick = look; return 7; };
+          window.clearInterval = (id) => { if (id === 7) tick = null; };
+          window.fetch = (url, options) => new Promise((resolve, reject) => {
+            asked.push({ url, options, answer: (ok) => resolve({ ok }), drop: () => reject(new TypeError('Failed to fetch')) });
+          });
+        },
+      });
+      const settle = () => new Promise((done) => { setTimeout(done, 0); });
+      return { ...page, asked, look: () => tick?.(), settle };
+    }
+
+    it('asks the site, and reloads once it answers', async () => {
+      const { asked, look, settle, left } = await waiting();
+      look();
+      expect(asked[0].url).toBe('/');
+      expect(asked[0].options).toMatchObject({ method: 'HEAD', cache: 'no-store' });
+      asked[0].drop();
+      await settle();
+      look();
+      asked[1].answer(false);
+      await settle();
+      expect(left).toEqual([]);
+      look();
+      asked[2].answer(true);
+      await settle();
+      expect(left).toEqual([nothing]);
+      // A slow reload is not started again under itself.
+      look();
+      expect(asked).toHaveLength(3);
+    });
+
+    it('has one question out at a time, and none behind another tab', async () => {
+      const { asked, look } = await waiting();
+      look();
+      look();
+      expect(asked.map(({ options }) => options.signal.aborted)).toEqual([true, false]);
+      const away = await waiting({ hidden: true });
+      away.look();
+      expect(away.asked).toEqual([]);
+    });
+  });
+
   it('has a link in place of the button where scripts are off, to the same address', async () => {
     const { document } = await open('https://bar.example/?friend=abc');
     const link = document.querySelector('noscript a');

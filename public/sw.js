@@ -13,6 +13,9 @@ self.addEventListener('activate', function (event) {
 
 // Drawn at the address the player asked for, so it reloads that address: a
 // friend's link, or a dare, is still in the bar when the connection returns.
+// A browser with a weak signal, or a Wi-Fi with nothing behind it, never thinks
+// it is offline and so never says it is back: the page asks the site every five
+// seconds as well.
 var OFFLINE = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
   + '<meta name="viewport" content="width=device-width, initial-scale=1">'
   + '<meta name="robots" content="noindex">'
@@ -25,7 +28,9 @@ var OFFLINE = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
   + '<p>Check your connection, then reload. This page also reloads by itself when the connection comes back.</p>'
   + '<button type="button">Reload</button>'
   + '<noscript><style>button{display:none}</style><a href="">Reload</a></noscript></div>'
-  + '<script>function again(){location.reload()}'
+  + '<script>var ask,look=setInterval(function(){if(ask)ask.abort();if(document.hidden)return;ask=new AbortController();'
+  + 'fetch("/",{method:"HEAD",cache:"no-store",signal:ask.signal}).then(function(r){if(r.ok)again()},function(){})},5000);'
+  + 'function again(){clearInterval(look);location.reload()}'
   + 'document.querySelector("button").addEventListener("click",again);addEventListener("online",again)</script>'
   + '</body></html>';
 

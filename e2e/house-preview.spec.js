@@ -168,12 +168,20 @@ test('the offline page is the shell\'s own', async ({ page, pageErrors }) => {
 
   // The page the worker answers with, at the address of a friend's link.
   // setOffline does not reach the worker's own requests, so its fetch is what
-  // fails here, as it does with no network.
+  // fails here, as it does with no network. The page's own question to the site
+  // goes past the worker, and fails with it.
   const [worker] = page.context().serviceWorkers();
-  const network = (up) => worker.evaluate((on) => {
-    self.realFetch ??= self.fetch;
-    self.fetch = on ? self.realFetch : () => Promise.reject(new TypeError('Failed to fetch'));
-  }, up);
+  let down = false;
+  await page.route((url) => url.pathname === '/', (route) => (
+    down && route.request().method() === 'HEAD' ? route.abort() : route.fallback()
+  ));
+  const network = (up) => {
+    down = !up;
+    return worker.evaluate((on) => {
+      self.realFetch ??= self.fetch;
+      self.fetch = on ? self.realFetch : () => Promise.reject(new TypeError('Failed to fetch'));
+    }, up);
+  };
   await network(false);
   await page.goto('/?friend=abc123');
   await expect(page.getByRole('heading', { name: 'Could not reach the bar', level: 1 })).toBeVisible();
@@ -188,10 +196,9 @@ test('the offline page is the shell\'s own', async ({ page, pageErrors }) => {
   await reload.click();
   await expect(reload).toBeVisible();
   expect(new URL(page.url()).search).toBe('?friend=abc123');
-  // Back up: the game, with the link it was opened by.
+  // Back up, with nobody told: the browser thought it was online all along, so
+  // the page finds out for itself. The game, with the link it was opened by.
   await network(true);
-  await page.context().setOffline(true);
-  await page.context().setOffline(false);
   await expect(page.getByRole('heading', { name: 'Terrible Teddies', level: 1 })).toBeVisible(SLOW);
   expect(new URL(page.url()).search).toBe('?friend=abc123');
   expect(pageErrors).toEqual([]);
