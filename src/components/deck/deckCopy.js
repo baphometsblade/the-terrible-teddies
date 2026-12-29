@@ -9,6 +9,9 @@ export const TOOL_LABELS = Object.freeze({
   fill: 'Fill the gaps',
   undo: 'Undo',
   clear: 'Clear',
+  open: 'Open',
+  deck: 'deck',
+  never: 'Never mind',
 });
 
 // How each style picks its cards, in a plain line, and what the House makes of
@@ -44,6 +47,9 @@ export const NOTES = Object.freeze({
   pasted: (n) => `Their deck, your hands. ${cards(n)} in.`,
   pastedFilled: (theirs, yours) => `${theirs} of theirs, ${yours} of yours. A mixed party.`,
   undone: 'Put back the way it was.',
+  // A card pressed while the deck is full, and the swap that lets it in.
+  waiting: (name) => `Take one out for ${name}.`,
+  swapped: (name) => `${name} in, one out.`,
 });
 
 // Rules, so plain. `turn` and the counts come from deckTools' deckWarnings.

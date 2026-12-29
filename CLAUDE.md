@@ -1325,7 +1325,12 @@ Rules on the client side of the money:
   goes on it must not change the height of the page above the deck panel, or the
   cards move under the finger; and "Fill the gaps" and "Deal me a deck" turn into
   "Set as Current Deck" under the focus, so a control there takes `ignoreKeyRepeat`
-  and the quiet window. Look at its rows at the Larger text size too.
+  and the quiet window. Look at its rows at the Larger text size too. A card
+  pressed on a full deck waits (`waiting`): the bar and the panel name it, each
+  row's X takes that card out for it as one Undo step, and any other change to the
+  deck lets it go. A card taken out hands the focus to the row now in its place
+  (`refocusRow`). The question before leaving can set the battle deck, once there
+  are ten.
 - **Deck codes** (`src/lib/deckCode.js`): `TT1-` then Crockford base 32 holding
   the count, each card's ladder number (`toGhostId`, 10 bits) and a CRC-16. Codes
   are kept in chats for good, so version 1's format and a shipped card's number

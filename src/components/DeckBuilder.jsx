@@ -1,6 +1,6 @@
 import { forwardRef, useState, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowUpDown, Check, ChevronDown, Eraser, FolderOpen, Layers, Save, Ticket, Trash2, TriangleAlert, Undo2, Wand2, X, Zap } from 'lucide-react';
+import { ArrowLeftRight, ArrowUpDown, Check, ChevronDown, Eraser, FolderOpen, Layers, Save, Ticket, Trash2, TriangleAlert, Undo2, Wand2, X, Zap } from 'lucide-react';
 import TeddyCard, { ArtOrEmoji } from './TeddyCard';
 import FlavorLine from './FlavorLine';
 import { BrassCoin, Medallion, DialogClose } from '@/components/ui/game-chrome';
@@ -64,6 +64,11 @@ const COMPACT_ACTION =
   'inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 font-display text-sm font-bold ' +
   `whitespace-nowrap ${FOCUS_OUTLINE}`;
 
+// A button beside a line of words: Undo, and the two for a card that is waiting.
+const SMALL_ACTION =
+  'btn-glass inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 ' +
+  `text-sm font-bold whitespace-nowrap text-plush-100 ${FOCUS_OUTLINE}`;
+
 // The two tools under the title: a pair that shares one line at 320.
 const TOOL =
   'inline-flex h-11 items-center justify-center gap-2 rounded-xl px-3 font-display text-sm font-bold sm:px-5 lg:px-3 xl:px-5 ' +
@@ -108,9 +113,10 @@ const DeckSlots = ({ filled, pulse, className = '' }) => (
 // the battle deck, not a saved deck): they live only in this screen's state,
 // so leaving used to discard them without a word. Keep editing is first, so
 // it takes the focus, and Escape (or a tap on the scrim) means it too: the
-// safe answer is the one a stray key gives. Mirrors the board's
+// safe answer is the one a stray key gives. A deck of ten can also be set on
+// the way out (`onSet`, null for any other). Mirrors the board's
 // LeaveBattleDialog.
-const DiscardChangesDialog = ({ onKeepEditing, onDiscard }) => {
+const DiscardChangesDialog = ({ onKeepEditing, onSet, onDiscard }) => {
   const ref = useDialog(onKeepEditing);
   const titleId = useId();
   const bodyId = useId();
@@ -136,6 +142,11 @@ const DiscardChangesDialog = ({ onKeepEditing, onDiscard }) => {
         <button type="button" onClick={onKeepEditing} className={`${ACTION} btn-brass w-full`}>
           Keep editing
         </button>
+        {onSet && (
+          <button type="button" onClick={onSet} className={`${ACTION} btn-glass w-full`}>
+            Set as battle deck
+          </button>
+        )}
         <button type="button" onClick={onDiscard} className={`${ACTION} btn-glass w-full`}>
           Discard changes
         </button>
@@ -247,13 +258,18 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
   // What the last of those did, in words beside its Undo. The next edit takes
   // the words down; Undo itself goes on going back.
   const [note, setNote] = useState(null);
+  // The card turned away by a full deck. While there is one, taking a card out
+  // puts it in that card's place.
+  const [waiting, setWaiting] = useState(null);
   const [sort, setSort] = useState(readSort);
   // Which of the two tools' dialogs is open: 'deal', 'code' or neither.
   const [tool, setTool] = useState(null);
   const rowCount = useRef(0);
   const quietUntil = useRef(0);
+  // The row whose card was just taken out with the focus on it.
+  const refocusRow = useRef(null);
   const seasons = useSeasonSnapshot();
-  const { toast } = useToast();
+  const { toast, dismiss } = useToast();
   const copiesIdBase = useId();
   const artVariant = gridArtVariant(useMediaQuery(CARD_ZOOM_QUERY));
   const deckPanelRef = useRef(null);
@@ -281,6 +297,7 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
     // The way back led to a battle deck that is gone.
     setHistory([]);
     setNote(null);
+    setWaiting(null);
     // `deck` is the editor's at the moment the battle deck changed, which is
     // the only moment this asks about; an edit is not a reason to run.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -310,12 +327,24 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
     return () => { if (root.dataset.screen === 'deck') delete root.dataset.screen; };
   }, []);
 
-  // ...and the bar is a line taller while it holds a note, which those toasts
-  // have to clear too: Undo is in that line.
+  // ...and the bar is a line taller while it holds one, which those toasts have
+  // to clear too: there is a button in that line.
+  const strip = !!(waiting || note);
   useEffect(() => {
-    document.documentElement.toggleAttribute('data-deck-undo', !!note);
+    document.documentElement.toggleAttribute('data-deck-undo', strip);
     return () => document.documentElement.removeAttribute('data-deck-undo');
-  }, [note]);
+  }, [strip]);
+
+  // Taking a card out takes its button with it, and the focus went back to the
+  // top of the page. It goes to the row in that place now, or the last one, or
+  // the heading once there are none.
+  useLayoutEffect(() => {
+    if (refocusRow.current === null) return;
+    const next = deck[Math.min(refocusRow.current, deck.length - 1)];
+    refocusRow.current = null;
+    const row = [...deckPanelRef.current.querySelectorAll('[data-take-out]')].find((b) => b.dataset.takeOut === next?.deckId);
+    (row ?? deckHeadingRef.current).focus({ preventScroll: true });
+  }, [deck]);
 
   const filteredCards = sortCards(ownedCardObjects.filter(card => {
     if (filter !== 'all' && card.type !== filter) return false;
@@ -346,6 +375,7 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
     setDeck(next);
     setPulse(null);
     setNote(words);
+    setWaiting(null);
   };
   const undo = () => {
     if (history.length === 0) return;
@@ -353,6 +383,7 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
     setHistory(history.slice(0, -1));
     setPulse(null);
     setNote(NOTES.undone);
+    setWaiting(null);
   };
   // Rows for dealt or pasted cards. A card already in the editor keeps its row.
   const asRows = (cards) => cards.map((card) => {
@@ -363,7 +394,8 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
 
   const addToDeck = (card) => {
     if (deck.length >= DECK_SIZE) {
-      toast({ title: "Fire code violation", description: `Max ${DECK_SIZE} cards.`, variant: "destructive" });
+      setWaiting(card);
+      toast({ title: "Fire code violation", description: `${DECK_SIZE} is the limit. Take one out first.`, variant: "destructive" });
       return;
     }
     const copies = deck.filter(c => c.id === card.id).length;
@@ -395,12 +427,25 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
     deckHeadingRef.current?.focus({ preventScroll: true });
   };
 
-  const removeFromDeck = (deckCard) => {
+  // From the bar, with a card waiting: on a phone the refusal is still up, over
+  // the panel's own line about it.
+  const showWaiting = () => {
+    dismiss();
+    showDeck();
+  };
+
+  const removeFromDeck = (deckCard, button) => {
     // A row on its way out can still be pressed, and it is drawn from the
     // render it was last in: the deck it would hand back is that one, with
     // whatever has been taken out since put back in it.
     if (!deckNow.current.some((c) => c.deckId === deckCard.deckId)) return;
-    changeDeck(deck.filter(c => c.deckId !== deckCard.deckId));
+    if (button.contains(document.activeElement)) refocusRow.current = deck.indexOf(deckCard);
+    if (waiting) {
+      const [row] = asRows([waiting]);
+      changeDeck(deck.map((c) => (c.deckId === deckCard.deckId ? row : c)), NOTES.swapped(waiting.name));
+    } else {
+      changeDeck(deck.filter(c => c.deckId !== deckCard.deckId));
+    }
     setInspected((open) => {
       const next = new Set(open);
       next.delete(deckCard.deckId);
@@ -439,6 +484,7 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
     }
     setCurrentDeck(cardIds);
     setNote(null);
+    setWaiting(null);
     if (name) {
       closeSaveDialog();
       toast({ title: "Got their number", description: `"${name}" saved.` });
@@ -569,7 +615,7 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
       onKeyDown={ignoreKeyRepeat}
       aria-disabled={history.length === 0 || undefined}
       data-undo=""
-      className={`btn-glass inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-bold text-plush-100 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 ${FOCUS_OUTLINE}`}
+      className={`${SMALL_ACTION} aria-disabled:cursor-not-allowed aria-disabled:opacity-50`}
     >
       <Undo2 aria-hidden="true" className="h-4 w-4" strokeWidth={2.4} />
       <span className={label}>{TOOL_LABELS.undo}</span>
@@ -649,14 +695,16 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
             {/* Fixed card-width tracks, as in the Collection: centred on a
                 phone, spread to the panel's edges from sm up so the grid
                 lines up with the heading, and drawn larger from md up
-                (.card-zoom). No scroller of its own: the pool used to be a
+                (.card-zoom). Below 390px the grid takes half the panel's
+                padding back and closes its gaps, or the third column missed by
+                three pixels at 375 and the shelf ran half as long again. No scroller of its own: the pool used to be a
                 500px box scrolling inside the scrolling page, which on a phone
                 cut the third row mid-card and hid the fourth inside it, and
                 zoomed it would have shown two and a half rows. The page
                 scrolls instead; the deck stays reachable beside it from lg
                 (a sticky panel) and below it on smaller screens (the bar). */}
             <div className="pt-1">
-              <div onFocus={keepCardClear} className="game-surface card-zoom grid grid-cols-[repeat(auto-fill,6rem)] justify-center gap-x-3 gap-y-3 sm:justify-between sm:gap-x-4">
+              <div onFocus={keepCardClear} className="game-surface card-zoom grid grid-cols-[repeat(auto-fill,6rem)] justify-center gap-x-3 gap-y-3 max-[389px]:-mx-2 max-[389px]:gap-x-1.5 sm:justify-between sm:gap-x-4">
                 {filteredCards.map((card) => {
                   const copiesInDeck = deck.filter(c => c.id === card.id).length;
                   const isMaxed = copiesInDeck >= MAX_COPIES;
@@ -717,18 +765,27 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
           <div
             ref={deckBarRef}
             data-deck-bar=""
-            className={`sticky bottom-[calc(0.5rem+env(safe-area-inset-bottom))] z-20 lg:hidden ${note ? '-mt-[calc(2.75rem+1px)]' : 'mt-3'}`}
+            className={`sticky bottom-[calc(0.5rem+env(safe-area-inset-bottom))] z-20 lg:hidden ${strip ? '-mt-[calc(2.75rem+1px)]' : 'mt-3'}`}
           >
             <div className="dialog-panel rounded-2xl p-2">
-              {/* What a deal, a fill, a clear or a load just did, and the way
-                  back, where the thumb is. The panel's status line reads the
+              {/* The card a full deck has no room for, and the way to the
+                  deck; or what a deal, a fill, a clear or a load just did, and
+                  the way back. Where the thumb is. The panel's status line reads the
                   same words out, so these are not a second announcement. A
                   saved deck's name is in some of them, and can be one long
                   word: it breaks rather than run on under Undo. */}
-              {note && (
+              {strip && (
                 <div data-deck-strip="" className="mb-1.5 flex items-center gap-2 border-b border-white/[0.08] pb-1.5 pl-2.5">
-                  <p className="min-w-0 flex-1 break-words text-[13px] font-semibold leading-snug text-plush-100">{note}</p>
-                  {undoButton('text-sm')}
+                  <p className="min-w-0 flex-1 break-words text-[13px] font-semibold leading-snug text-plush-100">
+                    {waiting ? NOTES.waiting(waiting.name) : note}
+                  </p>
+                  {/* "Open" alone below 360px: any wider and the longest names
+                      take a third row there, which moves the page. */}
+                  {waiting ? (
+                    <button type="button" onClick={showWaiting} className={SMALL_ACTION}>
+                      <span>{TOOL_LABELS.open}<span className="max-[359px]:sr-only"> {TOOL_LABELS.deck}</span></span>
+                    </button>
+                  ) : undoButton('text-sm')}
                 </div>
               )}
               <div className="flex items-center gap-2">
@@ -806,6 +863,22 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
                 </p>
               )}
               {note && <p data-deck-note="" className="mt-1.5 break-words text-[13px] font-semibold leading-snug text-plush-100">{note}</p>}
+            </div>
+            {/* The card a full deck turned away. Every X below is a swap for as
+                long as this is up, and says so. */}
+            <div className="flex items-center gap-2">
+              <div role="status" className="min-w-0 flex-1">
+                {waiting && <p data-deck-waiting="" className="mt-1.5 break-words text-[13px] font-semibold leading-snug text-brass-200">{NOTES.waiting(waiting.name)}</p>}
+              </div>
+              {waiting && (
+                <button
+                  type="button"
+                  onClick={() => { setWaiting(null); deckHeadingRef.current?.focus({ preventScroll: true }); }}
+                  className={`mt-1.5 ${SMALL_ACTION}`}
+                >
+                  {TOOL_LABELS.never}
+                </button>
+              )}
             </div>
             <p role="status" className="sr-only">{deck.length} of {DECK_SIZE} cards in the deck</p>
 
@@ -885,11 +958,15 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
                             button would be cut off. A plain button, so a ring. */}
                         <button
                           type="button"
-                          onClick={() => removeFromDeck(card)}
+                          onClick={(e) => removeFromDeck(card, e.currentTarget)}
+                          onKeyDown={ignoreKeyRepeat}
+                          data-take-out={card.deckId}
                           className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-plush-300 transition-colors hover:bg-red-500/15 hover:text-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brass-300"
-                          aria-label={`Remove ${card.name} from deck`}
+                          aria-label={waiting ? `Take ${card.name} out for ${waiting.name}` : `Remove ${card.name} from deck`}
                         >
-                          <X aria-hidden="true" className="h-4 w-4" strokeWidth={2.4} />
+                          {waiting
+                            ? <ArrowLeftRight aria-hidden="true" className="h-4 w-4 text-brass-300" strokeWidth={2.4} />
+                            : <X aria-hidden="true" className="h-4 w-4" strokeWidth={2.4} />}
                         </button>
                       </div>
                       {open && (
@@ -1017,6 +1094,11 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
           >
             <DiscardChangesDialog
               onKeepEditing={() => setShowDiscard(false)}
+              onSet={deckFull ? () => {
+                setShowDiscard(false);
+                handleSaveDeck();
+                onBackToMenu?.();
+              } : null}
               onDiscard={() => {
                 setShowDiscard(false);
                 onBackToMenu?.();

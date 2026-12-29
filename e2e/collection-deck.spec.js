@@ -456,6 +456,68 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 1280, height: 800 
   });
 }
 
+// Three card tracks and their gaps. At 375 the row used to miss by three
+// pixels, and the two commonest small phones got two columns between empty
+// margins and a shelf half as long again.
+for (const width of [360, 375, 390]) {
+  test(`the deck builder stands three cards abreast at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    await reseed(page, { ownedCards: ids(40) });
+    await openDeckBuilder(page);
+    const cells = page.locator('[data-pool-cell]');
+    const row = await Promise.all([0, 1, 2, 3].map((i) => cells.nth(i).boundingBox()));
+    expect(row.slice(0, 3).map((b) => Math.round(b.y))).toEqual(Array(3).fill(Math.round(row[0].y)));
+    expect(row[3].y).toBeGreaterThan(row[0].y + 1);
+    for (const [i, box] of row.slice(0, 3).entries()) {
+      expect(box.x, 'a card is off the side').toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      if (i > 0) expect(box.x, 'cards touch').toBeGreaterThanOrEqual(row[i - 1].x + row[i - 1].width + 4);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), 'the page scrolls sideways').toBeLessThanOrEqual(width);
+  });
+}
+
+// A new player's deck is full, so the first card out of their first pack is
+// turned away. What says so also says the way on, and the way on is there.
+for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }]) {
+  test.describe(`a card for a full deck at ${viewport.width}x${viewport.height}`, () => {
+    test.use({ viewport });
+
+    test('is let in from the bar with one card out for it', async ({ page }) => {
+      // The starting deck and the longest name there is, for the line it has
+      // to fit.
+      await reseed(page, { ownedCards: [1, 2, 3, 4, 5, 6, 30, 31, 40, 41, 42, 64] });
+      await openDeckBuilder(page);
+      const name = await page.evaluate(async () => {
+        const { ALL_CARDS } = await import('/src/stores/gameStore.js');
+        return ALL_CARDS.find((c) => c.id === 64).name;
+      });
+      const bar = page.locator('[data-deck-bar]');
+      const panelAt = () => page.locator('[data-deck-panel]').evaluate((el) => Math.round(el.getBoundingClientRect().top + window.scrollY));
+      const resting = await panelAt();
+      await page.getByRole('button', { name: `Add ${name} to deck` }).click();
+      await expect(page.locator('.toast-viewport > li').first()).toContainText('Take one out first.', SLOW);
+      const strip = bar.locator('[data-deck-strip]');
+      await expect(strip).toContainText(`Take one out for ${name}.`);
+      expect(await panelAt(), 'the line on the bar moved the page').toBe(resting);
+
+      await strip.getByRole('button', { name: 'Open deck' }).click();
+      const panel = page.locator('[data-deck-panel]');
+      await expect(panel.locator('h2')).toBeFocused();
+      await expect(page.locator('.toast-viewport > li'), 'the refusal lies over the panel').toHaveCount(0, { timeout: 2000 });
+      const out = panel.getByRole('button', { name: `out for ${name}` });
+      await expect(out).toHaveCount(10);
+      await out.first().click();
+      await expect(panel.locator('[data-deck-note]')).toHaveText(`${name} in, one out.`);
+      await expect.poll(() => deckNames(page).then((n) => n.length)).toBe(10);
+      expect(await deckNames(page)).toContain(name);
+      await panel.getByRole('button', { name: 'Set as Current Deck' }).click();
+      await expect.poll(() => storedDeck(page)).toContain(64);
+      expect((await storedDeck(page)).length).toBe(10);
+    });
+  });
+}
+
 test.describe('deck builder on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
@@ -688,6 +750,21 @@ test.describe('deck builder on a desktop', () => {
   });
 });
 
+// The X that was pressed goes with its row, and took the focus to the top of
+// the page with it.
+test('taking cards out from the keyboard stays in the deck', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openDeckBuilder(page);
+  const xs = page.locator('[data-deck-panel]').getByRole('button', { name: /^Remove .+ from deck$/ });
+  const third = await xs.nth(2).getAttribute('aria-label');
+  await xs.nth(1).focus();
+  await page.keyboard.press('Enter');
+  await expect(deckCount(page)).toContainText('9/10');
+  // Once the row has played itself out, too.
+  await expect(xs).toHaveCount(9);
+  await expect(page.getByRole('button', { name: third }).first()).toBeFocused();
+});
+
 test.describe('unsaved deck edits', () => {
   test('are marked, and "← Menu" asks before dropping them', async ({ page }) => {
     await openDeckBuilder(page);
@@ -709,6 +786,19 @@ test.describe('unsaved deck edits', () => {
     await ask.getByRole('button', { name: 'Discard changes' }).click();
     await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible(SLOW);
     expect(await storedDeck(page)).toEqual(before);
+  });
+
+  test('can be set as the battle deck on the way out, once there are ten', async ({ page }) => {
+    await openDeckBuilder(page);
+    const before = await storedDeck(page);
+    await removeFirstCard(page);
+    await addable(page).last().click();
+    await page.getByRole('button', { name: '← Menu' }).click();
+    const ask = page.getByRole('dialog', { name: 'Leave without saving?' });
+    await expect(ask.getByRole('button', { name: 'Keep editing' })).toBeFocused(SLOW);
+    await ask.getByRole('button', { name: 'Set as battle deck' }).click();
+    await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible(SLOW);
+    await expect.poll(() => storedDeck(page)).not.toEqual(before);
   });
 
   test('"← Menu" with nothing changed just leaves', async ({ page }) => {
