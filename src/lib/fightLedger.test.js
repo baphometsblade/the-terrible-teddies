@@ -8,7 +8,7 @@ const here = vi.hoisted(() => {
   const server = {
     uid: 'anna', // who is signed in here
     books: {}, // uid -> { battles, packs, tickets, reportedAt }
-    net: {}, // op -> what the next calls meet: 'lost', 'hang', 'unheard'
+    net: {}, // op -> what the next calls meet: 'lost', 'hang', 'unheard', 'slow'
     calls: [],
     owned: true, // whether the function will lock this account's deck
   };
@@ -81,6 +81,7 @@ const here = vi.hoisted(() => {
     if (met === 'lost' || !uid) throw new Error('Failed to fetch');
     const data = answers[op](uid, args);
     if (met === 'unheard') throw new Error('Failed to fetch');
+    if (met === 'slow') await new Promise((resolve) => { setTimeout(resolve, 10_000); });
     return data;
   }
   const call = (op, args) => send(op, args).then((data) => ({ data, error: null }), (error) => ({ data: null, error }));
@@ -408,6 +409,19 @@ describe('a network that fails', () => {
     }
     await pass(3 * 60 * SECOND);
     all(4);
+  });
+
+  // The board gives up on a deal before the call does. One that lands between
+  // the two is of no fight: the board is playing its own by then, and that one
+  // has no log for the replay.
+  it('with a deal that lands once the board has dealt its own', async () => {
+    server.net.issue = ['slow'];
+    const { deal } = await play();
+    expect(deal).toBeNull();
+    await pass(60 * SECOND);
+    expect(sent('verify')).toEqual([]);
+    expect(of('anna').packs).toBe(1);
+    all(1);
   });
 
   it('with a report that landed and never answered', async () => {
