@@ -277,3 +277,57 @@ describe('the table Chuck deals from, on the board\'s own rules', () => {
     }
   });
 });
+
+// One name per fight. Chuck is not in a ladder fight: it is the rival's saved
+// deck, and the rail said the rival while the plaque, the log, the meter and
+// the result said Chuck.
+describe('who a ladder fight is against', () => {
+  const everything = () => [
+    container.textContent,
+    ...[...container.querySelectorAll('[aria-label], [title]')].flatMap((el) => [el.getAttribute('aria-label'), el.getAttribute('title')]),
+  ].filter(Boolean).join('\n');
+  let sightings;
+  let eye;
+  const watchForChuck = () => {
+    sightings = new Set();
+    const look = () => everything().split('\n').filter((text) => text.includes('Chuck')).forEach((text) => sightings.add(text.slice(Math.max(0, text.indexOf('Chuck') - 40), text.indexOf('Chuck') + 60)));
+    eye = new MutationObserver(look);
+    eye.observe(container, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['aria-label', 'title'] });
+  };
+  afterEach(() => eye?.disconnect());
+
+  it.each([
+    ['the server dealt', () => { server.deal = ladderTicket(); }],
+    ['the board dealt itself', () => {}],
+  ])('is the rival by name from the first line to the last, in one %s', async (_, deal) => {
+    deal();
+    // With gems and a pack in hand, so the result does not send them to the Shop.
+    useGameStore.setState({ currentDeck: Array(10).fill(80), gems: 200, cardPacks: 1 });
+    watchForChuck();
+    await sitDown({ brawl: brawl() });
+    expect(container.querySelector('h1').textContent).toBe('Battle against Ada');
+    expect(health('Ada')).toEqual([30, 30]);
+    let plaque = '';
+    for (let turn = 0; turn < 4 && button('End Turn'); turn += 1) {
+      const card = container.querySelector('[aria-label^="Play "]');
+      if (card) await press(card);
+      const ready = container.querySelector('[aria-label^="Select "]');
+      if (ready) {
+        await press(ready);
+        await press(container.querySelector('[data-target-ring]')?.closest('[role="button"]') || button('Attack Directly') || ready);
+      }
+      await press(button('End Turn'));
+      await advance(50);
+      plaque += container.textContent.includes("Ada's turn") ? "Ada's turn" : '';
+      await until(() => button('End Turn') || container.querySelector('[role="dialog"]'));
+      await advance(700);
+    }
+    expect(plaque).toContain("Ada's turn");
+    expect(heard.some((line) => /^Ada (slammed down|dragged in|threw|wheeled in|sent in|slid in|unzipped) /.test(line))).toBe(true);
+    await press(button('Concede'));
+    await press([...container.querySelectorAll('[role="dialog"] button')].find((b) => /^(Concede|Leave) — counts/.test(b.textContent)));
+    await until(() => container.querySelector('[role="dialog"][aria-label="Defeat"]'));
+    await advance(1000);
+    expect([...sightings]).toEqual([]);
+  });
+});

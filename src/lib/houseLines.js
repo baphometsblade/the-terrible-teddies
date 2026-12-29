@@ -57,11 +57,11 @@ export const pickLine = (list, last = null) => {
 export const LAST_CALL_BANNER = 'Last call';
 
 /**
- * The log line for it. `side` is who is down, 'player' or 'opponent', and `hp`
- * what they have left.
+ * The log line for it. `side` is who is down, 'player' or 'opponent', `hp`
+ * what they have left and `name` the opponent's.
  */
-export const lastCallLog = (side, hp) =>
-  `Last call. House lights up — ${side === 'player' ? "you're" : `${OPPONENT_NAME}'s`} down to ${hp} HP.`;
+export const lastCallLog = (side, hp, name = OPPONENT_NAME) =>
+  `Last call. House lights up — ${side === 'player' ? "you're" : `${name}'s`} down to ${hp} HP.`;
 
 // The words on The Tab. Each row label sits on a receipt line with its figure
 // and a dotted leader between; "title" is decoration (aria-hidden) and
@@ -182,7 +182,54 @@ export const BOARD_LINES = {
   ],
 };
 
-/** Fill a board line's slots ({card}, {attacker}, {target}). A slot with no value stays as written. */
+// The lines of a list that name nobody across the table: no Chuck, and no "he"
+// with only Chuck to be. They are as true of anyone else.
+const ABOUT_CHUCK = new RegExp(`\\b(${OPPONENT_NAME}|he|him|his)\\b`, 'i');
+export const notAboutChuck = (lines) => lines.filter((line) => !ABOUT_CHUCK.test(line));
+
+// The same lists for a ladder fight, which is against a rival's saved deck.
+// `{rival}` is the rival's name, up to 24 characters of it, and the slots too
+// narrow for one leave it out. Chuck is not at that table, and neither is the
+// rival, so the jokes are the deck's.
+export const RIVAL_LINES = {
+  ...BOARD_LINES,
+  bannerChuck: ['Their turn', "They're up", 'Their shot', 'Their swing'],
+  thinking: [
+    'The deck is making its move…',
+    'The deck is making a terrible decision…',
+    'The deck is reading you upside down…',
+    'The deck is still warm, and thinking…',
+    'The deck is cheating, probably…',
+    'The deck is loose already…',
+  ],
+  yourTurn: [...notAboutChuck(BOARD_LINES.yourTurn), 'Your turn. {rival} is not here to stop you.'],
+  chuckTurn: [
+    "{rival}'s turn. Brace your beans.",
+    "{rival}'s turn. Hide your drink.",
+    "{rival}'s turn. Somebody count the exits.",
+    "{rival}'s turn. Somebody hide the good bottles.",
+    "{rival}'s turn. The deck knows what it is doing.",
+    "{rival}'s turn. Zip something.",
+  ],
+  endTurn: [...notAboutChuck(BOARD_LINES.endTurn), 'Ending turn. Your move, {rival}.'],
+  chuckPlays: [
+    '{rival} slammed down {card}',
+    '{rival} dragged in {card}',
+    '{rival} threw {card} on the felt',
+    '{rival} wheeled in {card}',
+    '{rival} sent in {card}. Nobody asked.',
+    '{rival} slid in {card}',
+    '{rival} unzipped {card}',
+  ],
+  conceded: [
+    'You conceded. {rival} was not even here.',
+    'You conceded. The deck is doing a little dance.',
+    'You conceded. The deck is accepting congratulations from a plant.',
+    'You conceded. {rival} is keeping the room key.',
+  ],
+};
+
+/** Fill a board line's slots ({card}, {attacker}, {target}, {rival}). A slot with no value stays as written. */
 export const fillLine = (template, values = {}) =>
   template.replace(/\{(\w+)\}/g, (whole, key) => (key in values ? String(values[key]) : whole));
 
@@ -196,6 +243,12 @@ export const fillLine = (template, values = {}) =>
 export const LEAVE_ASIDE = {
   leave: `Your seat stays warm. ${OPPONENT_NAME} will sit in it.`,
   concede: `${OPPONENT_NAME} will tell everyone he won. He'll be right.`,
+};
+
+// The same pair in a ladder fight, where there is only a deck to do it.
+export const RIVAL_LEAVE_ASIDE = {
+  leave: 'Your stool stays warm. The deck stays warmer.',
+  concede: 'The deck will not gloat. It is a deck.',
 };
 
 // The leave dialog's body, under its question: what giving up costs. Plain,

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  RECEIPT_FOOTERS, pickLine, LAST_CALL_BANNER, lastCallLog, TAB_COPY, BOARD_LINES, fillLine, LEAVE_ASIDE, leaveBody,
+  RECEIPT_FOOTERS, pickLine, LAST_CALL_BANNER, lastCallLog, TAB_COPY, BOARD_LINES, RIVAL_LINES, fillLine, LEAVE_ASIDE,
+  RIVAL_LEAVE_ASIDE, leaveBody,
 } from './houseLines';
 import { OPPONENT_NAME } from '@/utils/teddyTalk';
 
@@ -121,6 +122,11 @@ describe('last call copy', () => {
       }
     }
   });
+
+  it("says a rival's own name in a ladder fight, and fits the longest", () => {
+    expect(lastCallLog('opponent', 4, 'Ada')).toBe("Last call. House lights up — Ada's down to 4 HP.");
+    expect(lastCallLog('opponent', 5, 'W'.repeat(24)).length).toBeLessThanOrEqual(LOG_MAX);
+  });
 });
 
 describe('TAB_COPY', () => {
@@ -198,6 +204,51 @@ describe('BOARD_LINES', () => {
     // the part that survives the cut.
     for (const line of BOARD_LINES.chuckPlays) expect(line.indexOf('{card}'), line).toBeGreaterThan(-1);
     for (const line of BOARD_LINES.chuckPlays) expect(line.indexOf('{card}'), line).toBeLessThanOrEqual(32);
+  });
+});
+
+// A ladder fight is against a rival's saved deck: one name from the first line
+// to the last, and it is never Chuck's.
+describe('RIVAL_LINES', () => {
+  const LONGEST = 'W'.repeat(24); // what safeName lets a name run to
+  const NOT_THERE = new RegExp(`\\b(${OPPONENT_NAME}|he|him|his)\\b`, 'i');
+  const said = (key, rival = LONGEST) => RIVAL_LINES[key].map((line) => fillLine(line, { rival }));
+
+  it('answers every key the board asks for, each with enough to rotate', () => {
+    expect(Object.keys(RIVAL_LINES).sort()).toEqual(Object.keys(BOARD_LINES).sort());
+    for (const [key, list] of Object.entries(RIVAL_LINES)) {
+      expect(list.length, key).toBeGreaterThanOrEqual(3);
+      expect(new Set(list).size, key).toBe(list.length);
+    }
+  });
+
+  it('names nobody but the rival, and calls nobody "he"', () => {
+    for (const key of Object.keys(RIVAL_LINES)) {
+      for (const line of said(key, 'Ada')) expect(line, `${key}: ${line}`).not.toMatch(NOT_THERE);
+    }
+    for (const line of Object.values(RIVAL_LEAVE_ASIDE)) expect(line, line).not.toMatch(NOT_THERE);
+  });
+
+  it('fits the slots with the longest name a rival can have', () => {
+    for (const key of ['bannerPlayer', 'bannerChuck']) {
+      for (const line of said(key)) expect(line.length, line).toBeLessThanOrEqual(13);
+    }
+    for (const line of said('thinking')) expect(line.length, line).toBeLessThanOrEqual(44);
+    for (const key of ['yourTurn', 'chuckTurn', 'endTurn', 'chuckPlays', 'conceded']) {
+      for (const line of said(key)) expect(line.length, line).toBeLessThanOrEqual(90);
+    }
+    for (const line of Object.values(RIVAL_LEAVE_ASIDE)) expect(line.length, line).toBeLessThanOrEqual(48);
+  });
+
+  it('keeps the facts the other lists keep', () => {
+    for (const line of said('chuckTurn', 'Ada')) expect(line).toMatch(/^Ada's turn/);
+    for (const line of said('yourTurn', 'Ada')) expect(line).toMatch(/^Your turn/);
+    for (const line of said('endTurn', 'Ada')) expect(line).toMatch(/^Ending turn/);
+    for (const line of said('conceded', 'Ada')) expect(line).toMatch(/^You conceded\./);
+    for (const line of RIVAL_LINES.chuckPlays) {
+      expect(line, line).toContain('{card}');
+      expect(fillLine(line, { rival: 'Ada', card: 'Bar-Fight Barry' }), line).not.toMatch(/[{}]/);
+    }
   });
 });
 

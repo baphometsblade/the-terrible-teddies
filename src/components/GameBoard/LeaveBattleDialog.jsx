@@ -4,7 +4,7 @@ import { useDialog } from '@/hooks/useDialog';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { Medallion } from '@/components/ui/game-chrome';
-import { LEAVE_ASIDE, leaveBody } from '@/lib/houseLines';
+import { LEAVE_ASIDE, RIVAL_LEAVE_ASIDE, leaveBody } from '@/lib/houseLines';
 
 const BUTTON = 'h-11 w-full rounded-xl px-4 font-display font-bold';
 
@@ -41,6 +41,7 @@ const wayOut = (stranded, won) => {
  * @param {'leave'|'concede'} mode which control asked: the way out, or Concede
  * @param {boolean} practice a practice hand, whose way out goes back to the
  *   sign-in screen rather than the menu
+ * @param {boolean} ladder a rival's saved deck is across the table, not Chuck
  * @param {boolean} stranded another account has the save this battle was dealt from
  * @param {boolean} won the fight is won already, and the end of it is still
  *   being shown
@@ -50,10 +51,11 @@ const wayOut = (stranded, won) => {
  *   none, and outside a Nightly)
  */
 export default function LeaveBattleDialog({
-  mode, practice = false, stranded = false, won = false, streak, nightlyStreak = 0, onKeepPlaying, onConcede,
+  mode, practice = false, ladder = false, stranded = false, won = false, streak, nightlyStreak = 0, onKeepPlaying, onConcede,
 }) {
   const ref = useDialog(onKeepPlaying);
   const leaving = stranded || mode === 'leave';
+  const asides = ladder ? RIVAL_LEAVE_ASIDE : LEAVE_ASIDE;
   return (
     <motion.div
       ref={ref}
@@ -82,7 +84,7 @@ export default function LeaveBattleDialog({
             : part.text))}
         </p>
         <p aria-hidden="true" data-leave-aside="" className="mt-2 text-sm italic text-plush-300">
-          {leaving ? LEAVE_ASIDE.leave : LEAVE_ASIDE.concede}
+          {leaving ? asides.leave : asides.concede}
         </p>
         <div className="mt-6 flex flex-col gap-2.5">
           <button type="button" onClick={onKeepPlaying} className={`btn-brass ${BUTTON} ${FOCUS_OUTLINE}`}>

@@ -25,8 +25,8 @@ const levelProgress = {
   xpBefore: 95, xpNeededBefore: 100, xpAfter: 15, xpNeededAfter: 150, levelAfter: 2, levelsGained: 1, bonusCoins: 200,
 };
 
-async function renderTab(rewards = baseRewards, footer = 'Gratuity not included. Neither is dignity.') {
-  await act(async () => { root.render(<BarTab rewards={rewards} footer={footer} />); });
+async function renderTab(rewards = baseRewards, footer = 'Gratuity not included. Neither is dignity.', props = {}) {
+  await act(async () => { root.render(<BarTab rewards={rewards} footer={footer} {...props} />); });
 }
 
 // The receipt's rows as a screen reader meets them: each <dt> and the <dd>
@@ -106,6 +106,16 @@ describe('BarTab', () => {
     // It follows the store: a bigger bill reads bigger.
     await act(async () => { useGameStore.setState({ totalDamageDealt: 50000 }); });
     expect(rows()[TAB_COPY.chuck]).toBe('50,000 damage, still open');
+  });
+
+  // A ladder fight is against a rival's deck and adds nothing to this bill.
+  it('leaves it off the receipt of a ladder fight', async () => {
+    useGameStore.setState({ totalDamageDealt: 4812 });
+    await renderTab(baseRewards, 'Tip the dancers.', { ladder: true });
+    expect(rows()).not.toHaveProperty(TAB_COPY.chuck);
+    expect(rows()[TAB_COPY.damage]).toBe('31');
+    expect(container.textContent).not.toMatch(/chuck/i);
+    expect(container.textContent).toContain('Tip the dancers.');
   });
 
   it('prints fatigue only when that side took some', async () => {

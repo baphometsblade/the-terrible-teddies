@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { fuzzFight } from '@/lib/houseFuzz';
 import { HOUSE_MAX_TURNS } from '@/lib/houseBattle';
-import { BOARD_LINES } from '@/lib/houseLines';
+import { BOARD_LINES, RIVAL_LINES, fillLine } from '@/lib/houseLines';
 import { emptySlip, foeLine, slipLine } from '@/lib/turnSlip';
 import { commitBarSpecial, playPlainSpecial } from '@/lib/barService';
 import { COMBO_PLAY, COMBO_SWING } from '@/lib/comboTalk';
 import { CHUCK_CARDS } from '@/data/chuckCrew';
 import {
-  BEAT, RALLY_PARTY, STORY_LINES, beatsOf, tableFx, tableOf, tell, tellAll, waveQuip,
+  BEAT, RALLY_PARTY, STORY_LINES, beatsOf, foeNameOf, tableFx, tableOf, tell, tellAll, waveQuip,
 } from './fightStory';
 
 const say = (key) => BOARD_LINES[key][0];
@@ -138,6 +138,21 @@ describe('what is not a blow', () => {
     expect(his('ck-on-the-tab', {})).toBe('On the Tab. He plays off the top of the deck, so no cards and no bill.');
   });
 
+  // A ghost's deck holds draws and drinks too, and there is no "he" to a name.
+  it('and in a ladder fight it was the rival', () => {
+    const theirs = (card, side) => {
+      const seat = { health: 20, maxHealth: 30, field: [], deck: [], hand: [], ...side };
+      const result = playPlainSpecial(seat, card) || commitBarSpecial(seat, card);
+      return tell({ kind: 'special', side: 'opponent', card, result, table: table() }, { say, rival: 'Ada', before: table() }).lines[1];
+    };
+    const bar = (effect) => ({ name: 'Round', type: 'special', effect, amount: 2 });
+    expect(theirs(bar('draw'))).toBe('Round draws nothing. Ada plays off the top of the deck.');
+    expect(theirs(bar('onTab'))).toBe('Round. Ada plays off the top of the deck, so no cards and no bill.');
+    expect(theirs(bar('cutOff'))).toBe('Round. Your next round is short 2. Ada took the bottle.');
+    expect(theirs(bar('topUp'))).toBe('Round tops the table. +2 for Ada, 0 across the glasses.');
+    expect(theirs(bar('lastOrders'), { health: 30 })).toBe('Round did nothing. Ada was already full, and the lights were not up.');
+  });
+
   it('a rally is every bear at once, with the confetti', () => {
     const told = tell({
       kind: 'rally', side: 'player', table: table({ playerField: [bear(1), bear(2), { ...bear(3), type: 'trap' }] }),
@@ -252,6 +267,21 @@ describe('a whole fight, told', () => {
     }
   });
 
+  // A ladder fight is a rival's saved deck from the first line to the last.
+  it('names the rival, and never Chuck, when the deck is a rival\'s', () => {
+    const sayRival = (key) => fillLine(RIVAL_LINES[key][0], { rival: 'Ada' });
+    let named = 0;
+    for (const { where, before, events } of [...moves, ...turns]) {
+      const told = tellAll(events, { before: tableOf(before), say: sayRival, rival: 'Ada' });
+      const words = [...told.lines, told.foeNote, told.toast?.title, told.toast?.description].filter(Boolean);
+      for (const line of words) {
+        expect(line, where).not.toMatch(/Chuck/);
+        if (/\bAda\b/.test(line)) named += 1;
+      }
+    }
+    expect(named).toBeGreaterThan(1000);
+  });
+
   // The figure over a face is what its health bar did, whichever of the two
   // ways of reading it the event uses. A blow past the last point shows whole.
   it('floats over each face what its health bar lost or gained', () => {
@@ -331,6 +361,14 @@ describe('a whole fight, told', () => {
   });
 });
 
+describe('who is across the table', () => {
+  it("is Chuck in his own fights and the rival's name in a ladder fight", () => {
+    expect(foeNameOf(null)).toBe('Chuck');
+    expect(foeNameOf({ rivalName: 'Ada' })).toBe('Ada');
+    expect(foeNameOf({ rivalName: '' })).toBe('A rival');
+  });
+});
+
 describe('the copy fits where it goes', () => {
   // The line under the table on Chuck's turn shares a 320px row with the log
   // and the hurry buttons: two lines of about 34 characters.
@@ -342,7 +380,12 @@ describe('the copy fits where it goes', () => {
     const limit = tell({ kind: 'limit', turns: HOUSE_MAX_TURNS }, { say }).lines[0];
     expect(limit).toBe('Closing time. 80 rounds, nobody down. The house gives it to Chuck.');
     expect(limit.length).toBeLessThanOrEqual(90);
+    const longest = tell({ kind: 'limit', turns: HOUSE_MAX_TURNS }, { say, rival: 'W'.repeat(24) }).lines[0];
+    expect(longest).toContain('The house gives it to WWW');
+    expect(longest.length).toBeLessThanOrEqual(90);
     expect(STORY_LINES.hurry.length).toBeLessThanOrEqual(14);
+    expect(STORY_LINES.hurryDeck.length).toBeLessThanOrEqual(14);
+    expect(STORY_LINES.hurryDeck).not.toMatch(/\bhim\b/);
     for (const line of Object.values(STORY_LINES)) expect(line).not.toMatch(/!|—/);
   });
 

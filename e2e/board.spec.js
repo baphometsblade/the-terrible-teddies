@@ -8,7 +8,7 @@ import { DAILY_POOL, WEEKLY_POOL, ALL_CLEAR_BONUS, getDailyChallenges, rewardWor
 import { ONE_MORE } from '../src/lib/oneMoreLines.js';
 import { getCurrentSeason } from '../src/utils/season.js';
 import { QUIPS } from '../src/utils/teddyTalk.js';
-import { RESULT_TITLES, RESULT_SUBLINES } from '../src/utils/resultLines.js';
+import { resultLines } from '../src/utils/resultLines.js';
 import { RECEIPT_FOOTERS } from '../src/lib/houseLines.js';
 
 // axe against what this spec adds that the a11y spec never opens: the result
@@ -1350,9 +1350,15 @@ test.describe('the Tab', () => {
       subline: panel.locator('h2 + p'),
       footer: panel.locator('[data-bar-tab] p').last(),
     };
+    // Chuck's fights, and a ladder fight against the widest name a headline
+    // takes and the longest there are: 24 characters, in words and in one
+    // piece. The last has to be broken across lines, and may take a third.
+    const unbroken = 'W'.repeat(24);
+    const sides = [null, 'W'.repeat(9), 'Sir Reginald Fluffington', unbroken]
+      .flatMap((rival) => [resultLines(true, rival), resultLines(false, rival)]);
     const lists = {
-      title: [...RESULT_TITLES.win, ...RESULT_TITLES.loss],
-      subline: [...RESULT_SUBLINES.win, ...RESULT_SUBLINES.loss],
+      title: sides.flatMap((side) => side.titles),
+      subline: sides.flatMap((side) => side.sublines),
       footer: RECEIPT_FOOTERS,
     };
     for (const [slot, texts] of Object.entries(lists)) {
@@ -1365,7 +1371,7 @@ test.describe('the Tab', () => {
             overflow: el.scrollWidth - el.clientWidth,
           };
         }, text);
-        expect(m.lines, `${slot} "${text}" runs to ${m.lines} lines`).toBeLessThanOrEqual(2);
+        expect(m.lines, `${slot} "${text}" runs to ${m.lines} lines`).toBeLessThanOrEqual(text.includes(unbroken) ? 3 : 2);
         expect(m.overflow, `${slot} "${text}" is wider than its slot`).toBeLessThanOrEqual(1);
       }
     }

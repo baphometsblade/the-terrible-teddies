@@ -1667,7 +1667,7 @@ describe("GameBoard Chuck's plain specials", { timeout: 60_000 }, () => {
     listening.observe(container.querySelector('[role="log"]'), { childList: true });
   };
   const chuckHealth = () => {
-    const [, now, max] = container.querySelector('[aria-label^="Chuck health"]')
+    const [, now, max] = container.querySelector('[aria-label^="Chuck health"], [aria-label^="Ada health"]')
       .getAttribute('aria-label').match(/(\d+) of (\d+)/);
     return { now: Number(now), max: Number(max) };
   };
@@ -1780,7 +1780,7 @@ describe("GameBoard Chuck's plain specials", { timeout: 60_000 }, () => {
     });
     await advanceUntil(() => button('End Turn'));
     await throughChucksTurn();
-    expect(said).toContain('On the Tab. He plays off the top of the deck, so no cards and no bill.');
+    expect(said).toContain('On the Tab. Ada plays off the top of the deck, so no cards and no bill.');
     expect(opponentSlots()).toHaveLength(1);
     // The bill used to come due at the start of his next turn: 2 HP for nothing.
     await throughChucksTurn();
@@ -2220,8 +2220,8 @@ describe('seeded ladder ghost', () => {
     await yourTurnAgain();
 
     const yours = meter('Your health');
-    const chuck = meter('Chuck health');
-    const chuckMax = maxOf('Chuck health');
+    const chuck = meter('Ada health');
+    const chuckMax = maxOf('Ada health');
     expect(yours).toBeGreaterThan(0);
     expect(chuck).toBeGreaterThan(0);
 
