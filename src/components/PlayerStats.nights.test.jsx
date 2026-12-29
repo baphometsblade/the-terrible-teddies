@@ -49,7 +49,7 @@ afterEach(() => {
 // the whole stats dialog.
 describe("Player Stats' nights", () => {
   it('titles a night by the two names in its log', async () => {
-    await mount([{ id: 'n1', names: ['Ada', 'Chuck'] }]);
+    await mount([{ id: 'n1', names: ['Ada', 'Chuck'], kind: 'house' }]);
     expect(titles()).toEqual(['Ada · Chuck']);
   });
 

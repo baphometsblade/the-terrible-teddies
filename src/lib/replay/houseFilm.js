@@ -8,6 +8,9 @@
 import { tableOf, tellBack } from '@/components/GameBoard/fightStory';
 import { playHouseLog } from './codec';
 
+// What he puts down, whichever way the engine names it.
+const HIS_CARD = ['play', 'special', 'spent'];
+
 const seatName = (name, fallback) => (typeof name === 'string' && name ? name : fallback);
 
 /**
@@ -18,16 +21,16 @@ const seatName = (name, fallback) => (typeof name === 'string' && name ? name : 
 export function filmHouseLog(log) {
   const names = { player: seatName(log?.names?.[0], 'You'), opponent: seatName(log?.names?.[1], 'Them') };
   const frames = [];
-  const shoot = (table, hand, caption) => frames.push({
+  const shoot = (table, hand, left, caption) => frames.push({
     seats: {
       a: { name: names.player, health: Math.max(0, table.playerHp), field: table.playerField, hand },
-      b: { name: names.opponent, health: Math.max(0, table.opponentHp), field: table.opponentField, hand: [] },
+      b: { name: names.opponent, health: Math.max(0, table.opponentHp), field: table.opponentField, hand: [], deckCount: left },
     },
     caption,
   });
 
   const walked = playHouseLog(log, {
-    onDeal: (state) => shoot(tableOf(state), state.player.hand, ''),
+    onDeal: (state) => shoot(tableOf(state), state.player.hand, state.opponent.deck.length, ''),
     onStep: ({ intent, state, events }) => {
       const beats = [];
       if (intent.t === 'mulligan') {
@@ -36,7 +39,7 @@ export function filmHouseLog(log) {
       }
       for (const event of events) {
         const caption = tellBack(event, names);
-        if (caption) beats.push({ table: event.table, caption });
+        if (caption) beats.push({ table: event.table, caption, his: event.side === 'opponent' && HIS_CARD.includes(event.kind) });
         // A blow that settles the night takes the rest of the wave with it, as
         // it does on the board (beatsOf in fightStory.js).
         if (state.phase === 'over' && (event.table.playerHp <= 0 || event.table.opponentHp <= 0)) break;
@@ -44,12 +47,17 @@ export function filmHouseLog(log) {
       // The engine has no event for a concession: the player got up and left.
       if (intent.t === 'concede') beats.push({ caption: `${names.player} concedes. That is a loss.` });
 
-      const hand = frames.at(-1).seats.a.hand;
+      const { a: { hand }, b: { deckCount: left } } = frames.at(-1).seats;
       const last = beats.pop() || { caption: '' };
-      for (const beat of beats) shoot(beat.table, hand, beat.caption);
+      // He has no hand: what he puts down comes off his deck.
+      let gone = 0;
+      for (const beat of beats) {
+        if (beat.his) gone += 1;
+        shoot(beat.table, hand, Math.max(state.opponent.deck.length, left - gone), beat.caption);
+      }
       // Every move ends on the table the engine left. The hand only changes
       // there too: what is drawn is drawn last.
-      shoot(tableOf(state), state.player.hand, last.caption);
+      shoot(tableOf(state), state.player.hand, state.opponent.deck.length, last.caption);
     },
   });
   return { ...walked, frames };

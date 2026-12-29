@@ -72,6 +72,7 @@ import { placePreview, CARD_W, CAPTION_W, CAPTION_ROW_W } from './previewPlaceme
 import { lastCallDue, nearDeathDue } from './lastCall';
 import { STORY_LINES, beatsOf, tableOf, tell, tellAll, waveQuip } from './fightStory';
 import { FOCUS_OUTLINE, FOCUS_RING } from '@/lib/focus';
+import { preloadCardThumbs } from '@/lib/preloadArt';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { DOUBLE_PRESS_MS, ignoreKeyRepeat } from '@/lib/keyRepeat';
 
@@ -749,15 +750,22 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       fightId, won, damageDealt, healingDone, coinsEarned, owner, verified,
       battlesBefore: fight?.battlesBefore ?? null,
     };
-    const send = () => {
-      reportAccountFight(payload, null).catch((err) => console.error(failLabel, err));
-      after?.();
-    };
-    if (!verified && fight?.ready && !fight.takeId()) {
-      fight.ready.then(send, send);
+    const waitForTicket = (!verified && fight?.ready && !fight.takeId())
+      ? async () => {
+        try { await fight.ready; } catch { /* the flush retries a ticket that never opened */ }
+        // Settled is enough to try: a missing ticket is a no-op the books
+        // will not confirm, and the report stays on the device.
+        return true;
+      }
+      : null;
+    // Remember before the ticket wait: a tab that dies while the unlocked
+    // ticket is still opening still has the report on the device.
+    reportAccountFight(payload, waitForTicket).catch((err) => console.error(failLabel, err));
+    if (waitForTicket) {
+      waitForTicket().then(() => after?.(), () => after?.());
       return;
     }
-    send();
+    after?.();
   };
   const brawlSettledRef = useRef(false);
   const tauntRef = useRef(null);
@@ -3404,6 +3412,16 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   }, [fitField]);
   useEffect(() => { fitField(); }, [rowSlots, fitField]);
 
+  // Hands and the table are on screen the moment they are dealt. Ask for
+  // every picture in the two decks then, so a slow connection does not leave
+  // the opening hand as a row of teddy-icon backs while the thumbs trickle in.
+  useEffect(() => {
+    preloadCardThumbs([
+      ...playerHand, ...playerDeck, ...playerField,
+      ...opponentDeck, ...opponentField,
+    ].map((card) => card.id));
+  }, [playerHand, playerDeck, playerField, opponentDeck, opponentField]);
+
   // Fit the hand to the screen the way the rows are fitted to the felt. At
   // full spacing an opening hand of six is 616px wide: on a 390px phone the
   // fourth card was cut at the edge and the fifth and sixth were off screen,
@@ -4255,6 +4273,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                             raisedNote={attackAuraNote(card, opponentField) || 'a Royal ally'}
                             nameless={fieldZoom < NAMELESS_BELOW}
                             zoom={fieldZoom}
+                            artLoading="eager"
                           />
                         </div>
                         {card.stealthActive && <StealthBand zoom={fieldZoom} />}
@@ -4463,6 +4482,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                             raisedNote={attackAuraNote(card, playerField) || 'a Royal ally'}
                             nameless={fieldZoom < NAMELESS_BELOW}
                             zoom={fieldZoom}
+                            artLoading="eager"
                           />
                         </div>
                         {card.stealthActive && <StealthBand zoom={fieldZoom} />}
@@ -4914,6 +4934,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                         lift={false}
                         costDelta={cost - card.cost}
                         hideName={index < playerHand.length - 1 && handFit.step < 88}
+                        artLoading="eager"
                       />
                     </div>
                     {index < playerHand.length - 1 && handFit.step < 88 && (

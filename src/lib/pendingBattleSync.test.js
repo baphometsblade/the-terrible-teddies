@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   PENDING_BATTLE_SYNC_KEY, clearPendingBattleSync, readPendingBattleSync,
-  readPendingBattleSyncs, rememberPendingBattleSync,
+  markPendingAttempt, readPendingBattleSyncs, rememberPendingBattleSync,
 } from './pendingBattleSync';
 
 describe('pending battle sync', () => {
@@ -44,6 +44,32 @@ describe('pending battle sync', () => {
       won: true, damageDealt: 7, healingDone: 0, coinsEarned: 30, owner: 'anna',
     }));
     expect(readPendingBattleSync()).toMatchObject({ won: true, damageDealt: 7, owner: 'anna' });
-    expect(readPendingBattleSync().fightId).toEqual(expect.any(String));
+    const id = readPendingBattleSync().fightId;
+    expect(id).toEqual(expect.any(String));
+    expect(readPendingBattleSync().fightId).toBe(id);
+    expect(JSON.parse(localStorage.getItem(PENDING_BATTLE_SYNC_KEY)).rows[0].fightId).toBe(id);
+  });
+
+  it('keeps the pre-send snapshot when the same fight is remembered again', () => {
+    rememberPendingBattleSync({
+      fightId: 'fight-a', won: false, damageDealt: 1, healingDone: 0, coinsEarned: 5, owner: 'anna',
+    });
+    markPendingAttempt('fight-a', { battles: 4, wins: 2, losses: 2, damage: 10, healing: 1 });
+    rememberPendingBattleSync({
+      fightId: 'fight-a', won: false, damageDealt: 1, healingDone: 0, coinsEarned: 5, owner: 'anna',
+    });
+    expect(readPendingBattleSync()).toMatchObject({
+      fightId: 'fight-a', attempted: true,
+      sentBooks: { battles: 4, wins: 2, losses: 2, damage: 10, healing: 1 },
+    });
+  });
+
+  it('keeps five waiting reports rather than dropping the oldest unsent one', () => {
+    for (let i = 0; i < 5; i += 1) {
+      rememberPendingBattleSync({
+        fightId: `f${i}`, won: true, damageDealt: 1, healingDone: 0, coinsEarned: 25, owner: 'anna',
+      });
+    }
+    expect(readPendingBattleSyncs().map((row) => row.fightId)).toEqual(['f0', 'f1', 'f2', 'f3', 'f4']);
   });
 });

@@ -128,6 +128,13 @@ export const fullArtUrl = (id) => {
  * `document` (tests, a server). Returns the URLs it asked for.
  */
 export const preloadCardThumbs = (ids, doc = globalThis.document) => {
+  // The <picture> on each card waits for the AVIF probe (main.jsx starts it
+  // at boot). A preload made before that answer asks for WebP, then the card
+  // asks for AVIF, and a slow connection downloads every thumb twice.
+  if (avif === null && probing) {
+    probing.then(() => preloadCardThumbs(ids, doc));
+    return [];
+  }
   const urls = [];
   const seen = new Set();
   for (const id of ids || []) {

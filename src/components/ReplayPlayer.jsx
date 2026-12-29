@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { SkipBack, SkipForward } from 'lucide-react';
 import { useDialog } from '@/hooks/useDialog';
 import TeddyCard from '@/components/TeddyCard';
 import { DialogClose } from '@/components/ui/game-chrome';
@@ -139,6 +140,20 @@ function Row({ cards, zoom, side }) {
   );
 }
 
+// One line, always, or a long name would push a row of cards under the
+// controls: the name gives way, never the figures.
+function SeatLine({ seat }) {
+  return (
+    <p className="flex justify-center whitespace-pre text-sm text-plush-100">
+      <span className="truncate">{seat.name}</span>
+      <span className="shrink-0">
+        {` · ${seat.health}`}
+        {Number.isInteger(seat.deckCount) && ` · ${seat.deckCount} left in the deck`}
+      </span>
+    </p>
+  );
+}
+
 const ReplayPlayer = ({ target, onClose }) => {
   const dialogRef = useDialog(onClose);
   const [log, setLog] = useState(target?.log || null);
@@ -198,6 +213,8 @@ const ReplayPlayer = ({ target, onClose }) => {
   const last = Math.max(0, frames.length - 1);
   // No tape, or none with a second beat: nothing for the controls to do.
   const still = last === 0;
+  const beats = last + 1;
+  const beat = Math.min(index, last) + 1;
 
   useEffect(() => {
     if (!playing || still) return undefined;
@@ -213,9 +230,9 @@ const ReplayPlayer = ({ target, onClose }) => {
     return () => clearInterval(timer);
   }, [playing, speed, still, last]);
 
-  const goTo = (beat) => {
+  const goTo = (at) => {
     setPlaying(false);
-    setIndex(Math.max(0, Math.min(last, beat)));
+    setIndex(Math.max(0, Math.min(last, at)));
   };
   const togglePlay = () => {
     if (still) return;
@@ -248,7 +265,9 @@ const ReplayPlayer = ({ target, onClose }) => {
   return (
     <div ref={dialogRef} className="game-surface text-white" data-replay-root="" data-frame={index} role="dialog" aria-modal="true" aria-label="Watch it back">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="font-display text-2xl font-extrabold text-brass-200">Watch it back</h2>
+        <h2 className="font-display text-lg font-extrabold leading-tight text-brass-200 sm:text-2xl">
+          {log?.walk === 'house' ? 'Watch the house night' : 'Watch it back'}
+        </h2>
         <DialogClose label="Close" onClick={onClose} />
       </div>
       {!frame && word}
@@ -259,13 +278,13 @@ const ReplayPlayer = ({ target, onClose }) => {
       )}
       {frame && (
         <div className="felt-table mt-4 rounded-2xl p-2 sm:p-4">
-          <p className="text-center text-sm text-plush-100">{frame.seats.b.name} · {frame.seats.b.health}</p>
+          <SeatLine seat={frame.seats.b} />
           <Row cards={frame.seats.b.field} zoom={zoom} side="b" />
           {/* The longest line's room on a phone, whether or not it is filled: a
               beat that says nothing does not fold the table up. */}
           <p data-caption="" className="my-2 grid min-h-[3.75rem] place-items-center text-center text-sm text-brass-200 sm:min-h-10" role="status">{calloutFor(frames, index)}</p>
           <Row cards={frame.seats.a.field} zoom={zoom} side="a" />
-          <p className="text-center text-sm text-plush-100">{frame.seats.a.name} · {frame.seats.a.health}</p>
+          <SeatLine seat={frame.seats.a} />
           <div className="mt-3">
             <Row cards={frame.seats.a.hand} zoom={zoom} side="hand" />
           </div>
@@ -296,10 +315,14 @@ const ReplayPlayer = ({ target, onClose }) => {
             </button>
           ))}
         </div>
-        <label className="mt-1 flex items-center gap-3 text-sm text-plush-200" htmlFor="replay-scrub">
-          Scrub the night
+        <div className="mt-1 flex items-center gap-2 text-sm text-plush-200">
+          <button type="button" aria-label="First beat" className={`${btn} btn-glass shrink-0`} disabled={still} onClick={() => goTo(0)}>
+            <SkipBack className="h-4 w-4" aria-hidden="true" />
+          </button>
           <input
             id="replay-scrub"
+            aria-label="Scrub the night"
+            aria-valuetext={`Beat ${beat} of ${beats}`}
             className="block min-h-11 min-w-0 flex-1"
             type="range"
             min="0"
@@ -308,7 +331,18 @@ const ReplayPlayer = ({ target, onClose }) => {
             disabled={still}
             onChange={(event) => goTo(Number(event.target.value))}
           />
-        </label>
+          <button type="button" aria-label="Last beat" className={`${btn} btn-glass shrink-0`} disabled={still} onClick={() => goTo(last)}>
+            <SkipForward className="h-4 w-4" aria-hidden="true" />
+          </button>
+          {/* The slider says it in words; a phone has room for the figures. */}
+          <span aria-hidden="true" className="shrink-0 whitespace-pre tabular-nums">
+            <span className="hidden sm:inline">Beat </span>
+            {beat}
+            <span className="hidden sm:inline"> of </span>
+            <span className="sm:hidden">/</span>
+            {beats}
+          </span>
+        </div>
       </div>
       {/* Beside what was pressed: over the table it was off the top of a phone. */}
       {frame && word}

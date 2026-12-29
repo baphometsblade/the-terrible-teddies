@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '@/utils/supabaseClient';
 import {
-  DEAL_WAIT_MS, dropLateHouseDeal, flushHouseRewards, issueFallbackHouseTicket,
+  DEAL_WAIT_MS, FALLBACK_CLOSE_MS, dropLateHouseDeal, flushHouseRewards, issueFallbackHouseTicket,
   requestVerifiedHouseDeal, verifyHouseResult,
 } from './houseClient';
 import { HOUSE_QUEUE_KEY, houseRewardsWaiting, REWARD_RETRY_MS, SEND_FIRST_MS } from './rewardTicket';
@@ -673,6 +673,23 @@ describe('a house deal the board stopped waiting for', () => {
       await expect(asked).resolves.toBeNull();
       expect(supabase.functions.invoke.mock.calls.length).toBeLessThanOrEqual(10);
       expect(supabase.rpc).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not wait forever on a hung unpaid redeem', async () => {
+    vi.useFakeTimers();
+    try {
+      signIn('anna');
+      localStorage.setItem(HOUSE_QUEUE_KEY, JSON.stringify([
+        { ticketId: 'locked', actions: [{ t: 'concede' }], at: Date.now(), owner: 'anna' },
+      ]));
+      supabase.functions.invoke.mockReturnValue(new Promise(() => {}));
+      const fallback = issueFallbackHouseTicket('house', 'anna');
+      await vi.advanceTimersByTimeAsync(FALLBACK_CLOSE_MS + 50);
+      await expect(fallback).resolves.toBeNull();
+      expect(supabase.rpc).not.toHaveBeenCalledWith('issue_reward_ticket', { p_kind: 'house' });
     } finally {
       vi.useRealTimers();
     }
