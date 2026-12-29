@@ -1580,11 +1580,14 @@ html[data-text="large"] { font-size: 17px; }
 html[data-text="larger"] { font-size: 18px; }
 
 /* The mixer's faders. The input itself is 44px tall, which is what a finger
-   meets; the track and thumb are drawn inside it. */
+   meets; the track and thumb are drawn inside it. The track is brass up to the
+   thumb: --fill is the value, set on the input (Settings' Fader), because
+   Chrome and Safari have no filled part of their own to colour. The empty part
+   is 3:1 on the panel, so a fader at nothing is still a fader. */
 .mixer-range {
+  --mixer-track: #8a7260;
   -webkit-appearance: none;
   appearance: none;
-  width: 8.5rem;
   height: 44px;
   background: transparent;
   cursor: pointer;
@@ -1592,7 +1595,7 @@ html[data-text="larger"] { font-size: 18px; }
 .mixer-range::-webkit-slider-runnable-track {
   height: 6px;
   border-radius: 999px;
-  background: #261c16;
+  background: linear-gradient(90deg, #fbbf24 var(--fill, 0%), var(--mixer-track) var(--fill, 0%));
 }
 .mixer-range::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -1606,8 +1609,13 @@ html[data-text="larger"] { font-size: 18px; }
 .mixer-range::-moz-range-track {
   height: 6px;
   border-radius: 999px;
-  background: #261c16;
+  background: var(--mixer-track);
   border: 0;
+}
+.mixer-range::-moz-range-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: #fbbf24;
 }
 .mixer-range::-moz-range-thumb {
   width: 22px;

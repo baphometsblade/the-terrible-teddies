@@ -15,6 +15,7 @@ import { armWebVitals } from '@/lib/productEvents';
 import { withRetry } from '@/lib/retry';
 
 const ACTION = `flex h-11 w-full items-center justify-center gap-2 rounded-xl font-display font-bold ${FOCUS_OUTLINE}`;
+const CHOICE = `flex h-11 items-center justify-center rounded-lg font-display font-bold ${FOCUS_OUTLINE}`;
 
 // What the download holds, in the words this page uses for it, and the
 // sections of export_my_data's answer that carry each. The sentence above the
@@ -129,11 +130,11 @@ const AccountData = () => {
           <p className="mt-1 text-xs leading-snug text-plush-300">
             {consent === 'granted' ? 'Allowed on this device.' : consent === 'denied' ? 'Refused on this device.' : 'Not chosen yet.'}
           </p>
-          <div className="mt-2 grid grid-cols-2 gap-2">
-            <button type="button" className={`${ACTION} btn-glass`} onClick={() => setChoice('granted')} aria-pressed={consent === 'granted'}>
+          <div className="seg-well mt-2 grid grid-cols-2 gap-1" role="group" aria-label="Analytics">
+            <button type="button" className={`${CHOICE} ${consent === 'granted' ? 'seg-on' : 'seg-off'}`} onClick={() => setChoice('granted')} aria-pressed={consent === 'granted'}>
               Allow
             </button>
-            <button type="button" className={`${ACTION} btn-glass`} onClick={() => setChoice('denied')} aria-pressed={consent === 'denied'}>
+            <button type="button" className={`${CHOICE} ${consent === 'denied' ? 'seg-on' : 'seg-off'}`} onClick={() => setChoice('denied')} aria-pressed={consent === 'denied'}>
               Refuse
             </button>
           </div>
