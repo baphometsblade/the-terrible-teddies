@@ -218,12 +218,16 @@ for (const [width, height] of [[390, 844], [320, 568]]) {
     await page.setViewportSize({ width, height });
     await stubSupabase(page);
     await page.route('**testproject.supabase.co/functions/v1/verify-house-reward', async (route) => {
-      const issue = route.request().postDataJSON()?.op === 'issue';
+      const body = route.request().postDataJSON();
       await route.fulfill({
-        json: issue
+        json: body?.op === 'issue'
           ? {
+            // Of the fight that was asked for, or the board deals its own.
             ok: true, ticket_id: '11111111-1111-4111-8111-111111111111', seed: 26, kind: 'house',
-            deal: { ...DEAL, nightly: null, crew: 'the Proof Crew', engine: HOUSE_ENGINE_VERSION },
+            deal: {
+              ...DEAL, player_ids: body.player_ids, difficulty: body.difficulty, rule: body.rule,
+              nightly: null, crew: 'the Proof Crew', engine: HOUSE_ENGINE_VERSION,
+            },
           }
           : { ok: true, won: false, counted: true, replay: false, coins: 5, xp: 20 },
       });
