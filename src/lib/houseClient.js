@@ -154,7 +154,10 @@ export async function closeLateHouseDeals(forUserId = null) {
 async function waitForUnpaidHouseRewards(forUserId) {
   const started = Date.now();
   while (unpaidHouseRewardsWaiting(forUserId)) {
-    await flushHouseRewards({ force: true });
+    const remaining = FALLBACK_CLOSE_MS - (Date.now() - started);
+    if (remaining <= 0) return false;
+    const finished = await endsWithin(flushHouseRewards({ force: true }), remaining);
+    if (!finished) return false;
     if (!unpaidHouseRewardsWaiting(forUserId)) return true;
     if (Date.now() - started >= FALLBACK_CLOSE_MS) return false;
     await new Promise((resolve) => { setTimeout(resolve, 250); });

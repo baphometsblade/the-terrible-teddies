@@ -81,10 +81,16 @@ test('a house night the server dealt plays back beat by beat', async ({ page }) 
   await page.goto('/');
   const dialog = page.getByRole('dialog', { name: 'Watch it back' });
   await expect(dialog).toBeVisible(SLOW);
+  await expect(page.getByRole('heading', { name: 'Watch the house night' })).toBeVisible();
   const root = page.locator('[data-replay-root]');
   await expect(root).toHaveAttribute('data-frame', '0');
+  await expect(page.getByText(/Beat 1 of /)).toBeVisible();
   await page.getByRole('button', { name: 'On a beat' }).click();
   await expect(root).toHaveAttribute('data-frame', '1');
+  await page.getByRole('button', { name: 'Last beat' }).click();
+  await expect(root).not.toHaveAttribute('data-frame', '0');
+  await page.getByRole('button', { name: 'First beat' }).click();
+  await expect(root).toHaveAttribute('data-frame', '0');
   await page.getByRole('button', { name: 'Back a beat' }).click();
   await expect(root).toHaveAttribute('data-frame', '0');
   await page.keyboard.press('Escape');

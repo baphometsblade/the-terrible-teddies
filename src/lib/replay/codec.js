@@ -341,6 +341,7 @@ function houseFrame(state, names, log) {
         health: Math.max(0, state.opponent.hp),
         field: state.opponent.field,
         hand: [],
+        deckCount: Array.isArray(state.opponent.deck) ? state.opponent.deck.length : 0,
         taunt: null,
       },
     },
