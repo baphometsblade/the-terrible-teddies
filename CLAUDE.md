@@ -556,10 +556,11 @@ behind the door, and none of them is on the landing's or the door's first paint
 door. The hero (wordmark, line, button, an empty table) is in the entry chunk;
 the drawn fight on the table, the three steps, what is in the box and the second
 way in are the lazy `landing/LandingTour.js`, which lands in room kept for it so
-nothing moves, and the page is whole without it. Once that has settled and the
+nothing moves, and the page is whole without it. Once that has come and the
 browser is idle, or as the button is pressed or focused, the page fetches the
 door's chunk (`warmTheDoor`) and nothing behind it, so the press opens the door
-and not a loading screen. Its bears are drawn
+and not a loading screen (a tour that never came warms nothing: a browser that
+remembers a failed import would have no door left to show). Its bears are drawn
 (`landing/bears.jsx`), never card art, and it names three cards only, picked
 because their names are clean (`CAST` in `landing/copy.js`; `landing.test.js` fails
 on a fourth). Its title never
@@ -796,9 +797,11 @@ cache rule there.
 
 **No network at all.** `public/sw.js` answers a navigation that cannot reach the
 site with its own page (200, `no-store`, nothing cached), drawn at the address that
-was asked for. It reloads that address, by its button and on the `online` event,
-never `/`: a friend's link or a dare opened with no signal has to survive
-(`src/swOffline.test.js`, and `house-preview.spec.js` with a real worker).
+was asked for. It reloads that address, never `/`: a friend's link or a dare
+opened with no signal has to survive. It does so by its button, on the `online`
+event, and when the site answers the `HEAD` it sends every 5 s while in view,
+because a weak signal never raises that event (`src/swOffline.test.js`, and
+`house-preview.spec.js` with a real worker).
 
 **A ping's tap.** `public/sw.js` answers `notificationclick` by posting
 `{ type: 'open-url', url }` to the first open window and focusing it, and opens a
