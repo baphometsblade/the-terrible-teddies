@@ -3,7 +3,9 @@ import { COMBAT_CATALOG } from '../combat/catalog.js';
 import { OPPONENT_GOONS } from '../../data/opponentRoster.js';
 import { HOUSE_ENGINE_VERSION } from '../houseEngine.js';
 import { ENGINE_VERSION, logBytes, logProblem, packHouseLog, playLog, REPLAY_BYTE_BUDGET } from './codec.js';
-import { nightCaption } from './nightTitle.js';
+import { filmHouseLog } from './houseFilm.js';
+import { nightNote } from './nightList.js';
+import { nightTitle } from './nightTitle.js';
 
 // The save -> list -> play path a house night takes, without a live account:
 // packHouseLog is what GameBoard stores, replay_put keeps v = 1 and kind
@@ -42,14 +44,21 @@ describe('house replay save, list, and play', () => {
       names: log.names,
       created_at: '2026-12-28T12:00:00.000Z',
     };
-    expect(nightCaption(listed)).toMatch(/Ada · Chuck · House/);
+    expect(nightTitle(listed.names)).toBe('Ada · Chuck');
+    expect(nightNote(listed)).toMatch(/^House fight · /);
 
     const walked = playLog(log);
     expect(walked.ok).toBe(true);
-    expect(walked.frames.length).toBe(log.actions.length + 1);
-    expect(walked.frames[0].seats.b.hand).toEqual([]);
-    expect(walked.frames[0].seats.b.deckCount).toBeGreaterThanOrEqual(0);
     expect(walked.hash).toBe(log.hash);
+
+    const { ok, hash, frames } = filmHouseLog(log);
+    expect({ ok, hash }).toEqual({ ok: true, hash: log.hash });
+    expect(frames.length).toBeGreaterThan(log.actions.length);
+    expect(frames[0].seats.b.hand).toEqual([]);
+    expect(frames[0].seats.b.deckCount).toBe(3);
+    // What is left of his deck is said beside him, and only ever goes down.
+    const left = frames.map((frame) => frame.seats.b.deckCount);
+    expect(left).toEqual([...left].sort((x, y) => y - x));
   });
 
   it('still walks a stored Pub Brawl night that has no house walk', () => {

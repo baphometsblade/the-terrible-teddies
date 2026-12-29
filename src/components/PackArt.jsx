@@ -1,4 +1,5 @@
 import { Package, Gem, Crown, Coins } from 'lucide-react';
+import { PACK_ODDS, PACK_SLOTS } from '@/stores/gameStore';
 import { RARITY_ORDER, RARITY_METAL } from '@/lib/rarity';
 import { BrassCoin } from '@/components/ui/game-chrome';
 
@@ -9,10 +10,10 @@ import { BrassCoin } from '@/components/ui/game-chrome';
 
 // One look per pack tier: a metal frame from the rarity ladder over a tinted
 // face, with a foil sweep (index.css .foil, CSS-only and off when Animations
-// are). Premium wears amethyst (it guarantees rare or better), the Legendary
-// pack wears brass, and the standard pack is pewter. `glow` is the light the
+// are). Premium wears amethyst, the Legendary pack wears brass, and the
+// standard pack is pewter: a wrapper, not better cards. `glow` is the light the
 // pack sits in on the table, `light` the tier's light pooled on a stage or a
-// tile, and title / tag / contents the copy printed on the full-size pack.
+// tile, and title the name on the full-size pack (packPrint is the rest).
 export const PACK_LOOK = {
   regular: {
     metal: RARITY_METAL.common,
@@ -24,8 +25,6 @@ export const PACK_LOOK = {
     glow: 'rgba(251, 191, 36, 0.28)',
     light: 'rgba(251, 191, 36, 0.14)',
     title: 'Terrible Teddies',
-    tag: 'CARD PACK',
-    contents: '5 Cards Inside',
   },
   premium: {
     metal: RARITY_METAL.epic,
@@ -37,8 +36,6 @@ export const PACK_LOOK = {
     glow: 'rgba(255, 47, 134, 0.4)',
     light: 'rgba(255, 47, 134, 0.18)',
     title: 'Premium Pack',
-    tag: 'GUARANTEED RARE+',
-    contents: '5 Cards Inside',
   },
   legendary: {
     metal: RARITY_METAL.legendary,
@@ -50,9 +47,22 @@ export const PACK_LOOK = {
     glow: 'rgba(251, 191, 36, 0.5)',
     light: 'rgba(251, 191, 36, 0.24)',
     title: 'Legendary Pack',
-    tag: 'GUARANTEED LEGENDARY!',
-    contents: '10 Cards Inside',
   },
+};
+
+/**
+ * What a tier's wrapper says about its cards, read from the tables the roll
+ * uses. It was typed here by hand, and went on promising a guaranteed legendary
+ * after every pack had come to roll the one table. A tier whose first card
+ * rolls a table of its own prints the worst that table can give.
+ */
+export const packPrint = (tier, odds = PACK_ODDS, slots = PACK_SLOTS) => {
+  const { size, first } = slots[tier];
+  const contents = `${size} Cards Inside`;
+  if (tier === 'regular') return { tag: 'Card pack', contents };
+  if (first === slots.regular.first) return { tag: 'Same odds as any', contents };
+  const worst = RARITY_ORDER.find((rarity) => odds[first].some(([r, weight]) => r === rarity && weight > 0));
+  return { tag: `First card ${worst}${worst === RARITY_ORDER[RARITY_ORDER.length - 1] ? '' : ' or better'}`, contents };
 };
 
 // The crimped seal along the top and bottom of a foil pack.
@@ -148,7 +158,8 @@ export const CoinStack = ({ quantity = 1, size = 'sm' }) => {
 };
 
 /**
- * The pack on the table, at full size, with its tier's copy printed on it.
+ * The pack on the table, at full size, with its tier's copy printed on it
+ * (`print`, from packPrint).
  *
  * Sized by its content above a floor, not fixed: at a phone's w-48 the copy
  * used to be taller than the pack, so the medallion and the rarity dots rode
@@ -158,7 +169,7 @@ export const CoinStack = ({ quantity = 1, size = 'sm' }) => {
  * and dots — and stops the foil. The printed copy stays at full contrast: at
  * half opacity it fell to 3.4:1.
  */
-export const HeroPack = ({ look, dimmed = false }) => (
+export const HeroPack = ({ look, print, dimmed = false }) => (
   <div className="relative flex w-48 min-h-64 sm:w-52 sm:min-h-72 flex-col rounded-2xl shadow-[0_30px_50px_-22px_rgba(0,0,0,0.95)]">
     <div
       aria-hidden="true"
@@ -185,8 +196,8 @@ export const HeroPack = ({ look, dimmed = false }) => (
       <div className="mt-3 sm:mt-4 text-white font-display font-extrabold text-xl sm:text-2xl leading-tight [text-shadow:0_2px_6px_rgba(0,0,0,0.6)]">
         {look.title}
       </div>
-      <div className={`mt-1 label-caps ${look.tagTone}`}>{look.tag}</div>
-      <div className="text-white/80 text-xs mt-2">{look.contents}</div>
+      <div className={`mt-1 label-caps ${look.tagTone}`}>{print.tag}</div>
+      <div className="text-white/80 text-xs mt-2">{print.contents}</div>
       <div className={`mt-4 flex gap-1.5 ${dimmed ? 'saturate-[0.35] brightness-[0.6]' : ''}`}>
         {RARITY_ORDER.map((rarity) => (
           <div

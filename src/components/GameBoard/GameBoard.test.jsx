@@ -15,15 +15,8 @@ import { engineFromDeal, HOUSE_ENGINE_VERSION, LEGACY_HOUSE_ENGINE } from '@/lib
 // the server is kept, for the practice hand, which must send nothing.
 vi.mock('@/utils/sounds', () => ({ playSound: () => {} }));
 const serverSyncs = vi.hoisted(() => []);
-const battleBooks = vi.hoisted(() => ({ n: 0, writes: true }));
 vi.mock('../../utils/supabaseClient', () => ({
-  syncBattleResult: (...args) => {
-    serverSyncs.push(['syncBattleResult', ...args]);
-    if (battleBooks.writes) battleBooks.n += 1;
-    return Promise.resolve(true);
-  },
   syncPlayerLevel: (...args) => { serverSyncs.push(['syncPlayerLevel', ...args]); return Promise.resolve(); },
-  fetchPlayerProfile: async () => ({ total_battles: battleBooks.n }),
 }));
 // jsdom has no canvas to throw confetti on; the tests only need to know it
 // was asked for.
@@ -39,32 +32,29 @@ vi.mock('@/lib/replay/client', () => ({
   saveReplay: (log) => { tapes.push(log); return Promise.resolve(null); },
   openReplay: () => {},
 }));
-// Null until a test locks a seed. The other fights stay on the legacy deal.
-const houseDeal = vi.hoisted(() => ({
-  current: null, fallback: null, fallbackGate: null, verifyGate: null, askedFor: [], verified: [], fallbacks: [],
+// How a fight reaches the account is fightLedger.js's (and its test's). Here
+// is what the board tells it: whose fight, what it asked to have dealt, and
+// what it handed in. `current` is the server's answer. It is null until a test
+// locks a seed, and the board then deals its own.
+const ledger = vi.hoisted(() => ({
+  current: null, gate: null, asked: [], booked: [], refused: [], forgotten: [], ended: new Set(),
 }));
-vi.mock('@/lib/houseClient', () => ({
-  requestVerifiedHouseDeal: (_input, forUserId) => {
-    houseDeal.askedFor.push(forUserId);
-    return Promise.resolve(houseDeal.current);
+vi.mock('@/lib/fightLedger', () => ({
+  openFight: async ({ owner, ask }) => {
+    const fight = { owner };
+    ledger.asked.push({ owner, ...ask });
+    await ledger.gate;
+    return { fight, deal: ledger.current };
   },
-  consumeHouseDeal: () => {},
-  issueFallbackHouseTicket: (kind, forUserId) => {
-    houseDeal.fallbacks.push([kind, forUserId]);
-    if (houseDeal.fallbackGate) return houseDeal.fallbackGate.then(() => houseDeal.fallback);
-    return Promise.resolve(houseDeal.fallback);
+  refuseDeal: (fight) => { ledger.refused.push(fight); },
+  forgetFight: (fight) => { if (fight && !ledger.ended.has(fight)) ledger.forgotten.push(fight); },
+  finishFight: (fight, { owner, onAnswered, ...result }) => {
+    // A practice hand never opened one.
+    if (!fight) return;
+    ledger.ended.add(fight);
+    ledger.booked.push({ owner: fight.owner ?? owner, ...result });
+    if (onAnswered) Promise.resolve({ ok: true, replay: false }).then(onAnswered);
   },
-  verifyHouseResult: (...args) => {
-    houseDeal.verified.push(args);
-    if (houseDeal.verifyGate) return houseDeal.verifyGate.then(() => ({ ok: true, replay: false }));
-    return Promise.resolve({ ok: true, replay: false });
-  },
-  flushHouseRewards: () => Promise.resolve(),
-}));
-const packCalls = vi.hoisted(() => []);
-vi.mock('@/lib/packSync', () => ({
-  closeRewardTicket: (...args) => { packCalls.push(['close', ...args]); return Promise.resolve({ ok: true }); },
-  syncPackWin: (...args) => { packCalls.push(['pack', ...args]); return Promise.resolve({ ok: true }); },
 }));
 // Chuck's crew is random every fight. A test that needs his damage to be
 // countable sets `fixedCrew.cards` to the crew it wants, and gets exactly
@@ -89,21 +79,20 @@ vi.mock('../../utils/opponentDeck', async (importOriginal) => {
 });
 
 import GameBoard from './GameBoard';
+import { LEAVE_LINE } from './LeaveLine';
+import { TAUNTS } from '@/lib/social/taunts';
 import { askForCoach, COACH_KEY } from '@/lib/coach';
 import { useGameStore, LAST_CALL_HP } from '../../stores/gameStore';
 import { celebrate } from '@/lib/celebrate';
 import { QUIPS } from '../../utils/teddyTalk';
 import { BOOTH } from '@/lib/booth';
-import { lastCallLog, RECEIPT_FOOTERS, BOARD_LINES, leaveBody } from '@/lib/houseLines';
+import { lastCallLog, RECEIPT_FOOTERS, BOARD_LINES, DEALING, leaveBody } from '@/lib/houseLines';
 import { RESULT_TITLES, RESULT_SUBLINES } from '../../utils/resultLines';
 import { PRACTICE, practiceResult } from '@/lib/practice';
 import {
   DAILY_POOL, WEEKLY_POOL, ALL_CLEAR_BONUS, getDailyChallenges, weekKeyOf, rewardWords,
 } from '@/stores/challenges';
 import { ONE_MORE, RESULT_NUDGE } from '@/lib/oneMoreLines';
-import {
-  PENDING_BATTLE_SYNC_KEY, readPendingBattleSync, rememberPendingBattleSync,
-} from '@/lib/pendingBattleSync';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -148,16 +137,7 @@ beforeEach(() => {
   localStorage.clear();
   serverSyncs.length = 0;
   tapes.length = 0;
-  houseDeal.current = null;
-  houseDeal.fallback = null;
-  houseDeal.fallbackGate = null;
-  houseDeal.verifyGate = null;
-  houseDeal.askedFor.length = 0;
-  battleBooks.n = 0;
-  battleBooks.writes = true;
-  houseDeal.verified.length = 0;
-  houseDeal.fallbacks.length = 0;
-  packCalls.length = 0;
+  Object.assign(ledger, { current: null, gate: null, asked: [], booked: [], refused: [], forgotten: [], ended: new Set() });
   fixedCrew.opponentHp = null;
   fixedCrew.cards = null;
   const fresh = useGameStore.getInitialState();
@@ -563,7 +543,7 @@ describe('GameBoard', () => {
     expect(body()).toBe('It counts as a loss.');
     expect(body()).not.toContain('streak');
     await act(async () => button('Concede — counts as a loss').click());
-    expect(onSettled).toHaveBeenCalledWith(false, null);
+    expect(onSettled).toHaveBeenCalledWith(false);
     expect(useGameStore.getState().currentWinStreak).toBe(4);
   });
 
@@ -1296,7 +1276,7 @@ describe('GameBoard victory', () => {
     await advanceUntil(() => container.querySelector('[role="dialog"][aria-label="Victory"]'));
 
     expect(onSettled).toHaveBeenCalledTimes(1);
-    expect(onSettled).toHaveBeenCalledWith(true, null);
+    expect(onSettled).toHaveBeenCalledWith(true);
     expect(useGameStore.getState().totalWins).toBe(before.totalWins);
     expect(useGameStore.getState().coins).toBe(before.coins);
     expect(useGameStore.getState().xp).toBe(before.xp);
@@ -1661,7 +1641,7 @@ describe("GameBoard Chuck's plain specials", { timeout: 60_000 }, () => {
     listening.observe(container.querySelector('[role="log"]'), { childList: true });
   };
   const chuckHealth = () => {
-    const [, now, max] = container.querySelector('[aria-label^="Chuck health"]')
+    const [, now, max] = container.querySelector('[aria-label^="Chuck health"], [aria-label^="Ada health"]')
       .getAttribute('aria-label').match(/(\d+) of (\d+)/);
     return { now: Number(now), max: Number(max) };
   };
@@ -1774,7 +1754,7 @@ describe("GameBoard Chuck's plain specials", { timeout: 60_000 }, () => {
     });
     await advanceUntil(() => button('End Turn'));
     await throughChucksTurn();
-    expect(said).toContain('On the Tab. He plays off the top of the deck, so no cards and no bill.');
+    expect(said).toContain('On the Tab. Ada plays off the top of the deck, so no cards and no bill.');
     expect(opponentSlots()).toHaveLength(1);
     // The bill used to come due at the start of his next turn: 2 HP for nothing.
     await throughChucksTurn();
@@ -2031,7 +2011,7 @@ describe('seeded house fight', () => {
   it('plays the same seeded game the server replays', async () => {
     const playerIds = [80, 80, 80, 80, 80, 80, 80, 80, 80, 80];
     const opponentIds = [101, 102, 103, 104, 105, 106, 108, 101];
-    houseDeal.current = {
+    ledger.current = {
       ticket_id: 'parity-ticket',
       seed: 11,
       deal: {
@@ -2040,6 +2020,7 @@ describe('seeded house fight', () => {
         difficulty: 'easy',
         rule: 'standard',
         crew: 'the Proof Crew',
+        engine: HOUSE_ENGINE_VERSION,
       },
     };
     useGameStore.setState({ firstFightSeen: true, difficulty: 'easy' });
@@ -2064,7 +2045,7 @@ describe('seeded house fight', () => {
     await act(async () => container.querySelector('button[title="Concede"]').click());
     await act(async () => button('Concede — counts as a loss').click());
 
-    const actions = houseDeal.verified.at(-1)?.[1];
+    const { actions } = ledger.booked.at(-1);
     expect(actions?.some((action) => action.t === 'end')).toBe(true);
     const known = new Map([...ALL_CARDS, ...OPPONENT_GOONS].map((card) => [String(card.id), card]));
     const replay = replayHouseFight({
@@ -2093,7 +2074,7 @@ describe('seeded house fight from a deal with no engine field', () => {
   it('plays engine 1, the version the old function replays', async () => {
     const playerIds = [80, 80, 80, 80, 80, 80, 80, 80, 80, 80];
     const opponentIds = [101, 102, 103, 104, 105, 106, 108, 101];
-    houseDeal.current = {
+    ledger.current = {
       ticket_id: 'legacy-ticket',
       seed: 11,
       deal: {
@@ -2127,7 +2108,7 @@ describe('seeded house fight from a deal with no engine field', () => {
     await act(async () => container.querySelector('button[title="Concede"]').click());
     await act(async () => button('Concede — counts as a loss').click());
 
-    const actions = houseDeal.verified.at(-1)?.[1];
+    const { actions } = ledger.booked.at(-1);
     expect(actions?.some((action) => action.t === 'end')).toBe(true);
     const known = new Map([...ALL_CARDS, ...OPPONENT_GOONS].map((card) => [String(card.id), card]));
     const setup = (engine) => ({
@@ -2168,14 +2149,15 @@ describe('seeded ladder ghost', () => {
     container.querySelector(`[aria-label^="${label}"]`)?.getAttribute('aria-label')?.match(/of (\d+)/)?.[1],
   );
 
-  // A new ladder deal is stamped engine 2 and dealt at normal. The board
-  // and the verifier both read that stamp through engineFromDeal.
-  it('plays the locked ghost on engine 2, the version the server replays, and does not also attest the result', async () => {
+  // A new ladder deal is stamped with the live engine, which has a row of its
+  // own for a ghost. The board and the verifier both read that stamp through
+  // engineFromDeal.
+  it('plays the locked ghost on the engine it was stamped with, the version the server replays, and does not also attest the result', async () => {
     const onSettled = vi.fn();
     const onVerified = vi.fn();
     const playerIds = [80, 80, 80, 80, 80, 80, 80, 80, 80, 80];
     const opponentIds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-    houseDeal.current = {
+    ledger.current = {
       ticket_id: 'ladder-ticket',
       seed: 11,
       kind: 'ladder',
@@ -2183,7 +2165,7 @@ describe('seeded ladder ghost', () => {
         player_ids: playerIds,
         opponent_ids: opponentIds,
         match_id: '11111111-1111-4111-8111-111111111111',
-        difficulty: 'normal',
+        difficulty: 'ladder',
         rule: 'standard',
         ghost_deck: opponentIds,
         engine: HOUSE_ENGINE_VERSION,
@@ -2202,7 +2184,7 @@ describe('seeded ladder ghost', () => {
       },
     });
     expect(container.querySelector('[role="log"]')?.textContent).toMatch(/Ada/);
-    expect(container.querySelector('[role="log"]')?.textContent).not.toMatch(/HARD/);
+    expect(container.querySelector('[role="log"]')?.textContent).not.toMatch(/\bHARD\b/);
     await act(() => new Promise((resolve) => { setTimeout(resolve, 700); }));
 
     const play = container.querySelector('[aria-label="Play Nightcap Ned"]');
@@ -2212,8 +2194,8 @@ describe('seeded ladder ghost', () => {
     await yourTurnAgain();
 
     const yours = meter('Your health');
-    const chuck = meter('Chuck health');
-    const chuckMax = maxOf('Chuck health');
+    const chuck = meter('Ada health');
+    const chuckMax = maxOf('Ada health');
     expect(yours).toBeGreaterThan(0);
     expect(chuck).toBeGreaterThan(0);
 
@@ -2222,7 +2204,7 @@ describe('seeded ladder ghost', () => {
 
     expect(onSettled).not.toHaveBeenCalled();
     expect(useGameStore.getState().currentWinStreak).toBe(4);
-    const actions = houseDeal.verified.at(-1)?.[1];
+    const { actions } = ledger.booked.at(-1);
     expect(actions?.some((action) => action.t === 'end')).toBe(true);
     expect(actions?.some((action) => action.t === 'concede')).toBe(true);
     const known = new Map(ALL_CARDS.map((card) => [String(card.id), card]));
@@ -2230,12 +2212,13 @@ describe('seeded ladder ghost', () => {
       seed: 11,
       playerCards: playerIds.map((id) => known.get(String(id))),
       opponentCards: opponentIds.map((id) => known.get(String(id))),
-      difficulty: 'normal',
+      difficulty: 'ladder',
       ruleId: 'standard',
       engine,
     });
     const tuned = replayHouseFight(setup(engineFromDeal(HOUSE_ENGINE_VERSION)), actions);
     const legacy = replayHouseFight(setup(engineFromDeal(undefined)), actions);
+    const before = replayHouseFight(setup(2), actions);
     expect(tuned.ok).toBe(true);
     expect(tuned.state.engine).toBe(HOUSE_ENGINE_VERSION);
     expect(tuned.winner).toBe('opponent');
@@ -2244,8 +2227,10 @@ describe('seeded ladder ghost', () => {
     expect(tuned.state.opponent.maxHp).toBe(chuckMax);
     expect(legacy.ok).toBe(true);
     expect(legacy.state.engine).toBe(LEGACY_HOUSE_ENGINE);
-    expect(legacy.state.opponent.maxHp).not.toBe(tuned.state.opponent.maxHp);
-    expect(chuckMax).not.toBe(legacy.state.opponent.maxHp);
+    // A mirror match has one bar on both sides. Version 2 gave the ghost
+    // Normal's, which is how the board shows it is not on that one.
+    expect(chuckMax).toBe(maxOf('Your health'));
+    expect(before.state.opponent.maxHp).not.toBe(chuckMax);
     await act(async () => { await Promise.resolve(); });
     expect(onVerified).toHaveBeenCalled();
     expect(serverSyncs).toEqual([]);
@@ -2298,7 +2283,7 @@ describe('a locked fight whose save another account has taken over', () => {
     ['ladder', 'walked out on', walkOut],
   ])('sends in no result for a %s fight that is %s', async (kind, _how, end) => {
     const { deal, props } = locked[kind]();
-    houseDeal.current = { ticket_id: `${kind}-ticket`, seed: 11, kind, deal };
+    ledger.current = { ticket_id: `${kind}-ticket`, seed: 11, kind, deal };
     useGameStore.setState({ firstFightSeen: true, ownerUserId: 'account-x' });
     const onBackToMenu = vi.fn();
     await renderBoard({ onBackToMenu, ...props });
@@ -2307,17 +2292,18 @@ describe('a locked fight whose save another account has taken over', () => {
     // account's, which is also the one its deal was asked for.
     await end();
     await act(async () => { await Promise.resolve(); });
-    expect(houseDeal.verified.map(([ticket, , whose]) => [ticket, whose])).toEqual([[`${kind}-ticket`, 'account-x']]);
-    expect(new Set(houseDeal.askedFor)).toEqual(new Set(['account-x']));
+    expect(ledger.booked.map(({ owner, won }) => [owner, won])).toEqual([['account-x', false]]);
+    expect(ledger.booked[0].actions.at(-1)).toEqual({ t: 'concede' });
+    expect(new Set(ledger.asked.map(({ owner }) => owner))).toEqual(new Set(['account-x']));
 
-    houseDeal.verified.length = 0;
+    ledger.booked.length = 0;
     props.brawl?.onVerified.mockClear();
     await walkOut();
     await renderBoard({ onBackToMenu, ...props });
     useGameStore.setState({ ownerUserId: 'account-y' });
     await end();
     await act(async () => { await Promise.resolve(); });
-    expect(houseDeal.verified).toEqual([]);
+    expect(ledger.booked).toEqual([]);
     if (props.brawl) {
       expect(props.brawl.onVerified).not.toHaveBeenCalled();
       expect(props.brawl.onSettled).not.toHaveBeenCalled();
@@ -2343,24 +2329,25 @@ describe('walking out of a fight the server dealt', () => {
   afterEach(() => { useGameStore.setState({ ownerUserId: null }); });
 
   it('replays the log so far with a concede, which the server counts as a loss', async () => {
-    houseDeal.current = dealt();
+    ledger.current = dealt();
     useGameStore.setState({ firstFightSeen: true, ownerUserId: 'account-x' });
     await renderBoard({ onBackToMenu: vi.fn() });
     await leave();
-    expect(houseDeal.verified).toHaveLength(1);
-    const [ticket, actions] = houseDeal.verified[0];
-    expect(ticket).toBe('house-ticket');
+    expect(ledger.booked).toHaveLength(1);
+    const { actions } = ledger.booked[0];
     expect(actions[0]).toEqual({ t: 'mulligan', toss: [] });
     expect(actions.at(-1)).toEqual({ t: 'concede' });
     expect(actions.filter((action) => action.t === 'concede')).toHaveLength(1);
   });
 
-  it('only closes the ticket of a deal that never came, and sends no log', async () => {
-    houseDeal.current = null;
+  it('books nothing for a hand that was never kept', async () => {
+    ledger.current = dealt();
     useGameStore.setState({ firstFightSeen: true, ownerUserId: 'account-x' });
-    await renderBoard({ onBackToMenu: vi.fn() });
+    await renderBoard({ onBackToMenu: vi.fn() }, { keep: false });
     await leave();
-    expect(houseDeal.verified).toEqual([]);
+    expect(ledger.booked).toEqual([]);
+    // Every fight that was opened has been let go of, the live one included.
+    expect(ledger.forgotten).toHaveLength(ledger.asked.length);
   });
 });
 
@@ -2374,7 +2361,7 @@ describe('a brawl the server will not deal', () => {
   });
 
   it('is not fought when it is over, and nothing is reported for it', async () => {
-    houseDeal.current = { ok: false, reason: 'match' };
+    ledger.current = { ok: false, reason: 'match' };
     const spec = brawl();
     await renderBoard({ onBackToMenu: () => {}, brawl: spec }, { keep: false });
     expect(spec.onOver).toHaveBeenCalledTimes(1);
@@ -2388,14 +2375,14 @@ describe('a brawl the server will not deal', () => {
   // Any other refusal says nothing about the brawl, which is still to be
   // fought and is reported as one the server did not lock.
   it('is still fought when it is only the deal that failed', async () => {
-    houseDeal.current = { ok: false, reason: 'slow' };
+    ledger.current = { ok: false, reason: 'slow' };
     const spec = brawl();
     await renderBoard({ onBackToMenu: () => {}, brawl: spec });
     expect(spec.onOver).not.toHaveBeenCalled();
     expect(container.querySelector('[role="log"]')?.textContent).toMatch(/Ada/);
     await act(async () => container.querySelector('button[title="Concede"]').click());
     await act(async () => button('Concede — counts as a loss').click());
-    expect(spec.onSettled).toHaveBeenCalledWith(false, null);
+    expect(spec.onSettled).toHaveBeenCalledWith(false);
   });
 });
 
@@ -2463,7 +2450,7 @@ describe('the recording of a fight that was never finished', () => {
     await end();
     expect(tapes).toEqual([]);
 
-    houseDeal.current = locked();
+    ledger.current = locked();
     await renderBoard({ onBackToMenu: () => {} });
     expect(container.querySelector('[role="log"]')?.textContent).toMatch(/the Proof Crew/);
     await concede();
@@ -2474,7 +2461,7 @@ describe('the recording of a fight that was never finished', () => {
 
   it('keeps a house night of a fight the server dealt, walked on the house engine', async () => {
     useGameStore.setState({ firstFightSeen: true, ownerUserId: 'account-x' });
-    houseDeal.current = {
+    ledger.current = {
       ...locked(),
       deal: {
         ...locked().deal,
@@ -2497,7 +2484,7 @@ describe('the recording of a fight that was never finished', () => {
     await renderBoard({ onBackToMenu: () => {} });
     await act(async () => { window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })); });
     await act(async () => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); });
-    houseDeal.current = locked();
+    ledger.current = locked();
     await act(async () => button('Play Again').click());
     await keepHand();
     await concede();
@@ -2519,121 +2506,255 @@ describe('the recording of a fight that was never finished', () => {
   });
 });
 
-// After a verified fight the latest ticket still holds a locked deal, and
-// sync_battle_result writes nothing while that is so. A fight the board then
-// deals itself has to open a ticket with no locked deal, or the account
-// never counts it.
+// The server did not answer with a deal, or with one this copy of the game can
+// draw. The board deals its own, and what is left for it to do is to hand the
+// result in once, as the right account's. When and on which ticket it is
+// reported is fightLedger.test.js's.
 describe('a house fight the board dealt itself', () => {
   const concede = async () => {
     await act(async () => container.querySelector('button[title="Concede"]').click());
     await act(async () => button('Concede — counts as a loss').click());
   };
+  const levels = () => serverSyncs.filter((row) => row[0] === 'syncPlayerLevel');
 
+  beforeEach(() => { useGameStore.setState({ firstFightSeen: true, ownerUserId: 'anna' }); });
+  afterEach(() => { useGameStore.setState({ ownerUserId: null }); });
+
+  it('is handed in once, with what the save was paid, and the level after it', async () => {
+    const coins = useGameStore.getState().coins;
+    await renderBoard({ onBackToMenu: () => {} });
+    await concede();
+    expect(ledger.booked).toEqual([expect.objectContaining({
+      owner: 'anna', won: false, coins: useGameStore.getState().coins - coins,
+    })]);
+    expect(levels()).toHaveLength(1);
+    // The panel, a page that goes and a board taken away all end it again.
+    await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    expect(ledger.booked).toHaveLength(1);
+    expect(levels()).toHaveLength(1);
+  });
+
+  it('is a fight of its own after Play Again', async () => {
+    await renderBoard({ onBackToMenu: () => {} });
+    await concede();
+    const opened = ledger.asked.length;
+    await act(async () => button('Play Again').click());
+    expect(ledger.asked.length).toBeGreaterThan(opened);
+    await keepHand();
+    await concede();
+    expect(ledger.booked).toHaveLength(2);
+  });
+
+  it('is what a deal of cards this copy does not know becomes', async () => {
+    ledger.current = {
+      ticket_id: 'house-ticket', seed: 11,
+      deal: { player_ids: Array(10).fill(80), opponent_ids: [999_999], difficulty: 'easy', rule: 'standard', crew: 'the Proof Crew' },
+    };
+    await renderBoard({ onBackToMenu: () => {} });
+    expect(container.querySelector('[role="log"]')?.textContent).not.toMatch(/the Proof Crew/);
+    expect(ledger.refused).toHaveLength(1);
+    await concede();
+    expect(ledger.booked).toHaveLength(1);
+  });
+});
+
+// The server hands back the ticket it opened in the last 15 seconds, whatever
+// was asked for since. The ledger refuses one that is not what was asked, so
+// what the board asks has to say all of it.
+describe('what the board asks to have dealt', () => {
+  const night = {
+    key: '2026-12-10', modifier: MODIFIERS[0], crewName: 'The Door Staff',
+    deck: ALL_CARDS.filter((card) => card.type === 'action').slice(0, 8),
+  };
+  const deck = [4, 4, 4, 1, 1, 1];
+  afterEach(() => { useGameStore.setState({ ownerUserId: null }); });
+
+  it.each([
+    ['a house fight', {}, { kind: 'house', difficulty: 'hard', rule: 'standard', nightly: null }],
+    ['a Nightly', { daily: night }, { kind: 'house', difficulty: 'hard', rule: 'standard', nightly: '2026-12-10' }],
+    ['a brawl', { brawl: { matchId: 'm-1', rivalName: 'Ada', cards: night.deck, onSettled: () => {} } }, { kind: 'ladder', match_id: 'm-1' }],
+  ])('names the deck and the fight: %s', async (_what, props, ask) => {
+    useGameStore.setState({ firstFightSeen: true, ownerUserId: 'anna', difficulty: 'hard', currentDeck: deck });
+    await renderBoard({ onBackToMenu: () => {}, ...props }, { keep: false });
+    expect(ledger.asked.at(-1)).toEqual({ owner: 'anna', player_ids: deck, ...ask });
+  });
+
+  it('asks for nothing for a practice hand', async () => {
+    await renderBoard({ onBackToMenu: () => {}, practice: true }, { keep: false });
+    expect(button('Keep hand')).toBeTruthy();
+    expect(ledger.asked).toEqual([]);
+  });
+});
+
+// The deal can be out for seconds. The board drew the fight that was not there
+// yet: "Turn 1, your move" over an empty table, "Deck: 0, next 1", and after
+// Play Again the last fight's health.
+describe('a board whose deal is still out', () => {
+  const dealing = () => container.querySelector('[data-dealing]');
+  const slow = () => container.querySelector('[data-dealing-slow]');
+  const figures = () => [
+    '[data-foe-deck]', '[data-rail-counts]', '[data-turn-slip]', '[aria-label^="Your health"]', '[aria-label^="Chuck health"]',
+  ].map((what) => container.querySelector(what));
+  let deal;
   beforeEach(() => {
-    useGameStore.setState({ firstFightSeen: true, ownerUserId: 'anna' });
-    houseDeal.fallback = { ticket_id: 'fallback-1', deal: null };
+    ledger.gate = new Promise((resolve) => { deal = resolve; });
+    useGameStore.setState({ firstFightSeen: true });
   });
+  afterEach(() => { vi.useRealTimers(); });
 
-  it('opens an unlocked ticket when the verified deal does not land, and closes it on a loss', async () => {
-    await renderBoard({ onBackToMenu: () => {} });
-    expect(houseDeal.fallbacks.length).toBeGreaterThan(0);
-    expect(houseDeal.fallbacks.every((row) => row[0] === 'house' && row[1] === 'anna')).toBe(true);
-    await concede();
-    await vi.waitFor(() => expect(packCalls).toContainEqual(['close', 'fallback-1', 'anna']));
-    expect(houseDeal.verified).toEqual([]);
-    expect(packCalls.some((row) => row[0] === 'pack')).toBe(false);
-  });
-
-  it('reports the result only after the unlocked ticket is open', async () => {
-    let release;
-    houseDeal.fallbackGate = new Promise((resolve) => { release = resolve; });
-    await renderBoard({ onBackToMenu: () => {} });
-    await concede();
-    expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult')).toEqual([]);
-    await act(async () => { release(); });
-    await vi.waitFor(() => expect(serverSyncs.some((row) => row[0] === 'syncBattleResult' && row[1] === false)).toBe(true));
-  });
-
-  it('keeps a recovered report until an unlocked ticket can take it', async () => {
-    rememberPendingBattleSync({
-      fightId: 'recovered', won: true, damageDealt: 7, healingDone: 0, coinsEarned: 30,
-      owner: 'anna', battlesBefore: 0,
-    });
-    let release;
-    houseDeal.fallbackGate = new Promise((resolve) => { release = resolve; });
+  it('says so, and draws none of the fight\'s figures until there is one', async () => {
     await renderBoard({ onBackToMenu: () => {} }, { keep: false });
-    expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult')).toEqual([]);
-    expect(readPendingBattleSync()).toMatchObject({ won: true, owner: 'anna' });
-    await act(async () => { release(); });
-    await vi.waitFor(() => expect(serverSyncs.some((row) => (
-      row[0] === 'syncBattleResult' && row[1] === true && row[2] === 7
-    ))).toBe(true));
-    await vi.waitFor(() => expect(localStorage.getItem(PENDING_BATTLE_SYNC_KEY)).toBeNull());
+    expect(dealing().textContent).toBe(DEALING.plaque);
+    expect(dealing().getAttribute('role')).toBe('status');
+    expect(container.querySelector('[data-turn-plaque]')).toBeNull();
+    expect(figures().every((el) => el.closest('.invisible'))).toBe(true);
+    // There is no fight to concede, and the way out is where it always is.
+    expect(container.querySelector('button[title="Concede"]')).toBeNull();
+    expect(button('End Turn')).toBeFalsy();
+    expect(button('← Menu')).toBeTruthy();
+
+    await act(async () => { deal(); });
+    expect(button('Keep hand')).toBeTruthy();
+    expect(dealing()).toBeNull();
+    expect(container.querySelector('[data-turn-plaque]').textContent).toMatch(/^Turn 1/);
+    expect(figures().some((el) => el.closest('.invisible'))).toBe(false);
   });
 
-  it('still reports the next fight after Play Again while the last ticket is opening', async () => {
-    let release;
-    houseDeal.fallbackGate = new Promise((resolve) => { release = resolve; });
+  it('says why after three seconds, in a line a screen reader is already listening to', async () => {
+    vi.useFakeTimers();
+    await renderBoard({ onBackToMenu: () => {} }, { keep: false });
+    expect(slow().getAttribute('role')).toBe('status');
+    expect(slow().textContent).toBe('');
+    await act(async () => { vi.advanceTimersByTime(2900); });
+    expect(slow().textContent).toBe('');
+    await act(async () => { vi.advanceTimersByTime(200); });
+    expect(slow().textContent).toBe(DEALING.slow);
+  });
+
+  it('shows none of the last fight while Play Again\'s is out', async () => {
+    deal();
     await renderBoard({ onBackToMenu: () => {} });
-    await concede();
-    expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult')).toEqual([]);
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+    ledger.gate = new Promise((resolve) => { deal = resolve; });
     await act(async () => button('Play Again').click());
-    await act(async () => { release(); });
-    await vi.waitFor(() => expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult')).toHaveLength(1));
-    houseDeal.fallbackGate = null;
-    houseDeal.fallback = { ticket_id: 'fallback-2', deal: null };
-    await keepHand();
-    await concede();
-    await vi.waitFor(() => expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult')).toHaveLength(2));
+    expect(dealing()).not.toBeNull();
+    expect(figures().every((el) => el.closest('.invisible'))).toBe(true);
   });
 
-  it('opens a fallback ticket after Play Again waited out a still-sending verified result', async () => {
-    houseDeal.current = {
-      ticket_id: 'locked-1',
-      seed: 11,
-      deal: {
-        player_ids: Array(10).fill(80), opponent_ids: [101, 102, 103, 104, 105, 106, 108, 101],
-        difficulty: 'easy', rule: 'standard', crew: 'the Proof Crew',
-      },
-    };
-    let release;
-    houseDeal.verifyGate = new Promise((resolve) => { release = resolve; });
-    houseDeal.fallback = { ticket_id: 'fallback-2', deal: null };
-    await renderBoard({ onBackToMenu: () => {} });
-    await concede();
-    expect(houseDeal.verified.length).toBeGreaterThan(0);
-    const reported = serverSyncs.filter((row) => row[0] === 'syncBattleResult').length;
-    houseDeal.current = null;
-    await act(async () => button('Play Again').click());
-    await act(() => new Promise((resolve) => { setTimeout(resolve, 5200); }));
-    expect(houseDeal.fallbacks).toEqual([]);
-    expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult')).toHaveLength(reported);
-    await act(async () => { release(); });
-    await vi.waitFor(() => expect(houseDeal.fallbacks.length).toBeGreaterThan(0));
-    await keepHand();
-    await concede();
-    await vi.waitFor(() => expect(serverSyncs.filter((row) => row[0] === 'syncBattleResult').length).toBe(reported + 1));
-  }, 15_000);
+  it('is left without a question and without a loss', async () => {
+    const onBackToMenu = vi.fn();
+    const { totalLosses } = useGameStore.getState();
+    await renderBoard({ onBackToMenu }, { keep: false });
+    await act(async () => button('← Menu').click());
+    expect(leaveTitle()).toBeNull();
+    expect(onBackToMenu).toHaveBeenCalledTimes(1);
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await act(async () => { deal(); });
+    expect(useGameStore.getState().totalLosses).toBe(totalLosses);
+    expect(ledger.booked).toEqual([]);
+    expect(ledger.forgotten).toHaveLength(ledger.asked.length);
+  });
+});
 
-  it('does not treat a silent RPC success as a write', async () => {
-    battleBooks.writes = false;
-    await renderBoard({ onBackToMenu: () => {} });
-    await concede();
-    await vi.waitFor(() => expect(serverSyncs.some((row) => row[0] === 'syncBattleResult')).toBe(true));
-    expect(readPendingBattleSync()).toMatchObject({ owner: 'anna', won: false });
+// The match is locked to a deal this copy of the game cannot draw. The board
+// said so in the log of an empty table and stopped there, with nothing to press.
+it('a brawl whose locked deal cannot be drawn is a loss with a way on', async () => {
+  const onBackToMenu = vi.fn();
+  const matchId = '11111111-1111-4111-8111-111111111111';
+  const brawl = {
+    matchId, rivalName: 'Ada', label: 'Saved deck', cards: ALL_CARDS.slice(0, 8),
+    onSettled: vi.fn(), onVerified: vi.fn(),
+  };
+  ledger.current = {
+    ticket_id: 'ladder-ticket', seed: 11, kind: 'ladder',
+    deal: {
+      player_ids: [999_999], opponent_ids: [999_999], ghost_deck: [999_999], match_id: matchId,
+      difficulty: 'normal', rule: 'standard', engine: HOUSE_ENGINE_VERSION,
+    },
+  };
+  await renderBoard({ onBackToMenu, brawl }, { keep: false });
+  const panel = container.querySelector('[role="dialog"][aria-label="Defeat"]');
+  expect(panel.textContent).toContain(DEALING.unbuilt);
+  expect(ledger.booked).toEqual([expect.objectContaining({
+    won: false, actions: [{ t: 'mulligan', toss: [] }, { t: 'concede' }],
+  })]);
+  expect(brawl.onVerified).toHaveBeenCalledTimes(1);
+  expect(brawl.onSettled).not.toHaveBeenCalled();
+  expect(panel.textContent).toContain(LEAVE_LINE.title);
+  // Nobody played it, so there is no tab to print and no bear to name: they
+  // pushed the one line that says what happened off the top of a phone.
+  expect(panel.textContent).not.toMatch(/Damage dealt|MVP/);
+  // It is a loss on the ladder, so the Slate has it: with nothing about a
+  // fight that never was, and not as one they walked out of.
+  expect(useGameStore.getState().fightLog.at(-1)).toEqual(
+    { t: expect.any(Number), w: 0, m: 'ladder', k: expect.any(String) },
+  );
+  await act(async () => [...panel.querySelectorAll('[data-result-foot] button')].find((b) => /menu/i.test(b.textContent)).click());
+  expect(onBackToMenu).toHaveBeenCalledTimes(1);
+});
+
+// The line a player leaves was read as the receipt landed, a second after the
+// fight, so one picked after that never left the page.
+describe('the line left on a ladder fight', () => {
+  const matchId = '11111111-1111-4111-8111-111111111111';
+  const pickFirst = async () => {
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 850); }); });
+    await act(async () => { button(TAUNTS[0].line).click(); });
+  };
+  const status = () => container.querySelector('[data-leave-line] [role="status"]').textContent;
+  const lose = async () => {
+    await act(async () => container.querySelector('button[title="Concede"]').click());
+    await act(async () => button('Concede — counts as a loss').click());
+  };
+
+  it.each([
+    ['the board dealt', false], ['the server dealt', true],
+  ])('goes to the server when it is picked, on a fight %s', async (_name, locked) => {
+    const ids = ALL_CARDS.slice(0, 10).map((card) => card.id);
+    if (locked) {
+      ledger.current = {
+        ticket_id: 'ladder-ticket', seed: 11, kind: 'ladder',
+        deal: { player_ids: ids, opponent_ids: ids, ghost_deck: ids, match_id: matchId, difficulty: 'ladder', rule: 'standard', engine: HOUSE_ENGINE_VERSION },
+      };
+    }
+    const onLine = vi.fn(async (id) => ({ ok: true, taunt: id }));
+    let booked;
+    await renderBoard({
+      onBackToMenu: () => {},
+      brawl: {
+        matchId, rivalName: 'Ada', label: 'Saved deck', cards: ALL_CARDS.slice(0, 10),
+        onSettled: vi.fn(() => new Promise((resolve) => { booked = resolve; })), onVerified: vi.fn(), onLine,
+      },
+    });
+    await lose();
+    await pickFirst();
+    if (!locked) {
+      // The server takes a line on a booked fight only.
+      expect(onLine).not.toHaveBeenCalled();
+      expect(status()).toBe(LEAVE_LINE.going);
+      await act(async () => { booked({ ok: true }); });
+    }
+    expect(onLine.mock.calls).toEqual([[TAUNTS[0].id]]);
+    expect(status()).toContain(TAUNTS[0].line);
   });
 
-  it('does not open a fallback ticket for a fight the server dealt', async () => {
-    houseDeal.current = {
-      ticket_id: 'locked-1',
-      seed: 11,
-      deal: {
-        player_ids: Array(10).fill(80), opponent_ids: [101, 102, 103, 104, 105, 106, 108, 101],
-        difficulty: 'easy', rule: 'standard', crew: 'the Proof Crew',
+  it('has nowhere to go when the ladder turned the fight down', async () => {
+    const onLine = vi.fn();
+    await renderBoard({
+      onBackToMenu: () => {},
+      brawl: {
+        matchId, rivalName: 'Ada', label: 'Saved deck', cards: ALL_CARDS.slice(0, 10),
+        onSettled: async () => ({ ok: false, reason: 'closed' }), onVerified: vi.fn(), onLine,
       },
-    };
-    await renderBoard({ onBackToMenu: () => {} });
-    expect(houseDeal.fallbacks).toEqual([]);
+    });
+    await lose();
+    await pickFirst();
+    expect(status()).toBe(LEAVE_LINE.noFight);
+    expect(onLine).not.toHaveBeenCalled();
   });
 });
 

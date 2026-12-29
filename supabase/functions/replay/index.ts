@@ -32,7 +32,6 @@ serve(async (req) => {
   const headers = cors(req.headers.get("Origin"));
   if (req.method === "OPTIONS") return new Response("ok", { headers });
   try {
-    const user = await userId(req.headers.get("Authorization"));
     const body = await req.json().catch(() => null);
     // `null`, a list or a number is valid JSON and not a request.
     if (!isPlainObject(body)) return json({ ok: false, error: "bad" }, 400, headers);
@@ -42,6 +41,9 @@ serve(async (req) => {
       auth: { persistSession: false },
     });
     if (op === "save") {
+      // Only a save needs to know here. The database reads the token itself for
+      // the rest, and a tape opens for a viewer whose token nobody can check.
+      const user = await userId(req.headers.get("Authorization"));
       if (!user) return json({ ok: false, error: "auth" }, 401, headers);
       const log = body.log;
       const answer = await answerSave(log, {

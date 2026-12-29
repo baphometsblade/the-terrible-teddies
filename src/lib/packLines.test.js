@@ -1,13 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
   PACK_REVEAL_NEW, PACK_REVEAL_DUPES, PACK_REVEAL_MAX_CHARS,
-  pickIndex, pickRevealLines, freshLine, dupesLine,
+  pickIndex, pickRevealLines, freshLine, dupesLine, bonusLine, streakLine,
   OPENS_CAP_TITLE, OPENS_CAP_TITLE_MAX, OPENS_CAP_LINE_MAX,
   opensCapRule, opensCapBack, opensCapSkip, opensCapAfter,
   nightlySource, NIGHTLY_SOURCE_TITLE_MAX, NIGHTLY_SOURCE_LINE_MAX,
   DAILY_COMEBACK_LINE,
 } from './packLines';
-import { EARNED_OPENS_PER_DAY, openAllowed } from './packEconomy';
+import { BONUS_COINS, BONUS_EVERY, EARNED_OPENS_PER_DAY, STREAK_COINS, bonusForOpen, openAllowed } from './packEconomy';
 import { CONVENIENCE, INSTANT_OPEN_GEMS } from './convenience';
 import { getTimeUntilReset } from './resetTimer';
 import { localDateKey, previousLocalDate, nextNightlyMilestone } from './dailyFight';
@@ -33,6 +33,18 @@ describe('pack reveal lines', () => {
     // The fixed fallback is line 1 of each pool.
     expect(freshLine(0, 4)).toBe('4 new. Don’t make a scene.');
     expect(dupesLine(0, 40)).toBe('+40 coins. Repeat customers.');
+  });
+
+  // Coins that were not for a duplicate say what they were for, plainly, and
+  // from the table that paid them.
+  it("the bonus and the day's first pack say so, inside the same slot", () => {
+    expect(bonusLine(BONUS_COINS)).toBe('+72 coins. One pack in 6.');
+    expect(bonusForOpen(BONUS_EVERY)).toBe(BONUS_COINS);
+    expect(streakLine(STREAK_COINS[1])).toBe('+6 coins. First pack today.');
+    for (const line of [bonusLine(BONUS_COINS * 7), streakLine(Math.max(...STREAK_COINS))]) {
+      expect(line.length, line).toBeLessThanOrEqual(PACK_REVEAL_MAX_CHARS);
+      house(line, line);
+    }
   });
 
   it('never repeats the previous pick when it has a choice', () => {

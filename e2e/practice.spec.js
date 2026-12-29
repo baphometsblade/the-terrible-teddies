@@ -162,7 +162,7 @@ test('a fresh device can sit one hand, then is asked to keep the tab', async ({ 
     await expect(tease).not.toContainText('odds');
     const cast = page.getByText('Mama Mauls · The Godfluffer · Duke of Dumpsterfire');
     // Desktop draws the fan instead. A 320x568 screen keeps the names for
-    // assistive tech and spends the pixels on Sign In.
+    // assistive tech and spends the pixels on the form.
     if (viewport.width >= 1024 || viewport.height <= 640) await expect(cast).toBeAttached();
     else await expect(cast).toBeVisible();
     const offer = page.getByRole('button', { name: PRACTICE.offer });
@@ -177,17 +177,17 @@ test('a fresh device can sit one hand, then is asked to keep the tab', async ({ 
     await settle(page);
 
     const signInBox = await signIn.boundingBox();
+    // The hand leads on a new device. Both fit a laptop and an ordinary phone;
+    // at 320x568 the form under it runs past the fold.
     expect(signInBox.y, `Sign In starts above the screen at ${viewport.width}`).toBeGreaterThanOrEqual(0);
-    expect(signInBox.y + signInBox.height, `Sign In is below the fold at ${viewport.width}`).toBeLessThanOrEqual(viewport.height);
+    if (viewport.name !== 'narrow') {
+      expect(signInBox.y + signInBox.height, `Sign In is below the fold at ${viewport.width}`).toBeLessThanOrEqual(viewport.height);
+    }
     const offerBox = await offer.boundingBox();
     expect(offerBox.height).toBeGreaterThanOrEqual(44);
     expect(offerBox.width).toBeGreaterThanOrEqual(44);
-    // At 320x568 the buttons stack, and the hand sits under Sign Up, past
-    // the fold; Sign In is the one held above it there.
-    if (viewport.name !== 'narrow') {
-      expect(offerBox.y, `the hand starts above the screen at ${viewport.width}`).toBeGreaterThanOrEqual(0);
-      expect(offerBox.y + offerBox.height, `the hand is below the fold at ${viewport.width}`).toBeLessThanOrEqual(viewport.height);
-    }
+    expect(offerBox.y, `the hand starts above the screen at ${viewport.width}`).toBeGreaterThanOrEqual(0);
+    expect(offerBox.y + offerBox.height, `the hand is below the fold at ${viewport.width}`).toBeLessThanOrEqual(viewport.height);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, `sideways scroll at ${viewport.width}`).toBeLessThanOrEqual(1);
     await axe(page);
@@ -556,18 +556,76 @@ test.describe('with the cookie bar up', () => {
       const frame = page.locator('.auth-frame');
       const reach = await frame.evaluate((f) => ({ bottom: Math.round(f.getBoundingClientRect().bottom), barTop: Math.round(document.getElementById('consent-note').closest('div.fixed').getBoundingClientRect().top) }));
       expect(reach.bottom, 'the frame runs under the bar').toBeLessThanOrEqual(reach.barTop + 1);
-      await frame.evaluate((f) => f.scrollTo(0, f.scrollHeight));
-      await settle(page);
-      const hits = await page.evaluate((names) => names.map((name) => {
-        const button = [...document.querySelectorAll('main button')].find((b) => b.textContent.trim() === name);
-        if (!button) return `${name}: missing`;
-        const r = button.getBoundingClientRect();
-        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-        return hit && (hit === button || button.contains(hit)) ? `${name}: clear` : `${name}: covered by ${hit?.outerHTML.slice(0, 80) ?? 'nothing'}`;
-      }), [PRACTICE.offer, 'Sign Up']);
+      // The hand is at the top of the card and Sign Up at its foot, and a
+      // short phone cannot show both at once.
+      const hits = [];
+      for (const [name, end] of [[PRACTICE.offer, 'top'], ['Sign Up', 'bottom']]) {
+        await frame.evaluate((f, to) => f.scrollTo(0, to === 'top' ? 0 : f.scrollHeight), end);
+        await settle(page);
+        hits.push(await page.evaluate((label) => {
+          const button = [...document.querySelectorAll('main button')].find((b) => b.textContent.trim() === label);
+          if (!button) return `${label}: missing`;
+          const r = button.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return hit && (hit === button || button.contains(hit)) ? `${label}: clear` : `${label}: covered by ${hit?.outerHTML.slice(0, 80) ?? 'nothing'}`;
+        }, name));
+      }
       expect(hits).toEqual([`${PRACTICE.offer}: clear`, 'Sign Up: clear']);
       await axe(page);
     });
+  }
+});
+
+// The hand is the one brass button on a new device, and it needs no account.
+// Under the form it was behind the cookie bar on every phone, whose own brass
+// "Allow" was then the first thing the screen asked for.
+test.describe('the first thing a new device is offered', () => {
+  test.use({ consentGranted: false });
+  for (const viewport of [{ width: 390, height: 844 }, { width: 390, height: 664 }, { width: 375, height: 553 }, { width: 360, height: 640 }, { width: 320, height: 568 }, { width: 1280, height: 720 }]) {
+    test(`is the hand, in view beside the cookie question at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await page.goto('/');
+      const hand = page.getByRole('button', { name: PRACTICE.offer });
+      await expect(hand).toBeVisible(SLOW);
+      await expect(page.locator('html')).toHaveAttribute('data-consent', 'open');
+      await settle(page);
+      await expect(hand).toBeInViewport({ ratio: 1 });
+      expect(await hand.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      }), 'something lies over the hand').toBe(true);
+      await expect(page.locator('.btn-brass:visible')).toHaveText([PRACTICE.offer]);
+      await axe(page);
+    });
+  }
+});
+
+// A wrong password said so at the foot of the card, below the screen on every
+// phone and on a laptop: the button flickered and no reason appeared.
+test.describe('a sign-in that is refused', () => {
+  for (const viewport of [{ width: 390, height: 664 }, { width: 375, height: 553 }, { width: 360, height: 640 }, { width: 320, height: 568 }, { width: 1280, height: 720 }]) {
+    for (const played of [false, true]) {
+      test(`says why in view at ${viewport.width}x${viewport.height}, ${played ? 'after a hand' : 'on a new device'}`, async ({ page }) => {
+        if (played) {
+          await page.addInitScript(() => {
+            localStorage.setItem('terrible-teddies-storage', JSON.stringify({ state: { totalBattles: 1 }, version: 3 }));
+          });
+        }
+        await page.route('**/auth/v1/token**', (route) => route.fulfill({ status: 400, json: { code: 'invalid_credentials', error_code: 'invalid_credentials', msg: 'Invalid login credentials' } }));
+        await page.setViewportSize(viewport);
+        await page.goto('/');
+        await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible(SLOW);
+        await page.getByLabel('Email').fill('qa@example.com');
+        await page.getByLabel('Password', { exact: true }).fill('honeypot-9');
+        const signIn = page.getByRole('button', { name: 'Sign In' });
+        await signIn.scrollIntoViewIfNeeded();
+        await signIn.click();
+        const why = page.getByRole('alert');
+        await expect(why).toHaveText('Invalid login credentials', SLOW);
+        await expect(why).toBeInViewport({ ratio: 1 });
+        await expect(page.getByLabel('Password', { exact: true })).toBeFocused();
+      });
+    }
   }
 });
 

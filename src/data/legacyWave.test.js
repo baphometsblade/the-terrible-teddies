@@ -134,7 +134,7 @@ describe('legacy wave', () => {
   });
 
   it('is asked for by name: the page sends it and the server reads it', () => {
-    expect(readFileSync('src/lib/houseClient.js', 'utf8')).toMatch(/op: 'issue', waves: \[LEGACY_WAVE\]/);
+    expect(readFileSync('src/lib/fightLedger.js', 'utf8')).toMatch(/op: 'issue', waves: \[LEGACY_WAVE\]/);
     const server = readFileSync('supabase/functions/verify-house-reward/index.ts', 'utf8');
     expect(server).toContain('const waves = Array.isArray(body.waves) ? body.waves : [];');
     // The probe and the deal it locks.

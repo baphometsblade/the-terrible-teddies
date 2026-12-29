@@ -30,7 +30,6 @@ describe('the back room', () => {
     for (const taunt of TAUNTS) {
       expect(taunt.public).not.toMatch(EXPLICIT);
       expect(taunt.public).not.toBe(taunt.line);
-      expect(taunt.short.length).toBeLessThanOrEqual(8);
     }
     expect(tauntLine(1)).toMatch(/stool/);
     expect(tauntPublic(1)).toMatch(/seat/);

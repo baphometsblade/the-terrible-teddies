@@ -10,22 +10,16 @@ import { deckKey } from '@/lib/fightLog';
 // reads (src/lib/fightLog.js).
 
 vi.mock('@/utils/sounds', () => ({ playSound: () => {} }));
-const battleBooks = vi.hoisted(() => ({ n: 0 }));
-vi.mock('../../utils/supabaseClient', () => ({
-  syncBattleResult: () => { battleBooks.n += 1; return Promise.resolve(true); },
-  syncPlayerLevel: () => Promise.resolve(),
-  fetchPlayerProfile: async () => ({ total_battles: battleBooks.n }),
-}));
+vi.mock('../../utils/supabaseClient', () => ({ syncPlayerLevel: () => Promise.resolve() }));
 vi.mock('@/lib/celebrate', () => ({ celebrate: () => {} }));
 vi.mock('@/lib/productEvents', () => ({ trackProduct: () => {} }));
 vi.mock('@/lib/replay/client', () => ({ saveReplay: () => Promise.resolve(null), openReplay: () => {} }));
 const houseDeal = vi.hoisted(() => ({ current: null }));
-vi.mock('@/lib/houseClient', () => ({
-  requestVerifiedHouseDeal: () => Promise.resolve(houseDeal.current),
-  consumeHouseDeal: () => {},
-  issueFallbackHouseTicket: () => Promise.resolve(null),
-  verifyHouseResult: () => Promise.resolve({ ok: true, replay: false }),
-  flushHouseRewards: () => Promise.resolve(),
+vi.mock('@/lib/fightLedger', () => ({
+  openFight: async () => ({ fight: {}, deal: houseDeal.current }),
+  finishFight: () => {},
+  forgetFight: () => {},
+  refuseDeal: () => {},
 }));
 const crew = vi.hoisted(() => ({ cards: null, hp: null }));
 vi.mock('../../utils/opponentDeck', async (importOriginal) => {
@@ -105,7 +99,6 @@ const brawl = () => ({
 
 beforeEach(() => {
   localStorage.clear();
-  battleBooks.n = 0;
   houseDeal.current = null;
   midFight.patch = null;
   crew.cards = null;

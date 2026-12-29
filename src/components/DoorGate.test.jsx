@@ -237,6 +237,19 @@ describe('a device with no answer', () => {
     await flush();
   });
 
+  // The front page fetches the door while the player reads it (PublicLanding).
+  // React.lazy is a tick behind even for a chunk already here, and that tick
+  // was a loading screen between the button and the door.
+  it('is drawn at once when the front page has already fetched it', async () => {
+    const { warmTheDoor } = await import('./DoorGate');
+    await warmTheDoor();
+    const host = render();
+    expect(host.textContent).not.toContain('Loading');
+    expect(theDoor(host).getAttribute('data-state')).toBe('ask');
+    press(host, 'adult');
+    expect(theDoor(host).getAttribute('data-state')).toBe('opening');
+  });
+
   it('warms the door and its art together', async () => {
     const images = [];
     vi.stubGlobal('Image', class { constructor() { images.push(this); } });

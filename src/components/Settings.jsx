@@ -10,6 +10,7 @@ import { useGameStore } from '../stores/gameStore';
 import { supabase } from '../utils/supabaseClient';
 import { useDialog } from '@/hooks/useDialog';
 import { FOCUS_OUTLINE } from '@/lib/focus';
+import { DOUBLE_PRESS_MS, ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { Medallion, DialogClose } from '@/components/ui/game-chrome';
 import { describeReset } from '@/lib/resetSummary';
@@ -74,12 +75,16 @@ const SectionHeading = ({ children, tone = 'text-plush-300' }) => (
 // description from the row's text (`${htmlFor}-label` / `-desc`), through
 // aria-labelledby and aria-describedby. Spans throughout, since a label
 // holds phrasing content only.
-const SettingRow = ({ icon: Icon, label, description, htmlFor, children }) => {
+//
+// `wide` gives the control a line of its own below sm: a fader squeezed in
+// beside its words was 136px of travel on a phone 390 wide.
+const SettingRow = ({ icon: Icon, label, description, htmlFor, wide = false, children }) => {
   const Row = htmlFor ? 'label' : 'div';
   return (
     <Row
       htmlFor={htmlFor}
       className={`flex items-center justify-between gap-3 rounded-xl px-3.5 py-3.5 sm:gap-4 sm:px-4 ${
+        wide ? 'flex-wrap gap-y-1 sm:flex-nowrap ' : ''}${
         htmlFor ? 'cursor-pointer transition-colors hover:bg-white/[0.03]' : ''}`}
     >
       <span className="flex min-w-0 items-center gap-3">
@@ -228,10 +233,18 @@ const NotificationBlock = () => {
   const [prefs, setPrefs] = useState(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  // Why the account's choices could not be read, and how often it was asked.
+  const [unread, setUnread] = useState('');
+  const [asked, setAsked] = useState(0);
   useEffect(() => {
     let dead = false;
-    loadNotificationPrefs().then((result) => {
-      if (dead || result.ok === false) return;
+    setUnread('');
+    loadNotificationPrefs().catch(() => ({ ok: false, reason: 'failed' })).then((result) => {
+      if (dead) return;
+      if (result.ok === false) {
+        setUnread(result.reason === 'unavailable' ? PUSH_NOTES.unavailable : 'The bar could not read your pings. Nothing has changed.');
+        return;
+      }
       setPrefs({
         enabled: Boolean(result.enabled),
         friendsOnline: result.friends_online !== false,
@@ -243,7 +256,7 @@ const NotificationBlock = () => {
       });
     });
     return () => { dead = true; };
-  }, []);
+  }, [asked]);
 
   const write = async (next, subscribe) => {
     if (busy) return;
@@ -291,7 +304,25 @@ const NotificationBlock = () => {
   if (!pushConfigured()) {
     return <p className="text-sm leading-snug text-plush-200">Pings are not switched on for this bar yet.</p>;
   }
-  if (!prefs) return <p className="text-sm text-plush-200">Checking the bell.</p>;
+  if (!prefs) {
+    return (
+      <div>
+        <p role="status" className="text-sm leading-snug text-plush-200">{unread || 'Checking the bell.'}</p>
+        {/* It stays while the next try is out, so a press does not take the
+            focus away with it. */}
+        {(unread || asked > 0) && (
+          <button
+            type="button"
+            aria-disabled={!unread}
+            onClick={() => { if (unread) setAsked((times) => times + 1); }}
+            className={`${ACTION} btn-glass mt-2 aria-disabled:cursor-wait aria-disabled:opacity-60`}
+          >
+            Try again
+          </button>
+        )}
+      </div>
+    );
+  }
   const home = needsHomeScreen();
   return (
     <div>
@@ -340,22 +371,31 @@ const NotificationBlock = () => {
   );
 };
 
-const Fader = ({ id, icon: Icon = Music, label, description, value, onChange }) => (
-  <SettingRow icon={Icon} label={label} description={description} htmlFor={id}>
-    <input
-      id={id}
-      type="range"
-      min="0"
-      max="100"
-      step="5"
-      value={Math.round(value * 100)}
-      onChange={(event) => onChange(Number(event.target.value) / 100)}
-      className={`mixer-range ${FOCUS_OUTLINE}`}
-      aria-labelledby={`${id}-label`}
-      aria-describedby={`${id}-desc`}
-    />
-  </SettingRow>
-);
+// The number is for the eye: a screen reader has it from the input.
+const Fader = ({ id, icon, label, description, value, onChange }) => {
+  const percent = `${Math.round(value * 100)}%`;
+  return (
+    <SettingRow icon={icon} label={label} description={description} htmlFor={id} wide>
+      <span className="flex w-full shrink-0 items-center gap-3 sm:w-auto">
+        <input
+          id={id}
+          type="range"
+          min="0"
+          max="100"
+          step="5"
+          value={Math.round(value * 100)}
+          onChange={(event) => onChange(Number(event.target.value) / 100)}
+          className={`mixer-range min-w-0 flex-1 sm:w-32 sm:flex-none ${FOCUS_OUTLINE}`}
+          style={{ '--fill': percent }}
+          aria-labelledby={`${id}-label`}
+          aria-describedby={`${id}-desc`}
+          aria-valuetext={percent}
+        />
+        <span aria-hidden="true" className="w-11 shrink-0 text-right font-display text-sm font-bold tabular-nums text-brass-200">{percent}</span>
+      </span>
+    </SettingRow>
+  );
+};
 
 // What a sign-out that did not happen owes the player who stayed: the push
 // subscription releasePushForSignOut took. The permission is already granted,
@@ -367,6 +407,26 @@ const putPingsBack = async () => {
     await enablePushSubscription();
   } catch (error) {
     console.error('Putting pings back failed:', error);
+  }
+};
+
+// Whether this device still holds a session, asked after a sign-out that
+// answered an error. A session that cannot be read or refreshed is one that is
+// still here, and so is one whose answer takes this long: with none left,
+// supabase-js says so from storage, at once.
+const SESSION_ANSWER_MS = 2000;
+const stillSignedIn = async () => {
+  let timer;
+  try {
+    const { data, error } = await Promise.race([
+      supabase.auth.getSession(),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('no answer')), SESSION_ANSWER_MS); }),
+    ]);
+    return !!data?.session || !!error;
+  } catch {
+    return true;
+  } finally {
+    clearTimeout(timer);
   }
 };
 
@@ -412,7 +472,7 @@ const Settings = ({ onClose }) => {
 
   const [signingOut, setSigningOut] = useState(false);
 
-  // Where the save is (src/lib/cloudSave.js), and the other save when two
+  // Where the save is (src/lib/cloudSave.js), and the other saves from when two
   // did not match. `switched` is said once a switch has happened.
   const cloud = useCloudSave();
   // Every phase but these reaches the account (offline and checking
@@ -420,9 +480,15 @@ const Settings = ({ onClose }) => {
   const onAccount = !['off', 'unavailable', 'too-large'].includes(cloud.phase);
   const resetSummary = describeReset(store, undefined, { onAccount });
   const [switched, setSwitched] = useState('');
-  const handleSwitch = () => {
-    const to = cloud.backup;
-    if (switchToBackupSave()) setSwitched(`Switched to the Level ${to.level} save. The one you had is now the other save.`);
+  const switchedAt = useRef(0);
+  const handleSwitch = ({ id, level }) => {
+    // The list changes under the finger: the second click of a double-click
+    // would switch again, to whichever save is in that place by then.
+    if (Date.now() - switchedAt.current < DOUBLE_PRESS_MS) return;
+    const several = cloud.backups.length > 1;
+    if (!switchToBackupSave(id)) return;
+    switchedAt.current = Date.now();
+    setSwitched(`Switched to the Level ${level} save. The one you had is ${several ? 'listed here now' : 'now the other save'}.`);
   };
 
   const dialogRef = useDialog(onClose);
@@ -456,18 +522,21 @@ const Settings = ({ onClose }) => {
     } catch (failure) {
       console.error('Letting go of pings failed:', failure);
     }
+    // This device only: the player's other devices stay signed in. supabase-js
+    // ends every session of the account unless it is told otherwise.
+    //
     // The auth listener (hooks/useSupabaseAuth) nulls the session on sign-out,
     // which drops the app back to the Auth screen automatically.
-    //
-    // The {error} was previously discarded and the dialog closed regardless.
-    // When sign-out fails — offline, or the token endpoint unreachable — the
-    // session survives, the auth listener never fires, and the app stays
-    // signed in while the UI reports success by simply closing. On a shared
-    // device that hands the next person a live session, so this must fail
-    // loudly and keep the dialog open.
-    const { error } = await supabase.auth.signOut();
+    const { error } = await supabase.auth.signOut({ scope: 'local' });
+    // An error is not yet a session: when the server cannot be reached,
+    // supabase-js answers the error and has dropped the session from this
+    // device all the same, which is a sign-out. Where one does remain (it could
+    // not be read or refreshed), closing the dialog would report a success and
+    // hand the next person on a shared device a live session, so that fails
+    // loudly and keeps the dialog open.
+    const stillIn = !!error && await stillSignedIn();
     setSigningOut(false);
-    if (error) {
+    if (stillIn) {
       console.error('Sign-out failed:', error);
       setSignOutError("Couldn't sign out — check your connection and try again. You are still signed in.");
       // The player stays, so what the release took goes back. Not awaited: the
@@ -525,7 +594,7 @@ const Settings = ({ onClose }) => {
                 />
               </SettingRow>
               <div className="border-t border-white/[0.06]">
-                <SettingRow icon={Music} label="Slow dance" description="The house band, playing something you can deny later. It waits until you touch the room." htmlFor="setting-music">
+                <SettingRow icon={Music} label="Music" description="The house band, playing a slow dance you can deny later. It waits until you touch the room." htmlFor="setting-music">
                   <Switch
                     checked={musicOn}
                     onCheckedChange={setMusicOn}
@@ -561,10 +630,10 @@ const Settings = ({ onClose }) => {
                 </SettingRow>
               </div>
               <div className="border-t border-white/[0.06]">
-                <Fader id="setting-sfx-volume" icon={Volume2} label="How hard" description="From a tap to a smack. The other noises follow." value={sfxVolume} onChange={setSfxVolume} />
+                <Fader id="setting-sfx-volume" icon={Volume2} label="Effects volume" description="How hard the slaps land, from a tap to a smack. The other noises follow." value={sfxVolume} onChange={setSfxVolume} />
               </div>
               <div className="border-t border-white/[0.06]">
-                <Fader id="setting-music-volume" label="In your ear" description="The band can sit in the corner, or breathe on your neck." value={musicVolume} onChange={setMusicVolume} />
+                <Fader id="setting-music-volume" icon={Music} label="Music volume" description="The band can sit in the corner, or right in your ear, breathing on your neck." value={musicVolume} onChange={setMusicVolume} />
               </div>
             </div>
           </section>
@@ -586,8 +655,8 @@ const Settings = ({ onClose }) => {
           </section>
 
           <section>
-            <SectionHeading>How close</SectionHeading>
-            <div className="seg-well grid grid-cols-3 gap-1" role="group" aria-label="Text size">
+            <SectionHeading>Text size</SectionHeading>
+            <div className="seg-well grid grid-cols-3 gap-1" role="group" aria-label="Text size" aria-describedby="setting-text-size-desc">
               {TEXT_SIZES.map(({ id, label }) => {
                 const selected = textSize === id;
                 return (
@@ -604,6 +673,7 @@ const Settings = ({ onClose }) => {
                 );
               })}
             </div>
+            <p id="setting-text-size-desc" className="mt-2 px-1 text-[13px] leading-snug text-plush-300">How close you like it. The writing on every screen grows with it.</p>
             <div className="panel-glass mt-3 rounded-xl">
               <SettingRow icon={Eye} label="Colour-safe rarities" description="Shapes and colours that stay apart if green and red look the same to you. The cards do not get any more innocent." htmlFor="setting-cb">
                 <Switch
@@ -669,22 +739,34 @@ const Settings = ({ onClose }) => {
                 label="Your progress"
                 description={describeSaveStatus(cloud)}
               />
-              {cloud.backup && (
+              {cloud.backups.length > 0 && (
                 <div className="border-t border-white/[0.06] px-3.5 py-3.5 sm:px-4">
-                  <div className="font-display font-bold leading-tight text-plush-100">Other save on this device</div>
-                  <div className="mt-0.5 text-[13px] leading-snug text-plush-300">
-                    Level {cloud.backup.level} · {cloud.backup.cards} cards · kept {formatSavedAt(cloud.backup.savedAt)}
+                  <div className="font-display font-bold leading-tight text-plush-100">
+                    {cloud.backups.length > 1 ? 'Other saves on this device' : 'Other save on this device'}
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleSwitch}
-                    className={`${ACTION} btn-glass mt-3`}
-                  >
-                    <ArrowLeftRight aria-hidden="true" className="h-4 w-4" strokeWidth={2.2} />
-                    Switch to this save
-                  </button>
+                  {/* Keyed by place, not by save: a switch changes what is in
+                      each place, and the button that was pressed keeps the focus. */}
+                  {cloud.backups.map((other, place) => (
+                    <div key={place} className={place > 0 ? 'mt-3.5' : 'mt-0.5'}>
+                      <div id={`other-save-${place}`} className="text-[13px] leading-snug text-plush-300">
+                        Level {other.level} · {other.cards} cards · kept {formatSavedAt(other.savedAt)}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleSwitch(other)}
+                        onKeyDown={ignoreKeyRepeat}
+                        aria-describedby={`other-save-${place}`}
+                        className={`${ACTION} btn-glass ${cloud.backups.length > 1 ? 'mt-1.5' : 'mt-3'}`}
+                      >
+                        <ArrowLeftRight aria-hidden="true" className="h-4 w-4" strokeWidth={2.2} />
+                        Switch to this save
+                      </button>
+                    </div>
+                  ))}
                   <p className="mt-2 text-xs leading-snug text-plush-300">
-                    Your current save becomes the other one, so you can switch back.
+                    {cloud.backups.length > 1
+                      ? 'Your current save takes its place here, so you can switch back.'
+                      : 'Your current save becomes the other one, so you can switch back.'}
                   </p>
                 </div>
               )}

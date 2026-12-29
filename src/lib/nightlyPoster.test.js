@@ -79,7 +79,7 @@ describe('tonight\'s rule at a glance', () => {
     expect(glance.unit).not.toBe('');
     expect(glance.line).toMatch(/\.$/);
     expect(glance.meter).toBeTruthy();
-    // "+1" is "1 extra" or "+1", "8" is "turn 8", "25" is "25 health".
+    // "+1" is "1 extra" or "+1", "5" is "turn 5", "25" is "25 health".
     expect(modifier.rules).toMatch(new RegExp(`\\b${glance.figure.replace('+', '')}\\b`));
     expect(modifier.rules.toLowerCase()).toContain(glance.unit);
   });
@@ -138,8 +138,8 @@ describe('what the poster says is what the fight deals', () => {
 });
 
 // A ten card deck is dry by turn 6, and at two of the three difficulties an
-// empty deck costs fatigue from there, so the night's own turn is not where the
-// count starts: the sentence is about the fight and not about that turn.
+// empty deck costs fatigue from there, so a night set later than that is not
+// where the count starts: the sentence is about the fight and not about that turn.
 describe('the fatigue line', () => {
   const deck = FRESH_START.cardIds.slice(0, 10).map((id) => ALL_CARDS.find((card) => card.id === id));
   const ticks = (nightly, difficulty) => {

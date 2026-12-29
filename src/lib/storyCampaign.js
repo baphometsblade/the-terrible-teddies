@@ -44,7 +44,7 @@ const chapter = (row) => Object.freeze({ ...row, beats: Object.freeze(row.beats)
 
 // The first three are the ones the account has a mark for: their ids are the
 // allowlist in 20261107160000_retention_marks.sql, and their gates are the
-// ones retention_earned checks (20261205210000), so neither can move here
+// ones retention_earned checks (20261228120000), so neither can move here
 // without a migration. The rest are kept by the save alone.
 export const STORY_CHAPTERS = Object.freeze([
   chapter({

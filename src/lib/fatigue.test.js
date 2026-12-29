@@ -12,5 +12,8 @@ describe('fatigue', () => {
     expect(fatigueLine('player', 1)).toBe('Your keg is dry. Fatigue 1. You take 1.');
     expect(fatigueLine('opponent', 3, 'Chuck')).toBe("Chuck's keg is dry. Fatigue 3. He takes 3.");
     expect(fatigueLine('player', 2).length).toBeLessThanOrEqual(90);
+    // A rival on the ladder is a name, and nobody has said "he".
+    expect(fatigueLine('opponent', 3, 'Ada')).toBe("Ada's keg is dry. Fatigue 3. Ada takes 3.");
+    expect(fatigueLine('opponent', 12, 'W'.repeat(24)).length).toBeLessThanOrEqual(90);
   });
 });

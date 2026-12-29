@@ -116,6 +116,8 @@ export function room({ turnMs = 60_000, seed = 9 } = {}) {
       publish();
     },
     invites,
+    /** Who is in the queue, by account. */
+    queued: () => queue.map((row) => row.user),
     handle(user, name, body) {
       if (name === 'pvp-queue' && body.op === 'leave') {
         const at = queue.findIndex((row) => row.user === user);
@@ -187,7 +189,9 @@ export async function bootPub(page, id, bar, { save = {}, refuse = null, social 
     tutorialCompleted: true, lastLoginDate: new Date().toDateString(), playerName: 'QA Bear', ...save,
   }]);
   await page.goto(path);
-  await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible(SLOW);
+  // An invite's link opens the pub itself. Anything else lands on the menu.
+  if (path.includes('pub=')) await expect(page.locator('[data-screen="pub"]')).toBeAttached(SLOW);
+  else await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible(SLOW);
 }
 
 export async function enterPub(page) {

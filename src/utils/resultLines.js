@@ -7,7 +7,7 @@
 //
 // Every variant that shipped before the lists is still in them.
 import { OPPONENT_NAME } from './teddyTalk';
-import { RECEIPT_FOOTERS, pickLine } from '@/lib/houseLines';
+import { RECEIPT_FOOTERS, fillLine, notAboutChuck, pickLine } from '@/lib/houseLines';
 
 // The first line of each list is the one the panel shipped with; the rest are
 // the copy deck's (the House narrating: flat, dry, no exclamation marks except
@@ -85,19 +85,73 @@ export const RESULT_SUBLINES = {
   ],
 };
 
+// A ladder fight is against a rival's saved deck, and neither the rival nor
+// Chuck is in the room for it. Whatever above is about nobody still stands
+// (notAboutChuck); the rest is the deck's, or the rival's by name (`{rival}`).
+export const RIVAL_TITLES = {
+  win: [
+    ...notAboutChuck(RESULT_TITLES.win),
+    'Sorry, {rival}.',
+    'That deck got fucked up.',
+    'Back in the box. Both halves.',
+  ],
+  loss: [
+    ...notAboutChuck(RESULT_TITLES.loss),
+    '{rival} won. Hydrate.',
+    'Beaten by a box of cards.',
+  ],
+};
+
+export const RIVAL_SUBLINES = {
+  win: [
+    '{rival} left it warm. You left it sticky.',
+    '{rival} missed it. The deck did not.',
+    '{rival} will have to bring a better deck.',
+    'The deck is crying in the walk-in cooler. Give it a minute.',
+    'The deck is explaining it to the jukebox.',
+    'The deck is losing an argument with the hand dryer.',
+    'The deck went home alone. It has had practice.',
+  ],
+  loss: [
+    '{rival} was not even here.',
+    '{rival} did not even have to sit down.',
+    "The deck is doing a victory lap. It's insufferable.",
+    'The deck did that without its owner. Sit with it.',
+    'The deck is telling the whole bar. In detail.',
+    'The deck has taken your stool. It is not giving it back.',
+    'The deck bought a round and put it on your card.',
+  ],
+};
+
+// The headline is title-sized, and two lines of it at 320px hold a name this
+// long however wide its letters. A longer one is left to the line under it.
+const HEADLINE_NAME_MAX = 9;
+
+/** The lines the panel can print for a side: Chuck's, or a named rival's. */
+export const resultLines = (won, rival = null) => {
+  const side = won ? 'win' : 'loss';
+  if (!rival) return { titles: RESULT_TITLES[side], sublines: RESULT_SUBLINES[side] };
+  const named = (line) => fillLine(line, { rival });
+  const titles = rival.length <= HEADLINE_NAME_MAX
+    ? RIVAL_TITLES[side]
+    : RIVAL_TITLES[side].filter((line) => !line.includes('{rival}'));
+  return { titles: titles.map(named), sublines: RIVAL_SUBLINES[side].map(named) };
+};
+
 /**
  * Everything the panel says that varies, picked together: the headline, the
  * line under it and the receipt's footer. `last` is what the previous game
  * picked (this function's own result), so Play Again never answers with the
- * same line it just showed. Call it once, when the game ends, and keep the
+ * same line it just showed. `rival` is whose deck a ladder fight was against,
+ * or null for one of Chuck's. Call it once, when the game ends, and keep the
  * result: the panel re-renders, and a pick made while rendering would change
  * under the player.
  */
-export const pickResultCopy = (won, last = null) => {
-  const side = won ? 'win' : 'loss';
+export const pickResultCopy = (won, last = null, rival = null) => {
+  const { titles, sublines } = resultLines(won, rival);
   return {
-    title: pickLine(RESULT_TITLES[side], last?.title),
-    subline: pickLine(RESULT_SUBLINES[side], last?.subline),
+    title: pickLine(titles, last?.title),
+    subline: pickLine(sublines, last?.subline),
     footer: pickLine(RECEIPT_FOOTERS, last?.footer),
   };
 };

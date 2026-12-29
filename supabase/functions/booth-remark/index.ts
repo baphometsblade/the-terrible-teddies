@@ -38,7 +38,14 @@ serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers });
   if (req.method !== "POST") return json({ line: null }, 405, headers);
 
-  const user = await userIdFromAuth(req.headers.get("authorization"), anon, url);
+  let user: string | null;
+  try {
+    user = await userIdFromAuth(req.headers.get("authorization"), anon, url);
+  } catch (error) {
+    // Nobody could check the token. The canned booth has this turn.
+    console.error(`booth-remark: ${error instanceof Error ? error.message : "failed"}`);
+    return json({ line: null }, 200, headers);
+  }
   if (!user) return json({ line: null }, 401, headers);
 
   const apiKey = Deno.env.get("GEMINI_API_KEY") ?? "";

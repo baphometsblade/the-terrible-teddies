@@ -297,8 +297,8 @@ test('an invite is copied, opened from its link and seats two', async ({ browser
   expect(await ada.evaluate(() => navigator.clipboard.readText())).toContain(`?pub=${CODE}`);
   expect(bar.invites.get(CODE).rule).not.toBe('standard');
 
+  // The link goes to the table it is for, not to the menu.
   const bea = await seat(browser, bar, { id: B, boot: { path: `/?pub=${CODE}` } });
-  await enterPub(bea);
   await expect(bea.getByLabel('Invite code')).toHaveValue(CODE, SLOW);
   await expect(bea.locator('[data-pub-host]')).toContainText('QA Bear is waiting', SLOW);
   await button(bea, 'Sit at their table').click();
@@ -325,10 +325,24 @@ test('a reload in the middle of a match goes straight back to the table', async 
   await enterPub(page);
   await stage(page, 'table');
   await page.reload();
-  await expect(button(page, 'Battle')).toBeVisible(SLOW);
-  await enterPub(page);
+  // By itself: the clock did not stop for the reload, and the menu says nothing
+  // of a match that is on.
   await stage(page, 'table');
   await expect(page.locator('[data-pub-reveal]')).toHaveCount(0);
+  await page.context().close();
+});
+
+test('a page that closes in the queue takes its player off the stool', async ({ browser }) => {
+  const bar = room();
+  const page = await seat(browser, bar);
+  await enterPub(page);
+  await button(page, 'Take a stool').click();
+  await stage(page, 'queue');
+  expect(bar.queued()).toEqual([A]);
+  // The event a close raises. Playwright now and then loses the keepalive
+  // request of a page that has really gone (cloud-save.spec.js).
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false })));
+  await expect.poll(() => bar.queued()).toEqual([]);
   await page.context().close();
 });
 
@@ -415,6 +429,40 @@ for (const viewport of SIZES) {
   });
 }
 
+// The line that says the server is not answering lies across the top, where the
+// rival's rail and "← Menu" are. The table starts below it.
+for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 664 }]) {
+  test(`the table makes room for the outage line at ${viewport.width}x${viewport.height}`, async ({ browser }) => {
+    test.skip(!!process.env.E2E_PREVIEW, 'reaches into the health module from /src');
+    const bar = room({ seed: 21 });
+    const page = await seat(browser, bar, { viewport });
+    await enterPub(page);
+    await button(page, 'Take a stool').click();
+    await stage(page, 'queue');
+    bar.handle(B, 'pvp-queue', { op: 'join', deck: HOUSE_DECK });
+    await button(page, 'Keep the hand').click(SLOW);
+    await expect.poll(() => bar.view(A).mulliganDone).toBe(true);
+    bar.move(B, { type: 'mulligan', toss: [] });
+    untilSwing(bar);
+    await expect(page.locator('[data-lit="ready"]').first()).toBeVisible(SLOW);
+    await page.evaluate(async () => {
+      const health = await import('/src/lib/supabaseHealth.js');
+      health.noteFailure();
+      health.noteFailure();
+    });
+    const line = page.getByRole('status').filter({ hasText: "The club's books aren't answering" });
+    await expect(line).toBeVisible();
+    await expect.poll(() => line.evaluate((el) => {
+      const foot = el.getBoundingClientRect().bottom;
+      return [...document.querySelectorAll('button, [data-pub-foe], [data-pub-table] li')]
+        .filter((on) => !el.contains(on) && on.getClientRects().length)
+        .filter((on) => { const r = on.getBoundingClientRect(); return r.top < foot || r.bottom > window.innerHeight + 1; })
+        .map((on) => on.getAttribute('aria-label') || on.textContent.slice(0, 40));
+    }), { message: 'under the line, or pushed off the screen' }).toEqual([]);
+    await page.context().close();
+  });
+}
+
 // Leaving the pub drops the invite the player arrived with. A ghost fight is a
 // way out too, and used to leave the old code waiting in the field.
 test('an invite link\'s code is gone from the pub after a ghost fight', async ({ page }) => {
@@ -438,9 +486,6 @@ test('an invite link\'s code is gone from the pub after a ghost fight', async ({
   }));
   await seedSignedIn(page);
   await page.goto('/?pub=PUBCODE1');
-  await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible(SLOW);
-
-  await page.getByRole('button', { name: 'Pub Brawl' }).click();
   await expect(page.getByLabel('Invite code')).toHaveValue('PUBCODE1', SLOW);
   await page.getByRole('button', { name: 'Take a stool' }).click();
   await page.getByRole('button', { name: 'Nobody human. Fight a ghost.' }).click(SLOW);

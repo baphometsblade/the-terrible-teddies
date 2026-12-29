@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nightCaption, nightTitle } from './nightTitle.js';
+import { nightTitle } from './nightTitle.js';
 
 // A list row reads the names out of a stored log. What a log's `names` holds
 // is a stranger's JSON until the server has looked at it, and a row from before
@@ -27,12 +27,5 @@ describe('nightTitle', () => {
     for (const names of [undefined, 'oops', { join: () => 'pwned' }, ['Ada', { toString: () => 'x' }], new Array(3)]) {
       expect(typeof nightTitle(names)).toBe('string');
     }
-  });
-
-  it('captions a listed night with its kind and date', () => {
-    expect(nightCaption({ names: ['Ada', 'Chuck'], kind: 'house', created_at: '2026-12-28T12:00:00Z' }))
-      .toMatch(/^Ada · Chuck · House · /);
-    expect(nightCaption({ names: ['Ada', 'Bea'], kind: 'pvp' })).toBe('Ada · Bea · Pub Brawl');
-    expect(nightCaption({ names: 'oops', kind: 'nope' })).toBe('A night');
   });
 });

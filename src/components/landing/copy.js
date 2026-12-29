@@ -56,7 +56,7 @@ export const STEPS = Object.freeze([
   Object.freeze({
     id: 'finish',
     title: 'Finish Chuck off',
-    text: 'You have 30 health. He has 25, 36 or 40, depending on how hard you asked for it. First to nothing pays the tab.',
+    text: 'You have 30 health. He has 30, 36 or 40, depending on how hard you asked for it. First to nothing pays the tab.',
   }),
 ]);
 

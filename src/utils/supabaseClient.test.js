@@ -127,10 +127,19 @@ describe('the rename', () => {
     expect(await setPlayerUsername('Support', 'user-1')).toEqual({ ok: false, message, refused: true });
   });
 
-  it('calls any other rule of the server a refusal too, and keeps its words', async () => {
-    for (const code of ['PT429', 'PT400', '22023', '23505', '23514']) {
-      answer({ code, message: `rule ${code}` });
-      expect(await setPlayerUsername('Ada', 'user-1'), code).toEqual({ ok: false, message: `rule ${code}`, refused: true });
+  it('calls any other rule of the server a refusal too, and keeps the words that are for a player', async () => {
+    for (const code of ['PT400', '22023']) {
+      answer({ code, message: `Rule ${code}` });
+      expect(await setPlayerUsername('Ada', 'user-1'), code).toEqual({ ok: false, message: `Rule ${code}`, refused: true });
+    }
+    // A constraint speaks of tables, and a pace refusal is a word for the client.
+    for (const [code, said, message] of [
+      ['23505', 'duplicate key value violates unique constraint "players_username_key"', NOT_SAVED],
+      ['23514', 'new row for relation "players" violates check constraint', NOT_SAVED],
+      ['PT429', 'slow down', 'Too many tries. Wait a while, then try again.'],
+    ]) {
+      answer({ code, message: said });
+      expect(await setPlayerUsername('Ada', 'user-1'), code).toEqual({ ok: false, message, refused: true });
     }
     // A rule with nothing to say still gets a line to show.
     for (const message of ['', '   ', undefined]) {
@@ -143,7 +152,7 @@ describe('the rename', () => {
     for (const message of ['TypeError: Failed to fetch', 'TypeError: Load failed', 'TypeError: NetworkError when attempting to fetch resource.']) {
       answer({ code: '', message, details: '', hint: '' });
       expect(await setPlayerUsername('Ada', 'user-1'), message).toEqual({
-        ok: false, message: 'Couldn’t reach the server. Nothing was changed.', refused: false,
+        ok: false, message: 'No answer from the server. Check before you try again.', refused: false,
       });
     }
   });
@@ -152,7 +161,7 @@ describe('the rename', () => {
     const rpc = vi.spyOn(supabase, 'rpc');
     rpc.mockImplementationOnce(() => { throw new TypeError('Failed to fetch'); });
     expect(await setPlayerUsername('Ada', 'user-1')).toEqual({
-      ok: false, message: 'Couldn’t reach the server. Nothing was changed.', refused: false,
+      ok: false, message: 'No answer from the server. Check before you try again.', refused: false,
     });
     rpc.mockRejectedValueOnce('an answer that is not even an error');
     expect(await setPlayerUsername('Ada', 'user-1')).toEqual({ ok: false, message: NOT_SAVED, refused: false });
@@ -172,7 +181,9 @@ describe('the rename', () => {
       '08006', '40001', '40P01', '53300', '57014', '57P01', '58030', 'XX000',
     ]) {
       answer({ code, message: `plumbing ${code}` });
-      expect(await setPlayerUsername('Ada', 'user-1'), code).toEqual({ ok: false, message: `plumbing ${code}`, refused: false });
+      expect(await setPlayerUsername('Ada', 'user-1'), code).toEqual({
+        ok: false, message: code === 'PGRST301' ? 'Your session ended. Sign in again.' : NOT_SAVED, refused: false,
+      });
     }
   });
 

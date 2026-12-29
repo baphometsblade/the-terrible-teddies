@@ -27,3 +27,21 @@ export function refusalNotice(result) {
   if (result?.error) return REFUSED_LINE;
   return '';
 }
+
+/** Longest name a seat can hold (safeName in src/lib/social/ladder.js). */
+const SEAT_NAME_MAX = 24;
+
+/**
+ * The two names a match is opened under. Names are not unique: every account
+ * is called the same thing until it picks something else, and between two of
+ * those the log read "Fresh Meat hits Fresh Meat." from the first move to the
+ * last. The second to sit is told apart, before the engine is handed the names,
+ * because they are in the match's log and in the hash its replay is checked by.
+ */
+export function seatNames(first, second) {
+  const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+  if (!same(first, second)) return [first, second];
+  const other = `The Other ${second}`;
+  if (other.length <= SEAT_NAME_MAX) return [first, other];
+  return [first, `${String(second).trim().slice(0, SEAT_NAME_MAX - 2).trim()} 2`];
+}

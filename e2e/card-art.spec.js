@@ -47,7 +47,12 @@ test('the collection has no broken card images', async ({ page }) => {
 
 test('a card whose plate is gone keeps the felt back, not a dead image', async ({ page }) => {
   // Take Chuck's Crew art away: those cards must show the back, never a broken icon.
-  await page.route(/\/cards\/(?:(?:thumbs|mid)\/)?ck-[a-z-]+\.(?:webp|avif)$/, (route) => route.fulfill({ status: 404, body: '' }));
+  // Answered as api/missing-asset.js does on the site.
+  await page.route(/\/cards\/(?:(?:thumbs|mid)\/)?ck-[a-z-]+\.(?:webp|avif)$/, (route) => route.fulfill({
+    status: 404,
+    headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
+    body: 'Not found.\n',
+  }));
   await bootToMainMenu(page);
   await page.getByRole('button', { name: 'Collection', exact: true }).click();
   await expect(page.getByRole('button', { name: /^View / }).first()).toBeVisible(SLOW);

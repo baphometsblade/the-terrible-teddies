@@ -59,6 +59,7 @@ import { loadingTip } from './lib/loadingTips';
 import { tutorialDue } from './lib/firstNight';
 import { practiceGate } from './lib/practice';
 import { addressBackTo, arrivalVia, settledAddress } from './lib/arrival';
+import { hasPubSeat } from './lib/pubSeat';
 import BarMusic from './components/BarMusic';
 import { presenceForScreen } from './lib/social/friends';
 
@@ -195,14 +196,15 @@ const comeBackTo = (words) => {
 // remounted the "← Menu" control mid-screen, replaying its mount and dropping
 // keyboard focus. Takes its navigate handler as a prop.
 // A plain button on the glass material (the shadcn Button's bg-primary is a
-// utility and would beat it). Offset by the safe area so it clears a notch
-// when the game is installed full-screen, as the screen's content is (its
-// SCREEN_PAD), so the two keep their spacing. 44px tall, the smallest
-// comfortable touch target, and the content starts 12px below it (pt-14).
+// utility and would beat it). Offset by --top-room so it clears a notch when
+// the game is installed full-screen, and the outage line while that is up, as
+// the screen's content does (its SCREEN_PAD), so the two keep their spacing.
+// 44px tall, the smallest comfortable touch target, and the content starts
+// 12px below it (pt-14).
 const BackButton = ({ onClick }) => (
   <button
     type="button"
-    className={`btn-glass absolute top-[calc(1rem+env(safe-area-inset-top))] left-[calc(1rem+env(safe-area-inset-left))] z-40 inline-flex h-11 items-center rounded-xl px-4 text-sm font-semibold ${FOCUS_OUTLINE}`}
+    className={`btn-glass absolute top-[calc(1rem+var(--top-room))] left-[calc(1rem+env(safe-area-inset-left))] z-40 inline-flex h-11 items-center rounded-xl px-4 text-sm font-semibold ${FOCUS_OUTLINE}`}
     onClick={onClick}
   >
     ← Menu
@@ -406,18 +408,10 @@ function AppScreens() {
   // and is not reported again. dealBrawl takes both of these as the brawl
   // starts, so `userId` is the account that fought it, whoever is here by the
   // time the receipt is.
-  const reportBrawl = useCallback((matchId, won, taunt) => {
-    import('./lib/social/client')
-      .then(({ reportLadderResult }) => reportLadderResult(matchId, won, undefined, taunt))
-      .then((receipt) => { if (receipt) setSocialReceipt(receipt, userId); })
-      .catch(() => setSocialReceipt({ ok: false, reason: 'unreachable' }, userId));
-  }, [setSocialReceipt, userId]);
-  const noteVerifiedBrawl = useCallback((matchId, receipt, taunt) => {
-    import('./lib/social/client')
-      .then(({ finishVerifiedLadder }) => finishVerifiedLadder(matchId, receipt, taunt))
-      .then((row) => { if (row) setSocialReceipt(row, userId); })
-      .catch(() => setSocialReceipt({ ok: false, reason: 'unreachable' }, userId));
-  }, [setSocialReceipt, userId]);
+  const reportBrawl = useCallback((matchId, won) => import('./lib/social/client')
+    .then(({ reportLadderResult }) => reportLadderResult(matchId, won))
+    .catch(() => ({ ok: false, reason: 'unreachable' }))
+    .then((receipt) => { setSocialReceipt(receipt, userId); return receipt; }), [setSocialReceipt, userId]);
   // A fight with Chuck. Every way into a battle says which fight it is (this,
   // dealBrawl, the Nightly's onStart), because one whose board never opened
   // can still be in state: Battle once dealt the ranked brawl just turned
@@ -438,8 +432,9 @@ function AppScreens() {
       // The dare the ladder was open on, if any: a reload the board needs
       // goes back there, where the server has this fight as half-finished.
       dare: duelCode,
-      onSettled: (won, taunt) => reportBrawl(spec.matchId, won, taunt),
-      onVerified: (receipt, taunt) => noteVerifiedBrawl(spec.matchId, receipt, taunt),
+      onSettled: (won) => reportBrawl(spec.matchId, won),
+      onVerified: (receipt) => { if (receipt) setSocialReceipt({ ...receipt, match_id: spec.matchId }, userId); },
+      onLine: (id) => import('./lib/social/client').then(({ leaveLine }) => leaveLine(spec.matchId, id)),
       // It was over before the board could deal it. The ladder says so.
       onOver: () => {
         setSocialReceipt({ ok: false, reason: 'closed' }, userId);
@@ -449,7 +444,7 @@ function AppScreens() {
       },
     });
     navigateTo('game');
-  }, [navigateTo, openSocial, setSocialReceipt, userId, reportBrawl, noteVerifiedBrawl, duelCode]);
+  }, [navigateTo, openSocial, setSocialReceipt, userId, reportBrawl, duelCode]);
   const startBrawl = useCallback((spec) => {
     closeSocial();
     const pub = pubRef.current;
@@ -797,6 +792,9 @@ function AppScreens() {
   // Battle / Shop / Daily Rewards), which land here as ?action=<name>, and a
   // shared Nightly's link (?nightly), which opens tonight's briefing. The
   // night shared may have been an earlier one; the link offers tonight's.
+  // A Pub Brawl invite (?pub=CODE) goes to the pub, where the code is in its
+  // box and the host is named: somebody is sitting at that table waiting, and
+  // the link used to stop at the menu, under Daily Rewards.
   useEffect(() => {
     if (!session) return;
     const params = new URLSearchParams(window.location.search);
@@ -804,15 +802,23 @@ function AppScreens() {
     const duel = params.get('duel');
     const social = params.get('social');
     const nightly = params.has(NIGHTLY_PARAM);
-    if (!action && !duel && social !== 'room' && !nightly) return;
+    const pub = params.get('pub');
+    if (!action && !duel && social !== 'room' && !nightly && !pub) return;
     if (action === 'battle') fightChuck();
     else if (action === 'shop') openShop();
     else if (action === 'rewards') setShowDailyRewards(true);
     else if (nightly) setShowDaily(true);
+    else if (pub) navigateTo('pub');
     if (duel) openSocial({ code: duel });
     if (social === 'room') openSocial({ tab: 'room' });
     window.history.replaceState({}, '', settledAddress(window.location));
-  }, [session, fightChuck, openSocial]);
+  }, [session, fightChuck, openSocial, navigateTo]);
+
+  // A page reloaded in the middle of a Pub Brawl goes back to its table: the
+  // match is still on, and its clock did not stop for the reload.
+  useEffect(() => {
+    if (userId && hasPubSeat(userId)) navigateTo('pub');
+  }, [userId, navigateTo]);
 
   // A notification tapped while the game is open. The worker brings this
   // window forward and says where the notification pointed (public/sw.js); it
@@ -1105,7 +1111,11 @@ function AppScreens() {
             <div className="fixed inset-0 grain pointer-events-none" aria-hidden="true" />
             <BackButton onClick={() => (pubRef.current ? pubRef.current.requestLeave() : navigateTo('menu'))} />
             <div className="relative pt-14">
-              <DialogErrorBoundary resetKey={currentScreen} onDismiss={() => navigateTo('menu')}>
+              <DialogErrorBoundary
+                resetKey={currentScreen}
+                onDismiss={() => navigateTo('menu')}
+                onReload={() => comeBackTo({ pub: pubCode })}
+              >
                 <Suspense fallback={<DialogLoader onLeave={() => navigateTo('menu')} />}>
                   <PubBrawl
                     ref={pubRef}

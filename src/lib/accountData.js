@@ -1,10 +1,11 @@
 import { DOOR_KEY } from './door.js';
-import { playerFacingError } from './network.js';
+import { SLOW_DOWN_ANY, playerFacingError } from './network.js';
 import { browserLocalStorage, browserSessionStorage } from './safeStorage.js';
 
 // What Settings says when an account export or deletion does not land.
-// The SQL uses PT401 / PT429; a dead network uses the same sentence as the
-// rest of the game ("Nothing was changed.").
+// The SQL uses PT401 / PT429; a dead network uses the same sentences as the
+// rest of the game. Of the three only a deletion changes anything, so it alone
+// is not told "Nothing was changed" when the answer was lost.
 //
 // "slow down" (PT429) is a different limit for each thing that can be asked:
 // the staff counts are paced over a minute, downloads over an hour and
@@ -24,7 +25,7 @@ export const SLOW_DOWN_LINES = Object.freeze({
   staff: 'Give it a minute, then try again.',
 });
 
-export const SLOW_DOWN_ANY = 'Too many tries. Wait a while, then try again.';
+export { SLOW_DOWN_ANY };
 
 /**
  * The words for a failed account call. `action` is what was asked ('export',
@@ -39,7 +40,7 @@ export function accountActionMessage(error, fallback, action) {
     return (Object.prototype.hasOwnProperty.call(SLOW_DOWN_LINES, action) && SLOW_DOWN_LINES[action]) || SLOW_DOWN_ANY;
   }
   if (code === 'PT401' || /not signed in/i.test(message)) return 'Sign in, then try again.';
-  return playerFacingError(error, fallback);
+  return playerFacingError(error, fallback, { writes: action === 'delete' });
 }
 
 export function isExportPayload(data) {

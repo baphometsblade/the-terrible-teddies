@@ -12,6 +12,7 @@ import { wellFormedChapters } from '@/lib/storyCampaign';
 import {
   ACCOUNT_FIELDS, HELD_ONCE, SERVER_FIELDS, SOLD_FLAGS, TILL_BUSY, TILL_NOTICE, addShortfall, settleTill, shortfall, stillOwed,
 } from '@/lib/saveEconomy';
+import { takeOver } from '@/lib/saveMerge';
 
 /**
  * The account's save, kept on the server (player_saves, through
@@ -24,8 +25,9 @@ import {
  *  - At sign-in (after bindToUser, before the gem reconcile) it reads the
  *    server's save and decides, by the rules in decideSync, whether this
  *    device sends its save, takes the server's, or, when both have moved,
- *    keeps the one with more progress and puts the other aside as a backup
- *    the player can switch to (Settings). It says what it did in a toast.
+ *    keeps the one with more progress, with the other's cards and whatever
+ *    else only grows taken over (saveMerge.js), and puts the other aside as a
+ *    backup the player can switch to (Settings). It says so in a toast.
  *  - After that it sends the save a few seconds after the last change, and
  *    at once when the tab is hidden or the page goes away (a keepalive
  *    request, which the browser finishes after the page has gone).
@@ -171,6 +173,18 @@ const rollStoreForward = () => {
   useGameStore.getState().syncPeriods();
 };
 
+// What only grows, taken over from `other` by the save in the store (rule 6,
+// saveMerge.js). Both are brought up to today first: a season can have turned on
+// one of them only, and its pass and the cards it still owed go by the season.
+// `mine`: the store's save before it.
+const mergeInto = (other) => {
+  rollStoreForward();
+  const mine = cloudPayload(useGameStore.getState());
+  const kept = takeOver(mine, rollForward(other));
+  useGameStore.setState(kept);
+  return { mine, kept };
+};
+
 // The save as this device last synced it, per account, newest only: what
 // rule 4 rolls forward. Kept beside the game save rather than in it, so the
 // save written on every change does not carry a second copy of itself; it is
@@ -265,7 +279,8 @@ const landedUnheard = (uid, server) => sentSince(uid).reverse()
  *  5. This device's save was never synced and holds nothing (a new device,
  *     or a save just wiped for this account): take the account's.
  *  6. Both have changed: keep the one with more progress (this device's on a
- *     tie), and keep the other as a backup.
+ *     tie), take over what only grows from the other (takeOver), and keep the
+ *     other, whole, as a backup.
  *
  * Taking the account's save (4 and 6) keeps what it was last known to lack
  * (addShortfall).
@@ -363,22 +378,54 @@ export const classifyRpc = (raw, validate) => {
 // The backup (the localStorage helpers and the seen lineage: saveBinding.js)
 // ---------------------------------------------------------------------------
 
-// The other save, when two did not match (rule 6): one per account, the
-// newest, on this device only. Switching to it swaps the two, so the save
-// it replaces becomes the backup and nothing is ever dropped by the switch.
+// The other saves, when two did not match (rule 6): the last few per account,
+// newest first, on this device only. Switching to one puts the save it replaces
+// in its place, so nothing is ever dropped by the switch.
+//
+// The newest is stored as the only one used to be, with the ones before it in
+// `older`: a backup from before there were several reads as a list of one, and
+// a tab still on that code finds the newest where it looks for it.
+export const BACKUPS_KEPT = 3;
 export const backupKey = (uid) => `terrible-teddies-backup:${uid}`;
 
-export const readBackup = (uid) => {
-  const b = uid ? readJSON(backupKey(uid)) : null;
-  return b && isSaveObject(b.save) ? b : null;
+export const readBackups = (uid) => {
+  const newest = uid ? readJSON(backupKey(uid)) : null;
+  if (!newest) return [];
+  const { older, ...first } = newest;
+  return [first, ...(Array.isArray(older) ? older : [])].filter((b) => isSaveObject(b?.save));
 };
-const writeBackup = (uid, payload, now = Date.now()) => {
-  writeJSON(backupKey(uid), {
-    savedAt: now,
-    level: Number(payload.level) || 1,
-    cards: new Set(Array.isArray(payload.ownedCards) ? payload.ownedCards : []).size,
-    save: payload,
-  });
+export const readBackup = (uid) => readBackups(uid)[0] ?? null;
+
+const writeBackups = (uid, [newest, ...older]) => writeJSON(backupKey(uid), { ...newest, older });
+
+const cardsIn = (save) => new Set((Array.isArray(save?.ownedCards) ? save.ownedCards : []).map(String));
+const asBackup = (payload, now = Date.now()) => ({
+  savedAt: now,
+  level: Number(payload.level) || 1,
+  cards: cardsIn(payload).size,
+  save: payload,
+});
+
+/**
+ * Put `payload` aside, in front of the others. The same save put aside again (a
+ * decision that had to be made twice) is still one backup.
+ *
+ * Past BACKUPS_KEPT one has to go: the oldest whose cards are all in `kept`,
+ * the save that plays on, and only when each holds one it lacks the oldest of
+ * them all. That one is returned, for the player to be told.
+ */
+const putAside = (uid, payload, kept) => {
+  const hash = saveHash(payload);
+  const all = [asBackup(payload), ...readBackups(uid).filter((b) => saveHash(b.save) !== hash)];
+  if (all.length <= BACKUPS_KEPT) {
+    writeBackups(uid, all);
+    return null;
+  }
+  const held = cardsIn(kept);
+  const covered = all.slice(1).reverse().find((b) => [...cardsIn(b.save)].every((id) => held.has(id)));
+  const gone = covered ?? all[all.length - 1];
+  writeBackups(uid, all.filter((b) => b !== gone));
+  return covered ? null : gone;
 };
 
 // ---------------------------------------------------------------------------
@@ -390,9 +437,9 @@ const writeBackup = (uid, payload, now = Date.now()) => {
  * 'pending' (a change waiting its few seconds), 'saving', 'saved',
  * 'offline' (a request failed; it will retry), 'unavailable' (this backend has
  * no cloud saves), 'too-large'. savedAt: when the account last got this save
- * (epoch ms). backup: the other save's summary, or null.
+ * (epoch ms). backups: a summary of each other save kept here, newest first.
  */
-export const useCloudSave = create(() => ({ phase: 'off', savedAt: null, backup: null }));
+export const useCloudSave = create(() => ({ phase: 'off', savedAt: null, backups: [] }));
 const setStatus = (patch) => useCloudSave.setState(patch);
 
 /** A moment as Settings says it: the time today, the date and time before. */
@@ -431,10 +478,9 @@ export const describeSaveStatus = ({ phase, savedAt }, now = new Date()) => {
   }
 };
 
-const backupSummary = (uid) => {
-  const b = readBackup(uid);
-  return b ? { savedAt: b.savedAt, level: b.level, cards: b.cards } : null;
-};
+// `id` is which one, for switchToBackupSave: the save's own fingerprint.
+const backupSummaries = (uid) => readBackups(uid)
+  .map(({ savedAt, level, cards, save }) => ({ id: saveHash(save), savedAt, level, cards }));
 
 // ---------------------------------------------------------------------------
 // The controller
@@ -563,10 +609,7 @@ const commitMeta = (c, rev, hash, payload, at, account = null) => {
   quietly(() => useGameStore.setState({ cloudRev: rev, cloudSyncedHash: hash, cloudSyncedAt: at ?? Date.now() }));
 };
 
-const summarise = (save) => {
-  const cards = new Set(Array.isArray(save?.ownedCards) ? save.ownedCards : []).size;
-  return `Level ${Number(save?.level) || 1}, ${cards} cards`;
-};
+const summarise = (save) => `Level ${Number(save?.level) || 1}, ${cardsIn(save).size} cards`;
 
 /**
  * How many bought gems the save in `res` already counts, from a server that
@@ -820,6 +863,17 @@ async function decide(c, trigger, conflicts = 0, inner = false) {
     c.told = true;
     toast({ queue: true, ...notice });
   };
+  const setAside = (payload, kept) => {
+    const gone = putAside(c.uid, payload, kept);
+    setStatus({ backups: backupSummaries(c.uid) });
+    if (!gone) return;
+    toast({
+      queue: true,
+      title: 'Oldest other save dropped',
+      description: `This device keeps ${BACKUPS_KEPT}. The one that went was Level ${gone.level}, ${gone.cards} cards, kept ${formatSavedAt(gone.savedAt)}.`,
+    });
+  };
+  const withCards = (kept, before, whose) => (cardsIn(kept).size > cardsIn(before).size ? `, with ${whose} added` : '');
 
   let outcome;
   if (verdict.action === 'in-sync') {
@@ -832,35 +886,35 @@ async function decide(c, trigger, conflicts = 0, inner = false) {
     outcome = 'in-sync';
   } else if (verdict.action === 'push') {
     if (verdict.backup === 'server') {
-      writeBackup(c.uid, server.payload);
-      setStatus({ backup: backupSummary(c.uid) });
+      // Quietly: the send below carries it.
+      const { mine, kept } = quietly(() => mergeInto(server.payload));
       tell({
         title: 'Two saves didn’t match',
-        description: `Kept this device’s save (${summarise(localPayload)}). Your account’s other save is in Settings if you want it back.`,
+        description: `Kept this device’s save (${summarise(kept)})${withCards(kept, mine, 'the other’s cards')}. Your account’s other save is in Settings if you want it back.`,
       });
+      setAside(server.payload, kept);
     }
     outcome = await push(c, { base: verdict.baseRev, conflicts, inner: true });
     if (c !== ctx) return 'stale';
   } else {
-    if (verdict.backup === 'local') {
-      writeBackup(c.uid, localPayload);
-      setStatus({ backup: backupSummary(c.uid) });
-    }
-    const taken = summarise(adopt(c, server, gemMark));
+    const taken = adopt(c, server, gemMark);
     setStatus({ phase: 'saved', savedAt: server.updatedAt ?? Date.now() });
     // After the status: a rollover is a change waiting to go ('pending').
-    rollStoreForward();
-    tell({
-      ...(verdict.backup === 'local'
-        ? {
-          title: 'Two saves didn’t match',
-          description: `Loaded your account’s save (${taken}), which had more progress. This device’s is in Settings if you want it back.`,
-        }
-        : {
-          title: 'Save loaded from your account',
-          description: `${taken}: picked up where you left off.`,
-        }),
-    });
+    if (verdict.backup === 'local') {
+      // An ordinary change: the account has not got this device's cards.
+      const { mine, kept } = mergeInto(localPayload);
+      tell({
+        title: 'Two saves didn’t match',
+        description: `Loaded your account’s save (${summarise(kept)}), which had more progress${withCards(kept, mine, 'this device’s cards')}. This device’s is in Settings if you want it back.`,
+      });
+      setAside(localPayload, kept);
+    } else {
+      rollStoreForward();
+      tell({
+        title: 'Save loaded from your account',
+        description: `${summarise(taken)}: picked up where you left off.`,
+      });
+    }
     outcome = 'adopted';
   }
   if (!inner) settle(c, outcome);
@@ -1082,7 +1136,7 @@ export function startCloudSync({ userId, accessToken = null, onSettled = null })
     window.removeEventListener('pageshow', onPageShow);
     window.removeEventListener('online', onOnline);
   };
-  setStatus({ phase: 'checking', savedAt: useGameStore.getState().cloudSyncedAt, backup: backupSummary(userId) });
+  setStatus({ phase: 'checking', savedAt: useGameStore.getState().cloudSyncedAt, backups: backupSummaries(userId) });
   c.firstDecision = enqueueDecision(c, 'login');
   return c.firstDecision;
 }
@@ -1109,7 +1163,7 @@ export function stopCloudSync() {
     ctx.detach?.();
     ctx = null;
   }
-  setStatus({ phase: 'off', savedAt: null, backup: null });
+  setStatus({ phase: 'off', savedAt: null, backups: [] });
 }
 
 /**
@@ -1128,17 +1182,20 @@ export function saveNow({ timeoutMs = 4000 } = {}) {
 }
 
 /**
- * Switch to the backup save: the two swap places, so the save being replaced
- * becomes the backup and the player can switch back. The switched-to save
- * goes to the account as an ordinary change from the rev this device is in
- * step with. Returns false when there is no backup.
+ * Switch to a backup save, the newest or the one with this `id`
+ * (useCloudSave's backups): the save being replaced becomes a backup in its
+ * place, so the player can switch back. The switched-to save goes to the
+ * account as an ordinary change from the rev this device is in step with, as
+ * it is: this is the player's own choice of save, and nothing is taken over.
+ * Returns false when there is no such backup.
  */
-export function switchToBackupSave() {
+export function switchToBackupSave(id = null) {
   const state = useGameStore.getState();
   const uid = ctx?.uid ?? state.ownerUserId;
-  const backup = readBackup(uid);
+  const backups = readBackups(uid);
+  const backup = id === null ? backups[0] : backups.find((b) => saveHash(b.save) === id);
   if (!uid || !backup) return false;
-  writeBackup(uid, cloudPayload(state));
+  writeBackups(uid, [asBackup(cloudPayload(state)), ...backups.filter((b) => b !== backup)]);
   writeJSON(syncedKey(uid), {
     ...syncedRecord(uid, state.cloudSyncedHash), hash: state.cloudSyncedHash, switchedTo: backup.save,
   });
@@ -1150,7 +1207,7 @@ export function switchToBackupSave() {
   }));
   newLineage(uid);
   rollStoreForward();
-  setStatus({ backup: backupSummary(uid) });
+  setStatus({ backups: backupSummaries(uid) });
   const c = ctx;
   if (c && c.uid === uid && c.available) {
     enqueue(c, () => run(c, 'switch'));

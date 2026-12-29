@@ -32,7 +32,7 @@ import { clampVolume } from '@/lib/audioMix';
 import { eventAt, eventSpentKey, isEventId, scaleReward } from '@/lib/houseEvents';
 import { crawlStatus, CRAWL_UNLOCK_BATTLES } from '@/lib/barCrawl';
 import {
-  bonusForOpen, cardsByRarity, openAllowed, rollPack, settlePull, streakCoins,
+  bonusForOpen, cardsByRarity, fullSellback, openAllowed, rollPack, settlePull, splitPackCoins, streakCoins,
 } from '@/lib/packEconomy';
 import {
   CRAWL_SKIPS_PER_DAY, CRAWL_STOP_WAIT_MS, PAID_REROLLS_PER_DAY, REROLL_GEMS,
@@ -45,7 +45,7 @@ import { NO_FEATS, backdatedNotice, normalizeFeats, raiseFeats, unpaidAchievemen
 import { catchUpFor } from '@/lib/catchUp';
 import { closedChapters, storyChapters, wellFormedChapters } from '@/lib/storyCampaign';
 import { nailedUp, plaqueById, plaqueBonus } from '@/lib/plaques';
-import { syncConvenience, requestPackRoll } from '@/lib/packSync';
+import { dropRoll, keepRoll, keptRoll, requestPackRoll, syncConvenience } from '@/lib/packSync';
 import { toast } from '@/components/ui/use-toast';
 
 // Nonces this tab already applied. A second look at the same receipt must
@@ -1236,14 +1236,24 @@ export const useGameStore = create(
 
       // Daily and morning coins the server computed. A purse that is not a
       // whole number inside the cap, or that does not rise, adds nothing.
-      reconcileCoinGrants: (purse, forUserId = null) => {
+      // `already` is what the claim behind this purse has paid from the day's
+      // table: the rise is noted whole, and only what is over it is added.
+      // Returns what was added.
+      reconcileCoinGrants: (purse, forUserId = null, { already = 0 } = {}) => {
         const state = get();
         if (forUserId && state.ownerUserId && state.ownerUserId !== forUserId) return 0;
         const delta = grantPurseDelta(purse, state.lastSyncedGrantCoins);
         if (delta <= 0) return 0;
-        set({ coins: state.coins + delta, lastSyncedGrantCoins: purse });
-        return delta;
+        const added = Math.max(0, delta - already);
+        set({ coins: state.coins + added, lastSyncedGrantCoins: purse });
+        return added;
       },
+      // A claim paid here because nobody answered. The server may have granted
+      // it all the same, and its purse would then pay it over again with the
+      // next one, so the mark goes ahead by what was paid.
+      noteGrantUnheard: (coins) => set((state) => ({
+        lastSyncedGrantCoins: Math.min(GRANT_PURSE_CAP, state.lastSyncedGrantCoins + coins),
+      })),
       spendGems: (amount) => {
         const state = get();
         if (state.gems >= amount) {
@@ -1823,7 +1833,7 @@ export const useGameStore = create(
         set({ ...patch, claimedChallenges: claimed });
       },
 
-      checkDailyLogin: ({ skipCoins = false } = {}) => {
+      checkDailyLogin: () => {
         const state = get();
         const now = new Date();
         const today = now.toDateString();
@@ -1856,9 +1866,7 @@ export const useGameStore = create(
           lastLoginDate: today,
           consecutiveLogins: newConsecutive,
           streakShields: resolution.shields,
-          // The server receipt is the coin grant when the caller asks to skip.
-          // Gems, cards and packs still come from this claim.
-          coins: state.coins + (skipCoins ? 0 : grant.coins),
+          coins: state.coins + grant.coins,
           ...creditGems(state, grant.gems),
           cardPacks: state.cardPacks + grant.packs,
           ...(state.firstSeenDate ? {} : { firstSeenDate: today }),
@@ -2082,13 +2090,13 @@ export const useGameStore = create(
         return reward;
       },
 
-      claimMorningAfter: ({ skipCoins = false } = {}) => {
+      claimMorningAfter: () => {
         const now = new Date();
         const state = get();
         if (!morningAfterDue(state, now)) return null;
         set({
           morningAfterDate: now.toDateString(),
-          coins: state.coins + (skipCoins ? 0 : MORNING_AFTER.coins),
+          coins: state.coins + MORNING_AFTER.coins,
         });
         return { coins: MORNING_AFTER.coins, name: MORNING_AFTER.name, line: MORNING_AFTER.line };
       },
@@ -2224,10 +2232,13 @@ export const useGameStore = create(
           storageLeft: Math.max(0, storage - ownedBefore.size),
         });
         const openNo = (state.packOpens || 0) + 1;
-        let dupeCoins = settled.coins + bonusForOpen(openNo);
-        if (state.packStreakDay !== today) {
-          dupeCoins += streakCoins(Math.min(7, Math.max(1, state.consecutiveLogins || 1)));
-        }
+        // Three reasons for a coin, kept apart so the reveal can say which.
+        const dupeCoins = settled.coins;
+        const bonusCoins = bonusForOpen(openNo);
+        const streakPaid = state.packStreakDay !== today
+          ? streakCoins(Math.min(7, Math.max(1, state.consecutiveLogins || 1)))
+          : 0;
+        const paid = dupeCoins + bonusCoins + streakPaid;
         const seenNew = new Set();
         const pulledCards = rolledCards.map((card) => {
           const isNew = settled.keptIds.includes(card.id) && !ownedBefore.has(card.id) && !seenNew.has(card.id);
@@ -2237,11 +2248,11 @@ export const useGameStore = create(
         const fresh = settled.keptIds.filter((id) => !ownedBefore.has(id));
         set({
           ownedCards: [...settled.owned],
-          coins: state.coins + dupeCoins,
+          coins: state.coins + paid,
           weekNewCards: state.weekNewCards + fresh.length,
           packPity: nextPity,
           packOpens: openNo,
-          packCoinBack: (state.packCoinBack || 0) + dupeCoins,
+          packCoinBack: (state.packCoinBack || 0) + paid,
           sellbackToday: settled.soldToday,
           sellbackDay: today,
           earnedOpensToday: (state.earnedOpensDay === today ? state.earnedOpensToday : 0) + 1,
@@ -2253,14 +2264,18 @@ export const useGameStore = create(
         if (activeSeason) {
           set({ seasonQuest: bumpSeasonQuest(get().seasonQuest, activeSeason, { packs: 1 }) });
         }
-        return { cards: pulledCards, dupeCoins, pity: nextPity };
+        return { cards: pulledCards, dupeCoins, bonusCoins, streakCoins: streakPaid, pity: nextPity };
       },
 
       // Signed-in opens ask the server to roll. The client does not send card
       // ids. Offline, and a quiet server, use the same local rules. An opener
       // who is no longer the one signed in gets null: the pack on the shelf
       // now is somebody else's, whichever way it would be rolled.
-      openCardPackFromServer: async (requestedType = 'regular') => {
+      //
+      // A pack rolled here because nobody answered says so (`unanswered`), and
+      // the next one of its kind asks for that same roll (packSync's keptRoll).
+      // `ask: false` rolls here at once.
+      openCardPackFromServer: async (requestedType = 'regular', { ask = true } = {}) => {
         const today = new Date().toDateString();
         const state = get();
         if (!openAllowed({
@@ -2273,20 +2288,39 @@ export const useGameStore = create(
           const has = [requestedType, 'legendary', 'premium', 'regular'].some((t) => state[field[t]] > 0);
           return has ? { blocked: 'cap', cards: [], dupeCoins: 0 } : null;
         }
-        const nonce = `pack-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${requestedType}`;
+        if (!ask) return get().openCardPack(requestedType);
+        const owner = state.ownerUserId;
+        const kept = keptRoll(owner, requestedType);
+        const nonce = kept
+          ?? `pack-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${requestedType}`;
+        keepRoll(owner, requestedType, nonce, { out: true });
+        let unanswered = false;
+        // Refused, or never asked: nothing was rolled for it, unless it was kept
+        // from a time when nobody answered.
+        let owed = true;
         try {
-          const receipt = await requestPackRoll(nonce, requestedType, state.ownerUserId);
-          if (receipt && answerIsFor(get, state.ownerUserId)) {
+          const receipt = await requestPackRoll(nonce, requestedType, owner);
+          unanswered = receipt?.unanswered === true;
+          if (!receipt && !kept) owed = false;
+          if (receipt && !unanswered && answerIsFor(get, owner)) {
             if (receipt.replay && appliedPackNonces.has(nonce)) {
+              owed = false;
               return { cards: [], dupeCoins: 0, pity: receipt.pity, replay: true };
             }
             const applied = get().applyServerPack(requestedType, receipt);
-            if (applied) appliedPackNonces.add(nonce);
+            if (applied) {
+              appliedPackNonces.add(nonce);
+              owed = false;
+            }
             return applied;
           }
-        } catch { /* the local roll still opens the pack */ }
-        if (!answerIsFor(get, state.ownerUserId)) return null;
-        return get().openCardPack(requestedType);
+        } catch { /* the local roll still opens the pack */ } finally {
+          if (owed) keepRoll(owner, requestedType, nonce);
+          else dropRoll(nonce);
+        }
+        if (!answerIsFor(get, owner)) return null;
+        const rolled = get().openCardPack(requestedType);
+        return rolled && unanswered ? { ...rolled, unanswered } : rolled;
       },
 
       applyServerPack: (packType, receipt) => {
@@ -2305,23 +2339,36 @@ export const useGameStore = create(
         const keptIds = (Array.isArray(receipt.kept_ids) ? receipt.kept_ids : []).map((id) => String(id));
         const state = get();
         const owned = new Set(state.ownedCards);
+        // The account's ledger outlives a reset and a switch to a backup save,
+        // so it calls a card this page has not got a repeat, and sells it. Here
+        // it is new while the binder has room, and then its coins are not paid
+        // too.
+        const room = storageSlotsFor(state.totalWins || 0, state.storageUnlocked === true, ALL_CARDS.length);
+        let unsold = 0;
         const pulledCards = [];
         for (const id of ids) {
           const card = ALL_CARDS.find((c) => String(c.id) === String(id));
           if (!card) continue;
-          const isNew = keptIds.includes(String(card.id))
+          const kept = keptIds.includes(String(card.id));
+          const isNew = (kept || owned.size < room)
             && ![...owned].some((held) => String(held) === String(card.id));
           if (isNew) owned.add(card.id);
+          if (isNew && !kept) unsold += fullSellback(card.rarity);
           pulledCards.push({ ...card, isNew });
         }
-        const dupeCoins = Math.max(0, Math.floor(Number(receipt.coins) || 0));
+        const split = splitPackCoins({
+          cards: pulledCards, keptIds, coins: receipt.coins, bonus: receipt.bonus,
+        });
+        const dupeCoins = Math.max(0, split.dupeCoins - unsold);
+        const { bonusCoins } = split;
+        const paid = dupeCoins + bonusCoins;
         const openNo = (state.packOpens || 0) + 1;
         set({
           ownedCards: [...owned],
-          coins: state.coins + dupeCoins,
+          coins: state.coins + paid,
           weekNewCards: state.weekNewCards + pulledCards.filter((card) => card.isNew).length,
           packOpens: openNo,
-          packCoinBack: (state.packCoinBack || 0) + dupeCoins,
+          packCoinBack: (state.packCoinBack || 0) + paid,
           earnedOpensToday: (state.earnedOpensDay === today ? state.earnedOpensToday : 0) + 1,
           earnedOpensDay: today,
           packStreakDay: today,
@@ -2332,7 +2379,7 @@ export const useGameStore = create(
         if (activeSeason) {
           set({ seasonQuest: bumpSeasonQuest(get().seasonQuest, activeSeason, { packs: 1 }) });
         }
-        return { cards: pulledCards, dupeCoins, pity: receipt.pity };
+        return { cards: pulledCards, dupeCoins, bonusCoins, streakCoins: 0, pity: receipt.pity };
       },
 
       // The server's answer (gemCharge.js, through syncConvenience) for a shortcut
@@ -2447,11 +2494,15 @@ export const useGameStore = create(
       openAllPacks: async () => {
         if (get().instantOpen !== true) return null;
         const opened = [];
+        // One wait for the lot: once the server has left a pack unanswered, the
+        // rest are rolled here.
+        let ask = true;
         for (let i = 0; i < 40; i += 1) {
           const next = get().getNextPackType();
           if (!next) break;
-          const result = await get().openCardPackFromServer(next);
+          const result = await get().openCardPackFromServer(next, { ask });
           if (!result || result.blocked) break;
+          if (result.unanswered) ask = false;
           opened.push(result);
         }
         return opened;

@@ -15,6 +15,7 @@ import { pickKicker, pickPaidSub, dayReadyTitle, CARD_DAY_LEAD_IN, DAILY_CLAIM_R
 import { DAILY_CARD_SUBSTITUTE, effectiveDailyGrant, tomorrowLine } from '@/lib/nextStool';
 import { comebackFor } from '@/lib/comeback';
 import { hasAuthSession, parseCoinGrant } from '@/lib/coinGrants';
+import { endsWithin } from '@/lib/rewardTicket';
 import { rehydrateSave } from '@/lib/saveBinding';
 import { collectiblePool } from '@/lib/seasons';
 import { plaqueBonus } from '@/lib/plaques';
@@ -111,6 +112,11 @@ const holdFor = (cardCount) => {
   if (reducedMotion()) return 400;
   return cardCount > 0 ? TURN_MS + (cardCount - 1) * TURN_STAGGER_MS + 400 : 800;
 };
+
+// How long a claim waits for the server before it pays the day itself. The
+// first dialog a new account sees must not keep a dead Continue under a
+// stalled connection.
+const CLAIM_WAIT_MS = 5000;
 
 // Hoisted to module scope for a stable component identity: declared inside
 // DailyRewards it was a fresh type on every render, so the claim landing
@@ -402,11 +408,38 @@ const DailyRewards = ({ onClose }) => {
     setPaidSub(null);
     setHolding(false);
   };
+  // Asks the server for its grant, for as long as a claim may wait on it.
+  // `settle` gets the answer, null when there was nothing to ask (an old server,
+  // a chunk that would not load), or `{ unanswered: true }` when there was no
+  // word in time. One that lands after that goes to `late`: the coins are paid
+  // by then.
+  const askTheHouse = async (ask, settle, late) => {
+    const asked = import('@/lib/coinGrantClient').then(ask).catch(() => null);
+    if (await endsWithin(asked, CLAIM_WAIT_MS)) settle(await asked);
+    else {
+      settle({ unanswered: true });
+      late(await asked);
+    }
+  };
+  // What the server granted over `table`, the part of this claim that it grants
+  // too, added to the save. Its purse is noted either way, so the same coins are
+  // not paid by the next one; with no word from it, `table` is noted instead,
+  // and a late answer has only what is over that to add.
+  const topUp = (server, kind, owner, { table = 0 } = {}) => {
+    if (server?.unanswered) {
+      useGameStore.getState().noteGrantUnheard(table);
+      return 0;
+    }
+    const purse = parseCoinGrant(server, kind)?.purse;
+    if (purse == null) return 0;
+    return useGameStore.getState().reconcileCoinGrants(purse, owner, { already: table });
+  };
   // No session: the local table, as before. A session shows the claimed panel
-  // at the tap, then asks the server to name the coins. A missing function,
-  // or a stub that answers null, falls back to the local table. A server that
-  // accepted the claim is not followed by a second, client-chosen pile of the
-  // same coins. An explicit refusal takes the picture back.
+  // at the tap, then asks the server. An explicit refusal takes the picture
+  // back. Anything else pays what the panel promised, the day's row for this
+  // save's own streak: the server counts UTC days, so it can answer with last
+  // night's grant again (a claim at 8pm and one at 8am are one day to it) or
+  // start a streak over that the player never broke.
   const claim = () => {
     setNotice(null);
     if (!hasAuthSession()) {
@@ -419,52 +452,55 @@ const DailyRewards = ({ onClose }) => {
     setReward(preview);
     setPaidSub(pickPaidSub());
     setHolding(true);
-    const still = () => claimFlight.current === flight;
     const owner = useGameStore.getState().ownerUserId ?? null;
-    import('@/lib/coinGrantClient').then((m) => m.claimDailyBonus()).then((server) => {
-      if (!still()) return;
+    let paid = null;
+    askTheHouse((m) => m.claimDailyBonus(), (server) => {
+      if (claimFlight.current !== flight) return;
       if (!heldBy(owner)) {
         dropClaim();
         return;
       }
-      if (server && server.ok === false) {
+      if (server?.ok === false) {
         refuseClaim();
         return;
       }
-      const parsed = parseCoinGrant(server, 'daily');
-      if (server?.ok === true && !parsed) {
-        settleClaim(checkDailyLogin({ skipCoins: true }), { keepLine: true });
-        return;
-      }
-      if (!parsed || parsed.due === false) {
-        settleClaim(checkDailyLogin(), { keepLine: true });
-        return;
-      }
-      const paid = checkDailyLogin({ skipCoins: true });
+      paid = checkDailyLogin();
       if (!paid) {
         settleClaim(null);
         return;
       }
-      const extra = (paid.plaqueCoins || 0) + (paid.substitutedCards || 0) * DAILY_CARD_SUBSTITUTE;
-      if (extra > 0) useGameStore.getState().addCoins(extra);
-      useGameStore.getState().reconcileCoinGrants(parsed.purse, owner);
+      // The plaques, and the coins for a card there was none left to draw, are
+      // the save's own and never in the server's purse.
+      const table = paid.coins - paid.plaqueCoins - paid.substitutedCards * DAILY_CARD_SUBSTITUTE;
       settleClaim({
         ...paid,
-        coins: parsed.coins + extra,
-        consecutive: parsed.streak ?? paid.consecutive,
+        coins: paid.coins + topUp(server, 'daily', owner, { table }),
       }, { keepLine: true });
-    }).catch(() => {
-      if (!still()) return;
-      if (!heldBy(owner)) {
-        dropClaim();
-        return;
-      }
-      if (useGameStore.getState().lastLoginDate === new Date().toDateString()) {
-        setReward((current) => (current?.coinsPending ? null : current));
-        setHolding(false);
-        return;
-      }
-      settleClaim(checkDailyLogin(), { keepLine: true });
+    }, (server) => {
+      if (paid && heldBy(owner)) topUp(server, 'daily', owner);
+    });
+  };
+  // "Not due" pays from here, as no answer does. A result sent this morning
+  // makes last night's fight today's to the server; the save knows its own
+  // night, and pays it once.
+  const claimMorning = () => {
+    const pay = () => {
+      const paid = claimMorningAfter();
+      if (paid) setPaidSub(paid.line);
+      return paid;
+    };
+    if (!hasAuthSession()) {
+      pay();
+      return;
+    }
+    const owner = useGameStore.getState().ownerUserId ?? null;
+    let paid = null;
+    askTheHouse((m) => m.claimMorningBonus(), (server) => {
+      if (!heldBy(owner)) return;
+      paid = pay();
+      if (paid) topUp(server, 'morning', owner, { table: paid.coins });
+    }, (server) => {
+      if (paid && heldBy(owner)) topUp(server, 'morning', owner);
     });
   };
   // Cleared on unmount so a quick close doesn't burst confetti over the next screen.
@@ -714,34 +750,7 @@ const DailyRewards = ({ onClose }) => {
           {morningAfterDue({ lastBattleDate, morningAfterDate }, now) && (
             <button
               type="button"
-              onClick={() => {
-                const finish = (paid) => { if (paid) setPaidSub(paid.line); };
-                if (!hasAuthSession()) {
-                  finish(claimMorningAfter());
-                  return;
-                }
-                const owner = useGameStore.getState().ownerUserId ?? null;
-                import('@/lib/coinGrantClient').then((m) => m.claimMorningBonus()).then((server) => {
-                  if (!heldBy(owner)) return;
-                  const parsed = parseCoinGrant(server, 'morning');
-                  // "Not due" pays from here, as no answer does. The server
-                  // counts in UTC days, and a result sent this morning makes
-                  // last night's fight today's; the save knows its own night,
-                  // and pays it once.
-                  if (!parsed || parsed.due === false) {
-                    finish(claimMorningAfter());
-                    return;
-                  }
-                  const paid = claimMorningAfter({ skipCoins: true });
-                  if (!paid) return;
-                  useGameStore.getState().reconcileCoinGrants(parsed.purse, owner);
-                  finish(paid);
-                }).catch(() => {
-                  if (!heldBy(owner)) return;
-                  if (useGameStore.getState().morningAfterDate === new Date().toDateString()) return;
-                  finish(claimMorningAfter());
-                });
-              }}
+              onClick={claimMorning}
               className={`btn-glass mt-3 inline-flex h-11 w-full items-center justify-center rounded-xl font-display text-sm font-bold ${FOCUS_OUTLINE}`}
             >
               Hair of the dog

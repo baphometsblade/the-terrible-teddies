@@ -165,7 +165,7 @@ test.describe('asking for a reset link', () => {
 // five seconds, while the reset flow on the same card says what happened in
 // place. They say it in place now too.
 test.describe('signing in and signing up', () => {
-  test('a refused sign-in says why under the form until the player types again', async ({ page }) => {
+  test('a refused sign-in says why beside the password until the player types again', async ({ page }) => {
     await stubBackend(page, {
       token: (route) => route.fulfill({ status: 400, headers: GOTRUE_2024, json: { code: 'invalid_credentials', msg: 'Invalid login credentials' } }),
     });
@@ -174,6 +174,7 @@ test.describe('signing in and signing up', () => {
     const password = page.getByLabel('Password', { exact: true });
     await password.fill('not-the-one');
     const signIn = page.getByRole('button', { name: 'Sign In' });
+    await signIn.scrollIntoViewIfNeeded();
     const before = await signIn.boundingBox();
     await signIn.click();
 
@@ -256,10 +257,10 @@ test.describe('signing in and signing up', () => {
     await password.fill('honeypot-9');
     await page.getByRole('button', { name: 'Sign Up' }).focus();
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('alert')).toHaveText('User already registered');
+    await expect(page.getByRole('alert')).toHaveText('That email already has an account. Sign in, or reset the password.');
     await expect(email).toBeFocused();
     // The message is the address's, not the password's.
-    await expect(email).toHaveAccessibleDescription('User already registered');
+    await expect(email).toHaveAccessibleDescription(/That email already has an account/);
     await expect(password).toHaveAccessibleDescription('At least 6 characters');
     await expectNoAxeViolations(page, 'sign-up refused');
     // Selected, so typing replaces it (and clears the message).
@@ -285,20 +286,20 @@ test.describe('landing from a reset link', () => {
 
     // The form's own checks first: nothing is sent for them.
     await page.getByLabel('New password', { exact: true }).fill('short');
-    await page.getByLabel('Confirm new password').fill('short');
+    await page.getByLabel('Confirm new password', { exact: true }).fill('short');
     await page.getByRole('button', { name: 'Save new password' }).click();
     await expect(page.getByRole('alert')).toHaveText('Use at least 6 characters.');
     await expect(page.getByLabel('New password', { exact: true })).toBeFocused();
     await page.getByLabel('New password', { exact: true }).fill('honeypot-9');
-    await page.getByLabel('Confirm new password').fill('honeypit-9');
+    await page.getByLabel('Confirm new password', { exact: true }).fill('honeypit-9');
     await page.getByRole('button', { name: 'Save new password' }).click();
     await expect(page.getByRole('alert')).toHaveText("The two passwords don't match.");
-    await expect(page.getByLabel('Confirm new password')).toBeFocused();
-    await expect(page.getByLabel('Confirm new password')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.getByLabel('Confirm new password', { exact: true })).toBeFocused();
+    await expect(page.getByLabel('Confirm new password', { exact: true })).toHaveAttribute('aria-invalid', 'true');
     expect(auth.updates).toHaveLength(0);
     await expectNoAxeViolations(page, 'set new password, mismatch');
 
-    await page.getByLabel('Confirm new password').fill('honeypot-9');
+    await page.getByLabel('Confirm new password', { exact: true }).fill('honeypot-9');
     await page.getByRole('button', { name: 'Save new password' }).click();
     await expect(page.getByRole('heading', { name: 'Password Changed' })).toBeVisible();
     expect(auth.updates.map((u) => u.password)).toEqual(['honeypot-9']);
@@ -318,7 +319,7 @@ test.describe('landing from a reset link', () => {
     await page.goto(`/${recoveryHash()}`);
     await expect(page.getByRole('heading', { name: 'Set a New Password' })).toBeVisible(SLOW);
     await page.getByLabel('New password', { exact: true }).fill('old-password');
-    await page.getByLabel('Confirm new password').fill('old-password');
+    await page.getByLabel('Confirm new password', { exact: true }).fill('old-password');
     await page.getByRole('button', { name: 'Save new password' }).click();
     await expect(page.getByRole('alert')).toContainText('already has');
     await expect(page.getByLabel('New password', { exact: true })).toHaveAttribute('aria-invalid', 'true');
@@ -337,7 +338,7 @@ test.describe('landing from a reset link', () => {
     await page.goto(`/${recoveryHash()}`);
     await expect(page.getByRole('heading', { name: 'Set a New Password' })).toBeVisible(SLOW);
     await page.getByLabel('New password', { exact: true }).fill('honeypot-9');
-    await page.getByLabel('Confirm new password').fill('honeypot-9');
+    await page.getByLabel('Confirm new password', { exact: true }).fill('honeypot-9');
     await page.getByRole('button', { name: 'Save new password' }).click();
     await expect(page.getByRole('heading', { name: 'This Link Has Expired' })).toBeVisible();
     // Supabase said the session is gone, so the panel does not claim the
@@ -359,7 +360,7 @@ test.describe('landing from a reset link', () => {
     await page.goto(`/${recoveryHash()}`);
     await expect(page.getByRole('heading', { name: 'Set a New Password' })).toBeVisible(SLOW);
     await page.getByLabel('New password', { exact: true }).fill('honeypot-9');
-    await page.getByLabel('Confirm new password').fill('honeypot-9');
+    await page.getByLabel('Confirm new password', { exact: true }).fill('honeypot-9');
     await page.getByRole('button', { name: 'Save new password' }).click();
     await page.getByRole('button', { name: 'Continue to the game' }).click();
     await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible(SLOW);
@@ -397,7 +398,7 @@ test.describe('landing from a reset link', () => {
     await expect(page.getByLabel('New password', { exact: true })).toBeFocused();
 
     await page.getByLabel('New password', { exact: true }).fill('honeypot-9');
-    await page.getByLabel('Confirm new password').fill('honeypot-9');
+    await page.getByLabel('Confirm new password', { exact: true }).fill('honeypot-9');
     await page.getByRole('button', { name: 'Save new password' }).click();
     await expect(page.getByRole('heading', { name: 'Password Changed' })).toBeVisible();
     expect(auth.updates.map((u) => u.password)).toEqual(['honeypot-9']);
@@ -482,7 +483,7 @@ test.describe('landing from a reset link on a device that has not passed the doo
 
     // And it does what it always did.
     await page.getByLabel('New password', { exact: true }).fill('honeypot-9');
-    await page.getByLabel('Confirm new password').fill('honeypot-9');
+    await page.getByLabel('Confirm new password', { exact: true }).fill('honeypot-9');
     await page.getByRole('button', { name: 'Save new password' }).click();
     await expect(page.getByRole('heading', { name: 'Password Changed' })).toBeVisible();
     expect(auth.updates.map((u) => u.password)).toEqual(['honeypot-9']);

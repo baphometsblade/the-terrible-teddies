@@ -62,6 +62,19 @@ describe('the first night', () => {
     }
   });
 
+  // A new account starts with a pack, and the stool hands it more. The step
+  // went on asking for coins to buy one, above a tile saying "Open 1".
+  it('sends a player who holds a pack to open it, not to earn one', () => {
+    const note = (held) => firstNightSteps({ ...fresh, coins: 0, ...held }).find((s) => s.id === 'pack').note;
+    expect(note({ cardPacks: 1 })).toBe('You have one. Get its top off.');
+    expect(note({ cardPacks: 2, premiumPacks: 1 })).toBe('You have 3. Get the top off one.');
+    for (const held of [{ cardPacks: 1 }, { premiumPacks: 1 }, { legendaryPacks: 1 }, { cardPacks: 9999 }]) {
+      expect(note(held)).not.toMatch(/coin|win/i);
+      expect(note(held).length).toBeLessThanOrEqual(56);
+      expect(note(held)).not.toMatch(/!/);
+    }
+  });
+
   it('keeps the heading and the line inside the panel', () => {
     expect(FIRST_NIGHT_COPY.title.length).toBeLessThanOrEqual(FIRST_NIGHT_TITLE_MAX);
     expect(FIRST_NIGHT_COPY.line.length).toBeLessThanOrEqual(FIRST_NIGHT_LINE_MAX);

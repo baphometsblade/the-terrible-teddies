@@ -9,7 +9,7 @@ import { createClient } from '@supabase/supabase-js';
 vi.mock('@/utils/supabaseClient', () => ({ supabase: { auth: { getSession: vi.fn() }, rpc: vi.fn() } }));
 
 import { supabase } from '@/utils/supabaseClient';
-import { extendCoinDoubler } from './coinGrantClient';
+import { claimDailyBonus, claimMorningBonus, extendCoinDoubler } from './coinGrantClient';
 import { requestPackRoll, syncConvenience } from './packSync';
 
 const network = vi.fn();
@@ -144,5 +144,36 @@ describe('a pack roll', () => {
     signedInAs('account-b');
     expect(await requestPackRoll('pack-2', 'regular', 'account-a')).toBeNull();
     expect(supabase.rpc).toHaveBeenCalledTimes(1);
+  });
+});
+
+// These pay without waiting for the server, so what matters is whether it may
+// have booked the same thing: null when it cannot have, `unanswered` when nobody
+// knows.
+describe.each([
+  ['a pack roll', () => requestPackRoll('pack-1', 'regular', 'account-a')],
+  ['the daily claim', () => claimDailyBonus()],
+  ['the morning claim', () => claimMorningBonus()],
+])('no receipt for %s', (_name, ask) => {
+  it.each([
+    ['too fast', 429, { code: 'PT429', message: 'slow down' }],
+    ['a session it no longer takes', 401, { code: 'PGRST301', message: 'JWT expired' }],
+    ['a backend without the function', 404, { code: 'PGRST202', message: 'no function' }],
+  ])('is a plain no when it was turned away: %s', async (_why, status, body) => {
+    answers(status, body);
+    expect(await ask()).toBeNull();
+  });
+
+  it.each([
+    ['a gateway that gave up', 504, '<html>upstream request timeout</html>'],
+    ['a database that gave up', 500, { code: '57014', message: 'canceling statement due to statement timeout' }],
+  ])('is nobody’s word after %s', async (_why, status, body) => {
+    answers(status, body);
+    expect(await ask()).toEqual({ unanswered: true });
+  });
+
+  it('is nobody’s word when the request was dropped', async () => {
+    network.mockRejectedValue(new TypeError('Failed to fetch'));
+    expect(await ask()).toEqual({ unanswered: true });
   });
 });

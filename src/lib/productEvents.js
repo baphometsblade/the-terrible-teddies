@@ -54,7 +54,11 @@ const TIERS = new Set(['regular', 'premium', 'legendary']);
 const DIFFICULTIES = new Set(['easy', 'normal', 'hard']);
 const METRICS = new Set(['LCP', 'INP', 'CLS', 'FCP', 'TTFB']);
 
-export function productAnalyticsEnabled(env = import.meta.env, storage) {
+// Read by name: import.meta.env passed whole puts every VITE_ variable of the
+// build in the bundle (src/utils/envGuard.test.js).
+const buildEnv = () => ({ VITE_PRODUCT_ANALYTICS: import.meta.env.VITE_PRODUCT_ANALYTICS });
+
+export function productAnalyticsEnabled(env = buildEnv(), storage) {
   const raw = String(env?.VITE_PRODUCT_ANALYTICS ?? '').trim().toLowerCase();
   if (!raw || raw === '0' || raw === 'false' || raw === 'off') return false;
   return hasAnalyticsConsent(storage);

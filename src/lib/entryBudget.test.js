@@ -1,7 +1,11 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ENTRY_GZIP_BUDGET, entryOverBudget, entryScriptFromHtml, gzipLength } from './entryBudget';
-import { modulePreloadDeps } from '../../vite.config.js';
+import { entryBudgetPlugin, modulePreloadDeps } from '../../vite.config.js';
 
 describe('the age-gate entry budget', () => {
   it('reads the entry script out of a built index.html', () => {
@@ -15,6 +19,38 @@ describe('the age-gate entry budget', () => {
     expect(entryOverBudget(ENTRY_GZIP_BUDGET)).toBe(false);
     expect(entryOverBudget(ENTRY_GZIP_BUDGET + 1)).toBe(true);
     expect(gzipLength('x'.repeat(1000))).toBeLessThan(1000);
+  });
+});
+
+// Vite writes the list of chunks a lazy import preloads onto the front of the
+// entry after generateBundle hooks have run, a few hundred bytes a check there
+// never saw. The file on disk is the one a player downloads.
+describe('the build check', () => {
+  let dir;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'tt-entry-budget-'));
+    mkdirSync(join(dir, 'assets'));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  const FILE = 'assets/index-Ab12.js';
+  // Random text, so gzip cannot shrink it under the budget.
+  const over = randomBytes(ENTRY_GZIP_BUDGET).toString('base64');
+  const check = ({ inMemory, onDisk }) => {
+    writeFileSync(join(dir, FILE), onDisk);
+    const plugin = entryBudgetPlugin();
+    const bundle = { [FILE]: { type: 'chunk', isEntry: true, fileName: FILE, code: inMemory } };
+    const context = { error: (message) => { throw new Error(message); } };
+    plugin.generateBundle?.call(context, { dir }, bundle);
+    plugin.writeBundle?.call(context, { dir }, bundle);
+  };
+
+  it('fails a build whose written entry is over, whatever the chunk measured before it was written', () => {
+    expect(() => check({ inMemory: 'export {};', onDisk: over })).toThrow(/Entry chunk assets\/index-Ab12\.js is \d+ bytes gzip; the budget is 18432/);
+  });
+
+  it('passes one whose written entry fits', () => {
+    expect(() => check({ inMemory: 'export {};', onDisk: 'export {};' })).not.toThrow();
   });
 });
 

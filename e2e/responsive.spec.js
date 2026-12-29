@@ -105,6 +105,30 @@ for (const viewport of [
   });
 }
 
+// The player's own name in the corner of the menu. It was cut at 144px on every
+// phone with the rest of the row empty beside it. It takes the room there is,
+// and only a name with no room left is cut, inside the screen.
+for (const width of [320, 390]) {
+  test(`the player's name is whole on the menu at ${width}, and a name too long for the row stays on the screen`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    for (const [playerName, whole] of [['Grizzly Adams-Smith', true], ['WWWWWWWWWWWWWWWWWWWW', false]]) {
+      await page.addInitScript((name) => {
+        const stored = JSON.parse(localStorage.getItem('terrible-teddies-storage'));
+        stored.state.playerName = name;
+        localStorage.setItem('terrible-teddies-storage', JSON.stringify(stored));
+      }, playerName);
+      await page.reload();
+      const name = page.locator('#menu-player-summary').getByText(playerName, { exact: true });
+      await expect(name).toBeVisible(SLOW);
+      await page.waitForTimeout(800); // entrance animations
+      if (whole) expect(await name.evaluate((el) => el.scrollWidth - el.clientWidth), `"${playerName}" is cut`).toBeLessThanOrEqual(0);
+      const chip = await page.getByRole('button', { name: 'View player stats' }).boundingBox();
+      expect(chip.x, 'the chip starts off the left edge').toBeGreaterThanOrEqual(0);
+      expect(chip.x + chip.width, 'the chip runs off the right edge').toBeLessThanOrEqual(width);
+    }
+  });
+}
+
 // The menu's bar-clock sign (src/lib/barClock.js) and the Battle button's line.
 // Below lg there is no sign: it is hung in the hero's corner from lg up, so it
 // can take no room that Battle's place above the fold depends on, and the clock
@@ -513,11 +537,11 @@ test.describe('the door', () => {
 // The result panel, and the Tab it prints, on the phones that are shortest: an
 // iPhone SE with Safari's toolbars out (320x568), a short 375 (553), and a
 // phone on its side. The receipt makes the panel taller than the two chips it
-// replaced, so on these it scrolls, and what matters is that nothing runs
-// sideways, nothing on the paper wraps or spills, and Play Again is still on
-// screen once the panel has settled (useDialog focused it while the panel was
-// still arriving at 85% of its size, so the scroll it did was for a shorter
-// panel). The four itemized rows are dropped from sight below 700px tall.
+// replaced, so on these it scrolls under a foot that stays put, and what
+// matters here is that nothing runs sideways, nothing on the paper wraps or
+// spills, and Play Again is on screen (result-panel.spec.js holds the headline
+// too, after every kind of fight). The four itemized rows are dropped from
+// sight below 700px tall.
 //
 // The one-more line goes under them all. Its longest is the weekly all-clear
 // bonus, measured here beside everything else the panel can carry: every
@@ -588,7 +612,7 @@ for (const viewport of [
           await expect(panel.locator('[data-one-more]')).toHaveText(line);
           await expect(panel.locator('[data-shop-nudge="gems"]')).toBeVisible();
         }
-        await page.waitForTimeout(1200); // the panel arrives, then Play Again is scrolled back into view
+        await page.waitForTimeout(1200); // the panel arrives at its full size
 
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
         expect(overflow, 'the page scrolls sideways').toBeLessThanOrEqual(1);

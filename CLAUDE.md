@@ -79,8 +79,10 @@ data drift apart silently while code keeps compiling. Each derives what it
 expects from the live tables rather than restating a number, so retuning the
 game fails the build until the copy is retuned with it:
 `Tutorial.test.js` (the tutorial must name every ability a card can actually
-carry), `shopCopy.test.js` (no advertising exclusivity the pack pool does not
-enforce; BEST VALUE must sit on the cheapest tier; no hand-written odds — the
+carry), `abilityNames.test.jsx` (an ability is said by the word its card prints,
+`ABILITY_LABELS`, never by the engine's key), `shopCopy.test.js` (no advertising
+exclusivity the pack pool does not enforce; BEST VALUE must sit on the cheapest
+tier; no hand-written odds — the
 store files are scanned, and every odds percentage on a rendered store screen
 must come from `PACK_ODDS`), `cosmetics.test.js` (every `exclusive` the Battle
 Pass sells must be renderable, or players pay for a no-op),
@@ -90,7 +92,8 @@ class naming a shade the palette lacks generates no CSS and no error),
 `csp.test.js` (vercel.json's script-src hash must match index.html's one
 inline script, or the loader never leaves), `cacheHeaders.test.js` (the
 document and the service worker are `no-cache`, hashed assets are immutable,
-and nothing whose name is not hashed is), `migrations.test.js` +
+nothing whose name is not hashed is, and a missing file is a 404 nobody keeps),
+`migrations.test.js` +
 `scripts/check-migrations.sh` (the SQL must apply to a real Postgres and the
 security properties must hold), `stubs/supabase-stubs.test.js`,
 `stubs/realtimeChunks.test.js` and `lib/entryBudget.test.js` (see Code
@@ -120,7 +123,12 @@ For the server's economy (see The server's economy): `houseBattle.test.js`,
 `houseBattle.events.test.js` (recording what happened changes no result),
 `houseEngine.test.js`, `ladderReplay.test.js` and `houseSim.test.js` (the
 replay, its versions, the ghost's deal, and a floor under the new-player Easy
-win rate), `houseClient.test.js` (the queued retry), `coinGrants.test.js`,
+win rate), `GameBoard.rules.test.jsx` (the board's own rules against the same
+table), `verify-house-reward/index.test.js`, `engines.test.js` and
+`tickets.test.js` beside it (which version a page is dealt, and on which ticket),
+`houseDeal.test.js` (a deal is of the fight that was asked for),
+`fightLedger.test.js` and `fightBook.test.js` (a finished fight is kept until the
+account holds it, and is counted once), `coinGrants.test.js`,
 `saveEconomy.test.js`, `gemCharge.test.js` and `stores/gemReceipts.test.js` (the
 client's rules, and every order a gem receipt can arrive in) and
 `edgeImportGraph.test.js` (`verify-house-reward`'s imports are relative paths
@@ -140,6 +148,9 @@ probes of what the first, `record_pack_win` and `sync_battle_result` contain); i
 never touches the three claims, whose grants only the text matches of
 `coinGrantSql.test.js` hold.
 
+For what a player reads on a control: `Settings.labels.test.jsx` (each of
+Settings' controls is named for what it does, and the choice that is in shows).
+
 For Social and Push: `social/hiddenCharacters.test.js`, `AccountData.test.jsx`,
 `social/refusalCopy.test.js`, `accountData.test.js` and
 `social/inviteNotice.test.js` (Social identity and data export);
@@ -152,7 +163,7 @@ to the SQL it describes. A test is the only gate for a claim a document makes:
 when a document and a table disagree, the fix goes in the same change as the test
 that would have caught it.
 
-End-to-end tests (`npm run test:e2e`, Playwright, `e2e/`; 37 specs, list them
+End-to-end tests (`npm run test:e2e`, Playwright, `e2e/`; 38 specs, list them
 with `ls e2e/*.spec.js`) boot the real app hermetically (fake session seeded in
 localStorage, the fake Supabase project and PostHog stubbed or aborted; the
 shared boot lives in `e2e/helpers/session.js`, whose context fixture also seeds
@@ -175,7 +186,7 @@ installed iPhone's status bar), `targets` (every control a finger can meet is
 between screens, the loader hand-off). The rest are named for the feature they
 exercise (`social`, `friends`, `pub-brawl`, `replay`, `nightly`, `party-door`,
 `practice`, `retention`, `season-banner`, `season-live`, `back-room`,
-`combat-feel`, `card-art`, `house-rules`, `achievements`, `menu` (no hole in a row of tiles from 320 to
+`combat-feel`, `result-panel`, `card-art`, `house-rules`, `achievements`, `menu` (no hole in a row of tiles from 320 to
 1920, every line the Tonight strip can say measured at 320, each item gone once
 done), `house-reward` (a fight dealt
 from the server's ticket: the request it sends, a round told in the log and
@@ -213,12 +224,15 @@ lists it in `completedAchievements`.
 
 CI (`.github/workflows/node.js.yml`, on every push to and pull request against
 `main`) calls `scripts/ci-local.sh --step <name>` once per step it runs, so a
-laptop and GitHub run the same commands: the `build` job (Node 20 and 22) runs
+laptop and GitHub run the same commands: the `build` job runs
 install, lint, typecheck, build and unit that way; `e2e`, `e2e-prod` and
 `lighthouse` run install and then their own step; `migrations` is that step
 alone. `e2e-prod` reruns the smoke spec against a real `vite preview` of `dist/`
 (a prod-only break — chunking, minification, a stale CSP hash — is invisible to
-the dev-server run).
+the dev-server run). **One Node, everywhere**: package.json's `engines` names a
+single major (24.x), because Vercel builds the site and runs `api/` on the newest
+one a range allows. The CI jobs, `netlify.toml` and the documents name the same
+one, held by `src/utils/nodeVersion.test.js`: move them together.
 
 `migrations` replays every SQL file against a postgres:16
 service container and asserts the resulting grants, then runs
@@ -393,13 +407,32 @@ where the cloud-save chunk failed to load, and nowhere else.
    new save and nothing paid for, `isFreshSave`): take the account's.
 6. Both changed: keep the one with more progress (`progressOf`: lifetime XP,
    plus a won battle's XP per different card owned, plus one per battle; this
-   device's on a tie) and keep the other on this device as a backup Settings
-   can switch to.
+   device's on a tie), let it take over what only grows from the other, and
+   keep the other on this device as a backup Settings can switch to.
 
 A decision that takes the account's save (rule 4 or 5, or rule 6 when the
 account's has more progress), or keeps a backup (rule 6 either way), says so
 in one queued toast, however many refusals it takes to land; an in-step check
 or a plain send is silent.
+
+**What the kept save takes over (rule 6)** is `takeOver` in
+`src/lib/saveMerge.js`, pure: owned cards, the most stars of each, cosmetics,
+the sold flags, a running Doubler, this season's Premium Pass, and achievements.
+Coins, gems, XP and packs stay the kept save's own, because both sides earned
+theirs from one starting point and a sum would pay it twice. The claim ledgers
+follow: a reward the other save took in amounts stays claimable, while a Battle
+Pass tile or a login day whose card or cosmetic has just come across is marked
+claimed with it, and an achievement the merged save meets is left for the
+sign-in to pay, once. Both are brought up to today first (`mergeInto`), or a season
+that had turned on one of them alone left the new Premium Pass behind. Nothing is
+taken over when `resetCount` differs.
+Before it, a card opened on the losing device was in the backup alone, and the
+next mismatch overwrote that. A new field that can only grow joins `takeOver`; a
+new reward that pays a card or a cosmetic needs its claim carried there.
+`BACKUPS_KEPT` (3) saves are kept per account, newest first; a fourth drops the
+oldest whose cards the kept save all holds, and a toast says so when none does.
+Settings lists them with their time (`useCloudSave`'s `backups`), and switching
+swaps, taking nothing over.
 
 Every write is a compare-and-swap on `rev`: a device that is behind is
 refused, re-reads, and decides again (three refusals in a row back off).
@@ -490,8 +523,9 @@ The rest are localStorage keys beside the save — `terrible-teddies-` +
 write old lineage back, since every tab writes the whole save),
 `cloud-synced:<uid>` (the last synced save, which rule 4 rolls forward; kept
 out so the save does not carry a copy of itself; with it, what the account's
-copy lacked), `cloud-sent:<uid>` (sends not answered yet), `backup:<uid>` and
-`parked:<uid>` (kept whenever the account has not got all of that save).
+copy lacked), `cloud-sent:<uid>` (sends not answered yet), `backup:<uid>` (the
+newest other save, in the shape of the days when there was one, with the ones
+before it in its `older`) and `parked:<uid>` (kept whenever the account has not got all of that save).
 `resetProgress` keeps the three in-save fields, so a reset
 reaches the account as an ordinary change rather than reading as a
 never-synced empty save that rule 5 would replace with the pre-reset one.
@@ -522,7 +556,10 @@ is playing the wiped save `bindToUser` left, and they opened on that. A
 device that has never synced this account stays on BootScreen meanwhile, so
 neither "Lv 1" nor Battle is offered on the wiped save.
 
-Unit: `cloudSave.test.js`, `cloudSave.firstDecision.test.js`. Browser:
+Unit: `cloudSave.test.js`, `cloudSave.firstDecision.test.js`,
+`saveMerge.test.js`, and `cloudSave.twoDevices.test.js`, which plays seeded
+evenings on two devices that go offline and checks that no card, achievement or
+cosmetic is lost and nothing is paid twice. Browser:
 `e2e/cloud-save.spec.js`, with the save RPCs stubbed as the migration defines
 them.
 
@@ -552,7 +589,11 @@ behind the door, and none of them is on the landing's or the door's first paint
 door. The hero (wordmark, line, button, an empty table) is in the entry chunk;
 the drawn fight on the table, the three steps, what is in the box and the second
 way in are the lazy `landing/LandingTour.js`, which lands in room kept for it so
-nothing moves, and the page is whole without it. Its bears are drawn
+nothing moves, and the page is whole without it. Once that has come and the
+browser is idle, or as the button is pressed or focused, the page fetches the
+door's chunk (`warmTheDoor`) and nothing behind it, so the press opens the door
+and not a loading screen (a tour that never came warms nothing: a browser that
+remembers a failed import would have no door left to show). Its bears are drawn
 (`landing/bears.jsx`), never card art, and it names three cards only, picked
 because their names are clean (`CAST` in `landing/copy.js`; `landing.test.js` fails
 on a fourth). Its title never
@@ -564,7 +605,8 @@ there for a device that has not answered it, unless the `public_landing` flag is
 off (`feature_flags`, readable by clients and cached; a missing table or row
 means on; it is read with a plain `fetch` of the REST endpoint and the anon key,
 `featureFlagRequest` in `src/lib/featureFlags.js`, so that the landing does not
-load supabase-js) or the visit is a shortcut (`?action=`) or a recovery link
+load supabase-js; plain http only from `localhost` or `127.0.0.1`, and a build
+with no server address asks nobody and does not count as an outage) or the visit is a shortcut (`?action=`) or a recovery link
 (`showPublicLanding`, `src/lib/publicPaths.js`). `ConsentNotice` asks the cookie
 question once per device (`terrible-teddies-consent`, `src/lib/consent.js`:
 anything unreadable is "not yet", never a yes) and leaves analytics off until
@@ -579,6 +621,18 @@ would change that account's save while it was signed out. The Auth screen warms
 the GameBoard chunk when idle for it. `practice.test.js` fails if the starting
 coins in the copy drift from `FRESH_START`.
 
+**The sign-in screen** (`Auth.jsx`, parts in `AuthField.jsx`). On a device that
+may play the practice hand, "Play a hand first" is the one brass button and stands
+above the email field, so the cookie notice never covers the only way in; on a
+device that already has an account Sign In leads and the hand is offered below, in
+glass. The cookie notice's own two answers are both glass. A refusal is said
+beside the password field and scrolled into view, in the words of
+`requestErrorText` (the account server's own refusals keep their words; a server
+that fell over and a gateway's page do not), and a request with no answer gives
+the form back after `AUTH_WAIT_MS` (15 s) while a late yes still signs the player
+in. `e2e/practice.spec.js` holds the first and the third
+at every phone size.
+
 While `loading` is true the app renders `BootScreen`, and that gate is longer
 than it looks. Every returning player's stored access token has expired — they
 last an hour — so restoring a session means a network refresh, and when the
@@ -592,6 +646,17 @@ wait. `e2e/boot.spec.js` pins both the escalation and the recovery. BootScreen
 is imported statically on purpose — a chunk for it would be a round-trip in
 front of the screen whose job is covering a round-trip.
 
+**A database call gives up after 15 s.** The client is made with
+`fetchWithDeadline` (`src/lib/restDeadline.js`) as its `global.fetch`:
+`/rest/v1/` and `/auth/v1/logout` are aborted at `REST_TIMEOUT_MS`, body
+included, or sooner by the caller's own signal, and every other request (a token
+refresh above all, whose retries BootScreen waits out, and the edge functions) is
+passed on as it came. Nobody waits on a board or on "Signing out…" for ever, and
+the caller hears an ordinary failure with status 0, which says nothing about
+whether a write landed. What a player waits on longer than that is the token
+refresh in front of the call, so anything with a shorter promise to keep (a pack,
+the daily claim) races its own clock.
+
 Password reset: "Forgot password?" (`ForgotPassword`, lazy from `Auth.jsx`)
 asks Supabase for a link back to the page's own origin. `src/lib/authLanding.js`
 reads what the page load arrived with **at module load**, before supabase-js
@@ -604,8 +669,13 @@ session lasts). Supabase's Site URL, redirect allow-list and SMTP must be set
 for any of it to work (DEPLOYMENT.md, "Auth: Site URL, redirect URLs and
 email").
 
-**Signing out** releases this device's push subscription first (see Push); the
-provider waits at most `LOGOUT_RELEASE_MS` (4 s) for it.
+**Signing out** ends this device's session only (`signOut({ scope: 'local' })`;
+supabase-js ends all of the account's without it, which is what deleting the
+account wants). It releases this device's push subscription first (see Push); the
+provider waits at most `LOGOUT_RELEASE_MS` (4 s) for it. An error from `signOut`
+is not a session: with the server out of reach supabase-js answers one and drops
+the session all the same, so Settings asks `getSession` before it says "You are
+still signed in" (`Settings.signout.client.test.jsx`, on the real client).
 
 ### The door: the first-launch age check
 
@@ -651,7 +721,7 @@ now, and the door carries its own.
   run, because `ErrorBoundary` sits outside the door and a device that was
   turned away would otherwise report itself. What it does *not* hold back: the
   account client and the game's code. `GameShell`, the `supabase` chunk it
-  imports and `App` are fetched while the door is up, and at once for a device
+  imports and `App` are fetched once the door is here, and at once for a device
   that has passed, so supabase-js restores or refreshes a stored session at
   import then, before the answer. `?action=` and a password-recovery link
   survive the door (authLanding and supabase-js read the address at module load;
@@ -659,14 +729,17 @@ now, and the door carries its own.
   still shows the set-password panel). The crash screen's "Clear Data" keeps
   the door record (`ErrorBoundary.handleClearData`).
 - **The shell and the game are two chunks behind the gate, fetched together.**
-  While the door is up (state `ask`, never under test) DoorGate starts fetching
-  `GameShell` and `App` (`warmTheGame`), so both are usually parsed before the
+  At the door (state `ask`, never under test) DoorGate starts fetching
+  `GameShell` and `App` (`warmTheGame`) as soon as the door's own chunk has
+  settled, never beside it, so both are usually parsed before the
   swing ends; a stored pass starts the same two fetches as DoorGate itself is
   evaluated (not under test either). The shell still renders `App` itself, but
   left to ask for it only then, the answer at the door waited on a second round
   trip (`e2e/door.spec.js`, "no ceremony at all", holds the hand-over to 700 ms).
   A declined device fetches none of the door, the shell and the game, and the
-  public landing, which stands in front of all of this, fetches none of them.
+  public landing, which stands in front of all of this, fetches the door alone.
+  DoorGate draws a door it already holds directly (`doorInHand`): `React.lazy` is
+  a tick behind even then, and that tick is a loading screen.
 - **SFW until let in.** DoorGate sets `html[data-content]` before its children
   render (`contentMode`): `nsfw` only for a pass, `sfw` for the landing, the
   swing, a decline, the legal pages and the staff desk. While it is `sfw`
@@ -713,9 +786,8 @@ with no user gesture (Daily Rewards by itself) may not hold Back in Chrome,
 which skips such entries.
 
 `useDialog(onClose)` is the dialog contract: focus in on open (the first
-control, or the one marked `data-autofocus` — the result panel's upsell sat
-above Play Again), Tab trapped, Escape and Back to the top dialog only, focus
-restored on close, and `html[data-dialog]` set while any is open (index.css
+control, or the one marked `data-autofocus`, as Play Again is), Tab trapped,
+Escape and Back to the top dialog only, focus restored on close, and `html[data-dialog]` set while any is open (index.css
 moves toasts off the dialog's controls). `src/lib/screenFocus.js`'s
 `focusWhenReady` does the same between screens: onto the new screen's `h1`
 (`[data-screen-root]`), or back on the menu onto the tile it was left by
@@ -743,6 +815,16 @@ clear of itself through `src/lib/keepClear.js` — never page-level
 `scroll-padding`, which also moved the page for the sticky chrome's own
 controls.
 
+A screen's top edge is `var(--top-room)`, not the inset itself: index.css sets it
+to `env(safe-area-inset-top)`, and `BackendNotice`, the outage line across the top
+of the page, writes its measured height there while it is up, so "← Menu" and the
+menu's header start below it instead of under it. **A new control at the top of a
+screen is placed from `--top-room`.** Two things are not: a dialog's scrim, which
+opens over the line, and the battle board, which is played without it (as without
+the cookie bar), because at 375x553 its rows are already as small as they go. The
+Pub Brawl table has the room and gives it. `OfflineNotice` sits at the foot and
+takes no taps. `e2e/platform.spec.js` and `pub-brawl.spec.js` hold all of it.
+
 The manifest's shortcuts arrive as `?action=battle|shop|rewards`, and a ping's
 tap as `?social=room` (App reads and strips both once signed in: `settledAddress`
 in `src/lib/arrival.js` takes out every word the app has acted on and keeps the
@@ -765,7 +847,21 @@ connection had only dropped, into the browser's offline page, and was taken out
 for this.) `ErrorBoundary`'s Try Again cannot recover a failed lazy import. The
 document itself is never cached (`/` and `/index.html` are `no-cache` in
 `vercel.json`, which `cacheHeaders.test.js` holds, and in `netlify.toml`), so a
-reload after a deploy asks for the new chunk names.
+reload after a deploy asks for the new chunk names. A header rule sees the
+address, not the status, so a missing `/assets`, `/cards` or `/sounds` file would
+go out with that folder's cache time, a year for a hashed name. The last rewrite in
+`vercel.json` sends it to `api/missing-asset.js` instead (404, `no-store`; a file
+that exists is served before any rewrite, and a function's own `Cache-Control`
+wins): keep it last. The Netlify preview has no such function, so `/assets` has no
+cache rule there.
+
+**No network at all.** `public/sw.js` answers a navigation that cannot reach the
+site with its own page (200, `no-store`, nothing cached), drawn at the address that
+was asked for. It reloads that address, never `/`: a friend's link or a dare
+opened with no signal has to survive. It does so by its button, on the `online`
+event, and when the site answers the `HEAD` it sends every 5 s while in view,
+because a weak signal never raises that event (`src/swOffline.test.js`, and
+`house-preview.spec.js` with a real worker).
 
 **A ping's tap.** `public/sw.js` answers `notificationclick` by posting
 `{ type: 'open-url', url }` to the first open window and focusing it, and opens a
@@ -823,7 +919,10 @@ step bar at 320 is the highest), which is why App titles a season's delivery
 has to be measured against `e2e/meta-screens.spec.js`. Escape over a dialog
 closes the dialog only and the toast plays on (`leaveEscapeToDialog` in
 toaster.jsx); a toast reached with F8 takes Escape itself, and the focus goes
-back where F8 took it from. On the
+back where F8 took it from. Over a battle's result (`html[data-result]`) that
+corner is the headline, so below 1136px the toast stands on the panel's foot,
+while the result is the only dialog open: `html[data-dialog]` is the count of open
+dialogs, and a replay over the result puts the toast back in the corner. On the
 battle board toasts sit on the measured centre line on phones and in the log
 column from md (see Battle System); on the Deck Builder
 (`html[data-screen="deck"]`) they lift clear of the deck bar between sm and
@@ -1090,7 +1189,7 @@ Rules on the client side of the money:
   (`src/lib/resetSummary.js`, which lists the kept Shortcuts), so the copy
   cannot promise more or less than the reset does.
 - **Battle results are proved where the server dealt the fight, and braked
-  where it did not.** A house, practice, nightly or ladder fight dealt by
+  where it did not.** A house, nightly or ladder fight dealt by
   `verify-house-reward` is replayed from the seed the database drew, and pays only
   what the replay says happened (see The server's economy). What a client with no
   locked deal reports still goes to `sync_battle_result`, which takes `won` from
@@ -1210,7 +1309,31 @@ Rules on the client side of the money:
 - **`PACK_ODDS` / `PACK_SLOTS`** are the table the pack roll uses (`rollRarity`)
   and the only source of posted odds: `src/components/PackOdds.jsx` renders the
   disclosure from them before purchase, and `shopCopy.test.js` fails on a
-  hand-written percentage in the store files or on a rendered store screen.
+  hand-written percentage in the store files or on a rendered store screen. What
+  a wrapper prints about its cards is worked out from the same two (`packPrint`
+  in `PackArt.jsx`).
+- **A pack opens within twelve seconds, whatever the connection does.**
+  `requestPackRoll` (`src/lib/packSync.js`) waits `PACK_ROLL_MS` (6 s) for
+  `settle_pack_open`, asks once more with the same nonce, and then answers
+  `{ unanswered: true }`, on which the store rolls the pack here. The server may
+  have rolled it all the same, and what it dealt is then owned in its books and
+  never new again, so the nonce is kept (`terrible-teddies-pack-rolls`, by nonce,
+  with whose it is and the kind of pack, from before the first request) until a
+  pack is opened with its receipt: the next pack of the kind asks for that roll.
+  While a pack waits on it (`out`, 18 s) no other may ask for it, in this tab or
+  another: one roll was dealt to two packs, or a second pack came up empty. A refusal
+  keeps nothing. Open all stops asking after the first pack nobody answered for.
+- **A repeat in a pack is a card the account holds, whoever dealt it.** The page
+  asks its own collection; `settle_pack_open` asks the pack ledger, the starting
+  deck (its list is held to `FRESH_START.cardIds` by `packEconomy.test.js`) and
+  the account's accepted save (`20261228150000_pack_repeats_pay.sql`). The save can
+  only turn a new card into that card's sell-back, once, so nothing is gained by
+  forging one; the ledger takes the card either way, since Pub Brawl reads it. The
+  receipt's coins are one figure, and `splitPackCoins` (`src/lib/packEconomy.js`)
+  says how much was sold and how much was the sixth pack's bonus, working it out
+  where the receipt has no `bonus` (an older server). The ledger outlives Reset All
+  Progress and a switch to a backup save, so `applyServerPack` takes a card the page
+  does not hold as new while the binder has room, and not its coins.
 - **`src/lib/battlePass.js`** is the reward table and its arithmetic, a data
   module with no store import (so the store can import it): the menu badges its
   tile from it on the boot path, the store delivers from it, Card Packs and the
@@ -1232,7 +1355,9 @@ Rules on the client side of the money:
   band; the menu chip reads "<rank> · N wins"; the result panel shows the
   promotion line too, because that is where most level-ups happen. From lg Player
   Stats stands the avatar on its rank's mark of a height chart
-  (`stats/HeightChart.jsx`, aria-hidden). The ten rungs run from level 1 to 14
+  (`stats/HeightChart.jsx`, aria-hidden). Below lg the whole of Player Stats is one
+  scroller: the profile goes, and the tabs stop under Close's row, clear of where a
+  toast comes in. The ten rungs run from level 1 to 14
   (about 775 wins): a level takes half as much XP again as the last, and the
   curve is mirrored in SQL, so nothing above 14 is reachable. A retune may only
   lower a rung, plaque, level reward or level achievement, never raise one
@@ -1311,7 +1436,8 @@ Rules on the client side of the money:
   (`menuLines.js`) is the tiles, their order and their headings; every group has
   to fill its own rows (two of four tiles, one of three), `menuLines.test.js`
   fails on a count that leaves a hole, and the arrow keys follow the rows as drawn
-  (`menuRows` and `neighborInRows` in `menuKeys.js`).
+  (`menuRows` and `neighborInRows` in `menuKeys.js`). Battle is the menu's one brass
+  button: a header control with something waiting wears `.trim-brass`, as a tile does.
 - **The Deck Builder's tools.** `src/lib/deckTools.js` is pure: `dealDeck({ pool,
   style, keep })` deals a legal ten in one of three styles or completes `keep`,
   and the same cards always deal the same deck, so a tile in `deck/DealDialog.jsx`
@@ -1325,7 +1451,12 @@ Rules on the client side of the money:
   goes on it must not change the height of the page above the deck panel, or the
   cards move under the finger; and "Fill the gaps" and "Deal me a deck" turn into
   "Set as Current Deck" under the focus, so a control there takes `ignoreKeyRepeat`
-  and the quiet window. Look at its rows at the Larger text size too.
+  and the quiet window. Look at its rows at the Larger text size too. A card
+  pressed on a full deck waits (`waiting`): the bar and the panel name it, each
+  row's X takes that card out for it as one Undo step, and any other change to the
+  deck lets it go. A card taken out hands the focus to the row now in its place
+  (`refocusRow`). The question before leaving can set the battle deck, once there
+  are ten.
 - **Deck codes** (`src/lib/deckCode.js`): `TT1-` then Crockford base 32 holding
   the count, each card's ladder number (`toGhostId`, 10 bits) and a CRC-16. Codes
   are kept in chats for good, so version 1's format and a shipped card's number
@@ -1341,10 +1472,10 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
 
 - **Fights are dealt, replayed and paid**
   (`20261214120000_house_reward_replay.sql`, `20261215120000_ladder_ghost_replay.sql`,
-  `supabase/functions/verify-house-reward/`; `src/lib/houseClient.js`,
-  `houseBattle.js`, `houseDeal.js`, `ladderDeal.js`). When a house, practice,
-  nightly or ladder fight starts, the board asks the function for a ticket (op
-  `issue`). It checks the deck (every card on the house's own list of ten,
+  `supabase/functions/verify-house-reward/`; `src/lib/fightLedger.js`,
+  `fightBook.js`, `houseBattle.js`, `houseDeal.js`, `ladderDeal.js`). When a
+  house, nightly or ladder fight starts, the board asks the function for a ticket
+  (op `issue`). It checks the deck (every card on the house's own list of ten,
   `HOUSE_STARTER_IDS` in `houseDeal.js`, or named by the account's stored save;
   that list is not the account's starting collection, so with no save row yet the
   starting deck is refused as `deck`), has `issue_reward_ticket` draw the seed
@@ -1352,7 +1483,10 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   (`prepareHouseDeal`; a ladder ghost comes from the match's own ten-id
   snapshot, `prepareLadderDeal`) and locks the deal on the ticket with
   `lock_reward_deal`, which only the service role can call, so the client never
-  chooses its opponent. At the end `verifyHouseResult` sends
+  chooses its opponent. `issue_reward_ticket` hands back an open ticket of the
+  same kind for 15 seconds, whatever it was locked for, so the function and the
+  client both ask `isWhatWasAsked` (`houseDeal.js`) and close one that is of
+  another fight (see "So does its server ticket"). At the end the client sends
   the log of moves (op `verify`, at most 400); the function replays it from the
   seed and the locked deal (`replayHouseFight`), refuses a log that is illegal or
   unfinished, and calls `apply_verified_house_reward` with what the replay found
@@ -1361,45 +1495,26 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   streak it makes, at most 1,000, and 50 XP; a loss is 5 coins and 20 XP
   (`HOUSE_BATTLE_XP`); a win counts toward packs up to 48 a UTC day. A ticket
   pays once (a second apply of the same proof returns the stored receipt), not
-  before 15 seconds after it was issued (`early`: the client keeps the result in
-  `terrible-teddies-house-reward` and sends it again, see "So does its server
-  ticket"), not for a second win inside 2 seconds (`repeat`), and
-  within 12 results a minute; tickets themselves are 30 in 10 minutes. A ladder
-  ticket pays the rating through `ladder_book_result` and leaves the till alone.
+  before 15 seconds after it was issued (`early`: the client keeps the result on
+  the device and sends it once they are up), not for a second win inside 2
+  seconds (`repeat`), and within 12 results a minute; tickets themselves are 30 in
+  10 minutes. A ladder ticket pays the rating through `ladder_book_result` and leaves the till alone.
   Closed tickets are kept 30 days so that a repeat apply finds its receipt, and
   open ones with no receipt go after 2 days (`reward-ticket-prune`, 04:40 UTC,
   scheduled by the migration where `pg_cron` is installed). A walk-away (the page
-  closing, or leaving by "← Menu" or Back) from a house, practice or nightly
+  closing, or leaving by "← Menu" or Back) from a house or nightly
   fight is left as Concede leaves it: the log so far and a concede
   (`walkAwayLog`) go to the replay, which pays a loss and breaks the server's
-  streak with the local one, and the `sync_battle_result` report that follows
-  returns at its locked-deal check, so it pays nothing on top. A ticket with no
-  fight behind it (a deal that never came) is only closed, as not won
-  (`close_reward_ticket`). From a ladder fight with a locked deal it is conceded
-  into the replay in the same way (`settleBrawl`), and the ladder books one loss
-  (see The ghost ladder is settled apart from the live game). A concede is an
-  ordinary defeat, replayed and paid as one. A fight the function does not deal
-  (no session, offline, the function down or refusing the deck) is played on
-  the board's own rules. When a session is there, the board then opens a ticket
-  with no locked deal so the braked `sync_battle_result` report can count it;
-  a win on that ticket is also a pack-win. The report waits until that ticket
-  is open: sent while the previous locked deal is still the latest row, the
-  account writes nothing. `sync_battle_result` still returns void, so the
-  client snapshots the books immediately before the send, writes that
-  snapshot onto the pending report, and treats a board-dealt report as
-  delivered only when those books moved by this fight
-  (`fightReport.js`): `total_battles` by one, and the win, loss, damage and
-  healing counters when the profile carries them. A rise from another fight
-  is not an ack, and a retry does not send again when the books cannot be
-  read. A reload between a successful write and the ack finds the snapshot
-  and does not send the report again. Each fight keeps its own id: Play Again cannot mark the
-  next fight as sent, a recovered report is flushed only after an unlocked
-  ticket is open, and a verified ranking call is sent before that ticket so
-  it stays a no-op. A skipped arm waits (bounded) for the previous redeem, then
-  opens the fallback ticket. A tab that closes while the ticket is still
-  opening keeps the report on the device (`pendingBattleSync.js`) and sends
-  it the next time the board deals. A report with no owner is not flushed
-  under whoever is signed in.
+  streak with the local one. A hand never kept is not a fight, and its ticket is
+  only closed, as not won (`close_reward_ticket`). From a ladder fight with a
+  locked deal it is conceded into the replay in the same way (`settleBrawl`), and
+  the ladder books one loss (see The ghost ladder is settled apart from the live
+  game). A concede is an ordinary defeat, replayed and paid as one. A fight the
+  function does not deal (no session, offline, the function down or refusing the
+  deck) is played on the board's own rules and reported with the braked
+  `sync_battle_result`, which writes nothing while the account's newest ticket has
+  a locked deal, so a ticket without one is opened first; a win on that ticket is
+  also a pack-win. A fight the replay has paid is not reported as well.
 - **Coins are the database's own** (`20261215190000_server_coin_grants.sql`;
   `src/lib/coinGrants.js`, `coinGrantClient.js`). `sync_battle_result` keeps its
   four-argument signature for cached clients and discards the fourth: a result
@@ -1409,19 +1524,30 @@ cached bundles do, so a tab on an old bundle still plays, braked as before.
   returns before that, because the replay paid its base;
   `claim_verified_fight_bonus(ticket)` adds only the Doubler and night extra, on
   the ticket's own coins, and the client asks for it after the replay
-  (`houseClient.js`; a ladder ticket is not paid here). The daily and morning
+  (`fightLedger.js`; a ladder ticket is not paid here). The daily and morning
   gifts are `claim_daily_bonus()` and `claim_morning_bonus()`, which take no
   amount: the day, the streak, the shield and the comeback come from the UTC date
   and the account's `coin_grant_state`, one grant per period in
   `timed_coin_grants` (a second call returns the stored one).
   `extend_coin_doubler(nonce)` charges 25 gems from `user_gems` and appends 24
   hours to the account's latest span, refusing (`cap`) once the spans already run
-  30 days ahead; it takes no expiry. The client credits what it is told and no
-  more: `parseCoinGrant` turns away a receipt with a chosen amount, a missing
-  period or a purse past `GRANT_PURSE_CAP`, `reconcileCoinGrants(purse)` adds the
-  rise of the server's purse above `lastSyncedGrantCoins`, and with no session or
-  no function the local grant stands. `DAILY_TABLE`, `MORNING_COINS` and
-  `DOUBLER_GEMS` in `coinGrants.js` mirror the SQL's numbers, and
+  30 days ahead; it takes no expiry. **The save pays the day it
+  showed, and the server's purse only tops it up** (`askTheHouse` in
+  `DailyRewards.jsx`): a claim pays the row of the save's own streak, then
+  `reconcileCoinGrants(purse, owner, { already })` notes the purse and adds only
+  the rise above `lastSyncedGrantCoins` that the claim has not paid. The two
+  calendars differ (8pm and 8am in Brisbane are one UTC day), so an answer can
+  be last night's grant again, worth nothing, or a streak started over: laid
+  over the claim, as it used to be, it showed "+50" and paid 0. It waits five
+  seconds for an answer and pays without one. The server may have made the grant
+  all the same, so what was paid goes on the mark at once (`noteGrantUnheard`):
+  a late answer has nothing to add, and the next day's purse, with both days in
+  it, does not pay the first one again. `{ unanswered: true }` from
+  `coinGrantClient.js` (a request lost on the way, a gateway that gave up) counts
+  the same; `null`, a call that was turned away, puts nothing on the mark.
+  `parseCoinGrant` turns away a receipt with a chosen amount, a missing period
+  or a purse past `GRANT_PURSE_CAP`, and an explicit refusal pays nothing.
+  `DAILY_TABLE`, `MORNING_COINS` and `DOUBLER_GEMS` in `coinGrants.js` mirror the SQL's numbers, and
   `coinGrantSql.test.js` fails if they drift.
 - **The save is corrected on the way in**
   (`20261215200000_server_save_economy.sql`, `20261222120000_save_allowance.sql`;
@@ -1512,11 +1638,10 @@ win (24 a day, the 15-second floor, 80 rating a day each way:
   (`facts`, `slateRef.current.facts(won)`, is what the fight log keeps beyond the
   result, and the difficulty that was dealt), which returns `{ xpGain, coinsGain, progress }` (`progress` is `addXP`'s
   account of the level, bar and bonus coins, which the result panel draws). The
-  account hears of the fight twice: `verifyHouseResult` sends the moves for the
-  replay that pays a fight the server dealt, and `syncBattleResult` reports it for
-  the ranking, which for a fight with a locked deal pays nothing more and for any
-  other takes the browser's word and is braked, not proved (see The server's
-  economy and Monetization)
+  account hears of the fight once, through `finishFight` (`src/lib/fightLedger.js`):
+  a fight the server dealt goes as its moves, for the replay that pays it, and any
+  other as a `syncBattleResult` report, which takes the browser's word and is
+  braked, not proved (see The server's economy and Monetization)
 
 **A game is dealt from a snapshot.** The deck and the difficulty are read from
 the store once, at the deal, keyed on `gameId` (Play Again bumps it). The deal
@@ -1527,8 +1652,8 @@ restarted — under the same table and turn. Nothing the store does mid-game may
 reach a game in progress; `GameBoard.test.jsx` and `e2e/smoke.spec.js` pin it.
 
 **A fight the server dealt is played by the house engine.** When a house,
-practice, nightly or ladder fight starts, the board asks `verify-house-reward`
-for a ticket (`requestVerifiedHouseDeal`, `src/lib/houseClient.js`; see The
+nightly or ladder fight starts, the board asks `verify-house-reward`
+for a ticket (`openFight`, `src/lib/fightLedger.js`; see The
 server's economy). An answer with a seed and a locked deal (`player_ids`,
 `opponent_ids`, difficulty, rule, nightly modifier, `engine`) is played through
 `src/lib/houseBattle.js`: `createHouseFight` builds the fight from them (the
@@ -1536,20 +1661,29 @@ opponent's cards are the server's, shuffled by the seed), and every move, the
 mulligan and a concede included, goes through `applyHouseIntent`, a pure
 function of the state and the intent with no clock and no `Math.random`. The
 board draws what it returns (`publishFight`), and `fight.actions` is the log
-`verifyHouseResult` sends at the end. The table's rules are versioned:
-`houseEngine.js` has `LEGACY_HOUSE_ENGINE` (1) and `HOUSE_ENGINE_VERSION` (2, the
-live table: by difficulty, the crew's make-up and stat mods, energy, fatigue
-onset and the swing cap), the version is stamped on each deal, and a ticket with
-no stamp or an unknown one replays on the legacy table. The two are never edited
-into each other, because a log only replays on the version that produced it.
-When the function does not answer, the board's own inline rules deal the fight,
-as before, and a ticket with no locked deal is opened so the account can count
-it. The board does not wait long for its deal, so
-that a dead connection falls back to the board's own instead of an empty felt
-(`DEAL_WAIT_MS`; see "So does its server ticket" below), and
-`requestVerifiedHouseDeal` shares one answer between the deal effect's two runs
-but keeps it only until the fight is dealt: an answer that was no deal (nothing,
-a refusal, no seed) is not handed to the next fight with the same deck. The
+`finishFight` sends at the end. The table's rules are versioned:
+`houseEngine.js` holds a table for versions 1 (`LEGACY_HOUSE_ENGINE`), 2 and 3
+(`HOUSE_ENGINE_VERSION`, the live one: by difficulty, the crew's make-up and stat
+mods, energy, fatigue onset and the swing cap), the version is stamped on each
+deal, and a ticket with no stamp or an unknown one replays on the legacy table.
+They are never edited into each other, because a log only replays on the version
+that produced it (`houseBattle.events.test.js` holds a golden set for each).
+Version 3 steps Chuck's energy on Easy (1, 2, 2, then 3, `chuckEnergy`; the board's
+own fight reads the same table), so that he stops passing with cards in his deck;
+a night's crew keeps its printed stats and Easy keeps its flat 1 there. It gives a
+ladder ghost a row of its own (`ladder`), starts Last Call's fatigue at turn 5
+(see The Nightly's poster) and readies the player's bears once a turn, so a
+Hungover one sits out as its card says. **The page and the function agree on a
+version**: the request names the versions the page can play (`HOUSE_ENGINES`, as
+`engines`), `sharedHouseEngine` picks the highest both know, and a page that names
+none, which is every tab older than version 3, is dealt version 2. A page newer
+than the function is stamped 2 by it and plays 2. `verify-house-reward/index.test.js`
+runs the four combinations, and the one where an open ticket already holds a deal
+this page cannot play (`reason: 'engine'`: the board deals its own). A fourth
+version is a new table, never an edit of the third.
+When the function does not answer in time, or stamps a version on which the
+night plays another way than the poster just said (`nightAsPosted`), the board's
+own inline rules deal the fight (see "So does its server ticket" below). The
 engine plays Chuck's table by the board's own rules (a creature
 opens, `openerFirst`; his plain specials are spent where they are played, by
 `playPlainSpecial(...) || commitBarSpecial(...)`, and none sits among his bears as
@@ -1558,32 +1692,45 @@ a target with no health; the player's energy is `playerEnergyForTurn`), and
 `createHouseFight({ events })` and `applyHouseIntent(state, intent, events)` take
 an optional array and push what happened, in order, each event with the table
 after it. Recording never changes a state or its hash
-(`houseBattle.events.test.js` holds a golden set for both engine versions), and
+(`houseBattle.events.test.js`, on every engine version), and
 the replay on the server passes no list. What an event says and shows comes from
 one presenter, `GameBoard/fightStory.js` (`tell`, `tellAll`, `tableFx`,
 `STORY_LINES`), used by the board's own rules and by dealt fights, so a new event
 is worded once; a `barService.js` line is worded to whoever plays the card, so one
-shown for Chuck's side goes through `hisWords`. **A dealt fight keeps a night
-for "Watch it back"** (`packHouseLog` / `playHouseLog` in `src/lib/replay/codec.js`):
+shown for Chuck's side goes through `hisWords`. **One name per fight**: `foeNameOf`
+is Chuck, or on the ladder the rival whose deck it is, and the rail, the plaque,
+the health label, the log, the leave question and the result all take it from
+there. Chuck does not speak in a ladder fight, and the lines that joke about him
+have their own set for a rival (`RIVAL_LINES` and `RIVAL_EMOTES` in `houseLines.js`,
+`RIVAL_TITLES` and `RIVAL_SUBLINES` in `resultLines.js`, the `ladder` lines of
+`RESULT_NUDGE`: about the deck, never about the player who is not there;
+`houseLines.test.js` and `oneMoreLines.test.js` fail if one names Chuck). A name can
+be 24 characters, so a slot too narrow for that leaves it out. **A dealt fight keeps
+a night for "Watch it back"** (`packHouseLog` / `playHouseLog` in `src/lib/replay/codec.js`):
 the log stores `walk: 'house'`, `v` still `ENGINE_VERSION` (so `replay_put` can
 keep it), the seed, the locked deal and `fight.actions`. Playback walks
-`applyHouseIntent` and never the Pub Brawl engine. The result slip opens that
-log even when the live `replay` function still refuses it, until that function
-is redeployed with this codec. `ENGINE_VERSION`, Pub Brawl `stateHash` /
-`state.log`, `houseHash` and `verify-house-reward` are unchanged. A fight the
-board deals itself now opens a ticket with no locked deal
-(`issueFallbackHouseTicket`), after closing any deal that arrived too late, so
-`sync_battle_result` can count it: the previous locked ticket would otherwise
-stay the latest row and the account would write nothing. A fallback win is a
-pack-win (`record_pack_win`); the ranking still goes through
-`sync_battle_result`. The table does not wait on that ticket; the account
-report does. Play Again while the last verified result is still sending skips
-the new deal's ticket so that send is not closed; the fallback ticket then
-waits until that send has paid, and the account report waits with it. `src/lib/houseSim.js`
+`applyHouseIntent` and never the Pub Brawl engine: `playHouseLog` is the plain
+walk (whether it plays, its hash, who won), which is all the `replay` function
+asks for, and `filmHouseLog` (`src/lib/replay/houseFilm.js`, the page only) is the
+same walk with one picture for each event, from the table that event carries, so
+Chuck's turn is watched a card and a swing at a time. Its words are `tellBack` in
+`fightStory.js`: both seats by name, since whoever watches may be neither.
+**codec.js must not import either**, because the function bundles it.
+`houseFilm.test.js` walks 300 seeded fights on both house engines and holds the
+log, the hash, the winner and the last picture to the plain walk. The result slip
+hands the player that log at once with the row's id once the save has answered
+(`keptNight` in GameBoard, one state, so a save that answers after Play Again
+cannot open the fight before it). Opened before that, the target carries the save
+that is out (`saving`, the row's id or null), and the star and the share follow it
+without the tape starting over. It plays even when the live `replay` function
+still refuses it, until that function is redeployed with this codec.
+`ENGINE_VERSION`, Pub Brawl `stateHash` / `state.log` and `houseHash` are
+unchanged. `src/lib/houseSim.js`
 (`node scripts/house-sim.mjs [fights] [seed0]`) plays seeded fights on the real
-house engine with two scripted policies and prints win rates by difficulty;
+house engine with two scripted policies and prints win rates by difficulty and
+the share of his turns Chuck passes with cards still in his deck;
 `houseSim.test.js` keeps the new-player Easy win rate from falling back under
-45%.
+45% and those passes on Easy under a quarter.
 
 **Chuck's dealt turn is shown, not waited for.** `fightRef.current` is the final
 state the moment End Turn is pressed; the screen catches up in beats (`beatsOf`
@@ -1620,26 +1767,65 @@ naming the streaks in the store, which are the other account's by then; a
 hidden tab re-reads the save before it asks, because its own copy can be
 older. `GameBoard.twoTabs.test.jsx` pins it.
 
-**So does its server ticket.** A fight the server dealt is paid by a replay
-(`src/lib/houseClient.js`), and the server knows a ticket only to the account
-it was issued to. The deal is asked for, and the result sent, for the account
-dealt for, never under another's session. A result is put in localStorage
-(`terrible-teddies-house-reward`) under that account before it is sent, each
-account with its own cap, and goes once the server has answered. Until then it
-is sent again after a wait that doubles, up to an hour, for three days at most
-from when it was put there: the server prunes the ticket by then. A result sent
-twice is paid once (`apply_verified_house_reward` locks the ticket and answers
-with the first receipt). The next fight's deal closes the ticket of the one
-before, so a deal sends what is waiting first (`requestVerifiedHouseDeal`), and
-the sign-in does too (`useHouseRewards`), for a player who opens no fight. The
-board is an empty table until its deal comes, so neither the send
-(`SEND_FIRST_MS`) nor the deal (`DEAL_WAIT_MS`) is waited for longer than that:
-the board deals its own fight instead. Only a brawl's deal is waited out, since
-it locks its match and a fight dealt here would then not count, and a brawl the
-server says is over (`reason: 'match'`) is not dealt at all: the player goes
-back to the ladder, which says so. The
-Coin Doubler's and the night's share is a second call on the paid ticket; the
-row stays, marked `paid`, until that is answered.
+**So does its server ticket, and one ledger settles every fight.**
+`src/lib/fightLedger.js` is the only code that talks to the server about a fight:
+`openFight` when one begins, `finishFight` when it ends, `forgetFight` for a board
+that goes without a result, `refuseDeal` for a deal this page cannot draw. The
+board says what happened and never touches a ticket. The rules:
+- **A finished fight is a row on the device before anything is awaited**
+  (`src/lib/fightBook.js`, `terrible-teddies-fight-ledger`, twenty for each
+  account, three days at most, since the server prunes the ticket by then), and
+  the row goes only when the account is known to hold the fight. `owes(row)` says
+  what is sent next: its log for the replay, the Doubler's and the night's share
+  of a paid one, the pack-win of a fight the board dealt, or the report. The two
+  keys older bundles wrote (`terrible-teddies-house-reward`,
+  `terrible-teddies-pending-battle-sync`) are taken over when the book is read.
+- **One call at a time**, because every ticket opened closes the one before it.
+  Each call is given up after `CALL_MS` (15 s). What is owed on a ticket goes
+  before the next deal is asked for; while it cannot be sent, the next house fight
+  is dealt by the board, and reports wait up to an hour for it.
+- **A deal is played only when it is of the fight that was asked for**
+  (`isWhatWasAsked`: the deck in its order, the difficulty, the rule, the Nightly,
+  the ladder's match) and its ticket has not been played on this page. Any other
+  is closed and the deal asked for once more. So an e2e stub has to deal what it
+  was asked for, or the board deals its own fight. A brawl's deal that got no
+  answer at all is asked for once more too, since no other fight will do.
+- **A replay and a report are never both sent.** A fight the replay will not pay
+  (a closed ticket, a receipt of some other fight) is reported instead.
+- **A report counts as delivered only when it is on the account's books**:
+  `sync_battle_result` answers the same when it wrote nothing. `hasLanded` reads
+  the player's row before the send and after it, and a row waiting to be sent
+  again keeps the first (`before`). One fight more is this one only when the wins,
+  the damage and the healing went up by its own figures; of two or more nobody can
+  say, and it is taken for landed. Nothing goes out while the books cannot be read,
+  and every fight the ledger itself sees counted moves the `before` of the others,
+  where it was read (`beforeAt`) before that fight went out: a later reading has it
+  already. A row is counted by the one tab that takes it off the list.
+- **When a report goes.** Not within `REPORT_GAP_MS` (21 s) of the last, or while
+  the fight on the table holds
+  a locked deal, in this tab or another: the ticket a report needs would close that
+  one. The book notes which account has such a table (`atATable`) until the fight
+  is finished or left, an hour at most, which is how long a tab that died holds
+  them up.
+- What failed is sent again after a wait that doubles, up to an hour, and at once
+  at the sign-in, a return to the tab, a reconnection and as the page goes
+  (`useHouseRewards`). Nothing goes out under another account's session. A row
+  filed by a clock that was ahead counts from now once the clock is right.
+
+The board waits `DEAL_WAIT_MS` (8 s) for its deal, the sends ahead of it
+included, and then deals its own fight. A brawl's deal is waited for up to a
+minute (`BRAWL_WAIT_MS`), since it locks its match and a fight dealt here would
+then not count, and a brawl the server says is over (`reason: 'match'`) is not
+dealt at all: the player goes back to the ladder, which says so. One whose
+locked deck this page cannot draw is conceded into the replay and ends on the
+Defeat panel, which says why (`DEALING.unbuilt`) and prints no tab, and the
+Slate has it as a loss. **While a deal is out the board says so and claims
+nothing else** (`dealt`, `data-dealing`): the plaque reads "Shuffling the cards"
+(`DEALING` in `houseLines.js`, `role="status"`), with a second line after 3 s,
+and the turn slip, the deck counts, the energy, the health and Concede wait for
+the fight. The rails hide theirs in place, so nothing on them moves when it
+comes. A practice hand has no ledger and asks for no deal: it is a guest's, and
+stays on the device.
 
 **Summoning sickness.** A creature cannot attack on the turn it arrives. It
 enters stamped `summoningSick` (shown as "Warming Up") and both per-turn flags
@@ -1684,8 +1870,9 @@ bundles `houseBattle.js` with much of the same set (`arrivals.js`,
 `barService.js`, `battleUtils.js`, `GameBoard/turn.js`, `opponentMind.js`) and
 walks a ticket against the copy it was deployed with, so a change to what
 those compute for an existing input changes what a ticket in flight replays to.
-`HOUSE_ENGINE_VERSION` versions only the house table (`houseEngine.js`), not the
-modules it shares.
+`HOUSE_ENGINE_VERSION` versions only the house table (`houseEngine.js`) and the two
+places `houseBattle.js` asks for the version (`playerAsFound`, and `nightOn` for the
+night's rule), not the modules it shares.
 
 **The live example is Eggnog.** `resolveArrival({ keepEarnedHangover })` makes
 its Nice coin hand back only the sitting its own pour added, not a hangover the
@@ -1794,6 +1981,14 @@ recent entries, not one line of text — Chuck's turn writes several entries in
 a single render. The log keeps 24 (`LOG_KEPT`) and the announcer the last 16
 (`LOG_SPOKEN`), enough for the longest Chuck turn hurried into one render.
 
+**Three things share the middle of the felt**: the turn plaque, the turn banner and
+the ability callout. The plaque steps aside (`invisible`, so nothing moves) while
+either of the others is up, or it covers the callout's first line; the callout
+prints the word on the card (`abilityLabel`), not the engine's key. The turn slip
+is one line under the felt on a phone, where a long one can end in an ellipsis (the
+log has it whole), and two reserved lines from md, where
+`e2e/combat-feel.spec.js` fits every line it can say.
+
 **Last call, the Tab and the words on the board.** `LAST_CALL_HP` (5, exported
 from gameStore) is the one number for last call and the comeback achievement.
 The first time either side is at or below it (and alive; a concede is not a last
@@ -1808,7 +2003,10 @@ dotted leaders (a screen reader hears "Damage dealt, 31"), "Battle Rewards" kept
 visible text under an aria-hidden "THE TAB", Chuck's running bill read from the
 store's `totalDamageDealt` (no new field), the level bar, level-up row (with the
 house-rank promotion line) and Battle Pass tier line as before, and one footer;
-the four stat rows go sr-only below 700px tall so Play Again stays in reach.
+the four stat rows go sr-only below 700px tall. The panel (`GameBoard/ResultPanel.jsx`)
+opens on its headline and scrolls under a foot that stays put, where Play Again
+and the way out are: nothing scrolls it as it opens, and `result-panel.spec.js`
+holds the headline and both buttons on screen at every phone size.
 Result copy is picked **once when the game ends** and kept in a ref
 (`pickResultCopy`), never re-rolled by a render. The enlarged `CardPreview`
 shows the card's flavor line through `FlavorLine` (aria-hidden like the rest of
@@ -1840,7 +2038,15 @@ only, because e2e loads it under node). `NIGHT_LOOKS` has one look per rule in
 `MODIFIERS`: a new rule needs one, and `nightlyPoster.test.js` fails without it
 and measures every ink on every surface, since axe cannot read a colour through
 the sunburst. The figures (`ruleGlance`) are worked out from the tables the fight
-reads and checked against a fight dealt by `createHouseFight`. `comingNights`
+reads and checked against a fight dealt by `createHouseFight`. **Last Call is one
+line**, `LAST_CALL_TURN` in `dailyFight.js`: its name, flavour, rule, figures, share
+text and fight all follow it. It is 5; at 8 the ten-card decks of Normal and Hard
+had run dry first and the night changed nothing. Engines 1 and 2 were dealt it at 8,
+so a deal or a replay on one of them plays and is described at 8 (`nightOn`), and a
+function older than the page, which would deal version 2 under a poster that says
+Five, has that one night's deal turned away (`nightAsPosted`, asked by `fightLedger.js`):
+the board deals its own. Putting 8 back is safe until version 3 has dealt that night
+to players; after that a change of turn is a new engine version. `comingNights`
 names a crew only when it is certain, so the name is left out until the season
 snapshot has loaded and on a night a season opens or shuts part way through. The
 night turns over at the player's own midnight (`NightClock`, `localDateKey`): an
@@ -1912,14 +2118,19 @@ server-side, only to bound a claim; the header of
 grant") predates that and stays, being an applied migration.
 
 **The screens** are `PubBrawl.jsx` (the controller: one request at a time, a word
-after 2.5 s, given up at 15 s) and `components/pub/*` (lobby, queue, reveal,
+after 2.5 s, given up at 10 s) and `components/pub/*` (lobby, queue, reveal,
 mulligan, table, end). They draw `view.legal` and never decide a move.
 `pub/pubTable.js` holds the pure helpers and `pub/pubLines.js` every line of copy,
 its figures held to `src/lib/pvp/timing.js` and the `pvp_rate` windows in the SQL
 by `pubLines.test.js`. PubBrawl must not import GameBoard: it is its own lazy
 chunk. On opening, `pvp-queue` `status` gives back a seat this account already
 has, in the queue or in a match; a finished match it names is remembered and never
-shown or paid again. The flag, "← Menu" and Back all go through `PubForfeit`, and
+shown or paid again. That look is asked again on the poll until it gets an answer
+(`SEAT_ASKING`), since a match's clock runs through a bad line. An invite link
+(`?pub=`) opens the pub on its table by itself,
+and so does a reload in the middle of a match: `src/lib/pubSeat.js` keeps the seat
+in sessionStorage, for this tab, this account and five minutes. Two players of one
+name are told apart on the table (`src/lib/pvp/lines.js`). The flag, "← Menu" and Back all go through `PubForfeit`, and
 leaving books what the table shows once the forfeit has been answered (an action on
 a match that has already ended answers `closed` with no view); a forfeit that gets
 no answer, or a page that is closed, books nothing on the device. The match lives in
@@ -1941,21 +2152,44 @@ one it queued with and the one an invite was made or taken up with, and picks by
 without one.
 
 A new request goes through `ask()` and `patiently()`. **A join, an accept or a
-leave that got no answer leaves the seat unknown** (`unsure`), so the screen keeps
+leave that got no answer, or a `server` one (`lost`: the stool is written before the
+answer is put together), leaves the seat unknown** (`unsure`), so the screen keeps
 asking for its status until something definite comes back, and sends a leave again;
 `claimed` counts as a held stool (`seated`). A ghost fight starts only from the
 queue screen, and only once the stool is confirmed given up. A live match does not
 set `html[data-screen="battle"]`, so announcements are not held back during one.
+`pvpPost` (`src/lib/pvp/client.js`) always answers, and never throws: no answer in
+`GIVE_UP_MS` (10 s, the session's renewal included) is `unreachable` and the request
+is dropped, and a body with no `ok` in it (the platform's own error page) is `auth`
+or `server`. The screen's own looks tell `hear` how it went: one `unreachable`, or
+two `server` answers in a row, shows the offline line, and the next good answer
+takes it down.
 
-**What the functions answer.** `bad` (400: the body is not a JSON object),
+**A stool is held by being seen.** Every `status` read refreshes `pvp_queue.seen_at`
+(`20261228130000`; at most one write in 20 seconds), and `pvp_claim_pairs` drops a
+stool unseen for five minutes before it pairs anybody. A hidden tab therefore asks
+every 50 s (`QUEUE_HIDDEN_POLL_MS`; a browser holds a hidden tab's timers to the
+minute), and `timing.test.js` keeps `STOOL_STALE_MS` equal to the SQL's five
+minutes. A page that closes, or a screen taken down, in the queue sends a keepalive
+leave (`leaveOnTheWayOut`), which alone closes most of it on a database without the
+migration (`cors` in `pvp.ts` lets the browser remember its preflight for ten
+minutes, because one that is quitting sends the leave only if it need not ask); nothing is sent about a match, which a reload comes back to, and a late
+leave touches only a `waiting` stool. Sitting down to an invite gives up both
+players' stools (`20261228130100`, and the client asks for its own on a database
+without it), or the friend's match would end in a stranger's.
+
+**What the functions answer.** An invite's `preview` is `code`, `name`, `kind` and
+`rules.id`, built field by field: the row also holds the host's deck. `bad` (400: the body is not a JSON object),
 `slow` (429: the action budget, or the emote budget of 6 in 30 seconds through
 `pvp_rate('pvp_emote')`, `20261212120300`; an emote bumps the match version under
 whoever is mid-move and dropping the bump would change every stored replay hash,
 so the engine is left alone and the emote is rationed), `server` (a failing
 `rpc()` answers `{ ok: false, error: 'server', message: SERVER_LINE }`, with
 `SERVER_LINE` from `src/lib/pvp/lines.js`; an uncaught throw is a 500
-`{ ok: false, error: 'server' }` with no message), and the open reasons `taken`
-and `busy` from `pvp_open_direct`.
+`{ ok: false, error: 'server' }` with no message), `auth` (401: `_shared/jwt.ts`
+throws when neither the keys nor the auth server could be read, so an outage is
+`server`; every function that calls it answers that throw itself, and `replay` asks
+only for a save), and the open reasons `taken` and `busy` from `pvp_open_direct`.
 
 What Sentry is told, and so what to search for: `pvp-rpc:<name>` is the
 database's own words from a failed `rpc()` (`pvp_close_orphans` reports under it
@@ -1992,12 +2226,15 @@ id first, in `pvp_open_match` and `pvp_open_direct`, so two openings sharing a
 player cannot both pass `pvp_busy`; `pvp_open_direct` also spends the invite in
 that transaction (`spent: true`), and the edge function fills the invite itself
 only when the marker is missing. Anyone redefining `pvp_rate`,
-`delete_my_account`, `pvp_open_match` or `pvp_open_direct` starts from
-`20261212120300`, `20261212120100` and `20261212120400`. `pvp-timeout` and
+`delete_my_account` or `pvp_open_match` starts from `20261212120300`,
+`20261212120100` and `20261212120400`; `pvp_open_direct` from `20261228130100`, and
+`pvp_enqueue`, `pvp_queue_peek`, `pvp_claim_pairs` or `pvp_timeout_due` from
+`20261228130000`. `pvp-timeout` and
 `replay-prune` are called by a scheduler with `x-pvp-cron-secret`
 (`PVP_CRON_SECRET`, `verify_jwt = false`; see Deploy and drift guards), and
 `supabase/functions/_shared/pvp.test.js` is the pattern for testing the Deno glue
-under Vitest (it mocks the esm.sh client, `jwt.ts` and `sentry.ts`).
+under Vitest (it mocks the esm.sh client, `jwt.ts` and `sentry.ts`; `jwt.test.js`
+beside it and `verify-house-reward/index.test.js` are built the same way).
 
 **An idle minute makes no request, and a minute with anyone in the queue is not
 idle.** The scheduler is SQL: `private.pvp_cron_call`
@@ -2010,11 +2247,12 @@ Vault and the post. The overdue test is served by the partial index
 `claimed` row counts too (the sweep puts a claim older than twenty seconds back in
 the queue), and reads the handful of rows of a table that holds only the people
 searching now. The queue counts because the sweep is also the matchmaker's net
-(`handleTimeout` pairs the stools): a hidden tab polls nothing
-(`src/lib/pvp/timing.js`), so two players who both switched away were paired only by
-this minute, and the first version of the gate (overdue matches alone) skipped it
-until a tab came back. `20261222130200_pvp_timeout_due_sees_the_queue.sql`
-redefines `pvp_timeout_due` for that, and the ops file carries the same body. An
+(`handleTimeout` pairs the stools): a hidden tab asks once a minute at most
+(`src/lib/pvp/timing.js`), one on an older bundle never, and the first version of
+the gate (overdue matches alone) left two such players waiting until a tab came
+back. A `waiting` stool counts only while it has been seen in the last five minutes,
+or one closed tab would post every minute for good. `pvp_timeout_due`'s newest body
+is `20261228130000`'s, and the ops file carries the same one. An
 orphaned match is still ended when its own deadline passes. A match that really
 times out is posted on the next tick, within about a minute; `replay-prune` never
 takes the early return. The first file schedules the jobs (see Deploy and drift
@@ -2024,8 +2262,11 @@ guards).
 deck (a `ladder_matches` row; its `deck` is the ten-id snapshot the challenger
 fights) is a ticket of kind `ladder` (see The server's economy):
 `verify-house-reward` takes the match id and the challenger's deck, deals the ghost
-from the snapshot (`prepareLadderDeal`: normal difficulty, the standard rule, the
-live house engine), and at the end replays the fight and books the result through
+from the snapshot (`prepareLadderDeal`: a mirror match under the standard rule, the
+ghost's cards as printed and the player's own 30 health, with Normal's energy and
+mind; the board's own fight against a ghost is the same one, and a deal stamped
+before house engine 3 was Normal's crew, buffs and 36 health included), and at the
+end replays the fight and books the result through
 `ladder_book_result`, the one place the rating, the wins and the caps move
 (`apply_verified_house_reward` and `report_ladder_result` both call it). It
 rate-limits against the challenger (10 in 10 minutes, `20261215130000`; from
@@ -2040,13 +2281,29 @@ locked deal it answers `unverified` to a win the replay has not paid and books o
 an explicit forfeit (`p_forfeit`: one loss, and the ticket is closed so a later
 replay cannot add a win). GameBoard takes the replay's path when
 `ladderResultPath(deal)` is `verify`: a walk-away from such a fight is conceded
-into the replay (one loss), the receipt reaches the ladder through
-`finishVerifiedLadder` (`src/lib/social/client.js`), which attaches the taunt and
-does not call the report again, and a locked deal the board cannot build is
-conceded as a loss. A ticket already open when a deck is taken off the bar keeps
+into the replay (one loss), the receipt reaches the ladder from the replay's own
+answer (`onVerified`) and nothing is reported again, and a locked deal the board
+cannot build is conceded as a loss. The line a player leaves the rival
+(`GameBoard/LeaveLine.jsx`) goes as it is picked, once the ladder has booked the
+fight, because `set_match_taunt` takes one line, once, on a booked fight: it was
+once read as the receipt landed, a second after the fight, and no line picked
+after that ever left the page. A ticket already open when a deck is taken off the bar keeps
 the deck it was dealt (the snapshot is on the match).
 
 ### Replays and sharing
+
+**The pictures a player can send** (the ladder card, the pull, the Nightly:
+`victoryCard.js`, `pullShare.js`, `nightlyShare.js` in `src/lib/social/`) are one
+frame, `shareFrame.js`: felt, brass rim, the wordmark and one of the front page's
+drawn bears, never card art, because a stranger sees them. A canvas asks for no
+font and draws the next face along, so every draw waits for `shareInk` (Baloo 2's
+two weights and the bear, 3 s at most; `paintedCard` does both), and a missing bear
+is the mark from the back of a card. A press that beats the picture waits for it:
+800 ms for the pull and the Nightly (`inTime`; the words go alone after that, while
+the tap still opens the sheet), and as long as the drawing takes on the ladder. It
+reads no classes either:
+`shareFrame.test.js` holds its colours to tailwind.config.js and index.css. The
+bears are JSX, so `shareBear.jsx` is a lazy chunk of its own.
 
 A night is a stored replay; **kept** means starred or shared in any way. A
 player keeps at most 50 (the 51st star or share answers `full`; a night already
@@ -2097,11 +2354,33 @@ the saver's tapes", "replay_unshare").
 
 `ReplayPlayer` is a modal dialog (`useDialog`: Escape, Back and a focus trap), and
 a tape that will not load, a star that did not take and a share that failed each
-say so in its own notice. A player's own nights are listed only once a session
-with a token exists (`useReplayNights`, `src/lib/replay/mine.js`: empty until
-then, fetched when one appears, cleared when it goes), and `listReplays` does not
-send the `mine` op at all without a token: `replay_mine` is granted to
-authenticated only, and an anon bearer is a 401.
+say so in its own notice. A target that brings its log plays at once, and the bar
+is asked only for the row under it. The star, the share and "Stop sharing" are
+drawn unless `replay_open` answers `mine: false` (`20261228160000`; SQL from before
+it answers no `mine`, so they stay up and a refusal, `missing`, says the night is
+somebody else's). "That night is not yours to watch." is said for `private` alone.
+**Both sides of the table and the controls stay on the screen on every beat**
+(`e2e/replay.spec.js`, from 320x568 up): a side is one line of cards that overlap
+and never wrap, drawn at the zoom `rowZoom` works out from the height the screen
+has left, and the transport is sticky at the foot of the screen from 480px tall
+up. A new row in the player has to come out of `FIT` there. The cards drop their
+names below a zoom of 0.8, so each says itself in words beside its face
+(`describeCard`), and a refused star is answered beside the button. Every
+request has ten seconds, the wait for the session included (`REPLAY_TIMEOUT_MS`
+in `src/lib/replay/client.js`; then `unreachable`), and an answer with no `ok` of
+its own is the platform's, read as `auth` (401, 403) or `server`. The dialog's
+Close is the shared `DialogClose` in a `SCRIM_PAD` scrim (App), which is what a
+toast over a dialog is measured to clear. A player's own nights are listed only
+once a session with a token exists (`useReplayNights`, `src/lib/replay/mine.js`:
+empty until then, fetched when one appears, cleared when it goes), all that the
+bar sends, with the kept ones first (`src/lib/replay/nightList.js`: that list is
+the only way back to one, to unstar it or stop sharing it). Player Stats stays up
+behind the player, so a star or a share the bar took is told to that list
+(`src/lib/replay/marks.js`), and a brawl sat second at shows neither mark, since
+they are the first seat's (`mine` on each row of `replay_mine`, from the same
+migration). `listReplays` does not
+send the `mine` op at all without a token, nor does a star or a share go out:
+`replay_mine` is granted to authenticated only, and an anon bearer is a 401.
 
 ### Social identity and data export
 
@@ -2114,6 +2393,13 @@ authenticated only, and an anon bearer is a 401.
   bar" in `SocialHouse`, a two-press button (armed for 6 s) with the double-tap
   and key-repeat guards; against an old server it says "This server cannot take
   a deck down yet. Yours is still on the bar."
+- **The pages a shared link opens** (`/duel/<code>` and `/slip/<id>`:
+  `api/duel.js` and `api/slip.js`, drawn by `duelPage.js` and `slipPage.js` in
+  `src/lib/social/`) tell three answers apart: found; gone (no row, or half a
+  code), a 404 that says there is nothing at the link; and no answer, the general
+  page. The database gets 2.5 s (`PREVIEW_WAIT_MS`), because a person looks at a
+  blank tab until then. `sharePages.test.js` calls both handlers; it is in `src/`
+  because the host publishes every file in `api/` as a function.
 - **Who sees a linked handle** (`20261212150200`). A pal sees both the Discord and
   X handle (`list_friends`, `find_players`); a stranger sees a Discord handle only
   by typing all of it into `find_players` (exact, case folded, 2 to 32
@@ -2189,6 +2475,16 @@ authenticated only, and an anon bearer is a 401.
   `'export'`, `'delete'` or `'staff'`, and `accountData.test.js` fails a call
   naming none). The shared `slow` line ("The bar needs a minute.") is still
   wrong for an hour or day window outside the invite and account paths (open).
+- **What the database says of itself is not shown.** `playerFacingError`
+  (`src/lib/network.js`) decides on the code: a sentence our own SQL raised (PT...,
+  P0001 or 22023, starting with a capital) and an `Error` the game threw keep their
+  words, a session the server no longer takes is "Your session ended. Sign in
+  again.", and everything else (PGRST..., a statement timeout, a permission, a
+  gateway's page) is the caller's fallback. So a RAISE meant for a player starts
+  with a capital, and one meant for the client does not. A caller whose call
+  changes something passes `{ writes: true }` (in `social/client.js`, every call
+  not in `READS`): with no answer it hears "Check before you try again", since
+  "Nothing was changed" is only true of a read.
 - **Invites and dares.** `useFriendInvite` (`src/hooks/useFriendInvite.js`,
   called from App) takes the `?friend=` link. **The first account that signs in
   after it claims it, and no one after them is befriended by it**: claiming
@@ -2209,6 +2505,16 @@ authenticated only, and an anon bearer is a 401.
   pins each case and `inviteNotice.test.js` pins the lines and reads App and the
   hook for the wiring. A dare to a pal is only a message (`LIVE_DARE_NOTICE`):
   nothing fulfils `friend_challenges`.
+  It is the one invite: a referral code is typed by hand in the Room's Referral
+  codes, and `linkWords.test.js` fails when a link the game writes carries a word
+  nothing reads (`?refer=` was one).
+- **One line answers every press on the ladder.** `SocialHouse` draws it
+  (`role="status"`) between the tabs and the panel that scrolls, lends its
+  `setNotice` to `SocialRoom` and `FriendsBar`, and clears it on a tab change: a
+  notice kept inside the panel answers out of sight. Under 600px tall the dialog
+  scrolls whole, so the line is sticky there and the panel's box is
+  `overflow-clip`. A report, on a deck or on a pal's card, goes through
+  `ReportBlock`: one reason picked, and nothing filed before Send.
 - **The export** (`export_my_data`, `20261212150300`, and whole again in
   `20261222130100`, the one to start a change from) returns every user-keyed
   table's own rows: never a secret or a capability (keys, codes, payment
@@ -2264,8 +2570,8 @@ answers 503 "unconfigured"; the browser's half is `VITE_VAPID_PUBLIC_KEY`
   and the provider's `logout` (`auth.jsx`) both call `releasePushForSignOut`
   (`src/lib/push/client.js`) before `signOut()`; it is bounded (3 s), never
   throws and answers `{ ok, released, timedOut? }`. Settings saves first
-  (`saveNow`) and, if the sign-out then fails after a release, puts the pings
-  back (`enablePushSubscription`). A session that ends another way (a refresh
+  (`saveNow`) and, if a session is still there after a sign-out that failed, puts
+  back the pings it released (`enablePushSubscription`). A session that ends another way (a refresh
   token that stops working) releases nothing; deleting the account takes its
   rows with it. Treat a sign-out that leaves the subscription behind as a defect.
 - **Signing in puts the subscription back.** The account's switch outlives a
@@ -2292,7 +2598,8 @@ answers 503 "unconfigured"; the browser's half is `VITE_VAPID_PUBLIC_KEY`
   42883, 42P01) or the answer is not an answer; a call that did not work (no
   network, a 5xx, a refused session) is `failed` ("The bar could not keep that
   subscription. Try again in a moment."), and `saveNotificationPrefs` sorts its
-  errors the same way (its `failed` is Settings' "The bar could not save that.").
+  errors the same way (its `failed` is Settings' "The bar could not save that."),
+  as does `loadNotificationPrefs`, whose failure Settings says beside a Try again.
   Settings offers only the kinds something
   sends: no "Your turn" switch (nothing calls `push_your_turn`), and the Dares
   line promises a dare or an accepted friend request, not a dare picked up
@@ -2334,20 +2641,26 @@ its way. `index.html` preloads one chunk, `react`: `modulePreloadDeps` in
 preload list drops the `sentry`, `web-vitals` and `webVitals` chunks (all fetched
 on demand) and keeps the rest, so the shell's `supabase` chunk still starts with
 the shell. A device with no answer at the door starts fetching the shell and the
-game while the door is on screen (`DoorGate`, `warmTheGame`, state `ask`, not
+game once the door's chunk is here (`DoorGate`, `warmTheGame`, state `ask`, not
 under test); a stored pass starts the same two fetches as `DoorGate` is
 evaluated (not under test either), so both are requested at once and
 `BootScreen` covers the wait; a declined device fetches none of the door, the
-shell and the game, and the public landing fetches none of them, since the shell
-once delayed its first paint. The door asks for `App` as well as the shell
+shell and the game, and the public landing fetches only the door, once it is idle
+(`public-meta.spec.js`), since the shell once delayed its first paint. The door asks for `App` as well as the shell
 because, left to the shell, the game was a second round trip behind the answer
 at the door; with both asked for from the entry, the modules the two share (the
 account hook, `useSupabaseAuth.js`, among them) are a chunk of their own,
 `useSupabaseAuth` (see Where it stands). The entry carries a budget:
 `ENTRY_GZIP_BUDGET` in `src/lib/entryBudget.js` is 18 KiB gzipped, and
 `entryBudgetPlugin` in `vite.config.js` fails `npm run build` when the entry
-chunk is over it (`node scripts/check-entry-budget.mjs` reads the same number out
-of a finished `dist/`). `src/components/ui/coin.test.js` pins the split by
+file as written is over it (`node scripts/check-entry-budget.mjs` reads the same
+number out of a finished `dist/`). **Read a build variable by its name**
+(`import.meta.env.VITE_X`), never pass `import.meta.env` whole: Vite then puts
+every `VITE_` variable of the build machine in the bundle, and Vercel's include
+the commit message, which is public there and once took the entry over its budget.
+`envGuard.test.js` scans `src/` for it, and the CI build step builds with a
+2,048-character message and fails if a file in `dist/` holds it.
+`src/components/ui/coin.test.js` pins the split by
 walking static imports: from `main.jsx` it must not reach App, `GameShell`, the
 store, the menu, `productEvents`, `utils/supabaseClient.js` or
 `integrations/supabase/auth.jsx`, nor the Sentry or PostHog SDKs, nor
@@ -2365,9 +2678,10 @@ browser is idle, because the practice hand is the way in for a new device
 (`Auth.jsx`). Further lazy edges: `cloudSave` (App, with the sign-in), the
 social client, presence, links and the push runtime (App, after sign-in), the
 push client (its own chunk, imported by the runtime, Settings and `auth.jsx`),
-`houseClient` (App, at a sign-in with a fight's result still waiting; otherwise with
-GameBoard), the coin-grant client (`coinGrantClient`: Daily Rewards, the Doubler's
-purchase and `houseClient`), `productEvents` (and `web-vitals` behind it),
+`fightLedger` (App, at a sign-in with a fight still waiting in `fightBook`, which
+App's own chunk reads; otherwise with GameBoard), the coin-grant client
+(`coinGrantClient`: Daily Rewards, the Doubler's purchase and `fightLedger`),
+`productEvents` (and `web-vitals` behind it),
 `PasswordRecovery` (auth.jsx, a recovery landing only), `ForgotPassword`
 (Auth.jsx), `LegalPage` (main.jsx, by address), `GameShell` (main.jsx, behind the
 door) and `AdminDashboard` (`GameShell`, by address), the drawn achievement toast
@@ -2493,8 +2807,9 @@ asks for the shell and the game together): `GameShell` 6.37 / 2.59 and `App`
 On demand: `GameBoard` (Howler inside) 204.15 / 69.84, `TheDoor` 7.03 / 3.15
 (only a device with no answer), `SocialHouse` 46.35 / 13.70, `Shop` 35.15 /
 11.37, `Settings` 31.19 / 10.27, `PubBrawl` 76.03 / 25.85,
-`DeckBuilder` 48.20 / 15.86, `BackRoom` 40.46 / 13.43, `LandingTour` 31.81 / 9.53
-(a device on the front page), `PurchaseSuccess`
+`DeckBuilder` 48.20 / 15.86, `BackRoom` 40.46 / 13.43, `LandingTour` 17.73 / 5.47
+(a device on the front page) with `bears` 14.25 / 4.38 (which the pictures a player
+sends ask for too), `PurchaseSuccess`
 12.94 / 4.52, `cloudSave` 20.72 / 7.98, `effects` 10.67 / 4.28, the push client
 5.19 / 2.20, `LegalPage` 6.01 / 2.57, `RealtimeClient` 57.29 / 16.89, `sentry`
 146.69 / 50.73, `web-vitals` 8.92 / 3.36 and `posthogClient` 227.13 / 75.80 (the
@@ -2513,8 +2828,7 @@ with the account client in it) are not comparable.
 package.json's `overrides` holds one of them down: jsdom 25 asks for parse5 7,
 whose denial of service on malformed text (GHSA-wp8c-jm64-5g84) is fixed only
 in 8.1.1, so parse5 is pinned to 8 for it. jsdom 31 carries the fix itself but
-drops Node 20, which CI still runs, and breaks three tests; drop the override
-when the project moves there. Before treating a new advisory as player-facing, check
+breaks three tests; drop the override when the project moves there. Before treating a new advisory as player-facing, check
 whether it reaches `dist/`: dompurify and fflate looked like they did, arriving
 through posthog-js, but no emitted chunk contains either. Not reaching `dist/`
 is not the same as harmless, though: Vite before 7.3.8 let anyone who could
@@ -2724,7 +3038,8 @@ allowlist), and `pvp-timeout` and `replay-prune` (the scheduler's
 `x-pvp-cron-secret`, `PVP_CRON_SECRET`); **on** for `send-push`, `pvp-queue`,
 `pvp-action`, `pvp-invite`, `replay`, `booth-remark` and `verify-house-reward`
 (which also reads the caller's subject from the token itself, `_shared/jwt.ts`,
-and answers 401 `auth` without one). The two checkout functions have no entry and check the
+answers 401 `auth` without one and 503 `server` for a fault nobody caught, a save it
+could not read included: the board then deals its own fight). The two checkout functions have no entry and check the
 player's token themselves. A function the gateway lets
 through without a JWT has to authenticate its caller some other way, and a
 missing secret must fail closed: the CCBill webhook answers 500 "Webhook not
@@ -2744,7 +3059,7 @@ Secrets (`supabase secrets set`; a value is never written to a file, and
 | `replay-prune` | `PVP_CRON_SECRET`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` |
 | `booth-remark` | `ALLOWED_ORIGIN`, `DENO_ENV`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `GEMINI_API_KEY` (optional: unset, it answers no line and the canned booth plays; never prefix it with `VITE_`) |
 | `send-push` | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_SERVICE_ROLE_JWT` (the legacy service-role JWT a database webhook sends, for projects whose injected key is not a JWT; `docs/PUSH_SETUP.md`), `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, optional `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` |
-| `verify-house-reward` | `ALLOWED_ORIGIN`, `DENO_ENV`, `SUPABASE_URL`, `SUPABASE_ANON_KEY` (the ticket is asked for under the player's own token), `SUPABASE_SERVICE_ROLE_KEY` (it locks the deal, reads `reward_tickets`, `ladder_matches`, `player_saves` and `card_seasons`, and pays through `apply_verified_house_reward`); the platform's `SUPABASE_JWKS` verifies session tokens (`_shared/jwt.ts`); optional `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` (one report: a replay that throws, as `verify-house-reward-replay`; the player gets `legacy` and nothing is paid, so that report is the only trace; an illegal log is a refused receipt, not an error) |
+| `verify-house-reward` | `ALLOWED_ORIGIN`, `DENO_ENV`, `SUPABASE_URL`, `SUPABASE_ANON_KEY` (the ticket is asked for under the player's own token), `SUPABASE_SERVICE_ROLE_KEY` (it locks the deal, reads `reward_tickets`, `ladder_matches`, `player_saves` and `card_seasons`, and pays through `apply_verified_house_reward`); the platform's `SUPABASE_JWKS` verifies session tokens (`_shared/jwt.ts`); optional `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` (two reports: a replay that throws, as `verify-house-reward-replay`, where the player gets `legacy` and nothing is paid, and any other fault, as `verify-house-reward`; each is the only trace of it, and an illegal log is a refused receipt, not an error) |
 
 `ALLOWED_ORIGIN` is the production origin for CORS and, for checkout, the
 redirect: matched exactly. `DENO_ENV=production` is what stops the functions
@@ -2907,12 +3222,13 @@ that name, or the next merge deploys to the old project) and goes: bootstrap,
 `private.prune_cron_run_details`) and their schedule are in
 `20261214235900_pvp_timeout_cheap_cron.sql`, which schedules the jobs itself
 where `pg_cron` is installed and only prints a notice where it is not
-(`pvp_timeout_due` is redefined by `20261222130200`).
+(`pvp_timeout_due` is redefined by `20261222130200` and `20261228130000`).
 **`supabase/ops/pub_brawl_schedule.sql`** is the same text for a project that
 has not enabled `pg_cron` and `pg_net` (it creates both), and it is not a
-migration: apply it once per project after the functions are deployed, if the
-migration said `pg_cron` was not installed, and keep its `pvp_cron_call` in step
-with the migration's. Re-running either is safe (a named job is unscheduled
+migration: apply it once per project after the functions are deployed and
+`20261228130000` is in (it reads `seen_at`, and without that stops having changed
+nothing), if the migration said `pg_cron` was not installed, and keep its
+`pvp_cron_call` in step with the migration's. Re-running either is safe (a named job is unscheduled
 before it is scheduled again). Before the jobs can post, create the two Vault
 secrets, the first with the same random value as the `PVP_CRON_SECRET` function
 secret:
@@ -2920,8 +3236,8 @@ secret:
 `select vault.create_secret('https://<ref>.supabase.co/functions/v1', 'tt_functions_url');`.
 The jobs are `pvp-timeout` every minute (turns also end lazily on the next sync
 or move; the sweep catches seats where both players went quiet and pairs the
-stools of a hidden tab, and a minute with no match past its deadline and nobody
-in the queue posts nothing), `replay-prune` daily at 03:17 UTC
+stools of a hidden tab, and a minute with no match past its deadline and no stool
+seen in five minutes posts nothing), `replay-prune` daily at 03:17 UTC
 and `cron-detail-prune` daily at 04:15 UTC, which deletes `cron.job_run_details`
 older than 7 days. `20261215120000` schedules one more by the same rule,
 `reward-ticket-prune` at 04:40 UTC (closed tickets after 30 days, open ones with
@@ -2936,7 +3252,8 @@ a missing secret only logs the warning `pvp cron vault secrets missing`.
 `src/utils/envGuard.test.js` holds the tracked `.env` to public keys: no
 credential shapes, and a variable whose name says it is a secret may have no
 value even as a placeholder; its failure names the file, line and rule, never
-the value. `.gitignore` also excludes `supabase/.temp/`, `supabase/.branches/`
+the value. It also fails source that reads `import.meta.env` whole (see Code
+Splitting). `.gitignore` also excludes `supabase/.temp/`, `supabase/.branches/`
 and `*.pem`, `*.key` and `*.p12`. Keys in `.env`'s earlier history belong to an
 older Supabase project this repository no longer uses (whether it still exists
 is for the owner to check); rotating or deleting it is the owner's job, a key
@@ -2972,19 +3289,20 @@ built from the earlier texts left a catalogue equal to a clean build's; a re-run
 over a current catalogue changes nothing). DEPLOYMENT.md (B3b) has the
 transaction wrapper and the recheck.
 
-**The series from `20261212100000` is 34 files**: the wave's 21 above, the seven
+**The series from `20261212100000` is 40 files**: the wave's 21 above, the seven
 that came with the server's economy and the idle clock (`20261214120000`,
 `20261214235900`, `20261215120000`, `20261215130000`, `20261215190000`,
 `20261215200000`, `20261222120000`), three written when the lines were merged
 (`20261222130000_sync_battle_result_keeps_its_brakes.sql`,
 `20261222130100_export_server_economy.sql`,
-`20261222130200_pvp_timeout_due_sees_the_queue.sql`), and the first legacy
+`20261222130200_pvp_timeout_due_sees_the_queue.sql`), the first legacy
 wave's three: `20261222125000_sold_shortcuts_on_read.sql`,
 `20261222140000_deck_ids_to_225.sql` and
 `20261222140100_legacy_wave_pack_catalog.sql`, which the script holds until the
 client and functions with those cards are out (DEPLOYMENT.md, "The first legacy
-wave"). The re-run measurement
-above is of the wave's 21 files, not of the 34. Only `sync_battle_result` is
+wave"), and the six of 28 December, described below them. The re-run measurement
+above is of the wave's 21 files; the 40 run again in order over a finished scratch
+database changed nothing either. Of the first two lines only `sync_battle_result` is
 defined by both lines, and `export_my_data` needed the economy's tables put in,
 which is what the first two do; the third closes a gap the idle clock left in the
 matchmaker's minute. The script applies every file the project's history does not list,
@@ -2996,6 +3314,23 @@ client's coins and has no return for a locked deal, and applied over
 puts back the one body that has both. Stopping between them, or running
 `20261212110200` by hand after `20261215190000`, leaves a window in which a
 verified fight is paid twice and a client's coins are read again.
+
+**The six of 28 December** can be applied with the rest or by themselves over a
+database that holds everything up to `20261222140100`, in filename order, and no
+function has to be redeployed for them. Whoever redefines one of these functions
+starts from the file named here:
+- `20261228120000_retention_levels_follow_the_track.sql`: `retention_earned`, whose
+  levels are now the ones the Back Room pays at (`retentionMarksSql.test.js`).
+- `20261228121000_board_level_follows_the_curve.sql`: `apply_verified_house_reward`
+  and `sync_player_level`, and two helpers that turn XP into the board's own scale.
+  It is the one file of the six that moves stored rows: once, it brings down
+  `players.experience` where replayed fights had pushed it above the level the
+  account is on.
+- `20261228130000_pvp_stool_heartbeat.sql` and
+  `20261228130100_pvp_invite_gives_up_the_stool.sql`: Pub Brawl's stools.
+- `20261228150000_pack_repeats_pay.sql`: `settle_pack_open`.
+- `20261228160000_replay_open_says_whose.sql`: `replay_open` and `replay_mine`, each
+  with one more field in its answer (the "Whose night it is" row below).
 
 **One of the seven was edited in place.** `20261222120000_save_allowance.sql` has
 three revisions (`git log --follow`; the later two add an account's first save to
@@ -3011,15 +3346,20 @@ it is applied.
 |---|---|---|
 | Money: `20261212110000` to `110200`, then the changed checkout and webhook functions | SQL first, in filename order. Run the duplicate-reference query under Monetization before `110000`: the file refuses to build over duplicate payment references and names them, and a refused file stops every file after it, so the functions job never starts (the web client ships anyway). With Actions working the merge is the deploy, so that query and `PAYMENT_PROVIDER` are settled before it. `110100` was edited in place (above): from its earlier text a dispute won on a sale whose owner is gone raises 23502, the webhook answers 500 and Stripe retries it. | Functions first leaves the new protections off until the SQL lands. If Stripe is the live till, set `PAYMENT_PROVIDER=stripe` **before** `create-checkout-session` deploys, or its Stripe till answers "Gem shop opening soon" the moment it does; `stripe-webhook` is not gated. |
 | Pub Brawl: `20261212120000` to `120400`, then `pvp-queue`, `pvp-action`, `pvp-invite`, `pvp-timeout` | SQL first; all four functions bundle `_shared/pvp.ts` and one version should run. `pvp-queue` and `pvp-invite` are the two that call `fieldable`. A seasonal deck needs `20261110150000_card_seasons.sql` applied, or every join with a Naughty List card answers a retryable 500. `120200` (a comment) and `120400` were edited in place (above): from the earlier `120400` the invite is spent without saying so, so every accepted invite is reported as `pvp-invite-fill` and players see nothing. | Not exercised out of order. Watch Sentry after deploy for errors starting `account age:`, `pvp_save_of:`, `pack_owned:` or `season snapshot unavailable` (retryable 500s: a read failed, nobody was refused). |
+| Pub Brawl's stools: `20261228130000`, `20261228130100` | Any order with the client and the functions; no function redeploys with either (the function reads the same answers). After `20261222130200`, which filename order gives, and before `supabase/ops/pub_brawl_schedule.sql` is run again. Existing stools start with a fresh `seen_at`. | Client first: a closed page still gives its stool up by its own leave, and a friend's match asks for the stool itself; only a page that died without a word (a crash, a dead phone) keeps one, as before. SQL first: a tab still on an older bundle asks nothing while hidden, so its stool goes after five minutes and it says so when it returns. |
 | Replay: `20261212140000` to `140400`, then `replay` | SQL first, all five: the function asks `replay_throttle` before every save and calls `replay_unshare` for Stop sharing. | Function first: it answers the server error (a missing or unreachable throttle is "a server error, not a free pass"), so saves and Stop sharing fail until the SQL lands. |
+| Whose night it is: `20261228160000` | Any time, in either order with the client and with `replay`, which passes the answer on as it comes. | Until it is applied everybody who can watch a night is still shown the star and the share, a press that is refused says whose they are, and a brawl's second seat still sees the first seat's marks on their own list. |
+| Levels the account keeps: `20261228120000`, `20261228121000` | Any time, in either order with the client, and no function redeploys: `verify-house-reward` calls the same function and gets the same answer. After `20261215120000`, which filename order gives. | Until they are applied, the Back Room pays a level reward the account then refuses to record (nobody loses coins: the save pays them, and the refusal is silent), and each replayed win still adds half a level to a player's place on the leaderboard. When `121000` lands, the levels it brings down are visible on the board. |
+| Repeats in a pack: `20261228150000` | Any time, in either order with the client. After `20261215200000`, which filename order gives. | Until it is applied, a pack the server rolled answers as it did: a card of the starting deck counts as new the first time and sells back for nothing. |
 | Social identity and export: `20261212150000` to `150300`, `170000` and `180000` | SQL before the client or in the same step. `170000` needs `150100` first (its bodies call `social_name_reserved`), which filename order gives; `180000` is additive. `150000`, `150100` and `150200` were edited in place (above): a project whose history lists one keeps the earlier text, which from `150000` leaves a taken-down deck's dare-code follows and from `150200` seeds no `handles_for_pals` row. | The client degrades honestly against old SQL: the masked-handle sentences wait for the `handles_for_pals` row that `150200` seeds, and an old server hides the Blocked section. The data-export sentence describes the new `export_my_data` and is not true until `150300` is applied. |
 | Push: `20261212160000` and `send-push` | Either order. `160000` was edited in place (above): from its earlier text a sixth endpoint answers `capped`, and Settings shows the fallback line "The bar could not keep that subscription." | Safe both ways (the endpoint allow-list is enforced in the function and the SQL). |
 | Presence policy: `20261212100000` | Apply, then verify: `select has_function_privilege('authenticated','public.social_uuid(text)','execute')` is true, the presence policies exist in `pg_policies` for schema `realtime`, and a real signed-in client joins a presence channel; the policy has only been exercised against a Realtime stub. | Not exercised. |
 | Binder refusal: `20261205191100_pack_spend_races.sql` | Before relying on the refusal path in the live game. | Until applied the client keeps its earlier behaviour, which is safe. |
 | House and ladder rewards: `20261214120000`, `20261215120000`, `20261215130000`, then `verify-house-reward` | SQL first, in filename order, all three: `20261215130000` repairs `ladder_book_result` for the verified path (from `20261215120000` alone every verified ladder result raised "not signed in" inside the apply, which the function answers as `slow`, so the client sent it again and nothing booked). Then the function: it calls `issue_reward_ticket`, `lock_reward_deal` and `apply_verified_house_reward`, the workflow's filter gained twelve `src/` files for it, and it needs `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY` and `ALLOWED_ORIGIN` (the secrets table above). A cached client keeps working against the new SQL: the old branches of `record_pack_win`, `sync_battle_result`, `sync_player_level` and `report_ladder_result` stay (`TODO(house-reward)`, `TODO(ladder-legacy)`). | Function before the SQL, or the client before the function: the deal fails (`lock` from the function, `issue` for a ladder ticket before `20261215120000`) or never arrives, and a result the apply cannot take is answered `slow` and sent again, so the board deals the fight itself with no ticket and the server counts only the braked `sync_battle_result` report of it. No win is then counted toward packs, and a ladder fight falls back to the attested report. Nothing is paid twice, since a locked deal is never paid by both paths. |
+| House engine 3: the page, and `verify-house-reward` and `replay` | Either order, and no SQL. The two functions go together, as one merge or one script run sends them. | Page first: it is dealt version 2 (Easy, the ghost and Hungover as they were), its Last Call night is dealt on the device, and the `replay` function refuses to keep a night only if it was played on 3, which it cannot have been yet. Function first: a page that names no version is dealt 2 as before. Do not put an older `verify-house-reward` back once 3 has been dealt: it reads a stamp it does not know as version 1 and would replay those tickets on the wrong table. |
 | Server coin grants and the save's correction: `20261215190000`, `20261215200000`, `20261222120000` | In filename order, in the one run (above). `20261215190000` before a client that calls `claim_daily_bonus`, `claim_morning_bonus` or `extend_coin_doubler`; `20261222120000` before the gem till opens, and only after checking that nobody has bought gems (DEPLOYMENT.md, "Keep what players earn on their account"). `20261215200000` corrects every upload to the ledgers and `20261222120000` gives back what no ledger can know (a day's allowance, and the gem books and first-save marks that follow the save): from `20261215200000` alone the account's copy lacks Battle Pass tiles and challenge, level and plaque rewards, and a second device never sees them. No function redeploys with these. | SQL before the client: a tab still on an old bundle lays the corrected copy over its store and loses what the account could not explain, three seconds after earning it; the new client keeps its own amounts (`settleTill`). Client before the SQL: it degrades to what it was. A missing coin-grant function leaves the local grant (`coinGrantClient.js`), and a save the server does not correct is kept as sent. |
 | Where the two lines meet: `20261222130000` and `20261222130100` (and `20261222130200`, the idle clock above) | In the same run as the files before them, last (their names sort last). No function redeploys with either. `20261222130000` is `sync_battle_result` with both lines' rules; `20261222130100` puts `coin_grant_state`, `timed_coin_grants`, `coin_doubler_spans` and `economy_wallet` in the account file and names `save_tamper_log` as left out. | Without `20261222130000`, a project that took `20261215190000` has no 20-second gap and no ceiling of 200 results a 24-hour window (`scripts/check-migrations.sh` asserts both), and where `20261212110200` runs after `20261215190000` the client's coins are read again and a verified fight is paid twice. Without `20261222130100`, the account file leaves out rows that deleting the account removes (the harness refuses exactly that). |
-| The idle clock: `20261214235900`, then `20261222130200` | After the functions and the two Vault secrets, any time; `20261222130200` sorts after the file it redefines, so one run gives the right body. With `pg_cron` installed the first schedules `pvp-timeout`, `replay-prune` and `cron-detail-prune` itself; otherwise apply `supabase/ops/pub_brawl_schedule.sql`, which also schedules `reward-ticket-prune` and carries the second's body. No function changes: the early return is SQL. | Not exercised out of order. Before the Vault secrets exist, a due match logs `pvp cron vault secrets missing` and is not posted. With `20261214235900` alone the gate skips the matchmaker's minute: two stools whose tabs are hidden stay `waiting` until a tab returns to the front and polls. |
+| The idle clock: `20261214235900`, then `20261222130200` (and `20261228130000`, the stools above) | After the functions and the two Vault secrets, any time; `20261222130200` sorts after the file it redefines, so one run gives the right body. With `pg_cron` installed the first schedules `pvp-timeout`, `replay-prune` and `cron-detail-prune` itself; otherwise apply `supabase/ops/pub_brawl_schedule.sql`, which also schedules `reward-ticket-prune` and carries `20261228130000`'s body. No function changes: the early return is SQL. | Not exercised out of order. Before the Vault secrets exist, a due match logs `pvp cron vault secrets missing` and is not posted. With `20261214235900` alone the gate skips the matchmaker's minute: two stools whose tabs are hidden stay `waiting` until a tab returns to the front and polls. |
 | Anything an edge function imports from `src/`: the 46 files in the workflow's `on.push.paths` (the engine and what it imports, the card tables it deals from, the replay codec, `pvp/*.js`, `houseEvents.js`, `houseRules.js`, `social/ladder.js`, `dailyRewardTable.js`, `loginStreak.js`, `data/seasonsCatalog.js`, `data/legacyWave.js`, and for `verify-house-reward` the house engine and what it deals and replays with: `houseBattle.js`, `houseDeal.js`, `houseCards.js`, `houseEngine.js`, `ladderDeal.js`, `dailyFight.js`, `opponentAI.js`, `opponentMind.js`, `opponentRoster.js`, `cardRarity.js`, `battleCoins.js`, `teddyTalk.js`, and for `booth-remark` the booth's line filter, `booth.js`, `boothFilter.js` and `boothPrompt.js`; `grep -rn "from .*src/" supabase/functions --include=*.ts --include=*.js`, tests aside, lists the direct imports) | Each function bakes the files in at deploy. The importers are `pvp-queue`, `pvp-action`, `pvp-invite` and `pvp-timeout` (through `_shared/pvp.ts`), `replay` (through `replay/guards.js`), `verify-house-reward` (six direct imports) and `booth-remark` (through `booth-remark/boothGuard.js`); `send-push`, `replay-prune` and the checkout and webhook functions import nothing from `src/`. A merge that changes one of the 46 starts the workflow, which redeploys every function together, so that one version of the code runs; with Actions locked, do it by hand with `npm run deploy:supabase -- --no-migrations`. | From the web client going live until that run has finished (and for good if it stops, the `functions` job never starting after a migration the database refuses) the functions run the code they were deployed with: a retuned engine rule or reward table (and with it K, Pub Brawl's ownership allowance) is not in force on the server, and a replay recorded by one version and walked by the other fails the server's re-walk (`playLog` answers `hash` when the walked hash differs, `incompatible` when `v` differs). A house or ladder fight in flight meets the same split: its log is replayed by the copy of the house engine the function was deployed with, which may refuse a move the client's copy allowed (`illegal`) or end the fight another way, and the replay is what is paid. A changed result for an existing input needs an `ENGINE_VERSION` decision (Pub Brawl, replays) or a `HOUSE_ENGINE_VERSION` one (the house table; the modules it shares with the board and Pub Brawl are not versioned) or an opt-in option that defaults to the old result; an additive export is safe. |
 
 ### Environment Variables

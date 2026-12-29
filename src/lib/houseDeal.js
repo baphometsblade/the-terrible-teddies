@@ -179,6 +179,24 @@ export function prepareHouseDeal({
   };
 }
 
+const sameCards = (dealt, asked) => (dealt || []).map(String).join() === (asked || []).map(String).join();
+
+/**
+ * Whether a locked deal is of the fight that was asked for. A ticket is handed
+ * back for 15 seconds after it was opened, whatever it is asked for next: a
+ * Nightly opened straight after a house fight was dealt that fight again, with
+ * its plain crew, and a deck changed in between was ignored. The board and
+ * verify-house-reward both ask this, so it takes the same words either way.
+ */
+export function isWhatWasAsked(deal, ask) {
+  if (!sameCards(deal.player_ids, ask.player_ids)) return false;
+  if (ask.kind === 'ladder') return deal.match_id === String(ask.match_id).toLowerCase();
+  // A Nightly is dealt on the plain house rule, whatever is chalked up.
+  return deal.difficulty === ask.difficulty
+    && (deal.nightly || null) === (ask.nightly || null)
+    && (ask.nightly ? true : deal.rule === ask.rule);
+}
+
 export function lookupCards(catalog, ids) {
   const known = new Map((catalog || []).map((card) => [String(card.id), card]));
   const cards = [];

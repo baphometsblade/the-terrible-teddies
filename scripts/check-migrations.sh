@@ -2161,6 +2161,50 @@ BEGIN
 END $$;
 SQL
 
+echo "==> A mark asks for the level its reward hangs at now, not the number in its name"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_u   UUID := 'a73a73a7-3333-4333-8333-333333333373';
+  v_row RECORD;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_u) ON CONFLICT DO NOTHING;
+  INSERT INTO public.players (user_id, level, total_damage_dealt) VALUES (v_u, 1, 200)
+  ON CONFLICT (user_id) DO UPDATE SET level = 1, total_damage_dealt = 200;
+  -- Twelve wins whose tickets have been pruned: only the wallet remembers them.
+  INSERT INTO public.pack_wallet (user_id, wins) VALUES (v_u, 12)
+  ON CONFLICT (user_id) DO UPDATE SET wins = 12;
+
+  FOR v_row IN SELECT * FROM (VALUES
+    ('plaque_10', 7), ('plaque_25', 11), ('plaque_50', 14),
+    ('level_2', 2), ('level_10', 10), ('level_15', 9), ('level_20', 11),
+    ('level_25', 12), ('level_35', 13), ('level_50', 14)
+  ) AS t (mark, level) LOOP
+    UPDATE public.players SET level = v_row.level - 1 WHERE user_id = v_u;
+    IF public.retention_earned(v_u, v_row.mark) THEN
+      RAISE EXCEPTION '% was earned at level %', v_row.mark, v_row.level - 1;
+    END IF;
+    UPDATE public.players SET level = v_row.level WHERE user_id = v_u;
+    IF NOT public.retention_earned(v_u, v_row.mark) THEN
+      RAISE EXCEPTION '% was refused at level %, where the game pays it', v_row.mark, v_row.level;
+    END IF;
+  END LOOP;
+
+  -- Eleven starters and three from packs are fourteen. One more is fifteen, and
+  -- a starter dealt again is not one more.
+  INSERT INTO public.pack_owned (user_id, card_id)
+  SELECT v_u, id FROM unnest(ARRAY['7', '8', '9', '1']) AS id ON CONFLICT DO NOTHING;
+  IF public.retention_earned(v_u, 'story_first_round') THEN
+    RAISE EXCEPTION 'a starter in the ledger was counted twice toward fifteen cards';
+  END IF;
+  INSERT INTO public.pack_owned (user_id, card_id) VALUES (v_u, '10') ON CONFLICT DO NOTHING;
+  IF NOT public.retention_earned(v_u, 'story_first_round') THEN
+    RAISE EXCEPTION 'fifteen cards, twelve wins, and the first chapter was refused';
+  END IF;
+  RAISE NOTICE 'retention level assertions passed';
+END $$;
+SQL
+
 echo "==> Pack economy: server rolls, storage cap, crawl price"
 "${PSQL[@]}" <<'SQL'
 DO $$
@@ -2340,6 +2384,161 @@ BEGIN
   RESET ROLE;
 
   RAISE NOTICE 'pack economy assertions passed';
+END $$;
+SQL
+
+echo "==> Asserting pack repeats: a card the account holds sells back, whoever dealt it"
+"${PSQL[@]}" <<'SQL'
+-- One pack for one player, as that player.
+CREATE FUNCTION pg_temp.open_pack(p_uid UUID, p_nonce TEXT) RETURNS JSONB LANGUAGE plpgsql AS $$
+DECLARE v_row JSONB;
+BEGIN
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', p_uid::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_row := public.settle_pack_open(p_nonce, 'regular');
+  EXECUTE 'RESET ROLE';
+  RETURN v_row;
+END $$;
+-- Deals every pack from one card, a common (15 coins sold back).
+CREATE FUNCTION pg_temp.deal_only(p_id TEXT) RETURNS VOID LANGUAGE sql AS $$
+  UPDATE public.pack_catalog SET rarity = CASE WHEN id = p_id THEN 'common' ELSE 'epic' END;
+$$;
+
+DO $$
+DECLARE
+  v_new    UUID := '5c5c5c5c-0001-4c5c-8c5c-5c5c5c5c5c01';
+  v_saved  UUID := '5c5c5c5c-0002-4c5c-8c5c-5c5c5c5c5c02';
+  v_unwal  UUID := '5c5c5c5c-0003-4c5c-8c5c-5c5c5c5c5c03';
+  v_odd    UUID := '5c5c5c5c-0004-4c5c-8c5c-5c5c5c5c5c04';
+  v_full   UUID := '5c5c5c5c-0005-4c5c-8c5c-5c5c5c5c5c05';
+  v_row    JSONB;
+  v_again  JSONB;
+  v_id     TEXT;
+  v_shape  JSONB;
+  v_n      INTEGER;
+  v_i      INTEGER := 0;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_new), (v_saved), (v_unwal), (v_odd), (v_full) ON CONFLICT DO NOTHING;
+  CREATE TEMP TABLE rep_cat_bak AS SELECT id, rarity FROM public.pack_catalog;
+  CREATE TEMP TABLE rep_odds_bak AS SELECT rarity, weight FROM public.pack_odds;
+  UPDATE public.pack_odds SET weight = CASE WHEN rarity = 'common' THEN 100 ELSE 0 END;
+
+  IF has_function_privilege('anon', 'public.settle_pack_open(text, text)', 'EXECUTE')
+     OR NOT has_function_privilege('authenticated', 'public.settle_pack_open(text, text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'settle_pack_open lost its grants';
+  END IF;
+
+  -- The starting deck, on an account that has saved nothing yet: all five
+  -- copies sell, and the ledger still takes the card once.
+  PERFORM pg_temp.deal_only('1');
+  v_row := pg_temp.open_pack(v_new, 'repeat-starter-1');
+  IF v_row->'card_ids' <> '["1", "1", "1", "1", "1"]'::jsonb THEN
+    RAISE EXCEPTION 'the pack was not all card 1: %', v_row;
+  END IF;
+  IF (v_row->>'coins')::int <> 75 OR v_row->'kept_ids' <> '[]'::jsonb OR (v_row->>'bonus')::int <> 0 THEN
+    RAISE EXCEPTION 'five copies of a starting card should sell for 75 and be kept by nobody: %', v_row;
+  END IF;
+  SELECT count(*) INTO v_n FROM public.pack_owned WHERE user_id = v_new AND card_id = '1';
+  IF v_n <> 1 THEN RAISE EXCEPTION 'the ledger holds the starting card % times', v_n; END IF;
+
+  -- A card the account does not hold is new once, and pays for its repeats.
+  PERFORM pg_temp.deal_only('7');
+  v_row := pg_temp.open_pack(v_new, 'repeat-new-1');
+  IF (v_row->>'coins')::int <> 60 OR v_row->'kept_ids' <> '["7"]'::jsonb THEN
+    RAISE EXCEPTION 'a new card and four repeats should be 60 coins and one card: %', v_row;
+  END IF;
+  v_row := pg_temp.open_pack(v_new, 'repeat-new-2');
+  IF (v_row->>'coins')::int <> 75 OR v_row->'kept_ids' <> '[]'::jsonb THEN
+    RAISE EXCEPTION 'the same card again should be 75 coins: %', v_row;
+  END IF;
+
+  -- The sixth pack: the bonus is in the coins, named, and named the same when
+  -- the answer is asked for again.
+  PERFORM pg_temp.open_pack(v_new, 'repeat-new-4');
+  PERFORM pg_temp.open_pack(v_new, 'repeat-new-5');
+  v_row := pg_temp.open_pack(v_new, 'repeat-new-6');
+  IF (v_row->>'coins')::int <> 147 OR (v_row->>'bonus')::int <> 72 THEN
+    RAISE EXCEPTION 'the sixth pack should be 75 sold and 72 on the house: %', v_row;
+  END IF;
+  v_again := pg_temp.open_pack(v_new, 'repeat-new-6');
+  IF (v_again->>'replay')::boolean IS NOT TRUE OR (v_again - 'replay') <> (v_row - 'replay') THEN
+    RAISE EXCEPTION 'a replay answered % for %', v_again, v_row;
+  END IF;
+  -- A receipt from before the column says so, and the page works it out.
+  UPDATE public.pack_receipts SET bonus = NULL WHERE user_id = v_new AND nonce = 'repeat-new-6';
+  v_again := pg_temp.open_pack(v_new, 'repeat-new-6');
+  IF v_again->'bonus' <> 'null'::jsonb OR (v_again->>'coins')::int <> 147 THEN
+    RAISE EXCEPTION 'an old receipt answered %', v_again;
+  END IF;
+
+  -- A card the accepted save holds, as the number the game writes. The stored
+  -- save is not asked where there is a wallet.
+  INSERT INTO public.economy_wallet (user_id, accepted) VALUES (v_saved, '{"ownedCards": [1, 7, "xm-santa"]}');
+  INSERT INTO public.player_saves (user_id, save, rev) VALUES (v_saved, '{"ownedCards": [1, 7, 8]}', 1);
+  v_row := pg_temp.open_pack(v_saved, 'repeat-saved-1');
+  IF (v_row->>'coins')::int <> 75 OR v_row->'kept_ids' <> '[]'::jsonb THEN
+    RAISE EXCEPTION 'a card the save holds should sell: %', v_row;
+  END IF;
+  -- What a forged list is worth: the one sell-back, once. The next pack of the
+  -- card pays what it pays an account that never saved it.
+  v_row := pg_temp.open_pack(v_saved, 'repeat-saved-2');
+  IF (v_row->>'coins')::int <> 75 THEN
+    RAISE EXCEPTION 'a saved card paid twice for being saved: %', v_row;
+  END IF;
+  PERFORM pg_temp.deal_only('8');
+  v_row := pg_temp.open_pack(v_saved, 'repeat-saved-3');
+  IF v_row->'kept_ids' <> '["8"]'::jsonb THEN
+    RAISE EXCEPTION 'the stored save was read over the accepted one: %', v_row;
+  END IF;
+  SELECT count(*) INTO v_n FROM public.pack_owned WHERE user_id = v_saved;
+  IF v_n <> 2 THEN RAISE EXCEPTION 'two cards were dealt and the ledger holds %', v_n; END IF;
+
+  -- The day's tally still halves what is sold past 1,700.
+  UPDATE public.pack_wallet SET sellback_coins = 1700 WHERE user_id = v_saved;
+  v_row := pg_temp.open_pack(v_saved, 'repeat-saved-4');
+  IF (v_row->>'coins')::int <> 35 THEN
+    RAISE EXCEPTION 'past the day''s 1,700 five commons should sell for 7 each: %', v_row;
+  END IF;
+
+  -- No wallet row: the stored save answers.
+  INSERT INTO public.player_saves (user_id, save, rev) VALUES (v_unwal, '{"ownedCards": [8]}', 1);
+  v_row := pg_temp.open_pack(v_unwal, 'repeat-stored-1');
+  IF v_row->'kept_ids' <> '[]'::jsonb OR (v_row->>'coins')::int <> 75 THEN
+    RAISE EXCEPTION 'a card the stored save holds should sell: %', v_row;
+  END IF;
+
+  -- A save with no list of cards in it is no reason to refuse a pack.
+  INSERT INTO public.economy_wallet (user_id, accepted) VALUES (v_odd, '{}');
+  FOREACH v_shape IN ARRAY ARRAY['{}', '{"ownedCards": "7"}', '{"ownedCards": {"7": 1}}', '{"ownedCards": [null, {"a": 1}]}', '[]', 'null']::jsonb[] LOOP
+    v_i := v_i + 1;
+    UPDATE public.economy_wallet SET accepted = v_shape WHERE user_id = v_odd;
+    DELETE FROM public.pack_owned WHERE user_id = v_odd;
+    v_row := pg_temp.open_pack(v_odd, 'repeat-odd-' || v_i);
+    IF v_row->'kept_ids' <> '["8"]'::jsonb THEN
+      RAISE EXCEPTION 'a save of % answered %', v_shape, v_row;
+    END IF;
+  END LOOP;
+
+  -- A full binder takes nothing in, held or not.
+  INSERT INTO public.pack_owned (user_id, card_id)
+  SELECT v_full, id FROM public.pack_catalog WHERE id NOT IN ('1', '8') ORDER BY id LIMIT 36;
+  FOREACH v_id IN ARRAY ARRAY['1', '8'] LOOP
+    PERFORM pg_temp.deal_only(v_id);
+    v_row := pg_temp.open_pack(v_full, 'repeat-full-' || v_id);
+    IF v_row->'kept_ids' <> '[]'::jsonb OR (v_row->>'coins')::int <> 75 THEN
+      RAISE EXCEPTION 'a full binder answered % for card %', v_row, v_id;
+    END IF;
+  END LOOP;
+  SELECT count(*) INTO v_n FROM public.pack_owned WHERE user_id = v_full;
+  IF v_n <> 36 THEN RAISE EXCEPTION 'the full binder grew to %', v_n; END IF;
+
+  UPDATE public.pack_catalog c SET rarity = b.rarity FROM rep_cat_bak b WHERE c.id = b.id;
+  UPDATE public.pack_odds o SET weight = b.weight FROM rep_odds_bak b WHERE o.rarity = b.rarity;
+  DROP TABLE rep_cat_bak;
+  DROP TABLE rep_odds_bak;
+  DELETE FROM auth.users WHERE id IN (v_new, v_saved, v_unwal, v_odd, v_full);
+  RAISE NOTICE 'pack repeat assertions passed';
 END $$;
 SQL
 
@@ -4943,6 +5142,11 @@ BEGIN
   IF v_out->>'ok' IS DISTINCT FROM 'true' OR v_out->'log' IS NULL THEN
     RAISE EXCEPTION 'the owner could not watch (%)', v_out;
   END IF;
+  -- Whose night it is: only its owner can star or share it, so the page draws
+  -- those controls by this and nothing else.
+  IF v_out->'mine' IS DISTINCT FROM 'true'::jsonb THEN
+    RAISE EXCEPTION 'the owner was not told the night is theirs (%)', v_out;
+  END IF;
   SELECT public.replay_share(v_id, 'friends') INTO v_out;
   RESET ROLE;
 
@@ -4952,6 +5156,15 @@ BEGIN
   SELECT public.replay_open(v_id, '') INTO v_out;
   IF v_out->>'ok' IS DISTINCT FROM 'true' THEN
     RAISE EXCEPTION 'the other player could not watch their own brawl (%)', v_out;
+  END IF;
+  IF v_out->'mine' IS DISTINCT FROM 'false'::jsonb THEN
+    RAISE EXCEPTION 'the second seat was told the night is theirs (%)', v_out;
+  END IF;
+  -- The list says it row by row: the star and the share on this one are the
+  -- first seat's.
+  SELECT public.replay_mine() INTO v_out;
+  IF jsonb_array_length(v_out->'rows') <> 1 OR v_out->'rows'->0->'mine' IS DISTINCT FROM 'false'::jsonb THEN
+    RAISE EXCEPTION 'the second seat''s list says the night is theirs, or lacks it (%)', v_out;
   END IF;
   RESET ROLE;
 
@@ -4973,6 +5186,9 @@ BEGIN
   IF v_out->>'ok' IS DISTINCT FROM 'true' THEN
     RAISE EXCEPTION 'a friend could not watch a friends tape (%)', v_out;
   END IF;
+  IF v_out->'mine' IS DISTINCT FROM 'false'::jsonb THEN
+    RAISE EXCEPTION 'a follower was told the night is theirs (%)', v_out;
+  END IF;
   RESET ROLE;
   PERFORM set_config('request.jwt.claims',
     json_build_object('sub', v_stranger::text, 'role', 'authenticated')::text, true);
@@ -4990,6 +5206,11 @@ BEGIN
   v_code := v_out->>'code';
   IF v_code IS NULL THEN RAISE EXCEPTION 'sharing did not mint a code (%)', v_out; END IF;
   SELECT public.replay_star(v_id, true) INTO v_out;
+  SELECT public.replay_mine() INTO v_out;
+  IF jsonb_array_length(v_out->'rows') <> 2
+     OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_out->'rows') AS r(v) WHERE r.v->'mine' IS DISTINCT FROM 'true'::jsonb) THEN
+    RAISE EXCEPTION 'the owner''s list does not say their nights are theirs (%)', v_out;
+  END IF;
   RESET ROLE;
   PERFORM set_config('request.jwt.claims', '', true);
 
@@ -4997,6 +5218,9 @@ BEGIN
   SELECT public.replay_open(NULL, v_code) INTO v_out;
   IF v_out->>'ok' IS DISTINCT FROM 'true' THEN
     RAISE EXCEPTION 'a public link did not open (%)', v_out;
+  END IF;
+  IF v_out->'mine' IS DISTINCT FROM 'false'::jsonb OR v_out->'share_code' IS DISTINCT FROM 'null'::jsonb THEN
+    RAISE EXCEPTION 'a signed-out viewer was told the night is theirs, or its link (%)', v_out;
   END IF;
   SELECT public.replay_open(v_id, '') INTO v_out;
   IF v_out->>'error' IS DISTINCT FROM 'private' THEN
@@ -7261,12 +7485,12 @@ SELECT concat_ws('|',
 SQL
 )
 if [ "$CROSS_ANSWER" != '{"ok": false, "error": "busy"}' ] \
-   || [ "$CROSS_STATE" != "1|0|waiting:-,waiting:-|free" ] \
+   || [ "$CROSS_STATE" != "1|0|left:-,waiting:-|free" ] \
    || ! awk -v t="$CROSS_WAIT" 'BEGIN { exit !(t >= 1.5) }'; then
   echo "    FAIL an invite and a queue pairing sharing a player: answer=$CROSS_ANSWER waited=${CROSS_WAIT}s state=$CROSS_STATE" >&2
   exit 1
 fi
-echo "    ok   a pairing that shared the host waited, was refused, and gave its claim back"
+echo "    ok   a pairing that shared the host waited and was refused; the rival waits again, the host has stood up"
 
 # The sweep for matches with a seat missing never waits on a match somebody
 # else is writing: it takes what is free and leaves the rest for the next
@@ -8602,6 +8826,276 @@ BEGIN
   DELETE FROM public.pvp_queue WHERE user_id = v_a;
 END $$;
 SQL
+
+echo "==> A replayed fight moves the board as the game's own level does"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_u      UUID := 'c0c0c0c0-c0c0-40c0-80c0-c0c0c0c0c0c0';
+  v_ticket UUID;
+  v_json   JSONB;
+  v_exp    INTEGER;
+  v_level  INTEGER;
+  v_row    RECORD;
+  i        INTEGER;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_u) ON CONFLICT DO NOTHING;
+  CREATE TEMP TABLE board_fixture (wins INTEGER, experience INTEGER) ON COMMIT DROP;
+  -- Wins and nothing else, and what the game sends the board after them.
+  -- src/lib/boardLevelSql.test.js works this table out from the store.
+  INSERT INTO board_fixture VALUES
+    (1, 50), (2, 100), (5, 200), (10, 307), (20, 437), (40, 589), (65, 701), (150, 900), (775, 1300);
+  FOR v_row IN SELECT * FROM board_fixture LOOP
+    v_exp := public.board_experience(v_row.wins * 50);
+    IF v_exp <> v_row.experience THEN
+      RAISE EXCEPTION '% wins read as % on the board, not %', v_row.wins, v_exp, v_row.experience;
+    END IF;
+  END LOOP;
+
+  FOR i IN 1..40 LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', v_u::text, 'role', 'authenticated')::text, true);
+    DELETE FROM public.rate_limits WHERE user_id = v_u;
+    UPDATE public.pack_wallet SET win_marked_at = NULL WHERE user_id = v_u;
+    v_ticket := (public.issue_reward_ticket('house', NULL)->>'ticket_id')::uuid;
+    PERFORM public.lock_reward_deal(v_u, v_ticket, '{"player_ids":["1"],"opponent_ids":["2"]}'::jsonb);
+    UPDATE public.reward_tickets SET created_at = pg_catalog.now() - INTERVAL '1 minute' WHERE id = v_ticket;
+    v_json := public.apply_verified_house_reward(v_u, v_ticket, md5(i::text), true, 20, 0);
+    IF v_json->>'won' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'replayed win % was refused: %', i, v_json; END IF;
+    SELECT experience, level INTO v_exp, v_level FROM public.players WHERE user_id = v_u;
+    IF EXISTS (SELECT 1 FROM board_fixture f WHERE f.wins = i AND (f.experience <> v_exp OR 1 + f.experience / 100 <> v_level)) THEN
+      RAISE EXCEPTION 'after % replayed wins the board reads % at level %', i, v_exp, v_level;
+    END IF;
+  END LOOP;
+
+  -- The accepted save is as far as the client's own number is believed.
+  DELETE FROM public.rate_limits WHERE user_id = v_u;
+  PERFORM public.sync_player_level(100, 9999);
+  SELECT experience INTO v_exp FROM public.players WHERE user_id = v_u;
+  IF v_exp <> 589 THEN RAISE EXCEPTION 'a client climbed past its replayed fights, to %', v_exp; END IF;
+  RAISE NOTICE 'board level assertions passed';
+END $$;
+SQL
+
+echo "==> A stool nobody sits on is given up, and an invite gives up both (20261228130000, 130100)"
+{
+  printf '%s\n' "$BRAWL_BODY_FN"
+  cat <<'SQL'
+DO $$
+DECLARE
+  v_a    UUID := pg_catalog.gen_random_uuid();
+  v_b    UUID := pg_catalog.gen_random_uuid();
+  v_c    UUID := pg_catalog.gen_random_uuid();
+  v_d    UUID := pg_catalog.gen_random_uuid();
+  v_m    UUID[] := ARRAY[]::UUID[];
+  v_i    INTEGER;
+  v_out  JSONB;
+  v_seen TIMESTAMPTZ;
+  v_role TEXT;
+  v_fn   TEXT;
+  v_plan TEXT := '';
+  v_line TEXT;
+  v_deck CONSTANT INTEGER[] := ARRAY[1,2,3,4,5,6,7,8,9,10];
+BEGIN
+  FOR v_i IN 1..4 LOOP
+    v_m := v_m || pg_catalog.gen_random_uuid();
+  END LOOP;
+  INSERT INTO auth.users (id) VALUES (v_a), (v_b), (v_c), (v_d);
+  DELETE FROM public.pvp_queue;
+
+  FOREACH v_fn IN ARRAY ARRAY[
+    'public.pvp_enqueue(uuid,integer[],integer,text)',
+    'public.pvp_queue_peek(uuid)',
+    'public.pvp_claim_pairs(integer)',
+    'public.pvp_open_direct(jsonb)'
+  ] LOOP
+    IF NOT (SELECT prosecdef AND proconfig @> ARRAY['search_path=""'] FROM pg_proc WHERE oid = v_fn::regprocedure) THEN
+      RAISE EXCEPTION '% must be SECURITY DEFINER with an empty search_path', v_fn;
+    END IF;
+    IF NOT has_function_privilege('service_role', v_fn, 'EXECUTE') THEN
+      RAISE EXCEPTION 'service_role cannot EXECUTE %', v_fn;
+    END IF;
+    FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+      IF has_function_privilege(v_role, v_fn, 'EXECUTE') THEN
+        RAISE EXCEPTION '% can EXECUTE %', v_role, v_fn;
+      END IF;
+    END LOOP;
+  END LOOP;
+  -- PostgREST opens a read-only transaction for anything less.
+  IF (SELECT provolatile FROM pg_proc WHERE oid = 'public.pvp_queue_peek(uuid)'::regprocedure) <> 'v' THEN
+    RAISE EXCEPTION 'pvp_queue_peek writes, so it must be VOLATILE';
+  END IF;
+
+  -- An empty chair: A closed the page six minutes ago. It is not a reason to
+  -- run the minute, the next player to join is not seated opposite it, and it
+  -- is cleared away.
+  PERFORM public.pvp_enqueue(v_a, v_deck, 1000, 'Gone A');
+  UPDATE public.pvp_queue SET seen_at = pg_catalog.now() - INTERVAL '6 minutes' WHERE user_id = v_a;
+  IF private.pvp_timeout_due() THEN
+    RAISE EXCEPTION 'a stool unseen for six minutes made the minute due';
+  END IF;
+  PERFORM public.pvp_enqueue(v_b, v_deck, 1000, 'Here B');
+  IF NOT private.pvp_timeout_due() THEN
+    RAISE EXCEPTION 'a stool just taken did not make the minute due';
+  END IF;
+  v_out := public.pvp_claim_pairs(20);
+  IF v_out <> '[]'::jsonb THEN
+    RAISE EXCEPTION 'a player was paired with an empty chair: %', v_out;
+  END IF;
+  IF (SELECT status FROM public.pvp_queue WHERE user_id = v_a) <> 'left'
+     OR (SELECT status FROM public.pvp_queue WHERE user_id = v_b) <> 'waiting' THEN
+    RAISE EXCEPTION 'the empty chair was not cleared, or the player beside it was';
+  END IF;
+  IF public.pvp_queue_peek(v_a)->>'status' <> 'left' THEN
+    RAISE EXCEPTION 'a player whose stool went was not told: %', public.pvp_queue_peek(v_a);
+  END IF;
+
+  -- A stool taken again is a new one, whatever the old row said.
+  PERFORM public.pvp_enqueue(v_a, v_deck, 1000, 'Back A');
+  IF (SELECT status = 'waiting' AND seen_at >= pg_catalog.now() FROM public.pvp_queue WHERE user_id = v_a) IS NOT TRUE THEN
+    RAISE EXCEPTION 'taking a stool again kept the old stamp';
+  END IF;
+
+  -- A hidden tab asks about once a minute, and a browser may be late: four
+  -- minutes of silence is still somebody sitting there. Both are paired.
+  UPDATE public.pvp_queue SET seen_at = pg_catalog.now() - INTERVAL '4 minutes' WHERE user_id IN (v_a, v_b);
+  IF NOT private.pvp_timeout_due() THEN
+    RAISE EXCEPTION 'two hidden tabs did not make the minute due';
+  END IF;
+  v_out := public.pvp_claim_pairs(20);
+  IF pg_catalog.jsonb_array_length(v_out) <> 1 THEN
+    RAISE EXCEPTION 'two hidden tabs were not paired: %', v_out;
+  END IF;
+
+  -- A leave that arrives once a rival is sitting down changes nothing, and
+  -- neither does one that arrives when the match is on.
+  PERFORM public.pvp_leave_queue(v_a);
+  IF (SELECT status FROM public.pvp_queue WHERE user_id = v_a) <> 'claimed' THEN
+    RAISE EXCEPTION 'a late leave broke a claim';
+  END IF;
+  v_out := public.pvp_open_match(pg_temp.brawl_body(v_m[1], v_a, v_b, NULL, (v_out->0->>'token')::uuid));
+  IF (v_out->>'ok')::boolean IS NOT TRUE THEN
+    RAISE EXCEPTION 'the claimed pair did not open: %', v_out;
+  END IF;
+  PERFORM public.pvp_leave_queue(v_a);
+  IF (SELECT status FROM public.pvp_matches WHERE id = v_m[1]) <> 'active'
+     OR public.pvp_busy(v_a) IS DISTINCT FROM v_m[1]
+     OR public.pvp_queue_peek(v_a)->>'status' <> 'active' THEN
+    RAISE EXCEPTION 'a late leave touched a match that had started';
+  END IF;
+  UPDATE public.pvp_matches SET status = 'finished' WHERE id = v_m[1];
+
+  -- Asking is what keeps the stool, and it does not write on every poll.
+  DELETE FROM public.pvp_queue;
+  PERFORM public.pvp_enqueue(v_a, v_deck, 1000, 'Here A');
+  UPDATE public.pvp_queue SET seen_at = pg_catalog.now() - INTERVAL '4 minutes' WHERE user_id = v_a;
+  v_out := public.pvp_queue_peek(v_a);
+  IF v_out->>'status' <> 'waiting' OR v_out ? 'seen_at' THEN
+    RAISE EXCEPTION 'the poll changed its answer: %', v_out;
+  END IF;
+  IF (SELECT seen_at FROM public.pvp_queue WHERE user_id = v_a) IS DISTINCT FROM pg_catalog.now() THEN
+    RAISE EXCEPTION 'a status poll did not refresh the stool';
+  END IF;
+  v_seen := pg_catalog.now() - INTERVAL '10 seconds';
+  UPDATE public.pvp_queue SET seen_at = v_seen WHERE user_id = v_a;
+  PERFORM public.pvp_queue_peek(v_a);
+  IF (SELECT seen_at FROM public.pvp_queue WHERE user_id = v_a) <> v_seen THEN
+    RAISE EXCEPTION 'every poll wrote to the queue';
+  END IF;
+
+  -- The due check still reads the index of waiting stools.
+  PERFORM set_config('enable_seqscan', 'off', true);
+  FOR v_line IN EXECUTE $explain$
+    EXPLAIN SELECT EXISTS (
+      SELECT 1 FROM public.pvp_queue
+      WHERE status = 'waiting' AND seen_at >= pg_catalog.now() - INTERVAL '5 minutes'
+    )
+  $explain$
+  LOOP
+    v_plan := v_plan || v_line || E'\n';
+  END LOOP;
+  PERFORM set_config('enable_seqscan', 'on', true);
+  IF v_plan NOT LIKE '%pvp_queue_waiting_idx%' THEN
+    RAISE EXCEPTION 'the waiting check did not use pvp_queue_waiting_idx: %', v_plan;
+  END IF;
+
+  -- An invite. A is still on a stool, and so is the friend who takes A's
+  -- invite up. An opening that is refused leaves both where they are.
+  PERFORM public.pvp_enqueue(v_c, v_deck, 1000, 'Friend C');
+  INSERT INTO public.pvp_invites (code, host_id, deck, rating, display_name, kind, rules, status) VALUES
+    ('STOOLINV1', v_a, v_deck, 1000, 'Host A', 'friend', '{}'::jsonb, 'cancelled'),
+    ('STOOLINV2', v_a, v_deck, 1000, 'Host A', 'friend', '{}'::jsonb, 'open');
+  v_out := public.pvp_open_direct(pg_temp.brawl_body(v_m[2], v_a, v_c, 'STOOLINV1'));
+  IF v_out->>'error' IS DISTINCT FROM 'taken'
+     OR (SELECT count(*) FROM public.pvp_queue WHERE user_id IN (v_a, v_c) AND status = 'waiting') <> 2 THEN
+    RAISE EXCEPTION 'a refused invite cost a player their stool: %', v_out;
+  END IF;
+  -- C's stool has been claimed for somebody else in the meantime.
+  UPDATE public.pvp_queue
+  SET status = 'claimed', claim_token = pg_catalog.gen_random_uuid(), claimed_at = pg_catalog.now()
+  WHERE user_id = v_c;
+  v_out := public.pvp_open_direct(pg_temp.brawl_body(v_m[2], v_a, v_c, 'STOOLINV2'));
+  IF v_out IS DISTINCT FROM pg_catalog.jsonb_build_object('ok', true, 'match_id', v_m[2], 'spent', true) THEN
+    RAISE EXCEPTION 'the invite did not open: %', v_out;
+  END IF;
+  IF (SELECT count(*) FROM public.pvp_queue
+      WHERE user_id IN (v_a, v_c) AND status = 'left' AND claim_token IS NULL AND claimed_at IS NULL) <> 2 THEN
+    RAISE EXCEPTION 'sitting down to an invite left a stool in the queue';
+  END IF;
+  -- The brawl ends with a stranger waiting. Nobody asked for another match.
+  UPDATE public.pvp_matches SET status = 'finished' WHERE id = v_m[2];
+  PERFORM public.pvp_enqueue(v_d, v_deck, 1000, 'Stranger D');
+  v_out := public.pvp_claim_pairs(20);
+  IF v_out <> '[]'::jsonb THEN
+    RAISE EXCEPTION 'a brawl with a friend ran on into a rated match with a stranger: %', v_out;
+  END IF;
+
+  DELETE FROM public.pvp_matches WHERE id = ANY (v_m);
+  DELETE FROM auth.users WHERE id IN (v_a, v_b, v_c, v_d);
+  RAISE NOTICE 'stool assertions passed';
+END $$;
+SQL
+} | "${PSQL[@]}"
+
+# PostgREST with yesterday's schema cache still calls the peek as STABLE, in a
+# read-only transaction. It has to answer as before and leave the stamp alone.
+"${PSQL[@]}" <<SQL
+INSERT INTO auth.users (id) VALUES ('$BR_A'), ('$BR_B') ON CONFLICT DO NOTHING;
+DELETE FROM public.pvp_queue;
+INSERT INTO public.pvp_queue (user_id, deck, rating, display_name, seen_at)
+VALUES ('$BR_A', ARRAY[1,2,3,4,5,6,7,8,9,10], 1000, 'Host A', now() - INTERVAL '1 minute');
+SQL
+READ_ONLY_PEEK=$("${PSQL[@]}" -tA -c "BEGIN READ ONLY; SELECT public.pvp_queue_peek('$BR_A')->>'status'; COMMIT;")
+if [ "$READ_ONLY_PEEK" != "waiting" ]; then
+  echo "    FAIL the peek in a read-only transaction answered: $READ_ONLY_PEEK" >&2
+  exit 1
+fi
+
+# A join sent while an invite is seating the same player. It waits, and finds
+# the match, instead of leaving a stool behind under it.
+"${PSQL[@]}" >/dev/null <<SQL &
+SET application_name = 'stool-invite-holder';
+$BRAWL_BODY_FN
+BEGIN;
+SELECT public.pvp_open_direct(pg_temp.brawl_body('$BR_M1', '$BR_A', '$BR_B', NULL));
+SELECT pg_sleep(4);
+COMMIT;
+SQL
+STOOL_HOLDER=$!
+wait_for_holder stool-invite-holder || { wait "$STOOL_HOLDER" || true; exit 1; }
+STOOL_RACE=$(timed_psql "SELECT public.pvp_enqueue('$BR_A', ARRAY[1,2,3,4,5,6,7,8,9,10], 1000, 'Host A')->>'status';")
+wait "$STOOL_HOLDER"
+STOOL_WAIT=${STOOL_RACE%%|*}
+STOOL_STATE=$("${PSQL[@]}" -tA -c "SELECT status FROM public.pvp_queue WHERE user_id = '$BR_A';")
+if [ "${STOOL_RACE#*|}" != "active" ] || [ "$STOOL_STATE" != "left" ] \
+   || ! awk -v t="$STOOL_WAIT" 'BEGIN { exit !(t >= 1.5) }'; then
+  echo "    FAIL a join during an invite's opening: answer=${STOOL_RACE#*|} waited=${STOOL_WAIT}s stool=$STOOL_STATE" >&2
+  exit 1
+fi
+"${PSQL[@]}" <<SQL
+DELETE FROM public.pvp_matches WHERE id = '$BR_M1';
+DELETE FROM auth.users WHERE id IN ('$BR_A', '$BR_B');
+SQL
+echo "    ok   a join sent during an invite's opening waited and found the match"
 
 echo "==> Migrations apply cleanly and the security properties hold"
 

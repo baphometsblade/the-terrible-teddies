@@ -8,7 +8,7 @@ import { DAILY_POOL, WEEKLY_POOL, ALL_CLEAR_BONUS, getDailyChallenges, rewardWor
 import { ONE_MORE } from '../src/lib/oneMoreLines.js';
 import { getCurrentSeason } from '../src/utils/season.js';
 import { QUIPS } from '../src/utils/teddyTalk.js';
-import { RESULT_TITLES, RESULT_SUBLINES } from '../src/utils/resultLines.js';
+import { resultLines } from '../src/utils/resultLines.js';
 import { RECEIPT_FOOTERS } from '../src/lib/houseLines.js';
 
 // axe against what this spec adds that the a11y spec never opens: the result
@@ -266,6 +266,7 @@ test.describe('with a mouse and a keyboard', () => {
   // place, and the board's own I key stopped answering until a Tab.
   test('the focus moves on after a keyboard play, End Turn, Cancel and an attack, never to the page', async ({ page }) => {
     await seed(page, { currentDeck: [4, 4, 4, 4, 4, 4] });
+    await slowOpener(page); // Barry has to live through Chuck's first turn
     await page.reload();
     await toBattle(page);
     const barry = page.getByRole('button', { name: 'Play Bar-Fight Barry' });
@@ -448,6 +449,8 @@ test.describe('with a mouse and a keyboard', () => {
       todayBattles: d2.target - 1,
       dailyStatsDate: day.toDateString(),
       weeklyStatsDate: weekKeyOf(day),
+      // Signed in already that day, or Daily Rewards opens over the board.
+      lastLoginDate: day.toDateString(),
       claimedChallenges: [...DAILY_POOL, ...WEEKLY_POOL].map((c) => c.id).filter((id) => id !== d2.id)
         .concat([ALL_CLEAR_BONUS.daily.key, ALL_CLEAR_BONUS.weekly.key]),
     });
@@ -1353,9 +1356,15 @@ test.describe('the Tab', () => {
       subline: panel.locator('h2 + p'),
       footer: panel.locator('[data-bar-tab] p').last(),
     };
+    // Chuck's fights, and a ladder fight against the widest name a headline
+    // takes and the longest there are: 24 characters, in words and in one
+    // piece. The last has to be broken across lines, and may take a third.
+    const unbroken = 'W'.repeat(24);
+    const sides = [null, 'W'.repeat(9), 'Sir Reginald Fluffington', unbroken]
+      .flatMap((rival) => [resultLines(true, rival), resultLines(false, rival)]);
     const lists = {
-      title: [...RESULT_TITLES.win, ...RESULT_TITLES.loss],
-      subline: [...RESULT_SUBLINES.win, ...RESULT_SUBLINES.loss],
+      title: sides.flatMap((side) => side.titles),
+      subline: sides.flatMap((side) => side.sublines),
       footer: RECEIPT_FOOTERS,
     };
     for (const [slot, texts] of Object.entries(lists)) {
@@ -1368,7 +1377,7 @@ test.describe('the Tab', () => {
             overflow: el.scrollWidth - el.clientWidth,
           };
         }, text);
-        expect(m.lines, `${slot} "${text}" runs to ${m.lines} lines`).toBeLessThanOrEqual(2);
+        expect(m.lines, `${slot} "${text}" runs to ${m.lines} lines`).toBeLessThanOrEqual(text.includes(unbroken) ? 3 : 2);
         expect(m.overflow, `${slot} "${text}" is wider than its slot`).toBeLessThanOrEqual(1);
       }
     }
@@ -1430,11 +1439,14 @@ test.describe('last call', () => {
   };
 
   // The player does nothing but end turns. With Math.random pinned, Chuck's
-  // crew is fixed, and it hits for a few points a round, so the health walks
-  // down 30, 30, 26, 22 ... and lands in the last-call range (1-5) before it
-  // reaches 0. (A crew that skipped the range would fail the test by name.)
+  // crew is fixed, and it hits for a point a round until the empty deck joins
+  // in, so the health walks down 30, 30, 29, 28 ... 15, 10, 4: into the
+  // last-call range (1-5) on the player's own draw, with a turn left to stand
+  // in it. (A crew that skipped the range would fail the test by name. At 0.5
+  // the draw after the one that lit the room ends the fight, before Chuck has
+  // opened his mouth.)
   const startFight = async (page) => {
-    await page.addInitScript(() => { Math.random = () => 0.5; });
+    await page.addInitScript(() => { Math.random = () => 0.3; });
     await page.clock.install({ time: T0 });
     await bootToMainMenu(page);
     await page.getByRole('button', { name: 'Battle', exact: true }).click();

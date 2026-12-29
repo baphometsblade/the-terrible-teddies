@@ -526,6 +526,18 @@ test.describe('a toast over a dialog', () => {
             };
           }), { message: `${row.name}'s toast over ${name}`, timeout: 5000 }).toEqual({ title: 1, description: 2, rankLine: 1 });
           await expect.poll(async () => controlsUnder(dialog, await toast.boundingBox()), { message: `the ${row.name} toast covers ${name}'s controls`, timeout: 5000 }).toEqual([]);
+          // Below lg Player Stats' tabs come up when its profile scrolls away
+          // (on a screen under 600px the scrim scrolls the whole panel).
+          if (name === 'Player stats' && viewport.width < 1024 && viewport.height >= 600) {
+            const scroller = dialog.locator('[data-stats-scroll]');
+            await scroller.evaluate((el) => el.scrollTo(0, 600));
+            await expect(dialog.locator('[data-stats-name]')).toBeVisible();
+            await expect.poll(async () => {
+              const [over, tab] = [await toast.boundingBox(), await dialog.locator('[data-tab="stats"]').boundingBox()];
+              return tab.y - (over.y + over.height);
+            }, { message: `the ${row.name} toast covers the pinned tabs`, timeout: 5000 }).toBeGreaterThanOrEqual(0);
+            await scroller.evaluate((el) => el.scrollTo(0, 0));
+          }
           await page.evaluate(async () => (await import('/src/components/ui/use-toast.js')).resetToasts());
         }
         await page.keyboard.press('Escape');
@@ -753,6 +765,71 @@ test.describe('player stats', () => {
       // opened the list can still be reached under all thirty of them.
       await dialog.getByRole('button', { name: 'Show the last 10' }).click();
       await expect(dialog.locator('[data-fight]')).toHaveCount(10);
+    });
+  }
+
+  // The avatar, the name, the rank, the bar and the wallet stayed put while the
+  // rest scrolled, so on a small phone every fight and all the achievements were
+  // read through the bottom half of the screen. They scroll away now, and the
+  // tabs stop under Close, clear of the corner a toast takes over a dialog.
+  for (const [width, height] of [[320, 640], [360, 740], [390, 844]]) {
+    test(`the profile scrolls away and the tabs and Close stay, at ${width}x${height}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await bootToMainMenu(page);
+      await seed(page, { completedAchievements: ACHIEVEMENT_IDS.slice(0, 12), fightLog: FIGHTS });
+      await page.getByLabel('View player stats').click();
+      const dialog = page.getByRole('dialog', { name: 'Player stats' });
+      await expect(dialog).toBeVisible(SLOW);
+      await dialog.locator('[data-tab="achievements"]').click();
+      const list = dialog.getByRole('region', { name: 'Achievements' });
+      await expect(list).toBeVisible();
+      const well = dialog.locator('[data-tab="achievements"]').locator('..');
+      const wide = await well.boundingBox();
+      await page.mouse.move(width / 2, height - 120);
+      await page.mouse.wheel(0, 900);
+      await expect.poll(async () => { const b = await well.boundingBox(); return b.y + b.height; }, { message: 'the list starts this far down' })
+        .toBeLessThan(160);
+      // What is read is the list, from right under the tabs to the bottom.
+      const reads = await list.evaluate((region, ys) => ys.map((y) => region.contains(document.elementFromPoint(window.innerWidth / 2, y))), [165, height / 2, height - 60]);
+      expect(reads).toEqual([true, true, true]);
+      // Close and the tabs are whole and clear of each other, and the row
+      // beside Close says whose file it is.
+      const close = await dialog.getByRole('button', { name: 'Close stats' }).boundingBox();
+      const tabs = await well.boundingBox();
+      expect(close.y).toBeGreaterThanOrEqual(0);
+      expect(tabs.y, 'the tabs run under Close').toBeGreaterThanOrEqual(close.y + close.height);
+      expect(tabs.width).toBeCloseTo(wide.width, 0);
+      await expect(dialog.locator('[data-stats-name]')).toBeVisible();
+      // The other tab opens at its own top, still under the pinned tabs.
+      await dialog.locator('[data-tab="stats"]').click();
+      const slate = await dialog.locator('[data-slate]').boundingBox();
+      expect(slate.y, 'the other tab opens part way down').toBeGreaterThanOrEqual(tabs.y + tabs.height - 1);
+      expect(slate.y).toBeLessThan(tabs.y + tabs.height + 80);
+      // Nothing in the list draws over the pinned rows as it passes under them:
+      // a card's badges carry a z-index of their own.
+      const through = await dialog.locator('[data-stats-scroll]').evaluate(async (scroller) => {
+        const list = scroller.querySelector('[role="region"]');
+        const found = [];
+        const { left, top } = scroller.getBoundingClientRect();
+        for (let step = 0; step < 60; step += 1) {
+          await new Promise((done) => { requestAnimationFrame(done); });
+          for (let dy = 4; dy < 130; dy += 9) {
+            for (let dx = 8; dx < scroller.clientWidth; dx += 12) {
+              const hit = document.elementFromPoint(left + dx, top + dy);
+              if (list.contains(hit)) found.push(`${hit.tagName} ${hit.textContent.trim().slice(0, 20)}`);
+            }
+          }
+          scroller.scrollTop += 10;
+        }
+        return [...new Set(found)];
+      });
+      expect(through, 'the list draws over the pinned tabs').toEqual([]);
+      // Back at the top everything is where it was.
+      await page.mouse.move(width / 2, height - 120);
+      await page.mouse.wheel(0, -4000);
+      await expect(dialog.getByRole('button', { name: 'Edit player name' })).toBeInViewport({ ratio: 1 });
+      await expect(dialog.locator('[data-stats-name]')).toHaveCount(0);
+      expect((await well.boundingBox()).y).toBeCloseTo(wide.y, 0);
     });
   }
 

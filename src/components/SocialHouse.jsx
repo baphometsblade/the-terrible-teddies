@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Swords, Trophy, Link2, Share2, Download, EyeOff } from 'lucide-react';
 import { useDialog } from '@/hooks/useDialog';
@@ -20,6 +20,7 @@ import SocialRoom from './SocialRoom';
 import {
   CARD_W, CARD_H, victorySpec, drawVictoryCard, canvasBlob, shareOrCopy, saveBlob, copyText, SHARE_NOTES,
 } from '@/lib/social/victoryCard';
+import { shareInk } from '@/lib/social/shareFrame';
 import { trackProduct } from '@/lib/productEvents';
 
 const knownNow = () => new Set(collectiblePool(ALL_CARDS).map((card) => card.id));
@@ -47,6 +48,8 @@ const PULL_UNAVAILABLE = 'This server cannot take a deck down yet. Yours is stil
 const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '', receipt = null, onReceiptShown }) => {
   const dialogRef = useDialog(onClose);
   const bodyRef = useRef(null);
+  const lineRef = useRef(null);
+  const lineHeight = useRef(0);
   // The card's canvas, held in state: it exists only on the card's tab, so
   // a trip to another tab, or a ladder opened on Brawls or in the room, puts
   // up a new, blank one, and the card is drawn whenever one appears.
@@ -55,6 +58,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
   // The card as a file, made when it is drawn, so Share can open the sheet
   // while the browser still counts the tap as the player's gesture.
   const blobRef = useRef(null);
+  const paintRef = useRef(null);
   const [tab, setTab] = useState(initialCode ? 'brawl' : (initialTab || 'card'));
   const [mine, setMine] = useState(null);
   const [week, setWeek] = useState([]);
@@ -102,7 +106,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
 
   // What came of the last brawl: its receipt, or that it was over before it
   // was sat down to again.
-  const receiptUp = !loading && !notice && Boolean(receipt?.ok || receipt?.reason === 'closed');
+  const receiptUp = !loading && Boolean(receipt?.ok || receipt?.reason === 'closed');
   // It is on screen, so closing the ladder may forget it
   // (useSocialDialog). Until the counting is done it is not.
   useEffect(() => {
@@ -112,6 +116,15 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
   useEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
   }, [tab, rival]);
+
+  // The line above the panel takes its room off the panel's top. A player who
+  // has scrolled is pressing something further down, and it stays where it is.
+  useLayoutEffect(() => {
+    const height = lineRef.current?.offsetHeight ?? 0;
+    const moved = height - lineHeight.current;
+    lineHeight.current = height;
+    if (moved && bodyRef.current?.scrollTop > 0) bodyRef.current.scrollTop += moved;
+  }, [notice, loading]);
 
   // A dare link fills in the code and opens on Brawls; a pasted code is typed
   // there. Either way the player is shown who they are about to fight. The
@@ -141,6 +154,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
   useEffect(() => {
     specRef.current = null;
     blobRef.current = null;
+    paintRef.current = null;
     if (!canvas || !mine || mine.ok === false) return undefined;
     // With a deck on the bar the card carries the dare to fight it;
     // without one, the front door (victorySpec).
@@ -158,11 +172,15 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
     canvas.setAttribute('aria-label', spec.aria);
     const ctx = canvas.getContext('2d');
     if (!ctx) return undefined;
-    drawVictoryCard(ctx, spec);
     let dead = false;
-    canvasBlob(canvas).then((blob) => {
+    // The type and the bear first (shareFrame.js). A press that comes before
+    // they do waits for the picture rather than sending an empty one.
+    paintRef.current = shareInk(spec).then(async (bear) => {
+      if (dead || !drawVictoryCard(ctx, spec, bear)) return null;
+      const blob = await canvasBlob(canvas);
       if (!dead) blobRef.current = blob;
-    });
+      return blob;
+    }).catch(() => null);
     return () => { dead = true; };
   }, [canvas, mine, receipt]);
 
@@ -185,6 +203,13 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
   const disarmPull = () => {
     clearTimeout(pullTimer.current);
     setPulling(false);
+  };
+
+  const openTab = (id) => {
+    disarmPull();
+    setNotice(null);
+    setTab(id);
+    setRival(null);
   };
 
   const run = async (work) => {
@@ -274,13 +299,23 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
     await refresh();
   });
 
+  // The card as it stands, with its picture. A standing or a receipt that comes
+  // in while a press waits draws the card again, and that one is waited for.
+  const cardAsDrawn = async () => {
+    let work;
+    do {
+      work = paintRef.current;
+      await work;
+    } while (work !== paintRef.current);
+    return { spec: specRef.current, blob: blobRef.current };
+  };
+
   // The sheet when the browser has one; without, the card's line and its
   // link are copied (shareOrCopy), and only when that fails too is the image
   // saved instead. Counted (with consent) as a ladder share: how it went,
   // never the words.
   const onShare = () => run(async () => {
-    const spec = specRef.current;
-    const blob = blobRef.current || await canvasBlob(canvas);
+    const { spec, blob } = await cardAsDrawn();
     if (!spec || !blob) { setNotice('The card could not be drawn.'); return; }
     const how = await shareOrCopy(blob, spec);
     trackProduct('share', { surface: 'ladder', outcome: how });
@@ -294,8 +329,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
   });
 
   const onSave = () => run(async () => {
-    const spec = specRef.current;
-    const blob = await canvasBlob(canvas);
+    const { spec, blob } = await cardAsDrawn();
     if (!spec || !blob) { setNotice('The card could not be drawn.'); return; }
     saveBlob(blob, spec.fileName);
     setNotice('Press and hold the card if it did not save.');
@@ -344,7 +378,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
         initial={{ opacity: 0, y: 24 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-        className="relative my-auto flex w-full max-w-2xl flex-col overflow-hidden rounded-2xl dialog-panel [@media(min-height:600px)]:max-h-[calc(100dvh-1.5rem)] sm:[@media(min-height:600px)]:max-h-[calc(100dvh-3rem)]"
+        className="relative my-auto flex w-full max-w-2xl flex-col overflow-hidden rounded-2xl dialog-panel [@media(max-height:599px)]:overflow-clip [@media(min-height:600px)]:max-h-[calc(100dvh-1.5rem)] sm:[@media(min-height:600px)]:max-h-[calc(100dvh-3rem)]"
       >
         <div className="relative flex items-center gap-3 px-4 pb-3 pt-4 sm:px-6 sm:pt-5">
           <Medallion icon={Swords} />
@@ -367,13 +401,29 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
               aria-label={item.name}
               aria-selected={tab === item.id}
               aria-controls={`ladder-panel-${item.id}`}
-              onClick={() => { setTab(item.id); setRival(null); }}
+              onClick={() => openTab(item.id)}
               className={`h-11 rounded-lg text-sm font-bold ${tab === item.id ? 'seg-on' : 'seg-off'} ${FOCUS_OUTLINE}`}
             >
               <span className="sm:hidden">{item.label}</span>
               <span className="hidden sm:inline">{item.name}</span>
             </button>
           ))}
+        </div>
+
+        {/* What the last press came to, on every tab. Not in the panel: up there
+            it was at the top of three phones' worth of room, and each button
+            below answered out of sight. On a screen too short for the panel to
+            scroll by itself the whole dialog does, and the line stays with it. */}
+        <div
+          ref={lineRef}
+          role="status"
+          className="sticky top-[max(0.5rem,env(safe-area-inset-top))] z-10 px-4 text-sm sm:px-6"
+        >
+          {(loading || notice) && (
+            <p className="mb-3 break-words rounded-xl border border-white/10 bg-night-950 px-3 py-2 text-plush-100">
+              {loading ? 'Counting who went home.' : notice}
+            </p>
+          )}
         </div>
 
         <div
@@ -384,8 +434,6 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
           className="relative min-h-0 flex-1 overflow-y-auto px-4 pb-6 sm:px-6"
         >
           <div role="status" className="mb-3 text-sm text-plush-200">
-            {loading && <p>Counting who went home.</p>}
-            {!loading && notice && <p>{notice}</p>}
             {receiptUp && !receipt.ok && <p>{reasonText(receipt)}</p>}
             {receiptUp && receipt.ok && (
               <div>
@@ -524,7 +572,7 @@ const SocialHouse = ({ onClose, onStartBrawl, initialCode = '', initialTab = '',
           )}
 
           {!loading && !unavailable && tab === 'room' && (
-            <SocialRoom onStartBrawl={onStartBrawl} />
+            <SocialRoom onStartBrawl={onStartBrawl} setNotice={setNotice} />
           )}
 
           {!loading && !unavailable && tab === 'brawl' && (

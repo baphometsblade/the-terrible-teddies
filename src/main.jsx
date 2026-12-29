@@ -15,7 +15,7 @@ import { legalKind } from './lib/legalRoutes'
 import { detectAvif } from './lib/preloadArt'
 import { lazyRetry } from './lib/lazyRetry'
 
-// The account client and the game. Fetched by DoorGate when the door is up,
+// The account client and the game. Fetched by DoorGate once the door is here,
 // or at once for a device that has already passed — not on the public landing.
 const GameShell = lazyRetry(() => import('./components/GameShell'), { patient: true })
 

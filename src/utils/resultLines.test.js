@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { RESULT_TITLES, RESULT_SUBLINES, pickResultCopy } from './resultLines';
+import { RESULT_TITLES, RESULT_SUBLINES, pickResultCopy, resultLines } from './resultLines';
 import { RECEIPT_FOOTERS } from '@/lib/houseLines';
 import { OPPONENT_NAME } from './teddyTalk';
 
@@ -78,5 +78,49 @@ describe('pickResultCopy', () => {
     expect(RESULT_SUBLINES.win).toContain(pickResultCopy(true, loss).subline);
     expect(RESULT_SUBLINES.win).toContain(pickResultCopy(true, null).subline);
     expect(RESULT_SUBLINES.win).toContain(pickResultCopy(true, {}).subline);
+  });
+});
+
+// A ladder fight is against somebody's saved deck. Chuck never sat down.
+describe('the result of a ladder fight', () => {
+  const NOT_THERE = new RegExp(`\\b(${OPPONENT_NAME}|he|him|his)\\b`, 'i');
+
+  // 24 characters is as long as a name on the ladder gets (safeName).
+  it.each([['Ada'], ['W'.repeat(24)]])('is about %s or the deck, and fits the panel', (rival) => {
+    for (const won of [true, false]) {
+      const { titles, sublines } = resultLines(won, rival);
+      for (const [list, max] of [[titles, TITLE_MAX], [sublines, SUBLINE_MAX]]) {
+        expect(list.length).toBeGreaterThanOrEqual(2);
+        expect(new Set(list).size).toBe(list.length);
+        for (const line of list) {
+          expect(line, line).not.toMatch(NOT_THERE);
+          expect(line, line).not.toMatch(/[{}]/);
+          expect(line.length, `"${line}" is ${line.length}`).toBeLessThanOrEqual(max);
+        }
+      }
+      expect(sublines.some((line) => line.includes(rival))).toBe(true);
+      // A short name makes the headline too; a long one would take a third line.
+      expect(titles.some((line) => line.includes(rival))).toBe(rival === 'Ada');
+    }
+  });
+
+  it('is picked from those lines, and never twice running', () => {
+    for (const won of [true, false]) {
+      const { titles, sublines } = resultLines(won, 'Ada');
+      let last = null;
+      for (let i = 0; i < 60; i++) {
+        const next = pickResultCopy(won, last, 'Ada');
+        expect(titles).toContain(next.title);
+        expect(sublines).toContain(next.subline);
+        expect(next.title).not.toBe(last?.title);
+        expect(next.subline).not.toBe(last?.subline);
+        last = next;
+      }
+    }
+  });
+
+  it("leaves Chuck's own fights to Chuck", () => {
+    expect(resultLines(true)).toEqual({ titles: RESULT_TITLES.win, sublines: RESULT_SUBLINES.win });
+    expect(resultLines(false, null)).toEqual({ titles: RESULT_TITLES.loss, sublines: RESULT_SUBLINES.loss });
   });
 });

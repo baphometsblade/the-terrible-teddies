@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { LEADERBOARD_COPY, YOU_LINES } from '@/lib/leaderboardLines';
+import { LEADERBOARD_COPY, LEADERBOARD_ERRORS, YOU_LINES } from '@/lib/leaderboardLines';
 
 // The backend. `rows`: the old leaderboard view (wins order, no rank).
 // `rankedRows`: leaderboard_trophies, or null where the migration has not
@@ -12,6 +12,9 @@ import { LEADERBOARD_COPY, YOU_LINES } from '@/lib/leaderboardLines';
 let rows = [];
 let rankedRows = null;
 let rankAnswer = null;
+// What the whole board answers instead: an answer with an error in it, or an
+// Error the request itself dies of.
+let refusal = null;
 const missing = (code) => ({ data: null, error: { code, message: 'Could not find it in the schema cache' }, status: 404 });
 vi.mock('../lib/supabase', () => ({
   supabase: {
@@ -23,7 +26,10 @@ vi.mock('../lib/supabase', () => ({
           }
           return { data: rows.slice(0, n), error: null, status: 200 };
         };
-        const query = { order: () => query, limit: (n) => Promise.resolve(answer(n)) };
+        const query = {
+          order: () => query,
+          limit: (n) => (refusal instanceof Error ? Promise.reject(refusal) : Promise.resolve(refusal ?? answer(n))),
+        };
         return query;
       },
     }),
@@ -54,6 +60,7 @@ beforeEach(() => {
   // A backend without the 20261023000000 migration, unless a test says so.
   rankedRows = null;
   rankAnswer = null;
+  refusal = null;
   localStorage.clear();
   // A clean store, not resetProgress: a reset keeps gems, packs, the pass and
   // the claim ledgers, which would leak from one test into the next.
@@ -80,6 +87,41 @@ describe('the trophy formula', () => {
     for (const [wins, experience, streak, trophies] of fixture) {
       expect(calculateTrophies(wins, calculateLevel(experience), streak)).toBe(trophies);
     }
+  });
+});
+
+// The server's own words ("JWT expired") say nothing to a player about what to
+// do. They go to the console, and the panel says one of three things.
+describe('a board that would not load', () => {
+  const alert = () => host.querySelector('[role="alert"]').textContent;
+  let logged;
+  beforeEach(() => { logged = vi.spyOn(console, 'error').mockImplementation(() => {}); });
+  afterEach(() => logged.mockRestore());
+
+  it.each([
+    ['a session that ran out', { error: { code: 'PGRST303', message: 'JWT expired' }, status: 401 }, 'signedOut'],
+    ['the same from an older PostgREST', { error: { code: 'PGRST301', message: 'JWT expired' }, status: 401 }, 'signedOut'],
+    ['a server that fell over', { error: { code: 'XX000', message: 'boom' }, status: 500 }, 'server'],
+    ['a gateway with no words of its own', { error: { message: '<html>502</html>' }, status: 502 }, 'server'],
+    ['a fetch that never left, as supabase-js hands it over', { error: { code: '', message: 'TypeError: Failed to fetch' }, status: 0 }, 'offline'],
+    ['a fetch that never left, thrown', new TypeError('Load failed'), 'offline'],
+  ])('%s', async (_, answer, line) => {
+    refusal = answer instanceof Error ? answer : { data: null, ...answer };
+    await open();
+    const raw = answer.error?.message ?? answer.message;
+    expect(alert()).toContain(LEADERBOARD_ERRORS[line]);
+    expect(host.textContent).not.toContain(raw);
+    expect(JSON.stringify(logged.mock.calls.map((call) => call.map((a) => a?.message ?? a)))).toContain(JSON.stringify(raw).slice(1, -1));
+  });
+
+  it('loads on a Retry once the server is back', async () => {
+    refusal = { data: null, error: { message: 'boom' }, status: 500 };
+    await open();
+    refusal = null;
+    rows = [rival(1)];
+    await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent === 'Retry').click(); });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain('Rival1');
   });
 });
 

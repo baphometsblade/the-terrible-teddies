@@ -13,10 +13,11 @@ import { SIGN_UP_SENT } from '@/lib/signUpCopy';
 import { arrivalVia } from '@/lib/arrival';
 import { focusWhenReady } from '@/lib/screenFocus';
 import { lazyRetry } from '@/lib/lazyRetry';
+import { endsWithin } from '@/lib/rewardTicket';
 import CardFan from './CardFan';
 import SeasonLine from './SeasonLine';
 import DialogErrorBoundary from './DialogErrorBoundary';
-import { AuthAlert, AuthField, AUTH_ACTION, busyLook, CheckEmailPanel } from './AuthField';
+import { AuthAlert, AuthField, AUTH_ACTION, AUTH_WAIT_MS, busyLook, CheckEmailPanel } from './AuthField';
 
 // The reset form is a chunk of its own: this screen is on everyone's first
 // paint, and few visitors ever open it. Fetched as the pointer or the focus
@@ -38,12 +39,23 @@ const KEY_ART = ['Mama Mauls', 'The Godfluffer', 'Duke of Dumpsterfire']
 // is drawn the way it is.
 
 // What a failed sign-in or sign-up says. The server's own words for a refusal
-// ("Invalid login credentials"); for a request that got no answer at all,
-// which supabase-js reports as an AuthRetryableFetchError rather than
-// throwing, the reset form's words (resetRequestOutcome) instead of
-// "Failed to fetch".
+// ("Invalid login credentials"), bar an address that has an account, which
+// names the way on. supabase-js reports both a request that got no answer
+// (status 0) and a server that fell over (500 and up) as an
+// AuthRetryableFetchError rather than throwing: the first is the reset form's
+// words instead of "Failed to fetch", and the second is not the player's
+// connection. An AuthUnknownError is an answer that was not the server's (a
+// gateway's own page), and its message is the JSON parser's.
 const OFFLINE = "Couldn't reach the server. Check your connection and try again.";
-const requestErrorText = (error) => (error?.name === 'AuthRetryableFetchError' || !error?.message ? OFFLINE : error.message);
+const SERVER_DOWN = "The server isn't answering properly. Try again in a minute.";
+const TAKEN = 'That email already has an account. Sign in, or reset the password.';
+const TOO_LONG = 'No answer yet. Check your connection and try again.';
+const TAKEN_CODES = new Set(['user_already_exists', 'email_exists']);
+const requestErrorText = (error) => {
+  if (TAKEN_CODES.has(error?.code)) return TAKEN;
+  if (error?.status >= 500 || error?.name === 'AuthUnknownError') return SERVER_DOWN;
+  return error?.name === 'AuthRetryableFetchError' || !error?.message ? OFFLINE : error.message;
+};
 // Which field a failure is about, and so where the focus goes after it: the
 // address for a refusal of the address itself (taken already, or not one
 // the server accepts), the password for anything else, as sign-in always
@@ -92,8 +104,8 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
   const [email, setEmail] = useState(() => pendingAddress || '');
   const [password, setPassword] = useState('');
   const [loadingAction, setLoadingAction] = useState(null); // 'signin' | 'signup' | null
-  // What sign-in or sign-up came back with ({ text, field }), said under the
-  // buttons until the player types again. These were toasts, gone in five
+  // What sign-in or sign-up came back with ({ text, field }), said beside the
+  // password until the player types again. These were toasts, gone in five
   // seconds: a player who looked away from a failed sign-in saw an unchanged
   // form.
   const [formError, setFormError] = useState(null);
@@ -192,14 +204,46 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
   };
   // Say what went wrong, and put the focus in the field it is about, its
   // text selected so it can be typed again at once. A frame later, because
-  // the field is focused after the buttons are enabled again.
+  // the field is focused after the buttons are enabled again. The focus only
+  // scrolls the field into view, so the line that says why is brought in too.
   const fail = (outcome) => {
     setFormError(outcome);
     const ref = outcome.field === 'email' ? emailRef : passwordRef;
     requestAnimationFrame(() => {
       ref.current?.focus();
       ref.current?.select();
+      document.getElementById('auth-error')?.scrollIntoView?.({ block: 'nearest' });
     });
+  };
+  // One request to the auth server: `ask` starts it, `taken` is told of an
+  // answer with no error. A server that never answers used to hold both
+  // buttons for good; after AUTH_WAIT_MS the form is given back. An answer
+  // that arrives after that still counts when it is good news and nothing has
+  // been asked since. (A session signs the player in by itself.)
+  const attempt = useRef(0);
+  const request = async (action, ask, taken = () => {}) => {
+    const mine = attempt.current + 1;
+    attempt.current = mine;
+    setLoadingAction(action);
+    setFormError(null);
+    const asked = Promise.resolve().then(ask).then(
+      ({ data, error }) => ({ data, error: error ? failure(error) : null }),
+      () => ({ error: failure(null) }),
+    );
+    const inTime = await endsWithin(asked, AUTH_WAIT_MS);
+    if (!inTime) {
+      setLoadingAction(null);
+      fail({ text: TOO_LONG, field: 'password' });
+    }
+    const { data, error } = await asked;
+    if (inTime) setLoadingAction(null);
+    else if (error || attempt.current !== mine) return;
+    if (error) {
+      fail(error);
+      return;
+    }
+    setFormError(null);
+    taken(data);
   };
   const describedBy = (field, own) => [own, formError?.field === field && 'auth-error'].filter(Boolean).join(' ') || undefined;
   // Only where there is room beside the form: the fan and the form side by
@@ -221,18 +265,12 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
     return !form || form.reportValidity();
   };
 
-  const handleSignUp = async (e) => {
+  const handleSignUp = (e) => {
     e.preventDefault();
     if (!checked(e)) return;
     if (!email || !password) return;
-    setLoadingAction('signup');
-    setFormError(null);
-    let outcome = null;
-    try {
-      const { data, error } = await supabase.auth.signUp({ email, password });
-      if (error) {
-        outcome = failure(error);
-      } else if (madeAccount(data)) {
+    request('signup', () => supabase.auth.signUp({ email, password }), (data) => {
+      if (madeAccount(data)) {
         // An account this sign-up made, counted (with consent) with whether
         // a hand was played here first: practice-first's conversion. Lazy
         // import, as App's is, to keep productEvents off the boot path. Not
@@ -241,38 +279,38 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
         const afterPractice = gate === 'kept';
         import('@/lib/productEvents').then((mod) => mod.trackProduct('signup', { after_practice: afterPractice, via: arrivalVia() })).catch(() => {});
       }
-      if (!error && !data?.session) {
+      if (!data?.session) {
         // The server wants the address confirmed first. (With confirmation
         // off it signs the player straight in, and the auth listener takes
         // them on to the game; there is nothing to say here.)
         setPendingAddress(email.trim());
         setShowSent(true);
       }
-    } catch {
-      outcome = failure(null);
-    } finally {
-      setLoadingAction(null);
-    }
-    if (outcome) fail(outcome);
+    });
   };
 
-  const handleSignIn = async (e) => {
+  const handleSignIn = (e) => {
     e.preventDefault();
     if (!checked(e)) return;
     if (!email || !password) return;
-    setLoadingAction('signin');
-    setFormError(null);
-    let outcome = null;
-    try {
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) outcome = failure(error);
-    } catch {
-      outcome = failure(null);
-    } finally {
-      setLoadingAction(null);
-    }
-    if (outcome) fail(outcome);
+    request('signin', () => supabase.auth.signInWithPassword({ email, password }));
   };
+
+  // The hand. On a new device it comes before the form: it is the brass
+  // button and needs no account, and under the form it was behind the cookie
+  // bar on every phone. Anywhere else it is one more thing to do, below.
+  const hand = canPractice && (
+    <button
+      type="button"
+      onClick={onPractice}
+      disabled={!!loadingAction}
+      aria-describedby={note === 'offer' ? 'practice-note' : undefined}
+      className={`${lead === 'practice' ? 'btn-brass' : 'btn-glass mt-3'} ${AUTH_ACTION} ${busyLook(loadingAction, 'practice')}`}
+    >
+      {pending ? PRACTICE.wait : gate === 'offer' ? PRACTICE.offer : PRACTICE.again}
+    </button>
+  );
+  const handFirst = lead === 'practice';
 
   return (
     <div className="auth-frame relative flex min-h-screen flex-col items-center justify-center overflow-x-hidden bar-backdrop px-4 py-4 [@media(min-height:720px)]:py-10 sm:[@media(min-height:720px)]:py-14">
@@ -292,9 +330,11 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
           />
         )}
         {/* Title card: the brass medallion the boot screen turns around, so
-            loading and signing in read as the same place. */}
+            loading and signing in read as the same place. Where the fan is
+            beside it on a laptop's height it goes, or Sign In is below the
+            fold. */}
         <header className="mb-3 flex flex-col items-center text-center [@media(min-height:720px)]:mb-8">
-          <div className="relative mb-3 hidden h-16 w-16 place-items-center [@media(min-height:640px)]:grid [@media(min-height:720px)]:mb-5 [@media(min-height:720px)]:h-24 [@media(min-height:720px)]:w-24" aria-hidden="true">
+          <div className="relative mb-3 hidden h-16 w-16 place-items-center [@media(min-height:640px)]:grid [@media(min-height:720px)]:mb-5 [@media(min-height:720px)]:h-24 [@media(min-height:720px)]:w-24 lg:[@media(max-height:899px)]:!hidden" aria-hidden="true">
             <div className="absolute -inset-10 rounded-full bg-[radial-gradient(closest-side,rgba(251,191,36,0.18),transparent)]" />
             <div
               className="relative h-14 w-14 rounded-full p-[3px] shadow-[0_14px_30px_-12px_rgba(0,0,0,0.9)] [@media(min-height:720px)]:h-20 [@media(min-height:720px)]:w-20"
@@ -361,12 +401,21 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
             </CheckEmailPanel>
           ) : (
           <form onSubmit={submits === 'signup' ? handleSignUp : handleSignIn} className="relative">
+            {handFirst && (
+              <>
+                {hand}
+                <p id="practice-note" className="mt-3 text-balance text-center text-xs leading-relaxed text-plush-300">{PRACTICE.offerNote}</p>
+                <p className="my-4 flex items-center gap-3 label-caps text-plush-300 before:h-px before:flex-1 before:bg-white/10 after:h-px after:flex-1 after:bg-white/10">
+                  {PRACTICE.or}
+                </p>
+              </>
+            )}
             <AuthField
               id="auth-email"
               label="Email"
               icon={Mail}
               type="email"
-              autoComplete="email"
+              autoComplete="username"
               placeholder="you@example.com"
               inputRef={emailRef}
               aria-describedby={describedBy('email', keptReturn ? 'practice-kept' : undefined)}
@@ -382,7 +431,7 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
               inputRef={passwordRef}
               className=""
               type="password"
-              autoComplete="current-password"
+              autoComplete={submits === 'signup' ? 'new-password' : 'current-password'}
               aria-describedby={describedBy('password', 'auth-password-rule')}
               value={password}
               onChange={changeField(setPassword)}
@@ -396,9 +445,12 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
                 so FOCUS_RING; it keeps the typed email for the reset form. */}
             {/* Each on one line; below about 330px the two no longer fit
                 side by side, and the link wraps under the rule, still at
-                the right edge (ml-auto). */}
+                the right edge (ml-auto). What went wrong is said in the
+                rule's place, where the player is looking and above every
+                fold, so the buttons hardly move when it comes. */}
             <div className="mt-2 mb-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-              <p id="auth-password-rule" className="whitespace-nowrap text-xs text-plush-300">At least {PASSWORD_MIN_LENGTH} characters</p>
+              {formError && <AuthAlert id="auth-error" className="min-w-0 flex-1 basis-40">{formError.text}</AuthAlert>}
+              <p id="auth-password-rule" className={formError ? 'sr-only' : 'whitespace-nowrap text-xs text-plush-300'}>At least {PASSWORD_MIN_LENGTH} characters</p>
               <button
                 ref={forgotRef}
                 type="button"
@@ -451,24 +503,11 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
                 {loadingAction === 'signup' ? 'Creating…' : 'Sign Up'}
               </button>
             </div>
-            {/* A first hand on a new device, another once one was played
-                here: Play Again deals as many as a guest wants, so a return
-                from one is not the end of them. While a sign-up waits on its
-                email, the hand is the one the panel offered. */}
-            {canPractice && (
-              <button
-                type="button"
-                onClick={onPractice}
-                disabled={!!loadingAction}
-                aria-describedby={note === 'offer' ? 'practice-note' : undefined}
-                className={`${lead === 'practice' ? 'btn-brass' : 'btn-glass'} mt-3 ${AUTH_ACTION} ${busyLook(loadingAction, 'practice')}`}
-              >
-                {pending ? PRACTICE.wait : gate === 'offer' ? PRACTICE.offer : PRACTICE.again}
-              </button>
-            )}
-            {note === 'offer' && (
-              <p id="practice-note" className="mt-3 text-center text-xs leading-relaxed text-plush-300">{PRACTICE.offerNote}</p>
-            )}
+            {/* Another hand once one was played here: Play Again deals as
+                many as a guest wants, so a return from one is not the end of
+                them. While a sign-up waits on its email, the hand is the one
+                the panel offered. */}
+            {!handFirst && hand}
             {note === 'kept' && (
               <p id="practice-kept" className="mt-3 text-center text-xs leading-relaxed text-plush-200">{PRACTICE.kept}</p>
             )}
@@ -479,9 +518,6 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
               <p className="mt-3 max-w-sm text-center text-xs leading-snug text-plush-300 lg:sr-only [@media(max-height:640px)]:sr-only">{cast}</p>
             )}
             <SeasonLine />
-            {/* Under the buttons, where the reset form says its own, so the
-                buttons do not move under the player's finger when it comes. */}
-            {formError && <AuthAlert id="auth-error">{formError.text}</AuthAlert>}
           </form>
           )}
           {/* Where progress is kept, worded to be true before sign-in can

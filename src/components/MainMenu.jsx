@@ -51,15 +51,17 @@ const DRIFTERS = Array.from({ length: 12 }, (_, i) => ({
 // 40. Focus is the shared FOCUS_OUTLINE, not a ring: a Tailwind ring is a
 // box-shadow, and it would replace the material's own (its rim light and
 // depth). The press is the materials' own :active (index.css), not Framer
-// Motion's whileTap, which this codebase does not use (see CLAUDE.md).
+// Motion's whileTap, which this codebase does not use (see CLAUDE.md). One
+// with something waiting wears the brass trim, as the tiles do: a brass fill
+// is Battle's alone.
 const HeaderButton = ({ icon: Icon, label, onClick, glow = false, children }) => (
   <button
     type="button"
     onClick={onClick}
     aria-label={label}
-    className={`relative grid place-items-center w-11 h-11 rounded-xl ${FOCUS_OUTLINE} ${glow ? 'btn-brass' : 'btn-glass'}`}
+    className={`relative grid place-items-center w-11 h-11 rounded-xl btn-glass ${FOCUS_OUTLINE} ${glow ? 'trim-brass' : ''}`}
   >
-    <Icon aria-hidden="true" className={`w-5 h-5 ${glow ? 'text-night-950' : 'text-plush-200'}`} strokeWidth={2.2} />
+    <Icon aria-hidden="true" className={`w-5 h-5 ${glow ? 'text-brass-300' : 'text-plush-200'}`} strokeWidth={2.2} />
     {children}
   </button>
 );
@@ -264,12 +266,6 @@ const MainMenu = ({
         </div>
       )}
       <div className="fixed inset-0 grain pointer-events-none" aria-hidden="true" />
-      <div className="bar-life" aria-hidden="true">
-        <span className="bar-bottle" />
-        <span className="bar-bottle" />
-        <span className="bar-bottle" />
-        <span className="bar-lamp" />
-      </div>
 
       {/* Top bar */}
       <header className="relative z-10 flex flex-wrap justify-between items-center gap-3">
@@ -279,15 +275,18 @@ const MainMenu = ({
           {...pressable(onPlayerStats, 'View player stats')}
           // The name above is the control's; this reads out what it shows.
           aria-describedby="menu-player-summary"
-          className={`panel-glass sheen relative flex items-center gap-3 rounded-2xl pl-2 pr-4 py-2 cursor-pointer ${FOCUS_OUTLINE}`}
+          // It asks for the basis when the row is laid out, so a long name does
+          // not push the controls onto a line of their own, and then grows into
+          // whatever the row has left, up to its own content.
+          className={`panel-glass sheen relative flex min-w-0 max-w-max grow basis-[14.25rem] items-center gap-3 rounded-2xl pl-2 pr-4 py-2 cursor-pointer ${FOCUS_OUTLINE}`}
         >
-          <div className="avatar-ring relative w-12 h-12 rounded-full p-[2px]" data-avatar={equippedAvatar}>
+          <div className="avatar-ring relative w-12 h-12 shrink-0 rounded-full p-[2px]" data-avatar={equippedAvatar}>
             <div className="w-full h-full rounded-full bg-night-800 grid place-items-center text-2xl">🧸</div>
           </div>
           <div className="min-w-0" id="menu-player-summary">
-            <div className="text-white font-display font-extrabold leading-tight truncate max-w-[9rem] sm:max-w-[16rem]" title={playerName}>{playerName}</div>
+            <div className="text-white font-display font-extrabold leading-tight truncate" title={playerName}>{playerName}</div>
             <div className="flex items-center gap-2 mt-0.5">
-              <span className="btn-brass rounded-md px-1.5 py-[1px] text-[11px] font-extrabold leading-none">Lv {level}</span>
+              <span className="rounded-md bg-brass-400 px-1.5 py-[1px] text-[11px] font-extrabold leading-none text-night-950">Lv {level}</span>
               <div className="w-20">
                 <Progress
                   value={xpProgress}
@@ -300,7 +299,7 @@ const MainMenu = ({
               {houseRank(level).name} · {totalWins.toLocaleString()} {totalWins === 1 ? 'win' : 'wins'}
             </div>
             {wornTitle && (
-              <div className="mt-0.5 max-w-[9rem] truncate text-[11px] font-semibold text-brass-200 sm:max-w-[16rem]">
+              <div className="mt-0.5 truncate text-[11px] font-semibold text-brass-200">
                 {wornTitle.name}
               </div>
             )}

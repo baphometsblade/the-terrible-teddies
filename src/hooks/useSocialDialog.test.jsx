@@ -89,7 +89,9 @@ const run = async (work) => {
 const dialog = () => host.querySelector('[role="dialog"]');
 const tab = () => host.querySelector('[aria-label="Ladder sections"] [aria-selected="true"]')?.getAttribute('aria-label');
 const theirCode = () => host.querySelector('#challenge-code')?.value;
-const status = () => host.querySelector('[role="status"]')?.textContent;
+// Both lines the ladder says things on: the answer to the last press (and the
+// counting), and the brawl's receipt on the card.
+const status = () => [...host.querySelectorAll('[role="status"]')].map((line) => line.textContent).join('');
 const signInAs = (uid) => run(() => root.render(<StrictMode><Shell uid={uid} /></StrictMode>));
 const pressClose = () => run(() => host.querySelector('[aria-label="Close the ladder"]').click());
 const pressTab = (name) => run(() => host.querySelector(`[role="tab"][aria-label="${name}"]`).click());

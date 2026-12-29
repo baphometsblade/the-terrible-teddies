@@ -182,8 +182,10 @@ const Rule = () => (
  * The receipt. `rewards` is the result panel's state (GameBoard's
  * battleRewards: xp, coins, progress, tierBefore and tierAfter, and `stats`,
  * the battle's own account of itself); `footer` the line picked for this game.
+ * `ladder` is a fight against a rival's deck, which adds nothing to Chuck's
+ * running tab, so it is not printed.
  */
-const BarTab = ({ rewards, footer }) => {
+const BarTab = ({ rewards, footer, ladder = false }) => {
   const headingId = useId();
   const chuckTab = useGameStore((s) => s.totalDamageDealt);
   const {
@@ -236,13 +238,17 @@ const BarTab = ({ rewards, footer }) => {
         {tierAfter > tierBefore && <TierLine tier={tierAfter} />}
 
         <Rule />
-        <dl>
-          <Row label={TAB_COPY.chuck} figureClassName="text-[15px] font-extrabold">
-            <span aria-hidden="true">{n(chuckTab)}</span>
-            <span className="sr-only">{TAB_COPY.chuckSpoken(n(chuckTab))}</span>
-          </Row>
-        </dl>
-        <p aria-hidden="true" className={`label-caps mt-0.5 text-right ${FADED}`}>{TAB_COPY.chuckStatus}</p>
+        {!ladder && (
+          <>
+            <dl>
+              <Row label={TAB_COPY.chuck} figureClassName="text-[15px] font-extrabold">
+                <span aria-hidden="true">{n(chuckTab)}</span>
+                <span className="sr-only">{TAB_COPY.chuckSpoken(n(chuckTab))}</span>
+              </Row>
+            </dl>
+            <p aria-hidden="true" className={`label-caps mt-0.5 text-right ${FADED}`}>{TAB_COPY.chuckStatus}</p>
+          </>
+        )}
         {footer && (
           <p className={`mt-3 text-center text-[11px] leading-4 [text-wrap:balance] ${FADED}`}>{footer}</p>
         )}

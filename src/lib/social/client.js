@@ -14,14 +14,16 @@ const MISSING = new Set(['PGRST202', 'PGRST205', '42883', '42P01']);
 export const isMissingRpc = (error, status) =>
   status === 404 || MISSING.has(String(error?.code || ''));
 
-const fail = (error, status) => {
-  if (isMissingRpc(error, status)) return { ok: false, reason: 'unavailable' };
-  return { ok: false, reason: 'server', message: playerFacingError(error, 'The bar could not do that.') };
-};
+// The calls that only look. Lost on the way, any other may have landed.
+const READS = new Set(['my_social', 'my_room', 'match_aside', 'lineup', 'find_players', 'suggest_friends']);
 
 async function call(name, args) {
   const { data, error, status } = await supabase.rpc(name, args);
-  if (error) return fail(error, status);
+  if (error) {
+    if (isMissingRpc(error, status)) return { ok: false, reason: 'unavailable' };
+    const message = playerFacingError(error, 'The bar could not do that.', { writes: !READS.has(name) });
+    return { ok: false, reason: 'server', message };
+  }
   if (!data || typeof data !== 'object') return { ok: false, reason: 'unavailable' };
   return data;
 }
@@ -76,7 +78,7 @@ const inflight = new Map();
  * already booked, and refuses a win that arrives before a fight could have
  * happened. That refusal is retried once, after the floor.
  */
-export function reportLadderResult(matchId, won, wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), taunt = null) {
+export function reportLadderResult(matchId, won, wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); })) {
   const key = String(matchId);
   if (inflight.has(key)) return inflight.get(key);
   const job = (async () => {
@@ -85,10 +87,6 @@ export function reportLadderResult(matchId, won, wait = (ms) => new Promise((res
       await wait(LADDER_RETRY_MS);
       receipt = await call('report_ladder_result', { p_match_id: matchId, p_won: won });
     }
-    const tauntId = Number(taunt);
-    if (receipt.ok && Number.isInteger(tauntId) && tauntId >= 1 && tauntId <= 8) {
-      await call('set_match_taunt', { p_match_id: matchId, p_taunt: tauntId });
-    }
     if (receipt && typeof receipt === 'object') receipt.match_id = matchId;
     return receipt;
   })().finally(() => { inflight.delete(key); });
@@ -96,19 +94,8 @@ export function reportLadderResult(matchId, won, wait = (ms) => new Promise((res
   return job;
 }
 
-/**
- * The replay already paid this ladder fight. Attach the taunt, if the
- * player left one, and hand the receipt back with the match id on it.
- * Does not call report_ladder_result.
- */
-export async function finishVerifiedLadder(matchId, receipt, taunt = null) {
-  if (!receipt || typeof receipt !== 'object') return null;
-  const tauntId = Number(taunt);
-  if (receipt.ok && Number.isInteger(tauntId) && tauntId >= 1 && tauntId <= 8) {
-    await call('set_match_taunt', { p_match_id: matchId, p_taunt: tauntId });
-  }
-  return { ...receipt, match_id: matchId };
-}
+/** Leave the rival one line on a fight the ladder has booked. It takes one, once ('closed'). */
+export const leaveLine = (matchId, line) => call('set_match_taunt', { p_match_id: matchId, p_taunt: line });
 
 /** Walk away from the open ticket. The server books it as a loss. */
 export const forfeitOpen = () => call('forfeit_open_match');
@@ -300,6 +287,7 @@ const LIMITS = SOCIAL_LIMITS;
 //   forfeit           forfeit_open_match
 //   ladder-queue      draw_ghost (through ladder_issue 'queue')
 //   ladder-challenge  open_challenge and challenge_friend (ladder_issue 'challenge')
+//   referral          redeem_referral
 //   invite            redeem_friend_invite; every line fits a toast's two
 //                     lines over a dialog, 48 characters (inviteNotice.js)
 export const SOCIAL_CONTEXT_REASONS = Object.freeze({
@@ -323,6 +311,10 @@ export const SOCIAL_CONTEXT_REASONS = Object.freeze({
   }),
   'ladder-challenge': Object.freeze({
     capped: `You two have had ${LIMITS.dailyDares} dares in a day, which is all the bar allows. Try again later.`,
+  }),
+  referral: Object.freeze({
+    self: 'That is your own code.',
+    missing: 'The bar has no referral by that code.',
   }),
   invite: Object.freeze({
     capped: `Used ${LIMITS.inviteUses} times. Ask them for a new one.`,

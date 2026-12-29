@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, renameSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, renameSync } from "fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "path";
 import { fileURLToPath, URL } from "url";
@@ -119,18 +119,21 @@ export function modulePreloadDeps(_filename, deps, context) {
   return deps.filter(dropMonitors);
 }
 
+// Measured once the files are written. Vite's own generateBundle, which puts
+// the list of chunks a lazy import preloads on the front of the entry, runs
+// after a plugin's: a check there missed a few hundred gzipped bytes.
 export const entryBudgetPlugin = () => ({
   name: "entry-budget",
   apply: "build",
-  generateBundle(_options, bundle) {
+  writeBundle(outputOptions, bundle) {
     const entries = Object.values(bundle).filter((file) => file.type === "chunk" && file.isEntry);
     const entry = entries.find((file) => /\/index-[^/]+\.js$/.test(file.fileName)
       || String(file.facadeModuleId || "").endsWith("main.jsx")) || entries[0];
-    if (!entry?.code) {
+    if (!entry) {
       this.error("entry budget: no entry chunk in the build");
       return;
     }
-    const size = gzipLength(entry.code);
+    const size = gzipLength(readFileSync(resolve(outputOptions.dir, entry.fileName)));
     if (entryOverBudget(size)) {
       this.error(`Entry chunk ${entry.fileName} is ${size} bytes gzip; the budget is ${ENTRY_GZIP_BUDGET}.`);
     }

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
 // The room's server calls, answered here. Every one the component imports is
@@ -34,8 +34,11 @@ vi.mock('@/lib/replay/client', () => ({
 }));
 
 import SocialRoom from './SocialRoom';
-import { enterCup, drawCup, followPlayer, joinGang, reasonText } from '@/lib/social/client';
+import {
+  enterCup, drawCup, followPlayer, joinGang, loadRoom, reasonText, redeemReferral, setGreeting, submitReport,
+} from '@/lib/social/client';
 import { feedReplays, openReplay } from '@/lib/replay/client';
+import { TAUNTS } from '@/lib/social/taunts';
 import { useGameStore } from '@/stores/gameStore';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -43,22 +46,49 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let host;
 let root;
 
+// The room says what it did through the ladder's own line (SocialHouse, which
+// draws it outside the part that scrolls). This is that line.
+const Ladder = () => {
+  const [notice, setNotice] = useState(null);
+  return (
+    <>
+      {notice && <p role="status">{notice}</p>}
+      <SocialRoom onStartBrawl={() => {}} setNotice={setNotice} />
+    </>
+  );
+};
+
 const mount = async (rows) => {
   feedReplays.mockResolvedValue({ ok: true, rows });
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  await act(async () => { root.render(<SocialRoom onStartBrawl={() => {}} />); });
+  await act(async () => { root.render(<Ladder />); });
 };
 const watchButtons = () => [...host.querySelectorAll('button')].filter((b) => b.textContent.endsWith('Watch it back'));
 const titles = () => watchButtons().map((b) => b.firstElementChild.textContent);
+const press = async (label) => {
+  const button = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === label);
+  expect(button, label).toBeTruthy();
+  await act(async () => { button.click(); });
+};
+const type = async (id, value) => {
+  const input = host.querySelector(`#${id}`);
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  await act(async () => {
+    set.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+const notice = () => host.querySelector('[role="status"]')?.textContent;
 
 beforeEach(() => {
   localStorage.clear();
   useGameStore.setState(useGameStore.getInitialState(), true);
   feedReplays.mockReset();
   openReplay.mockReset();
-  for (const call of [enterCup, drawCup, followPlayer, joinGang, reasonText]) call.mockClear();
+  for (const call of [enterCup, drawCup, followPlayer, joinGang, reasonText, redeemReferral, setGreeting, submitReport]) call.mockClear();
+  loadRoom.mockResolvedValue({ ok: true });
 });
 afterEach(() => {
   act(() => root?.unmount());
@@ -110,21 +140,6 @@ describe("the back room's feed of nights", () => {
 // says where it asked and the words are the place's (reasonText's table, and
 // refusalCopy.test.js, hold the lines themselves).
 describe('what a refusal says where the room asked', () => {
-  const press = async (label) => {
-    const button = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === label);
-    expect(button, label).toBeTruthy();
-    await act(async () => { button.click(); });
-  };
-  const type = async (id, value) => {
-    const input = host.querySelector(`#${id}`);
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-    await act(async () => {
-      set.call(input, value);
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-  };
-  const notice = () => host.querySelector('[role="status"]')?.textContent;
-
   beforeEach(() => {
     reasonText.mockImplementation((result, context) => `${context ?? 'nowhere'}: ${result?.reason}`);
   });
@@ -168,5 +183,125 @@ describe('what a refusal says where the room asked', () => {
     expect(drawCup).not.toHaveBeenCalled();
     expect(reasonText).toHaveBeenCalledWith({ ok: false, reason: 'deck' });
     expect(notice()).toBe('nowhere: deck');
+  });
+});
+
+// Eight buttons said Sit, Deck, Drink, Eyes... and never what a rival would
+// read, so the player picked blind and the joke was lost on the way.
+describe('what you say when they sit', () => {
+  const lines = () => [...host.querySelectorAll('button[aria-pressed]')];
+
+  it('offers each greeting as the line they will read, with yours marked', async () => {
+    loadRoom.mockResolvedValue({ ok: true, greeting: 3 });
+    await mount([]);
+    expect(lines().map((b) => b.textContent)).toEqual(TAUNTS.map((taunt) => taunt.line));
+    expect(lines().filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent))
+      .toEqual([TAUNTS[2].line]);
+  });
+
+  it('sends the one that was pressed', async () => {
+    setGreeting.mockResolvedValue({ ok: true });
+    await mount([]);
+    await press(TAUNTS[6].line);
+    expect(setGreeting).toHaveBeenCalledWith(TAUNTS[6].id);
+    expect(notice()).toBe('That is what they hear when they sit down.');
+  });
+});
+
+// Three buttons under the follow box filed a report on one press, and nothing
+// on the screen said that is what they did.
+describe('reporting a deck', () => {
+  const group = () => [...host.querySelectorAll('[role="group"]')]
+    .find((g) => /report/i.test(document.getElementById(g.getAttribute('aria-labelledby'))?.textContent ?? ''));
+  const named = (label) => [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === label);
+
+  it('is behind a control that says so, and shut until it is asked for', async () => {
+    await mount([]);
+    expect(named('Their name is a problem')).toBeUndefined();
+    expect(named('Report this deck').getAttribute('aria-expanded')).toBe('false');
+    await press('Report this deck');
+    expect(named('Report this deck').getAttribute('aria-expanded')).toBe('true');
+    expect([...group().querySelectorAll('button')].map((b) => b.textContent.trim())).toEqual([
+      'Their name is a problem', 'That finish smelled wrong', 'They will not stop', 'Send the report',
+    ]);
+  });
+
+  it('files nothing on the reason, and one report on Send', async () => {
+    submitReport.mockResolvedValue({ ok: true });
+    await mount([]);
+    await type('room-code', 'abcdef1234');
+    await press('Report this deck');
+    expect(named('Send the report').disabled).toBe(true);
+    await press('That finish smelled wrong');
+    expect(named('That finish smelled wrong').getAttribute('aria-pressed')).toBe('true');
+    expect(submitReport).not.toHaveBeenCalled();
+    await press('Send the report');
+    expect(submitReport.mock.calls).toEqual([['abcdef1234', 'cheat']]);
+    expect(notice()).toBe('The bar has it. They do not get a copy.');
+    // Filed, so it is shut again and holds no answer for the next code.
+    expect(group()).toBeUndefined();
+    await press('Report this deck');
+    expect(named('Send the report').disabled).toBe(true);
+  });
+
+  it('gives the focus back to its own button once filed, unless the player has moved on', async () => {
+    submitReport.mockResolvedValue({ ok: true });
+    await mount([]);
+    await type('room-code', 'abcdef1234');
+    const file = async (from) => {
+      await press('Report this deck');
+      await press('They will not stop');
+      from().focus();
+      await press('Send the report');
+      expect(group()).toBeUndefined();
+    };
+    await file(() => named('Send the report'));
+    expect(document.activeElement).toBe(named('Report this deck'));
+    await file(() => host.querySelector('#gang-join'));
+    expect(document.activeElement).toBe(host.querySelector('#gang-join'));
+  });
+
+  it('stays open, with the reason kept, when the code is not one or the bar refuses', async () => {
+    submitReport.mockResolvedValue({ ok: false, reason: 'slow' });
+    await mount([]);
+    await press('Report this deck');
+    await press('They will not stop');
+    await press('Send the report');
+    expect(submitReport).not.toHaveBeenCalled();
+    expect(notice()).toBe('That is not a code.');
+    await type('room-code', 'abcdef1234');
+    await press('Send the report');
+    expect(submitReport).toHaveBeenCalledTimes(1);
+    expect(group()).toBeTruthy();
+    expect(named('They will not stop').getAttribute('aria-pressed')).toBe('true');
+  });
+});
+
+// The invite that works is the pals' own (?friend=, FriendsBar). What is left
+// here is a code typed by hand, which used to go in the box for dares.
+describe('a referral code', () => {
+  it('is a section of its own, with the code to give and a box for theirs', async () => {
+    loadRoom.mockResolvedValue({ ok: true, referral_code: 'abc1234567' });
+    redeemReferral.mockResolvedValue({ ok: true, bonus: 15, theirs: 15 });
+    await mount([]);
+    const heading = [...host.querySelectorAll('h3')].find((h) => h.textContent === 'Referral codes');
+    const section = heading.closest('section');
+    expect(section.textContent).toContain('abc1234567');
+    expect(section.textContent).toContain('15 rating');
+    expect(host.textContent).not.toContain('Bring someone');
+    await type('referral-code', 'fedcba9876');
+    await press('Cash a referral');
+    expect(redeemReferral).toHaveBeenCalledWith('fedcba9876');
+    expect(notice()).toBe('The bar slipped you 15 rating. Do not spend it all in one place.');
+  });
+
+  it('asks as a referral when it is refused', async () => {
+    reasonText.mockImplementation((result, context) => `${context ?? 'nowhere'}: ${result?.reason}`);
+    redeemReferral.mockResolvedValue({ ok: false, reason: 'missing' });
+    await mount([]);
+    await type('referral-code', 'fedcba9876');
+    await press('Cash a referral');
+    expect(notice()).toBe('referral: missing');
+    reasonText.mockImplementation(() => 'unavailable');
   });
 });

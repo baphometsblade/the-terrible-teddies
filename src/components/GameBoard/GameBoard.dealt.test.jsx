@@ -8,27 +8,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // can change the fight that is sent in or the result that is booked.
 const sounds = vi.hoisted(() => []);
 vi.mock('@/utils/sounds', () => ({ playSound: (name) => { sounds.push(name); } }));
-const serverSyncs = vi.hoisted(() => []);
-const battleBooks = vi.hoisted(() => ({ n: 0 }));
-vi.mock('../../utils/supabaseClient', () => ({
-  syncBattleResult: (...args) => { serverSyncs.push(args); battleBooks.n += 1; return Promise.resolve(true); },
-  syncPlayerLevel: () => Promise.resolve(),
-  fetchPlayerProfile: async () => ({ total_battles: battleBooks.n }),
-}));
+vi.mock('../../utils/supabaseClient', () => ({ syncPlayerLevel: () => Promise.resolve() }));
 vi.mock('@/lib/celebrate', () => ({ celebrate: vi.fn() }));
 vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
 const tapes = vi.hoisted(() => []);
+// `saves` answers the saves in order, where a test wants one held or answered.
+const saves = vi.hoisted(() => []);
+const opened = vi.hoisted(() => []);
 vi.mock('@/lib/replay/client', () => ({
-  saveReplay: (log) => { tapes.push(log); return Promise.resolve(null); },
-  openReplay: () => {},
+  saveReplay: (log) => { tapes.push(log); return saves.shift() || Promise.resolve(null); },
+  openReplay: (target) => { opened.push(target); },
 }));
+// What the board hands in at the end, one entry a fight.
 const server = vi.hoisted(() => ({ deal: null, sent: [] }));
-vi.mock('@/lib/houseClient', () => ({
-  requestVerifiedHouseDeal: () => Promise.resolve(server.deal),
-  consumeHouseDeal: () => {},
-  issueFallbackHouseTicket: () => Promise.resolve(null),
-  verifyHouseResult: (...args) => { server.sent.push(args); return Promise.resolve({ ok: true }); },
-  flushHouseRewards: () => Promise.resolve(),
+vi.mock('@/lib/fightLedger', () => ({
+  openFight: async () => ({ fight: {}, deal: server.deal }),
+  finishFight: (_fight, result) => { server.sent.push(result); },
+  forgetFight: () => {},
+  refuseDeal: () => {},
 }));
 
 import GameBoard from './GameBoard';
@@ -198,9 +195,9 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   localStorage.clear();
   sounds.length = 0;
-  serverSyncs.length = 0;
-  battleBooks.n = 0;
   tapes.length = 0;
+  saves.length = 0;
+  opened.length = 0;
   server.sent.length = 0;
   heard = [];
   vi.mocked(celebrate).mockClear();
@@ -269,13 +266,12 @@ describe("the player's own moves, in a fight the server dealt", () => {
     expect(save.totalBattles).toBe(1);
     expect(save.totalDamageDealt).toBe(stats.damageDealt);
     expect(save.todayCardsPlayed).toBe(stats.cardsPlayed);
-    expect(serverSyncs).toHaveLength(1);
-    expect(serverSyncs[0].slice(0, 3)).toEqual([true, stats.damageDealt, stats.healingDone]);
     expect(player.hp).toBe(meter('player'));
 
     // What went in is the fight as it was played, and the server gets the same.
-    expect(server.sent).toHaveLength(1);
-    expect(server.sent[0].slice(0, 2)).toEqual(['the-ticket', actions]);
+    expect(server.sent).toEqual([expect.objectContaining({
+      won: true, damage: stats.damageDealt, healing: stats.healingDone, actions,
+    })]);
     expect(replayHouseFight({
       seed: WINNING.seed,
       playerCards: cardsOf(WINNING.deal.player_ids),
@@ -283,7 +279,7 @@ describe("the player's own moves, in a fight the server dealt", () => {
       difficulty: 'easy',
       ruleId: 'standard',
       engine: 2,
-    }, server.sent[0][1])).toMatchObject({ ok: true, winner: 'player' });
+    }, server.sent[0].actions)).toMatchObject({ ok: true, winner: 'player' });
     // The panel has a best bear and a last minute to show, as it has for the
     // board's own fights.
     expect(panel('Victory').textContent).toMatch(/hit Chuck for \d+/);
@@ -490,6 +486,8 @@ describe('a fight that ends while his turn is still being shown', () => {
   };
 
   it('shows the last blow before the result, hurried or not', async () => {
+    const recordBattleResult = vi.fn(useGameStore.getState().recordBattleResult);
+    useGameStore.setState({ recordBattleResult });
     const beats = await toHisLastTurn(LOSING, { plays: false, swings: false });
     expect(beats.length).toBeGreaterThan(3);
     newLines();
@@ -505,7 +503,10 @@ describe('a fight that ends while his turn is still being shown', () => {
     await advance(BEAT.fatal);
     expect(panel('Defeat')).not.toBeNull();
     expect(useGameStore.getState().totalBattles).toBe(1);
-    expect(server.sent.map(([, actions]) => actions)).toEqual([shadow.state.actions]);
+    // The damage it took to lose, as a walk-away has always given it.
+    expect(recordBattleResult).toHaveBeenCalledTimes(1);
+    expect(recordBattleResult.mock.calls[0][5]).toBe(shadow.state.stats.damageTaken);
+    expect(server.sent.map(({ actions }) => actions)).toEqual([shadow.state.actions]);
   });
 
   it.each([
@@ -516,7 +517,7 @@ describe('a fight that ends while his turn is still being shown', () => {
     await toHisLastTurn(LOSING, { plays: false, swings: false });
     expect(meter('player')).toBeGreaterThan(0);
     await go();
-    expect(server.sent.map(([, actions]) => actions)).toEqual([shadow.state.actions]);
+    expect(server.sent.map(({ actions }) => actions)).toEqual([shadow.state.actions]);
     expect(useGameStore.getState()).toMatchObject({ totalBattles: 1, totalWins: 0 });
   });
 
@@ -526,9 +527,9 @@ describe('a fight that ends while his turn is still being shown', () => {
     expect(meter('opponent')).toBeGreaterThan(0);
     await act(async () => root.unmount());
     root = createRoot(container);
-    expect(server.sent.map(([, actions]) => actions)).toEqual([shadow.state.actions]);
+    expect(server.sent.map(({ actions }) => actions)).toEqual([shadow.state.actions]);
     expect(useGameStore.getState()).toMatchObject({ totalBattles: 1, totalWins: 1 });
-    expect(serverSyncs.map(([won]) => won)).toEqual([true]);
+    expect(server.sent.map(({ won }) => won)).toEqual([true]);
   });
 
   // The question says what leaving books, and that is no loss here.
@@ -574,9 +575,9 @@ describe('walking out in the middle of his turn', () => {
     const { beats } = await endTurn();
     await advance(beats[0].wait);
     await act(async () => { window.dispatchEvent(new Event('pagehide')); });
-    expect(server.sent.map(([, actions]) => actions)).toEqual([[...shadow.state.actions, { t: 'concede' }]]);
+    expect(server.sent.map(({ actions }) => actions)).toEqual([[...shadow.state.actions, { t: 'concede' }]]);
     const { stats } = shadow.state;
-    expect(serverSyncs.map((args) => args.slice(0, 3))).toEqual([[false, stats.damageDealt, stats.healingDone]]);
+    expect(server.sent[0]).toMatchObject({ won: false, damage: stats.damageDealt, healing: stats.healingDone });
     expect(useGameStore.getState().totalBattles).toBe(1);
     // The rest of his turn plays to an empty room, and books nothing more.
     await showAll(beats);
@@ -584,5 +585,69 @@ describe('walking out in the middle of his turn', () => {
     root = createRoot(container);
     expect(server.sent).toHaveLength(1);
     expect(useGameStore.getState().totalBattles).toBe(1);
+  });
+});
+
+describe('Watch it back on the result', () => {
+  const concede = async () => {
+    await press(container.querySelector('button[title="Concede"]'));
+    await answer('Concede — counts as a loss');
+    await advance(1500);
+    expect(panel('Defeat')).not.toBeNull();
+  };
+  const held = () => {
+    let answer;
+    saves.push(new Promise((resolve) => { answer = resolve; }));
+    return (value) => act(async () => { answer(value); });
+  };
+
+  it('opens the fight on the slip, whichever save is answered first', async () => {
+    const saveOne = held();
+    const saveTwo = held();
+    await sitDown(LOSING);
+    await concede();
+    // Dealt while the first fight's save is still out.
+    server.deal = WINNING;
+    await press(button('Play Again'));
+    await press(button('Keep hand'));
+    await advance(600);
+    await saveOne({ ok: true, id: 'fight-1' });
+    await concede();
+    expect(tapes).toHaveLength(2);
+    await press(button('Watch it back'));
+    expect(opened.at(-1).log).toBe(tapes[1]);
+    expect(opened.at(-1).id).toBeFalsy();
+
+    // Refused or not, the second save cannot bring the first fight back.
+    await saveTwo({ ok: false, error: 'slow' });
+    await press(button('Watch it back'));
+    expect(opened.at(-1).log).toBe(tapes[1]);
+    expect(opened.at(-1).id).toBeFalsy();
+  });
+
+  it('leaves the one brass button on the result to Play Again', async () => {
+    await sitDown(LOSING);
+    await concede();
+    expect(button('Watch it back')).toBeDefined();
+    expect([...panel('Defeat').querySelectorAll('button.btn-brass')].map((el) => el.textContent.trim())).toEqual(['Play Again']);
+  });
+
+  it('hands over the log with the row it was kept in, so nothing has to be fetched to play it', async () => {
+    const save = held();
+    await sitDown(LOSING);
+    await concede();
+    await save({ ok: true, id: 'fight-1' });
+    await press(button('Watch it back'));
+    expect(opened).toEqual([{ id: 'fight-1', log: tapes[0] }]);
+  });
+
+  it('hands over the save itself while it is still out, so the row can follow the tape', async () => {
+    const save = held();
+    await sitDown(LOSING);
+    await concede();
+    await press(button('Watch it back'));
+    expect(opened.at(-1).log).toBe(tapes[0]);
+    await save({ ok: true, id: 'fight-1' });
+    await expect(opened.at(-1).saving).resolves.toBe('fight-1');
   });
 });

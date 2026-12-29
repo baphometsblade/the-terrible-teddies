@@ -178,6 +178,9 @@ function intentFor(state, policy) {
   return { t: 'end' };
 }
 
+// What Chuck can do with a turn. None of these is a complete pass.
+const FOE_MOVES = new Set(['play', 'special', 'spent', 'hit', 'face', 'trap']);
+
 /**
  * One seeded fight. `engine` is the locked-deal version; omit it and the
  * fight uses whatever createHouseFight does for a deal that names none.
@@ -193,7 +196,9 @@ function intentFor(state, policy) {
  *   opponentHp: number,
  *   opponentMaxHp: number,
  *   openerAttack: number,
- * }}
+ *   foeTurns: number,
+ *   foePasses: number,
+ * }} `foePasses` is the turns he did nothing at all with cards still in his deck.
  */
 export function playHouseFight({
   seed,
@@ -211,7 +216,7 @@ export function playHouseFight({
     ...(engine != null ? { engine } : {}),
   });
   if (!prepared.ok) {
-    return { ok: false, won: false, reason: prepared.reason, turns: 0, fatigueTaken: 0, fatigueDealt: 0, damageTaken: 0, playerHp: 0, opponentHp: 0, opponentMaxHp: 0, openerAttack: 0 };
+    return { ok: false, won: false, reason: prepared.reason, turns: 0, fatigueTaken: 0, fatigueDealt: 0, damageTaken: 0, playerHp: 0, opponentHp: 0, opponentMaxHp: 0, openerAttack: 0, foeTurns: 0, foePasses: 0 };
   }
   const playerCards = lookupCards(cards, prepared.deal.player_ids);
   const opponentCards = lookupCards(cards, prepared.deal.opponent_ids);
@@ -226,18 +231,27 @@ export function playHouseFight({
   const openerAttack = state.opponent.field[0]?.attack ?? 0;
   const opponentMaxHp = state.opponent.maxHp;
   let reason = 'unfinished';
+  let foeTurns = 0;
+  let foePasses = 0;
   for (let guard = 0; guard < HOUSE_MAX_ACTIONS && state.phase !== 'over'; guard += 1) {
     const intent = intentFor(state, policy);
     const fatigueBefore = state.stats.fatigueTaken;
     const hpBefore = state.player.hp;
-    const step = applyHouseIntent(state, intent);
+    const events = intent.t === 'end' ? [] : null;
+    const step = applyHouseIntent(state, intent, events);
     if (!step.ok) {
       return {
         ok: false, won: false, reason: step.reason || 'illegal', turns: state.turn,
         fatigueTaken: state.stats.fatigueTaken, fatigueDealt: state.stats.fatigueDealt,
         damageTaken: state.stats.damageTaken, playerHp: state.player.hp, opponentHp: state.opponent.hp,
-        opponentMaxHp, openerAttack,
+        opponentMaxHp, openerAttack, foeTurns, foePasses,
       };
+    }
+    // A turn his own fatigue ended is not one he had.
+    if (events?.length && step.state.winner !== 'player') {
+      foeTurns += 1;
+      const moved = events.some((event) => event.side === 'opponent' && FOE_MOVES.has(event.kind));
+      if (!moved && state.opponent.deck.length > 0) foePasses += 1;
     }
     state = step.state;
     if (state.phase === 'over' && state.winner !== 'player') {
@@ -260,12 +274,15 @@ export function playHouseFight({
     opponentHp: state.opponent.hp,
     opponentMaxHp,
     openerAttack,
+    foeTurns,
+    foePasses,
   };
 }
 
 const emptyBucket = () => ({
   fights: 0, wins: 0, turns: 0, fatigue: 0, fatigueOnLoss: 0, losses: 0,
   heavyFatigue: 0, reasons: {}, openerAttack: 0, opponentMaxHp: 0, illegal: 0,
+  foeTurns: 0, foePasses: 0,
 });
 
 function addFight(bucket, fight) {
@@ -274,6 +291,8 @@ function addFight(bucket, fight) {
   bucket.fatigue += fight.fatigueTaken || 0;
   bucket.openerAttack += fight.openerAttack || 0;
   bucket.opponentMaxHp += fight.opponentMaxHp || 0;
+  bucket.foeTurns += fight.foeTurns || 0;
+  bucket.foePasses += fight.foePasses || 0;
   if (!fight.ok) bucket.illegal += 1;
   if (fight.won) bucket.wins += 1;
   else {
@@ -325,6 +344,8 @@ function summarize(policy, difficulty, bucket) {
     heavyFatigueLosses: bucket.heavyFatigue,
     avgOpenerAttack: bucket.openerAttack / n,
     avgOpponentHp: bucket.opponentMaxHp / n,
+    foeTurns: bucket.foeTurns,
+    passShare: bucket.foeTurns ? bucket.foePasses / bucket.foeTurns : 0,
     illegal: bucket.illegal,
     reasons: bucket.reasons,
     lossShare: Object.fromEntries(
@@ -334,14 +355,14 @@ function summarize(policy, difficulty, bucket) {
 }
 
 export function formatHouseSim(rows) {
-  const header = 'policy      diff     n  wins    rate  turns  fatigue  fatOnLoss  opener  foeHp  losses';
+  const header = 'policy      diff     n  wins    rate  turns  fatigue  fatOnLoss  opener  foeHp  passes  losses';
   const lines = [header];
   for (const row of rows) {
     const reasons = Object.entries(row.reasons)
       .map(([key, count]) => `${key} ${count}`)
       .join(', ') || '—';
     lines.push(
-      `${row.policy.padEnd(11)} ${row.difficulty.padEnd(8)} ${String(row.fights).padStart(2)}  ${String(row.wins).padStart(4)}  ${(row.winRate * 100).toFixed(1).padStart(5)}%  ${row.avgTurns.toFixed(1).padStart(5)}  ${row.avgFatigue.toFixed(1).padStart(7)}  ${row.avgFatigueOnLoss.toFixed(1).padStart(9)}  ${row.avgOpenerAttack.toFixed(1).padStart(6)}  ${row.avgOpponentHp.toFixed(0).padStart(5)}  ${reasons}`,
+      `${row.policy.padEnd(11)} ${row.difficulty.padEnd(8)} ${String(row.fights).padStart(2)}  ${String(row.wins).padStart(4)}  ${(row.winRate * 100).toFixed(1).padStart(5)}%  ${row.avgTurns.toFixed(1).padStart(5)}  ${row.avgFatigue.toFixed(1).padStart(7)}  ${row.avgFatigueOnLoss.toFixed(1).padStart(9)}  ${row.avgOpenerAttack.toFixed(1).padStart(6)}  ${row.avgOpponentHp.toFixed(0).padStart(5)}  ${(row.passShare * 100).toFixed(1).padStart(5)}%  ${reasons}`,
     );
   }
   return lines.join('\n');

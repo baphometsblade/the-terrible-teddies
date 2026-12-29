@@ -794,12 +794,14 @@ npm run deploy:supabase -- --no-functions   # applies the migrations; stops at t
 The dry-run prints `Project:`, `Baseline:`, `Already recorded on the project: N
 migration name(s).`, one `skip <file> (already applied)` or `would apply <file>`
 per file after the baseline, and `Dry-run: N migration(s) would be applied. None
-were posted.` Expect 14 `skip` lines, 33 `would apply` lines and one `hold`
-line: this series' 31, and the legacy wave's two that go in the same run and the
-one that waits ("The first legacy wave", below). Each of them
+were posted.` Expect 14 `skip` lines, 39 `would apply` lines and one `hold`
+line: this series' 31, the legacy wave's two that go in the same run and the
+one that waits ("The first legacy wave", below), and the six of 28 December
+("The six of 28 December", below). A project that has taken everything up to
+`20261222140100` shows those six and nothing else. Each of them
 that the project's history already lists (B1, B3b) is one more `skip` and one
 fewer `would apply`. Anything else is a question to answer first (B1): on a
-project that holds `main`'s seven it is 21 `skip` and 26 `would apply`, and the
+project that holds `main`'s seven it is 21 `skip` and 32 `would apply`, and the
 table under "`sync_battle_result` is defined by four files" says what to do. The
 real run prints `apply <file>` per file and `Applied N migration(s).`. It stops
 at the first answer that is not a 2xx, so a failure leaves the earlier files
@@ -815,26 +817,27 @@ series were rewritten in place while it was built, which is why B3b exists). And
 never post a file out of order or twice by hand without checking. The 31 can be
 run again together, in filename order: run that way over a scratch database that
 already held them, they raised nothing and changed nothing in its catalogue.
-One file alone from the middle is not always harmless. Run alone over a
-scratch database holding all 30 (the 31st, `20261222130200`, and the seventh row
-below were read, not replayed), eight of them put an older body of a function
-back and the other 23 changed nothing. The last two rows came with the legacy
-wave, after that count:
+One file alone from the middle is not always harmless. Each of the 40 files from
+`20261212100000` to `20261228160000` was run alone over a copy of a scratch
+database that held all of them (Postgres 17, 29 December 2026). Twelve put an
+older body of a function back, and the other 28 changed nothing:
 
 | Run alone | Puts an older body back over |
 | --- | --- |
 | `20261212110200` and `20261215190000` | `sync_battle_result` (the other two files that define it are `20261214120000` and `20261222130000`) |
-| `20261212140000` | `replay_share`, over the one `20261212140100` defines (`140000` to `140400` run in order restore it) |
-| `20261212150300` | `export_my_data`, over the one `20261222130100` extends |
-| `20261214120000` | `issue_reward_ticket`, `lock_reward_deal`, `apply_verified_house_reward` and `sync_battle_result` |
-| `20261215120000` | `ladder_book_result`, over the one `20261215130000` fixes (until then, every verified ladder result fails) |
-| `20261215200000` | `get_player_save`, `put_player_save` and `project_uploaded_save`, over the ones `20261222120000` defines |
-| `20261214235900` | `private.pvp_timeout_due`, over the one `20261222130200` defines (the gate skips the matchmaker's minute again until it is run) |
-| `20261222120000`, once the legacy wave's `20261222125000` is in | `project_uploaded_save`, without the shortcuts the server has sold (until `20261222125000` is run again) |
-| `20261212170000`, once the legacy wave's `20261222140000` is in | `publish_ghost`, with the deck limit back at 200 (until `20261222140000` is run again) |
+| `20261212120400` | `pvp_open_direct`, over `20261228130100`'s: both players' stools stay in the queue when a friend's invite is taken up |
+| `20261212140000` | `replay_share`, over `20261212140100`'s (`140000` to `140400` run in order restore it) |
+| `20261212150300` | `export_my_data`, over `20261222130100`'s |
+| `20261212170000` | `publish_ghost`, over `20261222140000`'s: the deck limit is back at 200 |
+| `20261214120000` | `issue_reward_ticket`, `lock_reward_deal` and `sync_battle_result`, and `apply_verified_house_reward` and `sync_player_level` over `20261228121000`'s |
+| `20261214235900` | `private.pvp_timeout_due`, over `20261228130000`'s: the gate skips the matchmaker's minute again |
+| `20261215120000` | `ladder_book_result`, over the one `20261215130000` fixes (until then, every verified ladder result fails), and `apply_verified_house_reward`, over `20261228121000`'s |
+| `20261215200000` | `get_player_save`, `put_player_save` and `project_uploaded_save`, over the ones `20261222120000` and `20261222125000` define |
+| `20261222120000` | `project_uploaded_save`, over `20261222125000`'s: without the shortcuts the server has sold |
+| `20261222130200` | `private.pvp_timeout_due`, over `20261228130000`'s: it counts stools nobody has sat on for hours |
 
 So repeat a range in order that runs through the file that supersedes each of
-these (the whole series, to `20261222140000`, always does), and never one of
+these (the whole series, to `20261228160000`, always does), and never one of
 these files by itself. Older files cannot be run again at all (B2).
 
 **The SQL editor instead.** Open each file and paste it whole, in filename
@@ -880,7 +883,10 @@ bundles the house fight engine too: deploy it with the rest and with the client,
 so that the function that replays a fight and the client that played it start
 from the same files (a deal carries the engine version it was dealt on,
 `engineFromDeal`, so a ticket dealt before a redeploy still replays on the rules
-it was dealt under).
+it was dealt under). The page names the versions it can play and the function deals
+the highest both know, so neither has to go first. Do not go back to an older
+`verify-house-reward` after house engine 3 has dealt a fight: it does not know
+that stamp and would replay the ticket on the version 1 rules.
 
 ```bash
 # The script, which deploys all thirteen with the JWT setting in supabase/config.toml:
@@ -909,13 +915,16 @@ retention does not run. The database calls `pvp-timeout` every minute, and
 `replay-prune` at 03:17 UTC, with the value of its Vault secret
 `tt_pvp_cron_secret` as the header `x-pvp-cron-secret`; the function answers
 only if that equals its own `PVP_CRON_SECRET` secret. Since `20261214235900` the
-minute call is cheap: when no active match is past its deadline and nobody is in
-the queue (`private.pvp_timeout_due()` is false), `private.pvp_cron_call` returns
+minute call is cheap: when no active match is past its deadline and nobody seen in
+the last five minutes is in the queue (`private.pvp_timeout_due()` is false),
+`private.pvp_cron_call` returns
 before it reads Vault or posts anything, so an idle project makes no request, and
 a match that is due is posted on the next tick. The queue is part of the test
 since `20261222130200`: the sweep is also what pairs two stools whose tabs are
-both hidden (a hidden tab polls nothing), and with the first version of the gate
-they stayed `waiting` until a tab came back. `replay-prune` always takes the Vault
+both hidden (a hidden tab asks once a minute at most), and with the first version
+of the gate they stayed `waiting` until a tab came back. The five minutes came
+with `20261228130000`: a stool left by a closed tab used to keep every minute
+posting for good. `replay-prune` always takes the Vault
 path. That migration also schedules the jobs, and adds a nightly
 `cron-detail-prune` (04:15 UTC) that deletes `cron.job_run_details` rows older
 than seven days, but only where `pg_cron` is installed when it runs (B7);
@@ -957,7 +966,8 @@ to do:
 4. Run `supabase/ops/pub_brawl_schedule.sql` in the SQL editor, if
    `20261214235900` found no `pg_cron` to schedule in (B7), or the jobs are
    missing for another reason. It does what that migration does (with the
-   queue-aware `private.pvp_timeout_due()` of `20261222130200`, and the nightly
+   `private.pvp_timeout_due()` of `20261228130000`, which has to be applied first or
+   this file stops having changed nothing, and the nightly
    `reward-ticket-prune` that `20261215120000` schedules only where `pg_cron`
    already existed) and also enables
    `pg_cron` and `pg_net`: it creates `private.pvp_timeout_due()`,
@@ -1044,7 +1054,7 @@ Check each stage before starting the next. Nothing here changes data.
 | | With a signed-in player's token, POST the JSON body `null` to `replay`. | 400 `{"ok":false,"error":"bad"}`. |
 | 3. After the clock | `select jobname, schedule, active from cron.job order by jobname;` | Where `pg_cron` was installed when the migrations ran: `cron-detail-prune` `15 4 * * *` `t`, `pvp-timeout` `* * * * *` `t`, `replay-prune` `17 3 * * *` `t` and `reward-ticket-prune` `40 4 * * *` `t`. |
 | | `select name from vault.secrets where name in ('tt_pvp_cron_secret','tt_functions_url') order by name;` | Both names. Never select `decrypted_secret`. |
-| | `select private.pvp_timeout_due();`, then the recent answers `pg_net` keeps: `select status_code, content from net._http_response order by created desc limit 5;` | `pvp_timeout_due()` is false whenever no active match is past its deadline and nobody is waiting in the queue, and then the minute job posts nothing, so an empty answer table is the normal state of an idle project, not a fault; with a stool waiting it is true every minute (the matchmaker's net), and the answer carries `"paired":N`. A match that is due is posted on the next tick: HTTP 200 and `{"ok":true,"due":N,"finished":N,"errors":0,"paired":N,"orphans":N}`. To see one without waiting for a real match, leave a test match idle past its turn deadline (90 seconds by default) and look a minute later. `replay-prune` posts at 03:17 UTC and answers `{"ok":true,"pruned":N}`. 401 on either means the Vault value and `PVP_CRON_SECRET` differ, or the secret is unset: part D puts one new value in both. |
+| | `select private.pvp_timeout_due();`, then the recent answers `pg_net` keeps: `select status_code, content from net._http_response order by created desc limit 5;` | `pvp_timeout_due()` is false whenever no active match is past its deadline and nobody is waiting in the queue (a stool unseen for five minutes does not count), and then the minute job posts nothing, so an empty answer table is the normal state of an idle project, not a fault; with a stool waiting it is true every minute (the matchmaker's net), and the answer carries `"paired":N`. A match that is due is posted on the next tick: HTTP 200 and `{"ok":true,"due":N,"finished":N,"errors":0,"paired":N,"orphans":N}`. To see one without waiting for a real match, leave a test match idle past its turn deadline (90 seconds by default) and look a minute later. `replay-prune` posts at 03:17 UTC and answers `{"ok":true,"pruned":N}`. 401 on either means the Vault value and `PVP_CRON_SECRET` differ, or the secret is unset: part D puts one new value in both. |
 | 4. After the client | Vercel, Deployments: the deployment for the merge commit. | Ready, and Production. |
 | | A private window on the live address. | The game loads; section 4 passes. |
 
@@ -1353,7 +1363,7 @@ first fights paid by `verify-house-reward`.
 - [ ] B1 to B10 run; stop conditions clear; B3b shows no row `t t f` or `t f f` (or you ran those files' current text by hand); you know which of `main`'s seven the project holds
 - [ ] Backups looked at (G)
 - [ ] Secrets set (E): `PAYMENT_PROVIDER` if Stripe sells, `DENO_ENV`, `ALLOWED_ORIGIN`, and `PVP_CRON_SECRET` only if the clock does not run yet (D)
-- [ ] Dry-run read (C): 14 skips, 33 to apply and one hold (one more skip and one fewer to apply for each file the history already lists); everything it lists applied in one run
+- [ ] Dry-run read (C): 14 skips, 39 to apply and one hold (one more skip and one fewer to apply for each file the history already lists); everything it lists applied in one run
 - [ ] Migrations applied; stage 1 passes (F), B3's row for `20261222130000` included
 - [ ] Functions deployed, all thirteen; stage 2 passes, `verify-house-reward` included
 - [ ] Clock scheduled, or already running (D); stage 3 passes
@@ -1829,6 +1839,113 @@ select position('> 225' in pg_get_functiondef('public.publish_ghost(integer[], t
        position('convenience_unlocks' in pg_get_functiondef('public.project_uploaded_save(uuid, jsonb)'::regprocedure)) > 0 as shortcuts;
 ```
 
+### The six of 28 December
+
+Six files, `20261228120000` to `20261228160000`, go over a database that holds
+everything up to `20261222140100`, in filename order. No function has to be
+redeployed for them and the client may go out before or after. Each has its own
+section here with its check: the two about levels, Pub Brawl's stools, whose night
+it is, and repeats in a pack. The whole set in one look (every column `t`):
+
+```sql
+select position('v_wallet_wins' in pg_get_functiondef('public.retention_earned(uuid, text)'::regprocedure)) > 0 as levels,
+       to_regprocedure('public.board_experience(bigint)') is not null as board,
+       exists (select 1 from information_schema.columns
+               where table_schema = 'public' and table_name = 'pvp_queue' and column_name = 'seen_at') as stools,
+       position('pvp_queue' in pg_get_functiondef('public.pvp_open_direct(jsonb)'::regprocedure)) > 0 as invites,
+       exists (select 1 from information_schema.columns
+               where table_schema = 'public' and table_name = 'pack_receipts' and column_name = 'bonus') as repeats,
+       position('''mine''' in pg_get_functiondef('public.replay_open(uuid, text)'::regprocedure)) > 0 as nights;
+```
+
+### The levels the account keeps (`20261228120000`, `20261228121000`)
+
+`20261228120000_retention_levels_follow_the_track.sql` makes the account's own
+record of level rewards and plaques ask for the levels the Back Room pays at. It
+also counts wins from the pack wallet, since closed tickets are pruned after 30
+days, and the eleven starting cards toward "Take fifteen home". It pays nothing and
+changes no stored row.
+
+`20261228121000_board_level_follows_the_curve.sql` does change stored rows, once.
+The leaderboard counts a hundred to a level, and every replayed fight added its raw
+50 or 20 XP to that, so two wins were a level on the board whatever the player's
+level was. From this file a replayed fight moves the board by what it moves the
+player, and rows a replayed fight has touched are brought down to the level the
+accepted save shows or the account's wins and losses add up to, whichever is more.
+Nothing is raised, and coins, wins, streaks and packs are not touched. Players see
+it: a level on the board can drop, and trophies with it. Look first at how many rows
+it could reach, and keep a copy of what they say:
+
+```sql
+select user_id, level, experience, xp, battle_xp, total_wins, total_losses
+from public.players
+where battle_xp is not null        -- set only by a replayed fight
+order by experience desc;
+```
+
+### Pub Brawl's stools (`20261228130000`, `20261228130100`)
+
+`20261228130000_pvp_stool_heartbeat.sql` gives every stool in the queue a time it
+was last seen, and stands up one unseen for five minutes before anybody is paired
+with it. `20261228130100_pvp_invite_gives_up_the_stool.sql` takes both players off
+the queue when a friend's invite is taken up. Both go in with the rest, in filename
+order.
+
+They need no order with the client or the functions, and no function is redeployed
+for them. The client that ships with them already gives its stool up as the page
+closes, so before they are applied only a page that died without a word leaves one
+behind. After them, a tab still on an older bundle asks nothing while it is hidden:
+its stool goes after five minutes and it says so when the player comes back.
+
+No stored match, rating or replay is touched. Existing rows get the time of the
+migration, so a stool left behind long ago goes five minutes after it. The check:
+
+```sql
+select exists (select 1 from information_schema.columns
+               where table_schema = 'public' and table_name = 'pvp_queue' and column_name = 'seen_at') as heartbeat,
+       position('seen_at' in pg_get_functiondef('private.pvp_timeout_due()'::regprocedure)) > 0 as clock,
+       position('pvp_queue' in pg_get_functiondef('public.pvp_open_direct(jsonb)'::regprocedure)) > 0 as invite;
+```
+
+### Whose night it is (`20261228160000_replay_open_says_whose.sql`)
+
+`replay_open` gains one field, `mine`: whether the night is the caller's own. The
+page then stops offering the star and the share to a player who can only watch.
+`replay_mine` gains the same field on each row, so a brawl's second seat no longer
+sees the first seat's star and share as their own. It touches no stored row, the
+grants are as they were, and the client may go out before or after it: without the
+field the controls and the marks stay up for everybody and a refused press says
+whose they are. It needs no function deploy of its own, since `replay` passes the
+answers on. It is safe to run again. The check (both true):
+
+```sql
+select position('''mine''' in pg_get_functiondef('public.replay_open(uuid, text)'::regprocedure)) > 0 as says_whose,
+       position('''mine''' in pg_get_functiondef('public.replay_mine()'::regprocedure)) > 0 as list_says_whose;
+```
+
+The same change does want `replay` redeployed: its copy of
+`src/lib/replay/codec.js` decides which nights are kept, and one deployed before
+that file learned house nights refuses every fight the server dealt (it plays
+back from the result and is then gone).
+
+### Repeats in a pack pay (`20261228150000_pack_repeats_pay.sql`)
+
+Redefines `settle_pack_open` and adds a nullable column, `pack_receipts.bonus`.
+A card the account already holds by its starting deck or its accepted save now
+sells back the first time a pack deals it, as the page shows it; before, the
+server called it new and paid nothing. It touches no stored row, no function
+redeploys with it, and the client may go out before or after it: against the
+older function a pack answers as it does today. It needs
+`20261215200000_server_save_economy.sql` in before it, which filename order gives,
+The check:
+
+```sql
+select position('ownedCards' in pg_get_functiondef('public.settle_pack_open(text, text)'::regprocedure)) > 0 as repeats_pay,
+       has_function_privilege('anon', 'public.settle_pack_open(text, text)', 'execute') as anon_can_open;
+```
+
+`t` and `f`.
+
 ### Cloud saves and the server-side rank (`20261023000000_cloud_saves_and_rank.sql`)
 
 This migration moves each player's progress onto their account and ranks the
@@ -2218,7 +2335,9 @@ transaction); unset, they offer none.
 `vercel.json` serves `/assets/` for a year as immutable (the file names carry a
 hash) and serves the page itself (`/` and `/index.html`) and the service worker
 (`/sw.js`) `no-cache`, so a returning visitor's next page load fetches the new
-bundle and only a tab that was already open keeps the old one (part A). The build
+bundle and only a tab that was already open keeps the old one (part A). A name
+under `/assets/`, `/cards/` or `/sounds/` that the deploy does not hold is answered
+by `api/missing-asset.js` (404, never stored). The build
 fails when the age-gate entry chunk is over its gzip budget (`docs/LOCAL_CI.md`,
 "What the build checks"), so a deploy cannot ship a heavier first paint than the
 budget allows.

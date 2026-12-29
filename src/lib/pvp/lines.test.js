@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  REFUSED_LINE, SERVER_LINE, SLOW_LINE, refusalNotice,
+  REFUSED_LINE, SERVER_LINE, SLOW_LINE, refusalNotice, seatNames,
 } from './lines.js';
+import { safeName } from '../social/ladder.js';
 
 describe('what the bar says to a refused move', () => {
   it('has a line of its own for a move that came too fast', () => {
@@ -37,5 +38,24 @@ describe('what the bar says to a refused move', () => {
     // It says what to do, not just that something went wrong.
     expect(SLOW_LINE).toMatch(/try that again/i);
     expect(SERVER_LINE).toMatch(/try again/i);
+  });
+});
+
+describe('the two names a match is opened under', () => {
+  it('leaves two different names alone', () => {
+    expect(seatNames('Ada', 'Bea')).toEqual(['Ada', 'Bea']);
+  });
+
+  it('tells two of the same apart, however they are cased, in a name a seat may hold', () => {
+    for (const [a, b] of [
+      ['Fresh Meat', 'Fresh Meat'], ['BRUNO', 'bruno'], ['A rival', 'A rival'],
+      ['Twenty Four Characters X', 'twenty four characters x'], ['Fifteen letters', 'Fifteen letters'],
+    ]) {
+      const [first, second] = seatNames(a, b);
+      expect(first).toBe(a);
+      expect(second.toLowerCase()).not.toBe(first.toLowerCase());
+      expect(safeName(second, null), second).toBe(second);
+    }
+    expect(seatNames('Fresh Meat', 'Fresh Meat')).toEqual(['Fresh Meat', 'The Other Fresh Meat']);
   });
 });

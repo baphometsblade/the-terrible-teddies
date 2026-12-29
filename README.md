@@ -72,7 +72,7 @@ not age verification.
 
 ## Development
 
-Node `^20.19.0 || >=22.12.0` (`package.json` engines).
+Node 24 (`package.json` engines).
 
 ```sh
 npm ci

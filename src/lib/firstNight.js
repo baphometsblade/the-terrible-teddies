@@ -21,8 +21,12 @@ export const FIRST_NIGHT_COPY = Object.freeze({
 
 const whole = (value) => Math.max(0, Math.floor(Number(value) || 0));
 
-const packNote = (coins) => {
-  const coin = nextCoinPack(coins);
+// A pack already on the shelf is the one to open: the coins are for a player
+// who has none.
+const packNote = (state) => {
+  const held = whole(state.cardPacks) + whole(state.premiumPacks) + whole(state.legendaryPacks);
+  if (held > 0) return held === 1 ? 'You have one. Get its top off.' : `You have ${held}. Get the top off one.`;
+  const coin = nextCoinPack(state.coins);
   if (coin && coin.short === 0) return 'You have the coins. Gems do not buy a better card.';
   return 'Win fights for the coins. Gems do not buy a better card.';
 };
@@ -65,7 +69,7 @@ export const firstNightSteps = (state = {}) => {
       id: 'pack',
       done: opens >= 1,
       label: 'Open one pack',
-      note: packNote(state.coins),
+      note: packNote(state),
       doneLabel: 'A pack is open.',
     },
   ];

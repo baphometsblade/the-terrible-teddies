@@ -1,18 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { hashString } from '@/lib/combat/rng';
 import { fuzzFight } from '@/lib/houseFuzz';
+import { HOUSE_ENGINES } from '@/lib/houseEngine';
 import { MULLIGAN_LOOK, MULLIGAN_MAX_COST } from '@/lib/mulligan';
 import { applyHouseIntent, createHouseFight, houseHash, HOUSE_MAX_TURNS } from '@/lib/houseBattle';
 
 // 240 fights on each version of the table, twenty to a line, hashed at every
-// state from the deal to the end. The figures were taken from the engine as it
-// was before it could say what happened, and a ticket in flight is replayed by
+// state from the deal to the end. The figures for 1 and 2 were taken from the
+// engine as it was before it could say what happened, those for 3 when it went
+// live, and a ticket in flight is replayed by
 // whichever copy the server was deployed with. So a line that moves here is a
 // fight the server would now walk to another end: that is a new
 // HOUSE_ENGINE_VERSION, never a new figure in this table.
 const GOLDEN = {
   1: ['ae8f9c43', 'c531c210', '8b5f266a', 'f97bdf1', 'a09fac25', '71e73db8', 'ad3e910a', '9395187b', '4a90a214', '1d0eb02a', 'a7832d84', '31dee8e8'],
   2: ['d748dadd', '115c3a4b', '9db5a58b', '3ac6b887', '9ef4ad33', '905de8c4', '8b6d921b', 'd353d7ad', 'c3165121', 'b2144856', '14343710', '17630ebb'],
+  3: ['f7d66392', '115c3a4b', '22b919b', '52b2e65d', '984a034a', 'bcd374b4', '2d0219de', 'a83b48a1', 'c3165121', '45be755', 'ed914035', '9ea122cf'],
 };
 const blockOf = (block, engine, record) => {
   const rows = [];
@@ -21,7 +24,11 @@ const blockOf = (block, engine, record) => {
 };
 
 describe('the engine answers as it always did', () => {
-  it.each([1, 2])('on engine %i, asked for its events or not', (engine) => {
+  it('has figures for every version it can play', () => {
+    expect(Object.keys(GOLDEN).map(Number)).toEqual(HOUSE_ENGINES);
+  });
+
+  it.each(HOUSE_ENGINES)('on engine %i, asked for its events or not', (engine) => {
     expect(GOLDEN[engine].map((_, block) => blockOf(block, engine, false))).toEqual(GOLDEN[engine]);
     expect(GOLDEN[engine].map((_, block) => blockOf(block, engine, true))).toEqual(GOLDEN[engine]);
   });
@@ -56,7 +63,7 @@ const swing = (event, before) => {
 
 describe('what the engine says happened', () => {
   const steps = [];
-  for (const engine of [1, 2]) {
+  for (const engine of HOUSE_ENGINES) {
     for (let seed = 1; seed <= 60; seed += 1) {
       fuzzFight(seed, {
         engine,

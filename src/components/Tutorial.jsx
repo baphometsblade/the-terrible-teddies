@@ -36,7 +36,7 @@ import RapSheets from './RapSheets';
 // card prints (with the rules' older word for it in brackets where a rule still
 // says it), then the joke. RapSheets draws them, a drawer at a time, with the
 // plain rule from abilities.js over each joke.
-const TUTORIAL_STEPS = [
+export const TUTORIAL_STEPS = [
   {
     title: "Welcome to Terrible Teddies",
     content: `The bears were regulars before the bar had a license, or a fire exit. Now they settle everything with cards, fists, and language you can't repeat at work. Try not to get banned on night one.\n\n(You were carded at the door. Act like it.)`,
@@ -49,13 +49,13 @@ const TUTORIAL_STEPS = [
   },
   {
     title: "How a Turn Works",
-    content: "1. Draw — take a card. It's probably a bad one. Play it anyway.\n2. Your move — play teddies, traps and specials, and send ready teddies swinging, in any order, for as long as your energy lasts. Nobody is judging your stamina. Chuck is.\n3. End Turn — Chuck's turn to embarrass himself",
+    content: "1. Draw — take a card. It's probably a bad one. Play it anyway.\n2. Your move — play teddies, traps and specials, and send ready teddies swinging, in any order, for as long as your energy lasts. Nobody is judging your stamina. Chuck is.\n3. End Turn — Chuck's turn to embarrass himself.",
     icon: RefreshCw,
     list: true,
   },
   {
     title: "The Regulars",
-    content: "Action Cards — your goons. Attack {attack} is the red badge, bottom left; HP {hp} is the blue one, bottom right (it goes red once they're hurt), and it's how many beatings they can absorb before going back to fluff. Fresh off the barstool they're Warming Up — no swinging until your next turn. Same rule for Chuck's lot.\nTrap Cards — spring-loaded regret for whoever swings at you\nSpecial Cards — back-alley healing and questionable card advantage",
+    content: "Action Cards — your goons. Attack {attack} is the red badge, bottom left; HP {hp} is the blue one, bottom right (it goes red once they're hurt), and it's how many beatings they can absorb before going back to fluff. Fresh off the barstool they're Warming Up — no swinging until your next turn. Same rule for Chuck's lot.\nTrap Cards — spring-loaded regret for whoever swings at you.\nSpecial Cards — back-alley healing and questionable card advantage.",
     icon: Layers,
     list: true,
     icons: [Swords, Bomb, Sparkles],
@@ -68,7 +68,7 @@ const TUTORIAL_STEPS = [
   },
   {
     title: "Rap Sheets (Abilities)",
-    content: "Catcall (Taunt) — talks so much shit, enemies HAVE to hit them first.\nUncut (Piercing) — cuts straight through Shield. No foreplay.\nRubber (Shield) — takes 50% less damage, the coward\nPeep (Stealth) — untargetable for a turn (currently hiding in your hamper)\nWhiskey (Fury) — every hit they survive is +1 Attack, up to +3. After that they've peaked, like everyone else in here.\nWingman (Protect) — while they're upright, nothing else on their side can be touched. Getting them horizontal comes first.\nPile-on (Swarm) — costs 1 less once you've already got someone on the table, and its cost disc turns green to say so. Bad decisions are cheaper in groups.\nPatron (Royal) — struts around giving everyone ELSE +1 Attack. Never itself.\nQuickie (Rush) — they can go the moment they sit down, but only with the other bears. The face is a second round.\nHungover — one good swing, then they spend the next turn apologising to the floor.\nSmitten — hits harder once somebody else is on the table. They need an audience.\nBlackout — they pick the bear. You just send them.\nPour — while they are behind the bar, your heals come back 2 HP stronger. He tops you up.\nLast Orders — last call, and suddenly everybody at the bar is flexible. The night gets honest.\nCutoff — he takes the bottle, the stool, and whatever they were about to whisper in your ear.\nTab — she is writing it down. She licks the pencil first, every single time.\nEggnog — goes down warm. So does whoever drew Naughty.\nEncore (Strip) — it all comes off by the second number. The Shield goes first.\nRegift — gives as good as he got, and it was well used when he got it.\nMistletoe — one kiss, some tongue, and they both wake up on the wrong side of the bed.\nNaughty or Nice — both sides of this coin are a good night. One of them ends on somebody's face.\nThe Sack — Sleazy Santa reaches in without looking. He always comes out with a handful.",
+    content: "Catcall (Taunt) — talks so much shit, enemies HAVE to hit them first.\nUncut (Piercing) — cuts straight through Shield. No foreplay.\nRubber (Shield) — takes 50% less damage, the coward.\nPeep (Stealth) — untargetable for a turn (currently hiding in your hamper).\nWhiskey (Fury) — every hit they survive is +1 Attack, up to +3. After that they've peaked, like everyone else in here.\nWingman (Protect) — while they're upright, nothing else on their side can be touched. Getting them horizontal comes first.\nPile-on (Swarm) — costs 1 less once you've already got someone on the table, and its cost disc turns green to say so. Bad decisions are cheaper in groups.\nPatron (Royal) — struts around giving everyone ELSE +1 Attack. Never itself.\nQuickie (Rush) — they can go the moment they sit down, but only with the other bears. The face is a second round.\nHungover — one good swing, then they spend the next turn apologising to the floor.\nSmitten — hits harder once somebody else is on the table. They need an audience.\nBlackout — they pick the bear. You just send them.\nPour — while they are behind the bar, your heals come back 2 HP stronger. He tops you up.\nLast Orders — last call, and suddenly everybody at the bar is flexible. The night gets honest.\nCutoff — he takes the bottle, the stool, and whatever they were about to whisper in your ear.\nTab — she is writing it down. She licks the pencil first, every single time.\nEggnog — goes down warm. So does whoever drew Naughty.\nEncore (Strip) — it all comes off by the second number. The Shield goes first.\nRegift — gives as good as he got, and it was well used when he got it.\nMistletoe — one kiss, some tongue, and they both wake up on the wrong side of the bed.\nNaughty or Nice — both sides of this coin are a good night. One of them ends on somebody's face.\nThe Sack — Sleazy Santa reaches in without looking. He always comes out with a handful.",
     icon: ScrollText,
     sheets: true,
   },
@@ -89,10 +89,11 @@ const TUTORIAL_STEPS = [
   },
 ];
 
-// "1. Draw — take a card…" → { number: '1', term: 'Draw', text: 'take a card…' }
-const parseLine = (line) => {
+// "1. Draw — take a card…" → { number: '1', term: 'Draw', text: 'Take a card…' }
+// The heading and its sentence are drawn apart, so the sentence gets a capital.
+export const parseLine = (line) => {
   const m = line.match(/^(?:(\d+)\.\s*)?(.+?) — (.+)$/);
-  return m ? { number: m[1], term: m[2], text: m[3] } : { text: line };
+  return m ? { number: m[1], term: m[2], text: m[3].charAt(0).toUpperCase() + m[3].slice(1) } : { text: line };
 };
 
 // "Encore (Strip) — it all…" → { key: 'strip', name: 'Encore', engine: 'Strip', joke }
@@ -102,7 +103,7 @@ const KEY_BY_LABEL = new Map(Object.entries(ABILITY_LABELS).map(([key, label]) =
 export const sheetsFrom = (content) => content.split('\n').map((line) => {
   const { term, text } = parseLine(line);
   const [, name, engine] = term.match(/^(.+?)(?: \((.+)\))?$/);
-  return { key: KEY_BY_LABEL.get(name), name, engine, joke: text.charAt(0).toUpperCase() + text.slice(1) };
+  return { key: KEY_BY_LABEL.get(name), name, engine, joke: text };
 });
 export const ABILITY_SHEETS = sheetsFrom(TUTORIAL_STEPS.find((s) => s.sheets).content);
 

@@ -203,7 +203,17 @@ describe.skipIf(!toolsPresent)('ci-local.sh records a step as passed only when e
   // the next command it ran.
   const NPM = String.raw`
 echo "npm $*" >> "$STATE/calls"
-if [ "$*" = "run build" ] && [ -n "$STUB_BUILD_FAILS" ]; then echo "build exploded" >&2; exit 1; fi
+case "$*" in
+  "run build"*)
+    if [ -n "$STUB_BUILD_FAILS" ]; then echo "build exploded" >&2; exit 1; fi
+    mkdir -p dist/assets
+    printf '%s' "$VITE_VERCEL_GIT_COMMIT_MESSAGE" > "$STATE/message"
+    printf '%s' "$VITE_SENTRY_DSN" > "$STATE/dsn"
+    : > dist/assets/index-Ab12.js
+    if [ -n "$STUB_INLINES_ENV" ]; then
+      printf 'const env = {"VITE_VERCEL_GIT_COMMIT_MESSAGE":"%s"};' "$VITE_VERCEL_GIT_COMMIT_MESSAGE" > dist/assets/index-Ab12.js
+    fi ;;
+esac
 `;
   const NPX = String.raw`
 echo "npx $*" >> "$STATE/calls"
@@ -245,6 +255,27 @@ if [ -n "$${failsWhen}" ]; then echo "${name} failed" >&2; exit 1; fi
     box.stub('docker', DOCKER);
     return { ...box, result: box.run(['--step', 'migrations', '--no-install'], { DATABASE_URL: '', ...env }) };
   };
+
+  it('builds as Vercel does: the longest commit message it passes, and a crash reporter to talk to', () => {
+    const { result, state } = ci('build');
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('[pass] build');
+    expect(state('message')).toMatch(/^[A-Za-z0-9+/]{2048}$/);
+    expect(state('dsn')).toMatch(/^https:\/\/[0-9a-f]+@[\w.-]+\/\d+$/);
+  });
+
+  it('fails the build when a file it made carries the commit message, and names the file', () => {
+    const { result } = ci('build', { STUB_INLINES_ENV: '1' });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('[fail] build');
+    expect(result.stderr).toContain('dist/assets/index-Ab12.js');
+  });
+
+  it('fails the build step when the build itself does', () => {
+    const { result } = ci('build', { STUB_BUILD_FAILS: '1' });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('[fail] build');
+  });
 
   it('passes e2e-prod when the build and the smoke run both succeed', () => {
     const { result, state } = ci('e2e-prod');

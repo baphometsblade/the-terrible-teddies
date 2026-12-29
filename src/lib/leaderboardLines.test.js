@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { YOU_LINES, YOU_LINE_MAX, LEADERBOARD_COPY, youLine } from './leaderboardLines';
+import { YOU_LINES, YOU_LINE_MAX, LEADERBOARD_COPY, LEADERBOARD_ERRORS, youLine } from './leaderboardLines';
 
 describe('the line under the player\'s own row', () => {
   it('fits its slot, carries no number and no exclamation mark', () => {
@@ -36,5 +36,14 @@ describe('the leaderboard copy', () => {
     expect(LEADERBOARD_COPY.caption.length).toBeLessThanOrEqual(18);
     expect(LEADERBOARD_COPY.fallbackName.length).toBeLessThanOrEqual(20);
     for (const line of Object.values(LEADERBOARD_COPY)) expect(line).not.toMatch(/!/);
+  });
+
+  // Three lines at 320, and each ends on what to do.
+  it('says what went wrong and what to do about it, plainly', () => {
+    for (const line of Object.values(LEADERBOARD_ERRORS)) {
+      expect(line.length, line).toBeLessThanOrEqual(80);
+      expect(line, line).toMatch(/try again|sign in again/i);
+      expect(line, line).not.toMatch(/!/);
+    }
   });
 });

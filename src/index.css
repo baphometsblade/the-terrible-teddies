@@ -91,6 +91,10 @@
     --bar-magenta: theme("colors.neon.pink.glow");
     --bar-cyan: theme("colors.neon.teal.glow");
   }
+  /* What lies across the top of a page: the phone's status bar where the game
+     is installed, nothing elsewhere. BackendNotice writes its own height here
+     while it is up (src/lib/safeArea.js). */
+  :root { --top-room: env(safe-area-inset-top, 0px); }
   body {
     @apply bg-night-900 text-plush-100;
   }
@@ -1143,6 +1147,32 @@ html[data-screen="battle"] body { overscroll-behavior: none; }
     padding: 0.75rem;
   }
 }
+/* Over a battle's result (ResultPanel sets html[data-result]) that corner is
+   the headline: the panel fills a phone from edge to edge, with nothing at its
+   top but the verdict. So below 1136px, where the corner beside the panel is
+   too narrow for a toast, it stands on the panel's foot instead (--result-foot,
+   measured there): over the receipt, which scrolls, and clear of the headline
+   and the buttons. It pops in place, as on the battle board. Only while the
+   result is the one dialog open: with the replay over it, the foot is the
+   replay's controls and the corner is clear again. */
+@media (max-width: 1135.98px) {
+  :root[data-dialog="1"][data-result]:not([data-screen="battle"]) .toast-viewport {
+    top: auto;
+    bottom: var(--result-foot, 5rem);
+    left: 50%;
+    right: auto;
+    width: min(24rem, calc(100vw - 2.5rem));
+    padding: 0 0 0.5rem;
+    transform: translateX(-50%);
+  }
+  :root[data-dialog="1"][data-result]:not([data-screen="battle"]):not([data-motion="off"]) .toast-viewport > li[data-state] {
+    --tw-enter-translate-y: 0;
+    --tw-enter-scale: 0.9;
+    --tw-exit-translate-x: 0;
+    --tw-exit-scale: 0.95;
+    --tw-exit-opacity: 0;
+  }
+}
 /* Toasts slide in from the edge they sit on: from sm that was the bottom, and
    over a dialog it is the top. Only with motion allowed; otherwise the
    motion-off and reduced-motion rules after the layer keep them in place. */
@@ -1563,6 +1593,16 @@ html[data-consent="open"] .auth-frame {
   height: var(--auth-fit, calc(100dvh - var(--consent-bar, 11rem)));
 }
 
+/* The outage line across the top (BackendNotice). The other screens start
+   below it by their own padding; the sign-in frame's is a utility that knows
+   no inset, so it takes the room here, while the line is up. Over the cookie
+   bar that frame scrolls inside itself, under the line, so the browser is told
+   where the top is: Tab once put the email field's focus out of sight. */
+html[data-outage="open"] .auth-frame {
+  padding-top: calc(var(--top-room) + 1rem);
+  scroll-padding-top: var(--top-room);
+}
+
 /* Text size. Only the root font size moves, and only when the player asks:
    Tailwind's spacing is rem, so this also loosens the layout a little. The
    default is the browser's 16px, which is what every measurement was taken at. */
@@ -1570,11 +1610,14 @@ html[data-text="large"] { font-size: 17px; }
 html[data-text="larger"] { font-size: 18px; }
 
 /* The mixer's faders. The input itself is 44px tall, which is what a finger
-   meets; the track and thumb are drawn inside it. */
+   meets; the track and thumb are drawn inside it. The track is brass up to the
+   thumb: --fill is the value, set on the input (Settings' Fader), because
+   Chrome and Safari have no filled part of their own to colour. The empty part
+   is 3:1 on the panel, so a fader at nothing is still a fader. */
 .mixer-range {
+  --mixer-track: #8a7260;
   -webkit-appearance: none;
   appearance: none;
-  width: 8.5rem;
   height: 44px;
   background: transparent;
   cursor: pointer;
@@ -1582,7 +1625,7 @@ html[data-text="larger"] { font-size: 18px; }
 .mixer-range::-webkit-slider-runnable-track {
   height: 6px;
   border-radius: 999px;
-  background: #261c16;
+  background: linear-gradient(90deg, #fbbf24 var(--fill, 0%), var(--mixer-track) var(--fill, 0%));
 }
 .mixer-range::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -1596,8 +1639,13 @@ html[data-text="larger"] { font-size: 18px; }
 .mixer-range::-moz-range-track {
   height: 6px;
   border-radius: 999px;
-  background: #261c16;
+  background: var(--mixer-track);
   border: 0;
+}
+.mixer-range::-moz-range-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: #fbbf24;
 }
 .mixer-range::-moz-range-thumb {
   width: 22px;
@@ -1696,10 +1744,9 @@ html[data-cb="safe"] [data-rarity-gem="legendary"] {
   50% { transform: translateX(55%); opacity: 0.95; }
 }
 [data-motion="off"] .rarity-gleam,
-[data-motion="off"] .card-holo::after,
-[data-motion="off"] .bar-lamp { animation: none; }
+[data-motion="off"] .card-holo::after { animation: none; }
 @media (prefers-reduced-motion: reduce) {
-  .rarity-gleam, .card-holo::after, .bar-lamp { animation: none; }
+  .rarity-gleam, .card-holo::after { animation: none; }
 }
 
 /* Profile rings. The same three the wardrobe sells, on the menu chip, the
@@ -1722,44 +1769,6 @@ html[data-cb="safe"] [data-rarity-gem="legendary"] {
 .card-profile-ring[data-avatar="lipstick"] { box-shadow: inset 0 0 0 2px rgba(251, 113, 133, 0.9); }
 .card-profile-ring[data-avatar="high-roller"] {
   box-shadow: inset 0 0 0 2px rgba(255, 47, 134, 0.85), inset 0 0 10px rgba(255, 154, 44, 0.4);
-}
-
-/* The living bar, desktop and tablet only, so a phone's Battle button
-   does not move. Bottles and a lamp, decoration. */
-.bar-life {
-  position: absolute;
-  left: 4%;
-  bottom: 12%;
-  z-index: 0;
-  display: none;
-  width: 7rem;
-  height: 4.5rem;
-  pointer-events: none;
-}
-@media (min-width: 1440px) and (min-height: 700px) {
-  .bar-life { display: block; }
-}
-.bar-bottle {
-  position: absolute;
-  bottom: 0;
-  width: 0.7rem;
-  height: 2.1rem;
-  border-radius: 0.2rem 0.2rem 0.15rem 0.15rem;
-  background: linear-gradient(#67e8f9, #0e7490);
-  opacity: 0.55;
-}
-.bar-bottle:nth-child(1) { left: 0.4rem; height: 1.7rem; }
-.bar-bottle:nth-child(2) { left: 1.4rem; transform: rotate(-8deg); background: linear-gradient(#fda4af, #9f1239); }
-.bar-bottle:nth-child(3) { left: 2.4rem; height: 2.4rem; background: linear-gradient(#fde68a, #b45309); }
-.bar-lamp {
-  position: absolute;
-  right: 0;
-  top: 0;
-  width: 2.2rem;
-  height: 2.2rem;
-  border-radius: 999px;
-  background: radial-gradient(circle, rgba(251, 191, 36, 0.55), transparent 70%);
-  animation: rarity-gleam 2.8s ease-in-out infinite;
 }
 
 /* The album's tiles come in once, staggered (TeddyCollection sets each

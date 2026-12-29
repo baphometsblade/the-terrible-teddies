@@ -24,10 +24,16 @@
  * so the self-tests below prove each rule on fixtures built at run time (a
  * literal secret-shaped string in this file would trip every scanner that
  * reads the repo).
+ *
+ * And one rule over src/: a variable is read by its name. Vite swaps
+ * `import.meta.env.VITE_X` for that one value, but `import.meta.env` on its own
+ * (a default parameter, a spread) for an object of every VITE_ variable the
+ * build machine has. Vercel sets one with the commit message in it, so the
+ * bundle carried it, and a long message put the entry over its budget.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
@@ -182,6 +188,26 @@ function trackedEnvFiles() {
 
 const FILES = trackedEnvFiles();
 
+// The lines of a module that read import.meta.env as anything but one named
+// variable. Comments are blanked first, keeping the line numbers; a `//` inside
+// a string (an address) is not a comment, so one only counts at the start of a
+// line or after a space.
+function wholeEnvReads(source) {
+  const code = source
+    .replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '))
+    .replace(/(^|\s)\/\/.*$/gm, '$1');
+  return code.split('\n').flatMap((line, index) => (
+    /\bimport\.meta(?:\.env(?!\??\.[A-Za-z_])|\s*(?:[;,)\]}]|$))/.test(line) ? [index + 1] : []
+  ));
+}
+function sourceFiles(dir = join(ROOT, 'src')) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return sourceFiles(path);
+    return /\.jsx?$/.test(entry.name) && !/\.test\.jsx?$/.test(entry.name) ? [path] : [];
+  });
+}
+
 describe('the tracked env files', () => {
   // A scan that finds nothing to scan would pass for the wrong reason.
   it('include the documented template, so the scan is looking at the right files', () => {
@@ -202,6 +228,36 @@ describe('the tracked env files', () => {
   // the file no longer reaches anyone, and there is nothing to hold.
   it.skipIf(!FILES.includes('.env'))('keep .env to the browser\'s public keys, each of the right shape', () => {
     expect(dotEnvProblems(readFileSync(join(ROOT, '.env'), 'utf8'))).toEqual([]);
+  });
+});
+
+describe('the source the bundle is built from', () => {
+  it('reads each build variable by name, never the whole of import.meta.env', () => {
+    const files = sourceFiles();
+    expect(files.length).toBeGreaterThan(200);
+    const problems = files.flatMap((file) => wholeEnvReads(readFileSync(file, 'utf8'))
+      .map((line) => `${relative(ROOT, file)}:${line}`));
+    expect(problems).toEqual([]);
+  });
+
+  it('knows a named read from a whole one', () => {
+    for (const named of [
+      'const key = import.meta.env.VITE_X;',
+      "const key = String(import.meta.env?.VITE_X ?? '');",
+      '// import.meta.env in a comment',
+      'const a = 1; // the whole import.meta.env',
+      '/* import.meta.env\n import.meta.env */',
+      'const here = new URL("https://a.example", import.meta.url);',
+    ]) expect(wholeEnvReads(named), named).toEqual([]);
+    for (const whole of [
+      'function read(env = import.meta.env) {}',
+      'const all = { ...import.meta.env };',
+      'const one = import.meta.env[name];',
+      'start(import.meta.env, load);',
+      'const { env } = import.meta;',
+      'const env = import.meta.env',
+    ]) expect(wholeEnvReads(whole), whole).toEqual([1]);
+    expect(wholeEnvReads('/* a\n b */\nread(import.meta.env);')).toEqual([3]);
   });
 });
 

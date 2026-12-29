@@ -11,6 +11,12 @@ import { applySeasonSnapshot, resetSeasonSnapshot } from '@/lib/seasons';
 import { CODE_COPY, CODE_REFUSALS, DEAL_COPY, NOTES, POOL_COPY, STYLE_COPY, TOOL_LABELS, WARNINGS } from './deckCopy';
 import { SORT_KEY } from './deckSort';
 
+const toasts = vi.hoisted(() => []);
+vi.mock('@/components/ui/use-toast', async (importOriginal) => ({
+  ...(await importOriginal()),
+  useToast: () => ({ toast: (t) => { toasts.push(t); }, dismiss: () => { toasts.length = 0; } }),
+}));
+
 // The whole screen, because what matters is what the tools do to the deck in
 // the builder: that nothing is lost, that nothing is set, and that every change
 // has a way back.
@@ -68,6 +74,7 @@ const heldEnterIsDropped = (el) => {
 };
 
 beforeEach(() => {
+  toasts.length = 0;
   localStorage.clear();
   resetSeasonSnapshot();
   useGameStore.setState(useGameStore.getInitialState(), true);
@@ -287,6 +294,111 @@ describe('Undo', () => {
     act(() => useGameStore.setState({ currentDeck: [7, 7, 8, 8, 9, 9, 10, 10, 1, 1] }));
     expect(button(TOOL_LABELS.undo, panel()).getAttribute('aria-disabled')).toBe('true');
     expect(note()).toBeNull();
+  });
+});
+
+// Every new player's deck is full, so the first card out of the first pack is
+// turned away. What they get told is how to have it.
+describe('a card for a full deck', () => {
+  const refused = () => toasts.at(-1);
+  const waiting = () => panel().querySelector('[data-deck-waiting]')?.textContent ?? null;
+  const swapFor = (out, inn) => button(`Take ${card(out).name} out for ${card(inn).name}`, panel());
+
+  it('is told to take one out first', () => {
+    render();
+    press(button(`Add ${card(7).name} to deck`));
+    expect(count()).toBe(10);
+    expect(refused().description).toBe('10 is the limit. Take one out first.');
+    // Beside the deck, and on the bar below lg with the way to the deck in it.
+    expect(waiting()).toBe(NOTES.waiting(card(7).name));
+    expect(bar().querySelector('[data-deck-strip]').textContent).toBe(`${NOTES.waiting(card(7).name)}${TOOL_LABELS.open} ${TOOL_LABELS.deck}`);
+  });
+
+  it('goes in for the one taken out, in one press and one step of Undo', async () => {
+    render();
+    press(button(`Add ${card(7).name} to deck`));
+    press(swapFor(2, 7));
+    await settle();
+    expect(deckRows()).toEqual(names([1, 7, 3, 4, 5, 6, 30, 40, 41, 42]));
+    expect(note()).toBe(NOTES.swapped(card(7).name));
+    expect(waiting()).toBeNull();
+    expect(battleDeck()).toEqual(DECK);
+    expect(button('Set as Current Deck', panel())).toBeDefined();
+    press(button(TOOL_LABELS.undo, panel()));
+    await settle();
+    expect(deckRows()).toEqual(names(DECK));
+    expect(waiting()).toBeNull();
+  });
+
+  it('is sent home by a word, or by any other change to the deck', () => {
+    render();
+    press(button(`Add ${card(7).name} to deck`));
+    press(button(TOOL_LABELS.never, panel()));
+    expect(waiting()).toBeNull();
+    expect(document.activeElement).toBe(panel().querySelector('h2'));
+    press(button(`Remove ${card(42).name} from deck`, panel()));
+    expect(count()).toBe(9);
+
+    press(button(`Add ${card(8).name} to deck`));
+    press(button(`Add ${card(7).name} to deck`));
+    expect(waiting()).toBe(NOTES.waiting(card(7).name));
+    press(button(TOOL_LABELS.undo, panel()));
+    expect(waiting()).toBeNull();
+    expect(count()).toBe(9);
+  });
+});
+
+describe('the focus, once a card is taken out', () => {
+  const remove = (id) => button(`Remove ${card(id).name} from deck`, panel());
+  const take = (id) => { act(() => remove(id).focus()); press(remove(id)); };
+
+  it('goes to the row that is in its place now, then up, then to the heading', async () => {
+    render({ currentDeck: [1, 2, 3] });
+    take(2);
+    expect(document.activeElement).toBe(remove(3));
+    await settle();
+    expect(document.activeElement).toBe(remove(3));
+    take(3);
+    expect(document.activeElement).toBe(remove(1));
+    take(1);
+    expect(document.activeElement).toBe(panel().querySelector('h2'));
+  });
+
+  it('stays where the player has put it', () => {
+    render();
+    const search = host.querySelector('input[type="search"]');
+    act(() => search.focus());
+    press(remove(2));
+    expect(document.activeElement).toBe(search);
+  });
+
+  // The focus lands on another X, so a held Enter would empty the deck.
+  it('takes one card for one press, however long Enter is held', () => {
+    render();
+    expect(heldEnterIsDropped(remove(2))).toBe(true);
+  });
+});
+
+describe('the question before leaving', () => {
+  const ask = async (state) => {
+    render(state);
+    press(button(`Remove ${card(42).name} from deck`, panel()));
+  };
+
+  it('offers to set a deck that is ready, and leaves with it set', async () => {
+    await ask();
+    press(button(`Add ${card(7).name} to deck`));
+    act(() => ref.current.requestLeave());
+    press(button('Set as battle deck', dialog()));
+    expect(battleDeck()).toEqual([...DECK.slice(0, 9), 7]);
+    expect(left).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers no such thing for nine cards', async () => {
+    await ask();
+    act(() => ref.current.requestLeave());
+    expect(dialog().textContent).toContain('Leave without saving?');
+    expect(button('Set as battle deck', dialog())).toBeUndefined();
   });
 });
 

@@ -140,7 +140,7 @@ export const WARDROBE = Object.freeze([
     currency: 'coins',
     label: 'Wet Look',
     blurb: 'The cards look like someone has been handling them.',
-    swatch: '#67e8f9',
+    swatch: '#ff9a2c',
   },
   {
     id: 'bare-ring',

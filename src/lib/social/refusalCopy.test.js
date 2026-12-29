@@ -16,6 +16,7 @@ import {
 import {
   SOCIAL_CONTEXT_REASONS, SOCIAL_LIMITS, SOCIAL_REASONS, reasonText,
 } from './client.js';
+import { REFERRAL_BONUS, REFERRAL_CAP } from './room.js';
 
 vi.mock('../supabase.js', () => ({ supabase: { rpc: vi.fn() } }));
 
@@ -30,6 +31,7 @@ const ASKS = {
   forfeit: ['forfeit_open_match'],
   'ladder-queue': ['draw_ghost'],
   'ladder-challenge': ['open_challenge', 'challenge_friend'],
+  referral: ['redeem_referral'],
   invite: ['redeem_friend_invite'],
 };
 
@@ -125,6 +127,20 @@ describe('the figures in the lines are the ones the SQL holds', () => {
       .exec(latestFunction('social_rate_limit').body);
     expect(Number(window[1])).toBe(86400);
     expect(SOCIAL_CONTEXT_REASONS.invite.slow).toMatch(/a day/);
+  });
+
+  // The Room says what a referral code pays, how often, and what has to come
+  // first (Referral codes), so each of those is the function's.
+  it('says of a referral code what redeem_referral does with one', () => {
+    const { body } = latestFunction('redeem_referral');
+    const paid = [...body.matchAll(/ladder_bonus\(\s*v_(\w+)\s*,\s*(\d+)\s*\)/g)].map(([, who, n]) => [who, Number(n)]);
+    expect(paid).toEqual([['uid', REFERRAL_BONUS], ['who', REFERRAL_BONUS]]);
+    const cap = /IF\s+v_n\s*<\s*(\d+)\s+THEN\s+v_theirs\s*:=/.exec(body);
+    expect(Number(cap?.[1])).toBe(REFERRAL_CAP);
+    expect(body).toMatch(/v_season\s*:=\s*public\.ladder_season_id\(/);
+    expect(body).toMatch(/referee\s*=\s*v_uid\)\s+THEN\s+RETURN[^;]*'used'/);
+    expect(body).toMatch(/status\s*=\s*'reported'\s*\)\s+THEN\s+RETURN[^;]*'play'/);
+    expect(ROOM_SOURCE).toMatch(/They finish a ladder fight, then type your code in here\. You both get up to \{REFERRAL_BONUS\} rating\. A player cashes one code, once, and yours pays you \{REFERRAL_CAP\} times a week\./);
   });
 
   it('names the controls the lines point at as the screen does', () => {

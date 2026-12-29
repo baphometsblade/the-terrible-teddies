@@ -22,6 +22,7 @@ vi.mock('@/utils/supabaseClient', async (importOriginal) => ({
 import Auth from './Auth';
 import { useGameStore } from '@/stores/gameStore';
 import { SIGN_UP_SENT } from '@/lib/signUpCopy';
+import { PRACTICE } from '@/lib/practice';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -219,4 +220,88 @@ describe('a sign-up the server wants confirmed', () => {
     expect(auth.signInWithPassword).toHaveBeenCalledWith({ email: ADDRESS, password: PASSWORD });
     expect(auth.signUp).toHaveBeenCalledTimes(1);
   });
+});
+
+describe('what a sign-in that did not work says', () => {
+  const press = async (name) => {
+    await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === name).click(); });
+  };
+  const fill = () => act(async () => { setValue(email(), 'guest@example.com'); setValue(password(), 'honeypot-9'); });
+  const said = () => host.querySelector('#auth-error')?.textContent ?? null;
+  const refused = (error) => async () => ({ data: {}, error });
+
+  it.each([
+    ['the server fell over', { name: 'AuthRetryableFetchError', status: 500, message: 'boom' }, "The server isn't answering properly. Try again in a minute."],
+    ['a gateway answered with its own page', { name: 'AuthUnknownError', message: `Unexpected token '<', "<!DOCTYPE "... is not valid JSON` }, "The server isn't answering properly. Try again in a minute."],
+    ['there is no network', { name: 'AuthRetryableFetchError', status: 0, message: 'Failed to fetch' }, "Couldn't reach the server. Check your connection and try again."],
+    ['the password is wrong', { name: 'AuthApiError', status: 400, code: 'invalid_credentials', message: 'Invalid login credentials' }, 'Invalid login credentials'],
+    ['the address is taken', { name: 'AuthApiError', status: 422, code: 'user_already_exists', message: 'User already registered' }, 'That email already has an account. Sign in, or reset the password.'],
+  ])('says so plainly, above the buttons, when %s', async (_, error, line) => {
+    auth.signInWithPassword = vi.fn(refused(error));
+    await fill();
+    await press('Sign In');
+    expect(said()).toBe(line);
+    // Before the buttons in the page: at the foot of the card it was below
+    // the screen on every phone.
+    const alert = host.querySelector('#auth-error');
+    const button = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Sign In');
+    expect(alert.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const about = error.code === 'user_already_exists' ? email() : password();
+    expect(about.getAttribute('aria-describedby')).toContain('auth-error');
+  });
+
+  it('gives the form back after fifteen seconds without an answer', async () => {
+    vi.useFakeTimers();
+    try {
+      let answerIt;
+      auth.signUp = vi.fn(() => new Promise((resolve) => { answerIt = resolve; }));
+      await fill();
+      await press('Sign Up');
+      const busy = () => [...host.querySelectorAll('button')].filter((b) => b.disabled).length;
+      expect(busy()).toBeGreaterThan(0);
+      await act(async () => { await vi.advanceTimersByTimeAsync(14_900); });
+      expect(busy()).toBeGreaterThan(0);
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(busy()).toBe(0);
+      expect(said()).toBe('No answer yet. Check your connection and try again.');
+      // The account was made after all, and its link is on the way.
+      await act(async () => { answerIt(await answer(CONFIRMED)()); });
+      expect(host.textContent).toContain('Check your email');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('the password', () => {
+  it('is a new one where Sign Up leads, and the saved one where Sign In does', async () => {
+    expect(password().autocomplete).toBe('new-password');
+    expect(email().autocomplete).toBe('username');
+    await unmount();
+    useGameStore.setState({ ownerUserId: 'user-a', totalBattles: 1 });
+    await mount();
+    expect(password().autocomplete).toBe('current-password');
+  });
+
+  it('can be read before it is sent', async () => {
+    const show = host.querySelector('[aria-label="Show password"]');
+    expect(password().type).toBe('password');
+    await act(async () => show.click());
+    expect(password().type).toBe('text');
+    expect(show.getAttribute('aria-label')).toBe('Hide password');
+    await act(async () => show.click());
+    expect(password().type).toBe('password');
+  });
+});
+
+it('puts the hand before the form on a new device, and after it once one was played', async () => {
+  const place = () => {
+    const hand = [...host.querySelectorAll('button')].find((b) => [PRACTICE.offer, PRACTICE.again].includes(b.textContent.trim()));
+    return hand.compareDocumentPosition(email()) & Node.DOCUMENT_POSITION_FOLLOWING ? 'before' : 'after';
+  };
+  expect(place()).toBe('after');
+  await unmount();
+  useGameStore.setState({ ownerUserId: null, totalBattles: 0 });
+  await mount();
+  expect(place()).toBe('before');
 });

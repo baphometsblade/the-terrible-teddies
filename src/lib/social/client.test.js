@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '../supabase.js';
 import {
-  challengeFriend, finishVerifiedLadder, redeemFriendInvite, reportLadderResult, ticketFrom, reasonText, isMissingRpc,
-  loadWeekly, unpublishGhost,
+  challengeFriend, leaveLine, redeemFriendInvite, reportLadderResult, ticketFrom, reasonText, isMissingRpc,
+  loadWeekly, unpublishGhost, blockPlayer, drawGhost, findPlayers, loadFriends, loadLineup, loadRoom, loadSocial,
+  loadSuggestions, matchAside, publishGhost,
 } from './client.js';
 import { LADDER_RETRY_MS } from '../rewardTicket.js';
 
@@ -30,13 +31,10 @@ describe('ladder client', () => {
     expect(supabase.rpc).toHaveBeenCalledTimes(2);
   });
 
-  it('shows a verified receipt without reporting the win again', async () => {
-    supabase.rpc.mockResolvedValueOnce({ data: { ok: true }, error: null });
-    const receipt = await finishVerifiedLadder('match-9', { ok: true, won: true, delta: 12, rating: 1012 }, 3);
-    expect(receipt).toMatchObject({ ok: true, delta: 12, match_id: 'match-9' });
-    expect(supabase.rpc).toHaveBeenCalledTimes(1);
-    expect(supabase.rpc).toHaveBeenCalledWith('set_match_taunt', { p_match_id: 'match-9', p_taunt: 3 });
-    expect(supabase.rpc).not.toHaveBeenCalledWith('report_ladder_result', expect.anything());
+  it('leaves one line on a fight, and passes on that it has one already', async () => {
+    supabase.rpc.mockResolvedValueOnce({ data: { ok: false, reason: 'closed' }, error: null });
+    expect(await leaveLine('match-9', 3)).toEqual({ ok: false, reason: 'closed' });
+    expect(supabase.rpc.mock.calls).toEqual([['set_match_taunt', { p_match_id: 'match-9', p_taunt: 3 }]]);
   });
 
   it('treats a missing function as the ladder being closed', async () => {
@@ -45,6 +43,27 @@ describe('ladder client', () => {
     const board = await loadWeekly();
     expect(board.unavailable).toBe(true);
     expect(board.rows).toEqual([]);
+  });
+
+  // Lost on the way, a call that changes something may have landed all the same.
+  it('says nothing was changed of a call that only looks, and never of one that writes', async () => {
+    const lost = { data: null, error: { code: '', message: 'TypeError: Failed to fetch' }, status: 0 };
+    supabase.rpc.mockImplementation(async () => lost);
+    for (const look of [loadSocial, loadRoom, () => matchAside('m'), () => loadLineup('c'), () => findPlayers('q'), loadSuggestions]) {
+      expect((await look()).message).toBe('Couldn’t reach the server. Nothing was changed.');
+    }
+    expect((await loadFriends()).error).toBe('Couldn’t reach the server. Nothing was changed.');
+    for (const write of [() => publishGhost([], 'Deck'), unpublishGhost, drawGhost, () => blockPlayer('u')]) {
+      expect((await write()).message).toBe('No answer from the server. Check before you try again.');
+    }
+  });
+
+  it("keeps the database's own words from the player, and a rule's for them", async () => {
+    const refuse = (code, message) => supabase.rpc.mockResolvedValueOnce({ data: null, error: { code, message }, status: 400 });
+    refuse('42501', 'permission denied for function publish_ghost');
+    expect(await publishGhost([], 'Deck')).toEqual({ ok: false, reason: 'server', message: 'The bar could not do that.' });
+    refuse('22023', 'Two copies of a card is the house limit');
+    expect((await publishGhost([], 'Deck')).message).toBe('Two copies of a card is the house limit');
   });
 
   it('takes the deck off the bar with no arguments, and reads a deck that was not there as done', async () => {

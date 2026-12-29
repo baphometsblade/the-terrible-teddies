@@ -177,6 +177,32 @@ describe('every Pings switch is one something sends', () => {
   });
 });
 
+describe('pings that cannot be read', () => {
+  it.each([
+    ['failed', 'The bar could not read your pings. Nothing has changed.'],
+    ['unavailable', 'Pings are not open on this server yet.'],
+  ])('says so, and asks again when it is pressed (%s)', async (reason, line) => {
+    loadNotificationPrefs.mockResolvedValue({ ok: false, reason });
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => { root.render(<Settings onClose={vi.fn()} />); });
+    expect(host.textContent).toContain(line);
+    expect(host.textContent).not.toContain('Checking the bell.');
+    expect(pingSwitches()).toHaveLength(0);
+
+    loadNotificationPrefs.mockRejectedValueOnce(new Error('gone'));
+    const again = () => [...host.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Try again');
+    await press(again());
+    expect(host.textContent).toContain('The bar could not read your pings.');
+
+    loadNotificationPrefs.mockResolvedValue(ALL_ON);
+    await press(again());
+    expect(again()).toBeUndefined();
+    expect(pingSwitches().length).toBeGreaterThan(0);
+  });
+});
+
 describe('the Your turn row', () => {
   it.each([true, false])('is not in Settings, whatever the account has stored for it (%s)', async (stored) => {
     await open({ your_turn: stored });

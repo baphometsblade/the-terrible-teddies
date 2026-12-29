@@ -8,6 +8,7 @@ import { ALL_CARDS, SHOP_ITEMS, PACK_SLOTS, PACK_ODDS, useGameStore } from '@/st
 import { BATTLE_PASS_REWARDS } from '@/lib/battlePass';
 import { bestValuePackId } from './StoreTile';
 import { describePackOdds, PackOddsDialog, TIER_NAME } from './PackOdds';
+import { packPrint } from './PackArt';
 import CardPackOpening from './CardPackOpening';
 import Shop from './Shop';
 import { routeEvent, ACTION } from '../../supabase/functions/stripe-webhook/eventRouting.js';
@@ -159,6 +160,38 @@ describe('shop copy matches the economy it is selling', () => {
     expect(guide).toContain('same odds');
     expect(guide).toContain('Premium Pack');
     expect(guide).toContain('Legendary Pack');
+  });
+
+  // The wrapper on the table read "GUARANTEED LEGENDARY!" over a pack that
+  // rolls the ordinary table: a word, so the scan for percentages missed it.
+  it('prints nothing on a wrapper that the tables do not hold', () => {
+    const held = { regular: 'cardPacks', premium: 'premiumPacks', legendary: 'legendaryPacks' };
+    const saved = useGameStore.getState();
+    try {
+      for (const [tier, slot] of Object.entries(PACK_SLOTS)) {
+        expect(slot.first, 'a first card with odds of its own: this test needs its claim').toBe('standard');
+        useGameStore.setState({ cardPacks: 0, premiumPacks: 0, legendaryPacks: 0, [held[tier]]: 1 });
+        // The table and the tiles; the pity line in the guide does guarantee.
+        const [table] = textOf(renderCardPacks()).split('Drop rates');
+        expect(table, tier).not.toMatch(/guarantee/i);
+        expect(table, tier).toContain(`${slot.size} Cards Inside`);
+        expect(table, tier).toContain(packPrint(tier).tag);
+        if (tier !== 'regular') expect(packPrint(tier).tag).toBe('Same odds as any');
+      }
+    } finally {
+      useGameStore.setState({ cardPacks: saved.cardPacks, premiumPacks: saved.premiumPacks, legendaryPacks: saved.legendaryPacks });
+    }
+  });
+
+  it('reads the wrapper from PACK_SLOTS and PACK_ODDS, so a retune reprints it', () => {
+    const odds = { ...PACK_ODDS, better: [['legendary', 1], ['epic', 4], ['rare', 5]], sure: [['legendary', 1]] };
+    const slots = {
+      regular: { size: 5, first: 'standard' },
+      premium: { size: 6, first: 'better' },
+      legendary: { size: 12, first: 'sure' },
+    };
+    expect(packPrint('premium', odds, slots)).toEqual({ tag: 'First card rare or better', contents: '6 Cards Inside' });
+    expect(packPrint('legendary', odds, slots)).toEqual({ tag: 'First card legendary', contents: '12 Cards Inside' });
   });
 });
 

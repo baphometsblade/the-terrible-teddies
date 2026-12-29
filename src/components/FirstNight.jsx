@@ -14,7 +14,12 @@ const FirstNight = ({ onFight, onStool, onPacks }) => {
   const level = useGameStore((s) => s.level);
   const lastLoginDate = useGameStore((s) => s.lastLoginDate);
   const coins = useGameStore((s) => s.coins);
-  const steps = firstNightSteps({ tutorialCompleted, totalBattles, packOpens, level, lastLoginDate, coins });
+  const cardPacks = useGameStore((s) => s.cardPacks);
+  const premiumPacks = useGameStore((s) => s.premiumPacks);
+  const legendaryPacks = useGameStore((s) => s.legendaryPacks);
+  const steps = firstNightSteps({
+    tutorialCompleted, totalBattles, packOpens, level, lastLoginDate, coins, cardPacks, premiumPacks, legendaryPacks,
+  });
   if (!steps) return null;
   const go = { fight: onFight, stool: onStool, pack: onPacks };
   return (

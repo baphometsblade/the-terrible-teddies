@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { ALL_CARDS } from '@/stores/gameStore';
+import { TUTORIAL_STEPS, parseLine } from './Tutorial';
 
 // Pins the tutorial's teaching against the engine it teaches.
 //
@@ -118,6 +119,24 @@ describe('the tutorial describes the card TeddyCard actually draws', () => {
 });
 
 // The numbers the copy quotes are the engine's numbers.
+// A line is written "Draw — take a card." and split at the dash into a heading
+// and the sentence under it, so that sentence has to stand up by itself.
+describe('the tutorial\'s lists read as sentences', () => {
+  const lines = TUTORIAL_STEPS.filter((step) => step.list || step.sheets)
+    .flatMap((step) => step.content.split('\n').map((line) => [step.title, line]));
+
+  it('has lines to read', () => {
+    expect(lines.length).toBeGreaterThan(6);
+  });
+
+  it.each(lines)('%s: %s', (title, line) => {
+    const { term, text } = parseLine(line);
+    expect(term, 'the heading').toMatch(/^[A-Z]/);
+    expect(text, 'the sentence under it').toMatch(/^[^a-z]/);
+    expect(text).toMatch(/[.!?]\)?$/);
+  });
+});
+
 describe('the tutorial quotes the turn rules the board enforces', () => {
   const stepCopy = (title) => tutorialSrc.match(new RegExp(`title: "${title}",\\s*content: "([^"]*)"`))?.[1] ?? '';
 

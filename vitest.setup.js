@@ -16,7 +16,7 @@
 // present: it persists to a real file on disk, which is the wrong semantics
 // for a test double that every suite expects to start empty. This installs a
 // spec-shaped in-memory Storage instead, and is a no-op anywhere localStorage
-// already works (older Node, browsers, CI on Node 20/22).
+// already works (older Node, browsers, CI on Node 24).
 if (typeof globalThis.localStorage === 'undefined') {
   const makeStorage = () => {
     const store = new Map();

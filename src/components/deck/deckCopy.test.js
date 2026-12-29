@@ -28,7 +28,7 @@ const SLOTS = {
   'a note beside Undo, two lines': [48, [
     ...styles.map((row) => NOTES.dealt(row.name)), NOTES.dealtRound(9, 9), NOTES.dealtShort(9), NOTES.same,
     NOTES.filled(9), NOTES.noneLeft, NOTES.cleared, NOTES.loaded('W'.repeat(20)), NOTES.pasted(10),
-    NOTES.pastedFilled(9, 9), NOTES.undone,
+    NOTES.pastedFilled(9, 9), NOTES.undone, NOTES.waiting(longestName), NOTES.swapped(longestName),
   ]],
   'a warning, three lines': [104, [
     WARNINGS.noBears({}), WARNINGS.fewBears({ count: 3 }), WARNINGS.slowStart({ turn: 10 }),
