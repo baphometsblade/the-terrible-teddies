@@ -45,7 +45,8 @@ const here = vi.hoisted(() => {
       if (!ticket.open) return { ok: false, replay: true, mismatch: ticket.log !== log, coins: ticket.coins };
       if (age(ticket) < 15_000) return { ok: false, reason: 'early' };
       Object.assign(ticket, { open: false, coins: 25, log });
-      if (ticket.kind !== 'ladder') of(uid).battles += 1;
+      if (ticket.kind === 'ladder') return { ok: true, replay: false, won: true, rating: 1016 };
+      of(uid).battles += 1;
       return { ok: true, replay: false, coins: 25 };
     },
     issue_reward_ticket: (uid, { p_kind: kind }) => issue(uid, kind),
@@ -502,12 +503,71 @@ describe('a brawl', () => {
     expect(deal.deal.match_id).toBe('c1');
   });
 
+  // The server had locked the match to a deal this page never heard of. A win
+  // on the ghost the board dealt instead was refused as unproved.
+  it('is asked for again when the answer was lost', async () => {
+    server.net.issue = ['unheard'];
+    const { deal } = await open(BRAWL);
+    expect(deal).toMatchObject({ ticket_id: 'anna-1', deal: { match_id: 'c1' } });
+  });
+
   it('waits out the floor of a result still owed, so that both are paid', async () => {
     await play({ lasts: 2 * SECOND });
     const { deal } = await open(BRAWL);
     expect(deal.deal.match_id).toBe('c1');
     expect(of('anna').battles).toBe(1);
     expect(waiting()).toEqual([]);
+  });
+});
+
+// A second tab of the game is a page of its own, on the same device.
+describe('a fight on the table of another tab', () => {
+  let tab1;
+  let tab2;
+  const owed = { id: 'owed', owner: 'anna', at: Date.now(), won: true, damage: 1, healing: 0, coins: 30 };
+  // This tab plays on, and the player looks into the other one, where a report
+  // is waiting to go.
+  async function lookIntoTheOther() {
+    tab1 = ledger;
+    vi.resetModules();
+    tab2 = await import('./fightLedger');
+    book.addRow({ ...owed, at: Date.now() });
+    tab2.deliver({ force: true });
+    await pass(60 * SECOND);
+  }
+
+  // A ticket opened for the report closes the brawl's, and a brawl closed like
+  // that is never booked.
+  it('keeps its ticket, and the report goes when it is over', async () => {
+    const onAnswered = vi.fn();
+    const { fight } = await open(BRAWL);
+    await lookIntoTheOther();
+    expect(of('anna').tickets).toMatchObject([{ id: 'anna-1', open: true }]);
+    expect(waiting()).toMatchObject([{ id: 'owed' }]);
+    tab1.finishFight(fight, { won: true, actions: LOG, onAnswered });
+    await pass(60 * SECOND);
+    expect(onAnswered).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ok: true, replay: false }));
+    expect(of('anna').battles).toBe(1);
+    expect(waiting()).toEqual([]);
+  });
+
+  it('holds nothing up once the board has gone without a result', async () => {
+    const { fight } = await open();
+    ledger.forgetFight(fight);
+    await lookIntoTheOther();
+    expect(of('anna').battles).toBe(1);
+  });
+
+  // The browser threw the page away, and nothing on it could say so.
+  it('holds the reports up for an hour and no longer when that tab has died', async () => {
+    await open();
+    vi.clearAllTimers();
+    await lookIntoTheOther();
+    expect(of('anna').battles).toBe(0);
+    await pass(HOUR);
+    tab2.deliver({ force: true });
+    await pass(1000);
+    expect(of('anna').battles).toBe(1);
   });
 });
 
@@ -559,7 +619,7 @@ describe('results of more than one account', () => {
   // Rows from before they named an account. "missing" only says that the fight
   // was not this account's.
   it('are tried once for each account that signs in, when they name none', async () => {
-    await open();
+    ledger.forgetFight((await open()).fight);
     await pass(40 * SECOND);
     localStorage.setItem(book.OLD_RESULTS_KEY, JSON.stringify([{ ticketId: 'anna-1', actions: LOG, at: Date.now() }]));
     server.uid = 'bert';
@@ -576,6 +636,42 @@ describe('results of more than one account', () => {
     expect(of('anna')).toMatchObject({ battles: 1, bonuses: 1 });
     expect(localStorage.getItem(book.FIGHT_BOOK_KEY)).toBeNull();
   });
+});
+
+// The older bundle filed a brawl's log like any other. Its receipt is of the
+// ladder, and the account has no fight more on its books.
+it('a brawl an older bundle left waiting is not taken for a fight on the books', async () => {
+  ledger.forgetFight((await open(BRAWL)).fight);
+  await pass(40 * SECOND);
+  localStorage.setItem(book.OLD_RESULTS_KEY, JSON.stringify([{ ticketId: 'anna-1', actions: LOG, at: Date.now(), owner: 'anna' }]));
+  // A report that landed, and whose answer was lost.
+  of('anna').battles = 5;
+  localStorage.setItem(book.OLD_REPORTS_KEY, JSON.stringify({ rows: [{ fightId: 'f1', won: true, owner: 'anna', battlesBefore: 4 }] }));
+  await newPage();
+  ledger.deliver({ force: true });
+  await pass(60 * SECOND);
+  expect(of('anna').battles).toBe(5);
+  expect(waiting()).toEqual([]);
+});
+
+// A player sets the device a month on and back again. What was won meanwhile
+// is from the future.
+it('a clock that is put right again does not hold up what was filed under it', async () => {
+  const right = Date.now();
+  vi.setSystemTime(right + 30 * 24 * HOUR);
+  server.net.verify = ['lost'];
+  await play();
+  await pass(0);
+  expect(waiting()).toHaveLength(1);
+  vi.setSystemTime(right + 60 * SECOND);
+  of('anna').tickets[0].at = right;
+  await newPage();
+  ledger.deliver({ force: true });
+  const { deal } = await play();
+  expect(deal).toMatchObject({ ticket_id: 'anna-2' });
+  await pass(60 * SECOND);
+  expect(of('anna').battles).toBe(2);
+  expect(waiting()).toEqual([]);
 });
 
 describe('a board that has gone', () => {

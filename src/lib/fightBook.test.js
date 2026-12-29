@@ -68,6 +68,21 @@ describe('the book of finished fights', () => {
     expect(JSON.parse(localStorage.getItem(book.FIGHT_BOOK_KEY)).rows).toMatchObject([{ id: 'two' }]);
   });
 
+  it('counts what was filed under a clock set forward from now, once it is put right', () => {
+    vi.useFakeTimers();
+    const right = Date.now();
+    vi.setSystemTime(right + 30 * DAY);
+    book.addRow(row('one', { ticketId: 't', ticketAt: Date.now(), next: Date.now() + 60_000 }));
+    book.noteSent('anna');
+    book.noteTable('anna', 'two');
+    vi.setSystemTime(right);
+    expect(book.rowsFor('anna')).toMatchObject([{ id: 'one', at: right, ticketAt: 0, next: 0 }]);
+    expect(book.readBook()).toMatchObject({ sentAt: {}, tables: {} });
+    book.editRow('one', (kept) => ({ ...kept, tries: 1 }));
+    vi.setSystemTime(right + 3 * DAY);
+    expect(ids('anna')).toEqual([]);
+  });
+
   it('holds the book in hand while the browser stores nothing', () => {
     const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
     book.addRow(row('one'));
@@ -83,6 +98,26 @@ describe('the book of finished fights', () => {
     localStorage.setItem(book.OLD_RESULTS_KEY, junk);
     localStorage.setItem(book.OLD_REPORTS_KEY, junk);
     expect(book.rowsFor('anna')).toEqual([]);
+  });
+
+  // For the other tabs of the game, whose reports would close its ticket.
+  it('says which account has a fight the server dealt on a table, for an hour', () => {
+    vi.useFakeTimers();
+    book.noteTable('anna', 'one');
+    expect(book.atATable('anna')).toBe(true);
+    expect(book.atATable('bert')).toBe(false);
+    book.noteTable('anna', 'two');
+    // The board of the first goes, and the second is still being played.
+    book.clearTable('one');
+    expect(book.atATable('anna')).toBe(true);
+    book.addRow(row('three'));
+    expect(book.atATable('anna')).toBe(true);
+    vi.advanceTimersByTime(book.HOLD_MS);
+    expect(book.atATable('anna')).toBe(false);
+    book.noteTable('anna', 'four');
+    book.clearTable('four');
+    book.editRow('three', () => null);
+    expect(localStorage.getItem(book.FIGHT_BOOK_KEY)).toBeNull();
   });
 
   it('says what a row is owed next', () => {

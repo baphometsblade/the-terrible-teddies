@@ -10,7 +10,9 @@
 //
 // `owner` is the account the fight was dealt for, `at` when it ended. `before`
 // is how many fights the account held when the report was last sent, and
-// `next` when a row may be sent again after `tries` that failed.
+// `next` when a row may be sent again after `tries` that failed. Beside the
+// rows, `tables` says which account has a fight the server dealt on a table on
+// this device: { id, at } by account, whichever tab it is in.
 
 export const FIGHT_BOOK_KEY = 'terrible-teddies-fight-ledger';
 // Where a bundle from before the book left what was waiting, and may again
@@ -22,6 +24,10 @@ export const OLD_REPORTS_KEY = 'terrible-teddies-pending-battle-sync';
 // nightly prune. Without an end, a row of an account that never came back
 // stayed for good.
 const LIFE_MS = 3 * 24 * 60 * 60_000;
+// How long a ticket that has to stay open holds up the account's reports: one a
+// result is still owed on, or one a fight is being played on. A tab that died
+// with a fight on its table never says that it is over.
+export const HOLD_MS = 60 * 60_000;
 // Each account's own: one player's fights never push out what another has
 // waiting here.
 const ROWS_MAX = 20;
@@ -79,23 +85,33 @@ function fromOlderBundle() {
 // disk): the page still sends what it holds.
 let held = null;
 
-function save({ rows, sentAt }) {
-  // When a report last went out is of use for less than a minute.
-  const lately = Object.fromEntries(Object.entries(sentAt).filter(([, at]) => Date.now() - at < 60_000));
+const since = (at, ms) => Date.now() >= at && Date.now() - at < ms;
+const only = (named, keep) => Object.fromEntries(Object.entries(named || {}).filter(([, value]) => keep(value)));
+
+function save(book) {
   try {
-    if (rows.length === 0 && Object.keys(lately).length === 0) localStorage.removeItem(FIGHT_BOOK_KEY);
-    else localStorage.setItem(FIGHT_BOOK_KEY, JSON.stringify({ rows, sentAt: lately }));
+    if (Object.values(book).every((part) => Object.keys(part).length === 0)) localStorage.removeItem(FIGHT_BOOK_KEY);
+    else localStorage.setItem(FIGHT_BOOK_KEY, JSON.stringify(book));
     held = null;
   } catch {
-    held = { rows, sentAt: lately };
+    held = book;
   }
 }
 
-/** `{ rows, sentAt }`: the rows, oldest first, and when each account last sent a report. */
+// A device clock set forward and back again leaves rows from the future. Those
+// count from now, or nothing would go out until their hour had come.
+const inTime = (row) => (row.at > Date.now() ? { ...row, at: Date.now(), ticketAt: 0, next: 0 } : row);
+
+/** `{ rows, sentAt, tables }`: the rows, oldest first, and by account when it last sent a report and what is on its table. */
 export function readBook() {
   const book = held ?? parsed(FIGHT_BOOK_KEY);
   const rows = Array.isArray(book?.rows) ? book.rows : [];
-  const now = { rows, sentAt: book?.sentAt || {} };
+  const now = {
+    rows,
+    // When a report last went out is of use for less than a minute.
+    sentAt: only(book?.sentAt, (at) => since(at, 60_000)),
+    tables: only(book?.tables, (table) => since(table?.at, HOLD_MS)),
+  };
   const older = fromOlderBundle();
   if (older.length > 0) {
     now.rows = [...older.filter((row) => !rows.some((known) => known.id === row.id)), ...rows];
@@ -105,7 +121,7 @@ export function readBook() {
     } catch { /* read again next time, and known by its id */ }
     save(now);
   }
-  return { ...now, rows: now.rows.filter((row) => row?.id && Date.now() - row.at < LIFE_MS) };
+  return { ...now, rows: now.rows.filter((row) => row?.id && Date.now() - row.at < LIFE_MS).map(inTime) };
 }
 
 /** What `uid` may send, oldest first. */
@@ -134,4 +150,21 @@ export function editRow(id, change) {
 export function noteSent(uid) {
   const book = readBook();
   save({ ...book, sentAt: { ...book.sentAt, [uid]: Date.now() } });
+}
+
+/** Whether `uid` has a fight the server dealt on a table on this device. */
+export const atATable = (uid) => Boolean(readBook().tables[uid]);
+
+/** Note that fight `id`, dealt to `uid` by the server, is on the table. */
+export function noteTable(uid, id) {
+  const book = readBook();
+  save({ ...book, tables: { ...book.tables, [uid]: { id, at: Date.now() } } });
+}
+
+/** Fight `id` is off the table. One dealt to the account since stays noted. */
+export function clearTable(id) {
+  const book = readBook();
+  if (Object.values(book.tables).some((table) => table.id === id)) {
+    save({ ...book, tables: only(book.tables, (table) => table.id !== id) });
+  }
 }

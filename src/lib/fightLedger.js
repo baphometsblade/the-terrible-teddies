@@ -17,7 +17,9 @@ import { claimVerifiedFightBonus } from '@/lib/coinGrantClient';
 import { sessionIsFor } from '@/lib/gemCharge';
 import { closeRewardTicket, issueRewardTicket, syncPackWin } from '@/lib/packSync';
 import { LEGACY_WAVE } from '@/data/legacyWave';
-import { addRow, editRow, noteSent, owes, readBook, rowsFor } from '@/lib/fightBook';
+import {
+  addRow, atATable, clearTable, editRow, HOLD_MS, noteSent, noteTable, owes, readBook, rowsFor,
+} from '@/lib/fightBook';
 import { isWhatWasAsked } from '@/lib/houseDeal';
 import { REWARD_RETRY_MS } from '@/lib/rewardTicket';
 
@@ -33,9 +35,6 @@ export const CALL_MS = 15_000;
 export const REPORT_GAP_MS = 21_000;
 // The wait doubles with every send that fails, up to this.
 const RETRY_MAX_MS = 60 * 60_000;
-// How long a result still owed on its ticket holds up the others. A ticket
-// opened for them closes that one, unpaid.
-const HOLD_MS = 60 * 60_000;
 // Answers that settle nothing: the floor, a server that could not look, and
 // two wins too close together.
 const AGAIN = ['early', 'slow', 'repeat'];
@@ -83,7 +82,8 @@ const battlesOf = async (uid) => {
 
 const redeemable = (row) => (row.ticketAt || 0) + REWARD_RETRY_MS;
 const needsItsTicket = (row) => ['replay', 'pack'].includes(owes(row));
-// What `uid` is still owed on a ticket that has to stay open for it.
+// What `uid` is still owed on a ticket that has to stay open for it. One opened
+// for a report closes that one, unpaid.
 const owedOnTickets = (uid) => rowsFor(uid).filter((row) => needsItsTicket(row) && Date.now() - row.at < HOLD_MS);
 const reportsFrom = (uid) => (readBook().sentAt[uid] || 0) + REPORT_GAP_MS;
 
@@ -134,8 +134,10 @@ function settle(row, answer, uid) {
     && !(answer.replay && answer.coins === null);
   if (paid) {
     editRow(row.id, (kept) => ({ id: kept.id, owner: uid, at: kept.at, ticketId: kept.ticketId, paid: true }));
-    // A receipt handed out again is of a fight that was on them already.
-    if (!answer.replay) countOne(uid);
+    // A receipt handed out again is of a fight that was on them already, and one
+    // with no coins is a brawl's, which is not on them at all (a row an older
+    // bundle left does not say that it is one).
+    if (!answer.replay && Number.isInteger(answer.coins)) countOne(uid);
     askForBonus(row, uid);
     tell(row.id, answer);
     return;
@@ -215,9 +217,9 @@ async function work(force) {
   // The next sign-in, return to the tab or reconnection starts it again.
   if (!uid) return;
   await redeem(uid, force);
-  // The fight on the table keeps its lock, and a result still owed on a ticket
-  // keeps that ticket. Reports wait for both.
-  const open = () => !(live?.locked && live.owner === uid) && owedOnTickets(uid).length === 0;
+  // The fight on the table keeps its lock, in this tab or in another, and a
+  // result still owed on a ticket keeps that ticket. Reports wait for both.
+  const open = () => !(live?.locked && live.owner === uid) && !atATable(uid) && owedOnTickets(uid).length === 0;
   if (open()) {
     if (boardDealt(uid) && !live.ticketId) await openPlain(uid);
     await report(uid, force);
@@ -266,6 +268,9 @@ async function dealFor(fight, ask) {
   plain = null;
   const mine = (got) => !got?.deal?.opponent_ids || (isWhatWasAsked(got.deal, ask) && !played.has(got.ticket_id));
   let got = await issue();
+  // The server may have locked the match to a deal this page never heard of, and
+  // then refuses a win on any other.
+  if (!got && ask.kind === 'ladder' && !gone()) got = await issue();
   if (!mine(got)) {
     await answered(closeRewardTicket(got.ticket_id, uid));
     got = gone() ? null : await issue();
@@ -275,6 +280,7 @@ async function dealFor(fight, ask) {
   if (gone() || !mine(got)) return null;
   if (got?.ticket_id && got.deal?.opponent_ids) {
     Object.assign(fight, { ticketId: got.ticket_id, ticketAt: Date.now(), locked: true });
+    noteTable(uid, fight.id);
   }
   return got;
 }
@@ -303,6 +309,7 @@ export async function openFight({ owner, ask }) {
 /** The deal cannot be drawn on this page. The fight goes on as the board's own. */
 export function refuseDeal(fight) {
   Object.assign(fight, { ticketId: null, locked: false });
+  clearTable(fight.id);
   deliver();
 }
 
@@ -311,6 +318,7 @@ export function forgetFight(fight) {
   if (!fight || live !== fight) return;
   live = null;
   fight.dealing = false;
+  clearTable(fight.id);
   deliver();
 }
 
@@ -324,6 +332,7 @@ export function finishFight(fight, { owner = null, won, damage = 0, healing = 0,
   if (!fight || fight.over) return;
   fight.over = true;
   if (live === fight) live = null;
+  clearTable(fight.id);
   const uid = fight.owner ?? owner;
   if (!uid) return;
   if (fight.ticketId) played.add(fight.ticketId);
