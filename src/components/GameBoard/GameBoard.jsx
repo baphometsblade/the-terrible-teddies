@@ -19,7 +19,7 @@ import { oneMoreFor } from '@/lib/oneMore';
 import { trackProduct } from '@/lib/productEvents';
 import { RESULT_NUDGE } from '@/lib/oneMoreLines';
 import { paymentProvider } from '@/lib/paymentProvider';
-import { LAST_CALL_BANNER, lastCallLog, BOARD_LINES, RIVAL_LINES, fillLine, pickLine } from '@/lib/houseLines';
+import { LAST_CALL_BANNER, lastCallLog, BOARD_LINES, RIVAL_EMOTES, RIVAL_LINES, fillLine, pickLine } from '@/lib/houseLines';
 import { noteBooth, retireBooth } from '@/lib/boothAi';
 import { coachDue } from '@/lib/coach';
 import Coach from './Coach';
@@ -949,6 +949,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     : ((cardPacks || 0) + (premiumPacks || 0) + (legendaryPacks || 0) === 0 && !oneMore
       ? 'packs'
       : (gems < 50 ? 'gems' : null));
+  const gemLines = brawl
+    ? { open: RESULT_NUDGE.ladderOpen, closed: RESULT_NUDGE.ladderClosed }
+    : { open: RESULT_NUDGE.gemsOpen, closed: RESULT_NUDGE.gemsClosed };
+  const nudgeLine = nudge === 'packs' ? RESULT_NUDGE.packs : gemLines[paymentsOpen ? 'open' : 'closed'];
 
   // Where the keyboard focus goes after a keyboard move takes its control
   // away. A played hand card goes inert on its way out, a target stops being
@@ -1229,7 +1233,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         : `You fire the confetti cannon. ${OPPONENT_NAME} is unimpressed, and covered in glitter. He'll be finding it for weeks. In places.`);
       return;
     }
-    const text = pickQuip('playerEmote', playerQuip?.text ?? null);
+    const lastSaid = playerQuip?.text ?? null;
+    const text = brawlRef.current ? pickLine(RIVAL_EMOTES, lastSaid) : pickQuip('playerEmote', lastSaid);
     if (!text) return;
     const id = ++playerQuipIdRef.current;
     setPlayerQuip({ id, text, seq: ++speechSeqRef.current });
@@ -4016,7 +4021,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   className="relative mb-5 rounded-xl bg-black/25 ring-1 ring-white/5 p-3"
                 >
                   <p data-shop-nudge={nudge} className="text-sm mb-2 text-plush-200">
-                    {nudge === 'packs' ? RESULT_NUDGE.packs : (paymentsOpen ? RESULT_NUDGE.gemsOpen : RESULT_NUDGE.gemsClosed)}
+                    {nudgeLine}
                   </p>
                   <button
                     type="button"

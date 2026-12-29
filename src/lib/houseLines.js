@@ -7,7 +7,7 @@
 // The Tab (src/components/GameBoard/BarTab.jsx) prints these and the board's
 // last call reads them. Chuck's own lines are in src/utils/teddyTalk.js and
 // the result panel's headline and sub-line in src/utils/resultLines.js.
-import { OPPONENT_NAME } from '@/utils/teddyTalk';
+import { OPPONENT_NAME, QUIPS } from '@/utils/teddyTalk';
 
 // One rotating line at the foot of the receipt. At 320px a receipt line holds
 // about 32 characters of the receipt's type, so a footer runs to a second line
@@ -228,6 +228,10 @@ export const RIVAL_LINES = {
     'You conceded. {rival} is keeping the room key.',
   ],
 };
+
+// What the Trash Talk emote says in one: everything it knows that is not to
+// Chuck's face.
+export const RIVAL_EMOTES = notAboutChuck(QUIPS.playerEmote);
 
 /** Fill a board line's slots ({card}, {attacker}, {target}, {rival}). A slot with no value stays as written. */
 export const fillLine = (template, values = {}) =>

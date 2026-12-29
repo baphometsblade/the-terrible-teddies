@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  RECEIPT_FOOTERS, pickLine, LAST_CALL_BANNER, lastCallLog, TAB_COPY, BOARD_LINES, RIVAL_LINES, fillLine, LEAVE_ASIDE,
+  RECEIPT_FOOTERS, pickLine, LAST_CALL_BANNER, lastCallLog, TAB_COPY, BOARD_LINES, RIVAL_EMOTES, RIVAL_LINES, fillLine, LEAVE_ASIDE,
   RIVAL_LEAVE_ASIDE, leaveBody,
 } from './houseLines';
 import { OPPONENT_NAME } from '@/utils/teddyTalk';
@@ -226,7 +226,9 @@ describe('RIVAL_LINES', () => {
     for (const key of Object.keys(RIVAL_LINES)) {
       for (const line of said(key, 'Ada')) expect(line, `${key}: ${line}`).not.toMatch(NOT_THERE);
     }
-    for (const line of Object.values(RIVAL_LEAVE_ASIDE)) expect(line, line).not.toMatch(NOT_THERE);
+    for (const line of [...Object.values(RIVAL_LEAVE_ASIDE), ...RIVAL_EMOTES]) expect(line, line).not.toMatch(NOT_THERE);
+    // Still enough trash to talk.
+    expect(RIVAL_EMOTES.length).toBeGreaterThanOrEqual(12);
   });
 
   it('fits the slots with the longest name a rival can have', () => {

@@ -41,10 +41,12 @@ vi.mock('../../utils/opponentDeck', async (importOriginal) => {
 
 import GameBoard from './GameBoard';
 import { ALL_CARDS, useGameStore } from '../../stores/gameStore';
+import { cosmeticLong } from '@/lib/cosmetics';
 import { MODIFIERS } from '@/lib/dailyFight';
 import { HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
 import { HOUSE_STARTER_IDS, prepareHouseDeal } from '@/lib/houseDeal';
 import { prepareLadderDeal } from '@/lib/ladderDeal';
+import { QUIPS } from '@/utils/teddyTalk';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -302,8 +304,8 @@ describe('who a ladder fight is against', () => {
     ['the board dealt itself', () => {}],
   ])('is the rival by name from the first line to the last, in one %s', async (_, deal) => {
     deal();
-    // With gems and a pack in hand, so the result does not send them to the Shop.
-    useGameStore.setState({ currentDeck: Array(10).fill(80), gems: 200, cardPacks: 1 });
+    // Low on gems, so the result sends them to the Shop as well.
+    useGameStore.setState({ currentDeck: Array(10).fill(80), gems: 10, cardPacks: 1 });
     watchForChuck();
     await sitDown({ brawl: brawl() });
     expect(container.querySelector('h1').textContent).toBe('Battle against Ada');
@@ -329,6 +331,24 @@ describe('who a ladder fight is against', () => {
     await press([...container.querySelectorAll('[role="dialog"] button')].find((b) => /^(Concede|Leave) — counts/.test(b.textContent)));
     await until(() => container.querySelector('[role="dialog"][aria-label="Defeat"]'));
     await advance(1000);
+    expect(container.querySelector('[data-shop-nudge="gems"]')).not.toBeNull();
+    expect([...sightings]).toEqual([]);
+  });
+
+  // The Trash Talk emote is the player's own mouth, and a quarter of what it
+  // knew was said to Chuck by name.
+  it('is who the player talks trash to', async () => {
+    useGameStore.setState({ unlockedCosmetics: ['Teddy Emote'] });
+    watchForChuck();
+    await sitDown({ brawl: brawl() });
+    const talk = labelled(cosmeticLong('Teddy Emote'));
+    const words = QUIPS.playerEmote.length;
+    for (let line = 0; line < words; line += 1) {
+      Math.random.mockReturnValue((line + 0.5) / words);
+      await press(talk);
+      await advance(3600);
+    }
+    expect(heard.filter((line) => line.startsWith('🎭 You: ')).length).toBe(words);
     expect([...sightings]).toEqual([]);
   });
 });

@@ -49,9 +49,11 @@ export const NUDGE_MAX = 108;
 // cannot sell, and its Buy Gems tab lists where free gems still are
 // (gemSources), so the line says that instead of an open shop. Neither says
 // "till": on a ladder result the line under the nudge uses it for the fight's
-// payout.
+// payout. That result is a rival's deck's, and Chuck was not there to say it.
 export const RESULT_NUDGE = Object.freeze({
   packs: 'Out of packs. The Shop keeps a few under the counter. Ask nicely.',
   gemsOpen: 'Low on gems. The Shop is open all night. Chuck says broke is a personality. Chuck would know.',
   gemsClosed: 'Low on gems. The Shop lists free ones for now. Chuck says broke is a personality. Chuck would know.',
+  ladderOpen: 'Low on gems. The Shop is open all night. The deck says broke is a personality. The deck never tips.',
+  ladderClosed: 'Low on gems. The Shop lists free ones for now. The deck says broke is a personality. The deck never tips.',
 });
