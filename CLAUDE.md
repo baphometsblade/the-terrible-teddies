@@ -214,12 +214,15 @@ lists it in `completedAchievements`.
 
 CI (`.github/workflows/node.js.yml`, on every push to and pull request against
 `main`) calls `scripts/ci-local.sh --step <name>` once per step it runs, so a
-laptop and GitHub run the same commands: the `build` job (Node 20 and 22) runs
+laptop and GitHub run the same commands: the `build` job runs
 install, lint, typecheck, build and unit that way; `e2e`, `e2e-prod` and
 `lighthouse` run install and then their own step; `migrations` is that step
 alone. `e2e-prod` reruns the smoke spec against a real `vite preview` of `dist/`
 (a prod-only break — chunking, minification, a stale CSP hash — is invisible to
-the dev-server run).
+the dev-server run). **One Node, everywhere**: package.json's `engines` names a
+single major (24.x), because Vercel builds the site and runs `api/` on the newest
+one a range allows. The CI jobs, `netlify.toml` and the documents name the same
+one, held by `src/utils/nodeVersion.test.js`: move them together.
 
 `migrations` replays every SQL file against a postgres:16
 service container and asserts the resulting grants, then runs
@@ -2541,8 +2544,7 @@ with the account client in it) are not comparable.
 package.json's `overrides` holds one of them down: jsdom 25 asks for parse5 7,
 whose denial of service on malformed text (GHSA-wp8c-jm64-5g84) is fixed only
 in 8.1.1, so parse5 is pinned to 8 for it. jsdom 31 carries the fix itself but
-drops Node 20, which CI still runs, and breaks three tests; drop the override
-when the project moves there. Before treating a new advisory as player-facing, check
+breaks three tests; drop the override when the project moves there. Before treating a new advisory as player-facing, check
 whether it reaches `dist/`: dompurify and fflate looked like they did, arriving
 through posthog-js, but no emitted chunk contains either. Not reaching `dist/`
 is not the same as harmless, though: Vite before 7.3.8 let anyone who could

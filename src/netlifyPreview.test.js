@@ -56,13 +56,11 @@ const SECURITY = [
 ];
 
 describe('the Netlify preview publishes the build', () => {
-  it('builds with npm and publishes dist, on a Node the toolchain accepts', () => {
+  // Which Node it builds on is src/utils/nodeVersion.test.js's.
+  it('builds with npm and publishes dist', () => {
     expect(toml.startsWith('"$schema" = "https://open-api.netlify.com/netlify.schema.json"')).toBe(true);
     expect(field(toml, 'command')).toBe('npm run build');
     expect(field(toml, 'publish')).toBe('dist');
-    expect(field(toml, 'NODE_VERSION')).toBe('22');
-    const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8'));
-    expect(pkg.engines.node).toMatch(/22/);
   });
 
   it('does not publish the source tree, whose module script is not JavaScript', () => {

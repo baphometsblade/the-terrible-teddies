@@ -17,7 +17,7 @@
   publish = "dist"
 
 [build.environment]
-  NODE_VERSION = "22"
+  NODE_VERSION = "24"
   # The Supabase anon key is a public client JWT. Vite inlines it into dist
   # on purpose, the same way Vercel does. Smart detection treats that JWT as
   # a leaked secret and fails the deploy. These paths are the only places it

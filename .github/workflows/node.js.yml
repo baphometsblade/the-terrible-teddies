@@ -5,7 +5,9 @@
 # place — it will run again if Actions is unlocked.
 #
 # This workflow will do a clean installation of node dependencies, cache/restore
-# them, build the source code and run tests across different versions of node.
+# them, build the source code and run the tests, on one version of Node: the
+# major package.json's engines names, which is what Vercel builds the site and
+# runs api/ on. src/utils/nodeVersion.test.js fails if any job picks another.
 # For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-nodejs
 
 name: Node.js CI
@@ -33,19 +35,12 @@ jobs:
 
     runs-on: ubuntu-latest
 
-    strategy:
-      matrix:
-        node-version: [20.x, 22.x]
-        # Node 18 reached end-of-life in April 2025 and is below the floor the
-        # build toolchain (Vite 7) requires; the engines field enforces the same.
-        # See supported Node.js release schedule at https://nodejs.org/en/about/releases/
-
     steps:
     - uses: actions/checkout@v4
-    - name: Use Node.js ${{ matrix.node-version }}
+    - name: Use Node.js 24.x
       uses: actions/setup-node@v4
       with:
-        node-version: ${{ matrix.node-version }}
+        node-version: 24.x
         cache: 'npm'
     - run: bash scripts/ci-local.sh --step install
     - run: bash scripts/ci-local.sh --no-install --step lint
@@ -59,10 +54,10 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
-    - name: Use Node.js 20.x
+    - name: Use Node.js 24.x
       uses: actions/setup-node@v4
       with:
-        node-version: 20.x
+        node-version: 24.x
         cache: 'npm'
     - run: bash scripts/ci-local.sh --step install
     - name: Run e2e smoke tests
@@ -78,10 +73,10 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
-    - name: Use Node.js 20.x
+    - name: Use Node.js 24.x
       uses: actions/setup-node@v4
       with:
-        node-version: 20.x
+        node-version: 24.x
         cache: 'npm'
     - run: bash scripts/ci-local.sh --step install
     - name: Run smoke spec against the production preview
@@ -126,10 +121,10 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
-    - name: Use Node.js 20.x
+    - name: Use Node.js 24.x
       uses: actions/setup-node@v4
       with:
-        node-version: 20.x
+        node-version: 24.x
         cache: 'npm'
     - run: bash scripts/ci-local.sh --step install
     - name: Lighthouse against the preview

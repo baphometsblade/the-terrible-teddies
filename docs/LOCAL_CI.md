@@ -6,9 +6,11 @@ reimplement those commands: every job calls the same script with `--step`
 (for example `bash scripts/ci-local.sh --no-install --step lint`). A laptop
 and GitHub therefore run the exact same lint, typecheck, build, unit, e2e,
 e2e-prod, migrations, and lighthouse steps. The workflow runs on pull
-requests to `main` and on pushes to it; its jobs are `build` (Node 20.x and
-22.x: install, lint, typecheck, build, unit), `e2e`, `e2e-prod`, `migrations`
-and `lighthouse`. A new push cancels a superseded run on the same ref.
+requests to `main` and on pushes to it; its jobs are `build` (install, lint,
+typecheck, build, unit), `e2e`, `e2e-prod`, `migrations` and `lighthouse`, on
+Node 24.x, the major `package.json`'s engines names. A laptop runs whatever Node
+it has, and the script prints which, so a pass on another major is not a pass on
+that one. A new push cancels a superseded run on the same ref.
 
 The same rule applies to Supabase deploys. `.github/workflows/deploy-supabase.yml`
 calls `scripts/deploy-supabase.sh` (`npm run deploy:supabase`): job `migrate`
