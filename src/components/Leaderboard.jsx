@@ -7,8 +7,7 @@ import { useDialog } from '@/hooks/useDialog';
 import { RARITY_METAL } from '@/lib/rarity';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { SCRIM_PAD } from '@/lib/safeArea';
-import { LEADERBOARD_COPY, youLine } from '@/lib/leaderboardLines';
-import { playerFacingError } from '@/lib/network';
+import { LEADERBOARD_COPY, leaderboardError, youLine } from '@/lib/leaderboardLines';
 import { Medallion, DialogClose } from '@/components/ui/game-chrome';
 
 // Trophies from a player's stats. The server computes the same thing
@@ -327,6 +326,8 @@ const Leaderboard = ({ onClose, onOpenLadder }) => {
   const fetchLeaderboard = useCallback(async () => {
     setLoading(true);
     setError(null);
+    // The refusal's HTTP status, which its error does not carry.
+    let status;
 
     try {
         // The trophy board and the player's rank, together. Both read a view
@@ -346,8 +347,10 @@ const Leaderboard = ({ onClose, onOpenLadder }) => {
         let rows = board.data;
         let fromRankedView = !board.error;
         if (board.error) {
+          status = board.status;
           if (!isMissing(board)) throw board.error;
           const legacy = await supabase.from('leaderboard').select(LEGACY_COLUMNS).limit(BOARD_SIZE);
+          status = legacy.status;
           if (legacy.error) throw legacy.error;
           rows = legacy.data;
         }
@@ -371,9 +374,7 @@ const Leaderboard = ({ onClose, onOpenLadder }) => {
         setLeaderboardData(transformed);
       } catch (err) {
         console.error('Error fetching leaderboard:', err);
-        // A server sentence stays as the server wrote it. A fetch that never
-        // left the device ("Failed to fetch") is not one of those.
-        setError(playerFacingError(err, 'Failed to load leaderboard'));
+        setError(leaderboardError(err, status));
       } finally {
         setLoading(false);
       }
