@@ -159,23 +159,57 @@ describe('requestPackRoll', () => {
 describe('the rolls kept beside the save', () => {
   afterEach(() => { localStorage.clear(); });
 
-  it('are one for each account and kind of pack, until they are dealt', () => {
+  it('are owed to their own account and kind of pack, oldest first, until they are dealt', () => {
     keepRoll('anna', 'regular', 'n1');
     keepRoll('anna', 'premium', 'n2');
     keepRoll('bert', 'regular', 'n3');
+    keepRoll('anna', 'regular', 'n4');
     expect([keptRoll('anna', 'regular'), keptRoll('anna', 'premium'), keptRoll('bert', 'regular')]).toEqual(['n1', 'n2', 'n3']);
-    // Another tab has kept a later one since: that one stays.
-    dropRoll('anna', 'regular', 'n0');
+    dropRoll('n0');
     expect(keptRoll('anna', 'regular')).toBe('n1');
-    dropRoll('anna', 'regular', 'n1');
-    expect([keptRoll('anna', 'regular'), keptRoll('anna', 'premium')]).toEqual([null, 'n2']);
-    dropRoll('anna', 'premium', 'n2');
-    dropRoll('bert', 'regular', 'n3');
+    dropRoll('n1');
+    expect([keptRoll('anna', 'regular'), keptRoll('anna', 'premium')]).toEqual(['n4', 'n2']);
+    for (const nonce of ['n2', 'n3', 'n4']) dropRoll(nonce);
     expect(localStorage).toHaveLength(0);
   });
 
+  it('are nobody else\'s while a pack waits on them, and owed again once the page that asked must be gone', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      keepRoll('anna', 'regular', 'n1', { out: true });
+      vi.advanceTimersByTime(PACK_ROLL_MS * 2);
+      expect(keptRoll('anna', 'regular')).toBeNull();
+      vi.advanceTimersByTime(PACK_ROLL_MS);
+      expect(keptRoll('anna', 'regular')).toBe('n1');
+      // Answered for sooner, it is owed at once.
+      keepRoll('anna', 'regular', 'n1', { out: true });
+      keepRoll('anna', 'regular', 'n1');
+      expect(keptRoll('anna', 'regular')).toBe('n1');
+      // A clock put back does not lock it away.
+      keepRoll('anna', 'regular', 'n1', { out: true });
+      vi.setSystemTime(Date.now() - 24 * 60 * 60 * 1000);
+      expect(keptRoll('anna', 'regular')).toBe('n1');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('last as long as the page where the browser stores nothing', async () => {
+    vi.resetModules();
+    const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('QuotaExceededError'); });
+    try {
+      const fresh = await import('./packSync');
+      fresh.keepRoll('anna', 'regular', 'n1');
+      expect(fresh.keptRoll('anna', 'regular')).toBe('n1');
+      fresh.dropRoll('n1');
+      expect(fresh.keptRoll('anna', 'regular')).toBeNull();
+    } finally {
+      blocked.mockRestore();
+    }
+  });
+
   it('are none when what is stored cannot be read', () => {
-    for (const junk of ['', 'null', '[]', '"n1"', '{oops', '{"anna:regular":7}']) {
+    for (const junk of ['', 'null', '[]', '"n1"', '{oops', '{"anna:regular":7}', '{"n1":null}', '{"n1":{"of":7}}']) {
       localStorage.setItem('terrible-teddies-pack-rolls', junk);
       expect(keptRoll('anna', 'regular')).toBeNull();
     }

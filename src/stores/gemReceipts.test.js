@@ -440,6 +440,53 @@ describe('a pack roll nobody answered', () => {
     await second;
   });
 
+  it('is not asked for by a second pack while the first is still waiting on it', async () => {
+    // The dialog was closed and another pack torn, or Open all beside it.
+    const first = get().openCardPackFromServer('regular');
+    const second = get().openCardPackFromServer('regular');
+    expect(nonces()[1]).not.toBe(nonces()[0]);
+    await answerPack(1, dealt(['50'], { coins: 10 }));
+    await answerPack(0, dealt(['51'], { coins: 20 }));
+    expect((await second).cards.map((card) => card.id)).toEqual([50]);
+    expect((await first).cards.map((card) => card.id)).toEqual([51]);
+    expect(get().cardPacks).toBe(1);
+    expect(localStorage.getItem('terrible-teddies-pack-rolls')).toBeNull();
+  });
+
+  it('is owed for each pack nobody answered, when there were two at once', async () => {
+    const both = [get().openCardPackFromServer('regular'), get().openCardPackFromServer('regular')];
+    await answerPack(0, nobodyKnows);
+    await answerPack(1, nobodyKnows);
+    await Promise.all(both);
+    set({ cardPacks: 3 });
+    const next = [];
+    for (let i = 2; i < 5; i += 1) {
+      const opening = get().openCardPackFromServer('regular');
+      await answerPack(i, dealt([String(50 + i)], { replay: i < 4 }));
+      next.push(await opening);
+    }
+    const asked = nonces();
+    expect(new Set(asked.slice(2, 4))).toEqual(new Set(asked.slice(0, 2)));
+    expect(asked[4]).not.toBe(asked[2]);
+    expect(next.map(({ cards }) => cards.map((card) => card.id))).toEqual([[52], [53], [54]]);
+  });
+
+  it('stays owed when the shelf was empty by the time the roll came', async () => {
+    set({ cardPacks: 1 });
+    const first = get().openCardPackFromServer('regular');
+    const second = get().openCardPackFromServer('regular');
+    await answerPack(0, dealt(['50']));
+    await answerPack(1, dealt(['51']));
+    await first;
+    expect(await second).toBeNull();
+    expect(get().ownedCards).not.toContain(51);
+    set({ cardPacks: 1 });
+    const later = get().openCardPackFromServer('regular');
+    expect(nonces()[2]).toBe(nonces()[1]);
+    await answerPack(2, dealt(['51'], { replay: true }));
+    expect((await later).cards.map((card) => card.id)).toEqual([51]);
+  });
+
   it('holds up Open all once, not once for each pack', async () => {
     set({ instantOpen: true, cardPacks: 4 });
     const lot = get().openAllPacks();

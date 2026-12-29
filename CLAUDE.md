@@ -1264,9 +1264,11 @@ Rules on the client side of the money:
   `settle_pack_open`, asks once more with the same nonce, and then answers
   `{ unanswered: true }`, on which the store rolls the pack here. The server may
   have rolled it all the same, and what it dealt is then owned in its books and
-  never new again, so the nonce is kept (`terrible-teddies-pack-rolls`, one for
-  each account and kind of pack, from before the first request) until a pack is
-  opened with its receipt: the next pack of the kind asks for that roll. A refusal
+  never new again, so the nonce is kept (`terrible-teddies-pack-rolls`, by nonce,
+  with whose it is and the kind of pack, from before the first request) until a
+  pack is opened with its receipt: the next pack of the kind asks for that roll.
+  While a pack waits on it (`out`, 18 s) no other may ask for it, in this tab or
+  another: one roll was dealt to two packs, or a second pack came up empty. A refusal
   keeps nothing. Open all stops asking after the first pack nobody answered for.
 - **`src/lib/battlePass.js`** is the reward table and its arithmetic, a data
   module with no store import (so the store can import it): the menu badges its

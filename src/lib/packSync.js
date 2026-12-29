@@ -5,6 +5,7 @@
 import { supabase } from '@/utils/supabaseClient';
 import { REWARD_RETRY_MS } from '@/lib/rewardTicket';
 import { askToCharge, isRefusal, sessionIsFor } from '@/lib/gemCharge';
+import { browserLocalStorage } from '@/lib/safeStorage';
 
 // How long the player waits on one request for the roll. There are two, so a
 // pack opens within twice this whatever the connection does.
@@ -12,42 +13,49 @@ export const PACK_ROLL_MS = 6000;
 
 const UNANSWERED = { unanswered: true };
 
-// The rolls that went out and have not been dealt here: the nonce, by account
-// and kind of pack, beside the save. The server may have rolled one of them, and
-// its cards are then owned in its books and would never be dealt as new again,
-// so the next pack of the kind asks for that roll and not for another. Kept from
-// before the first request, because the page can be closed while it is out.
+// The rolls that went out and have not been dealt here, by nonce, beside the
+// save: whose and what kind of pack (`of`), and until when a pack may still be
+// waiting on it (`out`). The server may have rolled it, and its cards are then
+// owned in its books and would never be dealt as new again, so the next pack of
+// the kind asks for that roll and not for another. Kept from before the first
+// request, because the page can be closed while it is out; and nobody else's
+// while it is out, or one roll would be dealt to two packs.
 const ROLLS_KEY = 'terrible-teddies-pack-rolls';
+// Both requests and room to spare: after it, the page that asked is gone.
+const ROLL_OUT_MS = 3 * PACK_ROLL_MS;
 
 const keptRolls = () => {
   try {
-    const rolls = JSON.parse(localStorage.getItem(ROLLS_KEY));
+    const rolls = JSON.parse(browserLocalStorage().getItem(ROLLS_KEY));
     return rolls && typeof rolls === 'object' && !Array.isArray(rolls) ? rolls : {};
   } catch {
     return {};
   }
 };
 
+// Storage that takes nothing keeps them in memory, for as long as the page lives.
 const writeRolls = (rolls) => {
-  try {
-    if (Object.keys(rolls).length) localStorage.setItem(ROLLS_KEY, JSON.stringify(rolls));
-    else localStorage.removeItem(ROLLS_KEY);
-  } catch { /* storage that takes nothing: the roll is asked for afresh */ }
+  if (Object.keys(rolls).length) browserLocalStorage().setItem(ROLLS_KEY, JSON.stringify(rolls));
+  else browserLocalStorage().removeItem(ROLLS_KEY);
 };
 
-/** The nonce of a roll of this kind the account is still owed, or null. */
-export const keptRoll = (account, source) => {
-  const nonce = keptRolls()[`${account}:${source}`];
-  return typeof nonce === 'string' && nonce ? nonce : null;
+/** The nonce of a roll of this kind the account is still owed and no pack is waiting on, or null. */
+export const keptRoll = (account, source, now = Date.now()) => {
+  const owed = Object.entries(keptRolls()).find(([, roll]) => {
+    const left = Number(roll?.out) - now;
+    return roll?.of === `${account}:${source}` && !(left > 0 && left <= ROLL_OUT_MS);
+  });
+  return owed ? owed[0] : null;
 };
 
-export const keepRoll = (account, source, nonce) => {
-  writeRolls({ ...keptRolls(), [`${account}:${source}`]: nonce });
+/** Keep a roll: `out` while a pack waits on it, and owed to the next one once it is not. */
+export const keepRoll = (account, source, nonce, { out = false } = {}) => {
+  writeRolls({ ...keptRolls(), [nonce]: { of: `${account}:${source}`, out: out ? Date.now() + ROLL_OUT_MS : 0 } });
 };
 
-export const dropRoll = (account, source, nonce) => {
-  const { [`${account}:${source}`]: kept, ...rest } = keptRolls();
-  if (kept === nonce) writeRolls(rest);
+export const dropRoll = (nonce) => {
+  const { [nonce]: kept, ...rest } = keptRolls();
+  if (kept !== undefined) writeRolls(rest);
 };
 
 // `answer` when it comes in time, or undefined. It may still come later.

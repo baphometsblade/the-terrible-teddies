@@ -2290,27 +2290,31 @@ export const useGameStore = create(
         const kept = keptRoll(owner, requestedType);
         const nonce = kept
           ?? `pack-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${requestedType}`;
-        keepRoll(owner, requestedType, nonce);
+        keepRoll(owner, requestedType, nonce, { out: true });
         let unanswered = false;
+        // Refused, or never asked: nothing was rolled for it, unless it was kept
+        // from a time when nobody answered.
+        let owed = true;
         try {
           const receipt = await requestPackRoll(nonce, requestedType, owner);
           unanswered = receipt?.unanswered === true;
+          if (!receipt && !kept) owed = false;
           if (receipt && !unanswered && answerIsFor(get, owner)) {
             if (receipt.replay && appliedPackNonces.has(nonce)) {
-              dropRoll(owner, requestedType, nonce);
+              owed = false;
               return { cards: [], dupeCoins: 0, pity: receipt.pity, replay: true };
             }
             const applied = get().applyServerPack(requestedType, receipt);
             if (applied) {
               appliedPackNonces.add(nonce);
-              dropRoll(owner, requestedType, nonce);
+              owed = false;
             }
             return applied;
           }
-          // Refused, or never asked: nothing was rolled for it, unless it was
-          // kept from a time when nobody answered.
-          if (!receipt && !kept) dropRoll(owner, requestedType, nonce);
-        } catch { /* the local roll still opens the pack */ }
+        } catch { /* the local roll still opens the pack */ } finally {
+          if (owed) keepRoll(owner, requestedType, nonce);
+          else dropRoll(nonce);
+        }
         if (!answerIsFor(get, owner)) return null;
         const rolled = get().openCardPack(requestedType);
         return rolled && unanswered ? { ...rolled, unanswered } : rolled;
