@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Check, ChevronDown } from 'lucide-react';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { useGameStore, ALL_CARDS } from '@/stores/gameStore';
 import { safeName, cleanCode } from '@/lib/social/ladder';
 import { cardsFromIds } from '@/lib/social/ghostDeck';
 import { collectiblePool } from '@/lib/seasons';
-import { cleanTag, cleanGangName, REFERRAL_BONUS, REFERRAL_CAP, REPORT_REASONS } from '@/lib/social/room';
+import { cleanTag, cleanGangName, REFERRAL_BONUS, REFERRAL_CAP } from '@/lib/social/room';
 import { TAUNTS } from '@/lib/social/taunts';
 import { copyText } from '@/lib/social/victoryCard';
 import { loadRoom, loadFollows, loadGangs, loadCup, followPlayer, unfollowPlayer,
@@ -13,6 +12,7 @@ import { loadRoom, loadFollows, loadGangs, loadCup, followPlayer, unfollowPlayer
   setRival, clearRival, submitReport, redeemReferral, loadLineup, ticketFrom, reasonText,
 } from '@/lib/social/client';
 import FriendsBar from './FriendsBar';
+import { Choice, ReportBlock } from './ReportBlock';
 import { feedReplays, openReplay } from '@/lib/replay/client';
 import { nightTitle } from '@/lib/replay/nightTitle';
 
@@ -34,25 +34,6 @@ const startFrom = (ticket, onStart, setNotice, greeting) => {
   });
 };
 
-// One of a short list, said in full: a greeting, or what is wrong with a deck.
-const Choice = ({ on, onPick, disabled, children }) => (
-  <button
-    type="button"
-    aria-pressed={on}
-    onClick={onPick}
-    disabled={disabled}
-    className={`flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-semibold text-plush-100 btn-glass ${FOCUS_OUTLINE}`}
-  >
-    <span
-      aria-hidden="true"
-      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${on ? 'border-brass-300 bg-brass-300 text-night-950' : 'border-plush-300'}`}
-    >
-      {on && <Check className="h-3.5 w-3.5" strokeWidth={3.5} />}
-    </span>
-    {children}
-  </button>
-);
-
 // What a press came to is said through the ladder's own line (SocialHouse):
 // `setNotice`.
 const SocialRoom = ({ onStartBrawl, setNotice }) => {
@@ -68,9 +49,6 @@ const SocialRoom = ({ onStartBrawl, setNotice }) => {
   const [joinTag, setJoinTag] = useState('');
   const [lineup, setLineup] = useState(null);
   const [referral, setReferral] = useState('');
-  // The report: whether its block is open, and the reason picked in it.
-  const [reporting, setReporting] = useState(false);
-  const [reason, setReason] = useState(null);
 
   const refresh = async () => {
     const [mine, people, houses, table] = await Promise.all([
@@ -113,15 +91,18 @@ const SocialRoom = ({ onStartBrawl, setNotice }) => {
     await refresh();
   });
 
-  const onReport = () => run(async () => {
-    const clean = cleanCode(code);
-    if (!clean) { setNotice('That is not a code.'); return; }
-    const result = await submitReport(clean, reason);
-    if (result.ok === false) { setNotice(reasonText(result)); return; }
-    setReporting(false);
-    setReason(null);
-    setNotice('The bar has it. They do not get a copy.');
-  });
+  const onReport = async (reason) => {
+    let filed = false;
+    await run(async () => {
+      const clean = cleanCode(code);
+      if (!clean) { setNotice('That is not a code.'); return; }
+      const result = await submitReport(clean, reason);
+      if (result.ok === false) { setNotice(reasonText(result)); return; }
+      filed = true;
+      setNotice('The bar has it. They do not get a copy.');
+    });
+    return filed;
+  };
 
   const onLineup = () => run(async () => {
     const clean = cleanCode(code);
@@ -240,28 +221,14 @@ const SocialRoom = ({ onStartBrawl, setNotice }) => {
             <button type="button" onClick={onKeep} className={`${btn} btn-brass mt-3`}>Keep what you own</button>
           </div>
         )}
-        <button
-          type="button"
+        <ReportBlock
           id="room-report"
-          aria-expanded={reporting}
-          aria-controls={reporting ? 'room-report-reasons' : undefined}
-          onClick={() => { setReporting(!reporting); setReason(null); }}
-          className={`${btn} btn-glass mt-4`}
-        >
-          Report this deck
-          <ChevronDown aria-hidden="true" className={`h-4 w-4 ${reporting ? 'rotate-180' : ''}`} strokeWidth={2.4} />
-        </button>
-        {reporting && (
-          <div id="room-report-reasons" role="group" aria-labelledby="room-report" className="mt-2 space-y-2">
-            <p className="text-sm text-plush-200">Pick what is wrong with the deck behind that code, then send it to the bar.</p>
-            {REPORT_REASONS.map((row) => (
-              <Choice key={row.id} on={reason === row.id} onPick={() => setReason(row.id)} disabled={busy}>{row.label}</Choice>
-            ))}
-            <button type="button" onClick={onReport} disabled={busy || !reason} className={`${btn} btn-brass w-full`}>
-              Send the report
-            </button>
-          </div>
-        )}
+          label="Report this deck"
+          ask="Pick what is wrong with the deck behind that code, then send it to the bar."
+          busy={busy}
+          onSend={onReport}
+          className="mt-4"
+        />
       </section>
 
       <section>

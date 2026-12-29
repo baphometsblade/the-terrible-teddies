@@ -244,6 +244,23 @@ describe('reporting a deck', () => {
     expect(named('Send the report').disabled).toBe(true);
   });
 
+  it('gives the focus back to its own button once filed, unless the player has moved on', async () => {
+    submitReport.mockResolvedValue({ ok: true });
+    await mount([]);
+    await type('room-code', 'abcdef1234');
+    const file = async (from) => {
+      await press('Report this deck');
+      await press('They will not stop');
+      from().focus();
+      await press('Send the report');
+      expect(group()).toBeUndefined();
+    };
+    await file(() => named('Send the report'));
+    expect(document.activeElement).toBe(named('Report this deck'));
+    await file(() => host.querySelector('#gang-join'));
+    expect(document.activeElement).toBe(host.querySelector('#gang-join'));
+  });
+
   it('stays open, with the reason kept, when the code is not one or the bar refuses', async () => {
     submitReport.mockResolvedValue({ ok: false, reason: 'slow' });
     await mount([]);

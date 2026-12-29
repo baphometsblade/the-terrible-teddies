@@ -4,7 +4,6 @@ import { DOUBLE_PRESS_MS, ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { ALL_CARDS } from '@/stores/gameStore';
 import { safeName } from '@/lib/social/ladder';
 import { cardsFromIds } from '@/lib/social/ghostDeck';
-import { REPORT_REASONS } from '@/lib/social/room';
 import { copyText } from '@/lib/social/victoryCard';
 import { encodeQr } from '@/lib/social/qr';
 import {
@@ -18,6 +17,7 @@ import {
 } from '@/lib/social/client';
 import { linkPlatform, loadAuthProviders, loadMyLinks, unlinkPlatform } from '@/lib/social/links';
 import { subscribePresence } from '@/lib/social/presence';
+import { ReportBlock } from './ReportBlock';
 
 const btn = `inline-flex h-11 items-center justify-center gap-2 rounded-xl px-4 font-display font-bold ${FOCUS_OUTLINE}`;
 const field = `mt-1 h-11 w-full rounded-xl border border-white/10 bg-night-950/60 px-3 text-plush-100 ${FOCUS_OUTLINE}`;
@@ -288,6 +288,17 @@ const FriendsBar = ({ onStartBrawl, setNotice }) => {
       const listed = await refresh();
       setNotice(listed?.some((row) => row.user_id === who) ? BLOCKED_NOTICE_UNDO : BLOCKED_NOTICE);
     });
+  };
+
+  const onReport = async (row, reason) => {
+    let filed = false;
+    await run(async () => {
+      const result = await reportPlayer(row.user_id, reason);
+      if (result.ok === false) { setNotice(reasonText(result)); return; }
+      filed = true;
+      setNotice('The bar has it. They do not get a copy.');
+    });
+    return filed;
   };
 
   const onUnblock = (row) => run(async () => {
@@ -578,22 +589,15 @@ const FriendsBar = ({ onStartBrawl, setNotice }) => {
           <span className="sr-only" aria-live="polite" aria-atomic="true">
             {armed ? blockAsk(safeName(profile.username, 'this player'), blocked !== null) : ''}
           </span>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {REPORT_REASONS.map((reason) => (
-              <button
-                key={reason.id}
-                type="button"
-                disabled={busy}
-                className={`${btn} btn-glass`}
-                onClick={() => run(async () => {
-                  const result = await reportPlayer(profile.user_id, reason.id);
-                  setNotice(result.ok === false ? reasonText(result) : 'The bar has it. They do not get a copy.');
-                })}
-              >
-                {reason.label}
-              </button>
-            ))}
-          </div>
+          <ReportBlock
+            key={profile.user_id}
+            id="pal-report"
+            label="Report them"
+            ask="Pick what is wrong, then send it to the bar."
+            busy={busy}
+            onSend={(reason) => onReport(profile, reason)}
+            className="mt-2 w-full"
+          />
         </div>
       )}
 

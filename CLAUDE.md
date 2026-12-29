@@ -2231,7 +2231,8 @@ authenticated only, and an anon bearer is a 401.
   `setNotice` to `SocialRoom` and `FriendsBar`, and clears it on a tab change: a
   notice kept inside the panel answers out of sight. Under 600px tall the dialog
   scrolls whole, so the line is sticky there and the panel's box is
-  `overflow-clip`.
+  `overflow-clip`. A report, on a deck or on a pal's card, goes through
+  `ReportBlock`: one reason picked, and nothing filed before Send.
 - **The export** (`export_my_data`, `20261212150300`, and whole again in
   `20261222130100`, the one to start a change from) returns every user-keyed
   table's own rows: never a secret or a capability (keys, codes, payment

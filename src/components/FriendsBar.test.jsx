@@ -53,7 +53,7 @@ vi.mock('@/lib/featureFlags', () => ({
 import FriendsBar from './FriendsBar';
 import { HANDLES_FLAG, LIVE_DARE_NOTICE, handleVisibility } from '@/lib/social/friends';
 import {
-  blockPlayer, challengeFriend, findPlayers, loadBlockedPlayers, loadFriends, reasonText, unblockPlayer,
+  blockPlayer, challengeFriend, findPlayers, loadBlockedPlayers, loadFriends, reasonText, reportPlayer, unblockPlayer,
 } from '@/lib/social/client';
 import { flagEnabled, loadFeatureFlags } from '@/lib/featureFlags';
 
@@ -88,6 +88,7 @@ afterEach(() => {
   // Bare mocks keep an implementation a test gave them until it is taken away.
   vi.mocked(blockPlayer).mockReset();
   vi.mocked(unblockPlayer).mockReset();
+  vi.mocked(reportPlayer).mockReset();
 });
 
 const flush = async () => {
@@ -759,5 +760,62 @@ describe('blocking a pal', () => {
     expect(status()).toBe('unavailable');
     expect(blockButton().textContent.trim()).toBe('Block');
     expect(buttonNamed('Say it to their face')).toBeDefined();
+  });
+});
+
+// Under Block stood "Their name is a problem" and two more, and nothing said a
+// press on one filed a report on the pal whose card was open.
+describe('reporting a pal', () => {
+  const notice = () => host.querySelector('[role="status"]')?.textContent;
+  const REASONS = ['Their name is a problem', 'That finish smelled wrong', 'They will not stop'];
+  const named = (label) => buttons().find((b) => b.textContent.trim() === label);
+  const card = async (name) => {
+    const row = buttons().find((b) => b.textContent.includes(name));
+    await act(async () => { row.click(); });
+  };
+  beforeEach(() => {
+    server.pals = [
+      { user_id: 'u1', username: 'Beatrix', tier: 'Regular' },
+      { user_id: 'u2', username: 'Cid', tier: 'Regular' },
+    ];
+  });
+
+  it('is behind a control that says so, and files nothing before Send', async () => {
+    vi.mocked(reportPlayer).mockResolvedValue({ ok: true });
+    await open();
+    await card('Beatrix');
+    for (const label of REASONS) expect(named(label)).toBeUndefined();
+    await press(named('Report them'));
+    const group = host.querySelector('[role="group"][aria-labelledby="pal-report"]');
+    for (const label of REASONS) expect(group.contains(named(label))).toBe(true);
+    expect(named('Send the report').disabled).toBe(true);
+    await press(named(REASONS[2]));
+    expect(reportPlayer).not.toHaveBeenCalled();
+    await press(named('Send the report'));
+    expect(vi.mocked(reportPlayer).mock.calls).toEqual([['u1', 'spam']]);
+    expect(notice()).toBe('The bar has it. They do not get a copy.');
+    expect(named('Send the report')).toBeUndefined();
+  });
+
+  it('does not carry a reason picked for one pal to the next', async () => {
+    await open();
+    await card('Beatrix');
+    await press(named('Report them'));
+    await press(named(REASONS[0]));
+    await card('Cid');
+    expect(named('Send the report')).toBeUndefined();
+    await press(named('Report them'));
+    expect(named('Send the report').disabled).toBe(true);
+  });
+
+  it('keeps the reason and says why when the bar refuses', async () => {
+    vi.mocked(reportPlayer).mockResolvedValue({ ok: false, reason: 'slow' });
+    await open();
+    await card('Beatrix');
+    await press(named('Report them'));
+    await press(named(REASONS[1]));
+    await press(named('Send the report'));
+    expect(notice()).toBe('unavailable');
+    expect(named(REASONS[1]).getAttribute('aria-pressed')).toBe('true');
   });
 });
