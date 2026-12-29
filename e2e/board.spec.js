@@ -266,6 +266,7 @@ test.describe('with a mouse and a keyboard', () => {
   // place, and the board's own I key stopped answering until a Tab.
   test('the focus moves on after a keyboard play, End Turn, Cancel and an attack, never to the page', async ({ page }) => {
     await seed(page, { currentDeck: [4, 4, 4, 4, 4, 4] });
+    await slowOpener(page); // Barry has to live through Chuck's first turn
     await page.reload();
     await toBattle(page);
     const barry = page.getByRole('button', { name: 'Play Bar-Fight Barry' });
