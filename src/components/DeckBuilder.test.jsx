@@ -24,7 +24,7 @@ const render = () => {
 };
 const panel = () => host.querySelector('[data-deck-panel]');
 const toggles = () => [...panel().querySelectorAll('[data-flavor-toggle]')];
-const toggleFor = (id) => panel().querySelector(`[data-flavor-toggle][aria-label="Flavor line for ${card(id).name}"]`);
+const toggleFor = (id) => panel().querySelector(`[data-flavor-toggle][aria-label$="lavor line for ${card(id).name}"]`);
 const panels = () => [...panel().querySelectorAll('[data-flavor-panel]')];
 // What a toggle opens: the move, then the flavor line.
 const opened = (id) => document.getElementById(toggleFor(id).getAttribute('aria-controls'));
@@ -110,7 +110,7 @@ describe("a deck card's flavor line", () => {
     render();
     for (const id of DECK) {
       const toggle = toggleFor(id);
-      expect(toggle.getAttribute('aria-label')).toBe(`Flavor line for ${card(id).name}`);
+      expect(toggle.getAttribute('aria-label')).toBe(`${card(id).type === 'action' ? 'Move and flavor line' : 'Flavor line'} for ${card(id).name}`);
       expect(toggle.querySelector('[data-row-name]').textContent).toBe(card(id).name);
     }
   });

@@ -958,7 +958,7 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
                           onClick={() => toggleInspected(card.deckId)}
                           aria-expanded={open}
                           aria-controls={open ? flavorId : undefined}
-                          aria-label={`Flavor line for ${card.name}`}
+                          aria-label={`${move ? 'Move and flavor line' : 'Flavor line'} for ${card.name}`}
                           aria-describedby={move ? moveId : undefined}
                           data-flavor-toggle=""
                           className="flex h-11 min-w-0 flex-1 items-center gap-1.5 rounded-lg text-left max-[359px]:gap-1 text-sm font-semibold text-plush-100 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brass-300"

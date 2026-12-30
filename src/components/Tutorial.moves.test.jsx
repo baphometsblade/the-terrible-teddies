@@ -118,6 +118,8 @@ describe('how to press one', () => {
   it('is what the copy says', () => {
     expect(press).toMatch(/pick up your bear, then press the button with the price on it \{press\}\./);
     expect(press).toMatch(/same energy your cards do\. Once a turn each, before or after it swings \(a few are once a fight, and say so\)\./);
+    // Who it finds: "lurker", the only one hiding, is on every table of moves.test.js.
+    expect(press).toMatch(/It finds its own target, and never a bear in hiding\./);
     const once = [...bears, ...crew].map(moveFor).filter((move) => move.once);
     expect(once.length).toBeGreaterThan(1);
     expect(once.length).toBeLessThan(ofKind('activated').length / 4);

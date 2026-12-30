@@ -457,12 +457,29 @@ describe('the order things happen in', () => {
     expect(after.fired.map(({ table: { me, foe } }) => [me.field.length, foe.field.length, me.hp])).toEqual([[0, 1, 20], [0, 0, 20], [0, 0, 18]]);
   });
 
-  it('gives a bear one go at each kind of moment, so nothing can go round for ever', () => {
+  it('gives a bear one go for each friend that goes down, so nothing can go round for ever', () => {
     const thorn = (name) => bear(name, [1, 9], { on: 'friendOut', do: [['dmg', 1, 'all']] });
     const crumbs = (side) => [1, 2, 3].map((n) => bear(`${side}${n}`, [1, n]));
     const swinger = bear('swinger', [1, 9]);
     const after = onSwing(table([swinger, thorn('a'), ...crumbs('m')], [thorn('b'), ...crumbs('t')]), swinger, bear('gone', [1, 1]));
-    expect(who(after)).toEqual(['b', 'a']);
+    // One lost to the swing, then one a side each time either of them hits everybody.
+    expect(who(after)).toEqual(['b', 'a', 'b', 'a', 'b', 'a', 'b']);
+    expect([after.me.field, after.foe.field].map((field) => field.map((card) => card.instanceId))).toEqual([['swinger', 'a'], ['b']]);
+    // Two that go down together are two friends down.
+    const both = onDawn(table([bear('slam', [1, 1], { on: 'dawn', do: [['dmg', 1, 'all']] })], [bear('x', [1, 1]), bear('y', [1, 1]), bear('left', [1, 5], { on: 'friendOut', do: [['heal', 1]] })]));
+    expect(who(both)).toEqual(['slam', 'left', 'left']);
+    expect(both.foe.hp).toBe(22);
+  });
+
+  it('counts the badge, with what the rest of the side adds, when it looks for the strongest', () => {
+    // The Royal one prints 3 and shows 3. The one beside it prints 3 and shows 4.
+    const court = [bear('queen', [3, 9], null, { ability: 'royal' }), bear('page', [3, 9])];
+    expect(press([['dmg', 1, 'strongest']], [], court).fired[0].did[0].to[0].id).toBe('page');
+    expect(press([['dmg', 1, 'strongest']], [], court.slice(0, 1)).fired[0].did[0].to[0].id).toBe('queen');
+    // Its own standing move counts too, and so does the health that sets it off.
+    const drunk = [bear('dull', [3, 2]), bear('late', [2, 9], { might: 3, if: 'low' })];
+    const at = (hp) => press([['sit', 'strongest']], [], drunk, {}, { hp })?.fired[0].did[0].to[0].id;
+    expect([at(20), at(3)]).toEqual(['dull', 'late']);
   });
 
   it('stops the moment a side has no health left', () => {
@@ -569,6 +586,17 @@ describe('Chuck, choosing what to press', () => {
     expect(who(pressMoves(now, 'hard'))).toEqual(['large']);
     const rich = pressMoves(table(now.me.field), 'hard');
     expect([who(rich), rich.me.energy, rich.foe.hp]).toEqual([['large', 'small'], 8, 16]);
+  });
+
+  it('never presses its own side out of the fight, on Normal or on Hard', () => {
+    // It would drop the friend of a bear that takes it out on whoever did it.
+    const list = bear('list', [1, 5], { on: 'friendOut', do: [['dmg', 2, 'face']] });
+    const now = (hp) => table([bear('hand', [1, 1], { cost: 1, do: [['dmg', 1, 'weakest']] })], [bear('gone', [1, 1]), list], { hp });
+    expect(who(doMove(now(2), 'hand'))).toEqual(['hand', 'list']);
+    for (const how of ['normal', 'hard']) {
+      expect(pressMoves(now(2), how).fired, how).toEqual([]);
+      expect(who(pressMoves(now(5), how)), how).toEqual(['hand', 'list']);
+    }
   });
 
   it('stops once it is won', () => {

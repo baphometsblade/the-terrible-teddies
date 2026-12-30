@@ -4,7 +4,9 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, stubSupabase, seedSignedIn, SLOW } from './helpers/session.js';
 import { A, B, bootPub, CODE, enterPub, HOUSE_DECK, regular, room } from './helpers/pubRoom.js';
+import { artifactPath } from './helpers/artifacts.js';
 import { replay, stateHash } from '../src/lib/combat/engine.js';
+import { moveOn } from '../src/lib/moveStats.js';
 
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 const OTHER_DECK = [11, 16, 20, 24, 30, 31, 40, 41, 50, 51];
@@ -187,6 +189,51 @@ test('a bear is aimed, its targets light up, and the hit lands', async ({ browse
   await expect(page.getByRole('log', { name: 'What just happened' })).not.toBeEmpty();
   await page.context().close();
 });
+
+/** Play the match on, both sides, until one of the first seat's bears has its own move to press. */
+const untilMove = (bar) => {
+  for (let turn = 0; turn < 12; turn += 1) {
+    const view = bar.view(A);
+    if (view.turn === view.you && view.legal.moves.length) return view;
+    const id = view.turn === view.you ? A : B;
+    // A table seats three, so the bears with something to press sit down first.
+    for (let next = bar.view(id); next.legal.play.length; next = bar.view(id)) {
+      const pressed = next.self.hand.find((card) => next.legal.play.includes(card.instanceId) && moveOn(card)?.cost);
+      bar.move(id, { type: 'play', instanceId: pressed?.instanceId ?? next.legal.play[0] });
+    }
+    bar.move(id, { type: 'end' });
+  }
+  throw new Error('nobody had a move to press in twelve turns');
+};
+
+for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 664 }, { width: 1280, height: 800 }]) {
+  const at = `${viewport.width}x${viewport.height}`;
+  test(`a bear is picked for its own move at ${at}`, async ({ browser }, testInfo) => {
+    const bar = dealt({ seed: 21, moves: true });
+    const before = untilMove(bar);
+    const page = await seat(browser, bar, { viewport });
+    await enterPub(page);
+    await stage(page, 'table');
+    await expect(page.locator('[data-pub-table]')).toHaveAttribute('data-turn', 'yours', SLOW);
+    const id = before.legal.moves[0];
+    const bear = page.locator(`[data-pub-card="${id}"]`);
+    await bear.click();
+    const press = page.locator('[data-move-button]');
+    await expect(press).toBeVisible();
+    await expect(press).toBeInViewport({ ratio: 1 });
+    await expect(button(page, 'End turn')).toBeInViewport({ ratio: 1 });
+    await looksRight(page, `a bear picked for its move at ${at}`);
+    await page.screenshot({ path: artifactPath(testInfo, 'pub-moves', `pub-move-${at}.png`) });
+
+    await press.click();
+    await expect.poll(() => bar.snapshot().actions.at(-1).intent).toEqual({ type: 'move', instanceId: id });
+    const after = bar.view(A);
+    expect(after.self.energy).toBeLessThan(before.self.energy);
+    expect(after.legal.moves).not.toContain(id);
+    await expect(page.getByRole('log', { name: 'What just happened' })).not.toBeEmpty();
+    await page.context().close();
+  });
+}
 
 test('a match is played from the keyboard, and every card can be read', async ({ browser }) => {
   const bar = dealt();

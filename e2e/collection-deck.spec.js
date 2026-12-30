@@ -460,7 +460,7 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 1280, height: 800 
 
     const firstToggle = (page) => page.locator('[data-deck-panel] [data-flavor-toggle]').first();
     const flavorOf = async (page, toggle) => {
-      const name = (await toggle.getAttribute('aria-label')).replace(/^Flavor line for /, '');
+      const name = (await toggle.getAttribute('aria-label')).replace(/^.*?lavor line for /, '');
       const description = await page.evaluate(async (n) => (await import('/src/stores/gameStore.js')).ALL_CARDS.find((c) => c.name === n).description, name);
       return { name, description };
     };

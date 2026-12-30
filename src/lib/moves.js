@@ -11,7 +11,7 @@
 // combat/engine.js, the board's own rules, utils/battleSim.js) and hands them
 // the same thing: two sides, `me` for whoever is acting and `foe` for the other.
 import { BEAR_MOVES } from '../data/bearMoves.js';
-import { canAttack } from '../utils/battleUtils.js';
+import { canAttack, effectiveAttack } from '../utils/battleUtils.js';
 import { LOW_HP, moveOn, OWN_CONDITIONS } from './moveStats.js';
 
 /**
@@ -65,7 +65,8 @@ const least = (list, rank) => list.reduce((best, card) => {
 }, null);
 
 const weakest = (list) => least(list, (c) => [hpOf(c), -(c.attack || 0)]);
-const strongest = (list) => least(list, (c) => [-(c.attack || 0), hpOf(c)]);
+// By the figure on the badge, with whatever the rest of its side adds to it.
+const strongest = (list, side) => least(list, (c) => [-effectiveAttack(c, side.field, { health: side.hp }), hpOf(c)]);
 const mostHurt = (list) => least(list, (c) => [hpOf(c) - (c.defense || 0)]);
 
 const CONDITIONS = {
@@ -91,7 +92,7 @@ const pickFoes = (at, side, job, fits = () => true) => {
   }
   const list = side.field.filter((card) => seen(card) && fits(card));
   if (at === 'all') return list;
-  const one = at === 'strongest' ? strongest(list) : weakest(list);
+  const one = at === 'strongest' ? strongest(list, side) : weakest(list);
   return one ? [one] : [];
 };
 
@@ -102,7 +103,7 @@ const pickFriends = (who, side, job, fits = () => true) => {
   if (who === 'all') return list;
   const rest = list.filter((card) => card.instanceId !== job.id);
   if (who === 'friends') return rest;
-  const one = who === 'worst' ? mostHurt(list) : strongest(rest);
+  const one = who === 'worst' ? mostHurt(list) : strongest(rest, side);
   return one ? [one] : [];
 };
 
@@ -229,7 +230,8 @@ const OTHER = { me: 'foe', foe: 'me' };
 /**
  * Walk what is waiting to go off until nothing is. A bear does its move once
  * for each kind of moment in one walk, so two bears that set each other off
- * stop there, and a side with no health left ends it.
+ * stop there, and a side with no health left ends it. A friend going down is a
+ * moment for each friend, and there are only so many of those.
  */
 const walk = (table, jobs) => {
   const sides = { me: { ...table.me }, foe: { ...table.foe } };
@@ -238,7 +240,7 @@ const walk = (table, jobs) => {
   const queue = [...jobs];
   while (queue.length && sides.me.hp > 0 && sides.foe.hp > 0) {
     const job = queue.shift();
-    const tag = `${job.id}:${job.on}`;
+    const tag = `${job.id}:${job.on}${job.on === 'friendOut' ? `:${job.other}` : ''}`;
     if (done.has(tag)) continue;
     const mine = sides[job.who];
     const theirs = sides[OTHER[job.who]];
@@ -281,10 +283,11 @@ const walk = (table, jobs) => {
   return { me: sides.me, foe: sides.foe, fired };
 };
 
-// The bears that go down, then the ones left to see it.
+// The bears that go down, then the ones left to see it, once for each.
 const fallen = (side, who, down) => [
   ...down.map((card) => ({ who, id: card.instanceId, on: 'fall', card })),
-  ...side.field.filter(isBear).map((card) => ({ who, id: card.instanceId, on: 'friendOut', other: down[0].instanceId })),
+  ...down.flatMap((lost) => side.field.filter(isBear)
+    .map((card) => ({ who, id: card.instanceId, on: 'friendOut', other: lost.instanceId }))),
 ];
 
 const quietly = (table) => ({ me: table.me, foe: table.foe, fired: [] });
