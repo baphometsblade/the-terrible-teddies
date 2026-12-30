@@ -21,6 +21,10 @@ describe('preloading a fight\'s pictures', () => {
     expect(urls.every(isThumbUrl)).toBe(true);
   });
 
+  it('asks for the larger size where a board draws that one', () => {
+    expect(preloadCardThumbs([1, 'ma-1', 0], null, 'mid')).toEqual(['/cards/mid/1.webp', '/cards/mid/ma-1.webp']);
+  });
+
   it('waits for the AVIF probe so a fight does not fetch every thumb twice', async () => {
     resetArtFormatProbe();
     const asked = [];

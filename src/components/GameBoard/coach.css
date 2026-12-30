@@ -1,9 +1,9 @@
 /* The coach's light: a brass ring on the one thing its line means. Coach.jsx
    puts data-coach-target on that element and takes it off again.
 
-   It is ::before on a card's slot or on a control of the board. Neither uses
-   its own ::before (.foil and .end-turn-ready claim ::after), so nothing is
-   lost under it. The ring breathes with opacity alone, and holds still at full
+   It is ::before on a card's slot or on a control of the board. None uses its
+   own ::before (.foil and .end-turn-ready claim ::after) but .face-target,
+   which gives its red one up while it is marked, so nothing is lost under it. The ring breathes with opacity alone, and holds still at full
    strength when the Animations switch or the system asks for less motion: it is
    information, so it stays. */
 
@@ -12,7 +12,10 @@
   50% { opacity: 0.45; }
 }
 
-[data-coach-target]:not(.absolute, .relative) { position: relative; }
+/* The ring needs a positioned box. What is laid out by its own rule already is
+   one, and "relative" would take it out of its place (.face-target went to
+   nothing at all). */
+[data-coach-target]:not(.absolute, .relative, .face-target) { position: relative; }
 
 [data-coach-target]::before {
   content: '';
@@ -32,6 +35,9 @@
 
 /* Rally is foil, which clips what leaves its box, so its ring goes inside. */
 .foil[data-coach-target]::before { inset: 2px; border-color: #1c1306; box-shadow: none; }
+
+/* Chuck's side of the rail runs to the edge of the screen. */
+.face-target[data-coach-target]::before { inset: 0; border-radius: inherit; }
 
 /* The bear a line is about while it points somewhere else ("Ted just sat
    down... End Turn"): its chip, not a second ring. */

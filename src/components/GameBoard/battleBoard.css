@@ -1,0 +1,421 @@
+/* The battle board's own furniture: the two heroes, the shot glasses, the
+   lanes printed on the cloth, the aiming thread and what a blow throws up.
+   Everything that moves here is transform or opacity, and all of it stops with
+   the Animations switch ([data-motion="off"]) and prefers-reduced-motion (the
+   rules at the foot). Nothing here is the only sign of anything: the figures,
+   the labels and the log say it all in words.
+
+   Not in a layer, because Tailwind only takes one from the file with its
+   directives in: these land after the utilities, so no utility goes on an
+   element for a property its class here sets. */
+
+/* ---- heroes ---- */
+.hero-portrait {
+  position: relative;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 3px;
+  border-radius: 9999px;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.55),
+    inset 0 -2px 2px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(0, 0, 0, 0.7),
+    0 6px 16px -4px rgba(0, 0, 0, 0.9);
+}
+.hero-foe { background: linear-gradient(145deg, #fecaca 0%, #b91c1c 38%, #f87171 62%, #7f1d1d 100%); }
+@media (min-width: 640px) {
+  .hero-portrait { width: 3.25rem; height: 3.25rem; }
+}
+.hero-face {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+  background: #1c1410;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.75);
+}
+/* The crop: 62% of the picture's width, from 12% down. */
+.hero-face img {
+  position: absolute;
+  left: -30.6%;
+  top: -25.8%;
+  width: 161.3%;
+  max-width: none;
+  height: auto;
+  transition: filter 400ms ease;
+}
+.hero-face::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), inset 0 -8px 12px -6px rgba(0, 0, 0, 0.75);
+  pointer-events: none;
+}
+.hero-portrait[data-out] .hero-face img { filter: grayscale(1) brightness(0.55); }
+.hero-portrait[data-low]:not([data-out])::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.85), 0 0 18px 4px rgba(239, 68, 68, 0.6);
+  pointer-events: none;
+  animation: hero-low 1500ms ease-in-out infinite;
+}
+.hero-flash {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(circle, rgba(254, 226, 226, 0.85), rgba(220, 38, 38, 0.6) 65%, rgba(127, 29, 29, 0.25));
+  opacity: 0;
+  animation: fx-flash 450ms ease-out;
+}
+.hero-bar {
+  border-radius: 9999px;
+  background: rgba(0, 0, 0, 0.55);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+.hero-bar-trail {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: #fde68a;
+  transition: transform 700ms cubic-bezier(0.3, 0, 0.3, 1) 380ms;
+}
+/* A notch every five points, and the light along the glass. */
+.hero-bar-ticks {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image: linear-gradient(90deg, transparent calc(100% - 1px), rgba(0, 0, 0, 0.4) calc(100% - 1px));
+  box-shadow: inset 0 2px 1px -1px rgba(255, 255, 255, 0.5);
+}
+
+/* ---- energy ---- */
+.energy-coin {
+  display: grid;
+  width: 1.5rem;
+  height: 1.5rem;
+  place-items: center;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, #fde68a 0%, #fbbf24 45%, #d97706 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), 0 3px 8px -3px rgba(0, 0, 0, 0.8);
+}
+.shot-glass { display: block; width: 7px; height: 9px; overflow: visible; }
+@media (min-width: 640px) {
+  .shot-glass { width: 16px; height: 20px; }
+}
+@media (min-width: 1024px) {
+  .shot-glass { width: 20px; height: 25px; }
+}
+.shot-pour {
+  fill: #f59e0b;
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  transform: scaleY(0);
+  transition: transform 260ms ease-out;
+}
+.shot-glass[data-full] .shot-pour { transform: scaleY(1); }
+.shot-shine { fill: rgba(255, 255, 255, 0.55); opacity: 0; transition: opacity 260ms ease-out; }
+.shot-glass[data-full] .shot-shine { opacity: 1; }
+.shot-rim { fill: rgba(255, 255, 255, 0.05); stroke: rgba(247, 241, 232, 0.6); stroke-width: 1.3; }
+.shot-glass[data-full] .shot-rim { stroke: rgba(253, 230, 138, 0.95); }
+.shot-glass[data-due] .shot-pour { fill: #fde68a; }
+.shot-glass[data-due] .shot-rim { stroke: #fff; stroke-width: 1.8; }
+/* ---- the face, open ---- */
+/* Chuck's side of the rail while nothing stands between him and the blow. Its
+   ring breathes; the tag hangs over the table's edge and says what a tap does. */
+.face-target {
+  position: absolute;
+  z-index: 5;
+  top: calc(env(safe-area-inset-top) + 2px);
+  right: 4px;
+  bottom: 2px;
+  left: 6.875rem;
+  border-radius: 1rem;
+  background: linear-gradient(90deg, rgba(220, 38, 38, 0.05), rgba(220, 38, 38, 0.24) 55%, rgba(220, 38, 38, 0.05));
+}
+.face-target:not([data-coach-target])::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 2px #f87171, 0 0 20px 2px rgba(239, 68, 68, 0.6);
+  pointer-events: none;
+  animation: face-open 1400ms ease-in-out infinite;
+}
+.face-target[data-aimed]:not([data-coach-target])::before { animation: none; box-shadow: inset 0 0 0 3px #fecaca, 0 0 26px 5px rgba(239, 68, 68, 0.75); }
+.face-target-tag {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0.75rem;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, #dc2626, #991b1b);
+  color: #fff;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 800;
+  white-space: nowrap;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.6), 0 6px 14px -4px rgba(0, 0, 0, 0.9);
+  transform: translate(-50%, 88%);
+}
+
+/* ---- the lanes ---- */
+/* Printed on the cloth, under everything on it. */
+.felt-lane {
+  position: absolute;
+  z-index: -1;
+  border-radius: 14px;
+  background: radial-gradient(ellipse at center, rgba(255, 255, 255, 0.035), rgba(0, 0, 0, 0.1));
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.075), inset 0 2px 14px rgba(0, 0, 0, 0.22);
+  pointer-events: none;
+  transition: opacity 200ms ease-out;
+}
+.felt-lane::before {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border: 1px dashed rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+}
+.felt-lane[data-open] {
+  pointer-events: auto;
+  cursor: crosshair;
+  box-shadow: inset 0 0 0 1.5px rgba(248, 113, 113, 0.45), inset 0 0 30px rgba(220, 38, 38, 0.25);
+}
+
+/* ---- what was said ---- */
+.speech-bubble {
+  position: relative;
+  width: fit-content;
+  max-width: 24rem;
+  padding: 0.4rem 0.8rem;
+  border-radius: 1rem 1rem 1rem 0.25rem;
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  font-weight: 600;
+  box-shadow: 0 10px 24px -8px rgba(0, 0, 0, 0.8);
+  transform-origin: 0 100%;
+}
+.speech-foe { background: #f7f1e8; color: #1a1210; }
+.speech-you { background: #fde68a; color: #1a1210; }
+
+@keyframes face-open {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+@media (min-width: 1024px) {
+  /* Bigger than their rails from here, so each leans over the table's edge. */
+  .hero-portrait { width: 4.5rem; height: 4.5rem; padding: 4px; }
+  [data-hero="opponent"] { transform: translateY(0.5rem); }
+  [data-hero="player"] { transform: translateY(-0.5rem); }
+  /* His plate, not the whole width of the room. */
+  .face-target { right: auto; width: 31rem; }
+}
+
+/* ---- the centre line ---- */
+/* Whose turn it is. Dark, so the one brass thing on the board is the thing to
+   press. */
+.turn-plaque {
+  border-radius: 0.625rem;
+  background: linear-gradient(180deg, #2b2118, #14100d);
+  color: #fde68a;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 0 0 1.5px rgba(251, 191, 36, 0.7),
+    0 0 18px -2px rgba(251, 191, 36, 0.28),
+    0 8px 18px -8px rgba(0, 0, 0, 0.9);
+}
+.turn-plaque[data-side="opponent"] {
+  background: linear-gradient(180deg, #3b1416, #1a0b0c);
+  color: #fecaca;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 0 0 1.5px rgba(248, 113, 113, 0.75),
+    0 0 18px -2px rgba(239, 68, 68, 0.4),
+    0 8px 18px -8px rgba(0, 0, 0, 0.9);
+}
+
+/* ---- the cloth's small print ---- */
+.cloth-print { position: absolute; z-index: -1; pointer-events: none; }
+.cloth-chip { display: block; width: 100%; height: 100%; fill: none; stroke: rgba(253, 230, 138, 0.13); stroke-width: 2; }
+.cloth-chip text {
+  fill: rgba(253, 230, 138, 0.2);
+  stroke: none;
+  font-family: "Baloo 2", ui-rounded, system-ui, sans-serif;
+  font-size: 17px;
+  font-weight: 800;
+}
+.cloth-bear { stroke-width: 3; stroke-linecap: round; }
+
+/* ---- sneaking ---- */
+/* A bear in Stealth is in the dark corner of the bar: dimmed, with smoke in
+   front of it. The numbers have to stay readable through it. */
+.in-shadow { filter: saturate(0.4) brightness(0.72); }
+.shadow-smoke {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  border-radius: 10px;
+  pointer-events: none;
+  background:
+    radial-gradient(60% 34% at 22% 78%, rgba(196, 181, 253, 0.3), transparent 70%),
+    radial-gradient(70% 40% at 80% 30%, rgba(167, 139, 250, 0.26), transparent 70%);
+  box-shadow: inset 0 0 0 1.5px rgba(196, 181, 253, 0.55), inset 0 0 22px rgba(76, 29, 149, 0.55);
+}
+
+/* ---- the aiming thread ---- */
+.aim-thread {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  fill: none;
+  stroke-linecap: round;
+}
+.aim-thread[data-idle] { visibility: hidden; }
+.aim-shade { stroke: rgba(16, 10, 8, 0.6); stroke-width: 7; }
+.aim-line { stroke: #f87171; stroke-width: 3.5; stroke-dasharray: 11 8; }
+.aim-knot { fill: #dc2626; stroke: #fecaca; stroke-width: 1.5; }
+.aim-needle { fill: #e7e5e4; stroke: #292524; stroke-width: 1.25; stroke-linejoin: round; }
+.aim-eye { fill: #292524; }
+.aim-thread[data-on] .aim-line { stroke: #ef4444; stroke-width: 4.5; }
+
+/* ---- a card under the finger ---- */
+/* A bear that can swing is pulled any way there is; a hand card is pulled up,
+   and sideways still scrolls the hand. Two fingers zoom the page on both: it is
+   the smallest print on the board. */
+[data-field="player"][data-ready] { touch-action: pinch-zoom; }
+[data-hand-id] { touch-action: pan-x pinch-zoom; }
+[data-hand-id][data-dragged] > div { opacity: 0.25; }
+.drag-ghost {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 45;
+  pointer-events: none;
+  filter: drop-shadow(0 22px 18px rgba(0, 0, 0, 0.6));
+}
+.felt-lane[data-drop] {
+  box-shadow: inset 0 0 0 2px rgba(110, 231, 183, 0.6), inset 0 0 34px rgba(16, 185, 129, 0.28);
+}
+.felt-lane[data-drop="over"] {
+  box-shadow: inset 0 0 0 2.5px #6ee7b7, inset 0 0 44px rgba(16, 185, 129, 0.5);
+}
+
+/* ---- what a blow throws up ---- */
+.fx-burst {
+  position: absolute;
+  left: 3rem;
+  top: 4.5rem;
+  z-index: 26;
+  pointer-events: none;
+}
+.hero-portrait .fx-burst { left: 50%; top: 50%; }
+.fx-puff {
+  position: absolute;
+  width: 15px;
+  height: 13px;
+  margin: -7px;
+  border-radius: 55% 45% 60% 40%;
+  background: radial-gradient(circle at 35% 30%, #fff, #efe3d0 70%, #cdbda5);
+  opacity: 0;
+  animation: fx-puff 640ms cubic-bezier(0.15, 0.75, 0.4, 1) both;
+}
+.fx-ring {
+  position: absolute;
+  width: 92px;
+  height: 92px;
+  margin: -46px;
+  border-radius: 9999px;
+  border: 5px solid rgba(255, 241, 214, 0.9);
+  opacity: 0;
+  animation: fx-ring 380ms ease-out both;
+}
+.fx-burst-crit .fx-ring { border-color: #fde68a; border-width: 8px; }
+/* The blow is felt when the attacker arrives (see landsLate). */
+.fx-late :is(.fx-float, .fx-flash, .fx-puff, .fx-ring, .hero-flash),
+.fx-late:is(.fx-hit, .fx-hit-alt),
+.fx-late :is(.fx-hit, .fx-hit-alt) { animation-delay: 160ms; animation-fill-mode: both; }
+.fx-late .fx-float { animation-duration: 980ms; }
+/* What a bear on the table weighs: its shadow on the cloth. */
+.bear-shadow {
+  position: absolute;
+  inset: 12px 3px -3px;
+  border-radius: 12px;
+  pointer-events: none;
+  box-shadow: 0 9px 14px rgba(0, 0, 0, 0.6);
+}
+/* A card put down on the cloth. */
+.fx-thud {
+  position: absolute;
+  left: -14px;
+  right: -14px;
+  bottom: -12px;
+  height: 34px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(255, 244, 220, 0.6), rgba(255, 244, 220, 0) 70%);
+  opacity: 0;
+  animation: fx-thud 520ms ease-out 230ms both;
+}
+
+@keyframes fx-puff {
+  0% { opacity: 0; transform: translate(0, 0) scale(0.3); }
+  12% { opacity: 1; }
+  55% { opacity: 1; transform: translate(var(--x), var(--y)) scale(var(--s)) rotate(120deg); }
+  100% { opacity: 0; transform: translate(calc(var(--x) * 1.15), calc(var(--y) * 1.1 + 26px)) scale(calc(var(--s) * 0.8)) rotate(210deg); }
+}
+@keyframes fx-ring {
+  0% { opacity: 0.9; transform: scale(0.25); }
+  100% { opacity: 0; transform: scale(1.35); }
+}
+@keyframes fx-thud {
+  0% { opacity: 0; transform: scale(0.6, 0.5); }
+  35% { opacity: 1; }
+  100% { opacity: 0; transform: scale(1.35, 1.3); }
+}
+
+@keyframes hero-low {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+[data-motion="off"] .hero-portrait[data-low]::after,
+[data-motion="off"] .hero-flash,
+[data-motion="off"] :is(.fx-puff, .fx-ring, .fx-thud),
+[data-motion="off"] .face-target:not([data-coach-target])::before { animation: none; }
+[data-motion="off"] .hero-bar-trail,
+[data-motion="off"] .shot-pour { transition: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-portrait[data-low]:not([data-out])::after,
+  .hero-flash,
+  .fx-puff, .fx-ring, .fx-thud,
+  .face-target:not([data-coach-target])::before { animation: none; }
+  .hero-bar-trail,
+  .shot-pour { transition: none; }
+}
+
+/* A bear is still wide awake while it swings: its tag and the dimming wait
+   until it is back in its place. */
+.fx-strike-up [data-status-chip], .fx-strike-down [data-status-chip] { animation: fx-not-yet 460ms step-end; }
+.fx-strike-up [data-resting], .fx-strike-down [data-resting] { animation: fx-awake 460ms step-end; }
+@keyframes fx-not-yet { from { opacity: 0; } }
+@keyframes fx-awake { from { filter: none; } }
+[data-motion="off"] :is(.fx-strike-up, .fx-strike-down) :is([data-status-chip], [data-resting]) { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  :is(.fx-strike-up, .fx-strike-down) :is([data-status-chip], [data-resting]) { animation: none; }
+}
