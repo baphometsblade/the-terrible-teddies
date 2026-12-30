@@ -1986,8 +1986,8 @@ the turn banner) is driven
 by short-lived events from `pushFx` and drawn by the cards and heroes
 themselves (`FieldSlot`, `HeroPlate`; the pieces are in `GameBoard/fx.jsx`), which
 read them through `FxContext`. The attacker crosses to what it hits (`useLunge`
-measures the way), so everything the blow does waits for it to arrive (`landsLate`,
-`.fx-late`): the events of one blow are pushed together, and that is told by their
+measures the way), so what the blow draws waits for it to arrive (`landsLate`,
+`.fx-late`; the health figure does not, and is right from the press): the events of one blow are pushed together, and that is told by their
 ids being neighbours. A card going from the hand to the table travels there and the
 row makes room (`useRowMotion.js`, Web Animations on the card inside its slot, so
 a measured slot is always where it will rest).
