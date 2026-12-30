@@ -733,8 +733,13 @@ function stable(value) {
   return value;
 }
 
+// The log is words about what the rest of the state already holds. In a match with
+// the bears' own moves it stays out of the hash, so a move can be given a better
+// name without a stored match failing its own replay. Matches dealt before moves
+// were hashed with it, and always will be.
 export function stateHash(state) {
-  return hashString(JSON.stringify(stable(state)));
+  const { log, ...table } = state;
+  return hashString(JSON.stringify(stable(state.rules?.moves ? table : { ...table, log })));
 }
 
 /** Replay accepted intents from the deal. Rejected intents are not in the list. */

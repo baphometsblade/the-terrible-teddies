@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BEAR_MOVES } from '../../data/bearMoves.js';
 import { applyHouseIntent, createHouseFight, houseHash } from '../houseBattle.js';
-import { HOUSE_ENGINE_VERSION, LEGACY_HOUSE_ENGINE } from '../houseEngine.js';
+import { HOUSE_ENGINE_VERSION, HOUSE_ENGINES, LEGACY_HOUSE_ENGINE, hasMoves } from '../houseEngine.js';
 import { rewardCatalog } from '../houseCards.js';
 import { MODIFIERS } from '../dailyFight.js';
 import { dice, fuzzFight } from '../houseFuzz.js';
@@ -159,6 +159,34 @@ describe('a house night on film', () => {
     expect(swings).toBeGreaterThan(100);
     expect(kills).toBeGreaterThan(20);
     expect(moved).toBeGreaterThan(500);
+  }, 60_000);
+
+  // A log says which table it was dealt on, and the one before this had no
+  // moves of the bears' own. Those nights are kept, and must not grow any.
+  it('gives no bear a move in a night dealt before there were any', () => {
+    const lines = Object.values(BEAR_MOVES).map(({ name }) => `: ${name}. `);
+    const count = (engine) => {
+      const sum = { nights: 0, stamped: 0, told: 0 };
+      for (let seed = 1; seed <= 40; seed += 1) {
+        const log = packHouseLog(night(seed, engine).sent);
+        if (!log) continue;
+        sum.nights += 1;
+        for (const { caption, seats } of filmHouseLog(log).frames) {
+          const cards = [...seats.a.field, ...seats.a.hand, ...seats.b.field];
+          sum.stamped += cards.filter((card) => card.move !== undefined || card.moveUsed !== undefined).length;
+          sum.told += lines.some((line) => caption.includes(line)) ? 1 : 0;
+        }
+      }
+      return sum;
+    };
+    for (const engine of HOUSE_ENGINES.filter((version) => !hasMoves(version))) {
+      const sum = count(engine);
+      expect(sum.nights, `engine ${engine}`).toBeGreaterThan(30);
+      expect(sum, `engine ${engine}`).toMatchObject({ stamped: 0, told: 0 });
+    }
+    const live = count(HOUSE_ENGINE_VERSION);
+    expect(live.stamped).toBeGreaterThan(0);
+    expect(live.told).toBeGreaterThan(100);
   }, 60_000);
 
   it('never moves a number or a bear without a word for it', () => {

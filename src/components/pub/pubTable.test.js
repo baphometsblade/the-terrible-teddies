@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_CARDS } from '@/stores/gameStore';
 import { cardsFor } from '@/lib/pvp/decks';
-import { applyIntent, createMatch, projectFor } from '@/lib/combat/engine';
+import { applyIntent, createMatch, matchRules, projectFor } from '@/lib/combat/engine';
+import { describeCantMove } from '@/lib/moves';
 import { SLOW_LINE } from '@/lib/pvp/lines';
 import { ACCEPT_REFUSED, TABLE } from './pubLines';
 import { fanSpot, fanZoom } from './PubFan';
 import { mulliganFit } from './PubMulligan';
 import {
   acceptNotice, bestBear, CARD_H, CARD_W, changes, clockSkew, clockTone, clockWords, codeFrom, createNotice, deckSummary,
-  deckWords, dress, faceOf, fitHand, HAND_STRIP, handState, handZoom, isYours, moveNotice, newLines, openMoves, ROW_GAP,
-  rowZoom, secondsLeft, softBreaks, waitingOnThem,
+  deckWords, dress, faceOf, fitHand, HAND_STRIP, handState, handZoom, isYours, moveNotice, moveWhy, newLines, openMoves,
+  pressedMove, ROW_GAP, rowZoom, secondsLeft, softBreaks, waitingOnThem,
 } from './pubTable';
 
 const DECK = [6, 16, 24, 31, 52, 54, 62, 66, 69, 75];
@@ -102,11 +103,64 @@ describe('whose move it is', () => {
   });
 
   it('offers what the server listed and nothing it did not', () => {
-    const moves = openMoves({ legal: { play: ['x'], attackers: [{ id: 'y', targets: ['face', 'z'] }], end: true } });
+    const moves = openMoves({ legal: { play: ['x'], attackers: [{ id: 'y', targets: ['face', 'z'] }], moves: ['y'], end: true } });
     expect([...moves.play]).toEqual(['x']);
+    expect([...moves.moves]).toEqual(['y']);
     expect([...moves.attackers.get('y')]).toEqual(['face', 'z']);
     expect(moves).toMatchObject({ end: true, rally: false });
     expect(openMoves({}).attackers.size).toBe(0);
+  });
+
+  it('takes a server that sends no list of moves for one with none', () => {
+    expect(openMoves({ legal: { play: [], attackers: [], end: true } }).moves.size).toBe(0);
+    expect(openMoves(undefined).moves.size).toBe(0);
+    expect(openMoves(projectFor(start(), 'a')).moves.size).toBe(0);
+  });
+
+  // Walt's is once a fight and Gus's is every turn.
+  it('says why a move is shut exactly when the engine would not list it', () => {
+    const rules = matchRules({ id: 'x', hp: 0, energy: 1, damage: 0 });
+    let state = createMatch({
+      seed: 9, deckA: cardsFor([82, 10, ...DECK]), deckB: cardsFor([18, ...DECK]), nameA: 'One', nameB: 'Two', rules, first: 'a', preserveOrder: true,
+    });
+    const why = new Set();
+    const look = () => {
+      const { self, legal } = projectFor(state, 'a');
+      for (const card of self.field) {
+        expect(pressedMove(card), card.name).not.toBe(null);
+        if (legal.moves.includes(card.instanceId)) continue;
+        const said = moveWhy(card, self.energy);
+        // Two lines of a strip 75px wide, at 320 with the X beside it.
+        expect(said.length, said).toBeLessThanOrEqual(21);
+        expect(said === 'Nothing there for it.', card.name).toBe(!describeCantMove(card, self));
+        why.add(said);
+      }
+    };
+    const go = (seat, intent) => { state = play(state, seat, intent); if (seat === 'a' && state.turn === 'a') look(); };
+    const deal = (seat) => go(seat, { type: 'play', instanceId: state.seats[seat].hand[0].instanceId });
+    for (const seat of ['a', 'b']) go(seat, { type: 'mulligan', toss: [] });
+    deal('a');
+    go('a', { type: 'end' });
+    go('b', { type: 'end' });
+    go('a', { type: 'move', instanceId: 'a-1' });
+    deal('a');
+    go('a', { type: 'end' });
+    go('b', { type: 'end' });
+    // Nobody opposite, so there is nothing for Gus to take one off.
+    look();
+    go('a', { type: 'end' });
+    while (state.seats.b.energy < 5) { go('b', { type: 'end' }); go('a', { type: 'end' }); }
+    deal('b');
+    go('b', { type: 'end' });
+    go('a', { type: 'move', instanceId: 'a-2' });
+    state = { ...state, seats: { ...state.seats, a: { ...state.seats.a, energy: 1, field: state.seats.a.field.map(({ moveUsed, ...card }) => card) } } };
+    look();
+    expect([...why].sort()).toEqual([
+      'Done for this turn.', 'Needs 2 energy.', 'Not until next turn.', 'Nothing there for it.', 'Spent for this fight.',
+    ]);
+    const drunk = { ...state.seats.a.field[1], hungover: true };
+    expect(moveWhy(drunk, 10)).toBe('Not this turn.');
+    expect(describeCantMove(drunk, { energy: 10 })).not.toBe(null);
   });
 
   it('says why a card stays in the hand, from a real table', () => {

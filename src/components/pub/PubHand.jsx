@@ -5,6 +5,7 @@ import { describeCard } from '@/lib/abilities';
 import { pressable } from '@/lib/a11y';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { handNameStripStyle } from '@/lib/handNameStrip';
+import { describeMove, moveFace } from '@/lib/moveWords';
 import { CARD_H, CARD_W, dress, fitHand, handState, softBreaks } from './pubTable';
 import { keyboardFocus, useBox } from './pubKit';
 
@@ -53,7 +54,7 @@ export default function PubHand({ view, moves, yours, zoom, raisedId, onRaise, o
               }
               onPlay(raw, index);
             };
-            const words = describeCard(card, { cost });
+            const words = describeCard(card, { cost, move: describeMove(card, { playing: true }) });
             return (
               <motion.li
                 key={raw.instanceId}
@@ -94,6 +95,7 @@ export default function PubHand({ view, moves, yours, zoom, raisedId, onRaise, o
                         teddy={card}
                         lift={false}
                         costDelta={cost - card.cost}
+                        move={moveFace(card, { playing: true })}
                         dimmed={yours && !open && view.phase === 'main'}
                         hideName={strip}
                         artLoading="eager"

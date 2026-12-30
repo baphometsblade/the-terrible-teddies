@@ -6,10 +6,11 @@ import { KIND_LABELS, GROWTH_MAX, moveFor, moveKind } from './moves.js';
 import { LOW_HP, moveOn } from './moveStats.js';
 
 const list = (parts) => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`);
-// "That bear gets +1 attack and that bear gets +1 max HP" names it once.
+// "That bear gets +1 attack and that bear gets +1 max HP" names it once. A part
+// that already lists several bears is left whole.
 const once = (parts) => parts.map((part, i) => {
   const same = /^.*? gets? /.exec(parts[i - 1] ?? '')?.[0];
-  return same && part.startsWith(same) ? part.slice(same.length) : part;
+  return same && !parts[i - 1].includes(' and ') && part.startsWith(same) ? part.slice(same.length) : part;
 });
 const upper = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const turns = (n) => (n === 1 ? '1 less energy' : `${n} less energy`);
@@ -18,9 +19,9 @@ const WHEN = {
   arrive: 'When it sits down',
   dawn: 'At the start of your turn',
   dusk: 'At the end of your turn',
-  swing: 'Each time it swings',
+  swing: 'Each time it lands a swing',
   hit: 'Each time it is hit',
-  face: 'When it hits the face',
+  face: 'When it lands a swing at the face',
   kill: 'When it puts a bear down',
   fall: 'When it goes down',
   friendIn: 'When another of your bears sits down',
@@ -49,8 +50,9 @@ const FOES = {
 // from the two ends of a swing.
 const them = (on) => (on === 'hit' ? 'the bear that hit it' : on === 'friendIn' ? 'that bear' : 'the bear it hit');
 
+// The bear whose move it is. "It" would be whichever bear the sentence named last.
 const FRIENDS = {
-  self: 'it',
+  self: 'this bear',
   friends: 'your other bears',
   all: 'all your bears',
   best: 'your strongest other bear',
@@ -74,8 +76,8 @@ const effectWords = (row, move) => {
     case 'surge': return `${friend} get${s} +${row[1]} attack this turn`;
     case 'sap': return `${FOES[row[2]] || them(move.on)} loses ${row[1]} attack`;
     case 'sit': return `${FOES[row[1]] || them(move.on)} misses its next swing`;
-    case 'hide': return 'it cannot be targeted until your next turn';
-    case 'again': return 'it can swing again (once a turn)';
+    case 'hide': return 'this bear cannot be targeted until your next turn';
+    case 'again': return 'this bear can swing again (once a turn)';
     case 'rouse': return `${friend} can swing this turn`;
     case 'draw': return row[1] === 1 ? 'you draw a card' : `you draw ${row[1]} cards`;
     case 'cut': return `their next turn has ${turns(row[1])}`;
@@ -88,7 +90,7 @@ const numberWords = (move) => {
   if (move.might) parts.push(`+${move.might} attack`);
   if (move.pack) parts.push(`+${move.pack} attack for each other bear you have out`);
   if (move.tough) parts.push(`takes ${move.tough} less from every swing, never less than 1`);
-  if (move.versus) parts.push(`+${move.versus} damage to ${move.vs === 'hurt' ? 'a wounded bear' : 'a bear with more attack than it'}`);
+  if (move.versus) parts.push(`+${move.versus} damage to ${move.vs === 'hurt' ? 'a wounded bear' : 'a bear with more attack than it (bonuses aside)'}`);
   return parts;
 };
 
@@ -99,7 +101,7 @@ export const moveRules = (move) => {
   if (move.cost) return `${upper(does)}.${move.once ? ' Once a fight.' : ''}`;
   if (move.on) return `${WHEN[move.on]}${move.if ? `, if ${IF[move.if]}` : ''}: ${does}.`;
   const numbers = list(numberWords(move));
-  return `${upper(numbers)}${move.if ? ` while ${IF[move.if]}` : ''}.`;
+  return `${move.if ? `While ${IF[move.if]}: ${numbers}` : upper(numbers)}.`;
 };
 
 /** "Activated, 2 energy" / "Passive". What kind of move it is, and its price. */
@@ -158,7 +160,9 @@ export const moveDid = ({ did, down, name }) => {
     }
   }).filter(Boolean);
   const fell = down?.length ? ` ${list(down.map((d) => d.name))} ${down.length === 1 ? 'goes' : 'go'} down.` : '';
-  return `${upper(list(once(parts)))}.${fell}`;
+  // Two effects, one of them on several bears: "1 off Ann and 2 off Bo, and +2 HP".
+  const told = parts.some((part) => part.includes(' and ')) ? parts.join(', and ') : list(once(parts));
+  return `${upper(told)}.${fell}`;
 };
 
 /** One firing as a line of a fight's log: whose, which move, and what it did. */

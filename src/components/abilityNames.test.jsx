@@ -57,7 +57,7 @@ describe('an ability is called what the card calls it', () => {
   it('in the caption of the card enlarged on the board', () => {
     for (const card of holders) {
       render(createElement(CardPreview, { card, placement: PLACEMENT, rules: abilityRules(card.ability) }));
-      const names = [...host.querySelectorAll('.label-caps')].map((el) => el.textContent);
+      const names = [...host.querySelectorAll('p > span.font-display')].map((el) => el.textContent);
       expect(names, card.name).toContain(abilityLabel(card.ability));
       if (renamed.includes(card)) expect(names, card.name).not.toContain(card.ability);
       act(() => root.unmount());

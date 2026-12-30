@@ -2758,11 +2758,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     }
     const events = [];
     let field = null;
+    let ended = false;
     if (fightRef.current) {
       const step = applyHouseIntent(fightRef.current, { t: 'move', i: live.instanceId }, events);
       if (step.ok) {
         takeMove(step, events);
         field = step.state.player.field;
+        ended = step.state.phase === 'over';
       }
     } else {
       const seated = seatedNow();
@@ -2771,6 +2773,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         tellMove(events, tableNow());
         noteHouse('a', { t: 'move', c: live.id });
         field = seated.player.field;
+        ended = seated.player.hp <= 0 || seated.opponent.hp <= 0;
       }
     }
     if (!field) {
@@ -2780,7 +2783,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       return;
     }
     const after = field.find((row) => row.instanceId === live.instanceId);
-    if (after && canAttack(after)) {
+    if (after && canAttack(after) && !ended) {
       setSelectedCard(after);
       setTargetingMode(true);
       if (viaKeys(e)) refocusRef.current = { kind: 'select', id: after.instanceId };
@@ -3259,6 +3262,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const pickedMove = playerMove && moveOn(liveAttacker)?.cost ? moveOn(liveAttacker) : null;
   const faceOpen = targetingMode && getValidTargets(playerField, opponentField).length === 0;
   const directTargets = faceOpen && (!liveAttacker || canSwingFace(liveAttacker));
+  // The whole table, since a swing sets off the bears' own moves on both sides.
+  const aimCtx = {
+    health: playerHealth, maxHealth: PLAYER_MAX_HEALTH, hand: playerHand, deckCount: playerDeck.length,
+    foe: { field: opponentField, health: opponentHealth, maxHealth: opponentMaxHealth },
+  };
   const strike = targetingMode && liveAttacker
     ? strikePrompt({
       attacker: liveAttacker,
@@ -3266,7 +3274,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       defenderField: opponentField,
       focusId: aimId,
       foeName,
-      health: playerHealth,
+      ctx: aimCtx,
       bonus: houseRule.damage || 0,
     })
     : null;
@@ -3277,7 +3285,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const aimMarks = new Map();
   if (targetingMode && liveAttacker) {
     const blind = liveAttacker.ability === 'blackout';
-    const aimCtx = Number.isFinite(playerHealth) ? { health: playerHealth } : undefined;
     for (const target of getValidTargets(playerField, opponentField)) {
       const hit = previewStrike(liveAttacker, target, playerField, aimCtx, houseRule.damage || 0);
       aimMarks.set(target, {
@@ -3296,7 +3303,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       attacker: liveAttacker,
       attackerField: playerField,
       defenderField: opponentField,
-      health: playerHealth,
+      ctx: aimCtx,
       bonus: houseRule.damage || 0,
     })
     : '';
@@ -4235,7 +4242,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                         {hittable && mark.badge && (
                           <span
                             data-target-mark=""
-                            data-strike-outcome={aimed.kills ? 'kill' : 'hit'}
+                            data-strike-outcome={aimed.gone ? 'kill' : 'hit'}
                             aria-hidden="true"
                             className="pointer-events-none absolute top-8 left-1/2 z-30 w-fit -translate-x-1/2 whitespace-nowrap rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold leading-[14px] text-white ring-2 ring-red-200 shadow-lg"
                             style={badgePx > 10 ? { fontSize: badgePx, lineHeight: `${Math.round(badgePx * 1.15)}px` } : undefined}

@@ -7,6 +7,8 @@ import { pressable } from '@/lib/a11y';
 import { spokenBarLog } from '@/lib/barService';
 import { DOUBLE_PRESS_MS, ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { FOCUS_OUTLINE, FOCUS_RING } from '@/lib/focus';
+import { moveRules } from '@/lib/moveWords';
+import MoveButton from '../GameBoard/MoveButton';
 import PubCard from './PubCard';
 import PubHand from './PubHand';
 import PubLook from './PubLook';
@@ -15,7 +17,8 @@ import { FoeRail, SelfRail } from './PubRails';
 import { BTN, focusLost, ICON_BTN, useBox, useSeconds } from './pubKit';
 import { promptFor, TABLE, THEIR_TURN } from './pubLines';
 import {
-  CARD_H, CARD_W, changes, clockTone, clockWords, handState, handZoom, isYours, newLines, openMoves, ROW_GAP, rowZoom, waitingOnThem,
+  CARD_H, CARD_W, changes, clockTone, clockWords, handState, handZoom, isYours, moveWhy, newLines, openMoves, pressedMove, ROW_GAP,
+  rowZoom, waitingOnThem,
 } from './pubTable';
 
 const PLAQUE_BRASS = 'linear-gradient(180deg, #fde68a 0%, #fbbf24 45%, #d97706 100%)';
@@ -87,10 +90,11 @@ const TurnLog = ({ lines, newestFirst = false }) => {
 /**
  * A live match. It draws the view the server sent and offers only the moves the
  * server listed as legal (`view.legal`), so a press here is a request and never
- * a result. Nothing on the table moves until the answer does.
+ * a result. Nothing on the table moves until the answer does. `onSay` puts a
+ * line on the strip for a press that is not worth asking about.
  */
 export default function PubTable({
-  view, skew = 0, notice, offline, slow, busy, onSend, onForfeit,
+  view, skew = 0, notice, offline, slow, busy, onSend, onSay, onForfeit,
 }) {
   const yours = isYours(view);
   const main = view.phase === 'main';
@@ -109,6 +113,7 @@ export default function PubTable({
   const last = useRef(null);
   const spot = useRef(null);
   const struck = useRef({ id: null, at: 0 });
+  const moved = useRef({ id: null, at: -Infinity });
   const heard = useRef([]);
   const [spoken, setSpoken] = useState({ at: 0, lines: [] });
 
@@ -117,11 +122,22 @@ export default function PubTable({
   const foeField = foe.field || [];
   const selfField = self.field || [];
 
-  // A bear that can no longer swing (it has, or the turn has gone) is put down.
-  const targets = attackerId ? moves.attackers.get(attackerId) : null;
-  const attacker = targets ? selfField.find((card) => card.instanceId === attackerId) : null;
+  // A bear is picked up to swing, for its own move, or for either. One that can
+  // do neither any more (it has, or the turn has gone) is put down.
+  const canMove = (card) => !!pressedMove(card) && moves.moves.has(card.instanceId);
+  const picked = selfField.find((card) => card.instanceId === attackerId);
+  const held = picked && (moves.attackers.has(attackerId) || canMove(picked)) ? picked : null;
+  const ownMove = held && pressedMove(held);
+  const targets = held ? moves.attackers.get(attackerId) : null;
+  const attacker = targets ? held : null;
   const faceOpen = !!attacker && targets.has('face');
   const bonus = view.rules?.damage || 0;
+  // The whole table, since a swing sets off the bears' own moves on both sides.
+  const aimCtx = { ...self, foe };
+
+  const wide = root.w >= 720;
+  const docked = wide && root.h >= 560;
+  const narrow = root.w > 0 && root.w < 344;
 
   // What the last move did: numbers off the cards and faces it touched, the
   // lines the log gained for a screen reader, and anything said across the table.
@@ -142,9 +158,13 @@ export default function PubTable({
       if (quip) say(who === 'self' ? 'self' : 'foe', tauntLine(seat.taunt) || '');
     }
     // What was picked up goes back down when the table has moved. A line said
-    // across it moves nothing, and it may be said in the middle of an aim.
+    // across it moves nothing, and it may be said in the middle of an aim. A bear
+    // that did its own move and can still swing stays up: most of what it does
+    // for itself is worth a swing.
     if (JSON.stringify(prev.legal) !== JSON.stringify(view.legal)) {
-      setAttackerId(null);
+      const { id } = moved.current;
+      moved.current.id = null;
+      setAttackerId(id && openMoves(view).attackers.has(id) ? id : null);
       setRaisedId(null);
     }
     // A card held up goes with its card, and a new turn clears the felt.
@@ -181,15 +201,30 @@ export default function PubTable({
     if (!focusLost() && !going(document.activeElement)) return;
     const { kind, index } = spot.current;
     spot.current = null;
-    const found = [...shell.current.querySelectorAll(kind === 'hand' ? '[data-hand-press]' : '[data-lit="ready"]')].filter((node) => !going(node));
+    const found = [...shell.current.querySelectorAll(kind === 'hand' ? '[data-hand-press]' : '[data-lit="ready"], [data-lit="move"]')].filter((node) => !going(node));
     (found[Math.min(index, found.length - 1)] || endRef.current)?.focus();
   }, [view]);
 
   const send = (intent, where) => {
     if (intent.type === 'attack') struck.current = { id: intent.targetId, at: performance.now() };
     if (busy) return;
+    if (intent.type !== 'move') moved.current.id = null;
     spot.current = where || null;
     onSend(intent);
+  };
+
+  // A bear does its own move, for energy. One the server did not list is not
+  // asked about: the strip says why not, and nothing is spent.
+  const pressMove = (card) => {
+    if (busy || !yours || !main || !pressedMove(card)) return;
+    if (!canMove(card)) {
+      onSay?.(moveWhy(card, self.energy));
+      return;
+    }
+    moved.current = { id: card.instanceId, at: performance.now() };
+    setTray('');
+    if (!docked) setLook(null);
+    send({ type: 'move', instanceId: card.instanceId }, { kind: 'field', index: 0 });
   };
 
   const drop = () => {
@@ -219,12 +254,27 @@ export default function PubTable({
       if (!all.length) return;
       const at = all.findIndex((entry) => entry.card.instanceId === look?.card.instanceId);
       setLook(all[(at + (event.shiftKey ? all.length - 1 : 1)) % all.length] || all[0]);
+      return;
+    }
+    // M is a bear's own move: the focused one's, or the one picked up.
+    if ((event.key === 'm' || event.key === 'M') && !event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      const id = event.target.closest?.('[data-pub-card]')?.dataset.pubCard;
+      const bear = selfField.find((card) => String(card.instanceId) === id) || held;
+      if (bear) pressMove(bear);
     }
   };
 
-  const wide = root.w >= 720;
-  const docked = wide && root.h >= 560;
   const lookAt = (card, where) => setLook({ card, where });
+  // Picked up, or put back down. On a phone too narrow to say what its move does
+  // across the felt, a bear picked for that alone is held up to be read, over the
+  // side nothing is aimed from.
+  const pick = (card) => {
+    const down = held?.instanceId === card.instanceId;
+    setRaisedId(null);
+    setTray('');
+    setLook(docked || (narrow && !down && !moves.attackers.has(card.instanceId)) ? { card, where: 'self' } : null);
+    setAttackerId(down ? null : card.instanceId);
+  };
   // Over the felt, the card covers half the table, so only a tap or a key
   // brings it up: a pointer passing by would cover what it was pointing at.
   const glance = (card, where) => { if (docked) lookAt(card, where); };
@@ -244,13 +294,19 @@ export default function PubTable({
   const hint = raised && look?.card.instanceId === raisedId
     ? (raisedState.open ? 'Tap it again to play.' : raisedState.why) : '';
 
+  // A bear's move needs the room of the three small controls on a phone.
+  const giveWay = ownMove ? 'max-md:hidden' : '';
   const canPlay = moves.play.size > 0;
   const canSwing = moves.attackers.size > 0;
+  const canPress = moves.moves.size > 0;
+  const moveAlone = !!held && !attacker;
   const prompt = main && yours
-    ? promptFor({ aiming: attacker?.name, faceOpen, canPlay, canSwing, narrow: root.w > 0 && root.w < 344 })
+    ? promptFor({
+      aiming: attacker?.name, faceOpen, move: moveAlone ? moveRules(ownMove) : '', canPlay, canSwing, canPress, narrow,
+    })
     : waitingOnThem(view) ? TABLE.waiting : THEIR_TURN[(view.turnNumber || 0) % THEIR_TURN.length];
   const line = notice || (offline && TABLE.offline) || (slow && TABLE.slow) || (view.opponentAway && TABLE.away) || '';
-  const done = yours && main && !canPlay && !canSwing && !moves.rally;
+  const done = yours && main && !canPlay && !canSwing && !canPress && !moves.rally;
 
   // The opening hand is dealt on the felt, so the foot of the table waits.
   const opening = view.phase === 'mulligan' && !view.mulliganDone;
@@ -299,7 +355,7 @@ export default function PubTable({
                     <AnimatePresence initial={false}>
                       {foeField.map((card) => {
                         const open = !!attacker && targets.has(card.instanceId);
-                        const hit = open ? previewStrike(attacker, card, selfField, { health: self.health }, bonus) : null;
+                        const hit = open ? previewStrike(attacker, card, selfField, aimCtx, bonus) : null;
                         return (
                           <PubCard
                             key={card.instanceId}
@@ -331,14 +387,14 @@ export default function PubTable({
                             <span className="mt-1 block font-display text-sm font-extrabold leading-tight">Their face</span>
                             {!foeField.some((card) => card.type === 'trap') && (
                               <span className="block font-display text-lg font-extrabold leading-none tabular-nums text-red-200">
-                                −{previewFace(attacker, selfField, { health: self.health }, bonus).dmg}
+                                −{previewFace(attacker, selfField, aimCtx, bonus).dmg}
                               </span>
                             )}
                           </span>
                         </div>
                         <span id="pub-face-words" className="sr-only">
                           {faceAside({
-                            foeName: foe.name, attacker, attackerField: selfField, defenderField: foeField, health: self.health, bonus,
+                            foeName: foe.name, attacker, attackerField: selfField, defenderField: foeField, ctx: aimCtx, bonus,
                           })}
                         </span>
                       </li>
@@ -353,10 +409,16 @@ export default function PubTable({
                     {line}
                   </p>
                   {!line && (
-                    <p data-pub-prompt="" className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-tight text-plush-100 sm:text-sm">{prompt}</p>
+                    <p
+                      data-pub-prompt=""
+                      data-move-prompt={moveAlone ? '' : undefined}
+                      className={`min-w-0 flex-1 text-plush-100 ${moveAlone ? 'line-clamp-3 text-[12px] leading-[14px]' : 'line-clamp-2 text-[13px] leading-tight'} sm:text-sm sm:leading-tight`}
+                    >
+                      {prompt}
+                    </p>
                   )}
-                  {attacker && (
-                    <button type="button" onClick={() => { setAttackerId(null); }} aria-label={`Put ${attacker.name} back down`} className={`${ICON_BTN} btn-glass`}>
+                  {held && (
+                    <button type="button" onClick={() => pick(held)} aria-label={`Put ${held.name} back down`} className={`${ICON_BTN} btn-glass`}>
                       <X aria-hidden="true" className="h-5 w-5" strokeWidth={2.4} />
                     </button>
                   )}
@@ -366,8 +428,10 @@ export default function PubTable({
                   <ul aria-label="Your side" className="flex items-center justify-center" style={rowStyle}>
                     <AnimatePresence initial={false}>
                       {selfField.map((card) => {
-                        const ready = moves.attackers.has(card.instanceId);
-                        const picked = attackerId === card.instanceId && !!attacker;
+                        const swings = moves.attackers.has(card.instanceId);
+                        const presses = canMove(card);
+                        const ready = swings || presses;
+                        const up = held === card;
                         return (
                           <PubCard
                             key={card.instanceId}
@@ -376,10 +440,11 @@ export default function PubTable({
                             zoom={zoom}
                             field={selfField}
                             health={self.health}
-                            press={ready ? () => { setRaisedId(null); setTray(''); setLook(docked ? { card, where: 'self' } : null); setAttackerId(picked ? null : card.instanceId); } : null}
-                            name={`Swing with ${card.name}`}
-                            pressed={ready ? picked : undefined}
-                            lit={picked ? 'picked' : ready ? 'ready' : null}
+                            press={ready ? () => pick(card) : null}
+                            name={ready && !swings ? `Pick ${card.name} for its move, ${pressedMove(card).name}` : `Swing with ${card.name}`}
+                            pressed={ready ? up : undefined}
+                            lit={up ? 'picked' : swings ? 'ready' : presses ? 'move' : null}
+                            canMove={presses}
                             floats={floatsOn(card.instanceId)}
                             onGlance={glance}
                             onRead={read}
@@ -434,7 +499,23 @@ export default function PubTable({
             said={said.self}
           />
         )}
-        <div className={`relative flex shrink-0 items-center gap-1.5 sm:gap-2 ${opening ? 'md:ml-auto' : ''}`}>
+        {/* When a move has been pressed its button goes, and what stands beside it
+            slides under the second tap of a double tap. */}
+        <div
+          className={`relative flex shrink-0 items-center gap-1.5 sm:gap-2 ${opening ? 'md:ml-auto' : ''}`}
+          onClickCapture={(event) => { if (performance.now() - moved.current.at < DOUBLE_PRESS_MS) event.stopPropagation(); }}
+        >
+          {ownMove && (
+            <MoveButton
+              bear={held}
+              move={ownMove}
+              title={moveRules(ownMove)}
+              ready={canMove(held)}
+              primary={moveAlone}
+              className={`${BTN} shrink-0 md:!max-w-[11rem]`}
+              onPress={() => pressMove(held)}
+            />
+          )}
           <button
             ref={sayRef}
             type="button"
@@ -442,7 +523,7 @@ export default function PubTable({
             aria-expanded={tray === 'taunts'}
             aria-controls={tray === 'taunts' ? 'pub-taunts' : undefined}
             onClick={() => setTray((was) => (was === 'taunts' ? '' : 'taunts'))}
-            className={`${ICON_BTN} btn-glass ${tray === 'taunts' ? 'text-brass-200' : ''}`}
+            className={`${ICON_BTN} btn-glass ${giveWay} ${tray === 'taunts' ? 'text-brass-200' : ''}`}
           >
             <MessageCircle aria-hidden="true" className="h-5 w-5" strokeWidth={2.2} />
           </button>
@@ -481,12 +562,12 @@ export default function PubTable({
               aria-expanded={tray === 'log'}
               aria-controls={tray === 'log' ? 'pub-log' : undefined}
               onClick={() => { setLook(null); setTray((was) => (was === 'log' ? '' : 'log')); }}
-              className={`${ICON_BTN} btn-glass ${tray === 'log' ? 'text-brass-200' : ''}`}
+              className={`${ICON_BTN} btn-glass ${giveWay} ${tray === 'log' ? 'text-brass-200' : ''}`}
             >
               <ScrollText aria-hidden="true" className="h-5 w-5" strokeWidth={2.2} />
             </button>
           )}
-          <button type="button" aria-label="Forfeit" onClick={onForfeit} className={`${ICON_BTN} btn-glass`}>
+          <button type="button" aria-label="Forfeit" onClick={onForfeit} className={`${ICON_BTN} btn-glass ${giveWay}`}>
             <Flag aria-hidden="true" className="h-5 w-5" strokeWidth={2.2} />
           </button>
           {!opening && (

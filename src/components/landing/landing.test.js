@@ -11,6 +11,7 @@ import { playerEnergyForTurn } from '@/components/GameBoard/turn';
 import { canAttack } from '@/utils/battleUtils';
 import { createMatch } from '@/lib/combat/engine';
 import { dailyFightFor } from '@/lib/dailyFight';
+import { stampMove } from '@/lib/moves';
 import { practiceGate } from '@/lib/practice';
 import { structuredData } from '@/lib/structuredData';
 import { CONTENT_NOTICE } from '@/lib/contentNotice';
@@ -62,7 +63,7 @@ describe('the fight on the table', () => {
   // The loop's own fight, played on the house engine from the same table.
   it('goes the way the rules take it', () => {
     const table = { ...deal('normal'), phase: 'main' };
-    const seat = (bear) => ({
+    const seat = (bear) => stampMove({
       ...card(bear.id), instanceId: bear.who, attack: bear.attack, currentHp: bear.health, summoningSick: false, hasAttacked: false,
     });
     table.player = { ...table.player, field: [seat(CAST.walt), seat(CAST.lana)] };
@@ -75,6 +76,7 @@ describe('the fight on the table', () => {
     expect(first.ok).toBe(true);
     expect(first.state.opponent.field).toEqual([]);
     expect(first.state.opponent.hp).toBe(FIGHT.chuckHealth);
+    expect(first.state.player.field.map((bear) => bear.instanceId)).toEqual(['walt', 'lana']);
 
     const second = applyHouseIntent(first.state, { t: 'attack', a: 'lana', g: 'face' });
     expect(second.ok).toBe(true);

@@ -136,6 +136,16 @@ describe('a match with moves', () => {
     expect(applyIntent(seated({}), { seat: 'b', intent: { type: 'move', instanceId: 'x' } }).error).toBe('out_of_turn');
   });
 
+  it('can be given a better name, and every stored match still walks', () => {
+    const tables = Array.from({ length: 12 }, (_, n) => playOut(deal(n + 1)));
+    const told = tables.find(({ state }) => state.log.some((line) => line.includes(': ')));
+    const reworded = { ...told.state, log: told.state.log.map((line) => `${line} (as they say now)`) };
+    expect(stateHash(reworded)).toBe(stateHash(told.state));
+    // A match from before there were moves was hashed with its log, and is still.
+    const old = { ...told.state, rules: { ...told.state.rules, moves: undefined } };
+    expect(stateHash({ ...old, log: reworded.log })).not.toBe(stateHash(old));
+  });
+
   it('is stored whole, as the one field the press needs', () => {
     expect(intentForStore({ type: 'move', instanceId: 'a-3', extra: 'x' })).toEqual({ type: 'move', instanceId: 'a-3' });
   });

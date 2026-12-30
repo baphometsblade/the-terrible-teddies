@@ -3,6 +3,7 @@
 // said, so nothing here can make a move legal.
 import { ALL_CARDS } from '@/stores/gameStore';
 import { effectiveCost } from '@/utils/battleUtils';
+import { moveOn } from '@/lib/moveStats';
 import { refusalNotice } from '@/lib/pvp/lines';
 import { TABLE, CREATE_REFUSED, CREATE_FALLBACK, ACCEPT_REFUSED, ACCEPT_FALLBACK } from './pubLines';
 
@@ -97,7 +98,28 @@ const list = (value) => (Array.isArray(value) ? value : []);
 export const openMoves = (view) => {
   const legal = view?.legal || {};
   const attackers = new Map(list(legal.attackers).map((row) => [row.id, new Set(list(row.targets))]));
-  return { play: new Set(list(legal.play)), attackers, end: !!legal.end, rally: !!legal.rally };
+  // A server from before the bears had moves sends no list of them.
+  return { play: new Set(list(legal.play)), attackers, moves: new Set(list(legal.moves)), end: !!legal.end, rally: !!legal.rally };
+};
+
+/** The move a bear on the table is asked for, or null: only an activated one is pressed. */
+export const pressedMove = (card) => {
+  const move = moveOn(card);
+  return move?.cost ? move : null;
+};
+
+/**
+ * Why a bear's move is not on the server's list, as short as the strip across
+ * the felt is on a narrow phone. The last is a move that is allowed and would
+ * change nothing, which the server does not list either.
+ */
+export const moveWhy = (card, energy = 0) => {
+  if (card.moveUsed === 'fight') return 'Spent for this fight.';
+  if (card.moveUsed) return 'Done for this turn.';
+  if (card.summoningSick) return 'Not until next turn.';
+  if (card.kissed || card.hungover) return 'Not this turn.';
+  const { cost } = pressedMove(card);
+  return energy < cost ? `Needs ${cost} energy.` : 'Nothing there for it.';
 };
 
 /** What a hand card costs right now, and whether the table is why it is shut. */

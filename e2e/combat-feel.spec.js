@@ -32,7 +32,7 @@ test('the turn slip is on the board, and a swing says what it will do', async ({
   const preview = page.locator('[data-strike-preview]');
   await expect(preview).toBeVisible();
   await expect(preview).toContainText(/Pick a victim/);
-  await expect(preview).toContainText(/dmg|Chuck|trap|creatures/i);
+  await expect(preview).toContainText(/dmg|Chuck|trap|creatures|back/i);
 });
 
 // The slip is one short line under the felt on a phone, and sits in the 224px

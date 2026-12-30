@@ -5,6 +5,7 @@ import { arrivalChip, describeCard } from '@/lib/abilities';
 import { pressable } from '@/lib/a11y';
 import { ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { FOCUS_OUTLINE } from '@/lib/focus';
+import { describeMove, moveFace } from '@/lib/moveWords';
 import { attackAuraNote, effectiveAttack } from '@/utils/battleUtils';
 import { CARD_H, CARD_W, dress } from './pubTable';
 import { keyboardFocus, useHold } from './pubKit';
@@ -41,6 +42,8 @@ export const Floats = ({ rows, size = 30 }) => rows.map((row) => (
 
 const LIT = {
   ready: 'shadow-[0_0_0_2px_rgba(251,191,36,0.85),0_0_16px_3px_rgba(251,191,36,0.35)]',
+  // One that cannot swing and still has its own move to press.
+  move: 'shadow-[0_0_0_1px_rgba(251,191,36,0.6),0_0_14px_1px_rgba(251,191,36,0.3)]',
   picked: 'shadow-[0_0_0_3px_#fde68a,0_0_24px_6px_rgba(251,191,36,0.6)]',
   target: 'shadow-[0_0_0_3px_#f87171,0_0_22px_5px_rgba(239,68,68,0.55)]',
 };
@@ -50,17 +53,19 @@ const LIT = {
  * what pressing does, its description the card); without, it is content, and
  * the card's name comes first. `onGlance` is a pointer or the keyboard passing
  * over it, `onRead` somebody asking to read it (a tap on a card that is not a
- * control, or a finger held on any of them). The face itself is hidden from a screen reader
+ * control, or a finger held on any of them). `canMove` lights the mark of a move
+ * that can be pressed now. The face itself is hidden from a screen reader
  * both ways: the words beside it say all of it, in order.
  */
 export default function PubCard({
-  card: raw, side, zoom, field, health, press = null, name = '', pressed, lit = null, badge = '', floats = [], onGlance, onRead,
+  card: raw, side, zoom, field, health, press = null, name = '', pressed, lit = null, canMove = false, badge = '', floats = [], onGlance, onRead,
 }) {
   const hold = useHold(() => onRead?.(raw, side));
   const card = dress(raw);
   const foe = side === 'foe';
   const { attack, aura } = tableWords(card, field, health);
-  const words = describeCard(card, { attack, aura });
+  const words = describeCard(card, { attack, aura, move: describeMove(card, { playing: true }) });
+  const face = moveFace(card, { playing: true });
   const id = `pub-${raw.instanceId}`;
   const bear = card.type === 'action';
   const resting = bear && (card.hasAttacked || card.summoningSick || card.hungover);
@@ -105,6 +110,7 @@ export default function PubCard({
             tauntActive={card.ability === 'taunt' && !card.stealthActive}
             attackDelta={bear ? attack - card.attack : 0}
             raisedNote={aura || 'a Royal ally'}
+            move={face && { ...face, state: canMove ? 'ready' : card.moveUsed ? 'spent' : null }}
             resting={resting && lit !== 'target'}
             nameless={zoom < 0.8}
             zoom={zoom}

@@ -18,9 +18,26 @@ vi.mock('@/lib/replay/codec', async (importOriginal) => {
 });
 vi.mock('@/lib/productEvents', () => ({ trackProduct: vi.fn() }));
 vi.mock('@/lib/social/victoryCard', () => ({ copyText: vi.fn(async () => true) }));
-vi.mock('@/components/TeddyCard', () => ({ default: ({ teddy }) => <div>{teddy.name}</div> }));
+vi.mock('@/components/TeddyCard', () => ({
+  default: ({ teddy, move, attackDelta = 0 }) => (
+    <div data-attack={teddy.attack + attackDelta} data-move={move ? `${move.name}, ${move.kind}, ${move.state || 'at rest'}` : undefined}>
+      {teddy.name}
+    </div>
+  ),
+}));
 
+import { BEAR_MOVES } from '@/data/bearMoves';
+import { applyIntent, createMatch, legalIntents, matchRules, pvpRules } from '@/lib/combat/engine';
+import { createHouseFight } from '@/lib/houseBattle';
+import { rewardCatalog } from '@/lib/houseCards';
+import { HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
+import { dice, fuzzFight } from '@/lib/houseFuzz';
+import { moveFor, moveKind } from '@/lib/moves';
+import { moveRules } from '@/lib/moveWords';
+import { packHouseLog, packLog, playLog } from '@/lib/replay/codec';
 import ReplayPlayer from './ReplayPlayer';
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 describe('ReplayPlayer modal accessibility and resilience', () => {
   let host;
@@ -364,6 +381,152 @@ describe('ReplayPlayer modal accessibility and resilience', () => {
     expect(hand.children).toHaveLength(10);
     expect(host.querySelector('[data-row="a"] .sr-only').textContent).toBe('Bear 20. 2 attack, 1 of 3 HP.');
     expect(host.querySelector('[data-row="a"] [aria-hidden]')).not.toBeNull();
+  });
+
+  // Every bear has a move of its own, in the nights dealt since and in no other.
+  describe('the moves', () => {
+    const CARDS = rewardCatalog();
+    const saysAMove = (line) => Object.values(BEAR_MOVES).some(({ name }) => line.includes(`: ${name}. `));
+
+    /** Every beat of a tape: its line, and each card with its words and its face. */
+    const watch = async (log) => {
+      await open({ log });
+      const beats = [];
+      const look = () => beats.push({
+        line: caption(),
+        size: host.querySelector('[data-caption]').className,
+        cards: [...host.querySelectorAll('[data-row] li')].map((item) => ({
+          words: item.querySelector('.sr-only').textContent,
+          name: item.querySelector('[data-attack]').textContent,
+          face: item.querySelector('[data-attack]').dataset.move,
+        })),
+      });
+      look();
+      for (let left = Number(host.querySelector('#replay-scrub').max); left > 0; left -= 1) {
+        await press('On a beat');
+        look();
+      }
+      return beats;
+    };
+
+    /** A house fight to its end, on a table of rules, by whoever takes any legal move. */
+    const night = (engine, seed) => {
+      const { pick } = dice(seed);
+      const ids = (size) => Array.from({ length: size }, () => pick(CARDS.filter((card) => card.type === 'action')).id);
+      const deal = { player_ids: ids(10), opponent_ids: ids(8), difficulty: 'normal', rule: 'standard', modifier: null };
+      const cards = (list) => list.map((id) => CARDS.find((card) => card.id === id));
+      const { state } = fuzzFight(seed, {
+        engine,
+        deal: () => createHouseFight({
+          seed, engine, playerCards: cards(deal.player_ids), opponentCards: cards(deal.opponent_ids),
+          difficulty: 'normal', ruleId: 'standard', nightly: null,
+        }),
+      });
+      return packHouseLog({ seed, engine, deal, names: ['Ada', 'Chuck'], kind: 'house', actions: state.actions });
+    };
+
+    /** A Pub Brawl the same way. */
+    const brawl = (rules, seed) => {
+      const { pick } = dice(seed);
+      const deck = () => Array.from({ length: 10 }, () => pick(CARDS.filter((card) => card.type === 'action' && Number.isInteger(card.id) && card.id < 60)));
+      const setup = { seed, deckA: deck(), deckB: deck(), rules, first: 'a' };
+      let state = createMatch({ ...setup, nameA: 'Ada', nameB: 'Bea' });
+      const actions = [];
+      while (state.phase !== 'over' && actions.length < 200) {
+        const seat = state.phase === 'mulligan' ? (state.mulligan.a ? 'b' : 'a') : state.turn;
+        const legal = legalIntents(state, seat);
+        const intent = legal.mulligan ? { type: 'mulligan', toss: [] } : pick([
+          { type: 'end' },
+          ...legal.play.map((instanceId) => ({ type: 'play', instanceId })),
+          ...legal.moves.map((instanceId) => ({ type: 'move', instanceId })),
+          ...legal.attackers.flatMap(({ id, targets }) => targets.map((targetId) => ({ type: 'attack', attackerId: id, targetId }))),
+        ]);
+        state = applyIntent(state, { seat, intent }).state;
+        actions.push({ seat, intent });
+      }
+      return packLog({ ...setup, names: ['Ada', 'Bea'], actions });
+    };
+
+    const noMoves = (beats) => {
+      for (const { line, cards } of beats) {
+        expect(saysAMove(line), line).toBe(false);
+        for (const { words: said, face } of cards) {
+          expect(face).toBeUndefined();
+          expect(said).not.toMatch(/\((Passive|Conditional|Activated)/);
+        }
+      }
+    };
+
+    it('are on every bear of a house night dealt with them, and told as they go off', async () => {
+      const beats = await watch(night(HOUSE_ENGINE_VERSION, 8));
+      const told = beats.filter(({ line }) => saysAMove(line));
+      expect(told.length).toBeGreaterThan(5);
+      for (const { line } of told) expect(line).toMatch(/^[^:]+: .+\. .+\.$/);
+      const shown = beats.flatMap(({ cards }) => cards);
+      for (const { name, words: said, face } of shown) {
+        const move = moveFor(CARDS.find((card) => card.name === name));
+        expect(face, name).toContain(`${move.name}, ${moveKind(move)}`);
+        expect(said, name).toContain(moveRules(move));
+      }
+      // One that has been pressed rests until its next turn.
+      expect(shown.some(({ face }) => face.endsWith('spent'))).toBe(true);
+      expect(shown.some(({ face }) => face.endsWith('at rest'))).toBe(true);
+    });
+
+    it('are nowhere in a house night dealt before there were any', async () => {
+      const beats = await watch(night(3, 8));
+      expect(beats.length).toBeGreaterThan(20);
+      noMoves(beats);
+    });
+
+    it('get a beat each in a Pub Brawl, after the swing or the card that set them off', async () => {
+      const log = brawl(matchRules(null), 4);
+      const { frames } = playLog(log);
+      const beats = await watch(log);
+      const told = beats.filter(({ line }) => saysAMove(line));
+      expect(told.length).toBeGreaterThan(5);
+      expect(beats.length).toBeGreaterThan(frames.length);
+      // Every swing at a bear is still said, though what it set off came after it.
+      // The blow that ends the night is the winner's line, as it always was.
+      const swings = frames.slice(1, -1).flatMap((frame, at) => frame.log.filter((line) => (
+        / (hits|unstuffs) /.test(line) && !frames[at].log.includes(line)
+      )));
+      expect(swings.length).toBeGreaterThan(5);
+      const lines = beats.map(({ line }) => line);
+      for (const swing of swings) expect(lines).toContain(swing);
+      const answered = beats.findIndex(({ line }, at) => at > 0 && saysAMove(line) && / (hits|unstuffs) /.test(lines[at - 1]));
+      expect(answered).toBeGreaterThan(0);
+    });
+
+    it('leave a Pub Brawl from before them as it was, a beat for every press', async () => {
+      const log = brawl(pvpRules(null), 4);
+      const beats = await watch(log);
+      expect(beats).toHaveLength(playLog(log).frames.length);
+      noMoves(beats);
+    });
+
+    it('count on the badge of a bear on the table, by name, and not on a card in the hand', async () => {
+      const lender = Object.entries(BEAR_MOVES).find(([, move]) => move.might && move.if === 'low');
+      const bear = { instanceId: 'c1', id: lender[0], name: 'Lender', type: 'action', attack: 2, defense: 3, currentHp: 3, ability: 'none', move: lender[0] };
+      const seats = { a: { ...seatOf('Ada'), health: 5, field: [bear], hand: [{ ...bear, instanceId: 'c2' }] }, b: seatOf('Bea') };
+      await open({ log: { frames: [{ log: ['Line 0.'], seats }] } });
+      const attack = 2 + lender[1].might;
+      const card = (row) => host.querySelector(`[data-row="${row}"] li`);
+      expect(card('a').querySelector('[data-attack]').dataset.attack).toBe(String(attack));
+      expect(card('a').textContent).toContain(`${attack} attack (+${lender[1].might} from its own move), 3 of 3 HP.`);
+      expect(card('hand').querySelector('[data-attack]').dataset.attack).toBe('2');
+    });
+
+    it('set a long line smaller, in the room a short one has', async () => {
+      const line = (length) => ({ frames: [{ log: ['x'.repeat(length)], seats: { a: seatOf('Ada'), b: seatOf('Bea') } }] });
+      const sizes = [];
+      for (const length of [90, 91, 150, 151]) sizes.push((await watch(line(length)))[0].size);
+      expect(sizes[0]).toMatch(/ text-sm$/);
+      expect(sizes[1]).toContain('text-xs');
+      expect(sizes[2]).toBe(sizes[1]);
+      expect(sizes[3]).toContain('text-[0.6875rem]');
+      for (const size of sizes) expect(size).toContain('min-h-[3.75rem]');
+    });
   });
 
   it('offers nothing to press while there is no tape to play', async () => {

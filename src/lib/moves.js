@@ -387,11 +387,15 @@ export const bestPress = (table) => {
   return best && worth(best) > worth(table) ? best : null;
 };
 
+// A press can put its own side out: it drops a bear, and that bear's friend
+// takes it out on whoever did it.
+const survives = (one) => (one && (one.me.hp > 0 || one.foe.hp <= 0) ? one : null);
+
 /**
  * Chuck and a ghost press moves with whatever energy the cards left. On Easy he
  * never thinks to: what his bears do by themselves is lesson enough. Normal goes
- * down the line. Hard reads the table and takes the best each time, or none that
- * would not help.
+ * down the line, and stops short only of a press that would finish him. Hard
+ * reads the table and takes the best each time, or none that would not help.
  */
 export const pressMoves = (table, difficulty = 'normal') => {
   let now = table;
@@ -401,7 +405,7 @@ export const pressMoves = (table, difficulty = 'normal') => {
     const at = now;
     const next = difficulty === 'hard'
       ? bestPress(at)
-      : at.me.field.reduce((done, card) => done || doMove(at, card.instanceId), null);
+      : at.me.field.reduce((done, card) => done || survives(doMove(at, card.instanceId)), null);
     if (!next) break;
     fired.push(...next.fired);
     now = { me: next.me, foe: next.foe };

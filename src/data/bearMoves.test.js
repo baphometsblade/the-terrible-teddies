@@ -112,7 +112,7 @@ describe("every bear's move", () => {
       'The Full Song (Activated, 2 energy): Their strongest bear misses its next swing.',
     );
     expect(describeMove({ id: 4, type: 'action' })).toBe(
-      'One for the Window (Conditional): When it puts a bear down: it can swing again, once a turn.',
+      'One for the Window (Conditional): When it puts a bear down: this bear can swing again (once a turn).',
     );
     expect(describeMove({ id: 56, type: 'action' })).toBe(
       'Arms Folded (Passive): Takes 1 less from every swing, never less than 1.',

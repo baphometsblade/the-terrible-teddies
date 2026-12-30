@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
-import CardPackOpening, { openPackLabel } from './CardPackOpening';
+import CardPackOpening, { RevealCard, openPackLabel } from './CardPackOpening';
 import { REPEAT_BUY_MS } from './StoreTile';
 import { BATTLE_PASS_REWARDS } from '@/lib/battlePass';
 import { useGameStore, SHOP_ITEMS, DAILY_REWARDS, ALL_CARDS, dailyClaimDay } from '@/stores/gameStore';
@@ -14,6 +14,8 @@ import {
   OPENS_CAP_TITLE, bonusLine, streakLine, opensCapRule, opensCapBack, opensCapSkip, opensCapAfter, nightlySource, DAILY_COMEBACK_LINE,
 } from '@/lib/packLines';
 import { nextNightlyPack } from '@/lib/packSources';
+import { moveFor } from '@/lib/moves';
+import { describeMove } from '@/lib/moveWords';
 import { NIGHTLY_MILESTONES, localDateKey } from '@/lib/dailyFight';
 
 // The empty table used to say "No packs available. Buy some below!" over a
@@ -560,6 +562,39 @@ describe('the flavor line under the table', () => {
 
 // The chip under the cards used to call every coin a duplicate's: five new
 // cards on the day's first pack read "+6 coins for the usuals".
+// The face has room for the move's name. What it does is there in words.
+describe("a revealed bear's move", () => {
+  const show = (card, revealed) => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    act(() => root.render(createElement(RevealCard, {
+      card: { ...card, isNew: false }, index: 0, order: 0, revealed, charging: false, ready: !revealed, settled: true, onTurn() {},
+    })));
+  };
+  const bear = ALL_CARDS.find((c) => moveFor(c));
+
+  it('is named on the face and said in full, once the card is up', () => {
+    show(bear, true);
+    expect(host.querySelector('[data-move-line]').textContent).toBe(moveFor(bear).name);
+    const words = host.querySelector('[data-move-words]');
+    expect(words.textContent).toBe(describeMove(bear));
+    expect(words.closest('[aria-hidden="true"]')).toBeNull();
+  });
+
+  it('gives nothing away face down', () => {
+    show(bear, false);
+    expect(host.querySelector('[data-reveal-card="down"]')).not.toBeNull();
+    expect(host.textContent).not.toContain(moveFor(bear).name);
+    expect(host.querySelector('[data-move-line], [data-move-words]')).toBeNull();
+  });
+
+  it('is not there for a trap or a special, which have none', () => {
+    show(ALL_CARDS.find((c) => !moveFor(c)), true);
+    expect(host.querySelector('[data-move-line], [data-move-words]')).toBeNull();
+  });
+});
+
 describe('what the coins were for', () => {
   const open = async (paid) => {
     useGameStore.setState({

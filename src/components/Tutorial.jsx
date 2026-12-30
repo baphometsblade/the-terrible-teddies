@@ -5,7 +5,8 @@ import {
   Bomb, Sparkles,
 } from 'lucide-react';
 import TeddyCard from './TeddyCard';
-import { ALL_CARDS } from '../stores/gameStore';
+import { MOVE_ICONS, MoveIcon } from './MoveMark';
+import { ALL_CARDS, FRESH_START } from '../stores/gameStore';
 import { useDialog } from '@/hooks/useDialog';
 import { RARITY_METAL } from '@/lib/rarity';
 import { FOCUS_OUTLINE } from '@/lib/focus';
@@ -16,18 +17,20 @@ import { useGameStore } from '@/stores/gameStore';
 import { pulse } from '@/lib/haptics';
 import { askForCoach, coachDue } from '@/lib/coach';
 import { ABILITY_LABELS } from '@/lib/abilities';
+import { KIND_LABELS, moveFor, moveKind } from '@/lib/moves';
+import { moveCaption } from '@/lib/moveWords';
 import RapSheets from './RapSheets';
 
 // Presentation only — every `content` string is the copy as written, and
 // Tutorial.test.js reads it from this file.
 //
-// `{attack}`, `{hp}`, `{cost}` and `{energy}` in the copy draw small twins of
-// the marks the card and the board actually show — the red and blue stat
-// badges, the brass cost disc, the brass energy bolt — so the words point at
-// what the player will see. The copy used to say "Attack (⚔️) and HP (🛡️)",
-// and no card draws either: the badges are bare numbers on red and blue, and
-// a shield on a card means Taunt. The twins are aria-hidden; the words round
-// them say the same thing.
+// `{attack}`, `{hp}`, `{cost}`, `{energy}` and `{press}` in the copy draw small
+// twins of the marks the card and the board actually show — the red and blue
+// stat badges, the brass cost disc, the brass energy bolt, the face of a move's
+// button — so the words point at what the player will see. The copy used to say
+// "Attack (⚔️) and HP (🛡️)", and no card draws either: the badges are bare
+// numbers on red and blue, and a shield on a card means Taunt. The twins are
+// aria-hidden; the words round them say the same thing.
 //
 // `icon` is the step's medallion (`mascot` puts the bear himself in it). A
 // `list` step draws one row per line of its content, the words before the
@@ -35,7 +38,12 @@ import RapSheets from './RapSheets';
 // as those lines. A `sheets` step is the abilities: each line is the name the
 // card prints (with the rules' older word for it in brackets where a rule still
 // says it), then the joke. RapSheets draws them, a drawer at a time, with the
-// plain rule from abilities.js over each joke.
+// plain rule from abilities.js over each joke. The `moves` step is what follows
+// it: a line of introduction, a row for each kind of move, how to press and read
+// one, and the House's aside. Its examples are not in the copy: they come out of
+// the table the fight reads (MOVE_EXAMPLES).
+//
+// Nine steps, and the browser specs count them.
 export const TUTORIAL_STEPS = [
   {
     title: "Welcome to Terrible Teddies",
@@ -73,14 +81,17 @@ export const TUTORIAL_STEPS = [
     sheets: true,
   },
   {
-    title: "Violence 101",
-    content: "Pick your teddy, then a victim. Damage comes off the target's HP — they stay on the table until it hits 0, and any leftover damage tramples straight into their owner's face. Every teddy Chuck has standing is a bouncer, big or small (one hiding in Stealth doesn't count): clear them off the table before you can deck Chuck directly. Piercing does NOT walk you past a bouncer — it just carves through the Shielded ones.",
-    icon: Swords,
+    title: "Signature Moves",
+    content: "Every bear has one, Chuck's included. Three kinds.\n\nPassive — always on, or goes off by itself: each turn, each swing, each time it is hit.\nConditional — waits for its moment: sitting down, putting a bear down, or you running low on health.\nActivated — waits for you to press it, and costs energy.\n\nTo press one, pick up your bear, then press the button with the price on it {press}. It takes the same energy your cards do. Once a turn each, before or after it swings (a few are once a fight, and say so). Not on the turn it sits down, and not while it is hungover or kissed.\n\nTo read one, hold the card or hover over it. They are all written up in the Collection.\n\nFind the button, press it once, then give it a minute. Half this bar is still waiting for somebody who can find the button.",
+    icon: MOVE_ICONS.activated,
+    moves: true,
   },
   {
-    title: "Momentum & Rally",
-    content: "Playing cards and throwing hands builds Momentum. Fill the gauge to 10 with a teddy on the table and the Rally button turns up — cash it in and your whole squad gets +1 Attack and a full restuff. It's the comeback button, and Chuck thinks it should be illegal.",
-    icon: Rocket,
+    title: "Violence 101",
+    content: "Swinging — pick your teddy, then a victim. Damage comes off the target's HP — they stay on the table until it hits 0, and any leftover damage tramples straight into their owner's face. Every teddy Chuck has standing is a bouncer, big or small (one hiding in Stealth doesn't count): clear them off the table before you can deck Chuck directly. Piercing does NOT walk you past a bouncer — it just carves through the Shielded ones.\nMomentum & Rally — playing cards and throwing hands builds Momentum. Fill the gauge to 10 with a teddy on the table and the Rally button turns up — cash it in and your whole squad gets +1 Attack and a full restuff. It's the comeback button, and Chuck thinks it should be illegal.",
+    icon: Swords,
+    list: true,
+    icons: [Swords, Rocket],
   },
   {
     title: "Go Ruin Chuck's Day",
@@ -106,6 +117,14 @@ export const sheetsFrom = (content) => content.split('\n').map((line) => {
   return { key: KEY_BY_LABEL.get(name), name, engine, joke: text };
 });
 export const ABILITY_SHEETS = sheetsFrom(TUTORIAL_STEPS.find((s) => s.sheets).content);
+
+// One real bear for each kind of move, out of the deck everybody starts with
+// where it has one. Its words are the ones the card itself carries.
+const KIND_BY_LABEL = new Map(Object.entries(KIND_LABELS).map(([kind, label]) => [label, kind]));
+const starters = FRESH_START.cardIds.map((id) => ALL_CARDS.find((c) => c.id === id)).filter(Boolean);
+export const MOVE_EXAMPLES = Object.fromEntries(Object.keys(KIND_LABELS).map((kind) => (
+  [kind, [...starters, ...ALL_CARDS].find((c) => moveKind(moveFor(c)) === kind)]
+)));
 
 // Real cards from the set, resolved by name so ids (and therefore shipped
 // card art) stay canonical.
@@ -151,11 +170,18 @@ const TWINS = {
       <BrassCoin size="card"><Zap className="h-[11px] w-[11px]" fill="currentColor" strokeWidth={2} /></BrassCoin>
     </span>
   ),
+  // What a move's button carries beside its name, with the example's own price.
+  press: () => (
+    <span aria-hidden="true" data-twin="" className="mx-0.5 inline-flex items-center gap-0.5 align-[-4px]">
+      <MoveIcon kind="activated" className="h-3.5 w-3.5 text-brass-300" />
+      <BrassCoin size="card">{moveFor(MOVE_EXAMPLES.activated).cost}</BrassCoin>
+    </span>
+  ),
 };
 
 // Copy with its twins drawn in. Splitting on a capture group keeps the token
 // names at the odd indices.
-const Rich = ({ text }) => text.split(/\{(attack|hp|cost|energy)\}/).map((part, i) => {
+const Rich = ({ text }) => text.split(/\{(attack|hp|cost|energy|press)\}/).map((part, i) => {
   if (i % 2 === 0) return part;
   const Twin = TWINS[part];
   return <Twin key={i} />;
@@ -165,7 +191,7 @@ const Rich = ({ text }) => text.split(/\{(attack|hp|cost|energy)\}/).map((part, 
 // would beat the component-layer btn-brass / btn-glass materials.
 const NAV = `inline-flex h-11 items-center justify-center gap-1.5 rounded-xl font-display font-bold whitespace-nowrap ${FOCUS_OUTLINE}`;
 
-const ListRow = ({ line, icon: Icon }) => {
+const ListRow = ({ line, icon: Icon, children }) => {
   const { number, term, text } = parseLine(line);
   return (
     <li className="flex gap-3 rounded-xl bg-white/[0.03] px-3 py-2.5 ring-1 ring-inset ring-white/[0.06]">
@@ -188,8 +214,39 @@ const ListRow = ({ line, icon: Icon }) => {
         {/* The number badge is drawn, so it is said here instead. */}
         {term && <div className="font-display font-bold leading-tight text-brass-200">{number && <span className="sr-only">{number}. </span>}{term}</div>}
         <p className="mt-0.5 text-sm leading-snug text-plush-200"><Rich text={text} /></p>
+        {children}
       </div>
     </li>
+  );
+};
+
+// Blocks of copy in a fixed order: the introduction, the kinds, the notes on
+// pressing and reading one, and the House's aside, which carries no rule.
+const MovesPage = ({ content }) => {
+  const [intro, kinds, ...notes] = content.split('\n\n');
+  const aside = notes.pop();
+  return (
+    <div className="mx-auto max-w-xl">
+      <p className="mb-3 text-center text-sm leading-snug text-plush-200">{intro}</p>
+      <ul className="grid gap-2 text-left">
+        {kinds.split('\n').map((line) => {
+          const kind = KIND_BY_LABEL.get(parseLine(line).term);
+          const bear = MOVE_EXAMPLES[kind];
+          const move = moveCaption(bear);
+          return (
+            <ListRow key={line} line={line} icon={MOVE_ICONS[kind]}>
+              <p data-move-example={kind} className="mt-1 text-xs leading-snug text-plush-300">
+                <span className="font-semibold text-brass-200">{move.name}</span> ({bear.name}). {move.text}
+              </p>
+            </ListRow>
+          );
+        })}
+      </ul>
+      {notes.map((note) => (
+        <p key={note} className="mt-3 text-sm leading-snug text-plush-200"><Rich text={note} /></p>
+      ))}
+      <p className="mt-3 text-center text-xs italic leading-snug text-plush-300">{aside}</p>
+    </div>
   );
 };
 
@@ -276,6 +333,8 @@ const Tutorial = ({ onClose, onStartGame, onReplayLesson }) => {
 
   const isLastStep = currentStep === TUTORIAL_STEPS.length - 1;
   const StepIcon = step.icon;
+  // The two pages with the most on them, which give up their trimmings first.
+  const dense = step.sheets || step.moves;
 
   return (
     <div
@@ -423,11 +482,11 @@ const Tutorial = ({ onClose, onStartGame, onReplayLesson }) => {
                 className="my-auto w-full px-4 pb-6 pt-3 sm:px-10 [@media(max-height:500px)]:pt-1"
               >
                 {/* Decoration, so it is the first thing a short screen gives
-                    up, and a page of sheets gives it up on any phone: on the
+                    up, and a dense page gives it up on any phone: on the
                     shortest it left half of one rap sheet in view. */}
                 <div
                   aria-hidden="true"
-                  className={`mx-auto mb-3 h-14 w-14 rounded-full p-[3px] shadow-[0_0_30px_rgba(251,191,36,0.28),0_12px_24px_-10px_rgba(0,0,0,0.85)] sm:h-16 sm:w-16 [@media(max-height:500px)]:hidden ${step.sheets ? '[@media(max-height:900px)]:hidden' : ''}`}
+                  className={`mx-auto mb-3 h-14 w-14 rounded-full p-[3px] shadow-[0_0_30px_rgba(251,191,36,0.28),0_12px_24px_-10px_rgba(0,0,0,0.85)] sm:h-16 sm:w-16 [@media(max-height:500px)]:hidden ${dense ? '[@media(max-height:900px)]:hidden' : ''}`}
                   style={{ background: RARITY_METAL.legendary }}
                 >
                   <div className="grid h-full w-full place-items-center rounded-full bg-night-900">
@@ -447,12 +506,12 @@ const Tutorial = ({ onClose, onStartGame, onReplayLesson }) => {
                     left the top line pale and the bottom one dark. */}
                 <h3
                   id="tutorial-step-title"
-                  className={`text-center font-display text-[22px] font-extrabold leading-tight min-[360px]:text-2xl sm:text-3xl [@media(max-height:500px)]:mb-3 [@media(max-height:500px)]:text-2xl ${step.sheets ? 'mb-3' : 'mb-5'}`}
+                  className={`text-center font-display text-[22px] font-extrabold leading-tight min-[360px]:text-2xl sm:text-3xl [@media(max-height:500px)]:mb-3 [@media(max-height:500px)]:text-2xl ${dense ? 'mb-3' : 'mb-5'}`}
                 >
                   <span className="text-brass-gradient [-webkit-box-decoration-break:clone] [box-decoration-break:clone]">{step.title}</span>
                 </h3>
 
-                {step.sheets ? <RapSheets sheets={ABILITY_SHEETS} /> : step.list ? (
+                {step.sheets ? <RapSheets sheets={ABILITY_SHEETS} /> : step.moves ? <MovesPage content={step.content} /> : step.list ? (
                   <ul className="grid gap-2 text-left">
                     {step.content.split('\n').map((line, i) => (
                       <ListRow key={line} line={line} icon={step.icons?.[i]} />
