@@ -10,6 +10,10 @@ import { getCurrentSeason } from '../src/utils/season.js';
 import { QUIPS } from '../src/utils/teddyTalk.js';
 import { resultLines } from '../src/utils/resultLines.js';
 import { RECEIPT_FOOTERS } from '../src/lib/houseLines.js';
+import { describeMove } from '../src/lib/moveWords.js';
+
+// A bear's own move, as the end of its words: read from the book, so a rewrite of it changes nothing here.
+const moveOf = (id) => ` ${describeMove({ id, type: 'action' })}`;
 
 // axe against what this spec adds that the a11y spec never opens: the result
 // panel's level-up beat and the card preview. Sampled once everything has
@@ -206,7 +210,7 @@ test.describe('on a touch screen', () => {
     const barry = page.locator('[data-field="player"]');
     await expect(barry).toHaveCount(1, SLOW);
     await expect(barry).not.toHaveAttribute('role');
-    expect(await barry.ariaSnapshot()).toBe('- text: Bar-Fight Barry. 2 attack, 1 of 1 HP. Warming Up.');
+    expect(await barry.ariaSnapshot()).toBe(`- text: "Bar-Fight Barry. 2 attack, 1 of 1 HP.${moveOf(4)} Warming Up."`);
 
     // Chuck's opener, warming up too, between attacks: no role, and its name
     // is the one his card is drawn with (the preview shows it whole).
@@ -265,16 +269,18 @@ test.describe('with a mouse and a keyboard', () => {
   // End Turn leaves the screen for Chuck's turn. A screen reader lost its
   // place, and the board's own I key stopped answering until a Tab.
   test('the focus moves on after a keyboard play, End Turn, Cancel and an attack, never to the page', async ({ page }) => {
-    await seed(page, { currentDeck: [4, 4, 4, 4, 4, 4] });
-    await slowOpener(page); // Barry has to live through Chuck's first turn
+    // Nightcap Ned: one energy, and a move that only comes when he goes down.
+    // (Barry's lets him swing again after a kill, and then he is what is next.)
+    await seed(page, { currentDeck: [80, 80, 80, 80, 80, 80] });
+    await slowOpener(page); // Ned has to live through Chuck's first turn
     await page.reload();
     await toBattle(page);
-    const barry = page.getByRole('button', { name: 'Play Bar-Fight Barry' });
-    await barry.first().focus();
+    const ned = page.getByRole('button', { name: 'Play Nightcap Ned' });
+    await ned.first().focus();
     await page.keyboard.press('Enter');
     await expect(page.locator('[data-field="player"]')).toHaveCount(1, SLOW);
     // The card now in its place.
-    await expect(barry.first()).toBeFocused();
+    await expect(ned.first()).toBeFocused();
 
     const endTurn = page.getByRole('button', { name: 'End Turn' });
     await endTurn.focus();
@@ -285,8 +291,8 @@ test.describe('with a mouse and a keyboard', () => {
     // Pick the attacker, let it go with Cancel (the focus goes back to it,
     // since Cancel leaves with the targeting), pick it again and hit a
     // target, all from the keys.
-    const attacker = page.getByRole('button', { name: 'Select Bar-Fight Barry to attack' });
-    // Barry is summoning-sick until this turn, and the button is not a
+    const attacker = page.getByRole('button', { name: 'Select Nightcap Ned to attack' });
+    // Ned is summoning-sick until this turn, and the button is not a
     // control until he can swing. Focusing it before that waits out the test.
     await expect(attacker).toBeVisible(SLOW);
     await attacker.focus();
@@ -300,7 +306,7 @@ test.describe('with a mouse and a keyboard', () => {
     await target.focus();
     await page.keyboard.press('Enter');
     await expect(page.getByText(/^Pick a victim/)).toHaveCount(0);
-    // Barry has swung and nothing else can: End Turn.
+    // Ned has swung and nothing else can: End Turn.
     await expect(endTurn).toBeFocused();
   });
 
@@ -350,22 +356,22 @@ test.describe('with a mouse and a keyboard', () => {
     await page.reload();
     await toBattle(page);
     await expect(page.getByRole('button', { name: 'Play Bar-Fight Barry' }).first())
-      .toHaveAccessibleDescription('Costs 1 energy. 2 attack, 1 of 1 HP.');
+      .toHaveAccessibleDescription(`Costs 1 energy. 2 attack, 1 of 1 HP.${moveOf(4)}`);
     await expect(page.getByRole('button', { name: 'Play Shit-Talk Sally' }).first())
-      .toHaveAccessibleDescription(`Costs 2 energy. 2 attack, 3 of 3 HP. ${abilityLabel('taunt')}: ${ABILITY_RULES.taunt}.`);
+      .toHaveAccessibleDescription(`Costs 2 energy. 2 attack, 3 of 3 HP. ${abilityLabel('taunt')}: ${ABILITY_RULES.taunt}.${moveOf(6)}`);
 
     await page.getByRole('button', { name: 'Play Bar-Fight Barry' }).first().click();
     await page.getByRole('button', { name: 'Play Shit-Talk Sally' }).first().click();
     await expect(page.locator('[data-energy]')).toHaveText('0/3');
     // What the dimming says: pressed now, it would be refused.
     await expect(page.getByRole('button', { name: 'Play Bar-Fight Barry' }).first())
-      .toHaveAccessibleDescription('Costs 1 energy. 2 attack, 1 of 1 HP. Not enough energy.');
+      .toHaveAccessibleDescription(`Costs 1 energy. 2 attack, 1 of 1 HP.${moveOf(4)} Not enough energy.`);
     await page.getByRole('button', { name: 'End Turn' }).click();
     await expect(page.getByText(/Turn 2/)).toBeVisible(SLOW);
     const attacker = page.getByRole('button', { name: 'Select Bar-Fight Barry to attack' });
     await expect(attacker).toBeVisible(SLOW);
     // On the table: no cost, it has been paid.
-    await expect(attacker).toHaveAccessibleDescription('2 attack, 1 of 1 HP.');
+    await expect(attacker).toHaveAccessibleDescription(`2 attack, 1 of 1 HP.${moveOf(4)}`);
     await attacker.click();
     const targets = page.getByRole('button', { name: /^Attack (?!opponent)/ });
     await expect(targets.first()).toBeVisible();
@@ -400,7 +406,7 @@ test.describe('with a mouse and a keyboard', () => {
     await expect(cotton.locator('[data-stat="attack"]')).toHaveText('3');
     await expect(cotton.locator('[data-stat="attack"]')).not.toHaveAttribute('data-buffed');
     await expect(page.getByRole('button', { name: 'Select Bar-Fight Barry to attack' }))
-      .toHaveAccessibleDescription('3 attack (+1 from a Royal ally), 1 of 1 HP.');
+      .toHaveAccessibleDescription(`3 attack (+1 from a Royal ally), 1 of 1 HP.${moveOf(4)}`);
 
     await page.mouse.move(0, 0);
     await barry.hover();
