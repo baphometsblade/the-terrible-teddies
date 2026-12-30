@@ -105,9 +105,12 @@ const effectLine = (card) => {
  *
  * `cost` is the cost the player would pay now (Swarm's discount included);
  * leave it out for a card on the table, where it has been paid. `attack` is
- * the attack the card hits for now (a Royal ally's +1 included).
+ * the attack the card hits for now (a Royal ally's +1 included). `move` is the
+ * bear's own move in words (describeMove in moveWords.js), which the caller
+ * brings: TeddyCard reads this file on the menu, and the book of moves is not
+ * the menu's to carry.
  */
-export const describeCard = (card, { cost, attack, aura } = {}) => {
+export const describeCard = (card, { cost, attack, aura, move } = {}) => {
   const parts = [];
   if (cost !== undefined && cost !== null) parts.push(`Costs ${cost} energy.`);
   if (card.type === 'action') {
@@ -123,6 +126,7 @@ export const describeCard = (card, { cost, attack, aura } = {}) => {
   const rules = abilityRules(card.ability);
   const label = abilityLabel(card.ability);
   if (rules && label) parts.push(`${label}: ${rules}.`);
+  if (move) parts.push(move);
   if (card.kissed) parts.push('Kissed.');
   else if (card.hungover) parts.push('Hungover.');
   else if (card.hasAttacked) parts.push('Exhausted.');

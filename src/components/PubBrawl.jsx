@@ -794,6 +794,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
           slow={slow && busy === 'move'}
           busy={!!busy}
           onSend={send}
+          onSay={(text) => say('table', text)}
           onForfeit={() => setAsking({ leaving: false })}
         />
       )}

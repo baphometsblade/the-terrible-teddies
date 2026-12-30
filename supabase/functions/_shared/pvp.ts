@@ -5,7 +5,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.104.1";
 import { sameSecret, userIdFromAuth } from "./jwt.ts";
-import { createMatch, pvpRules, stateHash } from "../../../src/lib/combat/engine.js";
+import { createMatch, matchRules, pvpRules, stateHash } from "../../../src/lib/combat/engine.js";
 import { packLog } from "../../../src/lib/replay/codec.js";
 import { cardsFor, knownDeck } from "../../../src/lib/pvp/decks.js";
 import { judgeDeck } from "./pvpOwnership.js";
@@ -255,7 +255,7 @@ async function dealPair(pair, night, now) {
   }
   const seed = seedOf();
   const first = String(pair.a.enqueued_at) <= String(pair.b.enqueued_at) ? "a" : "b";
-  const rules = pvpRules(null);
+  const rules = matchRules(null);
   const [nameA, nameB] = seatNames(pair.a.name, pair.b.name);
   const setup = {
     seed, deckA, deckB, nameA, nameB, rules, first,
@@ -579,7 +579,7 @@ export async function handleInvite(user: string, body: Record<string, unknown>) 
   const deckB = cardsFor(deck);
   if (!deckA || !deckB) return { ok: false, error: "deck" };
   const seed = seedOf();
-  const rules = pvpRules(invite.rules);
+  const rules = matchRules(invite.rules);
   const [nameA, nameB] = seatNames(invite.name, name);
   const setup = {
     seed, deckA, deckB, nameA, nameB, rules, first: "a",

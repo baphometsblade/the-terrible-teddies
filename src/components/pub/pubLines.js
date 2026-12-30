@@ -135,14 +135,22 @@ export const MULLIGAN = Object.freeze({
 
 export const swapLabel = (n) => (n === 0 ? MULLIGAN.keep : `Swap ${n} ${n === 1 ? 'card' : 'cards'}`);
 
-/** What to do now, in one line over the felt. */
-export const promptFor = ({ aiming, faceOpen, canPlay, canSwing, narrow = false }) => {
+/**
+ * What to do now, in one line over the felt. `move` is the rules of the move a
+ * bear was picked for, when that is all it can do: a narrow phone has no room
+ * for them there, and holds the card up instead.
+ */
+export const promptFor = ({ aiming, faceOpen, move = '', canPlay, canSwing, canPress = false, narrow = false }) => {
+  if (move) return narrow ? 'Its move is below.' : move;
   // The bear that is up is lit and lifted, so a narrow phone leaves out its name.
   if (aiming && narrow) return faceOpen ? 'Their face is open.' : 'Pick a victim.';
   if (aiming) return faceOpen ? `Their face is open. ${aiming} is ready.` : `Pick a victim for ${aiming}.`;
   if (canPlay && canSwing) return 'Play a card, or pick a bear to swing.';
+  if (canPlay && canPress) return 'Play a card, or pick a bear for its move.';
   if (canPlay) return 'Play a card, or end the turn.';
+  if (canSwing && canPress) return 'Pick a bear to swing, or for its move.';
   if (canSwing) return 'Pick a bear to swing.';
+  if (canPress) return 'Pick a bear for its move.';
   return 'Nothing left to do. End the turn.';
 };
 

@@ -1663,7 +1663,7 @@ mulligan and a concede included, goes through `applyHouseIntent`, a pure
 function of the state and the intent with no clock and no `Math.random`. The
 board draws what it returns (`publishFight`), and `fight.actions` is the log
 `finishFight` sends at the end. The table's rules are versioned:
-`houseEngine.js` holds a table for versions 1 (`LEGACY_HOUSE_ENGINE`), 2 and 3
+`houseEngine.js` holds a table for versions 1 (`LEGACY_HOUSE_ENGINE`), 2, 3 and 4
 (`HOUSE_ENGINE_VERSION`, the live one: by difficulty, the crew's make-up and stat
 mods, energy, fatigue onset and the swing cap), the version is stamped on each
 deal, and a ticket with no stamp or an unknown one replays on the legacy table.
@@ -1680,8 +1680,10 @@ version**: the request names the versions the page can play (`HOUSE_ENGINES`, as
 none, which is every tab older than version 3, is dealt version 2. A page newer
 than the function is stamped 2 by it and plays 2. `verify-house-reward/index.test.js`
 runs the four combinations, and the one where an open ticket already holds a deal
-this page cannot play (`reason: 'engine'`: the board deals its own). A fourth
-version is a new table, never an edit of the third.
+this page cannot play (`reason: 'engine'`: the board deals its own). Version 4 is
+the first on which bears have moves of their own (`hasMoves`, below), and Easy's
+Chuck sits down with 25 health on it to pay for them. A fifth version is a new
+table, never an edit of the fourth.
 When the function does not answer in time, or stamps a version on which the
 night plays another way than the poster just said (`nightAsPosted`), the board's
 own inline rules deal the fight (see "So does its server ticket" below). The
@@ -1871,9 +1873,68 @@ bundles `houseBattle.js` with much of the same set (`arrivals.js`,
 `barService.js`, `battleUtils.js`, `GameBoard/turn.js`, `opponentMind.js`) and
 walks a ticket against the copy it was deployed with, so a change to what
 those compute for an existing input changes what a ticket in flight replays to.
-`HOUSE_ENGINE_VERSION` versions only the house table (`houseEngine.js`) and the two
-places `houseBattle.js` asks for the version (`playerAsFound`, and `nightOn` for the
-night's rule), not the modules it shares.
+`HOUSE_ENGINE_VERSION` versions only the house table (`houseEngine.js`) and the
+places `houseBattle.js` asks for the version (`playerAsFound`, `nightOn` for the
+night's rule, and `hasMoves`), not the modules it shares.
+
+**Every bear has a move of its own.** `src/data/bearMoves.js` gives each action
+card, Chuck's regulars and Door-Staff Donna one named move on top of its ability:
+its `name`, its rule and a `line` for the joke. The rule is data and nothing else
+says what a move does: `moves.js` carries it out, `moveStats.js` answers for the
+standing ones (more attack, less damage taken) and `moveWords.js` writes the
+sentence a player reads, so words and rules cannot drift.
+- **The kind is read off the row** (`moveKind`): a `cost` makes it activated (for
+  energy, once a turn, or once a fight with `once`), an `if` or a `vs` or a trigger
+  that waits for something (`arrive`, `kill`, `fall`...) makes it conditional, and one
+  that is always on or comes round by itself is passive. `bearMoves.test.js` holds a
+  row for every bear, no two names alike, and the length each word has room for.
+- **No chance in it.** A move's target is worked out from the table
+  (`weakest`, `strongest`, `best`, `worst`; the strongest is the highest number on a
+  badge, a Royal friend's help included, and a bear in hiding is never picked), never
+  chosen or rolled, so an intent is `{ t: 'move', i }` in a house fight and
+  `{ type: 'move', instanceId }` in the pub. A bear answers each kind of moment once in
+  a chain, so two of them cannot set each other off for ever; `friendOut` is once for
+  each friend lost, and there are only so many of those.
+  A press that would change nothing is refused and costs nothing (`doMove` answers
+  null), `readyMoves` is the bears whose button is lit and `describeCantMove` is the
+  one place that words a refusal. What a bear gains by coming round again stops at
+  `GROWTH_MAX`.
+- **A move is in play only where the fight stamped it** (`stampMove` puts `move` on
+  the fight's own copy; `moveOn(card)` reads it). House fights are stamped from
+  engine 4, the board's own always, a pub match when its rules say `moves: MOVE_BOOK`
+  (`matchRules`, which only the server's match-making calls). Everything dealt before
+  has no stamp, so an old ticket, match or replay plays and hashes as it did with
+  neither version number moved (`ENGINE_VERSION` is still 1). A pub match with moves
+  leaves its log out of `stateHash`, so a name or a line can be reworded without
+  breaking a stored tape. Inside a fight, words and marks ask `{ playing: true }`;
+  anywhere else `moveFor(card)`.
+- **A shipped row is not edited in place.** A tape keeps the number of the book it
+  was played from and is walked again against the rows, so a change to what a move
+  does (not to its name or its line) is a new `MOVE_BOOK`, with the old rows kept, and
+  a new house version. `moveBook.test.js` holds the hash of the rules.
+- **Four sets of rules call the same hooks** (`onArrive`, `onDawn`, `onDusk`,
+  `onSwing`, `onFace`, `doMove`): `houseBattle.js`, GameBoard's own rules (which borrow
+  `moveMoment` and `playWave` from it), `combat/engine.js` and `battleSim.js`. A new
+  trigger goes into all four. Chuck presses his own buttons on Normal and Hard
+  (`pressMoves`) and leaves them alone on Easy.
+- **On the board** a bear is picked up for its move as it is for a swing, and one
+  that cannot swing but can press is still pickable. `MoveButton` then stands in the
+  row of battle actions, M presses it, and the row makes room on a phone. Nothing is
+  drawn over the felt but the mark in the card's corner (`MoveMark`: which kind,
+  lit when it can be pressed, dimmed when it has been). `hasMoveLeft` counts a lit
+  move, so End Turn stays glass. The three pieces that draw or say a move take its
+  words as props, because TeddyCard is on the menu: **`TeddyCard`, `MoveMark` and
+  `abilities.js` never import the book** (`coin.test.js` walks App's imports for it).
+  Before a swing the prompt says what the other bear's move will do back
+  (`strikePrompt`, `previewStrike`), which it can only know from both sides of the
+  table: hand them `ctx` with `foe` in it.
+- **In the pub** the button stands in the row under the felt, and M presses it.
+  `data-lit="move"` is a bear that can only do its move and `data-lit="ready"` one that
+  can swing. `PubLook` writes the move with `MoveNote`, so it does not hand it to
+  `describeCard` as well.
+- Browser tests: `bear-moves.spec.js` (the board, the Collection, the Deck Builder and
+  How to play) and "own move" in `pub-brawl.spec.js`, by pointer and keyboard at phone
+  and desktop sizes.
 
 **The live example is Eggnog.** `resolveArrival({ keepEarnedHangover })` makes
 its Nice coin hand back only the sitting its own pour added, not a hangover the
@@ -1891,16 +1952,16 @@ replay" block of `arrivals.test.js` rewritten. That file pins both modes and a
 real engine-and-codec walk (state hash `ce84f265`), and `GameBoard.test.jsx`
 pins the board's two sites.
 
-**The balance sim has the old opener.** `src/utils/battleSim.js` (`makeSide`)
-seats `deck[0]` of any type, a special included, and settles On the Tab
-through `commitBarSpecial` with no hand, so it does not play the board's rules
-yet; `getValidTargets` still treats any non-trap card as a target for the same
-reason. The seeded corridors that read it (every new card between 45% and 58%
-in `src/data/naughtyList.test.js` and `src/data/afterHoursCards.test.js`) are
-sensitive to that filter, so whoever brings the sim in line (seat
-`openerFirst(deck).opener`, settle specials with `playPlainSpecial(...) ||
-commitBarSpecial(...)`, then tighten the filter) must re-measure and re-seed
-them in the same change.
+**The balance sim plays by the house's rules.** `src/utils/battleSim.js` seats
+`openerFirst(deck)`, settles specials with `playPlainSpecial(...) ||
+commitBarSpecial(...)` and calls the same hooks for a bear's own move, both sides
+playing the way Chuck does on Normal. Two things it cannot see, so never tune a
+move by it alone: neither side has a hand, so a draw is worth nothing there, and
+nobody picks a target for a move's sake, so "+damage to a bigger bear" looks
+idle. The seeded corridors that read it (`naughtyList`, `afterHoursCards`,
+`nightTwoCards`, `quickieCards` and `legacyWave` in `src/data/`: no new card far
+above or below an even fight) move with any change to a card, to a move or to
+`opponentAI.js`; a card that leaves its corridor is retuned, never the corridor.
 
 **Cards on the board.** `TeddyCard variant="board"` is the table layout: the
 rows are zoomed to fit the felt (0.64 on a 320px phone), so the cost (paid)
@@ -1932,7 +1993,11 @@ row it was opened from (`previewPlacement.js`): hover (with a grace period so
 the pointer can move onto it, WCAG 1.4.13), keyboard focus, the I key (which
 reaches every card, tab stop or not), a held finger on a table card, or the
 raise; Escape closes it. It is aria-hidden: the card's words already say it.
-Closing one (`hidePreview`) leaves the hover grace timer alone: clearing it left a
+Beside it stand the ability's rules, the bear's move and the joke
+(`captionHeight` counts all three). The move is never dropped; on a short felt the
+rules go first, and the joke stays wherever the card reads. A hand card may have
+the whole table when neither half holds a readable one, and Close has room of its
+own (`CLOSE_ROOM`). Closing one (`hidePreview`) leaves the hover grace timer alone: clearing it left a
 hover preview stuck open when the focus moved.
 After a keyboard play, attack, Cancel, End Turn, Rally or Play Again, the
 focus moves to the card now in that place, the next attacker or End Turn
@@ -2017,10 +2082,11 @@ recent entries, not one line of text — Chuck's turn writes several entries in
 a single render. The log keeps 24 (`LOG_KEPT`) and the announcer the last 16
 (`LOG_SPOKEN`), enough for the longest Chuck turn hurried into one render.
 
-**Three things share the middle of the felt**: the turn plaque, the turn banner and
-the ability callout. The plaque steps aside (`invisible`, so nothing moves) while
-either of the others is up, or it covers the callout's first line; the callout
-prints the word on the card (`abilityLabel`), not the engine's key. The turn slip
+**Four things share the middle of the felt**: the turn plaque, the turn banner, the
+ability callout and an enlarged card that needs the room. The plaque steps aside
+(`invisible`, so nothing moves) while the banner or the callout is up, or it covers
+the callout's first line, and while a card is read over it (`overCentre`), or it
+stands on the words; the callout prints the word on the card (`abilityLabel`), not the engine's key. The turn slip
 is one line under the felt on a phone, where a long one can end in an ellipsis (the
 log has it whole), and two reserved lines from md, where
 `e2e/combat-feel.spec.js` fits every line it can say.
@@ -3120,7 +3186,7 @@ meets new SQL and functions for as long as that lasts. **Secrets and
 `npm run deploy:supabase`. The workflow runs on `workflow_dispatch` and on a
 push to `main` that touches `supabase/migrations/**`, `supabase/functions/**`,
 `supabase/config.toml`, `scripts/deploy-supabase.sh`, the workflow file or one
-of **46 `src/` files**: the files the functions bundle (last row of the
+of **50 `src/` files**: the files the functions bundle (last row of the
 table below), named one by one and never as `src/**`, so a change to a screen
 deploys nothing, and neither do `supabase/bootstrap.sql` and `supabase/ops/`.
 `deployScripts.test.js` walks the functions' static relative imports (tests
@@ -3138,7 +3204,7 @@ first run after a stretch with no deploy ships every change `main` holds**,
 `create-checkout-session` among them (its deploy closes the Stripe till until
 `PAYMENT_PROVIDER=stripe`). GitHub Actions on this account may be billing-locked
 (`docs/LOCAL_CI.md`): look at the repository's Actions tab before assuming a
-merge reached the project; locked, a change to one of the 46 files is
+merge reached the project; locked, a change to one of the 50 files is
 deployed by hand with `npm run deploy:supabase -- --no-migrations`. `--dry-run`
 posts nothing and lists the migrations the project lacks and every function (it
 cannot say which differ from what is live).
@@ -3394,11 +3460,12 @@ it is applied.
 | Presence policy: `20261212100000` | Apply, then verify: `select has_function_privilege('authenticated','public.social_uuid(text)','execute')` is true, the presence policies exist in `pg_policies` for schema `realtime`, and a real signed-in client joins a presence channel; the policy has only been exercised against a Realtime stub. | Not exercised. |
 | Binder refusal: `20261205191100_pack_spend_races.sql` | Before relying on the refusal path in the live game. | Until applied the client keeps its earlier behaviour, which is safe. |
 | House and ladder rewards: `20261214120000`, `20261215120000`, `20261215130000`, then `verify-house-reward` | SQL first, in filename order, all three: `20261215130000` repairs `ladder_book_result` for the verified path (from `20261215120000` alone every verified ladder result raised "not signed in" inside the apply, which the function answers as `slow`, so the client sent it again and nothing booked). Then the function: it calls `issue_reward_ticket`, `lock_reward_deal` and `apply_verified_house_reward`, the workflow's filter gained twelve `src/` files for it, and it needs `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY` and `ALLOWED_ORIGIN` (the secrets table above). A cached client keeps working against the new SQL: the old branches of `record_pack_win`, `sync_battle_result`, `sync_player_level` and `report_ladder_result` stay (`TODO(house-reward)`, `TODO(ladder-legacy)`). | Function before the SQL, or the client before the function: the deal fails (`lock` from the function, `issue` for a ladder ticket before `20261215120000`) or never arrives, and a result the apply cannot take is answered `slow` and sent again, so the board deals the fight itself with no ticket and the server counts only the braked `sync_battle_result` report of it. No win is then counted toward packs, and a ladder fight falls back to the attested report. Nothing is paid twice, since a locked deal is never paid by both paths. |
+| The bears' moves (house engine 4, `MOVE_BOOK` 1): the page, then `verify-house-reward`, `replay` and the four `pvp-*` | The page first, and no SQL. Then the six functions together, while no pub match is open. | Page first: house fights are dealt 3 and pub matches without `moves`, so nobody sees a move there until the functions follow, and only a fight the board deals itself has them. Functions first: a page that does not name version 4 is dealt 3, but a pub match has moves from then on, and an older tab in it shows its bears doing them with no button and no words. Do not put an older `verify-house-reward`, `replay` or `pvp-*` back once 4 has been dealt or a match with moves is open: none of them can walk it. |
 | House engine 3: the page, and `verify-house-reward` and `replay` | Either order, and no SQL. The two functions go together, as one merge or one script run sends them. | Page first: it is dealt version 2 (Easy, the ghost and Hungover as they were), its Last Call night is dealt on the device, and the `replay` function refuses to keep a night only if it was played on 3, which it cannot have been yet. Function first: a page that names no version is dealt 2 as before. Do not put an older `verify-house-reward` back once 3 has been dealt: it reads a stamp it does not know as version 1 and would replay those tickets on the wrong table. |
 | Server coin grants and the save's correction: `20261215190000`, `20261215200000`, `20261222120000` | In filename order, in the one run (above). `20261215190000` before a client that calls `claim_daily_bonus`, `claim_morning_bonus` or `extend_coin_doubler`; `20261222120000` before the gem till opens, and only after checking that nobody has bought gems (DEPLOYMENT.md, "Keep what players earn on their account"). `20261215200000` corrects every upload to the ledgers and `20261222120000` gives back what no ledger can know (a day's allowance, and the gem books and first-save marks that follow the save): from `20261215200000` alone the account's copy lacks Battle Pass tiles and challenge, level and plaque rewards, and a second device never sees them. No function redeploys with these. | SQL before the client: a tab still on an old bundle lays the corrected copy over its store and loses what the account could not explain, three seconds after earning it; the new client keeps its own amounts (`settleTill`). Client before the SQL: it degrades to what it was. A missing coin-grant function leaves the local grant (`coinGrantClient.js`), and a save the server does not correct is kept as sent. |
 | Where the two lines meet: `20261222130000` and `20261222130100` (and `20261222130200`, the idle clock above) | In the same run as the files before them, last (their names sort last). No function redeploys with either. `20261222130000` is `sync_battle_result` with both lines' rules; `20261222130100` puts `coin_grant_state`, `timed_coin_grants`, `coin_doubler_spans` and `economy_wallet` in the account file and names `save_tamper_log` as left out. | Without `20261222130000`, a project that took `20261215190000` has no 20-second gap and no ceiling of 200 results a 24-hour window (`scripts/check-migrations.sh` asserts both), and where `20261212110200` runs after `20261215190000` the client's coins are read again and a verified fight is paid twice. Without `20261222130100`, the account file leaves out rows that deleting the account removes (the harness refuses exactly that). |
 | The idle clock: `20261214235900`, then `20261222130200` (and `20261228130000`, the stools above) | After the functions and the two Vault secrets, any time; `20261222130200` sorts after the file it redefines, so one run gives the right body. With `pg_cron` installed the first schedules `pvp-timeout`, `replay-prune` and `cron-detail-prune` itself; otherwise apply `supabase/ops/pub_brawl_schedule.sql`, which also schedules `reward-ticket-prune` and carries `20261228130000`'s body. No function changes: the early return is SQL. | Not exercised out of order. Before the Vault secrets exist, a due match logs `pvp cron vault secrets missing` and is not posted. With `20261214235900` alone the gate skips the matchmaker's minute: two stools whose tabs are hidden stay `waiting` until a tab returns to the front and polls. |
-| Anything an edge function imports from `src/`: the 46 files in the workflow's `on.push.paths` (the engine and what it imports, the card tables it deals from, the replay codec, `pvp/*.js`, `houseEvents.js`, `houseRules.js`, `social/ladder.js`, `dailyRewardTable.js`, `loginStreak.js`, `data/seasonsCatalog.js`, `data/legacyWave.js`, and for `verify-house-reward` the house engine and what it deals and replays with: `houseBattle.js`, `houseDeal.js`, `houseCards.js`, `houseEngine.js`, `ladderDeal.js`, `dailyFight.js`, `opponentAI.js`, `opponentMind.js`, `opponentRoster.js`, `cardRarity.js`, `battleCoins.js`, `teddyTalk.js`, and for `booth-remark` the booth's line filter, `booth.js`, `boothFilter.js` and `boothPrompt.js`; `grep -rn "from .*src/" supabase/functions --include=*.ts --include=*.js`, tests aside, lists the direct imports) | Each function bakes the files in at deploy. The importers are `pvp-queue`, `pvp-action`, `pvp-invite` and `pvp-timeout` (through `_shared/pvp.ts`), `replay` (through `replay/guards.js`), `verify-house-reward` (six direct imports) and `booth-remark` (through `booth-remark/boothGuard.js`); `send-push`, `replay-prune` and the checkout and webhook functions import nothing from `src/`. A merge that changes one of the 46 starts the workflow, which redeploys every function together, so that one version of the code runs; with Actions locked, do it by hand with `npm run deploy:supabase -- --no-migrations`. | From the web client going live until that run has finished (and for good if it stops, the `functions` job never starting after a migration the database refuses) the functions run the code they were deployed with: a retuned engine rule or reward table (and with it K, Pub Brawl's ownership allowance) is not in force on the server, and a replay recorded by one version and walked by the other fails the server's re-walk (`playLog` answers `hash` when the walked hash differs, `incompatible` when `v` differs). A house or ladder fight in flight meets the same split: its log is replayed by the copy of the house engine the function was deployed with, which may refuse a move the client's copy allowed (`illegal`) or end the fight another way, and the replay is what is paid. A changed result for an existing input needs an `ENGINE_VERSION` decision (Pub Brawl, replays) or a `HOUSE_ENGINE_VERSION` one (the house table; the modules it shares with the board and Pub Brawl are not versioned) or an opt-in option that defaults to the old result; an additive export is safe. |
+| Anything an edge function imports from `src/`: the 50 files in the workflow's `on.push.paths` (the engine and what it imports, the card tables it deals from, the replay codec, `pvp/*.js`, `houseEvents.js`, `houseRules.js`, `social/ladder.js`, `dailyRewardTable.js`, `loginStreak.js`, `data/seasonsCatalog.js`, `data/legacyWave.js`, and for `verify-house-reward` the house engine and what it deals and replays with: `houseBattle.js`, `houseDeal.js`, `houseCards.js`, `houseEngine.js`, `ladderDeal.js`, `dailyFight.js`, `opponentAI.js`, `opponentMind.js`, `opponentRoster.js`, `cardRarity.js`, `battleCoins.js`, `teddyTalk.js`, and for `booth-remark` the booth's line filter, `booth.js`, `boothFilter.js` and `boothPrompt.js`; `grep -rn "from .*src/" supabase/functions --include=*.ts --include=*.js`, tests aside, lists the direct imports) | Each function bakes the files in at deploy. The importers are `pvp-queue`, `pvp-action`, `pvp-invite` and `pvp-timeout` (through `_shared/pvp.ts`), `replay` (through `replay/guards.js`), `verify-house-reward` (six direct imports) and `booth-remark` (through `booth-remark/boothGuard.js`); `send-push`, `replay-prune` and the checkout and webhook functions import nothing from `src/`. A merge that changes one of the 50 starts the workflow, which redeploys every function together, so that one version of the code runs; with Actions locked, do it by hand with `npm run deploy:supabase -- --no-migrations`. | From the web client going live until that run has finished (and for good if it stops, the `functions` job never starting after a migration the database refuses) the functions run the code they were deployed with: a retuned engine rule or reward table (and with it K, Pub Brawl's ownership allowance) is not in force on the server, and a replay recorded by one version and walked by the other fails the server's re-walk (`playLog` answers `hash` when the walked hash differs, `incompatible` when `v` differs). A house or ladder fight in flight meets the same split: its log is replayed by the copy of the house engine the function was deployed with, which may refuse a move the client's copy allowed (`illegal`) or end the fight another way, and the replay is what is paid. A changed result for an existing input needs an `ENGINE_VERSION` decision (Pub Brawl, replays) or a `HOUSE_ENGINE_VERSION` one (the house table; the modules it shares with the board and Pub Brawl are not versioned) or an opt-in option that defaults to the old result; an additive export is safe. |
 
 ### Environment Variables
 

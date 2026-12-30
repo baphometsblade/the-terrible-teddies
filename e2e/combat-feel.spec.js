@@ -32,7 +32,7 @@ test('the turn slip is on the board, and a swing says what it will do', async ({
   const preview = page.locator('[data-strike-preview]');
   await expect(preview).toBeVisible();
   await expect(preview).toContainText(/Pick a victim/);
-  await expect(preview).toContainText(/dmg|Chuck|trap|creatures/i);
+  await expect(preview).toContainText(/dmg|Chuck|trap|creatures|back/i);
 });
 
 // The slip is one short line under the felt on a phone, and sits in the 224px
@@ -106,6 +106,9 @@ for (const [width, height] of [[390, 844], [360, 740], [1440, 900]]) {
     expect(covered.lines, 'behind the turn plaque').toEqual([]);
     // And the plaque is back once it has been read.
     await expect(callout).toHaveCount(0);
+    // The hand closed up under the mouse, which opens the next card's preview: on
+    // a phone that is read over the plaque, which waits until it is put down.
+    await page.mouse.move(2, 2);
     await expect(page.locator('[data-turn-plaque]')).toBeVisible();
   });
 }

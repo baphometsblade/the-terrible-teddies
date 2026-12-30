@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { BEAR_MOVES } from '@/data/bearMoves';
 import { fuzzFight } from '@/lib/houseFuzz';
 import { HOUSE_MAX_TURNS } from '@/lib/houseBattle';
 import { HOUSE_ENGINES } from '@/lib/houseEngine';
@@ -7,6 +8,7 @@ import { emptySlip, foeLine, slipLine } from '@/lib/turnSlip';
 import { commitBarSpecial, playPlainSpecial } from '@/lib/barService';
 import { COMBO_PLAY, COMBO_SWING } from '@/lib/comboTalk';
 import { CHUCK_CARDS } from '@/data/chuckCrew';
+import { moveKind } from '@/lib/moves';
 import {
   BEAT, RALLY_PARTY, STORY_LINES, beatsOf, foeNameOf, tableFx, tableOf, tell, tellAll, tellBack, waveQuip,
 } from './fightStory';
@@ -104,6 +106,26 @@ describe('what is not a blow', () => {
       { card: 'i-5', tone: 'buff', text: '+1' },
       { face: 'player', tone: 'heal', text: '+2' },
     ]);
+  });
+
+  it("a bear's own move is called out by its row, unless it is one that comes round by itself", () => {
+    const does = (id) => {
+      const mover = bear(Number(id));
+      return tell({ kind: 'move', side: 'player', card: mover, move: id, did: [], down: [], table: table({ playerField: [mover] }) },
+        { say, before: table({ playerField: [mover] }) });
+    };
+    const ids = Object.keys(BEAR_MOVES).filter((id) => /^\d+$/.test(id));
+    const quiet = ids.filter((id) => !does(id).popup);
+    expect(quiet).toEqual(ids.filter((id) => moveKind(BEAR_MOVES[id]) === 'passive'));
+    expect(quiet.length).toBeGreaterThan(0);
+    ids.filter((id) => !quiet.includes(id)).forEach((id) => {
+      expect(does(id).popup).toEqual({ name: `Bear ${id}`, move: BEAR_MOVES[id] });
+    });
+    // The night's summary names it as a title: most are whole phrases of their
+    // own, and "did Kisses It Better" is no sentence.
+    ids.forEach((id) => {
+      expect(does(id).recap).toEqual(BEAR_MOVES[id].cost ? [`Bear ${id}: ${BEAR_MOVES[id].name}`] : []);
+    });
   });
 
   it('a legal play that did nothing is the one that gets a toast', () => {
@@ -216,6 +238,26 @@ describe("Chuck's turn, cut into parts", () => {
     const beats = beatsOf([opening, face(3, 17), face(20, 0), face(3, 0), settle]);
     expect(kinds(beats)).toEqual(['foe-turn', 'face', 'face+face+settle', '']);
     expect(beats.at(-1).wait).toBe(BEAT.fatal);
+  });
+
+  // One move that is pressed and one that comes round by itself.
+  const does = (id, side = 'opponent') => ({
+    kind: 'move', side, card: { instanceId: `m-${id}`, name: `Bear ${id}` }, move: String(id), did: [{ op: 'heal', n: 1 }], down: [],
+    table: { playerHp: 20, opponentHp: 20, playerField: [], opponentField: [] },
+  });
+  const pressed = Object.keys(BEAR_MOVES).find((id) => BEAR_MOVES[id].cost);
+  const byItself = Object.keys(BEAR_MOVES).find((id) => BEAR_MOVES[id].on);
+
+  it("shows a bear's own move after what set it off, and what one thing set off together", () => {
+    const beats = beatsOf([opening, does(byItself), play(1), does(byItself), does(byItself), does(pressed), kill, does(byItself), settle, turn, draw]);
+    expect(kinds(beats)).toEqual(['foe-turn+move', 'play', 'move+move', 'move', 'hit', 'move+settle', 'turn+draw']);
+    expect(beats.map((beat) => beat.wait)).toEqual([BEAT.open, BEAT.play, BEAT.move, BEAT.move, BEAT.breath, BEAT.move, BEAT.close]);
+    expect(beats.map((beat) => beat.speak)).toEqual([null, null, null, 'oppPlays', null, 'oppKills', null]);
+  });
+
+  it('keeps them with their part of the turn when nothing moves', () => {
+    const beats = beatsOf([opening, does(byItself), play(1), does(pressed), kill, does(byItself), settle, turn, draw], { still: true });
+    expect(kinds(beats)).toEqual(['foe-turn+move+play+move', 'hit+move+settle', 'turn+draw']);
   });
 
   it('gloats about the best of the wave', () => {
@@ -386,14 +428,18 @@ describe('a fight, watched back', () => {
 
   it('names both seats and never talks to the one watching', () => {
     expect(lines.length).toBeGreaterThan(2000);
-    for (const line of lines) {
+    // A move is called what its card calls it ("Thank You, Harder"). The rest
+    // of the line is ours.
+    const titles = Object.values(BEAR_MOVES).map((move) => move.name);
+    const plainly = (text) => titles.reduce((rest, title) => rest.replace(`: ${title}. `, ': '), text);
+    for (const line of lines.map(plainly)) {
       expect(line).not.toMatch(/undefined|NaN|null|\{\w+\}|\[object/);
       expect(line).not.toMatch(/\b(you|your|yours|Chuck)\b|!/i);
     }
   });
 
   it('has words for every blow, card and loss, whoever made it', () => {
-    for (const kind of ['play', 'special', 'spent', 'hit', 'face', 'trap', 'fatigue']) {
+    for (const kind of ['play', 'special', 'spent', 'move', 'hit', 'face', 'trap', 'fatigue']) {
       const rows = seen.get(kind) || [];
       expect(rows.length, kind).toBeGreaterThan(0);
       for (const { line } of rows) expect(line, kind).not.toBe('');

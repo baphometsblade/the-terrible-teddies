@@ -21,19 +21,27 @@ import { RESULT_NUDGE } from '@/lib/oneMoreLines';
 import { paymentProvider } from '@/lib/paymentProvider';
 import { LAST_CALL_BANNER, lastCallLog, BOARD_LINES, DEALING, RIVAL_EMOTES, RIVAL_LINES, fillLine, pickLine } from '@/lib/houseLines';
 import { noteBooth, retireBooth } from '@/lib/boothAi';
-import { coachDue } from '@/lib/coach';
+import { coachDue, coachPress } from '@/lib/coach';
 import Coach from './Coach';
+import MoveButton from './MoveButton';
+import { MoveIcon } from '../MoveMark';
 import { PRACTICE, practiceResult } from '@/lib/practice';
 import { fatigueForEmptyDraw } from '@/lib/fatigue';
 import { applyMulligan, mulliganKeptLine, mulliganOpponentDeck, mulliganOpponentLine, mulliganSwapLine } from '@/lib/mulligan';
 import { MODIFIERS, liveNightlyStreak, nightlyReturn, nightOn } from '@/lib/dailyFight';
 import { syncPlayerLevel } from '../../utils/supabaseClient';
 import { finishFight, forgetFight, openFight, refuseDeal } from '@/lib/fightLedger';
-import { applyHouseIntent, createHouseFight, walkAwayLog } from '@/lib/houseBattle';
-import { capSwings, chuckEnergy, difficultyProfile, engineFromDeal, fatigueDue, HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
+import { applyHouseIntent, createHouseFight, moveMoment, playWave, walkAwayLog } from '@/lib/houseBattle';
+import {
+  describeCantMove, doMove, moveFor, moveKind, onArrive, onDawn, onDusk, onFace, onSwing, pressMoves, readyMoves, stampMove,
+} from '@/lib/moves';
+import { moveOn } from '@/lib/moveStats';
+import { describeMove, moveCaption, moveFace, moveRules } from '@/lib/moveWords';
+import { matchRules } from '@/lib/combat/engine';
+import { chuckEnergy, difficultyProfile, engineFromDeal, fatigueDue, HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
 import { ladderResultPath } from '@/lib/ladderDeal';
 import { OPPONENT_GOONS } from '@/data/opponentRoster';
-import { planOpponentPlays, planAttackTarget, orderAttackers, mindLine } from '../../utils/opponentMind';
+import { planOpponentPlays, mindLine } from '../../utils/opponentMind';
 import { attackLabel, blockedAttackLabel, faceAside, previewStrike, strikeBadge, strikePrompt } from '@/lib/combatPreview';
 import { pulseImpact, motionReduced, strongestShake } from '@/lib/combatJuice';
 import { emptySlip, foeLine, shownRound } from '@/lib/turnSlip';
@@ -64,7 +72,7 @@ import BarTab, { REWARD_BEATS } from './BarTab';
 import ResultPanel from './ResultPanel';
 import LeaveLine from './LeaveLine';
 import { battlePassTier } from './battlePassTiers';
-import { placePreview, CARD_W, CAPTION_W, CAPTION_ROW_W } from './previewPlacement';
+import { placePreview, CARD_W, CAPTION_W, CAPTION_ROW_W, CLOSE_OUT, CLOSE_ROOM } from './previewPlacement';
 import { lastCallDue, nearDeathDue } from './lastCall';
 import { STORY_LINES, beatsOf, foeNameOf, tableOf, tell, tellAll, waveQuip } from './fightStory';
 import { fitRows, laneBox } from './fit';
@@ -83,6 +91,11 @@ import { CHUCK_FACE, captainOf, rivalFace } from '@/lib/heroPortrait';
 import { avatarId } from '@/lib/wardrobe';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { DOUBLE_PRESS_MS, ignoreKeyRepeat } from '@/lib/keyRepeat';
+
+// A move that was pressed, not one that came round by itself, and the card it is
+// on: a move is filed under its card's id, which is a number for most of them.
+const wasPressed = (event) => event.kind === 'move' && moveKind(moveFor({ id: event.move })) === 'activated';
+const cardIdOf = ({ move }) => (Number.isInteger(Number(move)) ? Number(move) : move);
 
 // Stamp a creature's starting durability when it enters the field. `defense` is
 // the HP pool in the creature-HP combat model; `currentHp` tracks the remaining
@@ -291,10 +304,11 @@ const Kbd = ({ children }) => (
  *
  * `placement` (previewPlacement.js) is the box on the felt to centre it in,
  * clear of the row it was opened from, and the zoom and layout that fit. Its
- * caption holds the ability's rules, the card's flavor line (`flavor`: the
+ * caption holds the ability's rules, the bear's own move (`move`: its name,
+ * kind and rules, from moveCaption), the card's flavor line (`flavor`: the
  * best joke on the card, which the table has no room for) and, when a
- * keyboard opened it, the keys that drive it; the placement says whether the
- * flavor fit, and the caller hands it down only if it did.
+ * keyboard opened it, the keys that drive it; the placement says which of them
+ * fit, and the caller hands down only those.
  *
  * Decorative — aria-hidden — because what it shows a screen reader already
  * has: the card in words (CardWords, in every card's slot; the flavor line is
@@ -303,10 +317,12 @@ const Kbd = ({ children }) => (
  * closing (`onKeep`), and leaving it or clicking it closes it (`onDismiss`).
  */
 export const CardPreview = ({
-  card, placement, rules, flavor = '', keys, hoverable, dismissible, onKeep, onDismiss, costDelta = 0, attackDelta = 0, raisedNote = 'a Royal ally', cosmeticBorder = null, text = 1,
+  card, placement, rules, move = null, flavor = '', keys, hoverable, dismissible, onKeep, onDismiss, costDelta = 0, attackDelta = 0, raisedNote = 'a Royal ally', cosmeticBorder = null, text = 1,
 }) => {
   const { place, x, y, w, h, zoom, layout } = placement;
   const beside = layout === 'row';
+  // A hairline over each part of the caption that has another above it.
+  const under = (above) => (above ? 'mt-1.5 border-t border-white/10 pt-1.5' : '');
   return (
     <div
       data-card-preview={place}
@@ -314,6 +330,7 @@ export const CardPreview = ({
       style={{ left: x, top: y, width: w, height: h }}
     >
       <div aria-hidden="true" className={`flex items-center gap-2 ${beside ? 'flex-row' : 'flex-col'} ${hoverable ? 'pointer-events-auto' : ''}`}
+        style={beside ? { marginRight: CLOSE_ROOM } : undefined}
         onPointerEnter={hoverable ? onKeep : undefined}
         onPointerLeave={hoverable ? onDismiss : undefined}
         onClick={hoverable ? onDismiss : undefined}
@@ -321,18 +338,25 @@ export const CardPreview = ({
         {/* Placed for a card at 16px text (previewPlacement.js), so the zoom
             takes back what a larger text size adds to it. */}
         <div className="rounded-[10px] shadow-[0_24px_48px_-12px_rgba(0,0,0,0.9)]" style={{ zoom: zoom / text }}>
-          <TeddyCard teddy={card} lift={false} cosmeticBorder={cosmeticBorder} costDelta={costDelta} attackDelta={attackDelta} raisedNote={raisedNote} artVariant="responsive" artLoading="eager" />
+          <TeddyCard teddy={card} lift={false} cosmeticBorder={cosmeticBorder} costDelta={costDelta} attackDelta={attackDelta} raisedNote={raisedNote} move={moveFace(card, { playing: true })} artVariant="responsive" artLoading="eager" />
         </div>
-        {(rules || flavor || keys) && (
+        {(rules || move || flavor || keys) && (
           <div
             className="rounded-lg bg-night-950/95 px-3 py-2 text-center ring-1 ring-white/10 shadow-[0_10px_24px_-8px_rgba(0,0,0,0.8)]"
             style={{ width: beside ? (placement.captionW || CAPTION_ROW_W) : Math.max(CAPTION_W, Math.round(CARD_W * zoom)) }}
           >
+            {/* Each run on from its name, so that a card with an ability and a
+                move still has room for both beside a full-size card. */}
             {rules && (
-              <>
-                <div className="label-caps text-brass-300">{abilityLabel(card.ability)}</div>
-                <div className="mt-0.5 text-xs leading-snug text-plush-100">{rules}</div>
-              </>
+              <p className="text-xs leading-snug text-plush-100">
+                <span className="font-display font-bold text-brass-300">{abilityLabel(card.ability)}</span> {rules}
+              </p>
+            )}
+            {move && (
+              <p data-preview-move="" className={`text-xs leading-snug text-plush-100 ${under(rules)}`}>
+                <MoveIcon kind={move.kind} className="mr-1 inline-block h-3 w-3 align-[-1px] text-brass-300" />
+                <span className="font-display font-bold text-brass-300">{move.name}</span> {move.text}
+              </p>
             )}
             {/* The flavor line, under the rules (or alone, for a card with
                 none), drawn by FlavorLine like every other screen's: the
@@ -345,7 +369,7 @@ export const CardPreview = ({
               <FlavorLine
                 card={card}
                 data-preview-flavor=""
-                className={`!text-[11px] !leading-[15px] italic ${rules ? 'mt-1.5 border-t border-white/10 pt-1.5' : ''}`}
+                className={`!text-[11px] !leading-[15px] italic ${under(rules || move)}`}
               />
             )}
             {/* Each key with its action, unbroken; the pairs wrap onto two
@@ -353,7 +377,7 @@ export const CardPreview = ({
             {keys && (
               <div
                 data-preview-keys=""
-                className={`flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] leading-4 text-plush-300 ${rules || flavor ? 'mt-1.5 border-t border-white/10 pt-1.5' : ''}`}
+                className={`flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] leading-4 text-plush-300 ${under(rules || move || flavor)}`}
               >
                 <span className="whitespace-nowrap"><Kbd>I</Kbd> next card</span>
                 <span className="whitespace-nowrap"><Kbd>Esc</Kbd> close</span>
@@ -370,7 +394,8 @@ export const CardPreview = ({
           aria-label="Close card preview"
           onClick={onDismiss}
           onPointerEnter={hoverable ? onKeep : undefined}
-          className={`pointer-events-auto absolute right-0 top-0 z-10 grid h-11 w-11 place-items-center rounded-full bg-night-950/95 text-plush-100 ring-1 ring-white/20 ${FOCUS_RING}`}
+          style={{ right: -CLOSE_OUT }}
+          className={`pointer-events-auto absolute top-0 z-10 grid h-11 w-11 place-items-center rounded-full bg-night-950/95 text-plush-100 ring-1 ring-white/20 ${FOCUS_RING}`}
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
@@ -1632,7 +1657,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     const playerDeckCards = currentDeck
       .map(cardId => ALL_CARDS.find(c => c.id === cardId))
       .filter(Boolean)
-      .map((card, idx) => ({ ...card, instanceId: `p-${card.id}-${idx}` }));
+      .map((card, idx) => stampMove({ ...card, instanceId: `p-${card.id}-${idx}` }));
 
     // Fallback if no deck is set — the starter ten, resolved from ALL_CARDS
     // by name so ids, stats, rarities (and shipped card art) stay canonical.
@@ -1646,7 +1671,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       : starterNames
           .map(name => ALL_CARDS.find(c => c.name === name))
           .filter(Boolean)
-          .map((card, idx) => ({ ...card, instanceId: `p-${card.id}-${idx}` }));
+          .map((card, idx) => stampMove({ ...card, instanceId: `p-${card.id}-${idx}` }));
 
     const initialPlayerDeck = shuffleDeck(deckToUse);
 
@@ -1681,9 +1706,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     }
 
     const rule = (spec || brawlSpec) ? STANDARD_RULE : readHouseRule();
-    let initialOpponentDeck = shuffleDeck(opponentCards);
+    let initialOpponentDeck = shuffleDeck(opponentCards.map(stampMove));
     if (rule.boss) {
-      initialOpponentDeck = [{ ...BOSS_CARD, instanceId: 'o-boss' }, ...initialOpponentDeck.slice(0, 7)];
+      initialOpponentDeck = [stampMove({ ...BOSS_CARD, instanceId: 'o-boss' }), ...initialOpponentDeck.slice(0, 7)];
     }
     // The opener is a card that sits on a table. Whatever the shuffle put first
     // is not always one (a nightly crew and a ghost deck both hold heals and
@@ -1712,7 +1737,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       deckA: initialPlayerDeck.map((card) => card.id),
       deckB: initialOpponentDeck.map((card) => card.id),
       names: [useGameStore.getState().playerName || 'You', brawlSpec?.rivalName || OPPONENT_NAME],
-      rules: { id: rule.id, hp: rule.hp || 0, energy: rule.energy || 0, damage: rule.damage || 0 },
+      rules: matchRules({ id: rule.id, hp: rule.hp || 0, energy: rule.energy || 0, damage: rule.damage || 0 }),
     });
 
     setPlayerHand(playerInitialHand);
@@ -1918,6 +1943,58 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     markFirstFightSeen();
   }, [gameOver, coachArmed, markFirstFightSeen]);
 
+  // The board's own table, the way the house engine keeps one. A bear's own move
+  // and Chuck's wave are that engine's code here too (moveMoment, playWave), so
+  // a fight the board deals and one the server deals cannot play them two ways,
+  // and this is what they read and write. It is the table as last rendered: a
+  // handler can outlive the render it was made in (see HandSlot).
+  const shownRef = useRef(null);
+  shownRef.current = {
+    playerHealth, opponentHealth, opponentMaxHealth, playerField, opponentField, playerHand, playerDeck, opponentDeck, playerEnergy, houseRule,
+  };
+  const seatedNow = useCallback(() => {
+    const shown = shownRef.current;
+    return {
+      engine: HOUSE_ENGINE_VERSION,
+      difficulty: dealtDifficultyRef.current,
+      rule: shown.houseRule,
+      phase: 'main',
+      winner: null,
+      rng: Math.floor(Math.random() * 0x100000000),
+      stats: battleStatsRef.current,
+      player: {
+        hp: shown.playerHealth, maxHp: PLAYER_MAX_HEALTH, energy: shown.playerEnergy, cut: barRef.current.playerCut,
+        hand: shown.playerHand, deck: shown.playerDeck, field: shown.playerField,
+      },
+      opponent: {
+        hp: shown.opponentHealth, maxHp: shown.opponentMaxHealth, cut: barRef.current.opponentCut,
+        deck: shown.opponentDeck, field: shown.opponentField,
+      },
+    };
+  }, []);
+  const seatTable = useCallback(({ player, opponent }) => {
+    setPlayerHealth(player.hp);
+    setPlayerEnergy(player.energy);
+    setPlayerHand(player.hand);
+    setPlayerDeck(player.deck);
+    setPlayerField(player.field);
+    setOpponentHealth(opponent.hp);
+    setOpponentDeck(opponent.deck);
+    setOpponentField(opponent.field);
+    barRef.current.playerCut = player.cut;
+    barRef.current.opponentCut = opponent.cut;
+  }, []);
+
+  // One of the player's own moves, told: `events` is what happened, in order
+  // (fightStory.js), and `before` the table it happened on.
+  const tellMove = useCallback((events, before) => {
+    const told = tellAll(events, {
+      before, slip: turnSlipRef.current, say: boardLine, rival: foeNameOf(brawlRef.current),
+    });
+    setTurnSlip(told.slip);
+    tellBoard(told);
+  }, [boardLine, setTurnSlip, tellBoard]);
+
   // Handle draw phase. The draw mutates playerDeck/playerHand — this effect's
   // own dependencies — so without a per-turn guard it re-fires during the
   // 500ms draw window and keeps drawing until the phase flips (draining the
@@ -1932,9 +2009,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     if (lastDrawRef.current === drawKey) return;
     lastDrawRef.current = drawKey;
 
+    const seated = seatedNow();
+    const { player } = seated;
     const spec = dailyRef.current;
     const clock = fatigueDue({
-      deckEmpty: playerDeck.length === 0,
+      deckEmpty: player.deck.length === 0,
       turn: turnCount,
       nightlyFrom: spec?.modifier.fatigueFromTurn,
       profileFrom: difficultyProfile(HOUSE_ENGINE_VERSION, dealtDifficultyRef.current).fatigueFromTurn,
@@ -1943,24 +2022,29 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       const amount = fatigueForEmptyDraw(playerFatigueRef.current);
       playerFatigueRef.current = amount;
       setPlayerFatigue(amount);
-      setPlayerHealth((prev) => Math.max(0, prev - amount));
+      player.hp = Math.max(0, player.hp - amount);
       battleStatsRef.current.damageTaken += amount;
       battleStatsRef.current.fatigueTaken += amount;
       tellBoard(tell({ kind: 'fatigue', side: 'player', amount }));
     }
-    const full = playerDeck.length > 0 && playerHand.length >= MAX_HAND_SIZE;
-    const drawnCard = playerDeck.length > 0 && !full ? playerDeck[0] : null;
+    const full = player.deck.length > 0 && player.hand.length >= MAX_HAND_SIZE;
+    const drawnCard = player.deck.length > 0 && !full ? player.deck[0] : null;
     if (drawnCard) {
-      setPlayerHand(prev => [...prev, drawnCard]);
-      setPlayerDeck(prev => prev.slice(1));
+      player.hand = [...player.hand, drawnCard];
+      player.deck = player.deck.slice(1);
     }
     // No toast: the card arriving in the hand is the news, and the log
     // records it. A toast every turn was noise on the table's centre line.
     tellBoard(tell({ kind: 'draw', side: 'player', card: drawnCard, full }));
     // Remove stealth from cards that have been on field for a turn
-    setPlayerField(prev => prev.map(c => ({ ...c, stealthActive: false })));
+    player.field = player.field.map(c => ({ ...c, stealthActive: false }));
+    const woke = [];
+    const drawnTo = tableOf(seated);
+    if (player.hp > 0) moveMoment(seated, 'player', woke, onDawn);
+    seatTable(seated);
+    if (woke.length > 0) tellMove(woke, drawnTo);
     safeTimeout(() => setPhase('main'), DRAW_MS);
-  }, [deckReady, phase, currentTurn, turnCount, gameId, playerDeck, playerHand.length, gameOver, tellBoard, safeTimeout]);
+  }, [deckReady, phase, currentTurn, turnCount, gameId, playerDeck, playerHand.length, gameOver, tellBoard, tellMove, seatedNow, seatTable, safeTimeout]);
 
   // Get valid attack targets considering abilities. Traps are excluded: they
   // are not creatures and spring on their own, so they must never gate a direct
@@ -1999,15 +2083,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     battleStatsRef.current = { ...fight.stats };
   };
 
-  // One of the player's own moves, told: `events` is what happened, in order
-  // (fightStory.js), and `before` the table it happened on.
-  const tellMove = (events, before) => {
-    const told = tellAll(events, {
-      before, slip: turnSlipRef.current, say: boardLine, rival: foeNameOf(brawlRef.current),
-    });
-    setTurnSlip(told.slip);
-    tellBoard(told);
-  };
   // The board's own table, for a move on its own rules.
   const tableNow = () => ({
     playerHp: playerHealth, opponentHp: opponentHealth, playerField, opponentField,
@@ -2114,33 +2189,30 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       : null;
 
     cancelTargeting();
-    setPlayerField(arrival ? arrival.ownField : (prev) => [...prev, cardToPlay]);
-    setPlayerHand(prev => prev.filter(c => c.instanceId !== card.instanceId));
-    setPlayerEnergy(prev => prev - cost);
     setPlayerMomentum(prev => Math.min(MOMENTUM_MAX, prev + 1));
     battleStatsRef.current.cardsPlayed += 1;
+    const seated = seatedNow();
+    const { player, opponent } = seated;
+    player.hand = player.hand.filter(c => c.instanceId !== card.instanceId);
+    player.energy -= cost;
+    player.field = arrival ? arrival.ownField : [...playerField, cardToPlay];
     if (arrival) {
-      setOpponentField(arrival.enemyField);
-      if (arrival.ownHp !== playerHealth) {
-        setPlayerHealth(arrival.ownHp);
-        battleStatsRef.current.healingDone += arrival.healing;
-      }
-      if (arrival.enemyHp !== opponentHealth) {
-        setOpponentHealth(arrival.enemyHp);
-        battleStatsRef.current.damageDealt += arrival.damageToEnemy;
-      }
+      opponent.field = arrival.enemyField;
+      if (arrival.ownHp !== playerHealth) battleStatsRef.current.healingDone += arrival.healing;
+      if (arrival.enemyHp !== opponentHealth) battleStatsRef.current.damageDealt += arrival.damageToEnemy;
+      player.hp = arrival.ownHp;
+      opponent.hp = arrival.enemyHp;
     }
-    tellMove([{
+    const events = [{
       kind: 'play',
       side: 'player',
       card,
       arrival: arrival && { logs: arrival.logs, healing: arrival.healing, damage: arrival.damageToEnemy },
-      table: arrival
-        ? {
-          playerHp: arrival.ownHp, opponentHp: arrival.enemyHp, playerField: arrival.ownField, opponentField: arrival.enemyField,
-        }
-        : { ...tableNow(), playerField: [...playerField, cardToPlay] },
-    }], tableNow());
+      table: tableOf(seated),
+    }];
+    if (arrival && opponent.hp > 0) moveMoment(seated, 'player', events, (table) => onArrive(table, card.instanceId));
+    seatTable(seated);
+    tellMove(events, tableNow());
     noteHouse('a', { t: 'play', c: card.id });
     return true;
   };
@@ -2239,7 +2311,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // Hungover or kissed bear (a ready creature is the only button, but any
     // creature takes a tap) started an attack the keyboard was never offered.
     const cant = describeCantAttack(card);
-    if (cant) {
+    // A bear that cannot swing may still have a move to press. Picking it up
+    // offers the button and asks for no victim.
+    if (cant && !movable.has(card.instanceId)) {
       toast({ ...cant, variant: "destructive" });
       return;
     }
@@ -2249,7 +2323,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // The thread starts where the pointer is now, not where the last blow fell.
     if (!pointerRef.current?.dragging) pointerRef.current = null;
     setSelectedCard(card);
-    setTargetingMode(true);
+    setTargetingMode(!cant);
+    setAimId(null);
     // On narrow screens a toast sits on the centre line, exactly where the
     // "Pick a victim" prompt appears — and so, at every width, does the
     // ability callout, an opaque panel that hid the prompt for the rest of
@@ -2343,17 +2418,19 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // hit covered the log and the table to repeat them.
     const { survivor, overkill, dmg } = resolveCreatureHit(attacker, struck, playerField, houseRule.damage || 0, { health: playerHealth });
     battleStatsRef.current.damageDealt += dmg;
-    if (survivor) {
-      setOpponentField(prev => prev.map(c => c.instanceId === struck.instanceId ? survivor : c));
-    } else {
-      setOpponentField(prev => prev.filter(c => c.instanceId !== struck.instanceId));
-      if (overkill > 0) setOpponentHealth(prev => Math.max(0, prev - overkill));
-    }
-    tellMove([{ kind: 'hit', side: 'player', attacker, target: struck, dmg, overkill, survivor }], tableNow());
-
-    setPlayerField(prev => prev.map(c => (
-      c.instanceId === selectedCard.instanceId ? stampSwing(c) : c
-    )));
+    const seated = seatedNow();
+    const { player, opponent } = seated;
+    opponent.field = survivor
+      ? opponent.field.map(c => (c.instanceId === struck.instanceId ? survivor : c))
+      : opponent.field.filter(c => c.instanceId !== struck.instanceId);
+    if (!survivor) opponent.hp = Math.max(0, opponent.hp - overkill);
+    player.field = player.field.map(c => (c.instanceId === attacker.instanceId ? stampSwing(c) : c));
+    const events = [{
+      kind: 'hit', side: 'player', attacker, target: struck, dmg, overkill, survivor, table: tableOf(seated),
+    }];
+    if (opponent.hp > 0) moveMoment(seated, 'player', events, (table) => onSwing(table, attacker, struck));
+    seatTable(seated);
+    tellMove(events, tableNow());
 
     setPlayerMomentum(prev => Math.min(MOMENTUM_MAX, prev + 2));
     finishFirstFight();
@@ -2427,33 +2504,38 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // instead of hitting face — so traps stay meaningful without permanently
     // gating the attack: the next strike gets through.
     const trap = opponentField.find(c => c.type === 'trap');
-    let interestAttack = null;
+    const seated = seatedNow();
+    const { player, opponent } = seated;
+    const swung = (attack = null) => {
+      player.field = player.field.map(c => (
+        c.instanceId === attacker.instanceId ? stampSwing(attack === null ? c : { ...c, attack }) : c
+      ));
+    };
+    const events = [];
     if (trap) {
       const trapDamage = trap.amount || 3;
-      setPlayerHealth(prev => Math.max(0, prev - trapDamage));
+      player.hp = Math.max(0, player.hp - trapDamage);
       battleStatsRef.current.damageTaken += trapDamage;
-      setOpponentField(prev => prev.filter(c => c.instanceId !== trap.instanceId));
+      opponent.field = opponent.field.filter(c => c.instanceId !== trap.instanceId);
       const taxed = applyInterest(attacker, trap);
-      if (taxed.attack !== attacker.attack) interestAttack = taxed.attack;
-      tellMove([{
-        kind: 'trap', side: 'player', attacker, trap, damage: trapDamage, taxed: attacker.attack - taxed.attack,
-      }], tableNow());
+      swung(taxed.attack === attacker.attack ? null : taxed.attack);
+      events.push({
+        kind: 'trap', side: 'player', attacker, trap, damage: trapDamage, taxed: attacker.attack - taxed.attack, table: tableOf(seated),
+      });
     } else {
       // The attacker was re-read above, so a Rally mid-targeting is already
       // in `attacker`. effectiveAttack folds in any royal ally on top.
       const faceDamage = effectiveAttack(attacker, playerField, { health: playerHealth }) + (houseRule.damage || 0);
-      setOpponentHealth(prev => Math.max(0, prev - faceDamage));
+      opponent.hp = Math.max(0, opponent.hp - faceDamage);
       battleStatsRef.current.damageDealt += faceDamage;
-      tellMove([{
-        kind: 'face', side: 'player', attacker, dmg: faceDamage, killed: faceDamage >= opponentHealth,
-      }], tableNow());
+      swung();
+      events.push({
+        kind: 'face', side: 'player', attacker, dmg: faceDamage, killed: faceDamage >= opponentHealth, table: tableOf(seated),
+      });
+      if (opponent.hp > 0) moveMoment(seated, 'player', events, (table) => onFace(table, attacker));
     }
-
-    setPlayerField(prev => prev.map(c => (
-      c.instanceId === selectedCard.instanceId
-        ? stampSwing(interestAttack === null ? c : { ...c, attack: interestAttack })
-        : c
-    )));
+    seatTable(seated);
+    tellMove(events, tableNow());
 
     setPlayerMomentum(prev => Math.min(MOMENTUM_MAX, prev + 3));
     finishFirstFight();
@@ -2593,6 +2675,53 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     return () => window.removeEventListener('keydown', onKey);
   }, [foeActing, leaveMode]);
 
+  // One of your bears does its own move, for energy. It stays picked if it can
+  // still swing, because most of what it does for itself is worth a swing.
+  const pressMove = (card, e) => {
+    if (currentTurn !== 'player' || phase !== 'main' || gameOver) return;
+    const live = playerField.find((row) => row.instanceId === card?.instanceId);
+    const cant = describeCantMove(live, { energy: playerEnergy });
+    if (cant) {
+      toast({ ...cant, variant: 'destructive' });
+      return;
+    }
+    const events = [];
+    let field = null;
+    let ended = false;
+    if (fightRef.current) {
+      const step = applyHouseIntent(fightRef.current, { t: 'move', i: live.instanceId }, events);
+      if (step.ok) {
+        takeMove(step, events);
+        field = step.state.player.field;
+        ended = step.state.phase === 'over';
+      }
+    } else {
+      const seated = seatedNow();
+      if (moveMoment(seated, 'player', events, (table) => doMove(table, live.instanceId))) {
+        seatTable(seated);
+        tellMove(events, tableNow());
+        noteHouse('a', { t: 'move', c: live.id });
+        field = seated.player.field;
+        ended = seated.player.hp <= 0 || seated.opponent.hp <= 0;
+      }
+    }
+    if (!field) {
+      // Allowed, and it would change nothing: nobody hurt to mend, nobody over
+      // there to bother. No energy goes on that.
+      toast({ title: 'Nothing there for it', description: `${moveFor(live).name} would change nothing right now.`, variant: 'destructive' });
+      return;
+    }
+    const after = field.find((row) => row.instanceId === live.instanceId);
+    if (after && canAttack(after) && !ended) {
+      setSelectedCard(after);
+      setTargetingMode(true);
+      if (viaKeys(e)) refocusRef.current = { kind: 'select', id: after.instanceId };
+    } else {
+      cancelTargeting();
+      if (viaKeys(e)) refocusRef.current = { kind: 'attack' };
+    }
+  };
+
   // End turn
   const endTurn = (e) => {
     // The tap that hurried Chuck may have a second one behind it, and End Turn
@@ -2614,22 +2743,30 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // End Turn leaves the screen for Chuck's turn; from the keyboard, the
     // focus goes back to it when it returns.
     if (viaKeys(e)) refocusRef.current = { kind: 'turn' };
-    const tip = tabTip(playerField);
-    if (tip && playerHealth < PLAYER_MAX_HEALTH) {
-      const gained = Math.min(tip, PLAYER_MAX_HEALTH - playerHealth);
-      setPlayerHealth((prev) => Math.min(PLAYER_MAX_HEALTH, prev + tip));
+    const seated = seatedNow();
+    const { player } = seated;
+    const events = [];
+    moveMoment(seated, 'player', events, onDusk);
+    const live = seated.phase !== 'over';
+    const tip = live ? tabTip(player.field) : 0;
+    if (tip && player.hp < PLAYER_MAX_HEALTH) {
+      const gained = Math.min(tip, PLAYER_MAX_HEALTH - player.hp);
+      player.hp += gained;
       battleStatsRef.current.healingDone += gained;
-      tellMove([{ kind: 'tip', side: 'player', healed: gained }], tableNow());
+      events.push({ kind: 'tip', side: 'player', healed: gained, table: tableOf(seated) });
     }
-    setPlayerField(prev => readyCreatures(prev));
+    if (live) player.field = readyCreatures(player.field);
+    seatTable(seated);
     setSelectedCard(null);
     setTargetingMode(false);
     setAimId(null);
     setCurrentTurn('opponent');
     setPhase('end');
-    tellMove([{ kind: 'end', side: 'player' }], tableNow());
+    events.push({ kind: 'end', side: 'player', table: tableOf(seated) });
+    tellMove(events, tableNow());
     noteHouse('a', { t: 'end' });
-    safeTimeout(executeOpponentTurn, 1000);
+    // The last of his health went with the turn: there is no turn for him to take.
+    if (live) safeTimeout(() => executeOpponentTurn(seated), 1000);
   };
 
   // Momentum payoff: at a full gauge, spend it all to rally the board — every
@@ -2650,13 +2787,16 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     tellMove([{ kind: 'rally', side: 'player', table: { ...tableNow(), playerField: rallied } }], tableNow());
   };
 
-  // Opponent AI turn
-  const executeOpponentTurn = () => {
+  // Opponent AI turn, on the table End Turn left. That one object is the fight
+  // until the turn comes back: every step below reads what the last one left in
+  // it, never the state of a render, and seatTable shows it.
+  const executeOpponentTurn = (seated) => {
+    const { player, opponent: foe } = seated;
     foeSlipRef.current = emptySlip();
     setThinkingLine(boardLine('thinking'));
     // What he does, told as it is worked out. `scene` is the table the next
     // number is read against.
-    let scene = tableNow();
+    let scene = tableOf(seated);
     const tellFoe = (events) => {
       const told = tellAll(events, {
         before: scene, slip: foeSlipRef.current, say: boardLine, rival: foeNameOf(brawlRef.current),
@@ -2672,122 +2812,98 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // or swings, and a lethal one ends the turn so the corpse does not also attack.
     const spec = dailyRef.current;
     const clock = fatigueDue({
-      deckEmpty: opponentDeck.length === 0,
+      deckEmpty: foe.deck.length === 0,
       turn: turnCount,
       nightlyFrom: spec?.modifier.fatigueFromTurn,
       profileFrom: difficultyProfile(HOUSE_ENGINE_VERSION, dealtDifficultyRef.current).fatigueFromTurn,
     });
-    // His bar as the turn goes on: the fatigue, then Donna's mend, then the
-    // tab, then what he plays, each off what the last one left. The state is
-    // written from this, never the other way round, because this closure only
-    // ever sees the bar he started the turn with.
-    let hpNow = opponentHealth;
     if (clock) {
       const amount = fatigueForEmptyDraw(opponentFatigueRef.current);
       opponentFatigueRef.current = amount;
       setOpponentFatigue(amount);
-      battleStatsRef.current.damageDealt += Math.min(hpNow, amount);
-      battleStatsRef.current.fatigueDealt += Math.min(hpNow, amount);
-      hpNow = Math.max(0, hpNow - amount);
-      setOpponentHealth(hpNow);
+      battleStatsRef.current.damageDealt += Math.min(foe.hp, amount);
+      battleStatsRef.current.fatigueDealt += Math.min(foe.hp, amount);
+      foe.hp = Math.max(0, foe.hp - amount);
       tellFoe([{ kind: 'fatigue', side: 'opponent', amount }]);
-      if (hpNow <= 0) return;
+      if (foe.hp <= 0) {
+        seatTable(seated);
+        return;
+      }
     }
 
-    // Remove stealth from opponent cards. Compute the cleared field once and
-    // use it for BOTH the state update and the attack loop below — the loop
-    // otherwise iterates this closure's stale snapshot, where a stealth card
-    // played last turn still reads stealthActive and skips an extra full turn
-    // of attacks.
-    const activeOpponentField = opponentField.map(c => ({ ...c, stealthActive: false }));
-    setOpponentField(prev => prev.map(c => ({ ...c, stealthActive: false })));
-    if (houseRule.boss && bossMends(activeOpponentField)) {
-      const room = Math.max(0, opponentMaxHealth - hpNow);
-      const healed = Math.min(BOSS_HEAL, room);
+    // Remove stealth from opponent cards.
+    foe.field = foe.field.map(c => ({ ...c, stealthActive: false }));
+    if (houseRule.boss && bossMends(foe.field)) {
+      const healed = Math.min(BOSS_HEAL, Math.max(0, foe.maxHp - foe.hp));
       if (healed > 0) {
-        hpNow = Math.min(opponentMaxHealth, hpNow + healed);
+        foe.hp += healed;
         tellFoe([{ kind: 'mend', side: 'opponent', healed }]);
       }
+    }
+
+    const owed = payTab(foe.hp, barRef.current.opponentTab);
+    barRef.current.opponentTab = 0;
+    foe.hp = owed.health;
+    if (owed.paid) tellFoe([{ kind: 'tab', side: 'opponent', paid: owed.paid }]);
+    // What his bears do as his turn comes round, before he plays anything.
+    const woke = [];
+    scene = tableOf(seated);
+    if (foe.hp > 0) moveMoment(seated, 'opponent', woke, onDawn);
+    if (woke.length > 0) tellFoe(woke);
+    if (foe.hp <= 0 || player.hp <= 0) {
+      seatTable(seated);
+      return;
     }
 
     // Opponent plays every card it can afford within its per-turn energy
     // budget (difficulty-scaled) while the field has room. Only played cards
     // leave the deck, so a full board never mills it.
     // At the difficulty this game was dealt at, not the live setting.
-    const owed = payTab(hpNow, barRef.current.opponentTab);
-    barRef.current.opponentTab = 0;
-    hpNow = owed.health;
-    setOpponentHealth(hpNow);
-    if (owed.paid) {
-      tellFoe([{ kind: 'tab', side: 'opponent', paid: owed.paid }]);
-      if (hpNow <= 0) return;
-    }
     const energyBudget = energyAfterCut(
       chuckEnergy(HOUSE_ENGINE_VERSION, dealtDifficultyRef.current, turnCount, dailyRef.current?.modifier)
       + openingBonus(dailyRef.current?.modifier, turnCount)
       + (houseRule.energy || 0),
-      barRef.current.opponentCut,
+      foe.cut,
     );
-    barRef.current.opponentCut = 0;
-    // Pass activeOpponentField so a 'swarm' card in the opponent's hand is
-    // budgeted at its discounted cost under the same rule the player follows.
-    const { plays, remainingDeck } = planOpponentPlays({
+    foe.cut = 0;
+    // His field goes in too, so a 'swarm' card is budgeted at its discounted
+    // cost under the same rule the player follows.
+    const { plays, remainingDeck, energyLeft } = planOpponentPlays({
       difficulty: dealtDifficultyRef.current,
-      deck: opponentDeck,
-      field: activeOpponentField,
+      deck: foe.deck,
+      field: foe.field,
       energy: energyBudget,
       maxField: MAX_FIELD_SIZE,
-      enemyField: readyCreatures(playerField),
-      ownHp: hpNow,
-      maxHp: opponentMaxHealth,
+      enemyField: player.field,
+      ownHp: foe.hp,
+      maxHp: foe.maxHp,
     });
-    // Bar specials settle first. Creatures the opponent plays this turn then
-    // run their arrivals on a ready copy of the player's field, so a kiss or
-    // an eggnog survives the wave's write-back.
-    let opponentSide = {
-      health: hpNow,
-      maxHealth: opponentMaxHealth,
-      field: activeOpponentField,
-      deck: remainingDeck,
-      hand: [],
-      handRoom: 0,
-    };
+    foe.deck = remainingDeck;
+    // Bar specials settle first, then each creature sits down and its arrival,
+    // and any move that answers it, plays out before the next.
     const bodies = [];
     const played = [];
-    // The player's bar as he finds it, which the tab may have tipped up as the
-    // turn ended: after this closure's own copy was taken.
-    const standingHp = liveRef.current.playerHealth;
-    // The table each card left, for the numbers it floats.
-    let laid = {
-      playerHp: standingHp, opponentHp: opponentSide.health, playerField: readyCreatures(playerField), opponentField: activeOpponentField,
-    };
-    scene = laid;
+    scene = tableOf(seated);
     for (const c of plays) {
       // Every special is spent on the spot: the bar's (a top-up, last orders, a
       // cut-off, a tab) and the plain ones (a heal, a draw, a buff), which
       // had no resolver here at all and so landed on his table as creatures
       // with no health. A card that is not a special falls through as a body.
-      const committed = playPlainSpecial(opponentSide, c) || commitBarSpecial(opponentSide, c);
+      const side = { health: foe.hp, maxHealth: foe.maxHp, field: foe.field, deck: foe.deck, hand: [], handRoom: 0 };
+      const committed = playPlainSpecial(side, c) || commitBarSpecial(side, c);
       if (!committed) {
         bodies.push(c);
         continue;
       }
-      opponentSide = {
-        ...opponentSide,
-        health: committed.health,
-        field: committed.field,
-        deck: committed.deck,
-      };
-      if (committed.energyCut) barRef.current.playerCut += committed.energyCut;
+      foe.hp = committed.health;
+      foe.field = committed.field;
+      foe.deck = committed.deck;
+      if (committed.energyCut) player.cut += committed.energyCut;
       if (committed.due) barRef.current.opponentTab += committed.due;
-      laid = { ...laid, opponentHp: committed.health, opponentField: committed.field };
-      played.push({ kind: 'special', side: 'opponent', card: c, result: committed, table: laid });
+      played.push({ kind: 'special', side: 'opponent', card: c, result: committed, table: tableOf(seated) });
     }
-    let wavePlayer = readyCreatures(playerField);
-    let waveOpp = [...opponentSide.field];
-    let wavePlayerHp = standingHp;
-    let waveOppHp = opponentSide.health;
     for (const raw of bodies) {
+      if (seated.phase === 'over') break;
       const card = {
         ...withHp(raw),
         summoningSick: raw.type === 'action',
@@ -2797,176 +2913,64 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         // A trap goes face down on the table. A special with an effect nothing
         // resolves is spent here instead: it must never sit among the
         // creatures, where it would be a target nobody can kill.
-        if (card.type === 'trap') waveOpp = [...waveOpp, card];
-        laid = { ...laid, opponentField: waveOpp };
-        played.push({ kind: card.type === 'trap' ? 'play' : 'spent', side: 'opponent', card, table: laid });
+        if (card.type === 'trap') foe.field = [...foe.field, card];
+        played.push({ kind: card.type === 'trap' ? 'play' : 'spent', side: 'opponent', card, table: tableOf(seated) });
         continue;
       }
       const arrival = resolveArrival({
         card,
-        ownField: [...waveOpp, card],
-        enemyField: wavePlayer,
-        ownHp: waveOppHp,
-        enemyHp: wavePlayerHp,
-        maxHp: opponentMaxHealth,
+        ownField: [...foe.field, card],
+        enemyField: player.field,
+        ownHp: foe.hp,
+        enemyHp: player.hp,
+        maxHp: foe.maxHp,
         // As on the player's own arrival: Chuck's nog does not wake a bear that
         // was already sitting out.
         keepEarnedHangover: true,
       });
-      waveOpp = arrival.ownField;
-      wavePlayer = arrival.enemyField;
-      waveOppHp = arrival.ownHp;
-      wavePlayerHp = arrival.enemyHp;
+      foe.field = arrival.ownField;
+      player.field = arrival.enemyField;
+      foe.hp = arrival.ownHp;
+      player.hp = arrival.enemyHp;
       if (arrival.damageToEnemy) battleStatsRef.current.damageTaken += arrival.damageToEnemy;
-      laid = { playerHp: wavePlayerHp, opponentHp: waveOppHp, playerField: wavePlayer, opponentField: waveOpp };
       played.push({
         kind: 'play',
         side: 'opponent',
         card,
         arrival: { logs: arrival.logs, healing: arrival.healing, damage: arrival.damageToEnemy },
-        table: laid,
+        table: tableOf(seated),
       });
+      if (player.hp > 0) moveMoment(seated, 'opponent', played, (table) => onArrive(table, card.instanceId));
     }
-    opponentSide = { ...opponentSide, health: waveOppHp, field: waveOpp };
+    // With the energy the cards left, he has his bears do what they do for energy.
+    if (seated.phase !== 'over' && player.hp > 0) {
+      foe.energy = energyLeft;
+      moveMoment(seated, 'opponent', played, (table) => pressMoves(table, dealtDifficultyRef.current));
+      delete foe.energy;
+    }
+    seatTable(seated);
+    if (played.length > 0) tellFoe(played);
     if (plays.length > 0) {
-      setOpponentDeck(opponentSide.deck);
-      setOpponentField(waveOpp);
-      setPlayerField(wavePlayer);
-      setOpponentHealth(waveOppHp);
-      setPlayerHealth(wavePlayerHp);
-      tellFoe(played);
       plays.forEach(c => noteHouse('b', { t: 'play', c: c.id }));
       speak('oppPlays');
     }
+    played.filter(wasPressed).forEach((event) => noteHouse('b', { t: 'move', c: cardIdOf(event) }));
+    if (foe.hp <= 0 || player.hp <= 0) return;
 
-    // Opponent attacks — resolve against a live working copy so each attacker
-    // re-evaluates targets (taunt/protect) as creatures fall, instead of every
-    // attacker piling onto a single stale target and the rest no-opping.
+    // Opponent attacks, one swing at a time: each reads the table the last one
+    // left (houseBattle.js), so a bear that has fallen, dozed off or earned
+    // another go is what it is by then. His bears are readied after the wave and
+    // not before it, so a card he played this turn still sits out the turn it
+    // arrived.
     safeTimeout(() => {
-      // Ready the working copy: endTurn already cleared these flags in state,
-      // but this closure predates that render, and the unconditional write-back
-      // below would otherwise restore them — bricking any attacker that
-      // survives an opponent turn as permanently Exhausted, and any creature
-      // played last turn as permanently summoning-sick.
-      let livePlayerField = wavePlayer;
-      let faceDamage = 0;
-      let trapDamageToOpponent = 0;
-      const hungoverSwung = [];
-      const interestHits = new Map();
-      // The wave, told together once it has resolved.
       const swung = [];
-
-      // Aura field for royal: the pre-existing board PLUS what was just played,
-      // so a royal the opponent dropped this turn buffs its other attackers.
-      // Quickies played this turn join the wave; other arrivals stay sick.
-      const auraField = waveOpp;
-      const swingCap = difficultyProfile(HOUSE_ENGINE_VERSION, dealtDifficultyRef.current).swings;
-      const ordered = orderAttackers({
-        difficulty: dealtDifficultyRef.current,
-        attackers: waveOpp.filter(canAttack),
-        attackerField: auraField,
-        enemyField: livePlayerField,
-        health: opponentSide.health,
-        bonus: houseRule.damage || 0,
-      });
-      const swingers = capSwings(ordered, swingCap);
-
-      swingers.forEach((card, index) => {
-        // Creature blockers (taunt/protect/normal) must be dealt with first.
-        const targets = getValidTargets(opponentField, livePlayerField);
-
-        if (targets.length > 0) {
-          // Easy swings at the smallest threat. Normal takes a kill when one
-          // is there. Hard will not feed a fury the rest of this wave cannot
-          // finish, and sends the smallest killer of a Catcall in first.
-          const target = card.ability === 'blackout'
-            ? pickBlackoutTarget(targets)
-            : planAttackTarget({
-              difficulty: dealtDifficultyRef.current,
-              attacker: card,
-              targets,
-              attackerField: auraField,
-              company: swingers.slice(index + 1),
-              health: opponentSide.health,
-              bonus: houseRule.damage || 0,
-            });
-          if (!target) {
-            swung.push({ kind: 'hold', side: 'opponent', card });
-            return;
-          }
-          if (card.ability === 'hungover') hungoverSwung.push(card.instanceId);
-          const { survivor, overkill, dmg } = resolveCreatureHit(card, target, auraField, houseRule.damage || 0, { health: opponentSide.health });
-          swung.push({ kind: 'hit', side: 'opponent', attacker: card, target, dmg, overkill, survivor });
-          noteHouse('b', { t: 'hit', c: card.id, g: target.id });
-          if (survivor) {
-            livePlayerField = livePlayerField.map(c => c.instanceId === target.instanceId ? survivor : c);
-          } else {
-            livePlayerField = livePlayerField.filter(c => c.instanceId !== target.instanceId);
-            faceDamage += overkill;
-          }
-          return;
-        }
-
-        // No creature blockers. A Quickie that just arrived stops here: the
-        // face, and the trap a face swing would spring, wait a turn.
-        if (!canSwingFace(card)) return;
-        if (card.ability === 'hungover') hungoverSwung.push(card.instanceId);
-
-        // A player trap springs on the attacker (and is consumed); otherwise
-        // the attack hits face.
-        const trap = livePlayerField.find(c => c.type === 'trap');
-        if (trap) {
-          const trapDamage = trap.amount || 3;
-          trapDamageToOpponent += trapDamage;
-          livePlayerField = livePlayerField.filter(c => c.instanceId !== trap.instanceId);
-          const taxed = applyInterest(card, trap);
-          if (taxed.attack !== card.attack) interestHits.set(card.instanceId, taxed.attack);
-          swung.push({
-            kind: 'trap', side: 'opponent', attacker: card, trap, damage: trapDamage, taxed: card.attack - taxed.attack,
-          });
-          noteHouse('b', { t: 'face', c: card.id });
-        } else {
-          // Include a 'royal' ally's aura in the opponent's face damage too, not
-          // just its creature-vs-creature hits. Uses auraField so a royal played
-          // this turn counts. Mirrors the player-side fix at attackOpponentDirectly.
-          const oppFaceDamage = effectiveAttack(card, auraField, { health: opponentSide.health }) + (houseRule.damage || 0);
-          const standing = liveRef.current.playerHealth - faceDamage;
-          swung.push({
-            kind: 'face',
-            side: 'opponent',
-            attacker: card,
-            dmg: oppFaceDamage,
-            // The swing that does it, and not the ones behind it in the wave.
-            killed: standing > 0 && oppFaceDamage >= standing,
-          });
-          faceDamage += oppFaceDamage;
-          noteHouse('b', { t: 'face', c: card.id });
-        }
-      });
-
-      setPlayerField(livePlayerField);
-      // Chuck's board has now sat through a full round, so everything on it —
-      // the opener, and whatever he just slammed down — is settled and free to
-      // swing next turn. Done after the wave rather than before it so cards
-      // played this turn still sit out the turn they arrived.
-      setOpponentField(prev => readyCreatures(prev.map((c) => {
-        const attack = interestHits.has(c.instanceId) ? interestHits.get(c.instanceId) : c.attack;
-        const next = attack === c.attack ? c : { ...c, attack };
-        return hungoverSwung.includes(c.instanceId) ? { ...next, pendingHangover: true } : next;
-      })));
-      const oppTip = tabTip(opponentSide.field);
-      // Counted as it lands: at full health it is nothing, and says nothing.
-      const topped = Math.min(oppTip, Math.max(0, opponentMaxHealth - opponentSide.health));
-      if (oppTip) setOpponentHealth((hp) => Math.min(opponentMaxHealth, hp + oppTip));
-      if (faceDamage > 0) {
-        setPlayerHealth(prev => Math.max(0, prev - faceDamage));
-        battleStatsRef.current.damageTaken += faceDamage;
+      playWave(seated, swung);
+      seatTable(seated);
+      tellFoe(swung);
+      for (const event of swung) {
+        if (event.kind === 'hit') noteHouse('b', { t: 'hit', c: event.attacker.id, g: event.target.id });
+        if (event.kind === 'face' || event.kind === 'trap') noteHouse('b', { t: 'face', c: event.attacker.id });
       }
-      if (trapDamageToOpponent > 0) {
-        setOpponentHealth(prev => Math.max(0, prev - trapDamageToOpponent));
-        battleStatsRef.current.damageDealt += trapDamageToOpponent;
-      }
-      tellFoe([...swung, ...(topped > 0 ? [{ kind: 'tip', side: 'opponent', healed: topped }] : [])]);
       const gloat = waveQuip(swung);
       if (gloat) speak(gloat);
 
@@ -2979,8 +2983,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         const due = barRef.current.playerTab;
         barRef.current.playerTab = 0;
         if (due) {
-          setPlayerHealth((hp) => payTab(hp, due).health);
-          tellFoe([{ kind: 'tab', side: 'player', due, paid: payTab(liveRef.current.playerHealth, due).paid }]);
+          const bill = payTab(player.hp, due);
+          player.hp = bill.health;
+          setPlayerHealth(player.hp);
+          tellFoe([{ kind: 'tab', side: 'player', due, paid: bill.paid }]);
         }
         const nextEnergy = energyAfterCut(
           playerEnergyForTurn(turnCount + 1, { modifier: dailyRef.current?.modifier, rule: houseRule }),
@@ -3170,18 +3176,36 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // The player's turn proper: their card has arrived, and they can play cards
   // and attack with ready creatures in any order until they end it.
   const playerMove = playerTurn && phase === 'main' && !gameOver;
+  // The bears whose move can be pressed right now and would do something.
+  const moveTable = {
+    me: {
+      field: playerField, hp: playerHealth, maxHp: PLAYER_MAX_HEALTH, cut: barRef.current.playerCut,
+      energy: playerEnergy, hand: playerHand, deck: playerDeck,
+    },
+    foe: { field: opponentField, hp: opponentHealth, maxHp: opponentMaxHealth, cut: barRef.current.opponentCut },
+  };
+  const movable = new Set(playerMove ? readyMoves(moveTable).map((card) => card.instanceId) : []);
   const moveState = {
     hand: playerHand, field: playerField, energy: playerEnergy, health: playerHealth,
     maxHealth: PLAYER_MAX_HEALTH, deckSize: playerDeck.length, momentum: playerMomentum,
+    moves: movable.size,
   };
   // Nothing left worth doing this turn: End Turn becomes the primary action.
   const outOfMoves = playerMove && !hasMoveLeft(moveState);
   const liveAttacker = selectedCard
     ? (playerField.find((c) => c.instanceId === selectedCard.instanceId) || selectedCard)
     : null;
+  // The picked bear's own move, when it has one to press.
+  const pickedMove = playerMove && moveOn(liveAttacker)?.cost ? moveOn(liveAttacker) : null;
+  const holding = targetingMode || !!pickedMove;
   const faceOpen = targetingMode && getValidTargets(playerField, opponentField).length === 0;
   const directTargets = faceOpen && (!liveAttacker || canSwingFace(liveAttacker));
   const springsTrap = opponentField.some((c) => c.type === 'trap');
+  // The whole table, since a swing sets off the bears' own moves on both sides.
+  const aimCtx = {
+    health: playerHealth, maxHealth: PLAYER_MAX_HEALTH, hand: playerHand, deckCount: playerDeck.length,
+    foe: { field: opponentField, health: opponentHealth, maxHealth: opponentMaxHealth },
+  };
   const strike = targetingMode && liveAttacker
     ? strikePrompt({
       attacker: liveAttacker,
@@ -3189,7 +3213,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       defenderField: opponentField,
       focusId: aimId,
       foeName,
-      health: playerHealth,
+      ctx: aimCtx,
       bonus: houseRule.damage || 0,
     })
     : null;
@@ -3200,7 +3224,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const aimMarks = new Map();
   if (targetingMode && liveAttacker) {
     const blind = liveAttacker.ability === 'blackout';
-    const aimCtx = Number.isFinite(playerHealth) ? { health: playerHealth } : undefined;
     for (const target of getValidTargets(playerField, opponentField)) {
       const hit = previewStrike(liveAttacker, target, playerField, aimCtx, houseRule.damage || 0);
       aimMarks.set(target, {
@@ -3219,7 +3242,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       attacker: liveAttacker,
       attackerField: playerField,
       defenderField: opponentField,
-      health: playerHealth,
+      ctx: aimCtx,
       bonus: houseRule.damage || 0,
     })
     : '';
@@ -3393,7 +3416,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     }
     refocusRef.current = null;
     target?.focus();
-  }, [playerHand, playerField, currentTurn, phase, targetingMode, gameOver]);
+  }, [playerHand, playerField, currentTurn, phase, targetingMode, selectedCard, gameOver]);
 
   // Reading a card: the enlarged preview (CardPreview). `preview` is
   // { id, from, via, anchor }: the card (from 'hand', 'player' or
@@ -3715,13 +3738,19 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // takes (previewPlacement.captionHeight): its rules, its flavor line and the
   // keys. The flavor line is shown only where the placement found the room.
   const previewCaption = previewCard
-    ? { rules: previewRules, flavor: previewCard.description ?? '', keys: previewKeys }
+    ? {
+      label: previewRules ? abilityLabel(previewCard.ability) : '',
+      rules: previewRules,
+      move: moveCaption(previewCard, { playing: true }),
+      flavor: previewCard.description ?? '',
+      keys: previewKeys,
+    }
     : null;
   const previewPlacement = previewCard && feltGeom
     ? placePreview(
       feltGeom,
       previewTarget.anchor ?? previewTarget.from,
-      previewCaption.rules || previewCaption.flavor || previewCaption.keys ? previewCaption : false,
+      previewCaption.rules || previewCaption.move || previewCaption.flavor || previewCaption.keys ? previewCaption : false,
     )
     : null;
   const previewShown = Boolean(previewPlacement && previewPlacement.zoom > 0);
@@ -3760,9 +3789,19 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     ...playerField.map((c) => ({ id: c.instanceId, from: 'player' })),
     ...playerHand.map((c) => ({ id: c.instanceId, from: 'hand' })),
   ];
+  // M presses a bear's own move: the focused one's, or the one picked up.
   const onBoardKeyDown = (e) => {
-    if ((e.key !== 'i' && e.key !== 'I') || e.ctrlKey || e.metaKey || e.altKey) return;
+    const key = e.key?.toLowerCase();
+    if ((key !== 'i' && key !== 'm') || e.ctrlKey || e.metaKey || e.altKey) return;
     if (gameOver || leaveMode || !(e.target instanceof Element) || e.target.closest('[role="dialog"]')) return;
+    if (key === 'm') {
+      const id = e.target.closest('[data-field="player"]')?.getAttribute('data-card-id');
+      const bear = (id && playerField.find((card) => String(card.instanceId) === id)) || liveAttacker;
+      if (!playerMove || !bear || e.repeat) return;
+      e.preventDefault();
+      pressMove(bear, e);
+      return;
+    }
     if (readingOrder.length === 0) return;
     e.preventDefault();
     const focusedRow = e.target.closest('[data-field]')?.getAttribute('data-field') ?? null;
@@ -4228,7 +4267,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                             side="opponent"
                             tauntActive={card.ability === 'taunt' && !card.stealthActive}
                             attackDelta={effectiveAttack(card, opponentField, { health: opponentHealth }) - card.attack}
-                            raisedNote={attackAuraNote(card, opponentField) || 'a Royal ally'}
+                            raisedNote={attackAuraNote(card, opponentField, { health: opponentHealth }) || 'a Royal ally'}
+                            move={moveFace(card, { playing: true })}
                             nameless={fieldZoom < NAMELESS_BELOW}
                             zoom={fieldZoom}
                             artLoading="eager"
@@ -4245,12 +4285,12 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                           <StatusChip zoom={fieldZoom}>{arrivalChip(card)}</StatusChip>
                         )}
                         <CardWords id={`desc-field-${card.instanceId}`} card={card} press={press}>
-                          {describeCard(card, { attack: effectiveAttack(card, opponentField, { health: opponentHealth }), aura: attackAuraNote(card, opponentField, { health: opponentHealth }) })}
+                          {describeCard(card, { attack: effectiveAttack(card, opponentField, { health: opponentHealth }), aura: attackAuraNote(card, opponentField, { health: opponentHealth }), move: describeMove(card, { playing: true }) })}
                         </CardWords>
                         {hittable && mark.badge && (
                           <span
                             data-target-mark=""
-                            data-strike-outcome={aimed.kills ? 'kill' : 'hit'}
+                            data-strike-outcome={aimed.gone ? 'kill' : 'hit'}
                             aria-hidden="true"
                             className="pointer-events-none absolute top-8 left-1/2 z-30 w-fit -translate-x-1/2 whitespace-nowrap rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold leading-[14px] text-white ring-2 ring-red-200 shadow-lg"
                             style={badgePx > 10 ? { fontSize: badgePx, lineHeight: `${Math.round(badgePx * 1.15)}px` } : undefined}
@@ -4286,7 +4326,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     <div
                       data-turn-plaque=""
                       data-side={playerTurn ? 'player' : 'opponent'}
-                      className={`turn-plaque relative z-50 shrink-0 px-3 sm:px-5 py-1 font-display font-extrabold text-sm sm:text-base lg:text-lg whitespace-nowrap ${banner || showAbilityPopup ? 'invisible' : ''}`}
+                      className={`turn-plaque relative z-50 shrink-0 px-3 sm:px-5 py-1 font-display font-extrabold text-sm sm:text-base lg:text-lg whitespace-nowrap ${banner || showAbilityPopup || (previewShown && previewPlacement.overCentre) ? 'invisible' : ''}`}
                     >
                       Turn {turnCount}
                       <span className="mx-1.5 opacity-60" aria-hidden="true">·</span>
@@ -4334,6 +4374,15 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                       <span className="truncate">
                         Pick a victim for {selectedCard?.name}{strike?.tail ? ` · ${strike.tail}` : ''}
                       </span>
+                    </div>
+                  ) : pickedMove ? (
+                    /* Picked for its move alone, so what the button does goes
+                       where the victim would have been asked for. */
+                    <div
+                      data-move-prompt=""
+                      className="line-clamp-2 max-w-full rounded-2xl bg-night-950/90 px-3 py-0.5 text-center text-xs leading-[14px] text-plush-100 ring-1 ring-brass-300/60"
+                    >
+                      <span className="font-bold text-brass-300">{pickedMove.name}</span> {moveRules(pickedMove)}
                     </div>
                   ) : speech ? (
                     /* Up to two lines (every line in the pools fits two at
@@ -4397,17 +4446,22 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   const selected = selectedCard?.instanceId === card.instanceId;
                   // A ready creature is an attacker the player can pick at
                   // any point in their turn; nothing else on their side is.
-                  const ready = playerMove && canAttack(card);
+                  const swings = playerMove && canAttack(card);
+                  // One that cannot swing is still one to pick while its own
+                  // move is there to press.
+                  const moves = movable.has(card.instanceId);
+                  const ready = swings || moves;
+                  const face = moveFace(card, { playing: true });
                   const resting = card.type === 'action' && !canAttack(card);
                   /* Only a ready creature is a button: a warming-up or spent
-                     one, or a trap, would be a "Select … to attack" that
-                     cannot attack, and its chip ("Warming Up", "Exhausted")
+                     one with no move to press, or a trap, would be a "Select …
+                     to attack" that cannot attack, and its chip ("Warming Up", "Exhausted")
                      already says why. A tap on one still reaches
                      selectCardForAttack, which owns the rejection messages,
                      so a pointer player who tries is told the rule rather
                      than met with silence. */
                   const press = ready
-                    ? describedPress(pressable(() => selectCardForAttack(card), `Select ${card.name} to attack`), `desc-field-${card.instanceId}`)
+                    ? describedPress(pressable(() => selectCardForAttack(card), swings ? `Select ${card.name} to attack` : `Select ${card.name} for its move, ${face.name}`), `desc-field-${card.instanceId}`)
                     : (playerMove ? { onClick: () => selectCardForAttack(card) } : {});
                   const inspect = inspectHandlers({ id: card.instanceId, from: 'player' }, { hold: 'preview' });
                   return (
@@ -4435,7 +4489,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                         data-target-ring={selected || ready ? '' : undefined}
                         className={`relative rounded-[10px] transition-shadow ${selected
                           ? 'ring-2 ring-brass-300 shadow-[0_0_24px_4px_rgba(251,191,36,0.55)]'
-                          : ready ? 'shadow-[0_0_18px_2px_rgba(52,211,153,0.5)]' : ''}`}
+                          : swings ? 'shadow-[0_0_18px_2px_rgba(52,211,153,0.5)]'
+                            : moves ? 'shadow-[0_0_16px_1px_rgba(251,191,36,0.4)]' : ''}`}
                       >
                         {/* Resting dims the art alone: the Taunt frame, the
                             name and the stats keep their strength. The face
@@ -4450,7 +4505,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                             resting={resting}
                             tauntActive={card.ability === 'taunt' && !card.stealthActive}
                             attackDelta={effectiveAttack(card, playerField, { health: playerHealth }) - card.attack}
-                            raisedNote={attackAuraNote(card, playerField) || 'a Royal ally'}
+                            raisedNote={attackAuraNote(card, playerField, { health: playerHealth }) || 'a Royal ally'}
+                            move={face && { ...face, state: moves ? 'ready' : card.moveUsed ? 'spent' : null }}
                             nameless={fieldZoom < NAMELESS_BELOW}
                             zoom={fieldZoom}
                             artLoading="eager"
@@ -4464,7 +4520,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                           <StatusChip zoom={fieldZoom}>{arrivalChip(card)}</StatusChip>
                         )}
                         <CardWords id={`desc-field-${card.instanceId}`} card={card} press={press}>
-                          {describeCard(card, { attack: effectiveAttack(card, playerField, { health: playerHealth }), aura: attackAuraNote(card, playerField, { health: playerHealth }) })}
+                          {describeCard(card, { attack: effectiveAttack(card, playerField, { health: playerHealth }), aura: attackAuraNote(card, playerField, { health: playerHealth }), move: describeMove(card, { playing: true }) })}
                         </CardWords>
                       </div>
                     </FieldSlot>
@@ -4508,7 +4564,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               <AnimatePresence>
                 {showAbilityPopup && (
                   <div
-                    key={`${showAbilityPopup.name}-${showAbilityPopup.ability}`}
+                    key={`${showAbilityPopup.name}-${showAbilityPopup.ability || showAbilityPopup.move.name}`}
                     data-ability-callout=""
                     className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 w-max max-w-[calc(100%-1rem)] pointer-events-none"
                   >
@@ -4518,9 +4574,19 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                       exit={{ opacity: 0, scale: 0.9 }}
                       className="dialog-panel rounded-xl px-5 py-3 text-center"
                     >
-                      <div className="label-caps text-brass-300">{abilityLabel(showAbilityPopup.ability)}</div>
-                      <div className="font-display text-lg font-extrabold text-white">{showAbilityPopup.name}</div>
-                      <div className="text-sm text-plush-200">{abilityRules(showAbilityPopup.ability)}</div>
+                      {showAbilityPopup.move ? (
+                        <>
+                          <div className="label-caps text-brass-300">{showAbilityPopup.name}</div>
+                          <div className="font-display text-lg font-extrabold text-white">{showAbilityPopup.move.name}</div>
+                          <div className="text-sm text-plush-200">{moveRules(showAbilityPopup.move)}</div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="label-caps text-brass-300">{abilityLabel(showAbilityPopup.ability)}</div>
+                          <div className="font-display text-lg font-extrabold text-white">{showAbilityPopup.name}</div>
+                          <div className="text-sm text-plush-200">{abilityRules(showAbilityPopup.ability)}</div>
+                        </>
+                      )}
                     </motion.div>
                   </div>
                 )}
@@ -4533,6 +4599,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   placement={previewPlacement}
                   text={feltGeom.text}
                   rules={previewPlacement.kept.rules ? previewRules : ''}
+                  move={previewPlacement.kept.move ? previewCaption.move : null}
                   flavor={previewPlacement.kept.flavor ? previewCaption.flavor : ''}
                   keys={previewPlacement.kept.keys && previewKeys}
                   hoverable={previewTarget.via === 'hover'}
@@ -4546,7 +4613,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     : effectiveAttack(previewCard, previewTarget.from === 'player' ? playerField : opponentField, { health: previewTarget.from === 'player' ? playerHealth : opponentHealth }) - previewCard.attack}
                   raisedNote={previewTarget.from === 'hand'
                     ? 'a Royal ally'
-                    : (attackAuraNote(previewCard, previewTarget.from === 'player' ? playerField : opponentField) || 'a Royal ally')}
+                    : (attackAuraNote(previewCard, previewTarget.from === 'player' ? playerField : opponentField, { health: previewTarget.from === 'player' ? playerHealth : opponentHealth }) || 'a Royal ally')}
                   cosmeticBorder={previewTarget.from === 'opponent' ? null : cosmeticBorder}
                   wearRing={previewTarget.from !== 'opponent'}
                 />
@@ -4654,10 +4721,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
             >
               {foeTally || shownRound(turnSlip, foeNote)}
             </p>
-            <div role="group" aria-label="Battle actions" className="flex min-h-11 w-full flex-row flex-wrap items-center gap-1.5 min-[360px]:gap-2 md:flex-col md:items-stretch">
+            {/* While a bear is picked up, a phone's row gives the log's place, a
+                Rally's and Concede's to what the bear can do: Cancel, its own
+                move when it has one to press, and End Turn, on one line. */}
+            <div role="group" aria-label="Battle actions" className={`flex min-h-11 w-full flex-row items-center gap-1.5 min-[360px]:gap-2 md:flex-col md:items-stretch ${pickedMove ? '' : 'flex-wrap'}`}>
               <button
                 type="button"
-                className={`${ACTION} btn-glass order-1 w-11 !px-0 md:hidden ${targetingMode && !logOpen ? 'hidden' : ''}`}
+                className={`${ACTION} btn-glass order-1 w-11 !px-0 md:hidden ${holding && !logOpen ? 'hidden' : ''}`}
                 aria-expanded={logOpen}
                 aria-controls="battle-log-phone"
                 aria-label={logOpen ? 'Hide battle log' : 'Battle log'}
@@ -4689,18 +4759,29 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   <span className="sr-only sm:not-sr-only">{hurryWords}</span>
                 </button>
               )}
-              {targetingMode && (
+              {pickedMove && (
+                <MoveButton
+                  bear={liveAttacker}
+                  move={pickedMove}
+                  title={moveRules(pickedMove)}
+                  ready={movable.has(liveAttacker.instanceId)}
+                  primary={!targetingMode}
+                  className={`${ACTION} order-5 md:order-none`}
+                  onPress={(e) => pressMove(liveAttacker, e)}
+                />
+              )}
+              {holding && (
                 <button
                   type="button"
                   data-coach-id="cancel"
-                  className={`${ACTION} btn-glass order-2 min-w-11 !px-3 md:order-none md:!px-4`}
+                  className={`${ACTION} btn-glass order-2 min-w-11 shrink-0 !px-3 md:order-none md:!px-4`}
                   onClick={(e) => {
                     if (viaKeys(e) && selectedCard) refocusRef.current = { kind: 'select', id: selectedCard.instanceId };
                     cancelTargeting();
                   }}
                 >
                   <X className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="max-[359px]:sr-only">Cancel</span>
+                  <span className={pickedMove ? 'max-md:sr-only' : 'max-[359px]:sr-only'}>Cancel</span>
                 </button>
               )}
               {/* Below md the way out of things stands at the left and the
@@ -4715,7 +4796,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                 <button
                   type="button"
                   data-coach-id="rally"
-                  className={`${ACTION} btn-brass foil relative order-5 !px-3 md:order-none md:!px-4 ${targetingMode ? 'max-md:hidden' : ''}`}
+                  className={`${ACTION} btn-brass foil relative order-5 !px-3 md:order-none md:!px-4 ${holding ? 'max-md:hidden' : ''}`}
                   onClick={(e) => {
                     if (viaKeys(e)) refocusRef.current = { kind: 'turn' };
                     rally();
@@ -4759,7 +4840,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   ref={endTurnRef}
                   type="button"
                   data-coach-id="end"
-                  className={`${ACTION} order-6 min-w-[7rem] !px-3 max-[359px]:min-w-0 md:order-none md:!h-14 md:!text-lg ${outOfMoves ? 'btn-brass end-turn-ready' : 'btn-glass'}`}
+                  className={`${ACTION} order-6 min-w-[7rem] shrink-0 !px-3 max-[359px]:min-w-0 md:order-none md:!h-14 md:!text-lg ${outOfMoves ? 'btn-brass end-turn-ready' : 'btn-glass'}`}
                   data-out-of-moves={outOfMoves ? '' : undefined}
                   onClick={endTurn}
                 >
@@ -4770,7 +4851,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                 <button
                   type="button"
                   title="Concede"
-                  className={`${ACTION} btn-glass order-2 min-w-11 !px-3 text-xs text-plush-300 hover:text-white sm:!px-4 md:order-none md:mt-1 ${targetingMode ? 'max-md:hidden' : ''}`}
+                  className={`${ACTION} btn-glass order-2 min-w-11 !px-3 text-xs text-plush-300 hover:text-white sm:!px-4 md:order-none md:mt-1 ${holding ? 'max-md:hidden' : ''}`}
                   onClick={concedeGame}
                 >
                   <Flag className="h-3.5 w-3.5" aria-hidden="true" />
@@ -4799,6 +4880,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               foes: opponentField,
               foeHealth: opponentHealth,
               bonus: houseRule.damage || 0,
+              press: movable.size > 0 ? coachPress(moveTable) : null,
+              heldId: liveAttacker?.instanceId ?? null,
               attacker: targetingMode ? liveAttacker : null,
               raisedId,
             }}
@@ -4895,6 +4978,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                         cosmeticBorder={cosmeticBorder}
                         lift={false}
                         costDelta={cost - card.cost}
+                        move={moveFace(card, { playing: true })}
                         hideName={index < playerHand.length - 1 && handFit.step < 88}
                         artLoading="eager"
                         {...sharperArt(handFit.zoom)}
@@ -4914,7 +4998,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     )}
                     {/* What the dimming says, too: pressed now, it is refused. */}
                     <CardWords id={`desc-hand-${card.instanceId}`} card={card} press={press}>
-                      {`${describeCard(card, { cost })}${playable && !affordable ? ' Not enough energy.' : ''}`}
+                      {`${describeCard(card, { cost, move: describeMove(card, { playing: true }) })}${playable && !affordable ? ' Not enough energy.' : ''}`}
                     </CardWords>
                     {raised && playable && (
                       <RaisedHint>{affordable ? 'Tap again to play' : `Needs ${cost} energy`}</RaisedHint>

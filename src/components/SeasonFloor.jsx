@@ -4,6 +4,7 @@ import { ALL_CARDS, useGameStore } from '@/stores/gameStore';
 import { useSeasonClock, useSeasonSnapshot } from '@/hooks/useSeasonSnapshot';
 import { countdownMs, formatCountdown } from '@/lib/seasons';
 import { abilityLabel } from '@/lib/abilities';
+import { moveFor } from '@/lib/moves';
 import { DOOR_KICKER, peekLine } from '@/lib/seasonDoorCopy';
 import {
   FLOOR_KICKER, closesLine, floorClock, floorPacks, floorProgress, ownedOf,
@@ -174,12 +175,14 @@ const SeasonFloor = ({ season, comingSoon }) => {
           {ids.map((id) => {
             const card = ALL_CARDS.find((row) => row.id === id);
             if (!card) return null;
+            const move = moveFor(card);
             return (
               <li key={id} className="flex flex-wrap items-baseline justify-between gap-2 text-sm text-plush-100">
                 <span className="font-semibold text-white">{card.name}</span>
                 <span className="text-plush-300">
                   {card.rarity} · {card.cost} cost · {card.attack}/{card.defense}
                   {card.ability && card.ability !== 'none' ? ` · ${abilityLabel(card.ability)}` : ''}
+                  {move ? ` · ${move.name}` : ''}
                 </span>
               </li>
             );

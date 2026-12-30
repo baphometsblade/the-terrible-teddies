@@ -1,8 +1,8 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import RapSheets, { DRAWERS, sheetsInDeck } from './RapSheets';
-import { ABILITY_SHEETS } from './Tutorial';
+import RapSheets, { ALSO, DRAWERS, sheetsInDeck } from './RapSheets';
+import { ABILITY_SHEETS, TUTORIAL_STEPS } from './Tutorial';
 import { ALL_CARDS, FRESH_START, useGameStore } from '@/stores/gameStore';
 import { ABILITY_LABELS, ABILITY_RULES } from '@/lib/abilities';
 
@@ -89,6 +89,16 @@ describe('the ability page', () => {
     await act(async () => { tab('Yours').click(); });
     expect(shown()).toEqual([]);
     expect(container.textContent).toMatch(/nothing on file/i);
+  });
+
+  it('says in every drawer where the moves are, and they are there', async () => {
+    await open(FRESH_START.cardIds);
+    for (const label of ['Yours', ...DRAWERS.map((d) => d.label)]) {
+      await act(async () => { tab(label).click(); });
+      expect(container.textContent, label).toContain(ALSO);
+    }
+    expect(ALSO).toMatch(/next page/);
+    expect(TUTORIAL_STEPS[TUTORIAL_STEPS.findIndex((step) => step.sheets) + 1].moves).toBe(true);
   });
 
   it('counts two copies of one bear once, and takes a deck it cannot read', () => {

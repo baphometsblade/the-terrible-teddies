@@ -37,6 +37,7 @@ on:
       # redeploys nothing. src/utils/deployScripts.test.js walks the functions'
       # imports and fails, naming each file, when one is missing from this list.
       - "src/components/GameBoard/turn.js"
+      - "src/data/bearMoves.js"
       - "src/data/cardRarity.js"
       - "src/data/cardRegistry.js"
       - "src/data/chuckCrew.js"
@@ -69,6 +70,9 @@ on:
       - "src/lib/ladderDeal.js"
       - "src/lib/loginStreak.js"
       - "src/lib/matchNight.js"
+      - "src/lib/moveStats.js"
+      - "src/lib/moveWords.js"
+      - "src/lib/moves.js"
       - "src/lib/mulligan.js"
       - "src/lib/pvp/authority.js"
       - "src/lib/pvp/decks.js"

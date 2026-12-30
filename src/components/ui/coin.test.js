@@ -91,4 +91,14 @@ describe('the boot path', () => {
     expect([...door].map(rel)).not.toContain(chrome);
     expect([...game].map(rel)).not.toContain(chrome);
   });
+
+  // Every bear's move, its rules and its joke: the cards on the menu print none of
+  // it, so whoever draws a move hands TeddyCard and MoveMark the words.
+  it('leaves the book of moves to the lazy screens', () => {
+    const files = [...door, ...game].map(rel);
+    for (const file of ['data/bearMoves.js', 'lib/moves.js', 'lib/moveStats.js', 'lib/moveWords.js']) {
+      expect(fs.existsSync(path.join(SRC, file)), file).toBe(true);
+      expect(files).not.toContain(path.normalize(file));
+    }
+  });
 });

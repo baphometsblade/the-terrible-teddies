@@ -77,9 +77,11 @@ export const canRally = ({ momentum, field }) =>
   momentum >= MOMENTUM_MAX && field.some((c) => c.type === 'action');
 
 // Does the player have a move left this turn? A ready attacker, a card worth
-// playing, or a Rally. When the answer is no, End Turn becomes the board's
+// playing, a bear whose own move can be pressed (`moves`, how many the caller
+// counted with readyMoves), or a Rally. When the answer is no, End Turn becomes the board's
 // primary action (Hearthstone's "no moves left").
 export const hasMoveLeft = (state) =>
   state.field.some(canAttack)
   || state.hand.some((card) => isUsefulPlay(card, state))
+  || (state.moves || 0) > 0
   || canRally(state);

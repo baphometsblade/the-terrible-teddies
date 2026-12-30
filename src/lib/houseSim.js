@@ -15,6 +15,7 @@ import { canRally, cardWouldDoSomething, MAX_FIELD_SIZE } from '../components/Ga
 import { rewardCatalog } from './houseCards.js';
 import { lookupCards, prepareHouseDeal } from './houseDeal.js';
 import { applyHouseIntent, createHouseFight, HOUSE_MAX_ACTIONS, HOUSE_MAX_TURNS } from './houseBattle.js';
+import { bestPress, readyMoves } from './moves.js';
 
 /** The deck a brand-new save has equipped. gameStore's initial currentDeck. */
 export const STARTER_DECK_IDS = Object.freeze([1, 2, 3, 4, 5, 6, 30, 40, 41, 42]);
@@ -152,6 +153,24 @@ function attackCompetent(state) {
   return { t: 'attack', a: attacker.instanceId, g: target.instanceId };
 }
 
+// A bear's own move. A new player presses the first button still lit once the
+// card is down and the bears have swung, whatever it does. A player who knows
+// the game presses the one that helps most, with the energy the next card does
+// not need, and before the swings, since half of them are about the swing.
+function pressNew(state) {
+  const [card] = readyMoves({ me: state.player, foe: state.opponent });
+  return card ? { t: 'move', i: card.instanceId } : null;
+}
+
+function moveCompetent(state) {
+  const { player, opponent } = state;
+  const next = playCompetent(state);
+  const card = next && player.hand.find((row) => row.instanceId === next.i);
+  const energy = player.energy - (card ? effectiveCost(card, player.field) : 0);
+  const press = bestPress({ me: { ...player, energy }, foe: opponent });
+  return press ? { t: 'move', i: press.fired[0].id } : null;
+}
+
 function playedThisTurn(state) {
   const actions = state.actions;
   for (let i = actions.length - 1; i >= 0; i -= 1) {
@@ -169,17 +188,19 @@ function intentFor(state, policy) {
   }
   if (state.phase !== 'main') return { t: 'end' };
   if (policy === 'competent' && canRally(state.player)) return { t: 'rally' };
+  const move = policy === 'competent' ? moveCompetent(state) : null;
+  if (move) return move;
   const attack = policy === 'competent' ? attackCompetent(state) : attackNew(state);
   if (attack) return attack;
   // One card, then End Turn. Spending the whole bar is a lesson, not a habit.
-  if (policy === 'new' && playedThisTurn(state)) return { t: 'end' };
+  if (policy === 'new' && playedThisTurn(state)) return pressNew(state) || { t: 'end' };
   const play = policy === 'competent' ? playCompetent(state) : playNew(state);
   if (play) return play;
-  return { t: 'end' };
+  return (policy === 'new' && pressNew(state)) || { t: 'end' };
 }
 
 // What Chuck can do with a turn. None of these is a complete pass.
-const FOE_MOVES = new Set(['play', 'special', 'spent', 'hit', 'face', 'trap']);
+const FOE_MOVES = new Set(['play', 'special', 'spent', 'hit', 'face', 'trap', 'move']);
 
 /**
  * One seeded fight. `engine` is the locked-deal version; omit it and the

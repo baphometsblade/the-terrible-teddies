@@ -3,10 +3,13 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowLeftRight, ArrowUpDown, Check, ChevronDown, Eraser, FolderOpen, Layers, Save, Ticket, Trash2, TriangleAlert, Undo2, Wand2, X, Zap } from 'lucide-react';
 import TeddyCard, { ArtOrEmoji } from './TeddyCard';
 import FlavorLine from './FlavorLine';
+import { MoveIcon } from './MoveMark';
+import MoveNote from './MoveNote';
 import { BrassCoin, Medallion, DialogClose } from '@/components/ui/game-chrome';
 import { useToast } from "@/components/ui/use-toast";
 import { useGameStore, ALL_CARDS } from '../stores/gameStore';
 import { pressable } from '@/lib/a11y';
+import { describeCard } from '@/lib/abilities';
 import { FOCUS_OUTLINE, FOCUS_RING } from '@/lib/focus';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { useDialog } from '@/hooks/useDialog';
@@ -21,6 +24,7 @@ import {
 } from '@/lib/deckTools';
 import { CLEARANCE, isKeyboardFocus, revealBetween } from '@/lib/keepClear';
 import { DOUBLE_PRESS_MS, ignoreKeyRepeat } from '@/lib/keyRepeat';
+import { describeMove, moveFace } from '@/lib/moveWords';
 import { isCardAvailable } from '@/lib/seasons';
 
 import { RARITY, RARITY_METAL } from '@/lib/rarity';
@@ -35,6 +39,11 @@ import { readSort, writeSort } from './deck/deckSort';
 
 // How many steps back Undo goes.
 const HISTORY_MAX = 30;
+
+// Every card in words: what a pool tile adds, which its own name ("Add X to
+// deck") does not say. Worked out once, not for a shelf of cards on each
+// keystroke of the search.
+const IN_WORDS = new Map(ALL_CARDS.map((card) => [card.id, describeCard(card, { cost: card.cost, move: describeMove(card) })]));
 
 // The editor's deck: the card objects for a list of ids, each with an id of
 // its own so two copies are two rows.
@@ -240,8 +249,8 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
   // The slot the last added card filled, and a count that replays its glow
   // (never reused, so every add is a fresh key).
   const [pulse, setPulse] = useState(null);
-  // The deck rows whose flavor line is open (by deckId: each row its own
-  // disclosure). A row that leaves takes its flag with it, and a deck loaded
+  // The deck rows whose move and flavor line are open (by deckId: each row its
+  // own disclosure). A row that leaves takes its flag with it, and a deck loaded
   // over it names its rows by card and place, so a flag left behind could only
   // open the same card in the same place.
   const [inspected, setInspected] = useState(() => new Set());
@@ -709,18 +718,21 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
                   const copiesInDeck = deck.filter(c => c.id === card.id).length;
                   const isMaxed = copiesInDeck >= MAX_COPIES;
                   const copiesId = `${copiesIdBase}-copies-${card.id}`;
+                  const wordsId = `${copiesIdBase}-words-${card.id}`;
                   return (
                     <div key={card.id} data-pool-cell="" className="flex flex-col items-center">
-                      {/* The copy count describes the tile, so a screen
-                          reader tabbing the grid hears "Add X to deck, 1 of 2
-                          copies in deck" rather than a bare "Add X to deck". */}
+                      {/* The copy count and the card's words describe the
+                          tile, so a screen reader tabbing the grid hears "Add X
+                          to deck, 1 of 2 copies in deck" and then what X does,
+                          rather than a bare "Add X to deck". */}
                       <div
                         className={`relative rounded-[10px] ${isMaxed ? '' : 'cursor-pointer'} ${FOCUS_RING}`}
                         {...pressable(addToDeck.bind(null, card), `Add ${card.name} to deck`, !isMaxed)}
-                        aria-describedby={copiesInDeck > 0 && !isMaxed ? copiesId : undefined}
+                        aria-describedby={isMaxed ? undefined : copiesInDeck > 0 ? `${copiesId} ${wordsId}` : wordsId}
                       >
-                        <TeddyCard teddy={card} isDisabled={isMaxed} cosmeticBorder={cosmeticBorder} artVariant={artVariant} />
+                        <TeddyCard teddy={card} isDisabled={isMaxed} cosmeticBorder={cosmeticBorder} artVariant={artVariant} move={moveFace(card)} />
                       </div>
+                      <span id={wordsId} hidden>{IN_WORDS.get(card.id)}</span>
                       {/* Copies in the deck, one lit segment per copy — under
                           the card, where it can never cover the cost coin. */}
                       <div className="mt-2 flex h-3 items-center gap-1">
@@ -912,6 +924,8 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
                 {deck.map((card) => {
                   const open = inspected.has(card.deckId);
                   const flavorId = `${copiesIdBase}-flavor-${card.deckId}`;
+                  const moveId = `${copiesIdBase}-move-${card.deckId}`;
+                  const move = moveFace(card);
                   return (
                     <motion.div
                       key={card.deckId}
@@ -932,20 +946,32 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
                           <ArtOrEmoji teddy={card} emojiClassName="text-sm" imgClassName="absolute inset-0 h-full w-full object-cover" />
                         </span>
                         {/* The Deck Builder has no card page, so a deck card's
-                            name opens its flavor line under it: the card's
-                            joke, as the Collection and the pack reveal draw
-                            it. 44px tall like the row's X, with the same inset
-                            ring (the row clips); the chevron says it opens. */}
+                            name opens its move and its flavor line under it, as
+                            the Collection and the pack reveal draw them. A
+                            bear's move is named under its own name, in the room
+                            the 44px left, and described in full to a screen
+                            reader. 44px tall like the row's X, with the same
+                            inset ring (the row clips); the chevron says it
+                            opens. */}
                         <button
                           type="button"
                           onClick={() => toggleInspected(card.deckId)}
                           aria-expanded={open}
                           aria-controls={open ? flavorId : undefined}
-                          aria-label={`Flavor line for ${card.name}`}
+                          aria-label={`${move ? 'Move and flavor line' : 'Flavor line'} for ${card.name}`}
+                          aria-describedby={move ? moveId : undefined}
                           data-flavor-toggle=""
                           className="flex h-11 min-w-0 flex-1 items-center gap-1.5 rounded-lg text-left max-[359px]:gap-1 text-sm font-semibold text-plush-100 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brass-300"
                         >
-                          <span className="min-w-0 truncate">{card.name}</span>
+                          <span className="min-w-0">
+                            <span data-row-name="" className="block truncate leading-tight">{card.name}</span>
+                            {move && (
+                              <span data-row-move={move.kind} className="mt-px flex items-center gap-1 text-[0.6875rem] leading-tight text-brass-200">
+                                <MoveIcon kind={move.kind} className="h-[1em] w-[1em] shrink-0" />
+                                <span className="truncate">{move.name}</span>
+                              </span>
+                            )}
+                          </span>
                           <ChevronDown
                             aria-hidden="true"
                             className={`h-5 w-5 shrink-0 text-plush-200 transition-transform motion-reduce:transition-none [[data-motion=off]_&]:transition-none ${open ? 'rotate-180' : ''}`}
@@ -969,9 +995,13 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
                             : <X aria-hidden="true" className="h-4 w-4" strokeWidth={2.4} />}
                         </button>
                       </div>
+                      {move && <span id={moveId} hidden>{describeMove(card)}</span>}
                       {open && (
-                        <div id={flavorId} data-flavor-panel="" className="mb-2.5 ml-3.5 mr-3 mt-0.5 border-l-2 border-brass-400/60 py-0.5 pl-2.5">
-                          <FlavorLine card={card} />
+                        <div id={flavorId} className="mb-2.5 ml-3.5 mr-3 mt-0.5 space-y-2">
+                          <MoveNote card={card} className="text-sm" />
+                          <div data-flavor-panel="" className="border-l-2 border-brass-400/60 py-0.5 pl-2.5">
+                            <FlavorLine card={card} />
+                          </div>
                         </div>
                       )}
                     </motion.div>

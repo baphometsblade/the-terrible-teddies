@@ -6,6 +6,8 @@ import { latestFunction } from '@/lib/migrationSql';
 import { rallyField } from '@/utils/battleUtils';
 import { MOMENTUM_MAX } from '@/components/GameBoard/turn';
 import { TAUNTS } from '@/lib/social/taunts';
+import { BEAR_MOVES } from '@/data/bearMoves';
+import { moveRules } from '@/lib/moveWords';
 import * as lines from './pubLines';
 
 const {
@@ -50,7 +52,20 @@ describe('every line fits its slot', () => {
     for (const canPlay of [true, false]) {
       for (const canSwing of [true, false]) fits([promptFor({ canPlay, canSwing })], 44);
     }
-    fits([promptFor({ aiming: 'X', narrow: true }), promptFor({ aiming: 'X', faceOpen: true, narrow: true })], 24);
+    for (const canPlay of [true, false]) {
+      for (const canSwing of [true, false]) fits([promptFor({ canPlay, canSwing, canPress: true })], 44);
+    }
+    fits([
+      promptFor({ aiming: 'X', narrow: true }), promptFor({ aiming: 'X', faceOpen: true, narrow: true }), promptFor({ move: 'X', narrow: true }),
+    ], 24);
+  });
+
+  // Three lines of 12px between the clock and the X at 360, where a line is about
+  // twenty letters. Under that the strip says where the move is instead.
+  it('and so does every move that is pressed', () => {
+    const pressed = Object.values(BEAR_MOVES).filter((move) => move.cost);
+    expect(pressed.length).toBeGreaterThan(30);
+    fits(pressed.map((move) => promptFor({ move: moveRules(move) })), 52);
   });
 
   it('on a button', () => {

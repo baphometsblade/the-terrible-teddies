@@ -3,10 +3,13 @@ import { SkipBack, SkipForward } from 'lucide-react';
 import { useDialog } from '@/hooks/useDialog';
 import TeddyCard from '@/components/TeddyCard';
 import { DialogClose } from '@/components/ui/game-chrome';
+import { newLines } from '@/components/pub/pubTable';
+import { BEAR_MOVES } from '@/data/bearMoves';
 import { comboLine } from '@/lib/comboTalk';
 import { spokenBarLog } from '@/lib/barService';
 import { describeCard } from '@/lib/abilities';
 import { FOCUS_OUTLINE } from '@/lib/focus';
+import { describeMove, moveFace } from '@/lib/moveWords';
 import { tauntLine } from '@/lib/social/taunts';
 import { playLog } from '@/lib/replay/codec';
 import { filmHouseLog } from '@/lib/replay/houseFilm';
@@ -14,6 +17,7 @@ import { loadReplay, shareReplay, starReplay, unshareReplay } from '@/lib/replay
 import { PUBLIC_ORIGIN } from '@/lib/social/ladder';
 import { copyText } from '@/lib/social/victoryCard';
 import { trackProduct } from '@/lib/productEvents';
+import { attackAuraNote, effectiveAttack } from '@/utils/battleUtils';
 
 const btn = `inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl px-3 font-display font-bold disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS_OUTLINE}`;
 
@@ -60,10 +64,27 @@ const STOPPED = 'Not shared any more. The old link is dead.';
 const STOPPED_UNSTARRED = `${STOPPED} The bar will let the night go once newer ones push it out. Star it to keep it.`;
 const COULD_NOT_STOP = 'The bar could not stop that share.';
 
+const ofAMove = (line) => Object.values(BEAR_MOVES).some(({ name }) => line.includes(`: ${name}. `));
+
+// A Pub Brawl tape is one frame a press, and the line under it is the last
+// thing the press did. With moves on the table that would be a bear's answer
+// and never the swing it answered, so each move is a beat of its own, after
+// whatever came before it. The table is the press's own on all of them: the
+// tape keeps none in between. A tape with no moves in it comes back as it was.
+function oneMoveABeat(frames) {
+  return frames.flatMap((frame, index) => {
+    const lines = index > 0 && frame.rules?.moves ? newLines(frames[index - 1].log, frame.log) : [];
+    if (!lines.some(ofAMove)) return [frame];
+    const said = lines.filter((line, at) => at === lines.length - 1 || ofAMove(line) || ofAMove(lines[at + 1]));
+    return said.map((line) => ({ ...frame, caption: spokenBarLog(line) }));
+  });
+}
+
 function calloutFor(frames, index) {
   const frame = frames[index];
   if (!frame) return '';
-  // A house night says its own (houseFilm.js), one line a beat.
+  // A house night says its own (houseFilm.js), one line a beat, and so does a
+  // press that set off a move (above).
   if (typeof frame.caption === 'string') return frame.caption;
   // Either seat can have poured, so the line may not say "for you".
   const line = spokenBarLog(frame.log?.[frame.log.length - 1]);
@@ -83,6 +104,15 @@ function calloutFor(frames, index) {
   }
   return line;
 }
+
+// The line has the height of three rows of text on a phone, filled or not. A
+// move that takes the whole table names every bear it hit, so a long line is set
+// smaller, four or five rows in the same height, rather than push the cards
+// apart. The steps are from wrapping every line of 500 fights at 320.
+const lineSize = (line) => {
+  if (line.length > 150) return 'text-[0.6875rem] leading-[0.75rem] md:text-xs';
+  return line.length > 90 ? 'text-xs leading-[0.9375rem] md:text-sm' : 'text-sm';
+};
 
 // The three rows of cards share the height the screen has left once the heading,
 // the names, the line and the controls have theirs, so a night is watched with
@@ -119,23 +149,37 @@ function rowZoom(root) {
 
 // One line of cards, always: they overlap when there are more than fit (the
 // last one whole), so a beat that deals or plays a card never makes the table
-// taller. Each card is said once, in words, and its face is for the eye.
-function Row({ cards, zoom, side }) {
+// taller. Each card is said once, in words, and its face is for the eye. A bear
+// on the table has the attack it hits for there, as on the battle board, or a
+// line would say 5 beside a badge that says 3. Its move shows where the night
+// was dealt with them, and nowhere else.
+function Row({ cards, zoom, side, health }) {
   return (
     <ul data-row={side} className="flex h-36 justify-center gap-1.5 sm:gap-2" style={{ zoom }}>
-      {cards.map((card) => (
-        <li key={card.instanceId} className="isolate w-24 min-w-0 last:shrink-0">
-          <span className="sr-only">{`${card.name}. ${describeCard(card)}`}</span>
-          <div aria-hidden="true" className="w-24">
-            <TeddyCard
-              teddy={{ ...card, rarity: card.rarity || 'common' }}
-              variant="board"
-              zoom={zoom}
-              nameless={zoom < NAMELESS_BELOW}
-            />
-          </div>
-        </li>
-      ))}
+      {cards.map((card) => {
+        const stands = side !== 'hand' && card.type === 'action';
+        const attack = stands ? effectiveAttack(card, cards, { health }) : card.attack;
+        const aura = stands ? attackAuraNote(card, cards, { health }) : '';
+        const move = moveFace(card, { playing: true });
+        return (
+          <li key={card.instanceId} className="isolate w-24 min-w-0 last:shrink-0">
+            <span className="sr-only">
+              {`${card.name}. ${describeCard(card, { attack, aura, move: describeMove(card, { playing: true }) })}`}
+            </span>
+            <div aria-hidden="true" className="w-24">
+              <TeddyCard
+                teddy={{ ...card, rarity: card.rarity || 'common' }}
+                variant="board"
+                attackDelta={stands ? attack - card.attack : 0}
+                raisedNote={aura || undefined}
+                move={move && { ...move, state: card.moveUsed ? 'spent' : null }}
+                zoom={zoom}
+                nameless={zoom < NAMELESS_BELOW}
+              />
+            </div>
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -206,7 +250,9 @@ const ReplayPlayer = ({ target, onClose }) => {
 
   const walked = useMemo(() => {
     if (!log) return null;
-    return log.walk === 'house' ? filmHouseLog(log) : playLog(log);
+    if (log.walk === 'house') return filmHouseLog(log);
+    const played = playLog(log);
+    return played.ok ? { ...played, frames: oneMoveABeat(played.frames) } : played;
   }, [log]);
   const frames = walked?.ok ? walked.frames : [];
   const frame = frames[index];
@@ -215,6 +261,7 @@ const ReplayPlayer = ({ target, onClose }) => {
   const still = last === 0;
   const beats = last + 1;
   const beat = Math.min(index, last) + 1;
+  const line = calloutFor(frames, index);
 
   useEffect(() => {
     if (!playing || still) return undefined;
@@ -279,11 +326,11 @@ const ReplayPlayer = ({ target, onClose }) => {
       {frame && (
         <div className="felt-table mt-4 rounded-2xl p-2 sm:p-4">
           <SeatLine seat={frame.seats.b} />
-          <Row cards={frame.seats.b.field} zoom={zoom} side="b" />
+          <Row cards={frame.seats.b.field} zoom={zoom} side="b" health={frame.seats.b.health} />
           {/* The longest line's room on a phone, whether or not it is filled: a
               beat that says nothing does not fold the table up. */}
-          <p data-caption="" className="my-2 grid min-h-[3.75rem] place-items-center text-center text-sm text-brass-200 sm:min-h-10" role="status">{calloutFor(frames, index)}</p>
-          <Row cards={frame.seats.a.field} zoom={zoom} side="a" />
+          <p data-caption="" className={`my-2 grid min-h-[3.75rem] place-items-center text-center text-brass-200 sm:min-h-10 ${lineSize(line)}`} role="status">{line}</p>
+          <Row cards={frame.seats.a.field} zoom={zoom} side="a" health={frame.seats.a.health} />
           <SeatLine seat={frame.seats.a} />
           <div className="mt-3">
             <Row cards={frame.seats.a.hand} zoom={zoom} side="hand" />

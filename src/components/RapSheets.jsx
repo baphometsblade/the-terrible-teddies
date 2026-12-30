@@ -35,6 +35,9 @@ const MINE = {
   empty: 'Nothing on file. A clean deck, which nobody here will believe.',
 };
 
+// A move is one bear's alone, so there is no filing them here by the drawer.
+export const ALSO = 'Every bear has a move of its own as well. The next page explains them, and the Collection has every one you can own.';
+
 const cardById = new Map(ALL_CARDS.map((card) => [String(card.id), card]));
 
 /** The abilities in this deck, in deck order, each with the bears that have it. */
@@ -103,6 +106,7 @@ const RapSheets = ({ sheets }) => {
       <ul className="grid gap-2 sm:grid-cols-2">
         {keys.map((key) => <Sheet key={key} sheet={byKey.get(key)} bears={open ? null : mine.get(key)} />)}
       </ul>
+      <p className="mt-3 text-center text-xs leading-snug text-plush-200">{ALSO}</p>
     </div>
   );
 };

@@ -4,7 +4,7 @@
 import { expect, REF, SLOW, stubSupabase } from './session.js';
 import { DOOR_KEY, doorRecord } from '../../src/lib/door.js';
 import { CONSENT_KEY, consentRecord } from '../../src/lib/consent.js';
-import { createMatch, projectFor, stateHash } from '../../src/lib/combat/engine.js';
+import { createMatch, matchRules, projectFor, stateHash } from '../../src/lib/combat/engine.js';
 import { acceptAction, freshMatch } from '../../src/lib/pvp/authority.js';
 import { cardsFor } from '../../src/lib/pvp/decks.js';
 
@@ -43,8 +43,10 @@ function sessionFor(id, email) {
 /**
  * @param {number} turnMs how long a turn is given
  * @param {number} seed what the decks are shuffled by
+ * @param {boolean} moves whether the bears have moves of their own, as every
+ *   match has that the server deals now
  */
-export function room({ turnMs = 60_000, seed = 9 } = {}) {
+export function room({ turnMs = 60_000, seed = 9, moves: ownMoves = false } = {}) {
   const queue = [];
   const invites = new Map();
   let match = null;
@@ -72,7 +74,7 @@ export function room({ turnMs = 60_000, seed = 9 } = {}) {
   const open = (a, b, kind = 'ladder') => {
     const setup = {
       seed, deckA: cardsFor(a.deck), deckB: cardsFor(b.deck), nameA: 'QA Bear', nameB: 'Rival Bear',
-      rules: { id: 'standard', hp: 0, energy: 0, damage: 0 }, first: 'a',
+      rules: ownMoves ? matchRules(null) : { id: 'standard', hp: 0, energy: 0, damage: 0 }, first: 'a',
     };
     match = {
       id: MATCH,

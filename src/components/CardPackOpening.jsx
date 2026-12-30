@@ -22,6 +22,7 @@ import {
 import { packCeremonyLine } from '@/lib/packCeremony';
 import PullShare from './PullShare';
 import { RARITY, RARITY_ORDER } from '@/lib/rarity';
+import { describeMove, moveFace } from '@/lib/moveWords';
 import { revealOrder, waveRanges, tableLayout } from '@/lib/packReveal';
 import { nextCoinPack, nextGemPack, nextPassPack, nextDailyPack, nextNightlyPack } from '@/lib/packSources';
 import { openAllowed } from '@/lib/packEconomy';
@@ -1186,6 +1187,7 @@ export const RevealCard = ({ card, index, order, revealed, charging, ready, sett
   const r = RARITY[card.rarity];
   const rank = RARITY_ORDER.indexOf(card.rarity);
   const tease = !revealed && rank >= RARE ? TEASE[card.rarity] : null;
+  const move = revealed ? describeMove(card) : '';
   return (
     <motion.div
       initial={settled ? false : { opacity: 0, y: -40, scale: 0.7 }}
@@ -1232,7 +1234,7 @@ export const RevealCard = ({ card, index, order, revealed, charging, ready, sett
             </div>
             {revealed && (
               <div className="absolute inset-0 [backface-visibility:hidden] [-webkit-backface-visibility:hidden]">
-                <TeddyCard teddy={card} artLoading="eager" />
+                <TeddyCard teddy={card} artLoading="eager" move={moveFace(card)} />
               </div>
             )}
           </motion.div>
@@ -1250,6 +1252,8 @@ export const RevealCard = ({ card, index, order, revealed, charging, ready, sett
           />
         )}
         {!revealed && !ready && <span className="sr-only">Face-down card</span>}
+        {/* The face has room for the move's name alone. */}
+        {move && <span data-move-words="" className="sr-only">{move}</span>}
         {revealed && card.isNew && (
           <motion.div
             initial={settled ? false : { scale: 0, opacity: 0 }}

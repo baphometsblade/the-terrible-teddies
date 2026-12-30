@@ -60,7 +60,7 @@ vi.mock('./pub/pubBook', () => ({ takeMatch: () => true }));
 
 import { cardsFor } from '@/lib/pvp/decks';
 import { GIVE_UP_MS } from '@/lib/pvp/client';
-import { applyIntent, createMatch, projectFor } from '@/lib/combat/engine';
+import { applyIntent, createMatch, matchRules, projectFor } from '@/lib/combat/engine';
 import PubBrawl from './PubBrawl';
 import { INVITE, QUEUE_LOST, QUEUE_STUCK, TABLE } from './pub/pubLines';
 
@@ -68,10 +68,10 @@ const DECK = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const CODE = '0a1b2c3d4e';
 
 /** A real match, seen from the first seat, as the functions send it. */
-const table = ({ id = 'm-1', kept = true } = {}) => {
+const table = ({ id = 'm-1', kept = true, deal = {} } = {}) => {
   let state = createMatch({
     seed: 9, deckA: cardsFor(DECK), deckB: cardsFor(DECK), nameA: 'Fresh Meat', nameB: 'DreadBear',
-    rules: { id: 'standard', hp: 0, energy: 0, damage: 0 }, first: 'a',
+    rules: { id: 'standard', hp: 0, energy: 0, damage: 0 }, first: 'a', ...deal,
   });
   const move = (seat, intent) => {
     const next = applyIntent(state, { seat, intent });
@@ -301,6 +301,31 @@ describe('PubBrawl layout', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // The first bear in this deck with a move to press is Fluffy, the third card.
+  it('asks the bar for a bear\'s own move, and says itself why one is shut', async () => {
+    const game = table({ deal: { rules: matchRules({ id: 'standard', hp: 0, energy: 6, damage: 0 }), preserveOrder: true } });
+    game.move('a', { type: 'play', instanceId: 'a-3' });
+    game.move('a', { type: 'end' });
+    game.move('b', { type: 'play', instanceId: 'b-1' });
+    game.move('b', { type: 'end' });
+    await seated(game);
+    net.answer = (fn, { op, intent }) => {
+      if (op !== 'act') return null;
+      expect(game.move('a', intent).ok).toBe(true);
+      return { ok: true, view: game.view() };
+    };
+    await act(async () => { host.querySelector('[data-pub-card="a-3"] [role="button"]').click(); });
+    const button = () => host.querySelector('[data-move-button]');
+    await act(async () => { button().click(); });
+    expect(net.sent.filter((row) => row.op === 'act').map((row) => row.intent)).toEqual([{ type: 'move', instanceId: 'a-3' }]);
+    expect(host.querySelector('[role="log"]').textContent).toContain('Double or Nothing');
+    expect(host.querySelector('[data-pub-table]').textContent).not.toContain('Done for this turn.');
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 450); }); });
+    await act(async () => { button().click(); });
+    expect(host.querySelector('[data-pub-table]').textContent).toContain('Done for this turn.');
+    expect(net.sent.filter((row) => row.op === 'act')).toHaveLength(1);
   });
 
   it('gives up a place in the queue on the way out, without a question', async () => {

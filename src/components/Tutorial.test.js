@@ -145,7 +145,7 @@ describe('the tutorial quotes the turn rules the board enforces', () => {
     const energy = stepCopy('Energy');
     expect(energy).toMatch(new RegExp(`first turn gets ${energyForTurn(1)}\\b`));
     expect(energy).toMatch(new RegExp(`up to ${MAX_ENERGY}\\b`));
-    expect(stepCopy('Momentum & Rally')).toMatch(new RegExp(`gauge to ${MOMENTUM_MAX}\\b`));
+    expect(stepCopy('Violence 101')).toMatch(new RegExp(`gauge to ${MOMENTUM_MAX}\\b`));
   });
 
   it('does not teach that only big teddies block the way to Chuck', async () => {

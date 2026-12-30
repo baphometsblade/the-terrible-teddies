@@ -5,6 +5,7 @@ import { Progress } from "@/components/ui/progress";
 import { Medallion, DialogClose } from '@/components/ui/game-chrome';
 import TeddyCard from './TeddyCard';
 import FlavorLine from './FlavorLine';
+import MoveNote from './MoveNote';
 import { useGameStore, ALL_CARDS } from '../stores/gameStore';
 import { pressable } from '@/lib/a11y';
 import { FOCUS_OUTLINE, FOCUS_RING } from '@/lib/focus';
@@ -25,6 +26,8 @@ import { CLEARANCE, isKeyboardFocus, revealBetween } from '@/lib/keepClear';
 import CollectionBook from './CollectionBook';
 import { pictureCaption } from '@/data/pictureCaptions';
 import { cardMatchesQuery } from '@/lib/cardQuery';
+import { moveFor } from '@/lib/moves';
+import { moveFace } from '@/lib/moveWords';
 
 // Collection sorts and lists rarest-first.
 const RARITY_ORDER = [...RARITY_ORDER_ASC].reverse();
@@ -69,17 +72,22 @@ const RarityDot = ({ rarity, className = 'h-2 w-2' }) => (
   />
 );
 
-// One fact about a card in the detail dialog: a caption over a value, in a
-// small recessed well. `note` is a line of plain rules text under the value
-// (what an ability or an effect actually does).
-const Stat = ({ label, children, note, className = '' }) => (
+// One fact about a card in the detail dialog: a caption over what it is, in a
+// small recessed well.
+const Fact = ({ label, children, className = '' }) => (
   <div className={`rounded-xl bg-night-950/50 px-3 py-2 ring-1 ring-inset ring-white/[0.06] ${className}`}>
     <dt className="label-caps text-[10px] text-plush-300">{label}</dt>
-    <dd className="mt-0.5">
-      <span className="flex items-center gap-1 font-display text-lg font-extrabold leading-tight">{children}</span>
-      {note && <p className="mt-1 text-sm leading-snug text-plush-200">{note}</p>}
-    </dd>
+    <dd className="mt-0.5">{children}</dd>
   </div>
+);
+
+// A fact that is one value. `note` is a line of plain rules text under it (what
+// an ability or an effect actually does).
+const Stat = ({ label, children, note, className }) => (
+  <Fact label={label} className={className}>
+    <span className="flex items-center gap-1 font-display text-lg font-extrabold leading-tight">{children}</span>
+    {note && <p className="mt-1 text-sm leading-snug text-plush-200">{note}</p>}
+  </Fact>
 );
 
 // How much larger than hand size the detail view draws the card: 158x238,
@@ -163,6 +171,7 @@ export const CardDetailDialog = ({ cards, index, onIndex, onClose }) => {
 
   const ability = card.ability && card.ability !== 'none' ? card.ability : null;
   const effect = effectLabel(card);
+  const move = moveFor(card);
   return (
     <motion.div
       ref={ref}
@@ -230,6 +239,7 @@ export const CardDetailDialog = ({ cards, index, onIndex, onClose }) => {
               lift={false}
               artVariant={fullArt ? 'full' : 'thumb'}
               artLoading="eager"
+              move={moveFace(card)}
             />
             {!card.owned && (
               <div className="absolute inset-0 grid place-items-center">
@@ -252,11 +262,9 @@ export const CardDetailDialog = ({ cards, index, onIndex, onClose }) => {
           </figcaption>
         </figure>
 
+        {/* What the card does first, and the joke about the bear after it. */}
         <div className="w-full min-w-0 flex-1">
-          <FlavorLine card={card} />
-          <div className="mt-2"><VaultMark cardId={card.id} seasons={card.seasons} /></div>
-
-          <dl className="mt-4 grid grid-cols-2 gap-2">
+          <dl className="grid grid-cols-2 gap-2">
             <Stat label="Type"><span className="capitalize text-white">{card.type}</span></Stat>
             <Stat label="Cost">
               <Zap aria-hidden="true" className="h-4 w-4 text-brass-300" fill="currentColor" strokeWidth={1.5} />
@@ -280,7 +288,17 @@ export const CardDetailDialog = ({ cards, index, onIndex, onClose }) => {
                 <span className="text-cyan-300">{effect}</span>
               </Stat>
             )}
+            {/* The bear's own move, its name a step up from the rules under it,
+                as the ability's is. */}
+            {move && (
+              <Fact label="Move" className="col-span-2">
+                <MoveNote card={card} move={move} joke className="text-sm [&>p:first-child]:text-[1rem]" />
+              </Fact>
+            )}
           </dl>
+
+          <FlavorLine card={card} className="mt-4" />
+          <div className="mt-2"><VaultMark cardId={card.id} seasons={card.seasons} /></div>
 
           {!card.owned && (
             <div className="mt-4 flex items-center justify-center gap-2 rounded-xl bg-night-950/50 px-3 py-2.5 text-sm font-semibold text-plush-200 ring-1 ring-inset ring-white/10">
@@ -701,7 +719,7 @@ const TeddyCollection = ({ openBook = false }) => {
                 a lock — still recognisably the card you are hunting for. Only
                 the art: filtering the whole card took its name, cost, stats
                 and rules line below AA, on a tile that is still a control. */}
-            <TeddyCard teddy={card} dimmed={!card.owned} artVariant={artVariant} />
+            <TeddyCard teddy={card} dimmed={!card.owned} artVariant={artVariant} move={moveFace(card)} />
             {!card.owned && (
               <div className="pointer-events-none absolute inset-0 grid place-items-center">
                 <span className="grid h-9 w-9 place-items-center rounded-full bg-night-950/85 ring-1 ring-white/15 shadow-[0_6px_14px_-4px_rgba(0,0,0,0.8)]">

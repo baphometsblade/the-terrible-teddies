@@ -51,7 +51,7 @@ const press = (el) => act(() => el.click());
 // Rows on their way out are still drawn until their exit is over, so the deck
 // is read from its live count and, once settled, from its rows.
 const settle = (ms = 700) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
-const deckRows = () => [...panel().querySelectorAll('[data-flavor-toggle]')].map((el) => el.textContent);
+const deckRows = () => [...panel().querySelectorAll('[data-row-name]')].map((el) => el.textContent);
 const names = (ids) => ids.map((id) => card(id).name);
 const count = () => Number(panel().querySelector('h2').textContent.match(/\((\d+)\/10\)/)[1]);
 const note = () => panel().querySelector('[data-deck-note]')?.textContent ?? null;

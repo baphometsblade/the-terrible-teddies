@@ -4,6 +4,7 @@ import TeddyCard from '../TeddyCard';
 import { describeCard } from '@/lib/abilities';
 import { pressable } from '@/lib/a11y';
 import { ignoreKeyRepeat } from '@/lib/keyRepeat';
+import { describeMove, moveFace } from '@/lib/moveWords';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { BTN, useBox } from './pubKit';
 import { MULLIGAN, swapLabel } from './pubLines';
@@ -78,7 +79,14 @@ export default function PubMulligan({ hand, busy, plaque, notice, onDone }) {
                   style={{ zoom }}
                 >
                   <div aria-hidden="true">
-                    <TeddyCard teddy={card} lift={false} dimmed={out} artLoading="eager" artVariant={zoom > 1.1 ? 'responsive' : 'thumb'} />
+                    <TeddyCard
+                      teddy={card}
+                      lift={false}
+                      dimmed={out}
+                      move={moveFace(card, { playing: true })}
+                      artLoading="eager"
+                      artVariant={zoom > 1.1 ? 'responsive' : 'thumb'}
+                    />
                   </div>
                 </div>
                 {out && (
@@ -89,7 +97,7 @@ export default function PubMulligan({ hand, busy, plaque, notice, onDone }) {
                     </span>
                   </span>
                 )}
-                <span id={`pub-toss-${raw.instanceId}`} className="sr-only">{describeCard(card, { cost: card.cost })}</span>
+                <span id={`pub-toss-${raw.instanceId}`} className="sr-only">{describeCard(card, { cost: card.cost, move: describeMove(card, { playing: true }) })}</span>
               </li>
             );
           })}

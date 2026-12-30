@@ -65,8 +65,9 @@ vi.mock('../../utils/opponentDeck', async (importOriginal) => {
   const real = await importOriginal();
   return {
     ...real,
+    // Every copy on a table has an id of its own, as the real crew's do.
     buildOpponentDeck: (...args) => (fixedCrew.cards
-      ? { cards: fixedCrew.cards, crewName: 'the Test Crew' }
+      ? { cards: fixedCrew.cards.map((card, idx) => ({ instanceId: `o-${card.id}-${idx}`, ...card })), crewName: 'the Test Crew' }
       : real.buildOpponentDeck(...args)),
     // The deal adds this to Chuck's 30, whatever the difficulty. Read when
     // the board deals, so a test sets `opponentHp` just before it renders.
@@ -1826,7 +1827,8 @@ describe('GameBoard sit-outs', { timeout: 60_000 }, () => {
     ability: 'none', rarity: 'common', instanceId: `o-wall-${n}`,
   });
   // Hank hits for 3 and the wall has 40: what is left says how often he swung.
-  const swings = () => (40 - Number(opponentSlots()[0].textContent.match(/(\d+) of 40 HP/)[1])) / 3;
+  // Rounded down, for the 1 his own move gives back each time the wall bumps him.
+  const swings = () => Math.floor((40 - Number(opponentSlots()[0].textContent.match(/(\d+) of 40 HP/)[1])) / 3);
   let probeRoot;
   const seen = [];
 

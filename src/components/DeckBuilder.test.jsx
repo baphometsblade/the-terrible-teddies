@@ -3,6 +3,9 @@ import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import DeckBuilder from './DeckBuilder';
 import { useGameStore, ALL_CARDS } from '@/stores/gameStore';
+import { abilityLabel } from '@/lib/abilities';
+import { moveFor, moveKind } from '@/lib/moves';
+import { describeMove, moveRules, moveTag } from '@/lib/moveWords';
 
 // The Deck Builder has no card page, so a card in the deck opens its flavor
 // line under its row: the card's joke, drawn as the Collection and the pack
@@ -21,8 +24,12 @@ const render = () => {
 };
 const panel = () => host.querySelector('[data-deck-panel]');
 const toggles = () => [...panel().querySelectorAll('[data-flavor-toggle]')];
-const toggleFor = (id) => panel().querySelector(`[data-flavor-toggle][aria-label="Flavor line for ${card(id).name}"]`);
+const toggleFor = (id) => panel().querySelector(`[data-flavor-toggle][aria-label$="lavor line for ${card(id).name}"]`);
 const panels = () => [...panel().querySelectorAll('[data-flavor-panel]')];
+// What a toggle opens: the move, then the flavor line.
+const opened = (id) => document.getElementById(toggleFor(id).getAttribute('aria-controls'));
+const described = (el) => (el.getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean)
+  .map((id) => document.getElementById(id).textContent);
 
 beforeEach(() => {
   localStorage.clear();
@@ -51,9 +58,9 @@ describe("a deck card's flavor line", () => {
     const line = panels()[0].querySelector('p');
     expect(line.textContent).toBe(card(2).description);
     // The toggle says what it controls.
-    expect(toggleFor(2).getAttribute('aria-controls')).toBe(panels()[0].id);
+    expect(opened(2).contains(panels()[0])).toBe(true);
     // The row it opened under is card 2's: its name is in that row.
-    expect(panels()[0].parentElement.textContent).toContain(card(2).name);
+    expect(opened(2).parentElement.querySelector('[data-row-name]').textContent).toBe(card(2).name);
 
     act(() => toggleFor(2).click());
     expect(toggleFor(2).getAttribute('aria-expanded')).toBe('false');
@@ -103,9 +110,8 @@ describe("a deck card's flavor line", () => {
     render();
     for (const id of DECK) {
       const toggle = toggleFor(id);
-      expect(toggle.getAttribute('aria-label')).toBe(`Flavor line for ${card(id).name}`);
-      // The visible text is the card's name (label in name).
-      expect(toggle.textContent).toBe(card(id).name);
+      expect(toggle.getAttribute('aria-label')).toBe(`${card(id).type === 'action' ? 'Move and flavor line' : 'Flavor line'} for ${card(id).name}`);
+      expect(toggle.querySelector('[data-row-name]').textContent).toBe(card(id).name);
     }
   });
 
@@ -126,6 +132,63 @@ describe("a deck card's flavor line", () => {
     act(() => toggleFor(1).click());
     expect(panel().querySelector('[data-unsaved], [data-unset]')).toBeNull();
     expect(useGameStore.getState().currentDeck).toEqual(DECK);
+  });
+});
+
+// A trap and a special are in the deck too, and have no move.
+describe("a deck card's move", () => {
+  const bears = DECK.filter((id) => moveFor(card(id)));
+  const others = DECK.filter((id) => !moveFor(card(id)));
+
+  it('is named in its row, with its kind, and only for a bear', () => {
+    expect(bears.length).toBeGreaterThan(0);
+    expect(others.length).toBeGreaterThan(0);
+    render();
+    for (const id of bears) {
+      const line = toggleFor(id).querySelector('[data-row-move]');
+      expect(line.textContent).toBe(moveFor(card(id)).name);
+      expect(line.dataset.rowMove).toBe(moveKind(moveFor(card(id))));
+    }
+    for (const id of others) expect(toggleFor(id).querySelector('[data-row-move]')).toBeNull();
+  });
+
+  it('is said in full to a screen reader on the row', () => {
+    render();
+    for (const id of bears) expect(described(toggleFor(id))).toEqual([describeMove(card(id))]);
+    for (const id of others) expect(toggleFor(id).hasAttribute('aria-describedby')).toBe(false);
+  });
+
+  it('is written out above the flavor line when the row is opened', () => {
+    render();
+    const [bear] = bears;
+    const [other] = others;
+    act(() => toggleFor(bear).click());
+    const note = opened(bear).querySelector('[data-move-note]');
+    const move = moveFor(card(bear));
+    for (const words of [move.name, moveTag(move), moveRules(move)]) expect(note.textContent).toContain(words);
+    expect([...opened(bear).children]).toEqual([note, panels()[0]]);
+
+    act(() => toggleFor(other).click());
+    expect(opened(other).querySelector('[data-move-note]')).toBeNull();
+    expect(opened(other).querySelector('[data-flavor-panel] p').textContent).toBe(card(other).description);
+  });
+
+  it('is on the face of a card in the pool, and in what the tile says of it', () => {
+    render();
+    const tile = (id) => host.querySelector(`[aria-label="Add ${card(id).name} to deck"]`);
+    // One not in the deck, so nothing but the card's own words describes it.
+    const spare = ALL_CARDS.find((c) => !DECK.includes(c.id) && moveFor(c) && abilityLabel(c.ability));
+    expect(tile(spare.id).querySelector('[data-move-line]').textContent).toBe(moveFor(spare).name);
+    const [words] = described(tile(spare.id));
+    expect(words).toContain(describeMove(spare));
+    expect(words).toContain(abilityLabel(spare.ability));
+
+    // One already in the deck says how many first.
+    const [bear] = bears;
+    const [copies, itsWords] = described(tile(bear));
+    expect(copies).toMatch(/^1 of 2 /);
+    expect(itsWords).toContain(describeMove(card(bear)));
+    for (const id of others) expect(tile(id).querySelector('[data-move-line]')).toBeNull();
   });
 });
 
