@@ -163,7 +163,7 @@ to the SQL it describes. A test is the only gate for a claim a document makes:
 when a document and a table disagree, the fix goes in the same change as the test
 that would have caught it.
 
-End-to-end tests (`npm run test:e2e`, Playwright, `e2e/`; 38 specs, list them
+End-to-end tests (`npm run test:e2e`, Playwright, `e2e/`; 39 specs, list them
 with `ls e2e/*.spec.js`) boot the real app hermetically (fake session seeded in
 localStorage, the fake Supabase project and PostHog stubbed or aborted; the
 shared boot lives in `e2e/helpers/session.js`, whose context fixture also seeds
@@ -186,7 +186,8 @@ installed iPhone's status bar), `targets` (every control a finger can meet is
 between screens, the loader hand-off). The rest are named for the feature they
 exercise (`social`, `friends`, `pub-brawl`, `replay`, `nightly`, `party-door`,
 `practice`, `retention`, `season-banner`, `season-live`, `back-room`,
-`combat-feel`, `result-panel`, `card-art`, `house-rules`, `achievements`, `menu` (no hole in a row of tiles from 320 to
+`combat-feel`, `card-drag` (a hand card pulled onto the table and a bear pulled
+at a target, by mouse and by finger), `result-panel`, `card-art`, `house-rules`, `achievements`, `menu` (no hole in a row of tiles from 320 to
 1920, every line the Tonight strip can say measured at 320, each item gone once
 done), `house-reward` (a fight dealt
 from the server's ticket: the request it sends, a round told in the log and
@@ -1939,22 +1940,57 @@ focus moves to the card now in that place, the next attacker or End Turn
 
 The battle board is a fixed-height flex column (rails, table, controls,
 hand). The two card rows are fitted to the felt by measurement — `fitField`
-in GameBoard, a ResizeObserver that sets their CSS `zoom` — because
+in GameBoard, a ResizeObserver that sets their CSS `zoom` from `fitRows`
+(`GameBoard/fit.js`, pure) — because
 viewport-height breakpoints cannot see a phone's browser toolbars or the
 control row wrapping, and with them the player's row spilled onto End Turn.
 `e2e/responsive.spec.js` pins this at real phone viewport sizes. Two things
 keep the measurement honest: the board's height must stay definite (the felt
 is measured from it), and anything that can appear mid-turn — status chips,
 the targeting prompt, the controls on Chuck's turn — reserves its space, or
-the table resizes under the player's finger. The hand steps down by viewport
+the table resizes under the player's finger. `fitRows` always answers for a
+full table of three a side, whatever is on it: a row that grew with the count
+moved every other bear when one was played, killed or aimed at. The hand steps
+down by viewport
 height (`.board-zoom`). With a mouse the board keeps at least 640px and
 scrolls past that, so zooming the browser in does not shrink the cards;
 landscape phones get a "turn your phone upright" card (`.rotate-hint`).
 
+**Each side's rail is a hero** (`GameBoard/HeroPlate.jsx`, styled in
+`battleBoard.css`): a face, a name, the health bar and, for the player, the energy
+as shot glasses (`EnergyRow.jsx`). A face is a crop of a painted card, a fixed
+spot of every picture, so `src/lib/heroPortrait.js` lists the paintings that have
+one there (`FACE_ON`, each looked at); a new card is never picked until somebody
+adds it. Chuck has his own portrait, the player's is the rarest bear of the deck
+they were dealt (`captainOf`), and a ladder rival's is chosen by their name and is
+never Chuck's (`rivalFace`). A straight blow at the face is aimed at the rail:
+`[data-face-attack]` is laid over Chuck's plate only while it is a legal move, so
+picking an attacker moves nothing on the table. Chuck's lines come out of the
+rail from lg up and stand on the centre line below it. The lanes behind the rows
+(`.felt-lane`, `laneBox`) are print on the cloth, and `ClothPrint.jsx` prints the
+house's joke only where the cloth is bare.
+
+**Dragging is a second way to do what a tap does** (`GameBoard/useCardDrag.js`):
+a hand card pulled up onto the table is played, a ready bear pulled at a target
+swings, and a release anywhere else does nothing. Both go through the same
+handlers as a tap, so no rule lives in the drag. A press becomes one after
+`DRAG_SLOP` px, and the click the browser may send after it is swallowed. While a
+bear is picked or pulled, `AimThread.jsx` draws the stitch from it to what it is
+aimed at; it and `DragGhost.jsx` are aria-hidden. Look a slot up with `slots.js`,
+never a selector built from an id, and measure one with its `rectOf`: an older
+WebKit answers `getBoundingClientRect` in the zoomed element's own pixels.
+
 **Combat feedback** (floating numbers, hit shake and flash, the attacker's
-lunge, the crumple on death, the face-hit vignette, the turn banner) is driven
-by short-lived events from `pushFx` and drawn by the cards and meters
-themselves (`FieldSlot`, `HealthMeter`), which read them through `FxContext`.
+lunge, the stuffing that comes out, the crumple on death, the face-hit vignette,
+the turn banner) is driven
+by short-lived events from `pushFx` and drawn by the cards and heroes
+themselves (`FieldSlot`, `HeroPlate`; the pieces are in `GameBoard/fx.jsx`), which
+read them through `FxContext`. The attacker crosses to what it hits (`useLunge`
+measures the way), so everything the blow does waits for it to arrive (`landsLate`,
+`.fx-late`): the events of one blow are pushed together, and that is told by their
+ids being neighbours. A card going from the hand to the table travels there and the
+row makes room (`useRowMotion.js`, Web Animations on the card inside its slot, so
+a measured slot is always where it will rest).
 Context rather than props on purpose: a creature that dies stays on screen for
 its exit, rendered by AnimatePresence from props frozen *before* the killing
 blow, and only a context still reaches it. An earlier version drew numbers at
@@ -2898,7 +2934,9 @@ Rules that are easy to break:
 - **Pseudo-elements are claimed.** `.grain`, `.foil`, `.sheen`, `.worn`,
   `.felt-print`, `.end-turn-ready` and `.deck-slot-new` use `::after`;
   `.trim-brass`, `.neon`, `.stitched`, `.stitched-plush` and
-  `[data-coach-target]` (the coach's ring, GameBoard/coach.css) use `::before`. Two
+  `[data-coach-target]` (the coach's ring, GameBoard/coach.css) use `::before`.
+  GameBoard/battleBoard.css claims `::after` for `.hero-face` and
+  `.hero-portrait[data-low]`, and `::before` for `.face-target` and `.felt-lane`. Two
   claimants on one element silently lose one. (`.foil-epic` only retunes
   `.foil`'s own `::after`; `.game-surface`, `.tile-glass` and the zooms use
   none.) The same list heads the materials section of index.css; keep the two

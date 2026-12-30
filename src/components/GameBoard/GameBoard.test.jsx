@@ -179,15 +179,15 @@ describe('GameBoard', () => {
   it('clears the centre line while the turn banner is up, then brings Chuck back', async () => {
     await renderBoard({ onBackToMenu: () => {} });
     const centreSpeech = () => [...container.querySelectorAll('[data-speech="opponent"]')]
-      .find((el) => el.className.includes('xl:hidden'));
+      .find((el) => el.className.includes('lg:hidden'));
     const plaque = () => container.querySelector('[data-turn-plaque]');
     expect(container.querySelector('[data-banner="turn"]')).not.toBeNull();
     expect(centreSpeech().className).toMatch(/\binvisible\b/);
     expect(plaque().className).toMatch(/\binvisible\b/);
-    // The corner bubble (xl only) is not under the banner, so it stays.
-    const corner = [...container.querySelectorAll('[data-speech="opponent"]')]
-      .find((el) => el.className.includes('xl:block'));
-    expect(corner.className).not.toMatch(/\binvisible\b/);
+    // The bubble in his rail (from lg up) is not under the banner, so it stays.
+    const inRail = [...container.querySelectorAll('.hud-opponent [data-speech="opponent"]')];
+    expect(inRail).toHaveLength(1);
+    expect(inRail[0].className).not.toMatch(/\binvisible\b/);
 
     await act(() => new Promise((resolve) => { setTimeout(resolve, 1400); }));
     expect(container.querySelector('[data-banner="turn"]')).toBeNull();
