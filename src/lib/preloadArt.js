@@ -1,6 +1,7 @@
 // Start the pictures a fight is about to show, the moment the player sits
-// down, so the first hand is not a row of empty frames. Thumbs only: the
-// board draws those, and the full plates are several times the size.
+// down, so the first hand is not a row of empty frames. Thumbs, which is what a
+// board draws, or the mid size where it is drawn large on a dense screen
+// (GameBoard's artAhead). The full plates are several times the size.
 
 import { pictureIsOut, pictureTake } from '@/data/picturesOut';
 
@@ -124,21 +125,21 @@ export const fullArtUrl = (id) => {
 };
 
 /**
- * Ask the browser to fetch each thumb. Deduped, and a no-op without
- * `document` (tests, a server). Returns the URLs it asked for.
+ * Ask the browser to fetch each thumb, or each `size` 'mid'. Deduped, and a
+ * no-op without `document` (tests, a server). Returns the URLs it asked for.
  */
-export const preloadCardThumbs = (ids, doc = globalThis.document) => {
+export const preloadCardThumbs = (ids, doc = globalThis.document, size = 'thumb') => {
   // The <picture> on each card waits for the AVIF probe (main.jsx starts it
   // at boot). A preload made before that answer asks for WebP, then the card
   // asks for AVIF, and a slow connection downloads every thumb twice.
   if (avif === null && probing) {
-    probing.then(() => preloadCardThumbs(ids, doc));
+    probing.then(() => preloadCardThumbs(ids, doc, size));
     return [];
   }
   const urls = [];
   const seen = new Set();
   for (const id of ids || []) {
-    const url = thumbUrl(id);
+    const url = size === 'mid' ? cardArtSources(id)?.mid[preferredArtFormat()] : thumbUrl(id);
     if (!url || seen.has(url)) continue;
     seen.add(url);
     urls.push(url);

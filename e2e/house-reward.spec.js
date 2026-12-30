@@ -270,3 +270,43 @@ test.describe('with motion on', () => {
     await expect.poll(() => page.evaluate(() => window.__lunged)).toBeGreaterThan(0);
   });
 });
+
+// His table is empty, so the blow goes at his face, up on the rail. In a first
+// fight the coach rings what he means, and that mark must not move it: it once
+// made the target a thing of no size, which nobody could press.
+for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }, { width: 1280, height: 800 }]) {
+  test(`at ${viewport.width}x${viewport.height} his face can be hit, with the coach pointing at it`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await stubSupabase(page);
+    await page.route('**testproject.supabase.co/functions/v1/verify-house-reward', async (route) => {
+      const body = route.request().postDataJSON();
+      const issued = dealFor(body, TICKET);
+      return route.fulfill({
+        json: body?.op === 'issue'
+          ? { ...issued, seed: 21, deal: { ...issued.deal, opponent_ids: [40, 41, 42, 43, 45, 46, 75, 76], engine: 2 } }
+          : { ok: false, reason: 'unfinished' },
+      });
+    });
+    await seedSignedIn(page);
+    await setTable(page, [17, 17, 9, 9, 19, 21, 40, 41, 44, 30], 'easy');
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Battle', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
+    await page.getByRole('button', { name: 'Play Shiv-in-a-Pillow' }).first().press('Enter');
+    await page.getByRole('button', { name: 'End Turn' }).press('Enter');
+    const swing = page.getByRole('button', { name: 'Select Shiv-in-a-Pillow to attack' }).first();
+    await expect(swing).toBeVisible(SLOW);
+    await swing.press('Enter');
+
+    const face = page.getByRole('button', { name: 'Attack opponent directly' });
+    await expect(face).toBeVisible();
+    await face.evaluate((el) => el.removeAttribute('data-coach-target'));
+    const plain = await face.boundingBox();
+    await face.evaluate((el) => el.setAttribute('data-coach-target', ''));
+    expect(await face.boundingBox()).toEqual(plain);
+    expect(plain.height).toBeGreaterThanOrEqual(44);
+    expect(plain.width).toBeGreaterThanOrEqual(150);
+    await face.click();
+    await expect(page.locator('[role="log"]')).toContainText(/Shiv-in-a-Pillow (smacked|took|decked)/);
+  });
+}

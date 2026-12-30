@@ -1,14 +1,14 @@
-import { useState, useEffect, useCallback, useRef, createContext, useContext, forwardRef, useImperativeHandle } from 'react';
+import { useState, useEffect, useCallback, useRef, useContext, forwardRef, useImperativeHandle } from 'react';
+import { flushSync } from 'react-dom';
 import {
-  Crosshair, FastForward, Flag, Ghost, Hand, Heart, HeartCrack, Layers, ScrollText, Smartphone, Trophy, Volume2, VolumeX, X, Zap,
+  Crosshair, FastForward, Flag, Ghost, Hand, HeartCrack, Layers, ScrollText, Smartphone, Trophy, Volume2, VolumeX, X, Zap,
 } from 'lucide-react';
 import TeddyCard, { CardBack, legibleSize } from '../TeddyCard';
-import { Progress } from "@/components/ui/progress";
 import { RARITY_METAL } from '@/lib/rarity';
 import { useToast } from "@/components/ui/use-toast";
 import { motion, AnimatePresence, useIsPresent, useReducedMotionConfig } from 'framer-motion';
 import { playSound as playSoundEffect } from '@/utils/sounds';
-import { useGameStore, ALL_CARDS } from '../../stores/gameStore';
+import { useGameStore, ALL_CARDS, LAST_CALL_HP } from '../../stores/gameStore';
 import { celebrate } from '@/lib/celebrate';
 import { resolveCreatureHit, rallyField, effectiveCost, effectiveAttack, canAttack, canSwingFace, readyCreatures, getValidTargets, describeBlockedTarget, describeCantAttack, attackAuraNote, pickBlackoutTarget, stampSwing } from '../../utils/battleUtils';
 import { applyInterest, commitBarSpecial, energyAfterCut, payTab, playPlainSpecial, pourExtra, tabTip } from '@/lib/barService';
@@ -46,6 +46,7 @@ import { attackLabel, blockedAttackLabel, faceAside, previewStrike, strikeBadge,
 import { pulseImpact, motionReduced, strongestShake } from '@/lib/combatJuice';
 import { emptySlip, foeLine, shownRound } from '@/lib/turnSlip';
 import './combatFeel.css';
+import './battleBoard.css';
 import { buildOpponentDeck, OPPONENT_HEALTH_MOD_BY_DIFFICULTY } from '../../utils/opponentDeck';
 import { pressable } from '@/lib/a11y';
 import { useDialog } from '@/hooks/useDialog';
@@ -74,8 +75,20 @@ import { battlePassTier } from './battlePassTiers';
 import { placePreview, CARD_W, CAPTION_W, CAPTION_ROW_W } from './previewPlacement';
 import { lastCallDue, nearDeathDue } from './lastCall';
 import { STORY_LINES, beatsOf, foeNameOf, tableOf, tell, tellAll, waveQuip } from './fightStory';
+import { fitRows, laneBox } from './fit';
+import HeroPlate from './HeroPlate';
+import EnergyRow from './EnergyRow';
+import ClothPrint from './ClothPrint';
+import AimThread from './AimThread';
+import DragGhost from './DragGhost';
+import { useCardDrag } from './useCardDrag';
+import { liftFrom, useRowMotion } from './useRowMotion';
+import { bearSlot, handSlot, rectOf } from './slots';
+import { Burst, FxContext, FX_MS, FloatNumber, exitFor, landsLate, latestHit, shakeClass, useLunge } from './fx';
 import { FOCUS_OUTLINE, FOCUS_RING } from '@/lib/focus';
-import { preloadCardThumbs } from '@/lib/preloadArt';
+import { ART_WIDTHS, preloadCardThumbs } from '@/lib/preloadArt';
+import { CHUCK_FACE, captainOf, rivalFace } from '@/lib/heroPortrait';
+import { avatarId } from '@/lib/wardrobe';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { DOUBLE_PRESS_MS, ignoreKeyRepeat } from '@/lib/keyRepeat';
 
@@ -107,12 +120,6 @@ function cardsForDeck(ids) {
 
 const PLAYER_MAX_HEALTH = 30;
 
-// Board metals. Brass is the player's (and the plaque on their turn); crimson
-// is Chuck's.
-const PLAQUE_BRASS = 'linear-gradient(180deg, #fde68a 0%, #fbbf24 45%, #d97706 100%)';
-const PLAQUE_CRIMSON = 'linear-gradient(180deg, #ef4444 0%, #b91c1c 50%, #7f1d1d 100%)';
-const OPPONENT_RING = 'linear-gradient(145deg, #fecaca 0%, #b91c1c 40%, #f87171 65%, #7f1d1d 100%)';
-
 // Shared shape of every board control; the material (btn-brass / btn-glass)
 // is added per button. Plain <button>s rather than the shadcn Button, whose
 // bg-primary is a utility and would beat a component-layer material. 44px
@@ -122,19 +129,6 @@ const OPPONENT_RING = 'linear-gradient(145deg, #fecaca 0%, #b91c1c 40%, #f87171 
 const ACTION =
   'inline-flex items-center justify-center gap-1.5 h-11 px-4 md:w-full rounded-xl font-display font-bold ' +
   `text-sm sm:text-base whitespace-nowrap ${FOCUS_OUTLINE}`;
-
-const Avatar = ({ ring }) => (
-  <div
-    className="h-10 w-10 shrink-0 rounded-full p-[2px] shadow-[0_4px_12px_-4px_rgba(0,0,0,0.8)]"
-    style={{ background: ring }}
-    aria-hidden="true"
-  >
-    <div className="flex h-full w-full items-center justify-center rounded-full bg-night-900 text-xl">🧸</div>
-  </div>
-);
-
-// How long a combat effect (a floating number, a shake, a flash) lives.
-const FX_MS = 1150;
 
 // How long the banner across the felt (a turn's, or last call's) stays up: the
 // length of the .fx-banner animation in index.css.
@@ -152,98 +146,6 @@ const SLOW_DEAL_MS = 3000;
 // Where Enter and Space already mean something of their own.
 const OWN_KEYS = 'button, a[href], input, select, textarea, [role="button"], [role="region"], [role="dialog"], [contenteditable]';
 
-// The board's live combat events (see pushFx), for the cards and meters that
-// draw them. Context rather than props on purpose: a card that has just died
-// is still on screen for its exit, rendered by AnimatePresence from the
-// element it had BEFORE it died — props frozen without the killing blow — but
-// a context value still reaches it, so the dying card can draw its own hit.
-const FxContext = createContext([]);
-
-// How a creature leaves the table: a flash, then it crumples and drops away
-// toward its own side. The slot is held (invisible) for the rest of FX_MS, so
-// its number finishes over the spot where it died instead of over whichever
-// neighbour slides into it. With reduced motion — the OS setting, or the
-// Animations switch through MotionConfig — it only fades, still holding the
-// slot.
-const exitFor = (side, reduced) => (reduced
-  ? { opacity: [1, 0, 0], transition: { duration: FX_MS / 1000, times: [0, 0.3, 1] } }
-  : {
-      opacity: [1, 1, 0, 0],
-      scale: [1, 1.06, 0.45, 0.45],
-      rotate: [0, -2, side === 'player' ? 16 : -16, side === 'player' ? 16 : -16],
-      y: [0, 0, side === 'player' ? 40 : -40, side === 'player' ? 40 : -40],
-      filter: ['grayscale(0) brightness(1)', 'grayscale(0) brightness(1)', 'grayscale(1) brightness(0.6)', 'grayscale(1) brightness(0.6)'],
-      transition: { duration: FX_MS / 1000, times: [0, 0.12, 0.5, 1], ease: 'easeIn' },
-    });
-
-// A floating number: "−3" over a struck card, "+5" over a healed face. Pure
-// decoration — the battle log is the accessible record of every hit — and the
-// motion is CSS (index.css, .fx-float), so it stops with the Animations
-// switch and reduced motion.
-const FX_TONE = {
-  damage: 'text-red-300',
-  heal: 'text-emerald-300',
-  buff: 'text-brass-200',
-};
-const FloatNumber = ({ fx, className = '' }) => (
-  <span
-    className={`fx-float font-display text-[26px] font-extrabold leading-none tabular-nums ${fx.crit ? 'fx-crit' : ''} ${FX_TONE[fx.tone] ?? FX_TONE.damage} ${className}`}
-    style={{ '--fx-i': fx.stack ?? 0, ...(fx.crit ? { color: '#fde68a' } : {}) }}
-  >
-    {fx.text}
-    {fx.flavor ? <span className="fx-flavor">{fx.flavor}</span> : null}
-  </span>
-);
-
-// The newest hit in a list of events, and a class that restarts the shake for
-// each new one: re-adding the same class name does not replay a CSS animation,
-// so two hits inside FX_MS alternate between two identical keyframe names.
-const latestHit = (events) => events.reduce((last, e) => (e.hit && (!last || e.id > last.id) ? e : last), null);
-const shakeClass = (hit) => (hit ? (hit.id % 2 ? 'fx-hit' : 'fx-hit-alt') : '');
-
-const HealthMeter = ({ hp, max, fill, label, side }) => {
-  // This side's face events. A hit shakes the meter; the number floats off it
-  // — up from your rail, and in place to the left of Chuck's (his rail is the
-  // top edge of the screen, and drifting down would put it under the toast
-  // dock). The numbers sit OUTSIDE the shaking element: a transform makes a
-  // stacking context, which would trap them under the table for the shake.
-  const events = useContext(FxContext).filter((e) => e.face === side);
-  const hit = latestHit(events);
-  const numbers = events.filter((e) => e.text);
-  return (
-    <div className="relative">
-      {numbers.length > 0 && (
-        <span
-          aria-hidden="true"
-          className={`pointer-events-none absolute z-30 ${side === 'opponent' ? 'right-full top-1/2 mr-4 fx-in-place' : 'bottom-full right-8 mb-1 fx-above'}`}
-        >
-          {numbers.map((e) => <FloatNumber key={e.id} fx={e} className="absolute" />)}
-        </span>
-      )}
-      <div className={`flex flex-col items-end gap-1 ${shakeClass(hit)}`}>
-        <div className="flex items-center gap-1.5 leading-none">
-          <Heart className="h-3.5 w-3.5 text-red-400" fill="currentColor" aria-hidden="true" />
-          {/* key-remount replays the pop on every HP change, so each hit reads. */}
-          <motion.span
-            key={hp}
-            initial={{ scale: 1.6, color: '#fca5a5' }}
-            animate={{ scale: 1, color: '#f7f1e8' }}
-            transition={{ type: 'spring', stiffness: 400, damping: 14 }}
-            className="inline-block font-display text-lg sm:text-xl font-extrabold tabular-nums whitespace-nowrap"
-          >
-            {hp}/{max}
-          </motion.span>
-        </div>
-        <Progress
-          value={(hp / max) * 100}
-          className={`h-2 w-20 sm:w-36 bg-black/45 ring-1 ring-white/10 ${fill}`}
-          aria-label={label}
-        />
-      </div>
-    </div>
-  );
-};
-
 // A creature on the table, and everything combat draws on it: its numbers,
 // its shake and red flash when hit, its lunge when it attacks, and — when it
 // dies — the crumple. AnimatePresence keeps a dead card on screen through
@@ -255,22 +157,29 @@ const HealthMeter = ({ hp, max, fill, label, side }) => {
 const FieldSlot = ({ cardId, side, press, className = '', children, ...motionProps }) => {
   const present = useIsPresent();
   const reduced = useReducedMotionConfig();
-  const events = useContext(FxContext).filter((e) => e.card === cardId);
+  const all = useContext(FxContext);
+  const events = all.filter((e) => e.card === cardId);
   const hit = latestHit(events);
-  const strike = events.some((e) => e.strike);
+  const strike = events.find((e) => e.strike);
   const numbers = events.filter((e) => e.text);
+  const moverRef = useRef(null);
+  useLunge(moverRef, strike, all, side);
   const cls = present ? className : `${className.replace('cursor-crosshair', '')} pointer-events-none`;
   return (
     <motion.div
       {...motionProps}
       data-card-id={cardId}
       exit={exitFor(side, reduced)}
-      className={cls}
+      // The one that is swinging goes over all it passes, the plaque included.
+      className={`${cls} ${strike ? 'z-[55]' : ''} ${landsLate(all, hit) ? 'fx-late' : ''}`}
       {...(present ? press : { inert: '', 'aria-hidden': true, 'data-exiting': '' })}
     >
-      <div className={`relative ${shakeClass(hit)} ${strike ? (side === 'player' ? 'fx-strike-up' : 'fx-strike-down') : ''}`}>
+      <div ref={moverRef} className={`relative ${shakeClass(hit)} ${strike ? (side === 'player' ? 'fx-strike-up' : 'fx-strike-down') : ''}`}>
+        <span className="bear-shadow" aria-hidden="true" />
+        <span className="fx-thud" aria-hidden="true" />
         {children}
         {hit && <span key={hit.id} className={`fx-flash${hit.crit ? ' fx-crit-flash' : ''}`} aria-hidden="true" />}
+        {hit && <Burst key={`burst-${hit.id}`} crit={hit.crit} />}
       </div>
       {numbers.length > 0 && (
         <span aria-hidden="true" className="pointer-events-none absolute left-1/2 top-[3.75rem] z-30">
@@ -303,11 +212,11 @@ const HandSlot = ({ press, className = '', children, ...motionProps }) => {
 // Ten segments rather than a bar, so "two more hits to Rally" is countable at a
 // glance. The ring glows (CSS pulse, compositor-only) once it is full, unless
 // `glow` is off — at game over, so nothing animates under the result dialog.
-const MomentumMeter = ({ value, glow = true }) => {
+const MomentumMeter = ({ value, glow = true, covered = false }) => {
   const full = value >= MOMENTUM_MAX;
   return (
     <div
-      className="relative shrink-0 w-[6.5rem] sm:w-32"
+      className={`relative shrink-0 w-[6.5rem] sm:w-32 transition-opacity duration-150 ${covered ? 'max-lg:opacity-0' : ''}`}
       role="progressbar"
       aria-valuemin={0}
       aria-valuemax={MOMENTUM_MAX}
@@ -330,21 +239,13 @@ const MomentumMeter = ({ value, glow = true }) => {
       </div>
       {full && glow && (
         <span
-          className="absolute -inset-1.5 rounded-lg ring-1 ring-brass-300/70 shadow-[0_0_14px_rgba(251,191,36,0.5)] motion-safe:animate-pulse pointer-events-none"
+          className="absolute -inset-x-1.5 -inset-y-1 rounded-lg ring-1 ring-brass-300/60 shadow-[0_0_10px_rgba(251,191,36,0.3)] motion-safe:animate-pulse pointer-events-none"
           aria-hidden="true"
         />
       )}
     </div>
   );
 };
-
-// A field row's footprint at zoom 1, which the board scales to fit the felt:
-// a card (h-36), and per card a w-24 slot with the sm gap between them. The
-// row used to reserve 24px more under every card for its status chip, which
-// on a 320x640 phone held the rows at 0.59 — names at 5.3px.
-const FIELD_ROW_HEIGHT = 144;
-const FIELD_SLOT = 96;
-const FIELD_GAP = 12;
 
 // The hand at zoom 1: a w-24 card, and the gap-2 after it. A hand wider than
 // the screen overlaps its cards (see fitHand) rather than scrolling, down to a
@@ -539,20 +440,24 @@ const StatusChip = ({ children, zoom = 1 }) => {
   );
 };
 
-// Untracked: the rows are scaled to fit the felt (0.64 on a 320px phone), and
-// letter-spaced capitals that small split apart at 1x, as the card's old 6px
-// rarity line did ("COMM ON"). Hidden from a screen reader, as StatusChip is.
-const StealthBand = ({ zoom = 1 }) => {
+// A bear in Stealth: smoke over the card, and the word on a tag. Untracked: the
+// rows are scaled to fit the felt (0.64 on a 320px phone), and letter-spaced
+// capitals that small split apart at 1x, as the card's old 6px rarity line did
+// ("COMM ON"). Hidden from a screen reader, as StatusChip is.
+const StealthVeil = ({ zoom = 1 }) => {
   const size = legibleSize(10, zoom);
   return (
-    <div
-      aria-hidden="true"
-      className="absolute inset-x-0 top-[27px] z-10 flex items-center justify-center gap-1 bg-purple-700/90 py-0.5 text-[10px] font-bold leading-[14px] text-white"
-      style={size > 10 ? { fontSize: size, lineHeight: `${Math.round(size * 1.2)}px` } : undefined}
-    >
-      <Ghost className="h-2.5 w-2.5" aria-hidden="true" />
-      STEALTH
-    </div>
+    <>
+      <span className="shadow-smoke" aria-hidden="true" />
+      <span
+        aria-hidden="true"
+        className="absolute left-1/2 top-[26px] z-10 flex w-fit -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full bg-purple-950 px-1.5 py-px text-[10px] font-bold leading-[14px] text-purple-100 ring-1 ring-purple-300/70 shadow-md"
+        style={size > 10 ? { fontSize: size, lineHeight: `${Math.round(size * 1.2)}px` } : undefined}
+      >
+        <Ghost className="h-2.5 w-2.5" aria-hidden="true" />
+        Stealth
+      </span>
+    </>
   );
 };
 
@@ -560,6 +465,13 @@ const StealthBand = ({ zoom = 1 }) => {
 // card drops it (TeddyCard's `nameless`): its slot's words (CardWords) and
 // its preview still name it.
 const NAMELESS_BELOW = 0.8;
+
+// A thumbnail is twice a card's width at its printed size. Drawn much larger, a
+// card offers the browser the next size up as well, for the screens that need it.
+const sharperArt = (zoom) => (zoom > 1.1 ? { artVariant: 'responsive' } : null);
+// And the size this screen will take from that offer (TeddyCard draws it to a
+// 140px slot on a screen this large), so what is fetched early is what is drawn.
+const artAhead = (zoom) => (sharperArt(zoom) && (globalThis.devicePixelRatio ?? 1) * 140 > ART_WIDTHS.thumb ? 'mid' : 'thumb');
 
 // A card in its slot, said once, in words (describeCard). The face beside it
 // is aria-hidden: a control's children are presentational anyway, and where
@@ -717,6 +629,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     currentWinStreak,
     recordBattleResult,
     playerName,
+    equippedAvatar,
     gems,
     cardPacks,
     premiumPacks,
@@ -1272,7 +1185,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // just happened on the table — an attacker striking, a card taking a hit or
   // dying, a face hit, a heal or a buff — that the cards and meters turn into
   // a lunge, a shake and flash, a crumple, a floating number (FieldSlot and
-  // HealthMeter, through FxContext). Decorative: the battle log and its live
+  // HeroPlate, through FxContext). Decorative: the battle log and its live
   // region are the accessible record of the same events, and no game state
   // waits on any of it.
   //
@@ -1317,6 +1230,18 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const mvpRef = useRef({});
   const recapRef = useRef([]);
   const [aimId, setAimId] = useState(null);
+  // The hand card under the player's finger on its way to the table, and
+  // whether it is over it yet.
+  const [dragged, setDragged] = useState(null);
+  // Where the pointer is ({ x, y, type, dragging }): the aiming thread and a
+  // dragged card follow it without a render for every move.
+  const pointerRef = useRef(null);
+  // Cards on their way from the hand to the table (see useRowMotion).
+  const liftsRef = useRef(new Map());
+  const foeRowRef = useRef(null);
+  const ownRowRef = useRef(null);
+  useRowMotion(foeRowRef, liftsRef, gameId);
+  useRowMotion(ownRowRef, liftsRef, gameId);
   const fxIdRef = useRef(0);
   const shakeGen = useRef(0);
   const pushFx = useCallback((events) => {
@@ -2393,6 +2318,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
 
     // Selection always proceeds; the attack step enforces taunt/protect and
     // allows a direct hit when only traps or stealthed cards remain.
+    // The thread starts where the pointer is now, not where the last blow fell.
+    if (!pointerRef.current?.dragging) pointerRef.current = null;
     setSelectedCard(card);
     setTargetingMode(!cant);
     setAimId(null);
@@ -3206,6 +3133,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
 
   // The one name for whoever is across the table, wherever it is said.
   const foeName = foeNameOf(brawl);
+  const foeFace = brawl ? rivalFace(foeName) : CHUCK_FACE;
   const hurryWords = brawl ? STORY_LINES.hurryDeck : STORY_LINES.hurry;
   // Nothing is on the table: the deal is still out (openFight). Until it lands
   // the board says so and draws none of a fight's figures, which would be the
@@ -3213,6 +3141,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // when the cards arrive.
   const dealt = deckReady || mulliganOpen;
   const undealt = dealt ? '' : 'invisible';
+  // The face on the player's side is the best bear in the deck this game was
+  // dealt, and stays that bear until the next deal.
+  const captainRef = useRef({ game: null, id: undefined });
+  if (dealt && captainRef.current.game !== gameId) {
+    captainRef.current = { game: gameId, id: captainOf([...playerDeck, ...playerHand, ...playerField]) };
+  }
+  const captain = captainRef.current.id;
   const [slowDeal, setSlowDeal] = useState(false);
   useEffect(() => {
     if (dealt || gameOver) return undefined;
@@ -3260,8 +3195,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     : null;
   // The picked bear's own move, when it has one to press.
   const pickedMove = playerMove && moveOn(liveAttacker)?.cost ? moveOn(liveAttacker) : null;
+  const holding = targetingMode || !!pickedMove;
   const faceOpen = targetingMode && getValidTargets(playerField, opponentField).length === 0;
   const directTargets = faceOpen && (!liveAttacker || canSwingFace(liveAttacker));
+  const springsTrap = opponentField.some((c) => c.type === 'trap');
   // The whole table, since a swing sets off the bears' own moves on both sides.
   const aimCtx = {
     health: playerHealth, maxHealth: PLAYER_MAX_HEALTH, hand: playerHand, deckCount: playerDeck.length,
@@ -3308,7 +3245,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     })
     : '';
   const latestLog = battleLog.length > 0 ? battleLog[battleLog.length - 1].message : '';
-  // Whoever spoke last, for the centre line below xl (see the bubbles).
+  // Whoever spoke last, for the centre line below lg (see the bubbles).
   const speech = [oppQuip && { ...oppQuip, who: 'opponent' }, playerQuip && { ...playerQuip, who: 'player' }]
     .filter(Boolean)
     .sort((a, b) => b.seq - a.seq)[0] ?? null;
@@ -3329,9 +3266,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // size at their zoom.
   const [fieldZoom, setFieldZoom] = useState(1);
   const [feltGeom, setFeltGeom] = useState(null);
-  const rowSlots = Math.max(1, playerField.length, opponentField.length + (directTargets ? 1 : 0));
-  const rowSlotsRef = useRef(rowSlots);
-  rowSlotsRef.current = rowSlots;
   const fitField = useCallback(() => {
     const felt = feltRef.current;
     const centre = centreRef.current;
@@ -3341,12 +3275,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     const inner = felt.clientHeight - px(cs.paddingTop) - px(cs.paddingBottom);
     const forRows = inner - centre.offsetHeight - 2 * px(cs.rowGap);
     const width = felt.clientWidth - px(cs.paddingLeft) - px(cs.paddingRight);
-    const n = rowSlotsRef.current;
     const text = textScale();
-    const rowHeight = FIELD_ROW_HEIGHT * text;
-    const rowWidth = (n * FIELD_SLOT + (n - 1) * FIELD_GAP) * text;
-    const fit = Math.min(1, forRows / (2 * rowHeight), width / rowWidth);
-    const zoom = Math.max(0.45 / text, Math.floor(fit * 100) / 100);
+    const { zoom, rowH, rowW } = fitRows({ width, height: forRows, text });
     setFieldZoom(zoom);
     const geom = {
       width: felt.clientWidth,
@@ -3354,8 +3284,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       pad: { top: px(cs.paddingTop), right: px(cs.paddingRight), bottom: px(cs.paddingBottom), left: px(cs.paddingLeft) },
       gap: px(cs.rowGap),
       centre: { top: centre.offsetTop, bottom: centre.offsetTop + centre.offsetHeight },
-      rowH: rowHeight * zoom,
-      rowW: rowWidth * zoom,
+      rowH,
+      rowW,
       text,
     };
     setFeltGeom((g) => (g && JSON.stringify(g) === JSON.stringify(geom) ? g : geom));
@@ -3374,17 +3304,18 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       document.documentElement.style.removeProperty('--battle-centre-y');
     };
   }, [fitField]);
-  useEffect(() => { fitField(); }, [rowSlots, fitField]);
+  useEffect(() => { fitField(); }, [fitField]);
 
   // Hands and the table are on screen the moment they are dealt. Ask for
   // every picture in the two decks then, so a slow connection does not leave
   // the opening hand as a row of teddy-icon backs while the thumbs trickle in.
+  const ahead = artAhead(fieldZoom);
   useEffect(() => {
     preloadCardThumbs([
       ...playerHand, ...playerDeck, ...playerField,
       ...opponentDeck, ...opponentField,
-    ].map((card) => card.id));
-  }, [playerHand, playerDeck, playerField, opponentDeck, opponentField]);
+    ].map((card) => card.id), undefined, ahead);
+  }, [playerHand, playerDeck, playerField, opponentDeck, opponentField, ahead]);
 
   // Fit the hand to the screen the way the rows are fitted to the felt. At
   // full spacing an opening hand of six is 616px wide: on a 390px phone the
@@ -3397,7 +3328,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // strip's own zoomed units (the hand steps down with .board-zoom), so a
   // strip's on-screen width is checked against TOUCH_TARGET through the zoom.
   const handScrollerRef = useRef(null);
-  const [handFit, setHandFit] = useState({ step: HAND_STEP, full: HAND_STEP, overflow: false });
+  const [handFit, setHandFit] = useState({ step: HAND_STEP, full: HAND_STEP, overflow: false, zoom: 1 });
   const handCountRef = useRef(playerHand.length);
   handCountRef.current = playerHand.length;
   const fitHand = useCallback(() => {
@@ -3419,7 +3350,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       step = Math.max(minStrip, Math.floor((available - card) / (n - 1)));
     }
     const overflow = n > 1 && card + (n - 1) * step > available + 0.5;
-    setHandFit((f) => (f.step === step && f.full === full && f.overflow === overflow ? f : { step, full, overflow }));
+    setHandFit((f) => (f.step === step && f.full === full && f.overflow === overflow && f.zoom === scale
+      ? f
+      : { step, full, overflow, zoom: scale }));
   }, []);
   useEffect(() => {
     const el = handScrollerRef.current;
@@ -3510,6 +3443,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const showPreview = useCallback((p, delay = 0) => {
     clearTimeout(previewTimerRef.current);
     clearTimeout(hideTimerRef.current);
+    // A card is being pulled across the others: none of them is being read.
+    if (pointerRef.current?.dragging) return;
     if (delay) previewTimerRef.current = setTimeout(() => setPreview(p), delay);
     else setPreview(p);
   }, []);
@@ -3683,6 +3618,78 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     setDeckReady(true);
   };
 
+  // Plays a card and sends it to the table from where it is: the hand, or the
+  // finger that pulled it out. The one in the hand is gone at once, or it would
+  // sink away there while its twin was on its way up.
+  const playFrom = (card) => {
+    const board = boardRef.current;
+    const inHand = handSlot(board, card.instanceId);
+    const lift = liftFrom(board?.querySelector('[data-drag-ghost]') ?? inHand);
+    if (lift) liftsRef.current.set(card.instanceId, lift);
+    const played = playCard(card);
+    if (!played) liftsRef.current.delete(card.instanceId);
+    else if (inHand && card.type !== 'special') inHand.style.visibility = 'hidden';
+    return played;
+  };
+
+  // Pulling a bear at its target, or a card out of the hand. A tap does both
+  // jobs too, and the keys do, so nothing here is the only way.
+  const underPointer = ({ x, y }) => {
+    const el = document.elementFromPoint(x, y);
+    const bear = el?.closest?.('[data-field="opponent"][data-card-id]');
+    if (bear) return bear.dataset.cardId;
+    return el?.closest?.('[data-face-attack], [data-lane="opponent"][data-open]') ? 'face' : null;
+  };
+  const overTable = ({ y }) => y < (handScrollerRef.current ? rectOf(handScrollerRef.current).top : 0) + 24;
+  const dragPress = useCardDrag({
+    begin: ({ kind, id }, p) => {
+      if (!playerMove || mulliganOpen) return false;
+      if (kind === 'attack') {
+        const bear = playerField.find((c) => c.instanceId === id);
+        // Held down and being read: the finger is on its preview.
+        if (!bear || !canAttack(bear) || longPressRef.current.fired) return false;
+        pointerRef.current = { ...p, dragging: true };
+        flushSync(() => selectCardForAttack(bear));
+        return true;
+      }
+      if (!playerHand.some((c) => c.instanceId === id)) return false;
+      // Up is out of the hand. Sideways is still deciding, or scrolling it.
+      if (p.dy > -10) return null;
+      pointerRef.current = { ...p, dragging: true };
+      hidePreview();
+      flushSync(() => {
+        setRaisedId(null);
+        setDragged({ id, over: false });
+      });
+      return true;
+    },
+    move: ({ kind }, p) => {
+      pointerRef.current = { ...p, dragging: true };
+      if (kind === 'attack') setAimId(underPointer(p));
+      else setDragged((d) => (d && d.over !== overTable(p) ? { ...d, over: overTable(p) } : d));
+    },
+    end: ({ kind, id }, p) => {
+      pointerRef.current = p ? { ...p, dragging: false } : null;
+      longPressRef.current.fired = false;
+      if (kind === 'play') {
+        const card = playerHand.find((c) => c.instanceId === id);
+        if (p && card && overTable(p)) playFrom(card);
+        setDragged(null);
+        return;
+      }
+      const on = p && underPointer(p);
+      // The rules may turn this one down, and then the thread is free again.
+      setAimId(null);
+      const bear = on && opponentField.find((c) => c.instanceId === on);
+      if (on === 'face') attackOpponentDirectly();
+      else if (bear) attackTarget(bear);
+      // Put back where it came from, it stays picked, as a tap would have left
+      // it. Let go anywhere else, it is put down.
+      else if (!p || !bearSlot(boardRef.current, id)?.contains(document.elementFromPoint(p.x, p.y))) cancelTargeting();
+    },
+  });
+  const draggedCard = dragged && playerHand.find((c) => c.instanceId === dragged.id);
+
   const pressHandCard = (card, playable, index) => (e) => {
     if (mulliganOpen) {
       setMulliganPicks((prev) => {
@@ -3707,7 +3714,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // Played from the keys, the card's slot goes inert on its way out and
     // the focus would fall to the page: it moves on to the card now in its
     // place (see refocusRef).
-    if (playable && playCard(card) && viaKeys(e)) refocusRef.current = { kind: 'hand', index };
+    if (playable && playFrom(card) && viaKeys(e)) refocusRef.current = { kind: 'hand', index };
   };
 
   // The card the preview shows, looked up live, so a card that has just been
@@ -3720,6 +3727,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   const previewCard = previewTarget && !gameOver && !leaveMode
     ? previewPool[previewTarget.from]?.find((c) => c.instanceId === previewTarget.id) ?? null
     : null;
+  // What the card in the player's eye would cost: those glasses light.
+  const pouring = previewCard && previewTarget.from === 'hand' && playerMove ? effectiveCost(previewCard, playerField) : 0;
   const previewRules = previewCard?.ability && previewCard.ability !== 'none' ? abilityRules(previewCard.ability) : '';
   // A preview the keyboard opened says which keys drive it.
   const previewKeys = previewTarget?.via === 'focus' || previewTarget?.via === 'key';
@@ -4072,42 +4081,82 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         {/* Opponent's rail. pl-28 leaves room for the "← Menu" control; the
             safe-area padding keeps it out from under a notch when the game is
             installed full-screen (the viewport is viewport-fit=cover). */}
-        <div className="hud-opponent shrink-0 h-[calc(3.5rem+env(safe-area-inset-top))] sm:h-[calc(4rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] flex items-center justify-between gap-2 pl-28 pr-3 sm:pr-5">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Avatar ring={OPPONENT_RING} />
-            <div className="min-w-0">
-              <div className="font-display font-extrabold text-white leading-tight truncate max-w-[7rem] sm:max-w-none">{foeName}</div>
-              {practice && (
-                <div data-practice="" className="truncate text-[11px] font-semibold text-brass-200 max-w-[8rem] sm:max-w-none">{PRACTICE.chip}</div>
-              )}
-              {daily && (
-                <div data-daily="" className="truncate text-[11px] font-semibold text-brass-200 max-w-[8rem] sm:max-w-none">{daily.modifier.name}</div>
-              )}
-              <div data-foe-deck="" className={`text-red-200/80 text-[11px] whitespace-nowrap ${undealt}`}>
+        <div className="hud-opponent relative z-20 shrink-0 h-[calc(3.5rem+env(safe-area-inset-top))] sm:h-[calc(4rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] flex items-center gap-3 pl-28 pr-3 sm:pr-5">
+          <HeroPlate
+            side="opponent"
+            face={foeFace}
+            hp={opponentHealth}
+            max={opponentMaxHealth}
+            low={opponentHealth > 0 && opponentHealth <= LAST_CALL_HP}
+            label={`${foeName} health: ${opponentHealth} of ${opponentMaxHealth}`}
+            name={foeName}
+            hidden={undealt}
+            meta={(
+              <div data-foe-deck="" className={`ml-auto shrink-0 whitespace-nowrap text-[11px] text-red-200/80 ${undealt}`}>
                 Deck: {opponentDeck.length}
                 {opponentDeck.length === 0 && (
                   <span className="text-brass-200" data-fatigue="opponent"> · next {opponentFatigue + 1}</span>
                 )}
               </div>
-            </div>
-            {/* Opponent's draw pile, face down on the table */}
-            {opponentDeck.length > 0 && (
-              <div className="relative w-8 h-11 shrink-0 hidden sm:block" aria-hidden="true">
-                <div className="absolute inset-0 rotate-6"><CardBack className="w-8 h-11" mini /></div>
-                <div className="absolute inset-0 -rotate-3"><CardBack className="w-8 h-11" mini /></div>
-                <CardBack className="w-8 h-11" mini />
-              </div>
             )}
+            chip={practice ? (
+              <div data-practice="" className="truncate text-[11px] font-semibold leading-[14px] text-brass-200">{PRACTICE.chip}</div>
+            ) : daily ? (
+              <div data-daily="" className="truncate text-[11px] font-semibold leading-[14px] text-brass-200">{daily.modifier.name}</div>
+            ) : null}
+          />
+          {/* What he just said, beside the mouth that said it. Decoration: the
+              log is the accessible record. From lg up only, where the rail has
+              the room; narrower, the line goes on the table's centre line. */}
+          <div className="hidden min-w-0 flex-1 lg:block" aria-hidden="true">
+            <AnimatePresence>
+              {oppQuip && (
+                <motion.div
+                  key={oppQuip.id}
+                  data-speech="opponent"
+                  initial={{ opacity: 0, x: -10, scale: 0.94 }}
+                  animate={{ opacity: 1, x: 0, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.94 }}
+                  transition={{ type: 'spring', stiffness: 350, damping: 22 }}
+                  className="speech-bubble speech-foe pointer-events-none"
+                >
+                  {oppQuip.text}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
-          <div className={undealt}>
-            <HealthMeter
-              hp={opponentHealth}
-              max={opponentMaxHealth}
-              side="opponent"
-              fill="[&>div]:bg-gradient-to-r [&>div]:from-red-600 [&>div]:to-rose-400"
-              label={`${foeName} health: ${opponentHealth} of ${opponentMaxHealth}`}
-            />
-          </div>
+          {/* Opponent's draw pile, face down on the table */}
+          {opponentDeck.length > 0 && (
+            <div className="relative ml-auto mr-1 w-8 h-11 shrink-0 hidden sm:block" aria-hidden="true">
+              <div className="absolute inset-0 rotate-6"><CardBack className="w-8 h-11" mini /></div>
+              <div className="absolute inset-0 -rotate-3"><CardBack className="w-8 h-11" mini /></div>
+              <CardBack className="w-8 h-11" mini />
+            </div>
+          )}
+          {/* Nobody is in the way, so the blow can land on him: his whole
+              side of the rail is the target, and it takes no place on the
+              table, so picking an attacker never moves a card. */}
+          {directTargets && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0.15 }}
+              className={`face-target cursor-crosshair ${FOCUS_OUTLINE}`}
+              {...pressable(attackOpponentDirectly, springsTrap ? 'Strike (springs trap)' : 'Attack opponent directly')}
+              data-face-attack=""
+              data-aimed={aimId === 'face' || undefined}
+              aria-describedby={faceLine ? faceAimId : undefined}
+              onPointerEnter={() => setAimId('face')}
+              onPointerLeave={() => setAimId((id) => (id === 'face' ? null : id))}
+              onFocus={() => setAimId('face')}
+            >
+              <span className="face-target-tag">
+                <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                {springsTrap ? 'Strike (springs trap)' : 'Attack Directly'}
+              </span>
+              {faceLine && <span id={faceAimId} className="sr-only">{faceLine}</span>}
+            </motion.div>
+          )}
         </div>
 
         {/* The table, and beside it from md up the log and the controls. */}
@@ -4125,36 +4174,31 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   and text like the print on the cloth (z -1 in the felt's own
                   stacking context). */}
               <div className="felt-lamp" aria-hidden="true" />
-              {/* Chuck's trash talk — decorative speech bubble in the felt's
-                  corner on his side; the battle log is the accessible record,
-                  so this is hidden from assistive tech. From xl up only: the
-                  rows are centred, and narrower than that a full row reaches
-                  the corner (measured: at 1024px a three-card row starts at
-                  x=261 and a full bubble ends at 263; at 390 the bubble hid
-                  his opener's name and cost at every deal). Below xl the line
-                  goes on the centre line instead, which never covers a card. */}
-              <AnimatePresence>
-                {oppQuip && (
-                  <motion.div
-                    key={oppQuip.id}
-                    data-speech="opponent"
-                    aria-hidden="true"
-                    initial={{ opacity: 0, y: -8, scale: 0.9 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.9 }}
-                    transition={{ type: 'spring', stiffness: 350, damping: 22 }}
-                    className="absolute top-3 left-3 z-20 max-w-[220px] pointer-events-none hidden xl:block"
-                  >
-                    <div className="relative bg-plush-100 text-night-900 text-xs sm:text-sm font-semibold rounded-2xl rounded-tl-sm px-3 py-2 shadow-[0_10px_24px_-8px_rgba(0,0,0,0.8)] ring-1 ring-red-300/70">
-                      <span className="mr-1">🧸</span>
-                      {oppQuip.text}
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+              {/* Where the bears stand: a lane printed on the cloth for each
+                  side, there before anybody is on it. With nobody left to stop
+                  the blow, Chuck's lights up and takes the tap as well; the
+                  button that says so is his side of the rail. */}
+              {feltGeom && ['opponent', 'player'].map((side) => (
+                <div
+                  key={side}
+                  aria-hidden="true"
+                  data-lane={side}
+                  data-open={(side === 'opponent' && directTargets) || undefined}
+                  data-drop={side === 'player' && draggedCard ? (dragged.over ? 'over' : 'wait') : undefined}
+                  className="felt-lane"
+                  style={laneBox(feltGeom, side)}
+                  {...(side === 'opponent' && directTargets ? {
+                    onClick: attackOpponentDirectly,
+                    onPointerEnter: () => setAimId('face'),
+                    onPointerLeave: () => setAimId((id) => (id === 'face' ? null : id)),
+                  } : {})}
+                />
+              ))}
+              <ClothPrint geom={feltGeom} />
 
-              {/* Chuck's half */}
-              <div data-coach-scroll="" className="self-center flex justify-center items-start gap-2 sm:gap-3" style={{ zoom: fieldZoom }}>
+              {/* Chuck's half. No wider than his cards: the lane beside them is
+                  a way to his face, and this lies over it. */}
+              <div ref={foeRowRef} data-coach-scroll="" className="self-center justify-self-center flex justify-center items-start gap-2 sm:gap-3" style={{ zoom: fieldZoom }}>
                 {/* Keyed by game: Play Again remounts the row, rather than
                     playing the last game's cards out as if they had died. */}
                 <AnimatePresence key={gameId}>
@@ -4187,8 +4231,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                       key={card.instanceId}
                       cardId={card.instanceId}
                       side="opponent"
-                      initial={{ y: -40, opacity: 0 }}
-                      animate={{ y: 0, opacity: 1 }}
+                      initial={{ y: -56, opacity: 0, scale: 1.14 }}
+                      animate={{ y: 0, opacity: 1, scale: 1 }}
+                      transition={{ type: 'spring', stiffness: 420, damping: 30 }}
                       data-field="opponent"
                       className={`relative rounded-[10px] ${FOCUS_OUTLINE} ${hittable ? 'cursor-crosshair' : ''}`}
                       press={press}
@@ -4208,10 +4253,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                           ? 'ring-2 ring-red-400 shadow-[0_0_22px_4px_rgba(248,113,113,0.55)]'
                           : ''}`}
                       >
-                        {/* Only the card dims for stealth; the band and tags
-                            stay at full strength so they keep their contrast.
-                            The face is said in words (CardWords). */}
-                        <div aria-hidden="true" className={card.stealthActive ? 'opacity-50' : ''}>
+                        {/* Only the card dims for stealth; its tag and the
+                            chips stay at full strength so they keep their
+                            contrast. The face is said in words (CardWords). */}
+                        <div aria-hidden="true" className={card.stealthActive ? 'in-shadow' : ''}>
                           <TeddyCard
                             teddy={card}
                             lift={false}
@@ -4225,9 +4270,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                             nameless={fieldZoom < NAMELESS_BELOW}
                             zoom={fieldZoom}
                             artLoading="eager"
+                            {...sharperArt(fieldZoom)}
                           />
                         </div>
-                        {card.stealthActive && <StealthBand zoom={fieldZoom} />}
+                        {card.stealthActive && <StealthVeil zoom={fieldZoom} />}
                         {/* Tells the player which of Chuck's teddies can
                             actually swing at them next turn — without it,
                             summoning sickness is only legible on their own
@@ -4260,25 +4306,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   );
                 })}
                 </AnimatePresence>
-                {directTargets && (
-                  <motion.div
-                    whileHover={{ scale: 1.04 }}
-                    whileFocus={{ scale: 1.04 }}
-                    className={`w-24 h-36 rounded-[10px] border-2 border-dashed border-red-400/80 bg-red-950/50 shadow-[0_0_22px_rgba(248,113,113,0.35)] flex flex-col items-center justify-center gap-2 cursor-crosshair ${FOCUS_OUTLINE}`}
-                    {...pressable(attackOpponentDirectly, opponentField.some(c => c.type === 'trap') ? 'Strike (springs trap)' : 'Attack opponent directly')}
-                    data-face-attack=""
-                    aria-describedby={faceLine ? faceAimId : undefined}
-                    onPointerEnter={() => setAimId('face')}
-                    onPointerLeave={() => setAimId((id) => (id === 'face' ? null : id))}
-                    onFocus={() => setAimId('face')}
-                  >
-                    <Crosshair className="h-7 w-7 text-red-300" aria-hidden="true" />
-                    <span className="text-red-200 text-xs font-bold text-center px-1">
-                      {opponentField.some(c => c.type === 'trap') ? 'Strike (springs trap)' : 'Attack Directly'}
-                    </span>
-                    {faceLine && <span id={faceAimId} className="sr-only">{faceLine}</span>}
-                  </motion.div>
-                )}
               </div>
 
               {/* The centre line: momentum, the turn plaque, and a second line
@@ -4288,13 +4315,16 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   moves the rows. */}
               <div ref={centreRef} className="relative flex flex-col items-center gap-1.5">
                 <div className="flex w-full items-center gap-2 sm:gap-3">
-                  <MomentumMeter value={playerMomentum} glow={!gameOver} />
-                  <span className="h-px flex-1 bg-gradient-to-r from-transparent to-brass-300/45" aria-hidden="true" />
+                  <div className="flex min-w-fit flex-1 basis-0 items-center gap-2 sm:gap-3">
+                    <span className="hidden h-px flex-1 bg-gradient-to-r from-transparent to-brass-300/45 lg:block" aria-hidden="true" />
+                    <MomentumMeter value={playerMomentum} glow={!gameOver} covered={!!banner} />
+                    <span className="h-px flex-1 bg-gradient-to-r from-brass-300/10 to-brass-300/45 lg:w-12 lg:flex-none" aria-hidden="true" />
+                  </div>
                   {dealt ? (
                     <div
                       data-turn-plaque=""
-                      className={`relative z-50 shrink-0 rounded-lg px-3 sm:px-4 py-1 font-display font-extrabold text-sm sm:text-base whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_14px_-6px_rgba(0,0,0,0.8)] ${playerTurn ? 'text-night-950' : 'text-white'} ${banner || showAbilityPopup ? 'invisible' : ''}`}
-                      style={{ background: playerTurn ? PLAQUE_BRASS : PLAQUE_CRIMSON }}
+                      data-side={playerTurn ? 'player' : 'opponent'}
+                      className={`turn-plaque relative z-50 shrink-0 px-3 sm:px-5 py-1 font-display font-extrabold text-sm sm:text-base lg:text-lg whitespace-nowrap ${banner || showAbilityPopup ? 'invisible' : ''}`}
                     >
                       Turn {turnCount}
                       <span className="mx-1.5 opacity-60" aria-hidden="true">·</span>
@@ -4308,20 +4338,18 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     <div
                       role="status"
                       data-dealing=""
-                      className={`shrink-0 rounded-lg px-3 sm:px-4 py-1 font-display font-extrabold text-sm sm:text-base whitespace-nowrap text-night-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_14px_-6px_rgba(0,0,0,0.8)] ${gameOver ? 'invisible' : ''}`}
-                      style={{ background: PLAQUE_BRASS }}
+                      className={`turn-plaque shrink-0 px-3 sm:px-5 py-1 font-display font-extrabold text-sm sm:text-base lg:text-lg whitespace-nowrap ${gameOver ? 'invisible' : ''}`}
                     >
                       {DEALING.plaque}
                     </div>
                   )}
-                  <span className="h-px flex-1 bg-gradient-to-l from-transparent to-brass-300/45" aria-hidden="true" />
-                  <span className="hidden lg:block w-32 shrink-0" aria-hidden="true" />
+                  <span className="h-px flex-1 basis-0 bg-gradient-to-l from-transparent to-brass-300/45" aria-hidden="true" />
                 </div>
 
-                {/* Two lines tall below xl, where Chuck's lines show here:
+                {/* Two lines tall below lg, where Chuck's lines show here:
                     they run to 63 characters, and one line at 390px holds
                     about 42, which cut most of them before the punchline. */}
-                <div className="flex min-h-8 xl:min-h-[1.5rem] max-w-full items-center justify-center">
+                <div className="flex min-h-8 lg:min-h-[1.5rem] max-w-full items-center justify-center">
                   {!dealt ? (
                     /* Here from the first moment, empty, so that a screen
                        reader hears the line when it comes. */
@@ -4366,7 +4394,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                       initial={{ opacity: 0, y: 4 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.2 }}
-                      className={`xl:hidden max-w-full line-clamp-2 break-words rounded-2xl px-3 py-0.5 text-center text-xs leading-[14px] font-semibold text-night-900 pointer-events-none ${banner ? 'invisible' : ''} ${speech.who === 'opponent'
+                      className={`lg:hidden max-w-full line-clamp-2 break-words rounded-2xl px-3 py-0.5 text-center text-xs leading-[14px] font-semibold text-night-900 pointer-events-none ${banner ? 'invisible' : ''} ${speech.who === 'opponent'
                         ? 'bg-plush-100 ring-1 ring-red-300/70'
                         : 'bg-brass-200 ring-1 ring-brass-400/70'}`}
                     >
@@ -4410,7 +4438,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               </div>
 
               {/* The player's half */}
-              <div data-coach-scroll="" className="self-center flex justify-center items-start gap-2 sm:gap-3" style={{ zoom: fieldZoom }}>
+              <div ref={ownRowRef} data-coach-scroll="" className="self-center flex justify-center items-start gap-2 sm:gap-3" style={{ zoom: fieldZoom }}>
                 <AnimatePresence key={gameId}>
                 {playerField.map((card) => {
                   const selected = selectedCard?.instanceId === card.instanceId;
@@ -4433,12 +4461,14 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   const press = ready
                     ? describedPress(pressable(() => selectCardForAttack(card), swings ? `Select ${card.name} to attack` : `Select ${card.name} for its move, ${face.name}`), `desc-field-${card.instanceId}`)
                     : (playerMove ? { onClick: () => selectCardForAttack(card) } : {});
+                  const inspect = inspectHandlers({ id: card.instanceId, from: 'player' }, { hold: 'preview' });
                   return (
                     <FieldSlot
                       key={card.instanceId}
                       cardId={card.instanceId}
                       side="player"
-                      initial={{ y: 30, opacity: 0, scale: 0.88 }}
+                      // One played from the hand flies in from there.
+                      initial={liftsRef.current.has(card.instanceId) ? false : { y: 30, opacity: 0, scale: 0.88 }}
                       animate={{ y: 0, opacity: 1, scale: 1 }}
                       transition={{ type: 'spring', stiffness: 380, damping: 26 }}
                       whileHover={ready ? { y: -5 } : undefined}
@@ -4446,7 +4476,12 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                       className={`relative rounded-[10px] ${FOCUS_OUTLINE} ${ready ? 'cursor-pointer' : ''}`}
                       press={press}
                       data-field="player"
-                      {...inspectHandlers({ id: card.instanceId, from: 'player' }, { hold: 'preview' })}
+                      data-ready={ready ? '' : undefined}
+                      {...inspect}
+                      onPointerDown={(e) => {
+                        inspect.onPointerDown(e);
+                        if (ready) dragPress({ kind: 'attack', id: card.instanceId }, e);
+                      }}
                     >
                       <div
                         data-target-ring={selected || ready ? '' : undefined}
@@ -4458,7 +4493,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                         {/* Resting dims the art alone: the Taunt frame, the
                             name and the stats keep their strength. The face
                             is said in words (CardWords). */}
-                        <div aria-hidden="true">
+                        <div aria-hidden="true" className={card.stealthActive ? 'in-shadow' : ''}>
                           <TeddyCard
                             teddy={card}
                             cosmeticBorder={cosmeticBorder}
@@ -4473,9 +4508,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                             nameless={fieldZoom < NAMELESS_BELOW}
                             zoom={fieldZoom}
                             artLoading="eager"
+                            {...sharperArt(fieldZoom)}
                           />
                         </div>
-                        {card.stealthActive && <StealthBand zoom={fieldZoom} />}
+                        {card.stealthActive && <StealthVeil zoom={fieldZoom} />}
                         {card.hungover && <StatusChip zoom={fieldZoom}>Hungover</StatusChip>}
                         {card.hasAttacked && !card.hungover && <StatusChip zoom={fieldZoom}>Exhausted</StatusChip>}
                         {card.summoningSick && !card.hasAttacked && !card.hungover && (
@@ -4514,36 +4550,6 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   </div>
                 </div>
               )}
-
-              {/* The player's emote bubble (Teddy Emote cosmetic), in the
-                  felt's corner on their side — same decorative treatment, and
-                  the same xl threshold, as Chuck's; the battle log carries the
-                  accessible record. */}
-              <AnimatePresence>
-                {playerQuip && (
-                  <motion.div
-                    key={playerQuip.id}
-                    data-speech="player"
-                    aria-hidden="true"
-                    initial={{ opacity: 0, y: 8, scale: 0.9 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.9 }}
-                    transition={{ type: 'spring', stiffness: 350, damping: 22 }}
-                    className="absolute bottom-3 left-3 z-20 max-w-[220px] pointer-events-none hidden xl:block"
-                  >
-                    {/* brass-200, not brass-100: the palette starts at 200, so
-                        bg-brass-100 generated no CSS at all. The bubble was
-                        transparent and its near-black text sat on the
-                        near-black battlefield — a 1:1 contrast ratio.
-                        src/tailwindShades.test.js now fails on any class
-                        naming a shade the palette lacks. */}
-                    <div className="relative bg-brass-200 text-night-900 text-xs sm:text-sm font-semibold rounded-2xl rounded-bl-sm px-3 py-2 shadow-[0_10px_24px_-8px_rgba(0,0,0,0.8)] ring-1 ring-brass-400/70">
-                      <span className="mr-1">🎭</span>
-                      {playerQuip.text}
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
 
               {/* Ability callout — names the rule a card just brought to the
                   table. Inside the felt so it centres on the table, not the
@@ -4713,12 +4719,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
             >
               {foeTally || shownRound(turnSlip, foeNote)}
             </p>
-            <div role="group" aria-label="Battle actions" className={`flex min-h-11 flex-row items-center justify-center gap-2 md:flex-col md:items-stretch ${pickedMove ? '' : 'flex-wrap'}`}>
-              {/* While a bear with a move of its own is picked up, a phone's
-                  row gives the log's place and Concede's to the move. */}
+            {/* While a bear is picked up, a phone's row gives the log's place, a
+                Rally's and Concede's to what the bear can do: Cancel, its own
+                move when it has one to press, and End Turn, on one line. */}
+            <div role="group" aria-label="Battle actions" className={`flex min-h-11 w-full flex-row items-center gap-1.5 min-[360px]:gap-2 md:flex-col md:items-stretch ${pickedMove ? '' : 'flex-wrap'}`}>
               <button
                 type="button"
-                className={`${ACTION} btn-glass md:hidden h-11 w-11 !px-0 ${pickedMove ? 'hidden' : ''}`}
+                className={`${ACTION} btn-glass order-1 w-11 !px-0 md:hidden ${holding && !logOpen ? 'hidden' : ''}`}
                 aria-expanded={logOpen}
                 aria-controls="battle-log-phone"
                 aria-label={logOpen ? 'Hide battle log' : 'Battle log'}
@@ -4728,7 +4735,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               </button>
               {!gameOver && !playerTurn && (
                 <span
-                  className={`text-xs italic text-plush-300 ${foeActing ? 'line-clamp-2 min-w-0 max-w-60 flex-1 text-center leading-4 md:max-w-none md:flex-none' : ''}`}
+                  className="order-2 line-clamp-2 min-w-0 flex-1 text-center text-xs italic leading-4 text-plush-300 md:order-none md:flex-none"
                   aria-hidden="true"
                 >
                   {thinkingLine}
@@ -4742,7 +4749,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   type="button"
                   title={hurryWords}
                   data-hurry=""
-                  className={`${ACTION} btn-glass min-w-11 !px-3 sm:!px-4 text-xs`}
+                  className={`${ACTION} btn-glass order-6 min-w-11 !px-3 text-xs sm:!px-4 md:order-none`}
                   onKeyDown={ignoreKeyRepeat}
                   onClick={hurryFoe}
                 >
@@ -4757,24 +4764,29 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   title={moveRules(pickedMove)}
                   ready={movable.has(liveAttacker.instanceId)}
                   primary={!targetingMode}
-                  className={ACTION}
+                  className={`${ACTION} order-5 md:order-none`}
                   onPress={(e) => pressMove(liveAttacker, e)}
                 />
               )}
-              {(targetingMode || pickedMove) && (
+              {holding && (
                 <button
                   type="button"
                   data-coach-id="cancel"
-                  className={`${ACTION} btn-glass ${pickedMove ? 'min-w-11 !px-2 md:!px-4' : ''}`}
+                  className={`${ACTION} btn-glass order-2 min-w-11 shrink-0 !px-3 md:order-none md:!px-4`}
                   onClick={(e) => {
                     if (viaKeys(e) && selectedCard) refocusRef.current = { kind: 'select', id: selectedCard.instanceId };
                     cancelTargeting();
                   }}
                 >
-                  {pickedMove && <X className="h-5 w-5 md:hidden" aria-hidden="true" />}
-                  <span className={pickedMove ? 'sr-only md:not-sr-only' : ''}>Cancel</span>
+                  <X className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className={pickedMove ? 'max-md:sr-only' : 'max-[359px]:sr-only'}>Cancel</span>
                 </button>
               )}
+              {/* Below md the way out of things stands at the left and the
+                  things to do at the right, End Turn hard against the edge:
+                  it never moves under a thumb, whatever comes and goes beside
+                  it. In the log column they simply stack. */}
+              {(gameOver || playerTurn) && <span className="order-3 flex-1 md:hidden" aria-hidden="true" />}
               {/* Only with a teddy to rally (canRally): with none, a full
                   gauge would buy nothing, and a brass Rally sat beside the
                   brass End Turn that no-moves-left lights. */}
@@ -4782,7 +4794,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                 <button
                   type="button"
                   data-coach-id="rally"
-                  className={`${ACTION} btn-brass foil relative ${pickedMove ? 'min-w-11 !px-2 md:!px-4' : ''}`}
+                  className={`${ACTION} btn-brass foil relative order-5 !px-3 md:order-none md:!px-4 ${holding ? 'max-md:hidden' : ''}`}
                   onClick={(e) => {
                     if (viaKeys(e)) refocusRef.current = { kind: 'turn' };
                     rally();
@@ -4792,7 +4804,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                       sweep across the label and wash it out. */}
                   <span className="relative z-10 inline-flex items-center gap-1.5">
                     <Zap className="h-4 w-4" fill="currentColor" aria-hidden="true" />
-                    <span className={pickedMove ? 'sr-only md:not-sr-only' : ''}>Rally!</span>
+                    Rally!
                   </span>
                 </button>
               )}
@@ -4805,7 +4817,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     <button
                       type="button"
                       data-coach-id="swap"
-                      className={`${ACTION} btn-glass`}
+                      className={`${ACTION} btn-glass order-5 !px-3 md:order-none md:!px-4`}
                       onClick={() => finishMulligan(mulliganPicks)}
                     >
                       Swap {mulliganPicks.size}
@@ -4814,7 +4826,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   <button
                     type="button"
                     data-coach-id="keep"
-                    className={`${ACTION} btn-brass`}
+                    className={`${ACTION} btn-brass order-6 !px-3 min-[360px]:!px-4 md:order-none`}
                     onClick={() => finishMulligan(new Set())}
                   >
                     Keep hand
@@ -4826,7 +4838,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   ref={endTurnRef}
                   type="button"
                   data-coach-id="end"
-                  className={`${ACTION} ${outOfMoves ? 'btn-brass end-turn-ready' : 'btn-glass'}`}
+                  className={`${ACTION} order-6 min-w-[7rem] shrink-0 !px-3 max-[359px]:min-w-0 md:order-none md:!h-14 md:!text-lg ${outOfMoves ? 'btn-brass end-turn-ready' : 'btn-glass'}`}
                   data-out-of-moves={outOfMoves ? '' : undefined}
                   onClick={endTurn}
                 >
@@ -4837,7 +4849,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                 <button
                   type="button"
                   title="Concede"
-                  className={`${ACTION} btn-glass min-w-11 !px-3 sm:!px-4 text-plush-300 hover:text-white text-xs md:mt-1 ${pickedMove ? 'max-md:hidden' : ''}`}
+                  className={`${ACTION} btn-glass order-2 min-w-11 !px-3 text-xs text-plush-300 hover:text-white sm:!px-4 md:order-none md:mt-1 ${holding ? 'max-md:hidden' : ''}`}
                   onClick={concedeGame}
                 >
                   <Flag className="h-3.5 w-3.5" aria-hidden="true" />
@@ -4922,6 +4934,10 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   : playable
                     ? describedPress(pressable(pressHandCard(card, true, index), `Play ${card.name}`), `desc-hand-${card.instanceId}`)
                     : { onClick: pressHandCard(card, false, index) };
+                const inspect = inspectHandlers(
+                  { id: card.instanceId, from: 'hand' },
+                  mulliganOpen ? { hold: 'pin', hover: false } : { hold: 'raise' },
+                );
                 return (
                   <HandSlot
                     key={card.instanceId}
@@ -4942,13 +4958,15 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     // owns this element's transform (the fan and the lift).
                     style={{ transformOrigin: 'bottom center', marginLeft: index ? -handOverlap : 0 }}
                     data-mulligan-picked={picked ? '' : undefined}
+                    data-dragged={dragged?.id === card.instanceId ? '' : undefined}
                     className={`relative shrink-0 rounded-[10px] ${FOCUS_OUTLINE} ${playable || mulliganOpen ? 'cursor-pointer' : ''} ${picked ? 'ring-2 ring-brass-300' : ''} ${!mulliganOpen && !affordable
                       ? 'opacity-50 saturate-50'
                       : lit ? 'shadow-[0_0_16px_1px_rgba(251,191,36,0.4)]' : ''}`}
-                    {...inspectHandlers(
-                      { id: card.instanceId, from: 'hand' },
-                      mulliganOpen ? { hold: 'pin', hover: false } : { hold: 'raise' },
-                    )}
+                    {...inspect}
+                    onPointerDown={(e) => {
+                      inspect.onPointerDown(e);
+                      if (playable && !mulliganOpen) dragPress({ kind: 'play', id: card.instanceId }, e);
+                    }}
                     press={press}
                   >
                     {/* The face is said in words (CardWords). */}
@@ -4961,6 +4979,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                         move={moveFace(card, { playing: true })}
                         hideName={index < playerHand.length - 1 && handFit.step < 88}
                         artLoading="eager"
+                        {...sharperArt(handFit.zoom)}
                       />
                     </div>
                     {index < playerHand.length - 1 && handFit.step < 88 && (
@@ -4990,16 +5009,23 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         </div>
 
         {/* Player's rail */}
-        <div className="hud-player shrink-0 h-[calc(3.5rem+env(safe-area-inset-bottom))] sm:h-[calc(4rem+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] flex items-center justify-between gap-2 px-3 sm:px-5">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Avatar ring={RARITY_METAL.legendary} />
-            <div className="min-w-0">
-              <div className="font-display font-extrabold text-white leading-tight truncate max-w-[7rem] sm:max-w-none">{playerName}</div>
-              {/* Words from sm up; below it an icon and a number each, since
-                  "Deck: 4 | Hand: 5" did not fit a 320px rail and ran under
-                  the sound button. The words a screen reader hears follow
-                  what is shown. */}
-              <div data-rail-counts="" className={`flex items-center gap-2 overflow-hidden whitespace-nowrap text-[11px] text-emerald-200/80 ${undealt}`}>
+        <div className="hud-player relative z-10 shrink-0 h-[calc(3.5rem+env(safe-area-inset-bottom))] sm:h-[calc(4rem+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] flex items-center gap-2 sm:gap-5 px-3 sm:px-5">
+          <HeroPlate
+            side="player"
+            face={captain}
+            avatar={avatarId(equippedAvatar)}
+            hp={playerHealth}
+            max={PLAYER_MAX_HEALTH}
+            low={playerHealth > 0 && playerHealth <= LAST_CALL_HP}
+            label={`Your health: ${playerHealth} of ${PLAYER_MAX_HEALTH}`}
+            name={playerName}
+            hidden={undealt}
+            meta={(
+              /* Words from sm up; below it an icon and a number each, since
+                 "Deck: 4 | Hand: 5" did not fit a 320px rail and ran under
+                 the sound button. The words a screen reader hears follow
+                 what is shown. */
+              <div data-rail-counts="" className={`ml-auto flex shrink-0 items-center gap-2 overflow-hidden whitespace-nowrap text-[11px] text-emerald-200/80 ${undealt}`}>
                 <span className="inline-flex items-center gap-0.5">
                   <span className="hidden sm:inline">Deck: </span>
                   <Layers className="h-3 w-3 sm:hidden" aria-hidden="true" />
@@ -5020,65 +5046,71 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   <span className="sr-only sm:hidden"> in hand</span>
                 </span>
               </div>
-            </div>
-            {/* Player's draw pile */}
-            {playerDeck.length > 0 && (
-              <div className="relative w-8 h-11 shrink-0 hidden sm:block" aria-hidden="true">
-                <div className="absolute inset-0 -rotate-6"><CardBack className="w-8 h-11" mini /></div>
-                <div className="absolute inset-0 rotate-3"><CardBack className="w-8 h-11" mini /></div>
-                <CardBack className="w-8 h-11" mini />
-              </div>
             )}
+          />
+          {/* The player's own remark (Teddy Emote cosmetic), as Chuck's. */}
+          <div className="hidden min-w-0 flex-1 lg:block" aria-hidden="true">
+            <AnimatePresence>
+              {playerQuip && (
+                <motion.div
+                  key={playerQuip.id}
+                  data-speech="player"
+                  initial={{ opacity: 0, x: -10, scale: 0.94 }}
+                  animate={{ opacity: 1, x: 0, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.94 }}
+                  transition={{ type: 'spring', stiffness: 350, damping: 22 }}
+                  className="speech-bubble speech-you pointer-events-none"
+                >
+                  {playerQuip.text}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
-          <div className="flex items-center gap-2 sm:gap-5">
-            {/* The sound switch, here because the only other one is in
-                Settings, and getting there means leaving the battle. It
-                used to be a picture of a speaker that looked like this
-                button and did nothing. 44px to tap around a 28-32px chip:
-                the negative margin spends the extra on the gaps either side
-                (gap-2), so the rail's layout does not move. No material on
-                the button itself, so FOCUS_RING. */}
-            <button
-              type="button"
-              onClick={() => setSoundEnabled(!storeSoundEnabled)}
-              aria-pressed={storeSoundEnabled}
-              aria-label="Sound effects"
-              title={storeSoundEnabled ? 'Mute sound effects' : 'Turn sound effects on'}
-              className={`group -mx-2 grid h-11 w-11 shrink-0 place-items-center rounded-full ${FOCUS_RING}`}
-            >
-              <span className="grid h-7 w-7 sm:h-8 sm:w-8 place-items-center rounded-full bg-black/30 ring-1 ring-white/10 text-plush-300 transition-colors group-hover:text-white group-hover:ring-brass-300/40">
-                {storeSoundEnabled
-                  ? <Volume2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
-                  : <VolumeX className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />}
-              </span>
-            </button>
-            <div className={`flex items-center gap-1.5 ${undealt}`}>
-              <span
-                className="grid h-7 w-7 place-items-center rounded-full shadow-[inset_0_1px_0_rgba(255,255,255,0.6),0_3px_8px_-3px_rgba(0,0,0,0.8)]"
-                style={{ background: PLAQUE_BRASS }}
-                aria-hidden="true"
-              >
-                <Zap className="h-4 w-4 text-night-950" fill="currentColor" />
-              </span>
-              {/* Current over the turn's maximum, as Hearthstone's crystals
-                  read: "2/4" says both what is left and what the turn gave. */}
-              <span className="font-display text-xl font-extrabold text-white tabular-nums" aria-hidden="true" data-energy="">
-                {playerEnergy}<span className="text-sm font-bold text-plush-300">/{energyMax}</span>
-              </span>
-              <span className="sr-only">{playerEnergy} of {energyMax} energy</span>
+          <EnergyRow energy={playerEnergy} max={energyMax} cost={pouring} hidden={undealt} />
+          {/* The sound switch, here because the only other one is in
+              Settings, and getting there means leaving the battle. It
+              used to be a picture of a speaker that looked like this
+              button and did nothing. 44px to tap around a 28-32px chip:
+              the negative margin spends the extra on the gaps either side,
+              so the rail's layout does not move. No material on the button
+              itself, so FOCUS_RING. */}
+          <button
+            type="button"
+            onClick={() => setSoundEnabled(!storeSoundEnabled)}
+            aria-pressed={storeSoundEnabled}
+            aria-label="Sound effects"
+            title={storeSoundEnabled ? 'Mute sound effects' : 'Turn sound effects on'}
+            className={`group -mx-2 grid h-11 w-11 shrink-0 place-items-center rounded-full ${FOCUS_RING}`}
+          >
+            <span className="grid h-7 w-7 sm:h-8 sm:w-8 place-items-center rounded-full bg-black/30 ring-1 ring-white/10 text-plush-300 transition-colors group-hover:text-white group-hover:ring-brass-300/40">
+              {storeSoundEnabled
+                ? <Volume2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
+                : <VolumeX className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />}
+            </span>
+          </button>
+          {/* Player's draw pile */}
+          {playerDeck.length > 0 && (
+            <div className="relative mr-1 w-8 h-11 shrink-0 hidden sm:block" aria-hidden="true">
+              <div className="absolute inset-0 -rotate-6"><CardBack className="w-8 h-11" mini /></div>
+              <div className="absolute inset-0 rotate-3"><CardBack className="w-8 h-11" mini /></div>
+              <CardBack className="w-8 h-11" mini />
             </div>
-            <div className={undealt}>
-              <HealthMeter
-                hp={playerHealth}
-                max={PLAYER_MAX_HEALTH}
-                side="player"
-                fill="[&>div]:bg-gradient-to-r [&>div]:from-emerald-600 [&>div]:to-emerald-300"
-                label={`Your health: ${playerHealth} of ${PLAYER_MAX_HEALTH}`}
-              />
-            </div>
-          </div>
+          )}
         </div>
       </div>
+      {targetingMode && selectedCard && !gameOver && (
+        <AimThread boardRef={boardRef} from={selectedCard.instanceId} aim={aimId} pointer={pointerRef} />
+      )}
+      {draggedCard && (
+        <DragGhost
+          card={draggedCard}
+          zoom={handFit.zoom}
+          cosmeticBorder={cosmeticBorder}
+          costDelta={effectiveCost(draggedCard, playerField) - draggedCard.cost}
+          pointer={pointerRef}
+          over={dragged.over}
+        />
+      )}
       </FxContext.Provider>
     </div>
   );

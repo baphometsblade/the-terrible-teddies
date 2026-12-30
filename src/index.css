@@ -183,8 +183,9 @@
    The pseudo-elements are claimed: .grain, .foil, .sheen, .worn, .felt-print,
    .end-turn-ready and .deck-slot-new use ::after; [data-coach-target]
    (GameBoard/coach.css), .trim-brass, .neon, .stitched and .stitched-plush
-   use ::before. Never put two classes that
-   claim the same pseudo-element on one element. (.steel-door, .peep-slot and
+   use ::before. GameBoard/battleBoard.css claims ::after for .hero-face and
+   .hero-portrait[data-low], and ::before for .face-target and .felt-lane.
+   Never put two classes that claim the same pseudo-element on one element. (.steel-door, .peep-slot and
    .note-taped use none: their parts are child elements.)
    ========================================================================== */
 
@@ -385,6 +386,12 @@
    to the felt by GameBoard (measured, see fitField); the hand is outside the
    felt and steps down by viewport height instead. zoom, not transform,
    because it scales layout too: the hand takes the space it appears to. */
+@media (min-width: 768px) and (min-height: 860px) {
+  .board-zoom { zoom: 1.15; }
+}
+@media (min-width: 1024px) and (min-height: 1000px) {
+  .board-zoom { zoom: 1.35; }
+}
 @media (max-height: 760px) {
   .board-zoom { zoom: 0.85; }
 }
@@ -788,7 +795,7 @@ html[data-screen="battle"] body { overscroll-behavior: none; }
   animation: fx-float 1100ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
 }
 /* Chuck's face numbers: his rail is the top edge of the screen, so they pop
-   in place beside his meter, stacking leftward, instead of rising. */
+   in place on his face, stacking leftward, instead of rising. */
 .fx-in-place .fx-float {
   transform: translate(calc(-50% - var(--fx-i, 0) * 46px), -50%);
   animation-name: fx-pop;
@@ -812,9 +819,10 @@ html[data-screen="battle"] body { overscroll-behavior: none; }
   animation: fx-flash 450ms ease-out;
 }
 
-/* The attacker lunges toward the other side and back. */
-.fx-strike-up { animation: fx-strike-up 360ms cubic-bezier(0.3, 0.7, 0.4, 1); }
-.fx-strike-down { animation: fx-strike-down 360ms cubic-bezier(0.3, 0.7, 0.4, 1); }
+/* The attacker draws back, goes for its target and returns. --lunge-x and
+   --lunge-y are how far, set for each blow by useLunge (GameBoard/fx.jsx). */
+.fx-strike-up { animation: fx-strike-up 460ms linear; }
+.fx-strike-down { animation: fx-strike-down 460ms linear; }
 
 /* A hit to the player's face: the screen's edges redden for a moment. Under
    the rotate-phone card (z-30) and the result dialog. */
@@ -1325,12 +1333,16 @@ html[data-board="last-table"] .felt-table {
   100% { opacity: 0; }
 }
 @keyframes fx-strike-up {
-  0%, 100% { transform: translateY(0) scale(1); }
-  40% { transform: translateY(-26px) scale(1.06); }
+  0% { transform: translate(0, 0) scale(1); animation-timing-function: ease-out; }
+  16% { transform: translate(0, 7px) scale(1.05); animation-timing-function: cubic-bezier(0.6, 0, 0.9, 0.6); }
+  38% { transform: translate(var(--lunge-x, 0), var(--lunge-y, -26px)) scale(1.08); animation-timing-function: cubic-bezier(0.2, 0.7, 0.3, 1); }
+  100% { transform: translate(0, 0) scale(1); }
 }
 @keyframes fx-strike-down {
-  0%, 100% { transform: translateY(0) scale(1); }
-  40% { transform: translateY(26px) scale(1.06); }
+  0% { transform: translate(0, 0) scale(1); animation-timing-function: ease-out; }
+  16% { transform: translate(0, -7px) scale(1.05); animation-timing-function: cubic-bezier(0.6, 0, 0.9, 0.6); }
+  38% { transform: translate(var(--lunge-x, 0), var(--lunge-y, 26px)) scale(1.08); animation-timing-function: cubic-bezier(0.2, 0.7, 0.3, 1); }
+  100% { transform: translate(0, 0) scale(1); }
 }
 @keyframes fx-banner {
   0% { opacity: 0; transform: scale(0.82); }

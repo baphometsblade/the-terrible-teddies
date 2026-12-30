@@ -846,7 +846,7 @@ test('at 320x640 nothing on the table is letter-spaced at the size it renders', 
   await page.reload();
   await toBattle(page);
   await page.getByRole('button', { name: /^Play / }).first().click();
-  await expect(page.getByText('STEALTH', { exact: true })).toBeVisible(SLOW);
+  await expect(page.getByText('Stealth', { exact: true })).toBeVisible(SLOW);
   const tracked = await page.evaluate(() => [...document.querySelectorAll('[data-field] *')]
     .filter((el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()))
     .map((el) => {
