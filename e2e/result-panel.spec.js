@@ -22,8 +22,10 @@ const PHONES = [
 ];
 
 // Three cheap hitters for the player and nothing but Ashtray Annie (1/2) for
-// Chuck, from a seed that puts the hitters in the opening hand: a win in five
-// turns for anyone who plays what they can and swings.
+// Chuck, from a seed that puts the hitters in the opening hand: a win on turn 7
+// for anyone who plays what they can and swings. The save has to hold the
+// same ten: a deal of any other deck is not the one the board asked for, and it
+// would deal a fight of its own, which nobody is sure to win.
 const DECK = [15, 62, 1, 51, 10, 9, 17, 21, 18, 82];
 const CREW = [55, 55, 55, 55, 55, 55, 55, 55];
 const deal = (body) => ({
@@ -48,6 +50,7 @@ const deal = (body) => ({
 // the shop nudge is on the panel as well.
 const FULL = {
   level: 1, xp: 95, seasonXP: 90, seasonKey: getCurrentSeason().key, gems: 0, cardPacks: 0, ...quietChallenges(),
+  currentDeck: DECK, ownedCards: DECK,
 };
 
 async function sitDown(page, state = {}) {
