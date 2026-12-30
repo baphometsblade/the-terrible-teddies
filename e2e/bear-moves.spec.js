@@ -1,11 +1,12 @@
 // A bear's own move, where a player meets it: picked up on the board and pressed
-// from the row of battle actions, read in the Collection, and explained in How to
-// play. The rules themselves are held by the unit tests (src/lib/moves.test.js,
+// from the row of battle actions, read in the Collection and the Deck Builder, and
+// explained in How to play. The rules themselves are held by the unit tests (src/lib/moves.test.js,
 // src/components/GameBoard/GameBoard.moves.test.jsx); this is about what fits.
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, bootToMainMenu, SLOW, slowOpener } from './helpers/session.js';
 import { artifactPath } from './helpers/artifacts.js';
 import { BEAR_MOVES } from '../src/data/bearMoves.js';
+import { moveRules } from '../src/lib/moveWords.js';
 
 const expectNoAxeViolations = async (page, label) => {
   await page.waitForTimeout(700); // axe composites colours: let what came in settle
@@ -99,6 +100,54 @@ for (const size of [{ width: 320, height: 568 }, { width: 360, height: 640 }, { 
       await expect(move(page)).not.toHaveAttribute('data-ready', '');
       await page.screenshot({ path: artifactPath(testInfo, 'bear-moves', `move-pressed-${size.width}.png`) });
       await expectNoAxeViolations(page, 'the board once the move is used');
+    });
+
+    test('its card says the move by name in the Collection and the Deck Builder', async ({ page }, testInfo) => {
+      await bootToMainMenu(page);
+      await seed(page, { currentDeck: [BEAR, 2, 4, 5, 6, 7], totalBattles: 9 });
+      await page.reload();
+      await page.getByRole('button', { name: 'Collection', exact: true }).click();
+      await page.getByRole('searchbox', { name: 'Search cards' }).fill('Fluffy McFuck');
+      await page.getByRole('button', { name: /^View Fluffy/ }).first().click();
+      const card = page.getByRole('dialog');
+      await expect(card).toBeVisible(SLOW);
+      await card.getByText(MOVE.name, { exact: true }).first().scrollIntoViewIfNeeded();
+      await expect(card.getByText(MOVE.name, { exact: true }).first()).toBeInViewport();
+      await expect(card).toContainText(moveRules(MOVE));
+      await expect(card).toContainText(MOVE.line);
+      await page.screenshot({ path: artifactPath(testInfo, 'bear-moves', `collection-${size.width}.png`) });
+      await expectNoAxeViolations(page, 'a card and its move in the Collection');
+
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: /Menu$/ }).first().click();
+      await page.getByRole('button', { name: /^Deck/ }).first().click();
+      const toggle = page.getByRole('button', { name: /^Move and flavor line for Fluffy McFuckface/ });
+      await expect(toggle).toBeAttached(SLOW);
+      await toggle.scrollIntoViewIfNeeded();
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      const row = page.locator('[data-deck-panel] [data-move-note]');
+      await expect(row).toContainText(MOVE.name);
+      await expect(row).toContainText(moveRules(MOVE));
+      await page.screenshot({ path: artifactPath(testInfo, 'bear-moves', `deck-${size.width}.png`) });
+      await expectNoAxeViolations(page, 'a deck row open on its move');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    });
+
+    test('How to play has a page for it that fits', async ({ page }, testInfo) => {
+      await bootToMainMenu(page);
+      await page.getByRole('button', { name: 'How to play' }).click();
+      const dialog = page.getByRole('dialog', { name: 'How to play' });
+      await expect(dialog).toBeVisible(SLOW);
+      const heading = dialog.getByRole('heading', { name: 'Signature Moves' });
+      for (let step = 2; step < 12 && !await heading.isVisible(); step += 1) {
+        await dialog.getByRole('button', { name: /^Next/ }).click();
+        await expect(dialog).toContainText(new RegExp(`Step ${step} of`, 'i'));
+      }
+      await expect(heading).toBeVisible();
+      await page.screenshot({ path: artifactPath(testInfo, 'bear-moves', `how-to-play-${size.width}.png`) });
+      await expectNoAxeViolations(page, 'the page of How to play on moves');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
     });
   });
 }

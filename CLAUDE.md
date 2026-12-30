@@ -1888,8 +1888,12 @@ sentence a player reads, so words and rules cannot drift.
   that is always on or comes round by itself is passive. `bearMoves.test.js` holds a
   row for every bear, no two names alike, and the length each word has room for.
 - **No chance in it.** A move's target is worked out from the table
-  (`weakest`, `strongest`, `best`, `worst`), never chosen or rolled, so an intent is
-  `{ t: 'move', i }` in a house fight and `{ type: 'move', instanceId }` in the pub.
+  (`weakest`, `strongest`, `best`, `worst`; the strongest is the highest number on a
+  badge, a Royal friend's help included, and a bear in hiding is never picked), never
+  chosen or rolled, so an intent is `{ t: 'move', i }` in a house fight and
+  `{ type: 'move', instanceId }` in the pub. A bear answers each kind of moment once in
+  a chain, so two of them cannot set each other off for ever; `friendOut` is once for
+  each friend lost, and there are only so many of those.
   A press that would change nothing is refused and costs nothing (`doMove` answers
   null), `readyMoves` is the bears whose button is lit and `describeCantMove` is the
   one place that words a refusal. What a bear gains by coming round again stops at
@@ -1899,8 +1903,10 @@ sentence a player reads, so words and rules cannot drift.
   engine 4, the board's own always, a pub match when its rules say `moves: MOVE_BOOK`
   (`matchRules`, which only the server's match-making calls). Everything dealt before
   has no stamp, so an old ticket, match or replay plays and hashes as it did with
-  neither version number moved (`ENGINE_VERSION` is still 1). Inside a fight, words
-  and marks ask `{ playing: true }`; anywhere else `moveFor(card)`.
+  neither version number moved (`ENGINE_VERSION` is still 1). A pub match with moves
+  leaves its log out of `stateHash`, so a name or a line can be reworded without
+  breaking a stored tape. Inside a fight, words and marks ask `{ playing: true }`;
+  anywhere else `moveFor(card)`.
 - **A shipped row is not edited in place.** A tape keeps the number of the book it
   was played from and is walked again against the rows, so a change to what a move
   does (not to its name or its line) is a new `MOVE_BOOK`, with the old rows kept, and
@@ -1918,6 +1924,16 @@ sentence a player reads, so words and rules cannot drift.
   move, so End Turn stays glass. The three pieces that draw or say a move take its
   words as props, because TeddyCard is on the menu: **`TeddyCard`, `MoveMark` and
   `abilities.js` never import the book** (`coin.test.js` walks App's imports for it).
+  Before a swing the prompt says what the other bear's move will do back
+  (`strikePrompt`, `previewStrike`), which it can only know from both sides of the
+  table: hand them `ctx` with `foe` in it.
+- **In the pub** the button stands in the row under the felt, and M presses it.
+  `data-lit="move"` is a bear that can only do its move and `data-lit="ready"` one that
+  can swing. `PubLook` writes the move with `MoveNote`, so it does not hand it to
+  `describeCard` as well.
+- Browser tests: `bear-moves.spec.js` (the board, the Collection, the Deck Builder and
+  How to play) and "own move" in `pub-brawl.spec.js`, by pointer and keyboard at phone
+  and desktop sizes.
 
 **The live example is Eggnog.** `resolveArrival({ keepEarnedHangover })` makes
 its Nice coin hand back only the sitting its own pour added, not a hangover the
@@ -3401,7 +3417,7 @@ it is applied.
 | Presence policy: `20261212100000` | Apply, then verify: `select has_function_privilege('authenticated','public.social_uuid(text)','execute')` is true, the presence policies exist in `pg_policies` for schema `realtime`, and a real signed-in client joins a presence channel; the policy has only been exercised against a Realtime stub. | Not exercised. |
 | Binder refusal: `20261205191100_pack_spend_races.sql` | Before relying on the refusal path in the live game. | Until applied the client keeps its earlier behaviour, which is safe. |
 | House and ladder rewards: `20261214120000`, `20261215120000`, `20261215130000`, then `verify-house-reward` | SQL first, in filename order, all three: `20261215130000` repairs `ladder_book_result` for the verified path (from `20261215120000` alone every verified ladder result raised "not signed in" inside the apply, which the function answers as `slow`, so the client sent it again and nothing booked). Then the function: it calls `issue_reward_ticket`, `lock_reward_deal` and `apply_verified_house_reward`, the workflow's filter gained twelve `src/` files for it, and it needs `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY` and `ALLOWED_ORIGIN` (the secrets table above). A cached client keeps working against the new SQL: the old branches of `record_pack_win`, `sync_battle_result`, `sync_player_level` and `report_ladder_result` stay (`TODO(house-reward)`, `TODO(ladder-legacy)`). | Function before the SQL, or the client before the function: the deal fails (`lock` from the function, `issue` for a ladder ticket before `20261215120000`) or never arrives, and a result the apply cannot take is answered `slow` and sent again, so the board deals the fight itself with no ticket and the server counts only the braked `sync_battle_result` report of it. No win is then counted toward packs, and a ladder fight falls back to the attested report. Nothing is paid twice, since a locked deal is never paid by both paths. |
-| The bears' moves (house engine 4, `MOVE_BOOK` 1): the page, then `verify-house-reward`, `replay` and the four `pvp-*` | Either order, and no SQL. The six functions go together. | Page first: house fights are dealt 3 and pub matches without `moves`, so nobody sees a move there until the functions follow, and only a fight the board deals itself has them. Functions first: a page that does not name version 4 is dealt 3, but a pub match has moves from then on, and an older tab in it shows its bears doing them with no button and no words. Do not put an older `verify-house-reward`, `replay` or `pvp-*` back once 4 has been dealt or a match with moves is open: none of them can walk it. |
+| The bears' moves (house engine 4, `MOVE_BOOK` 1): the page, then `verify-house-reward`, `replay` and the four `pvp-*` | The page first, and no SQL. Then the six functions together, while no pub match is open. | Page first: house fights are dealt 3 and pub matches without `moves`, so nobody sees a move there until the functions follow, and only a fight the board deals itself has them. Functions first: a page that does not name version 4 is dealt 3, but a pub match has moves from then on, and an older tab in it shows its bears doing them with no button and no words. Do not put an older `verify-house-reward`, `replay` or `pvp-*` back once 4 has been dealt or a match with moves is open: none of them can walk it. |
 | House engine 3: the page, and `verify-house-reward` and `replay` | Either order, and no SQL. The two functions go together, as one merge or one script run sends them. | Page first: it is dealt version 2 (Easy, the ghost and Hungover as they were), its Last Call night is dealt on the device, and the `replay` function refuses to keep a night only if it was played on 3, which it cannot have been yet. Function first: a page that names no version is dealt 2 as before. Do not put an older `verify-house-reward` back once 3 has been dealt: it reads a stamp it does not know as version 1 and would replay those tickets on the wrong table. |
 | Server coin grants and the save's correction: `20261215190000`, `20261215200000`, `20261222120000` | In filename order, in the one run (above). `20261215190000` before a client that calls `claim_daily_bonus`, `claim_morning_bonus` or `extend_coin_doubler`; `20261222120000` before the gem till opens, and only after checking that nobody has bought gems (DEPLOYMENT.md, "Keep what players earn on their account"). `20261215200000` corrects every upload to the ledgers and `20261222120000` gives back what no ledger can know (a day's allowance, and the gem books and first-save marks that follow the save): from `20261215200000` alone the account's copy lacks Battle Pass tiles and challenge, level and plaque rewards, and a second device never sees them. No function redeploys with these. | SQL before the client: a tab still on an old bundle lays the corrected copy over its store and loses what the account could not explain, three seconds after earning it; the new client keeps its own amounts (`settleTill`). Client before the SQL: it degrades to what it was. A missing coin-grant function leaves the local grant (`coinGrantClient.js`), and a save the server does not correct is kept as sent. |
 | Where the two lines meet: `20261222130000` and `20261222130100` (and `20261222130200`, the idle clock above) | In the same run as the files before them, last (their names sort last). No function redeploys with either. `20261222130000` is `sync_battle_result` with both lines' rules; `20261222130100` puts `coin_grant_state`, `timed_coin_grants`, `coin_doubler_spans` and `economy_wallet` in the account file and names `save_tamper_log` as left out. | Without `20261222130000`, a project that took `20261215190000` has no 20-second gap and no ceiling of 200 results a 24-hour window (`scripts/check-migrations.sh` asserts both), and where `20261212110200` runs after `20261215190000` the client's coins are read again and a verified fight is paid twice. Without `20261222130100`, the account file leaves out rows that deleting the account removes (the harness refuses exactly that). |
