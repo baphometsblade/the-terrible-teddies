@@ -19,6 +19,11 @@ export const MAX_PREVIEW_ZOOM = 2;
 export const COMFORT_ZOOM = 1.4;
 // And from this it still reads: about as big as it is in the hand.
 export const READABLE_ZOOM = 0.85;
+// Full size. A smaller one is no bigger than the card on the table it enlarges,
+// so the clear half is only worth keeping to from here.
+export const FULL_ZOOM = 0.99;
+// The joke keeps its room beside any card that still reads.
+export const FLAVOR_ZOOM = READABLE_ZOOM;
 // Beside the rows only from this size; smaller, the card reads better over
 // the half of the table it does not hide.
 export const SIDE_MIN_ZOOM = 1.4;
@@ -35,6 +40,12 @@ const GAP = 8;
 // The centre line's turn plaque and targeting prompt are centred on the
 // felt, and neither reaches further than this either side of the middle.
 export const CENTRE_CLEAR = 140;
+// The preview's Close is 44px each way, in its box's top-right corner and
+// CLOSE_OUT past it, on the felt's own padding. A caption beside the card runs
+// out to that corner, so the two are set CLOSE_ROOM further in; the button's
+// last 8px stand on the caption's padding.
+export const CLOSE_OUT = 12;
+export const CLOSE_ROOM = 44 - CLOSE_OUT - 8;
 // Room between a row's last card and the preview: the target crosshair
 // stands 10px proud of a card's corner.
 const ROW_CLEAR = 16;
@@ -158,13 +169,18 @@ export function fitPreview(w, h, caption) {
   let row = -Infinity;
   let rowCaptionW = CAPTION_ROW_W;
   if (caption) {
-    const widest = Math.max(CAPTION_ROW_W, w - GAP - CARD_W * 0.85);
+    // A caption with the joke in it is only worth its width while the card is
+    // still readable: below that, dropping the flavor (placePreview) draws a
+    // bigger card. One without it has nothing left to give, so on the shortest
+    // phones the card goes as small as it must to stand beside its words. Under
+    // them it was drawn at a tenth of its size.
+    const least = caption.flavor ? FLAVOR_ZOOM : 0;
+    const room = w - GAP - CLOSE_ROOM;
+    const widest = Math.max(CAPTION_ROW_W, room - CARD_W * (least || 0.4));
     for (let cw = CAPTION_ROW_W; cw <= widest + 0.5; cw += 10) {
       if (captionHeight(caption, cw) > h) continue;
-      const zoom = Math.min(MAX_PREVIEW_ZOOM, h / CARD_H, (w - cw - GAP) / CARD_W);
-      // A wider caption is only worth it when the card is still readable.
-      // Below that, dropping the flavor (placePreview) draws a bigger card.
-      if (zoom >= 0.99 && zoom > row) {
+      const zoom = Math.min(MAX_PREVIEW_ZOOM, h / CARD_H, (room - cw) / CARD_W);
+      if (zoom >= least && zoom > row) {
         row = zoom;
         rowCaptionW = cw;
       }
@@ -203,16 +219,16 @@ export function previewSize(zoom, layout, caption, captionW = 0) {
  * the felt needs keeping clear for it).
  *
  * `caption` is what goes with the card (see captionHeight). Where the whole
- * caption would leave the card small, parts of it go: the flavor line first (a
- * joke, and the Collection has it), then the key hints (Escape closes the
- * preview whether or not it says so), until what is left lets the card be drawn
- * comfortably (COMFORT_ZOOM or more) or no more than a quarter of a unit
- * smaller than it could be. The ability's rules and the bear's own move stay
+ * caption would leave the card small, parts of it go: the flavor line first,
+ * where the card beside it would no longer read (a joke, and the Collection
+ * has it), then the key hints (Escape closes the preview whether or not it says
+ * so), until what is left lets the card be drawn comfortably (COMFORT_ZOOM or
+ * more) or no more than a quarter of a unit smaller than it could be. The ability's rules and the bear's own move stay
  * together while a caption with both leaves the card READABLE_ZOOM. On a felt too
  * short for that the move stays alone, since the ability is one of fifteen the
- * player meets every fight and has an icon on the card; then the rules alone;
- * and only then neither, because a caption too tall for a small felt would
- * otherwise hide the preview altogether.
+ * player meets every fight and has an icon on the card; and only then neither,
+ * because a caption too tall for a small felt would otherwise hide the preview
+ * altogether.
  *
  * Beside the rows wins where there is room for it at SIDE_MIN_ZOOM: there it
  * covers no card at all. The beside-the-rows boxes are the two halves above
@@ -221,34 +237,62 @@ export function previewSize(zoom, layout, caption, captionW = 0) {
  * anchor's row, cut off at the centre band so the turn plaque stays visible.
  * A hand card takes whichever of those two halves draws it larger (the upper
  * one on a tie — the hand itself is below the felt). On a short felt the
- * clear half cannot hold a readable card, so the far half is used and the
- * board paints the plaque above the preview.
+ * clear half cannot hold a full-size card, so the far half is used, over the
+ * centre line, and the board's plaque steps aside while the card is up
+ * (`overCentre`): painted above it, it stood on the words. Where neither half
+ * holds a readable card, a hand card has the whole felt.
  *
- * Returns { place, x, y, w, h, zoom, layout, kept }: the box to centre the
- * preview in, how to draw it there, and which parts of the caption it kept,
- * { rules, move, flavor, keys }, each true only if it was given and fits.
+ * Returns { place, x, y, w, h, zoom, layout, overCentre, kept }: the box to
+ * centre the preview in, how to draw it there, whether it stands on the centre
+ * line's plaque, and which parts of the caption it kept, { rules, move, flavor,
+ * keys }, each true only if it was given and fits.
  */
 export function placePreview(geom, anchor, caption) {
+  const placed = chooseCaption(geom, anchor, caption);
+  const drawn = previewSize(placed.zoom, placed.layout, placed.drawnCaption, placed.captionW);
+  const { drawnCaption, ...rest } = placed;
+  const { width, pad, centre } = geom;
+  const midX = (pad.left + width - pad.right) / 2;
+  const shift = placed.layout === 'row' ? CLOSE_ROOM / 2 : 0;
+  const x = placed.x + (placed.w - drawn.w) / 2 - shift;
+  const y = placed.y + (placed.h - drawn.h) / 2;
+  return {
+    ...rest,
+    overCentre: placed.zoom > 0
+      && x < midX + CENTRE_CLEAR && midX - CENTRE_CLEAR < x + drawn.w
+      && y < centre.bottom && centre.top < y + drawn.h,
+  };
+}
+
+function chooseCaption(geom, anchor, caption) {
   if (!caption || caption === true) {
-    return { ...placeCaption(geom, anchor, caption), kept: { rules: Boolean(caption), move: false, flavor: false, keys: false } };
+    return { ...placeCaption(geom, anchor, caption), drawnCaption: caption, kept: { rules: Boolean(caption), move: false, flavor: false, keys: false } };
   }
   const { label = '', rules = '', move = null, flavor = '', keys = false } = caption;
+  const words = (step) => (step.rules || step.move || step.flavor || step.keys ? { label, ...step } : false);
   const place = (step) => ({
-    ...placeCaption(geom, anchor, step.rules || step.move || step.flavor || step.keys ? { label, ...step } : false),
+    ...placeCaption(geom, anchor, words(step)),
+    drawnCaption: words(step),
     kept: { rules: Boolean(step.rules), move: Boolean(step.move), flavor: Boolean(step.flavor), keys: Boolean(step.keys) },
   });
   // What the caption says of the game, most of it first. For each, the joke goes
   // first and the key hints next.
-  const wording = [{ rules, move }, ...(rules && move ? [{ rules: '', move }, { rules, move: null }] : [])];
+  const wording = [{ rules, move }, ...(rules && move ? [{ rules: '', move }] : [])];
   let small = null;
-  for (const words of wording) {
+  for (const said of wording) {
     const placed = [{ flavor, keys }, { flavor: '', keys }, { flavor: '', keys: false }]
       .filter((step, i, all) => i === 0 || step.flavor !== all[i - 1].flavor || step.keys !== all[i - 1].keys)
-      .map((step) => place({ ...words, ...step }));
+      .map((step) => place({ ...said, ...step }));
     const best = Math.max(...placed.map((p) => p.zoom));
-    const shown = placed.find((p) => p.zoom > 0 && (p.zoom >= COMFORT_ZOOM || p.zoom >= best - 0.25));
-    if (best >= READABLE_ZOOM) return shown;
-    if (shown && shown.zoom > (small?.zoom ?? 0)) small = shown;
+    // The words are one size whatever the card is drawn at, so the joke stays
+    // wherever the picture beside it still reads.
+    const shown = placed.find((p) => (p.kept.flavor
+      ? p.zoom >= FLAVOR_ZOOM
+      : p.zoom > 0 && (p.zoom >= COMFORT_ZOOM || p.zoom >= best - 0.25)));
+    if (shown && best >= READABLE_ZOOM) return shown;
+    // Too short for a readable card whatever is said: the move by itself, if that
+    // draws a plainly bigger card than the two together.
+    if (shown && shown.zoom > (small ? small.zoom + 0.1 : 0)) small = shown;
   }
   return small ?? place({ rules: '', move: null, flavor: '', keys: false });
 }
@@ -268,8 +312,7 @@ function placeCaption(geom, anchor, caption) {
   // `top` / `bottom` are the halves away from the anchor's row (they may run
   // through the centre band). `clearTop` / `clearBottom` stop at that band,
   // so the turn plaque stays in the open. A short felt cannot hold a readable
-  // card in the clear half; it keeps the far half, and the board paints the
-  // plaque above the preview.
+  // card in the clear half; it keeps the far half (see placePreview).
   const clearTopH = Math.max(0, Math.min(playerRowTop, centre.top) - GAP - top);
   const clearBottomY = Math.max(opponentRowBottom + GAP, centre.bottom + GAP);
   const boxes = {
@@ -280,6 +323,7 @@ function placeCaption(geom, anchor, caption) {
     bottom: { x: left, y: opponentRowBottom + GAP, w: right - left, h: Math.max(0, bottom - opponentRowBottom - GAP) },
     clearTop: { x: left, y: top, w: right - left, h: clearTopH },
     clearBottom: { x: left, y: clearBottomY, w: right - left, h: Math.max(0, bottom - clearBottomY) },
+    full: { x: left, y: top, w: right - left, h: bottom - top },
   };
   const fitted = (place) => ({ place, ...boxes[place], ...fitPreview(boxes[place].w, boxes[place].h, caption) });
   // Largest first; on a tie the halves (listed first, and sort is stable)
@@ -289,18 +333,21 @@ function placeCaption(geom, anchor, caption) {
     .filter((b) => b.zoom >= SIDE_MIN_ZOOM)
     .sort((a, b) => b.zoom - a.zoom)[0];
   if (beside) return beside;
-  // A readable card (READABLE_ZOOM) that also leaves the plaque clear wins. The place
+  // A full-size card (FULL_ZOOM) that also leaves the plaque clear wins. The place
   // name stays top/bottom: callers and tests key on which half, not on the cut.
   const prefer = (clearName, farName) => {
     const clear = fitted(clearName);
-    if (clear.zoom >= READABLE_ZOOM) return { ...clear, place: farName };
+    if (clear.zoom >= FULL_ZOOM) return { ...clear, place: farName };
     return fitted(farName);
   };
   if (anchor === 'opponent') return prefer('clearBottom', 'bottom');
   if (anchor === 'player') return prefer('clearTop', 'top');
   const upper = prefer('clearTop', 'top');
   const lower = prefer('clearBottom', 'bottom');
-  return lower.zoom > upper.zoom ? lower : upper;
+  const half = lower.zoom > upper.zoom ? lower : upper;
+  if (half.zoom >= READABLE_ZOOM) return half;
+  const full = fitted('full');
+  return full.zoom > half.zoom ? full : half;
 }
 
 /**

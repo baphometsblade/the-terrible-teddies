@@ -126,7 +126,8 @@ describe('buildOpponentDeck', () => {
   });
 
   it('exposes the same health modifiers GameBoard applies to opponent HP', () => {
-    expect(OPPONENT_HEALTH_MOD_BY_DIFFICULTY.easy).toBe(0);
+    // Easy sits down with 25: what the bears' own moves gave him, taken back.
+    expect(OPPONENT_HEALTH_MOD_BY_DIFFICULTY.easy).toBe(-5);
     expect(OPPONENT_HEALTH_MOD_BY_DIFFICULTY.normal).toBe(6);
     expect(OPPONENT_HEALTH_MOD_BY_DIFFICULTY.hard).toBe(10);
   });

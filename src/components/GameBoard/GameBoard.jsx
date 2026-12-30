@@ -72,7 +72,7 @@ import BarTab, { REWARD_BEATS } from './BarTab';
 import ResultPanel from './ResultPanel';
 import LeaveLine from './LeaveLine';
 import { battlePassTier } from './battlePassTiers';
-import { placePreview, CARD_W, CAPTION_W, CAPTION_ROW_W } from './previewPlacement';
+import { placePreview, CARD_W, CAPTION_W, CAPTION_ROW_W, CLOSE_OUT, CLOSE_ROOM } from './previewPlacement';
 import { lastCallDue, nearDeathDue } from './lastCall';
 import { STORY_LINES, beatsOf, foeNameOf, tableOf, tell, tellAll, waveQuip } from './fightStory';
 import { fitRows, laneBox } from './fit';
@@ -330,6 +330,7 @@ export const CardPreview = ({
       style={{ left: x, top: y, width: w, height: h }}
     >
       <div aria-hidden="true" className={`flex items-center gap-2 ${beside ? 'flex-row' : 'flex-col'} ${hoverable ? 'pointer-events-auto' : ''}`}
+        style={beside ? { marginRight: CLOSE_ROOM } : undefined}
         onPointerEnter={hoverable ? onKeep : undefined}
         onPointerLeave={hoverable ? onDismiss : undefined}
         onClick={hoverable ? onDismiss : undefined}
@@ -393,7 +394,8 @@ export const CardPreview = ({
           aria-label="Close card preview"
           onClick={onDismiss}
           onPointerEnter={hoverable ? onKeep : undefined}
-          className={`pointer-events-auto absolute right-0 top-0 z-10 grid h-11 w-11 place-items-center rounded-full bg-night-950/95 text-plush-100 ring-1 ring-white/20 ${FOCUS_RING}`}
+          style={{ right: -CLOSE_OUT }}
+          className={`pointer-events-auto absolute top-0 z-10 grid h-11 w-11 place-items-center rounded-full bg-night-950/95 text-plush-100 ring-1 ring-white/20 ${FOCUS_RING}`}
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
@@ -4324,7 +4326,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     <div
                       data-turn-plaque=""
                       data-side={playerTurn ? 'player' : 'opponent'}
-                      className={`turn-plaque relative z-50 shrink-0 px-3 sm:px-5 py-1 font-display font-extrabold text-sm sm:text-base lg:text-lg whitespace-nowrap ${banner || showAbilityPopup ? 'invisible' : ''}`}
+                      className={`turn-plaque relative z-50 shrink-0 px-3 sm:px-5 py-1 font-display font-extrabold text-sm sm:text-base lg:text-lg whitespace-nowrap ${banner || showAbilityPopup || (previewShown && previewPlacement.overCentre) ? 'invisible' : ''}`}
                     >
                       Turn {turnCount}
                       <span className="mx-1.5 opacity-60" aria-hidden="true">·</span>

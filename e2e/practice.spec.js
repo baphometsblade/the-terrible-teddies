@@ -716,16 +716,20 @@ test.describe('the guest opening hand', () => {
     await card.dispatchEvent('pointerdown', at);
     const open = page.locator('[data-card-preview]');
     await expect(open).toBeVisible();
+    // The card may need the middle of the table; the turn plaque then steps
+    // aside, and is back once the card is put down.
+    const plaque = page.locator('[data-turn-plaque]');
     const covered = await page.evaluate(() => {
       const overlaps = (a, b) => a.left < b.right - 2 && b.left < a.right - 2 && a.top < b.bottom - 2 && b.top < a.bottom - 2;
       const rect = (el) => el.getBoundingClientRect();
-      const plaque = document.querySelector('[data-turn-plaque]');
+      const sign = document.querySelector('[data-turn-plaque]');
       const face = document.querySelector('[data-card-preview] > [aria-hidden="true"]');
-      return overlaps(rect(face), rect(plaque));
+      return getComputedStyle(sign).visibility !== 'hidden' && overlaps(rect(face), rect(sign));
     });
-    expect(covered, 'the preview covers the turn plaque').toBe(false);
+    expect(covered, 'the turn plaque stands on the card being read').toBe(false);
     await page.getByRole('button', { name: 'Close card preview' }).click();
     await expect(open).toHaveCount(0);
+    await expect(plaque).toBeVisible();
     await expect(page.locator('[data-mulligan]')).toBeVisible();
   });
 });

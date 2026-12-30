@@ -45,14 +45,17 @@ const toBattle = async (page) => {
 const handCards = (page) => page.locator('[data-hand-id]');
 const preview = (page) => page.locator('[data-card-preview]');
 
-// What a finger meets in the middle of the turn plaque. The plaque stacks
-// above the preview, so a card sitting behind it does not hide the words.
-const plaqueIsClear = (page) => page.evaluate(() => {
+// Whether the turn plaque and the enlarged card share a spot. On a phone the
+// card needs the middle of the table, and the plaque steps aside while it is up:
+// painted over it, it stood on the words.
+const plaqueOnPreview = (page) => page.evaluate(() => {
   const plaque = document.querySelector('[data-turn-plaque]');
-  if (!plaque || getComputedStyle(plaque).visibility === 'hidden') return 'hidden';
-  const r = plaque.getBoundingClientRect();
-  const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-  return hit && (hit === plaque || plaque.contains(hit)) ? 'clear' : 'covered';
+  if (getComputedStyle(plaque).visibility === 'hidden') return false;
+  const p = plaque.getBoundingClientRect();
+  return [...document.querySelector('[data-card-preview] > [aria-hidden="true"]').children].some((part) => {
+    const r = part.getBoundingClientRect();
+    return r.left < p.right && p.left < r.right && r.top < p.bottom && p.top < r.bottom;
+  });
 });
 
 test.describe('on a touch screen', () => {
@@ -76,8 +79,7 @@ test.describe('on a touch screen', () => {
     await expect(preview(page)).toBeVisible();
     await expect(preview(page).locator(':scope > [aria-hidden="true"]')).toBeAttached();
     await expect(preview(page).getByRole('button', { name: 'Close card preview' })).toBeVisible();
-    await expect(page.locator('[data-turn-plaque]')).toBeVisible();
-    expect(await plaqueIsClear(page), 'the turn plaque is under the preview').toBe('clear');
+    expect(await plaqueOnPreview(page), 'the turn plaque stands on the card being read').toBe(false);
     await expect(card.getByText('Tap again to play')).toBeVisible();
     // The hand strip clips what rises above it: the hint has to fit inside.
     const hint = await card.getByText('Tap again to play').boundingBox();

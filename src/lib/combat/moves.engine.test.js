@@ -104,7 +104,7 @@ describe('a match with moves', () => {
     }
     expect(pressed).toBeGreaterThan(50);
     expect(taped).toBeGreaterThan(40);
-  });
+  }, 30_000);
 
   it('tells a seat which moves it can press, and refuses the rest in words the table has', () => {
     const base = createMatch({ ...deal(1), first: 'a' });

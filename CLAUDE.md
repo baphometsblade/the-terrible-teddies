@@ -1993,7 +1993,11 @@ row it was opened from (`previewPlacement.js`): hover (with a grace period so
 the pointer can move onto it, WCAG 1.4.13), keyboard focus, the I key (which
 reaches every card, tab stop or not), a held finger on a table card, or the
 raise; Escape closes it. It is aria-hidden: the card's words already say it.
-Closing one (`hidePreview`) leaves the hover grace timer alone: clearing it left a
+Beside it stand the ability's rules, the bear's move and the joke
+(`captionHeight` counts all three). The move is never dropped; on a short felt the
+rules go first, and the joke stays wherever the card reads. A hand card may have
+the whole table when neither half holds a readable one, and Close has room of its
+own (`CLOSE_ROOM`). Closing one (`hidePreview`) leaves the hover grace timer alone: clearing it left a
 hover preview stuck open when the focus moved.
 After a keyboard play, attack, Cancel, End Turn, Rally or Play Again, the
 focus moves to the card now in that place, the next attacker or End Turn
@@ -2078,10 +2082,11 @@ recent entries, not one line of text — Chuck's turn writes several entries in
 a single render. The log keeps 24 (`LOG_KEPT`) and the announcer the last 16
 (`LOG_SPOKEN`), enough for the longest Chuck turn hurried into one render.
 
-**Three things share the middle of the felt**: the turn plaque, the turn banner and
-the ability callout. The plaque steps aside (`invisible`, so nothing moves) while
-either of the others is up, or it covers the callout's first line; the callout
-prints the word on the card (`abilityLabel`), not the engine's key. The turn slip
+**Four things share the middle of the felt**: the turn plaque, the turn banner, the
+ability callout and an enlarged card that needs the room. The plaque steps aside
+(`invisible`, so nothing moves) while the banner or the callout is up, or it covers
+the callout's first line, and while a card is read over it (`overCentre`), or it
+stands on the words; the callout prints the word on the card (`abilityLabel`), not the engine's key. The turn slip
 is one line under the felt on a phone, where a long one can end in an ellipsis (the
 log has it whole), and two reserved lines from md, where
 `e2e/combat-feel.spec.js` fits every line it can say.

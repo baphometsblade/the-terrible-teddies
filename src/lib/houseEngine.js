@@ -75,7 +75,7 @@ const V3 = Object.freeze({
 // Version 4 is the version every bear has a move of its own on (moves.js), and
 // Easy pays for it. The new-player policy presses the first button it sees lit
 // and wins 53% of seeds 1-400 (56% on version 3); on a 30 bar it won 50%. The
-// competent one still wins every Easy, 52% of Normal (50%) and 9% of Hard (3%).
+// competent one still wins every Easy, 54% of Normal (50%) and 9% of Hard (3%).
 // Chuck's crew leaves its own buttons alone on Easy: see pressMoves.
 const V4 = Object.freeze({ ...V3, easy: row({ ...V3.easy, healthMod: -5 }) });
 
