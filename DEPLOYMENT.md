@@ -885,8 +885,10 @@ from the same files (a deal carries the engine version it was dealt on,
 `engineFromDeal`, so a ticket dealt before a redeploy still replays on the rules
 it was dealt under). The page names the versions it can play and the function deals
 the highest both know, so neither has to go first. Do not go back to an older
-`verify-house-reward` after house engine 3 has dealt a fight: it does not know
-that stamp and would replay the ticket on the version 1 rules.
+`verify-house-reward` after house engine 4 has dealt a fight: it does not know
+that stamp and would replay the ticket on the version 1 rules. The same goes for
+the four `pvp-*` functions and `replay` once a match has been played with the bears'
+own moves (`rules.moves`), which an older copy leaves out of the walk.
 
 ```bash
 # The script, which deploys all thirteen with the JWT setting in supabase/config.toml:
