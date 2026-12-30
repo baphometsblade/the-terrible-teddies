@@ -1,17 +1,22 @@
 // Headless AI-vs-AI. Both sides play with the same rules the board uses
 // (energy, summoning sickness, taunt/protect/stealth, shield, fury, traps,
-// heal and buff). There is no hand: each side plays from its deck the way
-// Chuck does, so a draw special only spends itself. That is enough to see
+// heal and buff, and each bear's own move, at the moment houseBattle.js gives
+// it). There is no hand: each side plays from its deck the way Chuck does, so
+// a draw, a special's or a move's, does nothing here. That is enough to see
 // which bodies win too often. Not the campaign. A measuring stick.
 
 import { ALL_CARDS } from '@/stores/gameStore';
 import {
   canAttack, canSwingFace, effectiveAttack, getValidTargets, pickBlackoutTarget, readyCreatures, resolveCreatureHit,
+  stampSwing,
 } from '@/utils/battleUtils';
 import { resolveArrival } from '@/lib/arrivals';
 import { chooseAttackTarget, chooseOpponentPlays } from '@/utils/opponentAI';
-import { energyForTurn, MAX_FIELD_SIZE } from '@/components/GameBoard/turn';
-import { applyInterest, commitBarSpecial, energyAfterCut, payTab, tabTip } from '@/lib/barService';
+import { energyForTurn, MAX_FIELD_SIZE, openerFirst } from '@/components/GameBoard/turn';
+import { applyInterest, commitBarSpecial, energyAfterCut, playPlainSpecial, tabTip } from '@/lib/barService';
+import {
+  onArrive, onDawn, onDusk, onFace, onSwing, pressMoves, stampMove,
+} from '@/lib/moves';
 
 export const SIM_MAX_TURNS = 30;
 const START_HP = 30;
@@ -45,66 +50,57 @@ const stamp = (card, id) => ({
 });
 
 const makeSide = (cards, side, random) => {
-  const deck = shuffle(cards, random).map((card, i) => ({ ...card, instanceId: `${side}-${i}` }));
-  const opener = deck[0];
+  const { deck, opener } = openerFirst(
+    shuffle(cards, random).map((card, i) => stampMove({ ...card, instanceId: `${side}-${i}` })),
+  );
   return {
     hp: START_HP,
+    maxHp: START_HP,
     fatigue: 0,
-    deck: deck.slice(1),
+    cut: 0,
+    deck: opener ? deck.slice(1) : deck,
     field: opener ? [stamp(opener, opener.instanceId)] : [],
   };
 };
 
+// On the Tab bills nothing here, as it bills Chuck nothing: no card is dealt to
+// a side with no hand. So neither side ever has a tab to pay.
 const applySpecial = (side, foe, card) => {
-  const bar = commitBarSpecial({
+  const table = {
     health: side.hp,
-    maxHealth: START_HP,
+    maxHealth: side.maxHp,
     field: side.field,
     deck: side.deck,
     hand: [],
     handRoom: 0,
-  }, card);
-  if (bar) {
-    side.hp = bar.health;
-    side.field = bar.field;
-    side.deck = bar.deck;
-    // Cut off is the other side's next round. The tab is yours.
-    if (bar.energyCut) foe.energyCut = (foe.energyCut || 0) + bar.energyCut;
-    side.tabDue = (side.tabDue || 0) + bar.due;
-    return;
-  }
-  if (card.effect === 'heal') side.hp = Math.min(START_HP, side.hp + (card.amount || 0));
-  if (card.effect === 'buff') {
-    side.field = side.field.map((c) => (
-      c.type === 'action' ? { ...c, attack: c.attack + (card.amount || 0) } : c
-    ));
-  }
+  };
+  const played = playPlainSpecial(table, card) || commitBarSpecial(table, card);
+  if (!played) return;
+  side.hp = played.health;
+  side.field = played.field;
+  side.deck = played.deck;
+  // Cut off is the other side's next round.
+  foe.cut += played.energyCut;
 };
 
-const takeTurn = (actor, defender, turn, random) => {
-  actor.field = actor.field.map((c) => ({ ...c, stealthActive: false }));
-  if (actor.deck.length === 0) {
-    actor.fatigue += 1;
-    actor.hp -= actor.fatigue;
-    if (actor.hp <= 0) return;
-  }
-  if (actor.tabDue) {
-    const bill = payTab(actor.hp, actor.tabDue);
-    actor.hp = bill.health;
-    actor.tabDue = 0;
-    if (actor.hp <= 0) return;
-  }
-  const energy = energyAfterCut(energyForTurn(turn), actor.energyCut || 0);
-  actor.energyCut = 0;
-  const { plays, remainingDeck } = chooseOpponentPlays(
-    actor.deck, actor.field.length, energy, MAX_FIELD_SIZE, actor.field,
-  );
-  actor.deck = remainingDeck;
+const over = (one, other) => one.hp <= 0 || other.hp <= 0;
+
+// One of the moments in moves.js, with `actor` as the side whose moment it is.
+// Says whether both sides are there to carry on.
+const moment = (actor, defender, hook) => {
+  if (over(actor, defender)) return false;
+  const after = hook({ me: actor, foe: defender });
+  Object.assign(actor, after.me);
+  Object.assign(defender, after.foe);
+  return !over(actor, defender);
+};
+
+const playCards = (actor, defender, plays, random) => {
   for (const card of plays) {
     if (card.type === 'special') {
       applySpecial(actor, defender, card);
     } else if (card.type !== 'action') {
-      actor.field.push(stamp(card, card.instanceId));
+      actor.field = [...actor.field, stamp(card, card.instanceId)];
     } else {
       const stamped = stamp(card, card.instanceId);
       const arrival = resolveArrival({
@@ -119,47 +115,76 @@ const takeTurn = (actor, defender, turn, random) => {
       defender.field = arrival.enemyField;
       actor.hp = arrival.ownHp;
       defender.hp = arrival.enemyHp;
+      if (!moment(actor, defender, (table) => onArrive(table, card.instanceId))) return;
     }
   }
-  const attackers = actor.field.filter(canAttack);
-  for (const attacker of attackers) {
-    if (actor.hp <= 0 || defender.hp <= 0) break;
+};
+
+// Each bear is looked up again when its turn comes: a move between two swings
+// can put it down, sit it out or give it another go.
+const swing = (actor, defender, random) => {
+  const standing = (id) => actor.field.find((c) => c.instanceId === id);
+  const queue = actor.field.filter(canAttack).map((c) => c.instanceId);
+  while (queue.length > 0 && !over(actor, defender)) {
+    const id = queue.shift();
+    const attacker = standing(id);
+    if (!attacker || !canAttack(attacker)) continue;
+    const spend = (attack = attacker.attack) => {
+      actor.field = actor.field.map((c) => (c.instanceId === id ? stampSwing({ ...c, attack }) : c));
+    };
     const targets = getValidTargets(actor.field, defender.field);
-    let interestAttack = null;
     if (targets.length === 0) {
       // Quickie can hit a creature the turn it arrives, and nothing else.
       if (!canSwingFace(attacker)) continue;
       const trap = defender.field.find((c) => c.type === 'trap');
       if (trap) {
+        // The trap takes the swing: nothing reaches the face behind it.
         actor.hp -= trap.amount || 3;
-        const taxed = applyInterest(attacker, trap);
-        if (taxed.attack !== attacker.attack) interestAttack = taxed.attack;
         defender.field = defender.field.filter((c) => c.instanceId !== trap.instanceId);
+        spend(applyInterest(attacker, trap).attack);
+        continue;
       }
       defender.hp -= effectiveAttack(attacker, actor.field, { health: actor.hp });
-    } else {
-      const target = attacker.ability === 'blackout'
-        ? pickBlackoutTarget(targets, random)
-        : chooseAttackTarget(targets, attacker, actor.field);
-      const hit = resolveCreatureHit(attacker, target, actor.field, 0, { health: actor.hp });
-      defender.hp -= hit.overkill;
-      defender.field = defender.field.flatMap((c) => (
-        c.instanceId === target.instanceId ? (hit.survivor ? [hit.survivor] : []) : [c]
-      ));
+      spend();
+      moment(actor, defender, (table) => onFace(table, attacker));
+      continue;
     }
-    actor.field = actor.field.map((c) => (
-      c.instanceId === attacker.instanceId
-        ? {
-          ...c,
-          attack: interestAttack ?? c.attack,
-          hasAttacked: true,
-          ...(c.ability === 'hungover' ? { pendingHangover: true } : {}),
-        }
-        : c
+    const target = attacker.ability === 'blackout'
+      ? pickBlackoutTarget(targets, random)
+      : chooseAttackTarget(targets, attacker, actor.field);
+    const hit = resolveCreatureHit(attacker, target, actor.field, 0, { health: actor.hp });
+    defender.hp -= hit.overkill;
+    defender.field = defender.field.flatMap((c) => (
+      c.instanceId === target.instanceId ? (hit.survivor ? [hit.survivor] : []) : [c]
     ));
+    spend();
+    moment(actor, defender, (table) => onSwing(table, attacker, target));
+    const again = standing(id);
+    if (again?.movedAgain && canAttack(again)) queue.unshift(id);
   }
-  const tip = tabTip(actor.field);
-  if (tip) actor.hp = Math.min(START_HP, actor.hp + tip);
+};
+
+const takeTurn = (actor, defender, turn, random) => {
+  actor.field = actor.field.map((c) => ({ ...c, stealthActive: false }));
+  if (actor.deck.length === 0) {
+    actor.fatigue += 1;
+    actor.hp -= actor.fatigue;
+  }
+  if (!moment(actor, defender, onDawn)) return;
+  const energy = energyAfterCut(energyForTurn(turn), actor.cut);
+  actor.cut = 0;
+  const { plays, remainingDeck, energyLeft } = chooseOpponentPlays(
+    actor.deck, actor.field.length, energy, MAX_FIELD_SIZE, actor.field,
+  );
+  actor.deck = remainingDeck;
+  playCards(actor, defender, plays, random);
+  // What the cards left over goes on the moves, the way Chuck spends his on
+  // Normal: down the line. The neutral player again, on both sides.
+  actor.energy = energyLeft;
+  moment(actor, defender, pressMoves);
+  swing(actor, defender, random);
+  if (!moment(actor, defender, onDusk)) return;
+  actor.hp = Math.min(actor.maxHp, actor.hp + tabTip(actor.field));
   actor.field = readyCreatures(actor.field);
 };
 

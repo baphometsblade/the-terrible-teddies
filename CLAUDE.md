@@ -1952,16 +1952,16 @@ replay" block of `arrivals.test.js` rewritten. That file pins both modes and a
 real engine-and-codec walk (state hash `ce84f265`), and `GameBoard.test.jsx`
 pins the board's two sites.
 
-**The balance sim has the old opener.** `src/utils/battleSim.js` (`makeSide`)
-seats `deck[0]` of any type, a special included, and settles On the Tab
-through `commitBarSpecial` with no hand, so it does not play the board's rules
-yet; `getValidTargets` still treats any non-trap card as a target for the same
-reason. The seeded corridors that read it (every new card between 45% and 58%
-in `src/data/naughtyList.test.js` and `src/data/afterHoursCards.test.js`) are
-sensitive to that filter, so whoever brings the sim in line (seat
-`openerFirst(deck).opener`, settle specials with `playPlainSpecial(...) ||
-commitBarSpecial(...)`, then tighten the filter) must re-measure and re-seed
-them in the same change.
+**The balance sim plays by the house's rules.** `src/utils/battleSim.js` seats
+`openerFirst(deck)`, settles specials with `playPlainSpecial(...) ||
+commitBarSpecial(...)` and calls the same hooks for a bear's own move, both sides
+playing the way Chuck does on Normal. Two things it cannot see, so never tune a
+move by it alone: neither side has a hand, so a draw is worth nothing there, and
+nobody picks a target for a move's sake, so "+damage to a bigger bear" looks
+idle. The seeded corridors that read it (`naughtyList`, `afterHoursCards`,
+`nightTwoCards`, `quickieCards` and `legacyWave` in `src/data/`: no new card far
+above or below an even fight) move with any change to a card, to a move or to
+`opponentAI.js`; a card that leaves its corridor is retuned, never the corridor.
 
 **Cards on the board.** `TeddyCard variant="board"` is the table layout: the
 rows are zoomed to fit the felt (0.64 on a 320px phone), so the cost (paid)
