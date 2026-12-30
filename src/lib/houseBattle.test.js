@@ -125,8 +125,10 @@ describe('house fight replay', () => {
     expect(played.state.player.hand).toHaveLength(10);
   });
 
-  it('marks only the face swing that drops the player as lethal', () => {
-    let state = createHouseFight({ ...setup(9), difficulty: 'normal' });
+  // Up to version 3 the bears behind it swung at a player already down. From
+  // version 4 a wave is over when the fight is.
+  it.each([[3, 2], [4, 1]])('marks only the face swing that drops the player as lethal, on version %i', (engine, swings) => {
+    let state = createHouseFight({ ...setup(9), difficulty: 'normal', engine });
     state = applyHouseIntent(state, { t: 'mulligan', toss: [] }).state;
     state.player.hp = 3;
     state.player.field = [];
@@ -135,7 +137,7 @@ describe('house fight replay', () => {
       { ...body(2, 4, 4), instanceId: 'swing-b', summoningSick: false, currentHp: 4 },
     ];
     const faces = told(state, { t: 'end' }).filter((event) => event.kind === 'face' && event.side === 'opponent');
-    expect(faces.length).toBeGreaterThan(1);
+    expect(faces).toHaveLength(swings);
     expect(faces[0].killed).toBe(true);
     expect(faces.slice(1).every((event) => event.killed === false)).toBe(true);
   });

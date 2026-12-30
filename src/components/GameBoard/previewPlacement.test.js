@@ -1,8 +1,9 @@
 import {
-  placePreview, fitPreview, previewSize, rowExtents, captionHeight, CENTRE_CLEAR, SIDE_MIN_ZOOM, COMFORT_ZOOM, CAPTION_H,
+  placePreview, fitPreview, previewSize, rowExtents, captionHeight, CENTRE_CLEAR, SIDE_MIN_ZOOM, COMFORT_ZOOM, READABLE_ZOOM, CAPTION_H,
 } from './previewPlacement';
 import { ALL_CARDS } from '@/stores/gameStore';
-import { abilityRules } from '@/lib/abilities';
+import { abilityLabel, abilityRules } from '@/lib/abilities';
+import { moveCaption } from '@/lib/moveWords';
 
 // Felts as fitField measured them in the running app (Chromium), with the
 // rows' zoom at each size. A row is 96px a slot plus 12px between, at zoom.
@@ -134,16 +135,22 @@ describe('fitPreview', () => {
 
 // A card's caption as the board builds it (GameBoard's previewCaption).
 const captionOf = (card, keys = false) => ({
+  label: abilityLabel(card.ability),
   rules: card.ability && card.ability !== 'none' ? abilityRules(card.ability) : '',
+  move: moveCaption(card),
   flavor: card.description ?? '',
   keys,
 });
 // What placePreview kept of it, as the caption the preview is drawn with.
 const keptCaption = (caption, kept) => {
   const words = {
-    rules: kept.rules ? caption.rules : '', flavor: kept.flavor ? caption.flavor : '', keys: kept.keys && caption.keys,
+    label: caption.label,
+    rules: kept.rules ? caption.rules : '',
+    move: kept.move ? caption.move : null,
+    flavor: kept.flavor ? caption.flavor : '',
+    keys: kept.keys && caption.keys,
   };
-  return words.rules || words.flavor || words.keys ? words : false;
+  return words.rules || words.move || words.flavor || words.keys ? words : false;
 };
 
 describe('captionHeight', () => {
@@ -219,6 +226,8 @@ describe('captionHeight', () => {
 // be drawn comfortably with it, and a card that gives it up gives up nothing else
 // that it could keep.
 describe('placePreview with every card\'s own caption', () => {
+  // The felts too short for an ability and a move together on every card.
+  const SMALLEST = ['320x640', 'touch 375x553', 'touch 320x568'];
   const felts = Object.entries(FELTS);
 
   it.each(felts)('at %s keeps clear of the row it was opened from, and inside its box', (name, felt) => {
@@ -245,7 +254,7 @@ describe('placePreview with every card\'s own caption', () => {
     }
   });
 
-  it.each(felts)('at %s never gives up the rules for the flavor, and keeps the flavor wherever the card is comfortable with it', (name, felt) => {
+  it.each(felts)('at %s never gives up the rules or the move for the flavor, and keeps the flavor wherever the card is comfortable with it', (name, felt) => {
     for (const slots of [1, 3]) {
       const geom = geomFor(felt, slots);
       for (const card of ALL_CARDS) {
@@ -253,8 +262,16 @@ describe('placePreview with every card\'s own caption', () => {
         for (const anchor of ['opponent', 'player', 'hand']) {
           const p = placePreview(geom, anchor, caption);
           const where = `${card.name}, ${slots} slots, ${anchor}`;
-          // The rules are the game; they stay (no keys here, so nothing else is before them).
-          if (caption.rules) expect(p.kept.rules, `${where}: the rules were dropped`).toBe(true);
+          // What the card does is the game. A bear's own move is said nowhere else
+          // on the board, so it always stays; the ability, which has a badge on the
+          // card, gives way only on the smallest felts, and only where the two
+          // together leave no readable card.
+          if (caption.move) expect(p.kept.move, `${where}: the move was dropped`).toBe(true);
+          if (caption.rules && !p.kept.rules) {
+            expect(SMALLEST, `${where}: the rules were dropped`).toContain(name);
+            const both = placePreview(geom, anchor, { ...caption, flavor: '' });
+            expect(both.kept.rules, `${where}: the rules were dropped for the flavor`).toBe(false);
+          }
           // A card that dropped its flavor could not have had it at a comfortable size.
           if (!p.kept.flavor) {
             const without = placePreview(geom, anchor, { ...caption, flavor: '' });
@@ -284,40 +301,39 @@ describe('placePreview with every card\'s own caption', () => {
 
   it('says what it kept: a bare caption is its rules, and nothing is kept of none', () => {
     const geom = geomFor(FELTS['390x844'], 3);
-    expect(placePreview(geom, 'player', true).kept).toEqual({ rules: true, flavor: false, keys: false });
-    expect(placePreview(geom, 'player', false).kept).toEqual({ rules: false, flavor: false, keys: false });
+    expect(placePreview(geom, 'player', true).kept).toEqual({ rules: true, move: false, flavor: false, keys: false });
+    expect(placePreview(geom, 'player', false).kept).toEqual({ rules: false, move: false, flavor: false, keys: false });
     const sticky = ALL_CARDS.find((c) => c.name === 'Sticky Mickey');
-    expect(placePreview(geom, 'player', captionOf(sticky)).kept).toEqual({ rules: true, flavor: true, keys: false });
+    expect(placePreview(geom, 'player', captionOf(sticky)).kept).toEqual({ rules: true, move: true, flavor: true, keys: false });
   });
 
   // Too small a felt for the whole caption: the flavor goes first, then the keys
-  // (Escape closes the preview whether or not it says so). The rules go only
-  // when nothing that keeps them leaves the card any room, and the preview is
-  // never lost to a caption.
-  it('drops the flavor first, then the keys, keeps the rules, and never loses the preview to its caption', () => {
+  // (Escape closes the preview whether or not it says so), then the ability, then
+  // the move, and the preview is never lost to a caption.
+  it('drops the flavor first, then the keys, then the ability, and never loses the preview to its caption', () => {
     const sticky = ALL_CARDS.find((c) => c.name === 'Sticky Mickey');
     const full = captionOf(sticky, true);
     const small = placePreview(geomFor(FELTS['375x553'], 3), 'player', full);
     expect(small.zoom, 'a short phone still draws a readable card').toBeGreaterThanOrEqual(0.99);
-    expect(small.kept.rules).toBe(true);
-    const cramped = placePreview(geomFor(FELTS['touch 375x553'], 3), 'player', full);
-    expect(cramped.kept, 'a felt with no room gives up the flavor, and nothing else it can keep').toEqual({ rules: true, flavor: false, keys: true });
-    expect(cramped.zoom).toBeGreaterThan(0);
+    expect(small.kept).toMatchObject({ rules: true, move: true });
+    const cramped = placePreview(geomFor(FELTS['touch 320x568'], 3), 'player', full);
+    expect(cramped.kept).toMatchObject({ rules: false, move: true, flavor: false });
+    expect(cramped.zoom).toBeGreaterThanOrEqual(READABLE_ZOOM);
     // The same order wherever the room runs out, on every card and every felt:
-    // the flavor goes before the keys, and the keys before the rules.
+    // the flavor goes before the keys, and a move is always said.
     for (const felt of Object.values(FELTS)) {
       for (const card of ALL_CARDS) {
         for (const anchor of ['opponent', 'player', 'hand']) {
           const { kept } = placePreview(geomFor(felt, 3), anchor, captionOf(card, true));
           if (kept.flavor) expect(kept.keys, `${card.name}: the flavor outlived the keys`).toBe(true);
-          if (kept.keys) expect(kept.rules || !captionOf(card).rules, `${card.name}: the keys outlived the rules`).toBe(true);
+          if (captionOf(card).move) expect(kept.move, `${card.name}: the move went`).toBe(true);
         }
       }
     }
     // A felt with no room for any caption at all still draws the card.
     const tiny = placePreview(geomFor({ ...FELTS['320x640'], height: 150, centre: { top: 50, bottom: 100 } }, 3), 'player', full);
     expect(tiny.zoom).toBeGreaterThan(0);
-    expect(tiny.kept.rules, 'the rules go last, when the card would otherwise have no room').toBe(false);
+    expect(tiny.kept, 'the words go last, when the card would otherwise have no room').toMatchObject({ rules: false, move: false });
     expect(COMFORT_ZOOM).toBe(SIDE_MIN_ZOOM);
   });
 });

@@ -78,7 +78,10 @@ export function compileTape(raw) {
     const seat = note.s;
     let intent = null;
     if (note.t === 'end') intent = { type: 'end' };
-    else if (note.t === 'play') {
+    else if (note.t === 'move') {
+      const card = firstOf(state.seats[seat].field, note.c);
+      if (card) intent = { type: 'move', instanceId: card.instanceId };
+    } else if (note.t === 'play') {
       const card = firstOf(state.seats[seat].hand, note.c);
       if (card) intent = { type: 'play', instanceId: card.instanceId };
     } else if (note.t === 'face') {

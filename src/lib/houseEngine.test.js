@@ -6,7 +6,7 @@ import { prepareHouseDeal } from './houseDeal.js';
 import { prepareLadderDeal } from './ladderDeal.js';
 import {
   HOUSE_ENGINE_VERSION, HOUSE_ENGINES, LEGACY_HOUSE_ENGINE, UNNAMED_HOUSE_ENGINE, capSwings, chuckEnergy,
-  difficultyProfile, engineFromDeal, fatigueDue, sharedHouseEngine,
+  difficultyProfile, engineFromDeal, fatigueDue, hasMoves, sharedHouseEngine,
 } from './houseEngine.js';
 
 const body = (id, attack, defense, cost = 1) => ({
@@ -26,7 +26,7 @@ describe('house engine versions', () => {
     expect(engineFromDeal(null)).toBe(LEGACY_HOUSE_ENGINE);
     expect(engineFromDeal(99)).toBe(LEGACY_HOUSE_ENGINE);
     for (const engine of HOUSE_ENGINES) expect(engineFromDeal(engine)).toBe(engine);
-    expect(HOUSE_ENGINES).toEqual([LEGACY_HOUSE_ENGINE, UNNAMED_HOUSE_ENGINE, HOUSE_ENGINE_VERSION]);
+    expect(HOUSE_ENGINES).toEqual([LEGACY_HOUSE_ENGINE, UNNAMED_HOUSE_ENGINE, 3, HOUSE_ENGINE_VERSION]);
   });
 
   // A locked deal is replayed on these for as long as its ticket or its replay
@@ -47,6 +47,17 @@ describe('house engine versions', () => {
       normal: [3, 'uncommon,rare,epic', 1, 0, 6, '4,4,4,4,4,4', null, null],
       hard: [2, 'rare,epic,legendary', 1, 1, 10, '5,5,5,5,5,5', null, null],
     });
+    expect(table(3)).toEqual({ ...table(2), easy: [3, 'common', -1, 0, 0, '1,2,2,3,3,3', 9, 1] });
+  });
+
+  // Version 4 is version 3 with a move on every bear, and a shorter bar on Easy
+  // to pay for them (houseSim.test.js holds what that is worth).
+  it('changes one figure between versions 3 and 4', () => {
+    expect(hasMoves(3)).toBe(false);
+    expect(hasMoves(4)).toBe(true);
+    expect(difficultyProfile(4, 'easy')).toEqual({ ...difficultyProfile(3, 'easy'), healthMod: -5 });
+    for (const name of ['normal', 'hard']) expect(difficultyProfile(4, name)).toEqual(difficultyProfile(3, name));
+    expect(difficultyProfile(4, 'ladder')).toEqual(difficultyProfile(3, 'ladder'));
   });
 
   it('changes nothing on Normal and Hard between versions 2 and 3', () => {
@@ -133,7 +144,8 @@ describe('a page and a function of different ages', () => {
   const newerPage = { engines: [...HOUSE_ENGINES] };
 
   it.each([
-    ['both new', newerPage, newerFunction, 3],
+    ['both new', newerPage, newerFunction, 4],
+    ['a tab from before moves', { engines: [1, 2, 3] }, newerFunction, 3],
     ['an older open tab', olderPage, newerFunction, 2],
     ['an older deployed function', newerPage, olderFunction, 2],
     ['both old', olderPage, olderFunction, 2],
@@ -148,13 +160,14 @@ describe('a page and a function of different ages', () => {
   it('falls back to version 2 for a list it cannot use, and never past what it knows itself', () => {
     for (const list of [undefined, null, [], 'three', [99], [null], ['x']]) expect(sharedHouseEngine(list)).toBe(2);
     expect(sharedHouseEngine([1])).toBe(1);
-    expect(sharedHouseEngine([1, 2, 3, 4])).toBe(3);
+    expect(sharedHouseEngine([1, 2, 3])).toBe(3);
+    expect(sharedHouseEngine([1, 2, 3, 4, 5])).toBe(4);
   });
 
   it('plays the stamped version from the deal to the replay, for a house fight and for a ghost', () => {
     const catalog = rewardCatalog();
     const mine = [1, 2, 3, 4, 5, 6, 30, 40, 41, 42];
-    for (const engine of [2, 3]) {
+    for (const engine of [2, 3, 4]) {
       const house = prepareHouseDeal({ seed: 5, playerIds: mine, difficulty: 'easy', catalog, engine });
       expect(house.deal.engine).toBe(engine);
       const ghost = prepareLadderDeal({

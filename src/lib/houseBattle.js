@@ -24,8 +24,11 @@ import {
 } from '../components/GameBoard/turn.js';
 import { nightOn } from './dailyFight.js';
 import {
-  capSwings, chuckEnergy, difficultyProfile, engineVersion, fatigueDue, hasDifficulty, HOUSE_ENGINE_VERSION,
+  capSwings, chuckEnergy, difficultyProfile, engineVersion, fatigueDue, hasDifficulty, hasMoves, HOUSE_ENGINE_VERSION,
 } from './houseEngine.js';
+import {
+  onArrive, onDawn, onDusk, onFace, onSwing, pressMoves, stampMove, tallyMoves, doMove,
+} from './moves.js';
 
 export const HOUSE_BATTLE_XP = Object.freeze({ win: 50, loss: 20 });
 export const HOUSE_MAX_TURNS = 80;
@@ -204,12 +207,14 @@ export function createHouseFight({
     attackBump: nightly?.opponentAttack || 0,
     boss: false,
   };
-  const players = (playerCards || []).map(stampPlayer);
-  let foes = (opponentCards || []).map((card, index) => stampOpponent(card, index, mods));
+  // Before version 4 no card is stamped, so nothing below ever finds a move.
+  const withMove = hasMoves(version) ? stampMove : (card) => card;
+  const players = (playerCards || []).map((card, index) => withMove(stampPlayer(card, index)));
+  let foes = (opponentCards || []).map((card, index) => withMove(stampOpponent(card, index, mods)));
   state.player.deck = shuffleWith(players, rngOf(state));
   foes = shuffleWith(foes, rngOf(state));
   if (state.rule.boss) {
-    const boss = stampOpponent(BOSS_CARD, 0, { ...mods, boss: true, attackMod: 0, defenseMod: 0, attackBump: 0 });
+    const boss = withMove(stampOpponent(BOSS_CARD, 0, { ...mods, boss: true, attackMod: 0, defenseMod: 0, attackBump: 0 }));
     foes = [boss, ...foes.slice(0, 7)];
   }
   // The opener is a card that sits on a table. A crew and a ghost deck both hold
@@ -234,6 +239,44 @@ export function createHouseFight({
   state.player.deck = state.player.deck.slice(5);
   record(events, state, 'mulligan', { side: 'opponent', tossed: mulled.tossed });
   return state;
+}
+
+const ACROSS = { player: 'opponent', opponent: 'player' };
+
+/**
+ * Let the bears' own moves go off. `hook` is one of the moments in moves.js,
+ * handed the table with `side` as `me`; what it answers is written back, counted
+ * and recorded one firing at a time. A fight with no moves in it comes back from
+ * every hook untouched.
+ *
+ * The board calls this too, for a fight it deals itself (GameBoard's seatedNow).
+ */
+export function moveMoment(state, side, events, hook) {
+  const seats = { me: state[side], foe: state[ACROSS[side]] };
+  // Chuck's deck is not a hand's worth of cards to him, so he has no `hand`.
+  const view = (seat) => ({
+    field: seat.field, hp: seat.hp, maxHp: seat.maxHp, cut: seat.cut,
+    ...(seat.energy === undefined ? {} : { energy: seat.energy }),
+    ...(seat.hand ? { hand: seat.hand, deck: seat.deck } : {}),
+  });
+  const after = hook({ me: view(seats.me), foe: view(seats.foe) });
+  if (!after || after.fired.length === 0) return after;
+  for (const key of ['me', 'foe']) Object.assign(seats[key], after[key]);
+  const sum = tallyMoves(after.fired);
+  const [mine, theirs] = side === 'player' ? [sum.me, sum.foe] : [sum.foe, sum.me];
+  state.stats.damageDealt += mine.dealt;
+  state.stats.healingDone += mine.healed;
+  state.stats.damageTaken += theirs.face;
+  for (const one of after.fired) {
+    const at = side === 'player' ? { player: one.table.me, opponent: one.table.foe } : { player: one.table.foe, opponent: one.table.me };
+    record(events, state, 'move', {
+      side: one.mine ? side : ACROSS[side], card: { instanceId: one.id, name: one.name }, move: one.move, did: one.did, down: one.down,
+    }, {
+      playerHp: at.player.hp, opponentHp: at.opponent.hp, playerField: at.player.field, opponentField: at.opponent.field,
+    });
+  }
+  dead(state);
+  return after;
 }
 
 function drawFor(state, side, events) {
@@ -297,7 +340,9 @@ function beginPlayerTurn(state, events) {
   state.player.cut = 0;
   record(events, state, 'turn', { turn: state.turn, energy: state.player.energy });
   drawFor(state, 'player', events);
-  if (state.phase !== 'over') state.phase = 'main';
+  if (state.phase === 'over') return;
+  state.phase = 'main';
+  moveMoment(state, 'player', events, onDawn);
 }
 
 const hitFacts = (hit) => ({ dmg: hit.dmg, overkill: hit.overkill || 0, survivor: hit.survivor || null });
@@ -339,10 +384,12 @@ function runOpponent(state, events) {
   foe.hp = bill.health;
   if (owed) record(events, state, 'tab', { side: 'opponent', due: owed, paid: bill.paid });
   if (dead(state)) return;
+  moveMoment(state, 'opponent', events, onDawn);
+  if (state.phase === 'over') return;
 
   const energy = opponentEnergy(state);
   foe.cut = 0;
-  const { plays, remainingDeck } = planOpponentPlays({
+  const { plays, remainingDeck, energyLeft } = planOpponentPlays({
     difficulty: state.difficulty,
     deck: foe.deck,
     field: foe.field,
@@ -417,6 +464,18 @@ function runOpponent(state, events) {
     wavePlayerHp = arrival.enemyHp;
     if (arrival.damageToEnemy) state.stats.damageTaken += arrival.damageToEnemy;
     record(events, state, 'play', { side: 'opponent', card, arrival: arrivalFacts(arrival) }, waveNow());
+    if (!hasMoves(state.engine)) continue;
+    foe.hp = waveOppHp;
+    foe.field = waveOpp;
+    state.player.field = wavePlayer;
+    state.player.hp = wavePlayerHp;
+    if (dead(state)) return;
+    moveMoment(state, 'opponent', events, (table) => onArrive(table, card.instanceId));
+    if (state.phase === 'over') return;
+    waveOppHp = foe.hp;
+    waveOpp = foe.field;
+    wavePlayer = state.player.field;
+    wavePlayerHp = state.player.hp;
   }
   foe.hp = waveOppHp;
   foe.field = waveOpp;
@@ -424,6 +483,13 @@ function runOpponent(state, events) {
   state.player.field = wavePlayer;
   state.player.hp = wavePlayerHp;
   if (dead(state)) return;
+  if (hasMoves(state.engine)) {
+    foe.energy = energyLeft;
+    moveMoment(state, 'opponent', events, (table) => pressMoves(table, state.difficulty));
+    delete foe.energy;
+    playWave(state, events);
+    return;
+  }
 
   const aura = waveOpp;
   const swingCap = difficultyProfile(state.engine, state.difficulty).swings;
@@ -502,6 +568,110 @@ function runOpponent(state, events) {
     const next = attack === card.attack ? card : { ...card, attack };
     return hungoverSwung.includes(card.instanceId) ? { ...next, pendingHangover: true } : next;
   }));
+  closeOpponentTurn(state, events, false);
+}
+
+/**
+ * Chuck's wave where bears have moves. A move goes off between one swing and the
+ * next, so each swing here is written to the seats as it lands (the older wave
+ * above adds its swings up and pays them all at the end) and each bear is looked
+ * up again when its turn comes: it may have gone down, been put to sleep, or
+ * earned another go.
+ */
+function swingWithMoves(state, events) {
+  const foe = state.opponent;
+  const { player } = state;
+  const bonus = state.rule.damage || 0;
+  const standing = (id) => foe.field.find((row) => row.instanceId === id);
+  const ordered = orderAttackers({
+    difficulty: state.difficulty,
+    attackers: foe.field.filter(canAttack),
+    attackerField: foe.field,
+    enemyField: player.field,
+    health: foe.hp,
+    bonus,
+  });
+  const queue = capSwings(ordered, difficultyProfile(state.engine, state.difficulty).swings)
+    .map((card) => card.instanceId);
+  while (queue.length > 0 && state.phase !== 'over') {
+    const id = queue.shift();
+    const card = standing(id);
+    if (!card || !canAttack(card)) continue;
+    const targets = getValidTargets(foe.field, player.field);
+    const spend = (row) => { foe.field = foe.field.map((c) => (c.instanceId === id ? stampSwing(row(c)) : c)); };
+    if (targets.length > 0) {
+      const target = card.ability === 'blackout'
+        ? pickBlackoutTarget(targets, rngOf(state))
+        : planAttackTarget({
+          difficulty: state.difficulty,
+          attacker: card,
+          targets,
+          attackerField: foe.field,
+          company: queue.map(standing).filter(Boolean),
+          health: foe.hp,
+          bonus,
+        });
+      if (!target) {
+        record(events, state, 'hold', { side: 'opponent', card });
+        continue;
+      }
+      const hit = resolveCreatureHit(card, target, foe.field, bonus, { health: foe.hp });
+      player.field = hit.survivor
+        ? player.field.map((row) => (row.instanceId === target.instanceId ? hit.survivor : row))
+        : player.field.filter((row) => row.instanceId !== target.instanceId);
+      if (!hit.survivor) {
+        player.hp = Math.max(0, player.hp - hit.overkill);
+        state.stats.damageTaken += hit.overkill;
+      }
+      spend((row) => row);
+      record(events, state, 'hit', { side: 'opponent', attacker: card, target, ...hitFacts(hit) });
+      if (dead(state)) return;
+      moveMoment(state, 'opponent', events, (table) => onSwing(table, card, target));
+      // It put that bear down and earned another go: it takes it now.
+      const again = standing(id);
+      if (again?.movedAgain && canAttack(again)) queue.unshift(id);
+      continue;
+    }
+    if (!canSwingFace(card)) continue;
+    const trap = player.field.find((row) => row.type === 'trap');
+    if (trap) {
+      const damage = trap.amount || 3;
+      foe.hp = Math.max(0, foe.hp - damage);
+      state.stats.damageDealt += damage;
+      player.field = player.field.filter((row) => row.instanceId !== trap.instanceId);
+      const taxed = applyInterest(card, trap);
+      spend((row) => (taxed.attack === card.attack ? row : { ...row, attack: taxed.attack }));
+      record(events, state, 'trap', {
+        side: 'opponent', attacker: card, trap, damage, taxed: card.attack - taxed.attack,
+      });
+      if (dead(state)) return;
+      continue;
+    }
+    const dmg = effectiveAttack(card, foe.field, { health: foe.hp }) + bonus;
+    const before = player.hp;
+    player.hp = Math.max(0, player.hp - dmg);
+    state.stats.damageTaken += dmg;
+    spend((row) => row);
+    record(events, state, 'face', { side: 'opponent', attacker: card, dmg, killed: dmg >= before });
+    if (dead(state)) return;
+    moveMoment(state, 'opponent', events, (table) => onFace(table, card));
+  }
+}
+
+/**
+ * His swings, what his bears do as his turn ends, and the close of it. The board
+ * plays his turn with this as well when it deals the fight itself.
+ */
+export function playWave(state, events) {
+  if (state.phase !== 'over') swingWithMoves(state, events);
+  if (state.phase !== 'over') moveMoment(state, 'opponent', events, onDusk);
+  if (state.phase !== 'over') closeOpponentTurn(state, events);
+}
+
+/** His bears are readied for his next turn, and the tab he is owed is paid. */
+function closeOpponentTurn(state, events, ready = true) {
+  const foe = state.opponent;
+  if (ready) foe.field = readyCreatures(foe.field);
   record(events, state, 'settle', { side: 'opponent' });
   const tip = tabTip(foe.field);
   if (tip) {
@@ -594,6 +764,7 @@ function playCard(state, instanceId, events) {
       player.hp = arrival.ownHp;
       state.opponent.hp = arrival.enemyHp;
       record(events, state, 'play', { side: 'player', card, arrival: arrivalFacts(arrival) });
+      if (!dead(state)) moveMoment(state, 'player', events, (table) => onArrive(table, card.instanceId));
     } else {
       player.field = [...player.field, stamped];
       record(events, state, 'play', { side: 'player', card });
@@ -649,6 +820,7 @@ function attack(state, attackerId, targetId, events) {
         row.instanceId === attacker.instanceId ? stampSwing(row) : row
       ));
       record(events, state, 'face', { side: 'player', attacker, dmg, killed: dmg >= standing });
+      if (!dead(state)) moveMoment(state, 'player', events, (table) => onFace(table, attacker));
     }
     player.momentum = Math.min(MOMENTUM_MAX, player.momentum + 3);
   } else if (struck) {
@@ -667,6 +839,7 @@ function attack(state, attackerId, targetId, events) {
     ));
     record(events, state, 'hit', { side: 'player', attacker, target: struck, ...hitFacts(hit) });
     player.momentum = Math.min(MOMENTUM_MAX, player.momentum + 2);
+    if (!dead(state)) moveMoment(state, 'player', events, (table) => onSwing(table, attacker, struck));
   }
   dead(state);
   return { ok: true, targetId: rolled };
@@ -684,7 +857,7 @@ function accept(state, intent) {
 /**
  * Apply one player intent. Does not mutate `state`.
  * Intents: mulligan `{t, toss}`, play `{t, i}`, attack `{t, a, g}`,
- * rally `{t}`, end `{t}`, concede `{t}`.
+ * move `{t, i}` (a bear's own, for energy), rally `{t}`, end `{t}`, concede `{t}`.
  *
  * `events`, an array, is filled with what the intent did (see `record`). The
  * answer is the same with it and without it.
@@ -730,7 +903,14 @@ export function applyHouseIntent(state, intent, events = null) {
     const logged = { t: 'attack', a: intent.a, g: swung.targetId || intent.g };
     return accept(next, logged);
   }
+  if (intent.t === 'move') {
+    if (!hasMoves(next.engine)) return fail('illegal');
+    const pressed = moveMoment(next, 'player', events, (table) => doMove(table, intent.i));
+    return pressed ? accept(next, { t: 'move', i: intent.i }) : fail('move');
+  }
   if (intent.t === 'end') {
+    moveMoment(next, 'player', events, onDusk);
+    if (next.phase === 'over') return accept(next, { t: 'end' });
     const tip = tabTip(next.player.field);
     if (tip && next.player.hp < PLAYER_MAX) {
       const gained = Math.min(tip, PLAYER_MAX - next.player.hp);

@@ -2,6 +2,7 @@
 // like. The engine deals from the seed and walks the intents.
 
 import { ENGINE_VERSION, framesFrom, replay, stateHash } from '../combat/engine.js';
+import { MOVE_BOOK } from '../moves.js';
 import { cardsFor } from '../pvp/decks.js';
 import { safeName } from '../social/ladder.js';
 import { MODIFIERS } from '../dailyFight.js';
@@ -162,6 +163,9 @@ export function logProblem(log) {
   if (!deckIds(log.a) || !deckIds(log.b)) return 'bad';
   if (!nameList(log.names)) return 'bad';
   if (log.rules != null && !isPlain(log.rules)) return 'bad';
+  // The bears' own moves are numbers that a tape does not carry, so one played
+  // from a book this copy does not hold cannot be walked. None is no moves.
+  if (log.rules?.moves != null && log.rules.moves !== MOVE_BOOK) return 'incompatible';
   if (log.first != null && log.first !== 'a' && log.first !== 'b') return 'bad';
   if (log.order != null && log.order !== 0 && log.order !== 1) return 'bad';
   if (log.kind != null && !KINDS.includes(log.kind)) return 'bad';
@@ -243,7 +247,7 @@ export { stateHash };
 
 const HOUSE_WALKS = new Set(['house']);
 const HOUSE_KINDS = new Set(['house', 'ghost']);
-const HOUSE_INTENTS = new Set(['mulligan', 'play', 'attack', 'end', 'rally', 'concede']);
+const HOUSE_INTENTS = new Set(['mulligan', 'play', 'attack', 'end', 'rally', 'move', 'concede']);
 const HOUSE_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 const HOUSE_CATALOG = new Map(rewardCatalog().map((card) => [String(card.id), card]));
 

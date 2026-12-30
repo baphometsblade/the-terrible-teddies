@@ -1,12 +1,12 @@
 // Difficulty, energy and fatigue for a house fight, keyed by the version
 // locked onto the deal. A ticket issued before this field existed replays
 // as version 1: the table that was live when those fights were dealt.
-// Version 3 is what a new deal is stamped with, once the page asking for it
-// says it knows version 3 (sharedHouseEngine). They must not be edited into
+// Version 4 is what a new deal is stamped with, once the page asking for it
+// says it knows version 4 (sharedHouseEngine). They must not be edited into
 // each other — an in-flight log only replays on the version that produced it.
 
 export const LEGACY_HOUSE_ENGINE = 1;
-export const HOUSE_ENGINE_VERSION = 3;
+export const HOUSE_ENGINE_VERSION = 4;
 
 // What a page that names no engines is dealt: the live version when a page
 // first had to name them.
@@ -72,7 +72,17 @@ const V3 = Object.freeze({
   ladder: row({ ...V2.normal, attackMod: 0, defenseMod: 0, healthMod: 0 }),
 });
 
-const TABLES = Object.freeze({ 1: V1, 2: V2, 3: V3 });
+// Version 4 is the version every bear has a move of its own on (moves.js), and
+// Easy pays for it. The new-player policy presses the first button it sees lit
+// and wins 53% of seeds 1-400 (56% on version 3); on a 30 bar it won 50%. The
+// competent one still wins every Easy, 52% of Normal (50%) and 9% of Hard (3%).
+// Chuck's crew leaves its own buttons alone on Easy: see pressMoves.
+const V4 = Object.freeze({ ...V3, easy: row({ ...V3.easy, healthMod: -5 }) });
+
+const TABLES = Object.freeze({ 1: V1, 2: V2, 3: V3, 4: V4 });
+
+/** Whether bears do their own moves on this version. */
+export const hasMoves = (engine) => engineVersion(engine) >= 4;
 
 /** Every version this build can play and replay. The page names these when it asks for a deal. */
 export const HOUSE_ENGINES = Object.freeze(Object.keys(TABLES).map(Number));
@@ -98,7 +108,7 @@ export function engineFromDeal(engine) {
   return TABLES[n] ? n : LEGACY_HOUSE_ENGINE;
 }
 
-/** Whether a version has a row of its own under this name. Only version 3 has one for a ghost. */
+/** Whether a version has a row of its own under this name. Versions 1 and 2 have none for a ghost. */
 export function hasDifficulty(engine, difficulty) {
   return Object.keys(TABLES[engineVersion(engine)]).includes(difficulty);
 }

@@ -3,6 +3,7 @@
 // (the pattern is _shared/pvp.test.js): there is no Deno in CI, and which house
 // engine a deal is stamped with, and which one a ticket is then replayed on, is
 // decided in this file's subject.
+import { BEAR_MOVES } from '../../../src/data/bearMoves.js';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyHouseIntent, actionProofHash, createHouseFight } from '../../../src/lib/houseBattle.js';
 import { rewardCatalog } from '../../../src/lib/houseCards.js';
@@ -52,17 +53,19 @@ const ask = async (body) => {
 };
 const issue = (input) => ask({ op: 'issue', player_ids: HOUSE_STARTER_IDS, ...input });
 
+const dealt = (deal) => createHouseFight({
+  seed: SEED,
+  playerCards: lookupCards(catalog, deal.player_ids),
+  opponentCards: lookupCards(catalog, deal.opponent_ids),
+  difficulty: deal.difficulty,
+  ruleId: deal.rule,
+  nightly: MODIFIERS.find((row) => row.id === deal.modifier) || null,
+  engine: deal.engine,
+});
+
 // What the page plays: the fight of a locked deal, conceded on its third turn.
 function played(deal) {
-  let state = createHouseFight({
-    seed: SEED,
-    playerCards: lookupCards(catalog, deal.player_ids),
-    opponentCards: lookupCards(catalog, deal.opponent_ids),
-    difficulty: deal.difficulty,
-    ruleId: deal.rule,
-    nightly: MODIFIERS.find((row) => row.id === deal.modifier) || null,
-    engine: deal.engine,
-  });
+  let state = dealt(deal);
   for (const intent of [{ t: 'mulligan', toss: [] }, { t: 'end' }, { t: 'end' }, { t: 'concede' }]) {
     state = applyHouseIntent(state, intent).state;
   }
@@ -90,8 +93,9 @@ const KINDS = [
 
 describe.each(KINDS)('the engine %s is stamped with', (_name, input) => {
   it('is the highest one the page and the function both know', async () => {
-    expect((await issue({ ...input, engines: [...HOUSE_ENGINES] })).deal.engine).toBe(3);
-    expect((await issue({ ...input, engines: [...HOUSE_ENGINES, 4] })).deal.engine).toBe(3);
+    expect((await issue({ ...input, engines: [...HOUSE_ENGINES] })).deal.engine).toBe(4);
+    expect((await issue({ ...input, engines: [...HOUSE_ENGINES, 5] })).deal.engine).toBe(4);
+    expect((await issue({ ...input, engines: [1, 2, 3] })).deal.engine).toBe(3);
     expect((await issue({ ...input, engines: [1, 2] })).deal.engine).toBe(2);
   });
 
@@ -108,7 +112,7 @@ describe.each(KINDS)('the engine %s is stamped with', (_name, input) => {
     expect(await issue({ ...input, engines: [...HOUSE_ENGINES] })).toEqual(newer);
   });
 
-  it.each([2, 3])('is the one its ticket is replayed on, version %i', async (engine) => {
+  it.each([2, 3, 4])('is the one its ticket is replayed on, version %i', async (engine) => {
     const { deal } = await issue({ ...input, engines: HOUSE_ENGINES.filter((known) => known <= engine) });
     expect(deal.engine).toBe(engine);
     const fight = played(deal);
@@ -118,5 +122,39 @@ describe.each(KINDS)('the engine %s is stamped with', (_name, input) => {
       name: 'apply_verified_house_reward',
       args: { p_hash: actionProofHash(fight.actions), p_damage: fight.stats.damageDealt, p_healing: fight.stats.healingDone },
     });
+  });
+});
+
+describe("a bear's own move in a fight the server pays", () => {
+  // Everything that can be played or pressed is, until a bear has done its move.
+  const pressing = (deal) => {
+    let state = applyHouseIntent(dealt(deal), { t: 'mulligan', toss: [] }).state;
+    const tryAll = (t, cards) => cards.forEach((card) => {
+      const step = applyHouseIntent(state, { t, i: card.instanceId });
+      if (step.ok) state = step.state;
+    });
+    for (let turn = 0; turn < 12 && !state.actions.some((row) => row.t === 'move'); turn += 1) {
+      tryAll('play', state.player.hand);
+      tryAll('move', state.player.field);
+      state = applyHouseIntent(state, { t: 'end' }).state;
+    }
+    return applyHouseIntent(state, { t: 'concede' }).state;
+  };
+  // Ten bears with a move to press, so that one is pressed whatever is drawn.
+  const PRESSERS = Object.entries(BEAR_MOVES).filter(([id, move]) => move.cost && Number(id) <= 60).map(([id]) => Number(id)).slice(0, 10);
+
+  it('is walked again from the log, and is refused where the rules would refuse it', async () => {
+    world.tables.player_saves = { save: { ownedCards: PRESSERS } };
+    const { deal } = await issue({ kind: 'house', difficulty: 'easy', player_ids: PRESSERS, engines: [...HOUSE_ENGINES] });
+    const fight = pressing(deal);
+    expect(fight.actions.some((row) => row.t === 'move')).toBe(true);
+    world.tables.reward_tickets = { id: TICKET, kind: 'house', seed: SEED, deal };
+    expect(await ask({ op: 'verify', ticket_id: TICKET, actions: fight.actions })).toEqual({ ok: true, won: false });
+    expect(world.calls.at(-1).args).toMatchObject({
+      p_hash: actionProofHash(fight.actions), p_damage: fight.stats.damageDealt, p_healing: fight.stats.healingDone,
+    });
+    const at = fight.actions.findIndex((row) => row.t === 'move');
+    const twice = [...fight.actions.slice(0, at + 1), fight.actions[at], ...fight.actions.slice(at + 1)];
+    expect(await ask({ op: 'verify', ticket_id: TICKET, actions: twice })).toMatchObject({ ok: false });
   });
 });

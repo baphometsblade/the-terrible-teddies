@@ -11,6 +11,7 @@ import { BrassCoin } from '@/components/ui/coin';
 import { COSMETIC_FRAMES } from '@/lib/cosmetics';
 import { cardBackId } from '@/lib/wardrobe';
 import { gleamFor, ringId, wearsHolo } from '@/lib/cardFinish';
+import MoveMark, { MoveIcon } from './MoveMark';
 import { hasLastOrdersArt, LastOrdersFigure } from './LastOrdersArt';
 import { ART_WIDTHS, cardArtSources, isHouseFile } from '@/lib/preloadArt';
 import { pictureIsOut } from '@/data/picturesOut';
@@ -487,11 +488,15 @@ const RarityGem = ({ rarity }) => (
 // counter-scaled it would run to two lines over half the card. The board
 // says each card in words beside it (GameBoard's CardWords, name included),
 // and its preview shows it whole.
+// `move` is the bear's own move as the face says it, `{ name, kind, state }`
+// (moveFace in moveWords.js). A caller hands it in, because this card is on the
+// menu and the book of moves is not. At hand size it is a line with the move's
+// name; on the table it is a mark in the corner, lit while it can be pressed.
 const TeddyCard = ({
   teddy, onClick, isSelected = false, isDisabled = false, cosmeticBorder = null,
   lift = true, artVariant = 'thumb', artLoading = 'lazy', dimmed = false,
   variant = 'hand', costDelta = 0, attackDelta = 0, raisedNote = 'a Royal ally', side = 'player', tauntActive, resting = false,
-  nameless = false, zoom = 1, wearRing = true, hideName = false,
+  nameless = false, zoom = 1, wearRing = true, hideName = false, move = null,
 }) => {
   const board = variant === 'board';
   const legible = (px) => (board ? legibleSize(px, zoom) : px);
@@ -620,7 +625,7 @@ const TeddyCard = ({
             so it starts at the edge and stops short of the corner the target
             crosshair sits on. */}
         {showName && (
-          <div className={`absolute top-[3px] z-10 ${board && away ? 'left-[4px] right-[3px]' : board ? 'left-[5px] right-[16px]' : cost === undefined ? 'left-[5px] right-[22px]' : 'left-[22px] right-[5px]'}`}>
+          <div className={`absolute top-[3px] z-10 ${board && away ? `left-[4px] ${move ? 'right-[22px]' : 'right-[3px]'}` : board ? `left-[5px] ${move ? 'right-[22px]' : 'right-[16px]'}` : cost === undefined ? 'left-[5px] right-[22px]' : 'left-[22px] right-[5px]'}`}>
             <span
               className={`block font-display font-extrabold leading-[1.1] text-white break-words ${board && away ? 'line-clamp-4 hyphens-auto tracking-tight' : 'line-clamp-2'} ${board ? 'text-[10px]' : 'text-[9px]'}`}
               style={{ textShadow: '0 1px 2px rgba(0,0,0,0.9)', ...(board && away && zoom < 1 ? { fontSize: legible(10) } : {}) }}
@@ -648,11 +653,16 @@ const TeddyCard = ({
           </BrassCoin>
         )}
 
+        {board && move && (
+          <MoveMark kind={move.kind} state={move.state} zoom={zoom} className="absolute right-[2px] top-[2px] z-10" />
+        )}
+
         {/* Rules line (hand size, and a trap on the table, where it sits
-            over the type label whatever size the two have grown to) */}
+            over the type label whatever size the two have grown to). A bear's
+            own move has the line under it. */}
         {rules && !abilityChip && (
           <div
-            className={`absolute inset-x-[4px] z-10 flex items-center justify-center gap-[3px] font-bold leading-none text-plush-100 ${board ? '' : 'bottom-[34px] text-[8px]'}`}
+            className={`absolute inset-x-[4px] z-10 flex items-center justify-center gap-[3px] font-bold leading-none text-plush-100 ${board ? '' : `${move ? 'bottom-[37px]' : 'bottom-[34px]'} text-[8px]`}`}
             style={{
               textShadow: '0 1px 2px rgba(0,0,0,0.9)',
               ...(board ? { bottom: Math.max(20, 9 + legible(9)), fontSize: legible(10) } : {}),
@@ -664,6 +674,17 @@ const TeddyCard = ({
           </div>
         )}
         {abilityChip && <AbilityChip rules={rules} taunt={taunt} />}
+        {!board && move && (
+          <div
+            data-move-line={move.kind}
+            className="absolute inset-x-[4px] bottom-[27px] z-10 flex items-center justify-center gap-[2px] text-[8px] font-bold leading-none text-brass-200"
+            style={{ textShadow: '0 1px 2px rgba(0,0,0,0.9)' }}
+            title={move.name}
+          >
+            <MoveIcon kind={move.kind} className="h-[8px] w-[8px] shrink-0" />
+            <span className="truncate">{move.name}</span>
+          </div>
+        )}
 
         {/* Type and rarity, one line, at hand size. On a creature the stat
             badges flank it and the type is already implied — only creatures

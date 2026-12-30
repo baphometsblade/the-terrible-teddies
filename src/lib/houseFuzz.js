@@ -9,7 +9,10 @@
 
 import { nextRandom } from './combat/rng.js';
 import { canAttack, canSwingFace, effectiveCost, getValidTargets } from '../utils/battleUtils.js';
+import { BEAR_MOVES } from '../data/bearMoves.js';
 import { applyHouseIntent, createHouseFight, houseHash } from './houseBattle.js';
+import { hasMoves } from './houseEngine.js';
+import { readyMoves } from './moves.js';
 
 const ABILITIES = [
   'none', 'taunt', 'piercing', 'shield', 'stealth', 'protect', 'fury', 'swarm', 'royal', 'rush', 'hungover',
@@ -36,6 +39,16 @@ export const FUZZ_CARDS = Object.freeze([
   { id: 9201, name: 'Fuzz interest', type: 'trap', amount: 3, interest: 2, cost: 1, rarity: 'common' },
 ]);
 
+/**
+ * The same again with a move on every bear: one bear for each row of the book,
+ * under the row's own id, with this file's figures and abilities. A move that
+ * has been in a real fight is not edited (moveBook.test.js), so these hold too.
+ */
+export const FUZZ_BOOK = Object.freeze([
+  ...Object.keys(BEAR_MOVES).map((id, index) => ({ ...bear(ABILITIES[index % ABILITIES.length], index), id })),
+  ...Array(3).fill(FUZZ_CARDS.filter((card) => card.type !== 'action')).flat(),
+]);
+
 const NIGHTS = [
   null, null, null,
   { id: 'extra', extraEnergy: 1 },
@@ -57,7 +70,7 @@ export function dice(seed) {
 }
 
 /** The deal of fight `seed`: decks, night, rule and difficulty all follow from it. */
-export function fuzzSetup(seed, engine, cards = FUZZ_CARDS) {
+export function fuzzSetup(seed, engine, cards = hasMoves(engine) ? FUZZ_BOOK : FUZZ_CARDS) {
   const { pick } = dice(seed * 7919 + 1);
   const deck = (size) => Array.from({ length: size }, () => pick(cards));
   return {
@@ -81,6 +94,7 @@ const someMove = (state, { roll, pick }) => {
       moves.push({ t: 'attack', a: card.instanceId, g: card.ability === 'blackout' ? undefined : pick(targets).instanceId });
     } else if (canSwingFace(card)) moves.push({ t: 'attack', a: card.instanceId, g: 'face' });
   }
+  for (const card of readyMoves({ me: state.player, foe: state.opponent })) moves.push({ t: 'move', i: card.instanceId });
   if (momentum >= 10) moves.push({ t: 'rally' });
   // Ends the turn now and then with moves left, so attacks and cards pile up.
   return moves.length === 0 || roll() < 0.18 ? { t: 'end' } : pick(moves);

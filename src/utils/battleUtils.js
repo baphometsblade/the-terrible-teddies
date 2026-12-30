@@ -5,6 +5,7 @@
  * `piercing` (which cuts through the shield).
  */
 import { applyCutoff, ordersBonus } from '../lib/barService.js';
+import { freshMarks, moveMight, moveTough, moveVersus } from '../lib/moveStats.js';
 
 // Identity check for aura math: cards on a live field are copies stamped with
 // a stable `instanceId`, so two different objects can represent "the same
@@ -90,7 +91,7 @@ export const canSwingFace = (card) =>
  */
 export const readyCreatures = (field) =>
   field.map((c) => ({
-    ...c,
+    ...freshMarks(c),
     hasAttacked: false,
     summoningSick: false,
     // A Hungover bear sits out the turn after it swings, then wakes up.
@@ -144,7 +145,8 @@ export const effectiveAttack = (card, field = [], ctx) => {
   const royal = friendOn(card, field, (c) => c.ability === 'royal' && c.type === 'action');
   const smitten = card.ability === 'smitten' && friendOn(card, field, (c) => c.type === 'action');
   const table = card.tribe && friendOn(card, field, (c) => c.type === 'action' && c.tribe === card.tribe);
-  return card.attack + (royal ? 1 : 0) + (smitten ? 1 : 0) + (table ? 1 : 0) + ordersBonus(card, ctx?.health);
+  return card.attack + (royal ? 1 : 0) + (smitten ? 1 : 0) + (table ? 1 : 0) + ordersBonus(card, ctx?.health)
+    + moveMight(card, field, ctx?.health);
 };
 
 /** Why the attack badge is up, for the card's words. Empty when it is not. */
@@ -154,6 +156,7 @@ export const attackAuraNote = (card, field = [], ctx) => {
   if (card.ability === 'smitten' && friendOn(card, field, (c) => c.type === 'action')) notes.push('company');
   if (card.tribe && friendOn(card, field, (c) => c.type === 'action' && c.tribe === card.tribe)) notes.push('the table');
   if (ordersBonus(card, ctx?.health)) notes.push('last orders');
+  if (moveMight(card, field, ctx?.health)) notes.push('its own move');
   return notes.join(' and ');
 };
 
@@ -182,7 +185,11 @@ export const damageToCreatureHp = (attacker, target, attackerField, bonus = 0, c
   if (target.ability === 'shield' && !cutsShield) {
     dmg = Math.floor(dmg / 2);
   }
-  return Math.max(0, dmg + (bonus || 0));
+  dmg = Math.max(0, dmg + (bonus || 0) + moveVersus(attacker, target));
+  // A bear whose move is taking it takes less, but a swing that would have hurt
+  // still does: nothing on the table is ever impossible to put down.
+  const tough = moveTough(target);
+  return tough && dmg > 0 ? Math.max(1, dmg - tough) : dmg;
 };
 
 /**

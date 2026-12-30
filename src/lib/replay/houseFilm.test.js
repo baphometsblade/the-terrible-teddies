@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { BEAR_MOVES } from '../../data/bearMoves.js';
 import { applyHouseIntent, createHouseFight, houseHash } from '../houseBattle.js';
 import { HOUSE_ENGINE_VERSION, LEGACY_HOUSE_ENGINE } from '../houseEngine.js';
 import { rewardCatalog } from '../houseCards.js';
@@ -105,6 +106,7 @@ describe('a house night on film', () => {
     let plays = 0;
     let swings = 0;
     let kills = 0;
+    let moved = 0;
     for (let seed = 1; seed <= 100; seed += 1) {
       const { setup, sent } = night(seed, HOUSE_ENGINE_VERSION);
       const log = packHouseLog(sent);
@@ -131,7 +133,7 @@ describe('a house night on film', () => {
               .toEqual((his ? event.table.opponentField : event.table.playerField).map((card) => card.instanceId));
             if (his) plays += 1;
           } else if (event.kind === 'hit') {
-            const shown = next((frame) => frame.caption.startsWith(event.attacker.name) && frame.caption.includes(event.target.name));
+            const shown = next((frame) => frame.caption.startsWith(`${event.attacker.name} `) && frame.caption.includes(event.target.name));
             expect(shown.caption).toContain(` for ${event.dmg}.`);
             const stands = shown.seats[theirs].field.some((card) => card.instanceId === event.target.instanceId);
             expect(stands).toBe(Boolean(event.survivor));
@@ -141,6 +143,11 @@ describe('a house night on film', () => {
             const shown = next((frame) => frame.caption.startsWith(`${event.attacker.name} hits ${them} for ${event.dmg}.`));
             expect(shown.seats[theirs].health).toBe(his ? event.table.playerHp : event.table.opponentHp);
             if (his) swings += 1;
+          } else if (event.kind === 'move') {
+            const shown = next((frame) => frame.caption.startsWith(`${event.card.name}: ${BEAR_MOVES[event.move].name}. `));
+            expect(shown.seats.a.health).toBe(event.table.playerHp);
+            expect(shown.seats.b.health).toBe(event.table.opponentHp);
+            moved += 1;
           }
           // The rest of a wave that has already won is one beat with the blow
           // that did it, as it is on the board.
@@ -151,6 +158,7 @@ describe('a house night on film', () => {
     expect(plays).toBeGreaterThan(100);
     expect(swings).toBeGreaterThan(100);
     expect(kills).toBeGreaterThan(20);
+    expect(moved).toBeGreaterThan(500);
   }, 60_000);
 
   it('never moves a number or a bear without a word for it', () => {

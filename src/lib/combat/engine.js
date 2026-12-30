@@ -21,6 +21,12 @@ import { applyInterest, energyAfterCut, commitBarSpecial, payTab, pourExtra, tab
 import { resolveArrival } from '../arrivals.js';
 import { applyMulligan } from '../mulligan.js';
 import { pickMvp } from '../matchNight.js';
+import {
+  describeCantMove, MOVE_BOOK, onArrive, onDawn, onDusk, onFace, onSwing, readyMoves, stampMove,
+  tallyMoves, doMove,
+} from '../moves.js';
+import { moveOn } from '../moveStats.js';
+import { moveLine } from '../moveWords.js';
 import { hashString, nextRandom } from './rng.js';
 
 const OTHER = { a: 'b', b: 'a' };
@@ -71,7 +77,13 @@ function roll(state) {
   return rolled.value;
 }
 
-/** Symmetric house rules. Boss night is folded back to the house. */
+/**
+ * Symmetric house rules. Boss night is folded back to the house. `moves` is the
+ * book every bear's own move is read from (moves.js). It travels with the rules
+ * because they are what a match row, an invite and a tape already keep, and it
+ * is left off a match without them: that is every one from before them, and its
+ * hash has to stay what it was.
+ */
 export function pvpRules(rule) {
   const id = rule && rule.id && rule.id !== 'boss' ? rule.id : 'standard';
   const source = rule && rule.id !== 'boss' ? rule : {};
@@ -80,8 +92,12 @@ export function pvpRules(rule) {
     hp: source.hp || 0,
     energy: source.energy || 0,
     damage: source.damage || 0,
+    ...(rule?.moves === MOVE_BOOK ? { moves: MOVE_BOOK } : {}),
   };
 }
+
+/** The rules of a match dealt now, in which every bear has its own move. */
+export const matchRules = (rule) => pvpRules({ ...rule, moves: MOVE_BOOK });
 
 function emptySeat(name, maxHealth) {
   return {
@@ -112,12 +128,57 @@ function noteMvp(state, card, damage) {
   };
 }
 
-function stampDeck(cards, seat, start) {
+const seatTable = (side) => ({
+  field: side.field,
+  hp: side.health,
+  maxHp: side.maxHealth,
+  energy: side.energy,
+  hand: side.hand,
+  deck: side.deck,
+  cut: side.cut || 0,
+});
+
+function seatAgain(side, after) {
+  side.field = after.field;
+  side.health = after.hp;
+  side.energy = after.energy;
+  side.hand = after.hand;
+  side.deck = after.deck;
+  if (after.cut) side.cut = after.cut;
+}
+
+/**
+ * A moment in which a bear may do its own move: `hook` is one of moves.js's,
+ * read from `seat`'s side of the table. Says whether anything went off.
+ */
+function moveMoment(state, seat, hook) {
+  if (!state.rules.moves || state.phase === 'over') return false;
+  const me = state.seats[seat];
+  const them = state.seats[OTHER[seat]];
+  const after = hook({ me: seatTable(me), foe: seatTable(them) });
+  if (!after?.fired.length) return false;
+  seatAgain(me, after.me);
+  seatAgain(them, after.foe);
+  const sums = tallyMoves(after.fired);
+  me.stats.damage += sums.me.dealt;
+  me.stats.healing += sums.me.healed;
+  them.stats.damage += sums.foe.dealt;
+  them.stats.healing += sums.foe.healed;
+  for (const one of after.fired) {
+    noteMvp(state, { instanceId: one.id, name: one.name }, tallyMoves([one])[one.mine ? 'me' : 'foe'].dealt);
+    pushLog(state, moveLine(one));
+  }
+  killCheck(state, seat);
+  return true;
+}
+
+function stampDeck(cards, seat, start, moves) {
   let n = start;
   const stamped = [];
   for (let i = 0; i < cards.length; i += 1) {
     n += 1;
-    stamped.push(combatCard(cards[i], `${seat}-${n}`));
+    const card = combatCard(cards[i], `${seat}-${n}`);
+    stamped.push(moves ? stampMove(card) : card);
   }
   return { stamped, next: n };
 }
@@ -134,8 +195,8 @@ export function createMatch({ seed, deckA, deckB, nameA, nameB, rules, first, pr
   const rule = pvpRules(rules);
   const maxHealth = Math.max(1, PLAYER_MAX_HEALTH + rule.hp);
   const seeded = (Number(seed) >>> 0) || 1;
-  const aStamped = stampDeck(deckA || [], 'a', 0);
-  const bStamped = stampDeck(deckB || [], 'b', 0);
+  const aStamped = stampDeck(deckA || [], 'a', 0, rule.moves);
+  const bStamped = stampDeck(deckB || [], 'b', 0, rule.moves);
   const shuffledA = preserveOrder
     ? { cards: aStamped.stamped, rng: seeded }
     : shuffle(aStamped.stamped, seeded);
@@ -217,6 +278,7 @@ function beginTurn(state, seat) {
     pushLog(state, `${side.name} draws.`);
   }
   pushLog(state, `${side.name}'s turn.`);
+  moveMoment(state, seat, onDawn);
 }
 
 function bothReady(state) {
@@ -275,6 +337,7 @@ function hitCreature(state, seat, attacker, targetId) {
     pushLog(state, `${attacker.name} unstuffs ${target.name}.${spill ? ` ${spill} reaches the face.` : ''}`);
     killCheck(state, seat);
   }
+  moveMoment(state, seat, (table) => onSwing(table, attacker, target));
   return { ok: true };
 }
 
@@ -313,6 +376,7 @@ function hitFace(state, seat, attacker) {
   noteMvp(state, attacker, dealt);
   pushLog(state, `${attacker.name} hits ${them.name} for ${dealt}.`);
   killCheck(state, seat);
+  moveMoment(state, seat, (table) => onFace(table, attacker));
   return { ok: true };
 }
 
@@ -363,6 +427,7 @@ function playCard(state, seat, instanceId) {
     for (let i = 0; i < arrival.logs.length; i += 1) pushLog(state, arrival.logs[i]);
     killCheck(state, seat);
   }
+  if (played.type === 'action') moveMoment(state, seat, (table) => onArrive(table, instanceId));
   return { ok: true };
 }
 
@@ -424,8 +489,22 @@ function applySpecial(state, seat, card) {
   pushLog(state, `${card.name} does nothing the bar recognises.`);
 }
 
+// Press a bear's own move. The refusal is one the table already has a word for.
+function pressMove(state, seat, instanceId) {
+  const side = state.seats[seat];
+  const card = findCard(side.field, instanceId);
+  if (!moveOn(card)?.cost) return { ok: false, error: 'bad_card' };
+  if (moveMoment(state, seat, (table) => doMove(table, instanceId))) return { ok: true };
+  if (!describeCantMove(card, { energy: MAX_ENERGY })) {
+    return { ok: false, error: describeCantMove(card, side) ? 'no_energy' : 'blocked' };
+  }
+  return { ok: false, error: card.summoningSick ? 'sick' : 'spent' };
+}
+
 function endTurn(state, seat) {
   const side = state.seats[seat];
+  moveMoment(state, seat, onDusk);
+  if (state.phase === 'over') return;
   const tip = tabTip(side.field);
   if (tip && side.health < side.maxHealth) {
     const gained = Math.min(tip, side.maxHealth - side.health);
@@ -528,6 +607,8 @@ export function applyIntent(state, { seat, intent, server = false } = {}) {
     result = { ok: true };
   } else if (type === 'play') {
     result = playCard(next, seat, intent.instanceId);
+  } else if (type === 'move') {
+    result = pressMove(next, seat, intent.instanceId);
   } else if (type === 'attack') {
     const side = next.seats[seat];
     const attacker = findCard(side.field, intent.attackerId);
@@ -549,7 +630,7 @@ export function applyIntent(state, { seat, intent, server = false } = {}) {
 
 /** What this seat is allowed to send. The board lights buttons from this. */
 export function legalIntents(state, seat) {
-  const none = { mulligan: false, end: false, rally: false, play: [], attackers: [] };
+  const none = { mulligan: false, end: false, rally: false, play: [], attackers: [], moves: [] };
   if (!state || state.phase === 'over' || (seat !== 'a' && seat !== 'b')) return none;
   if (state.phase === 'mulligan') return { ...none, mulligan: !state.mulligan[seat] };
   if (state.turn !== seat) return none;
@@ -572,7 +653,10 @@ export function legalIntents(state, seat) {
     if (targets.length) attackers.push({ id: card.instanceId, targets });
   }
   const rally = side.momentum >= MOMENTUM_MAX && side.field.some((card) => card.type === 'action');
-  return { mulligan: false, end: true, rally, play, attackers };
+  const moves = state.rules.moves
+    ? readyMoves({ me: seatTable(side), foe: seatTable(foe) }).map((card) => card.instanceId)
+    : [];
+  return { mulligan: false, end: true, rally, play, attackers, moves };
 }
 
 /**

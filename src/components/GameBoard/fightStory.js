@@ -22,6 +22,8 @@ import { holdLine } from '@/utils/opponentMind';
 import { gainedFuryStack } from '@/utils/battleUtils';
 import { spokenBarLog } from '@/lib/barService';
 import { abilityLabel, abilityRules } from '@/lib/abilities';
+import { moveFor, moveKind, tallyMoves } from '@/lib/moves';
+import { moveLine } from '@/lib/moveWords';
 import { MAX_HAND_SIZE } from './turn';
 
 // The lines only a dealt fight needs. The House's voice, and plain: the first
@@ -119,6 +121,14 @@ const quiet = () => ({
   popup: null,
   party: null,
 });
+
+// What a move sounds like, by the first of these it did.
+const MOVE_SOUNDS = [
+  [['dmg', 'face'], 'attack'],
+  [['heal', 'mend', 'pad'], 'heal'],
+  [['draw'], 'draw'],
+  [['pump', 'surge', 'sap', 'sit', 'hide', 'again', 'rouse', 'cut'], 'cardPlay'],
+];
 
 const TELL = {
   mulligan: ({ tossed }, { rival }) => (tossed > 0 ? { lines: [mulliganOpponentLine(rival, tossed)] } : {}),
@@ -287,6 +297,37 @@ const TELL = {
     sounds: ['trap'],
     note: side === 'opponent' ? noteTrap : same,
   }),
+
+  // A bear's own move (lib/moves.js): `did` is what came of it, and `down` who.
+  move: ({ side, card, move, did, down, table }, { before }) => {
+    const mine = side === 'player';
+    const one = { mine: true, name: card.name, move, did, down };
+    const { dealt, healed, face } = tallyMoves([one]).me;
+    const sound = MOVE_SOUNDS.find(([ops]) => did.some((row) => ops.includes(row.op)));
+    // The table shows what everyone still on it gained and lost. Off it are the
+    // bears that went down, and attack that is only for this turn.
+    const gone = new Set(down.map((row) => row.id));
+    const unseen = did.flatMap(({ op, to = [] }) => {
+      if (op === 'dmg') return to.filter((row) => gone.has(row.id)).map((row) => ({ card: row.id, hit: true, tone: 'damage', text: minus(row.n) }));
+      if (op === 'surge') return to.map((row) => ({ card: row.id, tone: 'buff', text: plus(row.n) }));
+      return [];
+    });
+    const told = moveFor({ id: move });
+    return {
+      lines: [moveLine(one)],
+      fx: [...tableFx(before, table), ...unseen],
+      sounds: sound ? [sound[1]] : [],
+      note: (s) => {
+        const poured = healed ? noteHeal(s, healed) : s;
+        return dealt ? noteHit(poured, { damage: dealt, face, killed: down.length > 0, swing: false }) : poured;
+      },
+      ...(mine && dealt ? { mvp: [{ id: card.instanceId, name: card.name, damage: dealt }] } : {}),
+      recap: mine && told.cost ? [`${card.name} did ${told.name}`] : [],
+      // What was asked for, or waited for, is worth a word in the middle of the
+      // table. What comes round every turn is not: the numbers and the log say it.
+      popup: moveKind(told) === 'passive' ? null : { name: card.name, move },
+    };
+  },
 
   hold: ({ card }) => ({ lines: [holdLine(card.name)], note: noteHold }),
 
@@ -490,6 +531,7 @@ const BACK = {
     `${attacker.name} walks into ${trap.name}. ${damage} to ${who}.`,
     ...(taxed ? [`${taxed} off ${attacker.name}'s attack.`] : []),
   ].join(' '),
+  move: ({ card, move, did, down }) => moveLine({ name: card.name, move, did, down }),
   hold: ({ card }) => holdLine(card.name),
   rally: (_, who) => `${who} rallies. +1 attack, fully restuffed.`,
   tip: ({ healed }, who) => `The tab tops ${who} up. +${healed} HP.`,
@@ -513,7 +555,7 @@ export const tellBack = (event, names) => {
 // How long each part of Chuck's turn is given, in milliseconds, counted from
 // the part before it. `open`, `breath` and `close` are the waits the board's
 // own rules have always had around his cards and his swings.
-export const BEAT = { open: 1000, play: 450, breath: 900, swing: 550, close: 500, fatal: 700 };
+export const BEAT = { open: 1000, play: 450, move: 500, breath: 900, swing: 550, close: 500, fatal: 700 };
 
 const PLAYS = new Set(['play', 'special', 'spent']);
 const SWINGS = new Set(['hit', 'face', 'trap', 'hold']);
@@ -545,28 +587,40 @@ export const beatsOf = (events, { still = false } = {}) => {
   const his = from === -1 ? events : events.slice(0, from);
   const closing = from === -1 ? [] : events.slice(from);
 
-  const opening = his.filter((event) => !PLAYS.has(event.kind) && !SWINGS.has(event.kind)
-    && event.kind !== 'settle' && event.kind !== 'tip');
   const plays = his.filter((event) => PLAYS.has(event.kind));
   const swings = his.filter((event) => SWINGS.has(event.kind));
-  const tail = his.filter((event) => event.kind === 'settle' || event.kind === 'tip');
-
-  const beats = [{ wait: BEAT.open, events: [...opening], speak: null }];
-  plays.forEach((event, index) => {
-    if (index === 0 || still) beats[beats.length - 1].events.push(event);
-    else beats.push({ wait: BEAT.play, events: [event], speak: null });
-  });
-  if (plays.length > 0) beats[beats.length - 1].speak = 'oppPlays';
-
   const pause = still ? BEAT.open : plays.length > 0 ? BEAT.breath : BEAT.swing;
+
+  // In the order they happened: a bear's own move is told after the thing that
+  // set it off, and everything on the table is as that move found it.
+  const beats = [{ wait: BEAT.open, events: [], speak: null }];
+  const last = () => beats[beats.length - 1];
+  const add = (event, wait) => {
+    if (wait === null) last().events.push(event);
+    else beats.push({ wait, events: [event], speak: null });
+  };
+  let played = 0;
+  let swung = 0;
   let fallen = false;
-  swings.forEach((event, index) => {
-    if (index > 0 && (still || fallen)) beats[beats.length - 1].events.push(event);
-    else beats.push({ wait: index === 0 ? pause : BEAT.swing, events: [event], speak: null });
+  let before = null;
+  for (const event of his) {
+    if (PLAYS.has(event.kind)) {
+      add(event, still || (played === 0 && before?.kind !== 'move') ? null : BEAT.play);
+      played += 1;
+    } else if (SWINGS.has(event.kind)) {
+      if (swung === 0 && played > 0) last().speak = 'oppPlays';
+      add(event, swung === 0 ? pause : still || fallen ? null : BEAT.swing);
+      swung += 1;
+    } else if (event.kind === 'move') {
+      // Moves set off together are shown together. One he pressed stands alone.
+      const together = before?.kind === 'move' && !moveFor({ id: event.move })?.cost;
+      add(event, still || fallen || together || played + swung === 0 ? null : BEAT.move);
+    } else add(event, null);
     if (event.table?.playerHp <= 0) fallen = true;
-  });
-  if (swings.length > 0) beats[beats.length - 1].speak = waveQuip(swings);
-  beats[beats.length - 1].events.push(...tail);
+    before = event;
+  }
+  if (swings.length > 0) last().speak = waveQuip(swings);
+  else if (plays.length > 0) last().speak = 'oppPlays';
 
   const over = !closing.some((event) => event.kind === 'turn');
   const wait = over && !still ? BEAT.fatal : swings.length > 0 ? BEAT.close : pause;

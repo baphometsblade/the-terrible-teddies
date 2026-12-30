@@ -17,6 +17,8 @@ export const MAX_PREVIEW_ZOOM = 2;
 // that its caption need not give way for it: the size the rows need to be
 // worth a place beside them (SIDE_MIN_ZOOM, below).
 export const COMFORT_ZOOM = 1.4;
+// And from this it still reads: about as big as it is in the hand.
+export const READABLE_ZOOM = 0.85;
 // Beside the rows only from this size; smaller, the card reads better over
 // the half of the table it does not hide.
 export const SIDE_MIN_ZOOM = 1.4;
@@ -40,9 +42,10 @@ const ROW_CLEAR = 16;
 const floor2 = (n) => Math.floor(n * 100) / 100;
 
 // What a caption is tall, from its words. A caption is a panel (px-3 py-2)
-// holding up to three blocks, in this order, set apart by a hairline: the
-// ability's rules (a label, then the rules at 12px), the card's flavor line
-// (11px italic, quoted) and, when a keyboard opened the preview, the keys that
+// holding up to four blocks, in this order, set apart by a hairline: the
+// ability (its name in bold, then its rules, run on in one paragraph at 12px),
+// the bear's own move (the same, with its kind's picture before the name), the
+// card's flavor line (11px italic, quoted) and, when a keyboard opened the preview, the keys that
 // drive it (11px). The page cannot be asked how many lines a line of text
 // takes before the preview is placed, so the lines are counted here, wrapping
 // whole words at an average glyph width: wider than a phone's own font, so it
@@ -52,8 +55,9 @@ const floor2 = (n) => Math.floor(n * 100) / 100;
 const CAPTION_PAD_X = 24;
 const CAPTION_PAD_Y = 16;
 const RULES_GLYPH = 7.2;
-const RULES_HEAD = 19;
 const RULES_LINE = 16.5;
+// What the picture before a move's name takes, in characters.
+const MOVE_ICON = '··';
 const FLAVOR_GLYPH = 6.6;
 const FLAVOR_LINE = 15;
 const KEYS_LINE = 16;
@@ -87,8 +91,9 @@ const lineCount = (text, perLine) => {
 /**
  * The height of a caption `width` wide. `caption` is false (none), true (the
  * fixed CAPTION_H, for a caller with no words to give) or
- * `{ rules, flavor, keys }`: the ability's rules and the card's flavor line as
- * text ('' for none), and whether the key hints are on.
+ * `{ label, rules, move, flavor, keys }`: the ability's name, its rules and the
+ * card's flavor line as text ('' for none), the bear's own move as
+ * `{ name, text }` (null for none), and whether the key hints are on.
  */
 export function captionHeight(caption, width) {
   if (!caption) return 0;
@@ -96,10 +101,12 @@ export function captionHeight(caption, width) {
   const inner = Math.max(40, width - CAPTION_PAD_X);
   let height = CAPTION_PAD_Y;
   let blocks = 0;
-  if (caption.rules) {
-    height += RULES_HEAD + lineCount(caption.rules, Math.floor(inner / RULES_GLYPH)) * RULES_LINE;
+  const paragraph = (text) => {
+    height += (blocks ? DIVIDER : 0) + lineCount(text, Math.floor(inner / RULES_GLYPH)) * RULES_LINE;
     blocks += 1;
-  }
+  };
+  if (caption.rules) paragraph(`${caption.label || ''} ${caption.rules}`);
+  if (caption.move) paragraph(`${MOVE_ICON}${caption.move.name} ${caption.move.text}`);
   if (caption.flavor) {
     height += (blocks ? DIVIDER : 0)
       + lineCount(`“${caption.flavor}”`, Math.floor(inner / FLAVOR_GLYPH)) * FLAVOR_LINE;
@@ -186,8 +193,11 @@ export function previewSize(zoom, layout, caption, captionW = 0) {
  * joke, and the Collection has it), then the key hints (Escape closes the
  * preview whether or not it says so), until what is left lets the card be drawn
  * comfortably (COMFORT_ZOOM or more) or no more than a quarter of a unit
- * smaller than it could be. The rules go only when no caption that keeps them
- * leaves the card any room at all: a caption too tall for a small felt would
+ * smaller than it could be. The ability's rules and the bear's own move stay
+ * together while a caption with both leaves the card READABLE_ZOOM. On a felt too
+ * short for that the move stays alone, since the ability is one of fifteen the
+ * player meets every fight and has an icon on the card; then the rules alone;
+ * and only then neither, because a caption too tall for a small felt would
  * otherwise hide the preview altogether.
  *
  * Beside the rows wins where there is room for it at SIDE_MIN_ZOOM: there it
@@ -202,29 +212,31 @@ export function previewSize(zoom, layout, caption, captionW = 0) {
  *
  * Returns { place, x, y, w, h, zoom, layout, kept }: the box to centre the
  * preview in, how to draw it there, and which parts of the caption it kept,
- * { rules, flavor, keys }, each true only if it was given and fits.
+ * { rules, move, flavor, keys }, each true only if it was given and fits.
  */
 export function placePreview(geom, anchor, caption) {
   if (!caption || caption === true) {
-    return { ...placeCaption(geom, anchor, caption), kept: { rules: Boolean(caption), flavor: false, keys: false } };
+    return { ...placeCaption(geom, anchor, caption), kept: { rules: Boolean(caption), move: false, flavor: false, keys: false } };
   }
-  const { rules = '', flavor = '', keys = false } = caption;
-  const steps = [
-    { rules, flavor, keys },
-    { rules, flavor: '', keys },
-    { rules, flavor: '', keys: false },
-    { rules: '', flavor: '', keys: false },
-  ].filter((step, i, all) => i === 0 || JSON.stringify(step) !== JSON.stringify(all[i - 1]));
-  const placed = steps.map((step) => ({
-    ...placeCaption(geom, anchor, step.rules || step.flavor || step.keys ? step : false),
-    kept: { rules: Boolean(step.rules), flavor: Boolean(step.flavor), keys: Boolean(step.keys) },
-  }));
-  // The rules are the game: they are given up only for the preview itself, when
-  // no step that keeps them leaves the card any room at all.
-  const keeping = placed.filter((p) => !rules || p.kept.rules);
-  const best = Math.max(...keeping.map((p) => p.zoom));
-  if (best <= 0) return placed.find((p) => p.zoom > 0) ?? placed[placed.length - 1];
-  return keeping.find((p) => p.zoom > 0 && (p.zoom >= COMFORT_ZOOM || p.zoom >= best - 0.25));
+  const { label = '', rules = '', move = null, flavor = '', keys = false } = caption;
+  const place = (step) => ({
+    ...placeCaption(geom, anchor, step.rules || step.move || step.flavor || step.keys ? { label, ...step } : false),
+    kept: { rules: Boolean(step.rules), move: Boolean(step.move), flavor: Boolean(step.flavor), keys: Boolean(step.keys) },
+  });
+  // What the caption says of the game, most of it first. For each, the joke goes
+  // first and the key hints next.
+  const wording = [{ rules, move }, ...(rules && move ? [{ rules: '', move }, { rules, move: null }] : [])];
+  let small = null;
+  for (const words of wording) {
+    const placed = [{ flavor, keys }, { flavor: '', keys }, { flavor: '', keys: false }]
+      .filter((step, i, all) => i === 0 || step.flavor !== all[i - 1].flavor || step.keys !== all[i - 1].keys)
+      .map((step) => place({ ...words, ...step }));
+    const best = Math.max(...placed.map((p) => p.zoom));
+    const shown = placed.find((p) => p.zoom > 0 && (p.zoom >= COMFORT_ZOOM || p.zoom >= best - 0.25));
+    if (best >= READABLE_ZOOM) return shown;
+    if (shown && shown.zoom > (small?.zoom ?? 0)) small = shown;
+  }
+  return small ?? place({ rules: '', move: null, flavor: '', keys: false });
 }
 
 function placeCaption(geom, anchor, caption) {
@@ -263,11 +275,11 @@ function placeCaption(geom, anchor, caption) {
     .filter((b) => b.zoom >= SIDE_MIN_ZOOM)
     .sort((a, b) => b.zoom - a.zoom)[0];
   if (beside) return beside;
-  // A readable card (0.85) that also leaves the plaque clear wins. The place
+  // A readable card (READABLE_ZOOM) that also leaves the plaque clear wins. The place
   // name stays top/bottom: callers and tests key on which half, not on the cut.
   const prefer = (clearName, farName) => {
     const clear = fitted(clearName);
-    if (clear.zoom >= 0.85) return { ...clear, place: farName };
+    if (clear.zoom >= READABLE_ZOOM) return { ...clear, place: farName };
     return fitted(farName);
   };
   if (anchor === 'opponent') return prefer('clearBottom', 'bottom');
