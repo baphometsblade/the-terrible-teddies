@@ -36,7 +36,7 @@ const MINE = {
 };
 
 // A move is one bear's alone, so there is no filing them here by the drawer.
-export const ALSO = 'Every bear has a move of its own as well. The next page explains them, and the Collection lists them bear by bear.';
+export const ALSO = 'Every bear has a move of its own as well. The next page explains them, and the Collection has every one you can own.';
 
 const cardById = new Map(ALL_CARDS.map((card) => [String(card.id), card]));
 

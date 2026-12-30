@@ -121,6 +121,11 @@ describe('what is not a blow', () => {
     ids.filter((id) => !quiet.includes(id)).forEach((id) => {
       expect(does(id).popup).toEqual({ name: `Bear ${id}`, move: BEAR_MOVES[id] });
     });
+    // The night's summary names it as a title: most are whole phrases of their
+    // own, and "did Kisses It Better" is no sentence.
+    ids.forEach((id) => {
+      expect(does(id).recap).toEqual(BEAR_MOVES[id].cost ? [`Bear ${id}: ${BEAR_MOVES[id].name}`] : []);
+    });
   });
 
   it('a legal play that did nothing is the one that gets a toast', () => {

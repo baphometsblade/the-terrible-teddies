@@ -106,6 +106,9 @@ for (const [width, height] of [[390, 844], [360, 740], [1440, 900]]) {
     expect(covered.lines, 'behind the turn plaque').toEqual([]);
     // And the plaque is back once it has been read.
     await expect(callout).toHaveCount(0);
+    // The hand closed up under the mouse, which opens the next card's preview: on
+    // a phone that is read over the plaque, which waits until it is put down.
+    await page.mouse.move(2, 2);
     await expect(page.locator('[data-turn-plaque]')).toBeVisible();
   });
 }

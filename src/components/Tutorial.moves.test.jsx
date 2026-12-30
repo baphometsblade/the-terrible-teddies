@@ -128,7 +128,7 @@ describe('how to press one', () => {
   });
 
   it('sends a reader somewhere that has them', () => {
-    expect(read).toMatch(/hold the card or hover over it\. They are all written up in the Collection\.$/);
+    expect(read).toMatch(/hold the card or hover over it\. The Collection has every one you can own\. Chuck's regulars keep theirs quiet until they are on you\.$/);
     expect(readFileSync('src/components/TeddyCollection.jsx', 'utf8')).toMatch(/<MoveNote card=/);
     expect(readFileSync('src/components/GameBoard/GameBoard.jsx', 'utf8')).toMatch(/moveCaption\(previewCard, \{ playing: true \}\)/);
   });
