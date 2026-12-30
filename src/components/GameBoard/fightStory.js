@@ -325,7 +325,7 @@ const TELL = {
       recap: mine && told.cost ? [`${card.name} did ${told.name}`] : [],
       // What was asked for, or waited for, is worth a word in the middle of the
       // table. What comes round every turn is not: the numbers and the log say it.
-      popup: moveKind(told) === 'passive' ? null : { name: card.name, move },
+      popup: moveKind(told) === 'passive' ? null : { name: card.name, move: told },
     };
   },
 

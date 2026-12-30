@@ -33,6 +33,7 @@ import { resetToasts, useToast } from '@/components/ui/use-toast';
 import { replayHouseFight } from '@/lib/houseBattle';
 import { HOUSE_ENGINE_VERSION } from '@/lib/houseEngine';
 import { BEAR_MOVES } from '@/data/bearMoves';
+import { moveRules } from '@/lib/moveWords';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -139,6 +140,10 @@ describe.each([['the board deals itself', null], ['the server dealt', LOCKED]])(
     await press(moveButton());
     expect(energy()).toBe(had - 1);
     expect(log().some((line) => line.includes(SNITCH))).toBe(true);
+    // The word in the middle of the table says which move it was, and what it did.
+    const callout = container.querySelector('[data-ability-callout]').textContent;
+    expect(callout).toContain(SNITCH);
+    expect(callout).toContain(moveRules(BEAR_MOVES[5]));
     expect(mark().getAttribute('data-move-state')).toBe('spent');
     // Still picked: the swing is a different thing.
     expect(button('Cancel')).toBeTruthy();

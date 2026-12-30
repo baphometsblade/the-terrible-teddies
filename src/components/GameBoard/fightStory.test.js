@@ -8,6 +8,7 @@ import { emptySlip, foeLine, slipLine } from '@/lib/turnSlip';
 import { commitBarSpecial, playPlainSpecial } from '@/lib/barService';
 import { COMBO_PLAY, COMBO_SWING } from '@/lib/comboTalk';
 import { CHUCK_CARDS } from '@/data/chuckCrew';
+import { moveKind } from '@/lib/moves';
 import {
   BEAT, RALLY_PARTY, STORY_LINES, beatsOf, foeNameOf, tableFx, tableOf, tell, tellAll, tellBack, waveQuip,
 } from './fightStory';
@@ -105,6 +106,21 @@ describe('what is not a blow', () => {
       { card: 'i-5', tone: 'buff', text: '+1' },
       { face: 'player', tone: 'heal', text: '+2' },
     ]);
+  });
+
+  it("a bear's own move is called out by its row, unless it is one that comes round by itself", () => {
+    const does = (id) => {
+      const mover = bear(Number(id));
+      return tell({ kind: 'move', side: 'player', card: mover, move: id, did: [], down: [], table: table({ playerField: [mover] }) },
+        { say, before: table({ playerField: [mover] }) });
+    };
+    const ids = Object.keys(BEAR_MOVES).filter((id) => /^\d+$/.test(id));
+    const quiet = ids.filter((id) => !does(id).popup);
+    expect(quiet).toEqual(ids.filter((id) => moveKind(BEAR_MOVES[id]) === 'passive'));
+    expect(quiet.length).toBeGreaterThan(0);
+    ids.filter((id) => !quiet.includes(id)).forEach((id) => {
+      expect(does(id).popup).toEqual({ name: `Bear ${id}`, move: BEAR_MOVES[id] });
+    });
   });
 
   it('a legal play that did nothing is the one that gets a toast', () => {
