@@ -21,7 +21,7 @@ import { RESULT_NUDGE } from '@/lib/oneMoreLines';
 import { paymentProvider } from '@/lib/paymentProvider';
 import { LAST_CALL_BANNER, lastCallLog, BOARD_LINES, DEALING, RIVAL_EMOTES, RIVAL_LINES, fillLine, pickLine } from '@/lib/houseLines';
 import { noteBooth, retireBooth } from '@/lib/boothAi';
-import { coachDue } from '@/lib/coach';
+import { coachDue, coachPress } from '@/lib/coach';
 import Coach from './Coach';
 import MoveButton from './MoveButton';
 import { MoveIcon } from '../MoveMark';
@@ -3237,13 +3237,14 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // and attack with ready creatures in any order until they end it.
   const playerMove = playerTurn && phase === 'main' && !gameOver;
   // The bears whose move can be pressed right now and would do something.
-  const movable = new Set(playerMove ? readyMoves({
+  const moveTable = {
     me: {
       field: playerField, hp: playerHealth, maxHp: PLAYER_MAX_HEALTH, cut: barRef.current.playerCut,
       energy: playerEnergy, hand: playerHand, deck: playerDeck,
     },
     foe: { field: opponentField, hp: opponentHealth, maxHp: opponentMaxHealth, cut: barRef.current.opponentCut },
-  }).map((card) => card.instanceId) : []);
+  };
+  const movable = new Set(playerMove ? readyMoves(moveTable).map((card) => card.instanceId) : []);
   const moveState = {
     hand: playerHand, field: playerField, energy: playerEnergy, health: playerHealth,
     maxHealth: PLAYER_MAX_HEALTH, deckSize: playerDeck.length, momentum: playerMomentum,
@@ -4858,6 +4859,8 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               foes: opponentField,
               foeHealth: opponentHealth,
               bonus: houseRule.damage || 0,
+              press: movable.size > 0 ? coachPress(moveTable) : null,
+              heldId: liveAttacker?.instanceId ?? null,
               attacker: targetingMode ? liveAttacker : null,
               raisedId,
             }}

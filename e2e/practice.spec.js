@@ -392,11 +392,15 @@ test.describe('the coach', () => {
         const { coachLine, coachName } = await import('/src/lib/coach.js');
         const { ALL_CARDS } = await import('/src/stores/gameStore.js');
         const { OPPONENT_GOONS } = await import('/src/data/opponentRoster.js');
+        const { BEAR_MOVES } = await import('/src/data/bearMoves.js');
         // The lines about a bear; the rest can be about any card.
         const bears = ['keep', 'pick', 'victim', 'bouncer', 'blind', 'lastWin', 'lastWall', 'sat', 'sore'];
         const namesFor = (id) => [...new Set([...ALL_CARDS, ...OPPONENT_GOONS]
           .filter((card) => (id === 'cancelQuick' ? card.ability === 'rush' : !bears.includes(id) || card.type === 'action'))
-          .map(coachName))];
+          .map(coachName))].map((n) => ({ n }));
+        // A press is named with the bear whose move it is.
+        const presses = ALL_CARDS.filter((card) => BEAR_MOVES[card.id]?.cost)
+          .map((card) => ({ n: coachName(card), m: BEAR_MOVES[card.id].name }));
         const bar = document.querySelector('[data-coach]');
         const copy = bar.cloneNode(true);
         bar.after(copy);
@@ -405,8 +409,8 @@ test.describe('the coach', () => {
         const bad = [];
         const say = copy.querySelector('[data-coach-say]');
         const aside = copy.querySelector('[data-coach-aside]');
-        const check = (id, beat, n) => {
-          const line = coachLine({ id, beat, words: { n, t: n, c: 10, e: 10, h: 5, k: 10 } });
+        const check = (id, beat, { n, m }) => {
+          const line = coachLine({ id, beat, words: { n, t: n, m, c: 10, e: 10, h: 5, k: 10 } });
           say.textContent = line.say;
           // His name goes in front of what he shouts, and counts.
           if (aside && line.aside) aside.textContent = `${line.aside.voice === 'chuck' ? 'Chuck: ' : ''}${line.aside.text}`;
@@ -421,7 +425,7 @@ test.describe('the coach', () => {
           if (aside.scrollWidth > aside.clientWidth + 1) bad.push(`${id}: the aside is cut short`);
         };
         for (const id of ids) {
-          namesFor(id).forEach((n, beat) => check(id, beat, n));
+          (['move', 'press'].includes(id) ? presses : namesFor(id)).forEach((who, beat) => check(id, beat, who));
         }
         copy.remove();
         bar.style.display = was;

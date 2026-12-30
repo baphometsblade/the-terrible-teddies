@@ -45,8 +45,8 @@ const floor2 = (n) => Math.floor(n * 100) / 100;
 // holding up to four blocks, in this order, set apart by a hairline: the
 // ability (its name in bold, then its rules, run on in one paragraph at 12px),
 // the bear's own move (the same, with its kind's picture before the name), the
-// card's flavor line (11px italic, quoted) and, when a keyboard opened the preview, the keys that
-// drive it (11px). The page cannot be asked how many lines a line of text
+// card's flavor line (11px italic, quoted) and, when a keyboard opened the
+// preview, the keys that drive it (11px). The page cannot be asked how many lines a line of text
 // takes before the preview is placed, so the lines are counted here, wrapping
 // whole words at an average glyph width: wider than a phone's own font, so it
 // counts a line too many rather than one too few (previewPlacement.test.js
@@ -54,11 +54,13 @@ const floor2 = (n) => Math.floor(n * 100) / 100;
 // rendered preview).
 const CAPTION_PAD_X = 24;
 const CAPTION_PAD_Y = 16;
-const RULES_GLYPH = 7.2;
+const RULES_GLYPH = 6.6;
 const RULES_LINE = 16.5;
+// What the bold name a paragraph opens with adds to its first line.
+const NAME_RISE = 1.5;
 // What the picture before a move's name takes, in characters.
 const MOVE_ICON = '··';
-const FLAVOR_GLYPH = 6.6;
+const FLAVOR_GLYPH = 6.2;
 const FLAVOR_LINE = 15;
 const KEYS_LINE = 16;
 // The gap between the two rows the key hints wrap onto (gap-y-1).
@@ -68,21 +70,33 @@ const DIVIDER = 13;
 // The two key hints ("I next card", "Esc close") fit on one line from here.
 const KEYS_ONE_ROW = 150;
 
+// How long each word of a line is, kept: placing one preview tries the same few
+// lines at dozens of widths.
+const measured = new Map();
+const wordLengths = (text) => {
+  let lengths = measured.get(text);
+  if (!lengths) {
+    lengths = text.split(/\s+/).filter(Boolean).map((word) => word.length);
+    measured.set(text, lengths);
+  }
+  return lengths;
+};
+
 // How many lines `text` takes at `perLine` characters a line, whole words.
 const lineCount = (text, perLine) => {
   let lines = 1;
   let used = 0;
-  for (const word of text.split(/\s+/).filter(Boolean)) {
-    if (word.length > perLine) {
-      lines += Math.ceil(word.length / perLine) - (used === 0 ? 1 : 0);
-      used = word.length % perLine;
+  for (const length of wordLengths(text)) {
+    if (length > perLine) {
+      lines += Math.ceil(length / perLine) - (used === 0 ? 1 : 0);
+      used = length % perLine;
     } else if (used === 0) {
-      used = word.length;
-    } else if (used + 1 + word.length > perLine) {
+      used = length;
+    } else if (used + 1 + length > perLine) {
       lines += 1;
-      used = word.length;
+      used = length;
     } else {
-      used += 1 + word.length;
+      used += 1 + length;
     }
   }
   return lines;
@@ -102,7 +116,7 @@ export function captionHeight(caption, width) {
   let height = CAPTION_PAD_Y;
   let blocks = 0;
   const paragraph = (text) => {
-    height += (blocks ? DIVIDER : 0) + lineCount(text, Math.floor(inner / RULES_GLYPH)) * RULES_LINE;
+    height += (blocks ? DIVIDER : 0) + NAME_RISE + lineCount(text, Math.floor(inner / RULES_GLYPH)) * RULES_LINE;
     blocks += 1;
   };
   if (caption.rules) paragraph(`${caption.label || ''} ${caption.rules}`);

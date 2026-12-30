@@ -192,29 +192,51 @@ describe('captionHeight', () => {
   // in the catalog (the copy deck rewrites them) cannot drift the heights and
   // the words apart; e2e/board.spec.js holds the live cards to the real page.
   const WORDS = {
-    'Sticky Mickey': { rules: "While it's on the field, its allies can't be targeted", flavor: "Nobody asks why he's sticky. He's not going anywhere, and neither is whoever's behind him." },
-    'Two-Beer Tina': { rules: 'Gains +1 attack each time it survives a hit, up to +3', flavor: "Two beers in and she's everyone's problem. Three beers in and she's unstoppable." },
-    'Bar-Top Baptism': { rules: '', flavor: 'Fully submerged in the good stuff. Born again, smells worse.' },
-    'Blackout Bjorn': { rules: 'Gains +1 attack each time it survives a hit, up to +3', flavor: 'Remembers nothing. Regrets everything. Hits like a truck.' },
-    'Shitstarter Ted': { rules: '', flavor: 'Every bar fight in this town starts with Ted.' },
-    'Mama Mauls': { rules: 'Enemies must attack this card first', flavor: 'The apron stays on. The rolling pin does not.' },
-    'Minibar Raid': { rules: '', flavor: 'Tiny bottles. Tiny crimes. Tiny recovery.' },
+    'Sticky Mickey': { label: 'Wingman', rules: "While it's on the field, its allies can't be targeted", move: { name: 'Will Not Let Go', text: '2 energy: Their weakest bear misses its next swing.' }, flavor: "Nobody asks why he's sticky. He's not going anywhere, and neither is whoever's behind him." },
+    'Two-Beer Tina': { label: 'Whiskey', rules: 'Gains +1 attack each time it survives a hit, up to +3', move: { name: 'Third Beer', text: '1 energy: It gets +1 attack, up to +2.' }, flavor: 'Two beers in, she arm-wrestles your husband. Three beers in, she keeps him.' },
+    'Bar-Top Baptism': { label: '', rules: '', move: null, flavor: 'Went in a sinner. Came out forgiven, foaming and well over the limit.' },
+    'Shitstarter Ted': { label: '', rules: '', move: { name: 'Starts It', text: 'When it sits down: their weakest bear takes 1.' }, flavor: 'Every bar fight in this town starts with Ted. So do most of the divorces.' },
+    'Still-Warm Stella': { label: 'Hungover', rules: 'After it attacks, it cannot attack on its next turn', move: { name: 'Leaves a Warm Patch', text: 'When it goes down: you get 4 HP back.' }, flavor: 'One last swing from the sheets. Then she is finished until noon.' },
+    'Feral Tim': { label: 'Pile-on', rules: 'Costs 1 less energy (min 1) if you already control another creature', move: { name: 'Marks His Territory', text: 'Each time it swings: it gets +1 attack, up to +2.' }, flavor: 'Not housebroken. Humps the jukebox, eats the tips, leaves with your underwear.' },
   };
   const MEASURED = [
-    ['Sticky Mickey', 140, false, 172], ['Sticky Mickey', 140, true, 221], ['Sticky Mickey', 160, false, 172],
-    ['Sticky Mickey', 160, true, 221], ['Sticky Mickey', 192, false, 140.5], ['Sticky Mickey', 192, true, 169.5],
-    ['Two-Beer Tina', 140, false, 188.5], ['Two-Beer Tina', 140, true, 237.5], ['Two-Beer Tina', 160, false, 157],
-    ['Two-Beer Tina', 192, true, 169.5],
-    ['Bar-Top Baptism', 140, false, 76], ['Bar-Top Baptism', 160, true, 110], ['Bar-Top Baptism', 192, false, 61],
-    ['Blackout Bjorn', 140, false, 173.5], ['Blackout Bjorn', 140, true, 222.5], ['Blackout Bjorn', 160, false, 142],
-    ['Blackout Bjorn', 192, true, 139.5],
-    ['Shitstarter Ted', 140, false, 61], ['Shitstarter Ted', 140, true, 110], ['Shitstarter Ted', 160, true, 95],
-    ['Shitstarter Ted', 192, false, 46], ['Shitstarter Ted', 192, true, 75],
-    ['Mama Mauls', 140, false, 127], ['Mama Mauls', 160, true, 159.5], ['Mama Mauls', 192, false, 110.5],
-    ['Minibar Raid', 140, true, 110], ['Minibar Raid', 192, false, 46],
+    ['Sticky Mickey', 'no move', 140, false, 154.5], ['Sticky Mickey', 'no move', 140, true, 203.5],
+    ['Sticky Mickey', 'no move', 160, true, 188.5], ['Sticky Mickey', 'no move', 192, false, 139.5],
+    ['Sticky Mickey', 'everything', 140, false, 251], ['Sticky Mickey', 'everything', 140, true, 300],
+    ['Sticky Mickey', 'everything', 160, true, 268.5], ['Sticky Mickey', 'everything', 192, false, 203],
+    ['Sticky Mickey', 'no flavor', 140, false, 163], ['Sticky Mickey', 'no flavor', 140, true, 212],
+    ['Sticky Mickey', 'no flavor', 160, true, 195.5], ['Sticky Mickey', 'no flavor', 192, false, 130],
+    ['Two-Beer Tina', 'no move', 140, false, 156], ['Two-Beer Tina', 'no move', 140, true, 205],
+    ['Two-Beer Tina', 'no move', 160, true, 188.5], ['Two-Beer Tina', 'no move', 192, false, 108],
+    ['Two-Beer Tina', 'everything', 140, false, 219.5], ['Two-Beer Tina', 'everything', 140, true, 268.5],
+    ['Two-Beer Tina', 'everything', 160, true, 252], ['Two-Beer Tina', 'everything', 192, false, 155],
+    ['Two-Beer Tina', 'no flavor', 140, false, 146.5], ['Two-Beer Tina', 'no flavor', 140, true, 195.5],
+    ['Two-Beer Tina', 'no flavor', 160, true, 179], ['Two-Beer Tina', 'no flavor', 192, false, 97],
+    ['Bar-Top Baptism', 'everything', 140, false, 76], ['Bar-Top Baptism', 'everything', 140, true, 125],
+    ['Bar-Top Baptism', 'everything', 160, true, 110], ['Bar-Top Baptism', 'everything', 192, false, 61],
+    ['Shitstarter Ted', 'no move', 140, false, 76], ['Shitstarter Ted', 'no move', 140, true, 125],
+    ['Shitstarter Ted', 'no move', 160, true, 110], ['Shitstarter Ted', 'no move', 192, false, 61],
+    ['Shitstarter Ted', 'everything', 140, false, 156], ['Shitstarter Ted', 'everything', 140, true, 205],
+    ['Shitstarter Ted', 'everything', 160, true, 173.5], ['Shitstarter Ted', 'everything', 192, false, 108],
+    ['Shitstarter Ted', 'no flavor', 140, false, 83], ['Shitstarter Ted', 'no flavor', 140, true, 132],
+    ['Shitstarter Ted', 'no flavor', 160, true, 115.5], ['Shitstarter Ted', 'no flavor', 192, false, 50],
+    ['Still-Warm Stella', 'no move', 140, false, 141], ['Still-Warm Stella', 'no move', 140, true, 190],
+    ['Still-Warm Stella', 'no move', 160, true, 173.5], ['Still-Warm Stella', 'no move', 192, false, 93],
+    ['Still-Warm Stella', 'everything', 140, false, 222], ['Still-Warm Stella', 'everything', 140, true, 271],
+    ['Still-Warm Stella', 'everything', 160, true, 237], ['Still-Warm Stella', 'everything', 192, false, 156.5],
+    ['Still-Warm Stella', 'no flavor', 140, false, 164], ['Still-Warm Stella', 'no flavor', 140, true, 213],
+    ['Still-Warm Stella', 'no flavor', 160, true, 179], ['Still-Warm Stella', 'no flavor', 192, false, 113.5],
+    ['Feral Tim', 'no move', 140, false, 156], ['Feral Tim', 'no move', 140, true, 205],
+    ['Feral Tim', 'no move', 160, true, 205], ['Feral Tim', 'no move', 192, false, 124.5],
+    ['Feral Tim', 'everything', 140, false, 237], ['Feral Tim', 'everything', 140, true, 286],
+    ['Feral Tim', 'everything', 160, true, 268.5], ['Feral Tim', 'everything', 192, false, 188],
+    ['Feral Tim', 'no flavor', 140, false, 164], ['Feral Tim', 'no flavor', 140, true, 213],
+    ['Feral Tim', 'no flavor', 160, true, 195.5], ['Feral Tim', 'no flavor', 192, false, 130],
   ];
-  it.each(MEASURED)('reserves at least what %s\'s caption takes at %ipx (keys %s: measured %f)', (name, width, keys, real) => {
-    const modelled = captionHeight({ ...WORDS[name], keys }, width);
+  it.each(MEASURED)('reserves at least what %s\'s caption (%s) takes at %ipx (keys %s: measured %f)', (name, shown, width, keys, real) => {
+    const { move, flavor, ...rest } = WORDS[name];
+    const words = { ...rest, move: shown === 'no move' ? null : move, flavor: shown === 'no flavor' ? '' : flavor, keys };
+    const modelled = captionHeight(words, width);
     expect(modelled).toBeGreaterThanOrEqual(real);
     expect(modelled - real, 'the model reserves far more than the page uses').toBeLessThanOrEqual(50);
   });

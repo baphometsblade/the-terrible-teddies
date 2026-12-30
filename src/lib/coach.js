@@ -16,6 +16,8 @@ import {
   canAttack, canSwingFace, effectiveAttack, effectiveCost, getValidTargets, resolveCreatureHit,
 } from '../utils/battleUtils.js';
 import { canRally, hasMoveLeft, isUsefulPlay } from '../components/GameBoard/turn.js';
+import { bestPress } from './moves.js';
+import { moveOn } from './moveStats.js';
 import { browserLocalStorage } from './safeStorage.js';
 
 /* ------------------------------------------------------------------ words */
@@ -126,6 +128,18 @@ export const COACH_LINES = {
     aside: [house('Not with that in there.')],
   },
 
+  // A bear's own move: which bear, then the button.
+  move: {
+    say: 'Tap {n} to use {m}.',
+    aside: [
+      house('Everyone here has one trick. Some take tips.'),
+      chuck('NOT THAT. ANYTHING BUT THAT.'),
+    ],
+  },
+  press: {
+    say: 'Press {m}. It costs {c}, you have {e}.',
+    aside: [house('It has been waiting for somebody to ask.'), chuck('PRESS IT AGAIN. PRESS IT HARDER.')],
+  },
   rally: {
     say: 'Rally is ready. Press it: your bears heal and hit harder.',
     aside: [house('All of them up at once. Loudly.'), chuck('WHY ARE THEY ALL STANDING UP?')],
@@ -325,6 +339,27 @@ const closingStep = (table) => {
   return { id: 'end', target: end, words: {} };
 };
 
+/** The press the coach would make on this table (moves.js's two seats), or null. */
+export const coachPress = (seats) => {
+  const id = bestPress(seats)?.fired[0].id;
+  const bear = id && seats.me.field.find((card) => card.instanceId === id);
+  if (!bear) return null;
+  const move = moveOn(bear);
+  return { instanceId: id, name: bear.name, move: move.name, cost: move.cost };
+};
+
+// The bear in hand and the move worth pressing are the same one.
+const pressStep = ({ press, energy }) => (
+  { id: 'press', target: onButton('move'), words: { n: coachName(press), m: press.move, c: press.cost, e: energy } }
+);
+
+// The bear whose swing would end it now, with nothing of Chuck's in the way.
+const finisher = (table) => {
+  if (getValidTargets(table.field, table.foes).length > 0 || trapOf(table)) return null;
+  const attacker = bestAttacker(table);
+  return attacker && strengthOf(attacker, table) + (table.bonus || 0) >= table.foeHealth ? attacker : null;
+};
+
 const mainStep = (table) => {
   const facts = (card) => ({
     n: coachName(card), c: effectiveCost(card, table.field), e: table.energy, h: table.health,
@@ -338,7 +373,7 @@ const mainStep = (table) => {
   });
 
   // A swing that ends it comes before anything else on the table.
-  if (chuckLow && strengthOf(attacker, table) + (table.bonus || 0) >= table.foeHealth) return swingAtHim();
+  if (chuckLow && finisher(table)) return swingAtHim();
 
   // A finger's first tap lifts a card and the second plays it.
   const lifted = table.raisedId ? table.hand.find((card) => card.instanceId === table.raisedId) : null;
@@ -357,6 +392,9 @@ const mainStep = (table) => {
   if (play && isBear(play)) return { id: 'play', target: onHand(play), words: facts(play) };
   if (canRally(table)) return { id: 'rally', target: onButton('rally'), words: {} };
   if (play) return { id: playId(play), target: onHand(play), words: facts(play) };
+  if (table.press) {
+    return { id: 'move', target: onTable(table.press), words: { n: coachName(table.press), m: table.press.move } };
+  }
   if (chuckLow) return swingAtHim();
   if (attacker) return { id: 'pick', target: onTable(attacker), words: { n: coachName(attacker) } };
   return closingStep(table);
@@ -370,12 +408,15 @@ const mainStep = (table) => {
  *   playerTurn, ready         whose turn; the player may act (the draw is in)
  *   turn, hand, field, foes, energy, health, maxHealth, foeHealth,
  *   momentum, deckSize, bonus (the house rule's extra damage)
+ *   moves, press              how many bears have a move to press, and the one
+ *                             worth pressing: { instanceId, name, move, cost }
+ *   heldId                    the bear picked up, to swing or to press
  *   attacker                  the bear picked to swing, while a target is wanted
  *   raisedId                  the hand card a finger has lifted
  *
  * The answer: `{ id, target, about?, words, beat }`. `target` is the thing the
  * line means: `{ kind: 'hand' | 'field', id }`, `{ kind: 'face' }` or
- * `{ kind: 'button', id }` (keep, swap, cancel, rally, end). `about` is a
+ * `{ kind: 'button', id }` (keep, swap, cancel, move, rally, end). `about` is a
  * second thing it mentions. `beat` turns the asides over.
  */
 export const coachStep = (table) => {
@@ -383,6 +424,7 @@ export const coachStep = (table) => {
     if (table.mulligan) return openingStep(table);
     if (!table.playerTurn) return { id: 'chuck', target: null, words: {} };
     if (!table.ready) return null;
+    if (table.press && table.press.instanceId === table.heldId && !finisher(table)) return pressStep(table);
     return table.attacker ? targetingStep(table) : mainStep(table);
   };
   const step = decide();

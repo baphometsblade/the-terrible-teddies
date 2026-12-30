@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   ASIDE_MAX, COACH_AWAY, COACH_FIGHTS, COACH_KEY, COACH_LAST_CALL, COACH_LINES, SAY_MAX, SHOUT_MAX,
-  askForCoach, coachDue, coachLine, coachName, coachStep, noteCoachedFight, readCoach, sendCoachAway,
+  askForCoach, coachDue, coachLine, coachName, coachPress, coachStep, noteCoachedFight, readCoach, sendCoachAway,
 } from './coach';
 import { applyHouseIntent, createHouseFight } from './houseBattle';
 import { QUIPS } from '../utils/teddyTalk';
 import { canAttack, canSwingFace, getValidTargets } from '../utils/battleUtils';
 import { canRally, hasMoveLeft, isUsefulPlay, MAX_FIELD_SIZE } from '../components/GameBoard/turn';
+import { readyMoves } from './moves';
+import { BEAR_MOVES } from '../data/bearMoves';
 import { ALL_CARDS, FRESH_START, LAST_CALL_HP } from '../stores/gameStore';
 
 const card = (name, over = {}) => ({
@@ -112,6 +114,25 @@ describe('coachStep: what is really on the board', () => {
     expect(id(table({ momentum: 10 }))).not.toBe('rally');
   });
 
+  it('walks a press: the bear, then the button, then the swing it was for', () => {
+    const ted = card('Ted');
+    const foes = [card('Larry')];
+    const press = { instanceId: 'i-Ted', name: 'Ted', move: 'The Thing', cost: 1 };
+    const up = table({ field: [ted], foes, moves: 1, press });
+    expect(coachStep(up)).toMatchObject({ id: 'move', target: { kind: 'field', id: 'i-Ted' } });
+    expect(say(up)).toBe('Tap Ted to use The Thing.');
+    const held = { ...up, heldId: 'i-Ted', attacker: ted };
+    expect(coachStep(held)).toMatchObject({ id: 'press', target: { kind: 'button', id: 'move' } });
+    expect(say(held)).toBe('Press The Thing. It costs 1, you have 3.');
+    // Pressed, and there is nothing else worth pressing.
+    expect(id({ ...held, moves: 0, press: null })).toBe('victim');
+    // Somebody else in hand is somebody else's turn, and a win is a win.
+    expect(id({ ...held, heldId: 'i-Bea', attacker: card('Bea') })).toBe('victim');
+    expect(id({ ...held, foes: [], foeHealth: 1 })).toBe('face');
+    // A bear to play comes first: the energy is worth more there.
+    expect(id({ ...up, hand: [card('Barry')] })).toBe('play');
+  });
+
   it('changes its tune at last call', () => {
     const heal = card('Fluff Job', { type: 'special', effect: 'heal', amount: 5 });
     const ted = card('Ted');
@@ -149,6 +170,11 @@ const stream = (seed) => {
 };
 const deal = (rnd, pool, n) => Array.from({ length: n }, () => pool[Math.floor(rnd() * pool.length)]);
 
+const seats = ({ player, opponent }) => ({
+  me: { field: player.field, hp: player.hp, maxHp: 30, cut: player.cut, energy: player.energy, hand: player.hand, deck: player.deck },
+  foe: { field: opponent.field, hp: opponent.hp, maxHp: opponent.maxHp, cut: opponent.cut },
+});
+
 const view = (fight, ui) => ({
   mulligan: fight.phase === 'mulligan',
   picked: ui.toss.size,
@@ -165,7 +191,10 @@ const view = (fight, ui) => ({
   momentum: fight.player.momentum,
   deckSize: fight.player.deck.length,
   bonus: fight.rule.damage || 0,
-  attacker: ui.attacker ? fight.player.field.find((c) => c.instanceId === ui.attacker) : null,
+  moves: readyMoves(seats(fight)).length,
+  press: coachPress(seats(fight)),
+  heldId: ui.held,
+  attacker: ui.held ? fight.player.field.find((c) => c.instanceId === ui.held && canAttack(c)) : null,
   raisedId: null,
 });
 
@@ -181,6 +210,7 @@ const drawn = (target, t) => {
     keep: t.mulligan,
     swap: t.mulligan && t.picked > 0,
     cancel: Boolean(t.attacker),
+    move: Boolean(t.heldId) && t.press?.instanceId === t.heldId,
     rally: canRally(t),
     end: t.ready,
   }[target.id];
@@ -189,13 +219,13 @@ const drawn = (target, t) => {
 // Do what the line says and nothing else. Returns the ids it went through.
 const obey = (fight0, { max = 600, wander = null } = {}) => {
   let fight = fight0;
-  const ui = { toss: new Set(), attacker: null };
+  const ui = { toss: new Set(), held: null };
   const seen = [];
   const send = (intent) => {
     const step = applyHouseIntent(fight, intent);
     if (!step.ok) throw new Error(`${seen[seen.length - 1]} -> ${JSON.stringify(intent)} refused: ${step.reason}`);
     fight = step.state;
-    ui.attacker = null;
+    ui.held = null;
   };
   for (let i = 0; i < max && fight.phase !== 'over'; i += 1) {
     const t = view(fight, ui);
@@ -214,14 +244,20 @@ const obey = (fight0, { max = 600, wander = null } = {}) => {
       if (target.kind === 'hand') ui.toss.add(target.id);
       else send({ t: 'mulligan', toss: target.id === 'swap' ? [...ui.toss] : [] });
     } else if (target.kind === 'hand') send({ t: 'play', i: target.id });
-    else if (target.kind === 'face') send({ t: 'attack', a: ui.attacker, g: 'face' });
-    else if (target.kind === 'field' && ui.attacker) {
-      send({ t: 'attack', a: ui.attacker, g: t.attacker.ability === 'blackout' ? undefined : target.id });
+    else if (target.kind === 'face') send({ t: 'attack', a: ui.held, g: 'face' });
+    else if (target.kind === 'field' && t.attacker) {
+      send({ t: 'attack', a: ui.held, g: t.attacker.ability === 'blackout' ? undefined : target.id });
     } else if (target.kind === 'field') {
-      if (!canAttack(t.field.find((c) => c.instanceId === target.id) ?? {})) throw new Error(`${step.id}: not a bear that can swing`);
-      ui.attacker = target.id;
-    } else if (target.id === 'cancel') ui.attacker = null;
-    else if (target.id === 'rally') send({ t: 'rally' });
+      const bear = t.field.find((c) => c.instanceId === target.id) ?? {};
+      if (!canAttack(bear) && t.press?.instanceId !== target.id) throw new Error(`${step.id}: not a bear that can do anything`);
+      ui.held = target.id;
+    } else if (target.id === 'cancel') ui.held = null;
+    else if (target.id === 'move') {
+      // As the board does it: a bear that can swing stays in hand.
+      const pressed = ui.held;
+      send({ t: 'move', i: pressed });
+      ui.held = fight.player.field.some((c) => c.instanceId === pressed && canAttack(c)) ? pressed : null;
+    } else if (target.id === 'rally') send({ t: 'rally' });
     else {
       // The coach may keep a heal back, and never leaves a swing or a bear unused.
       if (step.id !== 'saving' && hasMoveLeft(t) && t.field.length < MAX_FIELD_SIZE) {
@@ -233,11 +269,11 @@ const obey = (fight0, { max = 600, wander = null } = {}) => {
     if (wander && fight.phase === 'main') {
       const ready = fight.player.field.filter(canAttack);
       const roll = wander();
-      if (roll < 0.15 && ready.length) ui.attacker = ready[Math.floor(wander() * ready.length)].instanceId;
+      if (roll < 0.15 && ready.length) ui.held = ready[Math.floor(wander() * ready.length)].instanceId;
       else if (roll < 0.25 && fight.player.hand.length) {
         const odd = fight.player.hand[Math.floor(wander() * fight.player.hand.length)];
         const step2 = applyHouseIntent(fight, { t: 'play', i: odd.instanceId });
-        if (step2.ok) { fight = step2.state; ui.attacker = null; }
+        if (step2.ok) { fight = step2.state; ui.held = null; }
       } else if (roll < 0.3) send({ t: 'end' });
     }
   }
@@ -265,7 +301,7 @@ describe('the promise: nothing it says is refused', () => {
     }
     // Not a claim about the odds of the game: a coach whose advice loses is a bad one.
     expect(won / FIGHTS).toBeGreaterThan(0.6);
-    ['keep', 'play', 'sat', 'pick', 'victim', 'bouncer', 'face', 'rally', 'end'].forEach((x) => expect(ids, x).toContain(x));
+    ['keep', 'play', 'sat', 'pick', 'victim', 'bouncer', 'face', 'move', 'press', 'rally', 'end'].forEach((x) => expect(ids, x).toContain(x));
   });
 
   it('holds for any deck in the catalog, every difficulty, and a player who wanders off', () => {
@@ -311,7 +347,9 @@ describe('the promise: nothing it says is refused', () => {
 
 describe('the words', () => {
   const longest = [...ALL_CARDS].map(coachName).sort((a, b) => b.length - a.length)[0];
-  const filled = (key) => coachLine({ id: key, words: { n: longest, t: longest, c: 10, e: 10, h: 30, k: 10 } });
+  const longestMove = Object.values(BEAR_MOVES).filter((move) => move.cost).map((move) => move.name)
+    .sort((a, b) => b.length - a.length)[0];
+  const filled = (key) => coachLine({ id: key, words: { n: longest, t: longest, m: longestMove, c: 10, e: 10, h: 30, k: 10 } });
 
   it('fits the bar with the longest name in the catalog', () => {
     const over = Object.keys(COACH_LINES).filter((key) => filled(key).say.length > SAY_MAX)
