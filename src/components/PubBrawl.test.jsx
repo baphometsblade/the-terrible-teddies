@@ -340,6 +340,26 @@ describe('PubBrawl layout', () => {
     expect(net.sent.at(-1)).toMatchObject({ fn: 'pvp-queue', op: 'leave', giveUp: true });
   });
 
+  it('stays in the pub when Back cannot confirm the stool was given up', async () => {
+    net.answer = (fn, body) => {
+      if (body.op === 'leave') return { ok: true, status: 'claimed' };
+      if (body.op === 'status' && net.sent.some((row) => row.op === 'leave')) {
+        return { ok: false, error: 'unreachable' };
+      }
+      if (body.op === 'join') return { ok: true, status: 'waiting', waitMs: 0, rating: 1000, enqueued_at: '2027-01-01T00:00:00Z' };
+      return null;
+    };
+    const onLeave = vi.fn();
+    const handle = { current: null };
+    await draw({ onLeave, ref: handle });
+    await press('Take a stool');
+    await act(async () => { handle.current.requestLeave(); });
+    await act(async () => {});
+    expect(onLeave).not.toHaveBeenCalled();
+    expect(stage()).toBe('queue');
+    expect(host.textContent).toContain(QUEUE_STUCK);
+  });
+
   it('cancels a claimed stool when the player leaves the queue', async () => {
     await draw();
     await press('Take a stool');
