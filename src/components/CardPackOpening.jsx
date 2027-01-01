@@ -17,7 +17,7 @@ import { StoreTile, storeItems, bestValuePackId, useStoreBuy } from './StoreTile
 import { PackOddsGuide } from './PackOdds';
 import {
   pickRevealLines, freshLine, dupesLine, bonusLine, streakLine,
-  OPENS_CAP_TITLE, opensCapRule, opensCapBack, opensCapSkip, opensCapAfter, nightlySource, DAILY_COMEBACK_LINE,
+  OPENS_CAP_TITLE, opensCapRule, opensCapBack, opensCapSkip, opensCapAfter, opensPaceLine, nightlySource, DAILY_COMEBACK_LINE,
 } from '@/lib/packLines';
 import { packCeremonyLine } from '@/lib/packCeremony';
 import PullShare from './PullShare';
@@ -395,10 +395,12 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards, onN
         // open, or the table's clock had not caught up. The table shows the
         // limit panel (focus goes to it as the open ends) and says the same.
         const at = new Date();
-        if (result?.blocked) setNow(at);
-        setAnnouncement(result?.blocked
-          ? `${opensCapRule()} ${opensCapBack(getTimeUntilReset(false, at))} ${opensCapSkip(INSTANT_OPEN_GEMS)}`
-          : '');
+        if (result?.blocked === 'cap') setNow(at);
+        setAnnouncement(result?.blocked === 'slow'
+          ? opensPaceLine()
+          : result?.blocked
+            ? `${opensCapRule()} ${opensCapBack(getTimeUntilReset(false, at))} ${opensCapSkip(INSTANT_OPEN_GEMS)}`
+            : '');
         return;
       }
       const shown = revealOrder(result.cards);

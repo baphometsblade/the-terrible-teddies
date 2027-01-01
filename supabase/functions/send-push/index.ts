@@ -4,6 +4,7 @@ import webpush from "npm:web-push@3.6.7";
 import { serviceRoleAuthorizedAny } from "./auth.js";
 import { deliverOutbox, findOutbox, outboxFromRequest, pushContext } from "./deliver.js";
 import { withSentry } from "../_shared/sentry.ts";
+import { BODY_LIMIT, readJsonBody } from "../_shared/readBody.js";
 
 // Database webhooks call this with the service role key. config.toml keeps
 // verify_jwt = true, so the gateway rejects a missing or bad token. The
@@ -39,12 +40,9 @@ serve(withSentry("send-push", async (req) => {
     return json({ ok: false, reason: "unconfigured" }, 503);
   }
 
-  let body: unknown = null;
-  try {
-    body = await req.json();
-  } catch {
-    return json({ ok: false, reason: "missing" }, 400);
-  }
+  const parsed = await readJsonBody(req, BODY_LIMIT.push);
+  if (!parsed.ok) return json({ ok: false, reason: "missing" }, 400);
+  const body = parsed.value;
 
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL") ?? "",

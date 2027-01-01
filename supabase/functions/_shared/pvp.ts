@@ -20,6 +20,7 @@ import { eventAt } from "../../../src/lib/houseEvents.js";
 import { HOUSE_RULES } from "../../../src/lib/houseRules.js";
 import { safeName } from "../../../src/lib/social/ladder.js";
 import { captureEdgeError } from "./sentry.ts";
+import { BODY_LIMIT, readJsonBody } from "./readBody.js";
 
 const url = Deno.env.get("SUPABASE_URL") ?? "";
 const anon = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -544,15 +545,28 @@ export async function handleAction(user: string, body: Record<string, unknown>) 
   return commitAction(loaded, user, action, Date.now());
 }
 
+async function inviteReadAllowed(user: string) {
+  const allowed = await rpc("pvp_rate", { p_uid: user, p_action: "pvp_invite_read" });
+  if (allowed === false) return { ok: false, error: "slow" };
+  if (allowed !== true) return allowed;
+  return null;
+}
+
 export async function handleInvite(user: string, body: Record<string, unknown>) {
   const op = String(body.op || "preview");
   if (op === "preview") {
+    const paced = await inviteReadAllowed(user);
+    if (paced) return paced;
     const invite = await rpc("pvp_invite_get", { p_code: String(body.code || "") });
     if (!invite?.ok) return invite;
     // Named field by field: the row also holds the host's deck and account.
     return {
       ok: true, code: invite.code, name: invite.name, kind: invite.kind, rules: { id: invite.rules?.id ?? null },
     };
+  }
+  if (op === "accept") {
+    const paced = await inviteReadAllowed(user);
+    if (paced) return paced;
   }
   const deck = Array.isArray(body.deck) ? body.deck.map((id) => Number(id)) : [];
   const [problem, rating] = await Promise.all([
@@ -741,7 +755,8 @@ async function answer(req: Request, kind: "queue" | "action" | "invite" | "timeo
     // Only a JSON object is a request. null, a number, a list and text that
     // is not JSON used to reach the handlers as if they were one, and null
     // threw there, a 500 and an error report for every send.
-    const body = await req.json().catch(() => null);
+    const parsed = await readJsonBody(req, BODY_LIMIT.pvp);
+    const body = parsed.ok ? parsed.value : null;
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return json({ ok: false, error: "bad" }, 400, headers);
     }
