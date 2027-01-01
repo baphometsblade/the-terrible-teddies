@@ -1260,6 +1260,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // Where the pointer is ({ x, y, type, dragging }): the aiming thread and a
   // dragged card follow it without a render for every move.
   const pointerRef = useRef(null);
+  // Hit-testing a drag (`elementFromPoint`) on every pointermove forced a
+  // layout, and a new aim re-rendered the board. One check a frame is enough.
+  const dragFrameRef = useRef(0);
+  const pendingDragRef = useRef(null);
+  useEffect(() => () => {
+    if (dragFrameRef.current) cancelAnimationFrame(dragFrameRef.current);
+  }, []);
   // Cards on their way from the hand to the table (see useRowMotion).
   const liftsRef = useRef(new Map());
   const foeRowRef = useRef(null);
@@ -3780,10 +3787,26 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     },
     move: ({ kind }, p) => {
       pointerRef.current = { ...p, dragging: true };
-      if (kind === 'attack') setAimId(underPointer(p));
-      else setDragged((d) => (d && d.over !== overTable(p) ? { ...d, over: overTable(p) } : d));
+      pendingDragRef.current = { kind, p };
+      if (dragFrameRef.current) return;
+      dragFrameRef.current = requestAnimationFrame(() => {
+        dragFrameRef.current = 0;
+        const next = pendingDragRef.current;
+        if (!next) return;
+        if (next.kind === 'attack') {
+          const aim = underPointer(next.p);
+          setAimId((was) => (was === aim ? was : aim));
+        } else {
+          setDragged((d) => (d && d.over !== overTable(next.p) ? { ...d, over: overTable(next.p) } : d));
+        }
+      });
     },
     end: ({ kind, id }, p) => {
+      if (dragFrameRef.current) {
+        cancelAnimationFrame(dragFrameRef.current);
+        dragFrameRef.current = 0;
+      }
+      pendingDragRef.current = null;
       pointerRef.current = p ? { ...p, dragging: false } : null;
       longPressRef.current.fired = false;
       if (kind === 'play') {

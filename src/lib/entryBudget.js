@@ -21,3 +21,25 @@ export function gzipLength(bytes) {
 export function entryOverBudget(gzipBytes, budget = ENTRY_GZIP_BUDGET) {
   return typeof gzipBytes !== 'number' || !Number.isFinite(gzipBytes) || gzipBytes > budget;
 }
+
+// Other files a returning player waits on. Headroom is small on purpose: a
+// screen pulled back onto the boot path, or a library parked in App, fails
+// the build instead of showing up as a slower phone.
+export const CHUNK_GZIP_BUDGETS = {
+  App: 72 * 1024,
+  GameBoard: 70 * 1024,
+  gameStore: 52 * 1024,
+  react: 48 * 1024,
+  animations: 42 * 1024,
+  style: 40 * 1024,
+};
+
+export function chunkOverBudget(gzipBytes, budget) {
+  return typeof gzipBytes !== 'number' || !Number.isFinite(gzipBytes) || gzipBytes > budget;
+}
+
+/** The hashed file a built dist wrote for a chunk stem, or null. */
+export function hashedAsset(files, stem, ext) {
+  const match = new RegExp(`^${stem}-[\\w-]+\\.${ext}$`);
+  return files.find((name) => match.test(name)) || null;
+}

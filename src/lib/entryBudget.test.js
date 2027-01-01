@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ENTRY_GZIP_BUDGET, entryOverBudget, entryScriptFromHtml, gzipLength } from './entryBudget';
+import { CHUNK_GZIP_BUDGETS, ENTRY_GZIP_BUDGET, chunkOverBudget, entryOverBudget, entryScriptFromHtml, gzipLength, hashedAsset } from './entryBudget';
 import { entryBudgetPlugin, modulePreloadDeps } from '../../vite.config.js';
 
 describe('the age-gate entry budget', () => {
@@ -19,6 +19,15 @@ describe('the age-gate entry budget', () => {
     expect(entryOverBudget(ENTRY_GZIP_BUDGET)).toBe(false);
     expect(entryOverBudget(ENTRY_GZIP_BUDGET + 1)).toBe(true);
     expect(gzipLength('x'.repeat(1000))).toBeLessThan(1000);
+  });
+
+  it('holds the menu, the board and the stylesheet to their own gzip budgets', () => {
+    expect(CHUNK_GZIP_BUDGETS.App).toBe(72 * 1024);
+    expect(CHUNK_GZIP_BUDGETS.GameBoard).toBe(70 * 1024);
+    expect(chunkOverBudget(CHUNK_GZIP_BUDGETS.App, CHUNK_GZIP_BUDGETS.App)).toBe(false);
+    expect(chunkOverBudget(CHUNK_GZIP_BUDGETS.GameBoard + 1, CHUNK_GZIP_BUDGETS.GameBoard)).toBe(true);
+    expect(hashedAsset(['App-D8UnWfYt.js', 'GameBoard-CVDRl072.js'], 'App', 'js')).toBe('App-D8UnWfYt.js');
+    expect(hashedAsset(['style-bDkav_96.css'], 'style', 'css')).toBe('style-bDkav_96.css');
   });
 });
 
@@ -51,6 +60,18 @@ describe('the build check', () => {
 
   it('passes one whose written entry fits', () => {
     expect(() => check({ inMemory: 'export {};', onDisk: 'export {};' })).not.toThrow();
+  });
+
+  it('fails a real build that lost a budgeted chunk', () => {
+    writeFileSync(join(dir, FILE), 'export {};');
+    writeFileSync(join(dir, 'assets/App-Ab12.js'), 'export {};');
+    const plugin = entryBudgetPlugin();
+    const bundle = {
+      [FILE]: { type: 'chunk', isEntry: true, fileName: FILE, code: 'export {};' },
+      'assets/App-Ab12.js': { type: 'chunk', isEntry: false, fileName: 'assets/App-Ab12.js', code: 'export {};' },
+    };
+    const context = { error: (message) => { throw new Error(message); } };
+    expect(() => plugin.writeBundle.call(context, { dir }, bundle)).toThrow(/chunk budget: the build has no GameBoard-\*\.js/);
   });
 });
 

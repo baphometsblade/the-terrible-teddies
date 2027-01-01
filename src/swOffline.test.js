@@ -15,12 +15,20 @@ const source = readFileSync(resolve(process.cwd(), 'public/sw.js'), 'utf8');
 async function offlineAnswer() {
   const listeners = {};
   vm.runInNewContext(source, {
-    self: { addEventListener: (name, fn) => { listeners[name] = fn; } },
+    self: {
+      addEventListener: (name, fn) => { listeners[name] = fn; },
+      location: { origin: 'https://bar.example' },
+    },
     Response,
+    URL,
     fetch: () => Promise.reject(new TypeError('Failed to fetch')),
+    caches: { keys: async () => [], open: async () => ({ match: async () => undefined, put: async () => {} }), delete: async () => true },
   });
   let answer;
-  listeners.fetch({ request: { mode: 'navigate' }, respondWith: (promise) => { answer = promise; } });
+  listeners.fetch({
+    request: { mode: 'navigate', method: 'GET', url: 'https://bar.example/' },
+    respondWith: (promise) => { answer = promise; },
+  });
   return answer;
 }
 

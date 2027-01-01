@@ -25,9 +25,12 @@ function worker() {
       },
     },
     windows: [],
+    location: { origin: 'https://bar.example' },
   };
   vm.runInNewContext(source, {
-    self, Response: class {}, fetch: () => Promise.reject(new Error('offline')), JSON, Promise,
+    self,
+    Response: class {}, fetch: () => Promise.reject(new Error('offline')), JSON, Promise, URL,
+    caches: { keys: async () => [], open: async () => ({ match: async () => undefined, put: async () => {} }), delete: async () => true },
   });
 
   // A window of the game, as a service worker sees it.

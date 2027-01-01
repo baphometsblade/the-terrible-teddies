@@ -25,7 +25,8 @@ export const exitFor = (side, reduced) => (reduced
       scale: [1, 1, 1.08, 0.45, 0.45],
       rotate: [0, 0, -3, ...Array(2).fill(side === 'player' ? 16 : -16)],
       y: [0, 0, 0, ...Array(2).fill(side === 'player' ? 40 : -40)],
-      filter: [...Array(3).fill('grayscale(0) brightness(1)'), ...Array(2).fill('grayscale(1) brightness(0.6)')],
+      // Filter animations repaint the whole card every frame. Scale, turn
+      // and fade already read as a hit on a mid-range phone.
       transition: { duration: FX_MS / 1000, times: [0, 0.15, 0.25, 0.6, 1], ease: 'easeIn' },
     });
 
