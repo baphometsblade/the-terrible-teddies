@@ -6,7 +6,7 @@ import {
 import { Progress } from "@/components/ui/progress";
 import { useGameStore } from '../stores/gameStore';
 import {
-  challengeProgress, ALL_CLEAR_BONUS, REWARD_WORDS, rewardWords,
+  challengeProgress, ALL_CLEAR_BONUS, REWARD_WORDS, rewardWords, DAILY_POOL, WEEKLY_POOL,
 } from '../stores/challenges';
 import { paidRerollPatch, rerollPatch, visibleChallenges } from '@/lib/questReroll';
 import {
@@ -23,6 +23,11 @@ import { Medallion, DialogClose } from '@/components/ui/game-chrome';
 import { getTimeUntilReset } from '@/lib/resetTimer';
 import { ONE_MORE_FIGHT } from '@/lib/oneMoreLines';
 import HouseSpecials from './HouseSpecials';
+import { hasAuthSession } from '@/lib/coinGrants';
+import {
+  claimChallengeOnServer, fetchChallengeBoard, rerollChallengeOnServer, serverPaid, serverUnavailable,
+} from '@/lib/rewardClaimClient';
+import { rehydrateSave } from '@/lib/saveBinding';
 
 // Plain <button>s throughout, not the shadcn Button: its bg-primary is a
 // utility and would beat the btn-brass / btn-glass materials. Every button
@@ -327,6 +332,21 @@ const Challenges = ({ onClose, onFight }) => {
   // not land leaves nothing to focus.
   const bonusClaimedRef = useRef(null);
   const bonusRefocus = useRef(false);
+  // Signed-in boards are the UTC deal the server will pay. The local calendar
+  // board stays for a signed-out hand and for a server that has no claim RPC.
+  const [serverBoard, setServerBoard] = useState(null);
+  useEffect(() => {
+    if (!hasAuthSession()) return undefined;
+    let live = true;
+    const load = () => {
+      fetchChallengeBoard(useGameStore.getState().ownerUserId).then((board) => {
+        if (live && board?.ok) setServerBoard(board);
+      });
+    };
+    load();
+    const timer = setInterval(load, 60000);
+    return () => { live = false; clearInterval(timer); };
+  }, []);
   useLayoutEffect(() => {
     if (!bonusRefocus.current) return;
     bonusRefocus.current = false;
@@ -345,8 +365,9 @@ const Challenges = ({ onClose, onFight }) => {
     weekWins, weekBestStreak, weekNewCards, weekCoinsEarned, weekPvpWins,
   };
   const board = visibleChallenges(boardState);
-  const DAILY_CHALLENGES = board.daily;
-  const WEEKLY_CHALLENGES = board.weekly;
+  const byId = (pool, ids) => (ids || []).map((id) => pool.find((row) => row.id === id)).filter(Boolean);
+  const DAILY_CHALLENGES = serverBoard ? byId(DAILY_POOL, serverBoard.daily) : board.daily;
+  const WEEKLY_CHALLENGES = serverBoard ? byId(WEEKLY_POOL, serverBoard.weekly) : board.weekly;
 
   // Roll over daily/weekly stats and the claimed ledger if the calendar has
   // advanced, so the panel never shows stale challenges.
@@ -371,15 +392,40 @@ const Challenges = ({ onClose, onFight }) => {
 
   // Single source of truth for stat -> progress; MainMenu's claimable badge
   // reads the same helper, so the two can't disagree about what's finished.
-  const challengeStats = {
+  const challengeStats = serverBoard?.facts ? {
+    todayWins: serverBoard.facts.dailyWins,
+    todayBattles: serverBoard.facts.dailyGames,
+    todayDamageDealt: serverBoard.facts.dailyDamage,
+    todayCardsPlayed: serverBoard.facts.dailyCardsPlayed,
+    weekWins: serverBoard.facts.weeklyWins,
+    weekBestStreak: serverBoard.facts.weeklyBestStreak,
+    weekNewCards: serverBoard.facts.weeklyNewCards,
+    weekCoinsEarned: serverBoard.facts.weeklyCoinsEarned,
+    weekPvpWins: serverBoard.facts.weeklyPvpWins,
+  } : {
     todayWins, todayBattles, todayDamageDealt, todayCardsPlayed,
     weekWins, weekBestStreak, weekNewCards, weekCoinsEarned, weekPvpWins,
   };
   const getChallengeProgress = (challenge) => challengeProgress(challenge, challengeStats);
 
-  const claimReward = (challenge) => {
+  const claimReward = async (challenge) => {
     const progress = getChallengeProgress(challenge);
     if (progress < challenge.target) return;
+
+    if (hasAuthSession()) {
+      const owner = useGameStore.getState().ownerUserId;
+      const receipt = await claimChallengeOnServer(challenge.id, owner);
+      rehydrateSave();
+      if (owner && useGameStore.getState().ownerUserId && useGameStore.getState().ownerUserId !== owner) return;
+      if (serverPaid(receipt)) {
+        useGameStore.getState().applyServerReward(receipt);
+        celebrate({ particleCount: 80, spread: 70, origin: { y: 0.7 } });
+        showFloat(challenge.id, [challenge.reward]);
+        setAnnouncement(`${challenge.name} claimed: ${rewardLabel(challenge.reward.type, challenge.reward.amount)}.`);
+        return;
+      }
+      if (!serverUnavailable(receipt)) return;
+    }
 
     // Claim first — claimChallenge is atomic and idempotent in the store, so a
     // double-click (or any re-entry) can't grant the reward twice.
@@ -420,7 +466,10 @@ const Challenges = ({ onClose, onFight }) => {
       },
       perform: enough
         ? () => {
-          if (buyQuestReroll(period, challenge.id)) return;
+          if (buyQuestReroll(period, challenge.id)) {
+            rerollShown(period, challenge.id, { paid: true });
+            return;
+          }
           if (useGameStore.getState().gems < REROLL_GEMS) short();
           else toast({ title: 'Purchase Failed', description: REROLL_REFUSED, variant: 'destructive' });
         }
@@ -432,10 +481,30 @@ const Challenges = ({ onClose, onFight }) => {
   // paid one. Asked of the same checks the store makes (an unfinished,
   // unclaimed quest, and a fresh one left in the pool to swap in), so the
   // panel never offers a reroll the store would refuse.
+  const rerollShown = async (period, fromId, { paid = false } = {}) => {
+    if (hasAuthSession()) {
+      const owner = useGameStore.getState().ownerUserId;
+      let receipt = await rerollChallengeOnServer(period, fromId, owner);
+      if (paid && receipt?.reason === 'unpaid') {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        receipt = await rerollChallengeOnServer(period, fromId, owner);
+      }
+      rehydrateSave();
+      if (owner && useGameStore.getState().ownerUserId && useGameStore.getState().ownerUserId !== owner) return;
+      if (serverPaid(receipt) || receipt?.ok) {
+        const boardNow = await fetchChallengeBoard(owner);
+        if (boardNow?.ok) setServerBoard(boardNow);
+        return;
+      }
+      if (!serverUnavailable(receipt)) return;
+    }
+    if (!paid) rerollQuest(period, fromId);
+  };
+
   const rerollOf = (period, challenge) => {
     const now = new Date();
     if (rerollPatch(boardState, period, challenge.id, now)) {
-      return { onReroll: () => rerollQuest(period, challenge.id), rerollPrice: null };
+      return { onReroll: () => rerollShown(period, challenge.id), rerollPrice: null };
     }
     if (paidLeft > 0 && paidRerollPatch(boardState, period, challenge.id, now, paidUsed)) {
       return { onReroll: () => buyReroll(period, challenge), rerollPrice: REROLL_GEMS };
@@ -455,9 +524,23 @@ const Challenges = ({ onClose, onFight }) => {
     weekly: { ...ALL_CLEAR_BONUS.weekly, allDone: weeklyComplete === WEEKLY_CHALLENGES.length },
   };
 
-  const claimBonus = (tab) => {
+  const claimBonus = async (tab) => {
     const bonus = BONUS[tab];
     if (!bonus.allDone) return;
+    if (hasAuthSession()) {
+      const owner = useGameStore.getState().ownerUserId;
+      const receipt = await claimChallengeOnServer(bonus.key, owner);
+      rehydrateSave();
+      if (owner && useGameStore.getState().ownerUserId && useGameStore.getState().ownerUserId !== owner) return;
+      if (serverPaid(receipt)) {
+        useGameStore.getState().applyServerReward(receipt);
+        celebrate({ particleCount: 120, spread: 80, origin: { y: 0.6 }, colors: ['#fbbf24', '#a855f7', '#34d399'] });
+        showFloat(bonus.key, [{ type: 'gems', amount: bonus.gems }, { type: 'coins', amount: bonus.coins }]);
+        setAnnouncement(`Bonus claimed: ${rewardLabel('gems', bonus.gems)} and ${rewardLabel('coins', bonus.coins)}.`);
+        return;
+      }
+      if (!serverUnavailable(receipt)) return;
+    }
     // Claim first — atomic and idempotent, so a double-click can't double-grant.
     if (!claimChallenge(bonus.key)) return;
     addGems(bonus.gems);

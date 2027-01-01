@@ -10,7 +10,13 @@ import { questState, questsFor } from '@/lib/seasonQuests';
 import { chapterInPlay, storyChapters } from '@/lib/storyCampaign';
 import { STORY_LINES, scriptFor } from '@/lib/storyScript';
 import { partyOf, payoutWords, roomClaims, takeClaim, takenLine } from '@/lib/backRoomClaims';
-import { levelMark } from '@/lib/levelTrack';
+import { levelMark, trackRow } from '@/lib/levelTrack';
+import { hasAuthSession } from '@/lib/coinGrants';
+import { rehydrateSave } from '@/lib/saveBinding';
+import {
+  claimBarCrawlOnServer, claimCatchUpOnServer, claimLevelRewardOnServer, claimPlaqueOnServer,
+  claimSeasonQuestOnServer, claimStoryOnServer, serverPaid, serverUnavailable,
+} from '@/lib/rewardClaimClient';
 import { nailedUp } from '@/lib/plaques';
 import { houseUnlocks } from '@/lib/milestones';
 import { isRetentionMark } from '@/lib/retentionMarks';
@@ -115,19 +121,57 @@ const BackRoom = ({ onClose }) => {
     float(paid);
     say(line);
   };
-  const take = (row, from) => {
-    const paid = takeClaim(useGameStore.getState(), row);
-    if (!paid) { say('Not yet.'); return; }
+  const askServer = async (row) => {
+    const owner = useGameStore.getState().ownerUserId;
+    if (row.kind === 'level') return claimLevelRewardOnServer(trackRow(row.id)?.mark ?? row.id, owner);
+    if (row.kind === 'plaque') return claimPlaqueOnServer(row.id, owner);
+    if (row.kind === 'crawl') return claimBarCrawlOnServer(owner);
+    if (row.kind === 'catchup') return claimCatchUpOnServer(owner);
+    if (row.kind === 'quest') return claimSeasonQuestOnServer(row.id, owner);
+    return { unavailable: true };
+  };
+  const take = async (row, from) => {
+    let paid = null;
+    if (hasAuthSession()) {
+      const owner = useGameStore.getState().ownerUserId;
+      const receipt = await askServer(row);
+      rehydrateSave();
+      if (owner && useGameStore.getState().ownerUserId && useGameStore.getState().ownerUserId !== owner) return;
+      if (serverPaid(receipt)) {
+        useGameStore.getState().applyServerReward(receipt);
+        paid = { coins: receipt.coins || 0, packs: receipt.packs || 0 };
+      } else if (!serverUnavailable(receipt)) {
+        say('Not yet.');
+        return;
+      }
+    }
+    if (!paid) {
+      paid = takeClaim(useGameStore.getState(), row);
+      if (!paid) { say('Not yet.'); return; }
+    }
     refocus.current = from === document.activeElement;
     noteClaim(row);
     burst(from, 80);
     paidOut(takenLine(row, paid), paid);
   };
-  const takeAll = (e) => {
+  const takeAll = async (e) => {
     const from = e.currentTarget;
     const total = { coins: 0, packs: 0 };
     for (const row of roomClaims(useGameStore.getState(), { now: new Date(), party })) {
-      const paid = takeClaim(useGameStore.getState(), row);
+      let paid = null;
+      if (hasAuthSession()) {
+        const owner = useGameStore.getState().ownerUserId;
+        const receipt = await askServer(row);
+        rehydrateSave();
+        if (owner && useGameStore.getState().ownerUserId && useGameStore.getState().ownerUserId !== owner) return;
+        if (serverPaid(receipt)) {
+          useGameStore.getState().applyServerReward(receipt);
+          paid = { coins: receipt.coins || 0, packs: receipt.packs || 0 };
+        } else if (!serverUnavailable(receipt)) {
+          continue;
+        }
+      }
+      if (!paid) paid = takeClaim(useGameStore.getState(), row);
       if (!paid) continue;
       noteClaim(row);
       total.coins += paid.coins;
@@ -155,9 +199,11 @@ const BackRoom = ({ onClose }) => {
   useLayoutEffect(() => {
     const ref = focusOn.current;
     if (!ref) return;
-    focusOn.current = null;
     const el = ref.current;
+    // A claim can settle after the press, so the line that should take the
+    // focus may not be mounted on the first pass. Keep the request until it is.
     if (!el) return;
+    focusOn.current = null;
     el.focus({ preventScroll: true });
     // Moves the page only when the line that has the focus is out of view:
     // picked off the wall on a phone, a chapter opens above the finger.
@@ -173,13 +219,30 @@ const BackRoom = ({ onClose }) => {
     setFresh(null);
     focusOn.current = headingRef;
   };
-  const closeChapter = (row, from) => {
-    const paid = store.claimStory(row.id);
+  const closeChapter = async (row, from) => {
+    let paid = null;
+    if (hasAuthSession()) {
+      const owner = useGameStore.getState().ownerUserId;
+      const receipt = await claimStoryOnServer(row.id, owner);
+      rehydrateSave();
+      if (owner && useGameStore.getState().ownerUserId && useGameStore.getState().ownerUserId !== owner) return;
+      if (serverPaid(receipt)) {
+        useGameStore.getState().applyServerReward(receipt);
+        paid = { coins: receipt.coins || 0, packs: receipt.packs || 0 };
+      } else if (!serverUnavailable(receipt)) {
+        say('Not yet.');
+        return;
+      }
+    }
+    if (!paid) paid = store.claimStory(row.id);
     if (!paid) { say('Not yet.'); return; }
     noteMark(row.id);
     setPicked(row.id);
     setFresh(row.id);
     focusOn.current = closingRef;
+    // The claim waited on the server, so the closing line is not in the tree
+    // until this render. Focus it once that line is there.
+    requestAnimationFrame(() => closingRef.current?.focus({ preventScroll: true }));
     burst(from, 120);
     float(paid);
     say(`${row.name} is closed. ${payoutWords(paid)}.`);
