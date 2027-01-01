@@ -77,6 +77,8 @@ export function startAudioRuntime() {
     unlock();
     const control = closestControl(event.target);
     if (!control || control.disabled || control.dataset.dest) return;
+    // Space on a focused link scrolls; it does not activate the link.
+    if ((event.key === ' ' || event.key === 'Spacebar') && control.tagName === 'A') return;
     const soundOn = useGameStore.getState().soundEnabled;
     const role = control.getAttribute('role');
     if (role === 'tab' || control.dataset.audio === 'tab') playSound('tab', soundOn);
