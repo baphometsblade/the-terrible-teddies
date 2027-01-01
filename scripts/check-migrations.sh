@@ -9357,18 +9357,22 @@ BEGIN
     RAISE EXCEPTION 'lookup_allowed accepted an unknown action';
   END IF;
 
+  DELETE FROM public.rate_limits WHERE action_type LIKE 'lookup_%';
   PERFORM set_config('request.headers', '{"cf-connecting-ip":"203.0.113.40"}', true);
-  FOR v_i IN 1..180 LOOP
+  FOR v_i IN 1..600 LOOP
     IF NOT public.lookup_allowed('lookup_dare') THEN
       RAISE EXCEPTION 'anon dare lookup % was refused early', v_i;
     END IF;
   END LOOP;
   IF public.lookup_allowed('lookup_dare') THEN
-    RAISE EXCEPTION 'the 181st anon dare lookup was allowed';
+    RAISE EXCEPTION 'the 601st anon dare lookup was allowed';
   END IF;
-  IF EXISTS (SELECT 1 FROM public.challenge_preview('aaaaaaaaaa')) THEN
+  BEGIN
+    PERFORM public.challenge_preview('aaaaaaaaaa');
     RAISE EXCEPTION 'a paced dare preview still answered';
-  END IF;
+  EXCEPTION
+    WHEN SQLSTATE 'PT429' THEN NULL;
+  END;
 
   PERFORM set_config('request.headers', '{"cf-connecting-ip":"203.0.113.41"}', true);
   IF NOT public.lookup_allowed('lookup_dare') THEN
@@ -9376,7 +9380,7 @@ BEGIN
   END IF;
 
   PERFORM set_config('request.headers', '{"cf-connecting-ip":"203.0.113.42"}', true);
-  FOR v_i IN 1..180 LOOP
+  FOR v_i IN 1..600 LOOP
     IF NOT public.lookup_allowed('lookup_replay') THEN
       RAISE EXCEPTION 'anon replay lookup % was refused early', v_i;
     END IF;
@@ -9385,7 +9389,7 @@ BEGIN
   IF v_out->>'error' IS DISTINCT FROM 'slow' THEN
     RAISE EXCEPTION 'a paced replay open answered %', v_out;
   END IF;
-  FOR v_i IN 1..180 LOOP
+  FOR v_i IN 1..600 LOOP
     IF NOT public.lookup_allowed('lookup_tape') THEN
       RAISE EXCEPTION 'anon tape lookup % was refused early', v_i;
     END IF;
@@ -9407,11 +9411,24 @@ BEGIN
   IF public.lookup_allowed('lookup_slip') THEN
     RAISE EXCEPTION 'the 31st signed-in slip lookup was allowed';
   END IF;
-  IF EXISTS (SELECT 1 FROM public.slip_preview('cccccccc-cccc-4ccc-8ccc-ccccccccccc1')) THEN
+  BEGIN
+    PERFORM public.slip_preview('cccccccc-cccc-4ccc-8ccc-ccccccccccc1');
     RAISE EXCEPTION 'a paced slip preview still answered';
+  EXCEPTION
+    WHEN SQLSTATE 'PT429' THEN NULL;
+  END;
+
+  IF has_function_privilege('anon', 'public.lookup_visitor(text,text)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.lookup_visitor(text,text)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.replay_open_as(uuid,uuid,text)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.replay_open_as(uuid,uuid,text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'a visitor lookup or a service open is callable by a client';
+  END IF;
+  IF NOT public.lookup_visitor('203.0.113.90', 'lookup_dare') THEN
+    RAISE EXCEPTION 'a visitor lookup was refused on the first ask';
   END IF;
 
-  DELETE FROM public.rate_limits WHERE user_id = v_uid;
+  DELETE FROM public.rate_limits WHERE user_id = v_uid OR action_type LIKE 'lookup_%';
   DELETE FROM auth.users WHERE id = v_uid;
   RAISE NOTICE 'lookup pace assertions passed';
 END $$;

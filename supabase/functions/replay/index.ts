@@ -29,6 +29,17 @@ async function userId(header: string | null) {
   return userIdFromAuth(header, anon, url);
 }
 
+// The address the edge saw. cf-connecting-ip is the one the platform writes.
+// The right-most forwarded hop is the fallback; the left end is the caller's.
+function visitorKey(req: Request) {
+  const cf = (req.headers.get("cf-connecting-ip") || "").trim();
+  if (cf && cf.length <= 64) return cf;
+  const forwarded = req.headers.get("x-forwarded-for") || "";
+  const hop = forwarded.split(",").pop()?.trim() || "";
+  if (hop && hop.length <= 64) return hop;
+  return "anon";
+}
+
 serve(async (req) => {
   const headers = cors(req.headers.get("Origin"));
   if (req.method === "OPTIONS") return new Response("ok", { headers });
@@ -88,6 +99,33 @@ serve(async (req) => {
         },
       });
       return json(answer, 200, headers);
+    }
+    // A signed-out open is paced on the visitor, then opened with the service
+    // role. The database would otherwise see only this function's address and
+    // put every signed-out viewer in one bucket. A token nobody can check
+    // still goes to replay_open, which reads the token itself.
+    if (op === "open") {
+      let viewer: string | null | undefined;
+      try {
+        viewer = await userId(req.headers.get("Authorization"));
+      } catch {
+        viewer = undefined;
+      }
+      if (viewer === null) {
+        const paced = await service.rpc("lookup_visitor", {
+          p_key: visitorKey(req),
+          p_action: "lookup_replay",
+        });
+        if (paced.error) throw paced.error;
+        if (paced.data !== true) return json({ ok: false, error: "slow" }, 200, headers);
+        const opened = await service.rpc("replay_open_as", {
+          p_viewer: null,
+          p_id: body.id || null,
+          p_code: body.code || "",
+        });
+        if (opened.error) return json({ ok: false, error: "server" }, 200, headers);
+        return json(opened.data, 200, headers);
+      }
     }
     const { data, error } = await db.rpc(
       op === "mine" ? "replay_mine"

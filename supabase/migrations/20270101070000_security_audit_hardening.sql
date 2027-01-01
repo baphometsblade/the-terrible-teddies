@@ -42,7 +42,12 @@
 --   6. Dare, slip and replay-share lookups are open to anon, because a shared
 --      link is opened before anyone signs in. The codes are short hex, and
 --      nothing paced a scan. lookup_allowed spends 30 a minute for a signed-in
---      caller and 180 a minute for one address. A call with no request
+--      caller and 600 a minute for one address. The higher anon ceiling is
+--      because the share pages and the replay function call from one server
+--      address: a 180 ceiling would let one visitor spend everyone else's
+--      previews. Those servers pace each visitor themselves. A paced preview
+--      raises PT429 rather than returning the empty row a missing code
+--      returns, so a share page does not cache "gone". A call with no request
 --      headers is the migration check itself, and is left alone. Versioned
 --      after the migrations already recorded on the live project.
 --
@@ -393,9 +398,9 @@ BEGIN
   END IF;
   IF v_ip IS NULL OR pg_catalog.char_length(v_ip) > 64 THEN
     v_ip := 'anon';
-    v_max := 240;
+    v_max := 800;
   ELSE
-    v_max := 180;
+    v_max := 600;
   END IF;
 
   v_hex := pg_catalog.md5('lookup:' || v_ip);
@@ -414,6 +419,48 @@ $$;
 ALTER FUNCTION public.lookup_allowed(TEXT) OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.lookup_allowed(TEXT) FROM PUBLIC, anon, authenticated;
 
+-- One visitor, named by the server that saw them. The share pages and the
+-- replay function call this with the service role, so a crowd behind one
+-- server address is still counted person by person.
+CREATE OR REPLACE FUNCTION public.lookup_visitor(p_key TEXT, p_action TEXT)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_key    TEXT := pg_catalog.btrim(COALESCE(p_key, ''));
+  v_hex    TEXT;
+  v_bucket UUID;
+BEGIN
+  CASE p_action
+    WHEN 'lookup_dare' THEN NULL;
+    WHEN 'lookup_slip' THEN NULL;
+    WHEN 'lookup_replay' THEN NULL;
+    WHEN 'lookup_tape' THEN NULL;
+    ELSE RETURN FALSE;
+  END CASE;
+  IF v_key = '' OR pg_catalog.char_length(v_key) > 80 THEN
+    RETURN FALSE;
+  END IF;
+
+  v_hex := pg_catalog.md5('visitor:' || v_key);
+  v_bucket := (
+    pg_catalog.substr(v_hex, 1, 8) || '-' ||
+    pg_catalog.substr(v_hex, 9, 4) || '-4' ||
+    pg_catalog.substr(v_hex, 14, 3) || '-8' ||
+    pg_catalog.substr(v_hex, 18, 3) || '-' ||
+    pg_catalog.substr(v_hex, 21, 12)
+  )::uuid;
+
+  RETURN public.consume_rate_limit(v_bucket, p_action, 30, 60);
+END;
+$$;
+
+ALTER FUNCTION public.lookup_visitor(TEXT, TEXT) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.lookup_visitor(TEXT, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.lookup_visitor(TEXT, TEXT) TO service_role;
+
 CREATE OR REPLACE FUNCTION public.challenge_preview(p_code TEXT)
 RETURNS TABLE (
   username TEXT,
@@ -430,7 +477,7 @@ DECLARE
   v_uid  UUID;
 BEGIN
   IF NOT public.lookup_allowed('lookup_dare') THEN
-    RETURN;
+    RAISE EXCEPTION 'slow down' USING ERRCODE = 'PT429';
   END IF;
   IF v_code !~ '^[0-9a-f]{10}$' THEN
     RETURN;
@@ -468,7 +515,7 @@ SET search_path = ''
 AS $$
 BEGIN
   IF NOT public.lookup_allowed('lookup_slip') THEN
-    RETURN;
+    RAISE EXCEPTION 'slow down' USING ERRCODE = 'PT429';
   END IF;
   IF p_id IS NULL THEN RETURN; END IF;
   RETURN QUERY
@@ -564,3 +611,44 @@ $$;
 ALTER FUNCTION public.replay_open(UUID, TEXT) OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.replay_open(UUID, TEXT) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.replay_open(UUID, TEXT) TO anon, authenticated;
+
+-- The replay function opens a signed-out tape after it has paced the visitor.
+-- This does not spend the shared server-address bucket a second time.
+-- Who may watch is the same rule as replay_open.
+CREATE OR REPLACE FUNCTION public.replay_open_as(p_viewer UUID, p_id UUID, p_code TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_row public.match_replays%ROWTYPE;
+BEGIN
+  IF p_code IS NOT NULL AND p_code <> '' THEN
+    SELECT * INTO v_row FROM public.match_replays WHERE share_code = p_code;
+  ELSE
+    SELECT * INTO v_row FROM public.match_replays WHERE id = p_id;
+  END IF;
+  IF NOT FOUND THEN
+    RETURN pg_catalog.jsonb_build_object('ok', false, 'error', 'missing');
+  END IF;
+  IF NOT public.replay_allowed(v_row, p_viewer, NULLIF(p_code, '')) THEN
+    RETURN pg_catalog.jsonb_build_object('ok', false, 'error', 'private');
+  END IF;
+  RETURN pg_catalog.jsonb_build_object(
+    'ok', true,
+    'id', v_row.id,
+    'kind', v_row.kind,
+    'privacy', v_row.privacy,
+    'starred', v_row.starred,
+    'mine', COALESCE(p_viewer = v_row.owner_id, false),
+    'share_code', CASE WHEN p_viewer = v_row.owner_id THEN v_row.share_code ELSE NULL END,
+    'log', v_row.log
+  );
+END;
+$$;
+
+ALTER FUNCTION public.replay_open_as(UUID, UUID, TEXT) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.replay_open_as(UUID, UUID, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.replay_open_as(UUID, UUID, TEXT) TO service_role;

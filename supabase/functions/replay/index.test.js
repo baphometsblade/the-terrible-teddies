@@ -12,6 +12,7 @@ const fake = vi.hoisted(() => {
   const client = {
     rpc: async (name, args) => {
       world.calls.push({ name, args });
+      if (name === 'lookup_visitor') return { data: true, error: null };
       return { data: { ok: true, name }, error: null };
     },
   };
@@ -56,6 +57,12 @@ describe('a token nobody can check', () => {
     });
     expect(fake.world.calls).toEqual([]);
   });
+});
+
+it('paces a signed-out open on the visitor, then opens it as the house', async () => {
+  fake.world.user = () => null;
+  expect(await post({ op: 'open', code: 'abc' })).toMatchObject({ status: 200, body: { ok: true } });
+  expect(fake.world.calls.map((call) => call.name)).toEqual(['lookup_visitor', 'replay_open_as']);
 });
 
 it('keeps no tape for a caller who is nobody', async () => {
