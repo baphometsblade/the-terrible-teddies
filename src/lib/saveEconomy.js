@@ -397,22 +397,28 @@ export function reconcileEconomy({
   note('economy', claimedPacks.clamped || claimedPremium.clamped || claimedLegendary.clamped);
 
   let legendaryPacks = claimedLegendary.value;
-  const legendaryRoom = Math.floor(gemLeft / LEGENDARY_PACK_GEMS);
+  const legendaryBank = accepted.legendaryBank || 0;
+  const legendaryRoom = Math.floor(gemLeft / LEGENDARY_PACK_GEMS) + legendaryBank;
   const legendaryAdd = Math.max(0, legendaryPacks - (accepted.legendaryPacks || 0));
   if (legendaryAdd > legendaryRoom) {
     legendaryPacks = (accepted.legendaryPacks || 0) + legendaryRoom;
     reasons.add('economy');
   }
-  gemLeft -= Math.max(0, legendaryPacks - (accepted.legendaryPacks || 0)) * LEGENDARY_PACK_GEMS;
+  const legendaryTaken = Math.max(0, legendaryPacks - (accepted.legendaryPacks || 0));
+  const legendaryFromBank = Math.min(legendaryTaken, legendaryBank);
+  gemLeft -= (legendaryTaken - legendaryFromBank) * LEGENDARY_PACK_GEMS;
 
   let premiumPacks = claimedPremium.value;
-  const premiumRoom = Math.floor(gemLeft / PREMIUM_PACK_GEMS);
+  const premiumBank = accepted.premiumBank || 0;
+  const premiumRoom = Math.floor(gemLeft / PREMIUM_PACK_GEMS) + premiumBank;
   const premiumAdd = Math.max(0, premiumPacks - (accepted.premiumPacks || 0));
   if (premiumAdd > premiumRoom) {
     premiumPacks = (accepted.premiumPacks || 0) + premiumRoom;
     reasons.add('economy');
   }
-  gemLeft -= Math.max(0, premiumPacks - (accepted.premiumPacks || 0)) * PREMIUM_PACK_GEMS;
+  const premiumTaken = Math.max(0, premiumPacks - (accepted.premiumPacks || 0));
+  const premiumFromBank = Math.min(premiumTaken, premiumBank);
+  gemLeft -= (premiumTaken - premiumFromBank) * PREMIUM_PACK_GEMS;
 
   const coinFromGems = gemLeft * COINS_PER_GEM;
   const pending = coinPendingOf({ ...accepted, bonusBank }, ledger);
@@ -590,6 +596,8 @@ export function reconcileEconomy({
     gemBank: Math.max(0, gemBank - Math.max(0, gems - baseGems)),
     cardSlots: slots,
     packBank: packBankLeft,
+    premiumBank: Math.max(0, premiumBank - premiumFromBank),
+    legendaryBank: Math.max(0, legendaryBank - legendaryFromBank),
     battlesMark: (accepted.battlesMark || 0) + Math.min(
       Math.max(0, battles - (accepted.battlesMark || 0)),
       Math.ceil(xpGain / BATTLE_XP_ROOM),

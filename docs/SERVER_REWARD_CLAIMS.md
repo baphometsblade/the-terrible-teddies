@@ -35,7 +35,12 @@ to pay.
 
 The signed-in challenge board is the UTC deal, the same shuffle the date
 rotation uses. A reroll is recorded on the account before the replacement
-can be claimed.
+can be claimed. The first swap of a period is free. A later swap needs a
+quest reroll the account has already charged.
+
+Premium and legendary packs a claim pays sit in `premium_bank` and
+`legendary_bank` until the next upload takes them. They are not ordinary
+packs, and they are not paid for with gems a second time.
 
 Older clients never call these functions. They still grant on the device.
 When that player later opens this client, grandfathering sees the claims

@@ -460,6 +460,9 @@ const initialState = {
   morningAfterDate: null,
   firstSeenDate: null,
   catchUpWeek: null,
+  // Claim keys this save has already taken from a server receipt, so a replay
+  // after a lost answer does not pay the same coins again.
+  appliedRewardKeys: [],
   claimedLevelRewards: [],
   claimedPlaques: [],
   // The same claims again, under a name the account keeps as it was sent
@@ -698,6 +701,9 @@ export const normalizeSave = (persisted) => {
   s.morningAfterDate = typeof persisted?.morningAfterDate === 'string' ? persisted.morningAfterDate : null;
   s.firstSeenDate = typeof persisted?.firstSeenDate === 'string' ? persisted.firstSeenDate : null;
   s.catchUpWeek = typeof persisted?.catchUpWeek === 'string' ? persisted.catchUpWeek : null;
+  s.appliedRewardKeys = Array.isArray(persisted?.appliedRewardKeys)
+    ? persisted.appliedRewardKeys.filter((key) => typeof key === 'string' && key.length <= 80).slice(-80)
+    : [];
   s.claimedLevelRewards = normalizeLevelClaims(persisted?.claimedLevelRewards);
   s.claimedPlaques = nailedUp(persisted?.claimedPlaques, persisted?.nailedPlaques);
   s.nailedPlaques = [...s.claimedPlaques];
@@ -1089,6 +1095,8 @@ export const useGameStore = create(
           const owner = state.ownerUserId;
           import('@/lib/rewardClaimClient').then(async (mod) => {
             const receipt = await mod.claimLevelBonusOnServer(owner);
+            const { rehydrateSave } = await import('@/lib/saveBinding');
+            rehydrateSave();
             if (get().ownerUserId !== owner) return;
             if (mod.serverPaid(receipt) && !receipt.replay && !receipt.grandfathered) {
               get().addCoins(receipt.coins || 0);
@@ -1145,6 +1153,7 @@ export const useGameStore = create(
         if (!receipt || receipt.ok !== true || receipt.grandfathered) return receipt;
         const state = get();
         const key = String(receipt.key || '');
+        const week = weekKeyOf(new Date());
         const already = (
           (key.startsWith('ach:') && state.completedAchievements.includes(key.slice(4)))
           || (key.startsWith('ch:') && state.claimedChallenges.includes(key.split(':')[2]))
@@ -1153,6 +1162,11 @@ export const useGameStore = create(
           || (key.startsWith('story:') && (state.claimedChapters.includes(key.slice(6)) || state.shutChapters?.includes(key.slice(6))))
           || (key.startsWith('plaque:') && (state.claimedPlaques.includes(key.slice(7)) || state.nailedPlaques?.includes(key.slice(7))))
           || (key.startsWith('level:') && (state.claimedLevelRewards.includes(Number(key.slice(6))) || state.claimedLevelRewards.includes(key.slice(6))))
+          || (key.startsWith('bp:') && (state.claimedBattlePassRewards?.[key.split(':')[2]] || []).includes(Number(key.split(':')[3])))
+          || (key.startsWith('quest:') && (state.seasonQuest?.claimed || []).includes(key.slice(6)))
+          || (key.startsWith('crawl:') && state.crawlClaimedWeek === week)
+          || (key.startsWith('catch:') && state.catchUpWeek === week)
+          || (state.appliedRewardKeys || []).includes(key)
         );
         if (receipt.replay && already) return receipt;
         const coins = Math.max(0, Number(receipt.coins) || 0);
@@ -1221,6 +1235,13 @@ export const useGameStore = create(
           if (!quest.claimed?.includes(id)) {
             set({ seasonQuest: { ...quest, claimed: [...(quest.claimed || []), id] } });
           }
+        } else if (key.startsWith('crawl:')) {
+          set({ crawlClaimedWeek: weekKeyOf(new Date()), feats: raiseFeats(get().feats, 'crawls') });
+        } else if (key.startsWith('catch:')) {
+          set({ catchUpWeek: weekKeyOf(new Date()) });
+        }
+        if (key && !(get().appliedRewardKeys || []).includes(key)) {
+          set((s) => ({ appliedRewardKeys: [...(s.appliedRewardKeys || []), key].slice(-80) }));
         }
         return receipt;
       },
@@ -1872,6 +1893,8 @@ export const useGameStore = create(
           const owner = get().ownerUserId;
           import('@/lib/rewardClaimClient').then(async (mod) => {
             const receipt = await mod.settleAchievementsOnServer(owner);
+            const { rehydrateSave } = await import('@/lib/saveBinding');
+            rehydrateSave();
             if (get().ownerUserId !== owner) return;
             if (receipt?.paid) {
               for (const row of receipt.paid) get().applyServerReward(row);
@@ -2748,6 +2771,8 @@ export const useGameStore = create(
           const owner = get().ownerUserId;
           import('@/lib/rewardClaimClient').then(async (mod) => {
             const receipt = await mod.claimNightlyOnServer(owner);
+            const { rehydrateSave } = await import('@/lib/saveBinding');
+            rehydrateSave();
             if (get().ownerUserId !== owner) return;
             if (mod.serverPaid(receipt)) get().applyServerReward(receipt);
             else if (mod.serverUnavailable(receipt)) get().addCardPack(paid.packs);

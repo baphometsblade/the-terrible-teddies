@@ -160,7 +160,10 @@ const BackRoom = ({ onClose }) => {
     for (const row of roomClaims(useGameStore.getState(), { now: new Date(), party })) {
       let paid = null;
       if (hasAuthSession()) {
+        const owner = useGameStore.getState().ownerUserId;
         const receipt = await askServer(row);
+        rehydrateSave();
+        if (owner && useGameStore.getState().ownerUserId && useGameStore.getState().ownerUserId !== owner) return;
         if (serverPaid(receipt)) {
           useGameStore.getState().applyServerReward(receipt);
           paid = { coins: receipt.coins || 0, packs: receipt.packs || 0 };

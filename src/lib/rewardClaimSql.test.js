@@ -60,6 +60,6 @@ describe('server reward claims migration', () => {
     expect(sql).toMatch(/REVOKE ALL ON TABLE public\.reward_claims FROM PUBLIC, anon, authenticated/);
     expect(sql).toMatch(/GRANT EXECUTE ON FUNCTION public\.claim_challenge\(TEXT\) TO authenticated/);
     expect(sql).toMatch(/GRANT EXECUTE ON FUNCTION public\.settle_achievements\(\) TO authenticated/);
-    expect(sql).toMatch(/REVOKE ALL ON FUNCTION public\.apply_verified_house_reward\(UUID, UUID, TEXT, BOOLEAN, INTEGER, INTEGER, INTEGER, INTEGER\) FROM PUBLIC, anon, authenticated/);
+    expect(sql).toMatch(/REVOKE ALL ON FUNCTION public\.apply_verified_house_reward\(UUID, UUID, TEXT, BOOLEAN, INTEGER, INTEGER, INTEGER, INTEGER, INTEGER\) FROM PUBLIC, anon, authenticated/);
   });
 });

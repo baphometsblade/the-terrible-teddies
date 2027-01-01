@@ -21,10 +21,18 @@ async function withSession(run, forUserId = null) {
 
 const call = (fn, args, forUserId = null) => withSession(async () => {
   const { data, error } = await supabase.rpc(fn, args);
-  // No receipt means the claim never landed: a missing function, the hermetic
-  // stub, or a request that did not come back. The page may pay locally once.
-  // A receipt with ok false is the server refusing, and that is final.
-  if (error || data == null) return { unavailable: true };
+  // A missing function is the older server, and the hermetic stub. The page
+  // may pay locally once. A dropped answer is not that: paying locally then
+  // would mint a reward the server never recorded.
+  const missing = error && (
+    error.code === 'PGRST202' || error.code === '42883'
+    || /could not find the function|does not exist/i.test(error.message || '')
+  );
+  if (missing) return { unavailable: true };
+  if (error) return { failed: true };
+  // The hermetic stub answers every RPC with null. A real claim always
+  // returns a receipt, so an empty answer is the function not being there.
+  if (data == null) return { unavailable: true };
   return data;
 }, forUserId);
 

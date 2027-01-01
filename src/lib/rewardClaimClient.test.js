@@ -28,6 +28,10 @@ describe('reward claim client', () => {
   it('treats a missing answer as unavailable and a refusal as final', async () => {
     rpc.mockResolvedValue({ data: null, error: { code: 'PGRST202', message: 'Could not find the function' } });
     await expect(claimChallengeOnServer('d1')).resolves.toEqual({ unavailable: true });
+    rpc.mockResolvedValue({ data: null, error: { message: 'network' } });
+    await expect(claimChallengeOnServer('d1')).resolves.toEqual({ failed: true });
+    rpc.mockResolvedValue({ data: null, error: null });
+    await expect(claimChallengeOnServer('d1')).resolves.toEqual({ unavailable: true });
     rpc.mockResolvedValue({ data: { ok: false, reason: 'short' }, error: null });
     await expect(claimChallengeOnServer('d1')).resolves.toEqual({ ok: false, reason: 'short' });
     expect(serverPaid(null)).toBe(false);

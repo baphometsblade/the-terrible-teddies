@@ -22,7 +22,8 @@ ALTER TABLE public.reward_tickets
   ADD COLUMN IF NOT EXISTS end_hp INTEGER,
   ADD COLUMN IF NOT EXISTS clean_win BOOLEAN,
   ADD COLUMN IF NOT EXISTS hard_win BOOLEAN,
-  ADD COLUMN IF NOT EXISTS last_call BOOLEAN;
+  ADD COLUMN IF NOT EXISTS last_call BOOLEAN,
+  ADD COLUMN IF NOT EXISTS damage_taken INTEGER;
 
 CREATE TABLE IF NOT EXISTS public.reward_claims (
   user_id    UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
@@ -67,6 +68,10 @@ ALTER TABLE public.reward_progress
   ADD COLUMN IF NOT EXISTS daily_swaps JSONB NOT NULL DEFAULT '[]'::jsonb,
   ADD COLUMN IF NOT EXISTS weekly_swaps JSONB NOT NULL DEFAULT '[]'::jsonb;
 
+ALTER TABLE public.economy_wallet
+  ADD COLUMN IF NOT EXISTS premium_bank INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS legendary_bank INTEGER NOT NULL DEFAULT 0;
+
 ALTER TABLE public.reward_progress ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.reward_progress FROM PUBLIC, anon, authenticated;
 
@@ -79,7 +84,8 @@ CREATE OR REPLACE FUNCTION public.apply_verified_house_reward(
   p_damage INTEGER,
   p_healing INTEGER,
   p_cards INTEGER DEFAULT 0,
-  p_hp INTEGER DEFAULT NULL
+  p_hp INTEGER DEFAULT NULL,
+  p_taken INTEGER DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -107,6 +113,7 @@ DECLARE
   v_match_text TEXT;
   v_cards  INTEGER;
   v_hp     INTEGER;
+  v_taken  INTEGER;
   v_hard   BOOLEAN;
 BEGIN
   IF p_user IS NULL OR p_ticket IS NULL THEN
@@ -150,6 +157,7 @@ BEGIN
   v_heal := LEAST(GREATEST(COALESCE(p_healing, 0), 0), 10000);
   v_cards := LEAST(GREATEST(COALESCE(p_cards, 0), 0), 200);
   v_hp := CASE WHEN p_hp IS NULL THEN NULL ELSE LEAST(GREATEST(p_hp, 0), 99) END;
+  v_taken := CASE WHEN p_taken IS NULL THEN NULL ELSE LEAST(GREATEST(p_taken, 0), 10000) END;
   v_hard := COALESCE(v_ticket.deal->>'difficulty', '') = 'hard';
 
   IF v_ticket.kind = 'ladder' THEN
@@ -177,7 +185,8 @@ BEGIN
            healing = v_heal,
            cards_played = v_cards,
            end_hp = v_hp,
-           clean_win = (p_won IS TRUE AND COALESCE((v_ticket.deal->>'start_hp')::integer, 30) <= COALESCE(v_hp, 0) AND v_hp IS NOT NULL),
+           damage_taken = v_taken,
+           clean_win = (p_won IS TRUE AND COALESCE(v_taken, -1) = 0),
            hard_win = (COALESCE((v_book->>'won')::boolean, false) AND v_hard),
            last_call = (COALESCE((v_book->>'won')::boolean, false) AND v_hp IS NOT NULL AND v_hp <= 5)
      WHERE id = v_ticket.id AND proof_hash IS NULL AND redeemed_at IS NULL;
@@ -247,7 +256,8 @@ BEGIN
          healing = v_heal,
          cards_played = v_cards,
          end_hp = v_hp,
-         clean_win = (p_won IS TRUE AND v_hp IS NOT NULL AND v_hp >= 30),
+         damage_taken = v_taken,
+         clean_win = (p_won IS TRUE AND (CASE WHEN v_taken IS NULL THEN v_hp IS NOT NULL AND v_hp >= 30 ELSE v_taken = 0 END)),
          hard_win = (p_won IS TRUE AND v_hard),
          last_call = (p_won IS TRUE AND v_hp IS NOT NULL AND v_hp <= 5)
    WHERE id = v_ticket.id AND proof_hash IS NULL;
@@ -395,17 +405,20 @@ BEGIN
        SET coins = LEAST(2000000000, COALESCE(coins, 0) + p_coins)
      WHERE user_id = p_uid;
   END IF;
-  -- Ordinary packs sit in pack_bank. Premium and legendary packs are the
-  -- same shelf the save spends: the claim row records the count, and the
-  -- bank covers an ordinary pack so the next upload can explain it.
+  -- A claim before the first save still needs a wallet, or the packs vanish
+  -- while the claim row says they were paid.
+  IF NOT EXISTS (SELECT 1 FROM public.economy_wallet WHERE user_id = p_uid) THEN
+    PERFORM public.anchor_economy_wallet(p_uid, public.reward_save(p_uid));
+  END IF;
   UPDATE public.economy_wallet
      SET gem_bank = gem_bank + GREATEST(COALESCE(p_gems, 0), 0),
-         pack_bank = pack_bank + GREATEST(COALESCE(p_packs, 0), 0)
-           + GREATEST(COALESCE(p_premium, 0), 0)
-           + GREATEST(COALESCE(p_legendary, 0), 0)
+         pack_bank = pack_bank + GREATEST(COALESCE(p_packs, 0), 0),
+         premium_bank = premium_bank + GREATEST(COALESCE(p_premium, 0), 0),
+         legendary_bank = legendary_bank + GREATEST(COALESCE(p_legendary, 0), 0)
    WHERE user_id = p_uid;
-  -- Premium and legendary packs live on the accepted save. pack_bank explains
-  -- ordinary packs; the claim row is the ledger for the other two shelves.
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'reward wallet missing' USING ERRCODE = 'PT500';
+  END IF;
 END;
 $$;
 
@@ -657,12 +670,23 @@ BEGIN
     END IF;
   END LOOP;
 
-  SELECT COALESCE(count(DISTINCT x.card), 0) INTO v_new
-  FROM public.pack_receipts r
-  CROSS JOIN LATERAL pg_catalog.unnest(COALESCE(r.kept_ids, r.card_ids, ARRAY[]::text[])) AS x(card)
-  WHERE r.user_id = p_uid
-    AND r.opened_at >= p_week::timestamptz
-    AND r.opened_at < (p_week + 7)::timestamptz;
+  SELECT COALESCE(count(DISTINCT card), 0) INTO v_new
+  FROM (
+    SELECT x.card
+    FROM public.pack_receipts r
+    CROSS JOIN LATERAL pg_catalog.unnest(COALESCE(r.kept_ids, r.card_ids, ARRAY[]::text[])) AS x(card)
+    WHERE r.user_id = p_uid
+      AND r.opened_at >= p_week::timestamptz
+      AND r.opened_at < (p_week + 7)::timestamptz
+    UNION
+    SELECT c.card_id
+    FROM public.reward_claims c
+    WHERE c.user_id = p_uid
+      AND c.card_id IS NOT NULL
+      AND c.grandfathered IS NOT TRUE
+      AND c.claimed_at >= p_week::timestamptz
+      AND c.claimed_at < (p_week + 7)::timestamptz
+  ) cards;
 
   SELECT COALESCE(count(*), 0) INTO v_pvp
   FROM public.pvp_matches m
@@ -900,6 +924,10 @@ DECLARE
   v_to TEXT;
   v_seed TEXT;
   v_swap JSONB;
+  v_row RECORD;
+  v_facts JSONB;
+  v_paid INTEGER := 0;
+  v_claim TEXT;
 BEGIN
   IF v_uid IS NULL THEN
     RAISE EXCEPTION 'not signed in' USING ERRCODE = 'PT401';
@@ -919,6 +947,20 @@ BEGIN
   IF v_ids IS NULL OR NOT (v_ids @> ARRAY[p_from]) THEN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'missing');
   END IF;
+  v_claim := 'ch:' || v_stamp || ':' || p_from;
+  IF EXISTS (SELECT 1 FROM public.reward_claims WHERE user_id = v_uid AND claim_key = v_claim)
+     OR public.reward_held(v_uid, v_claim) THEN
+    RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'claimed');
+  END IF;
+  SELECT * INTO v_row FROM public.challenge_pool_row(p_from);
+  IF FOUND THEN
+    v_facts := CASE WHEN p_period = 'daily'
+      THEN public.reward_day_facts(v_uid, public.reward_utc_day())
+      ELSE public.reward_week_facts(v_uid, public.reward_week_start()) END;
+    IF COALESCE((v_facts->>v_row.stat)::integer, 0) >= v_row.target THEN
+      RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'finished');
+    END IF;
+  END IF;
   SELECT CASE WHEN p_period = 'daily' THEN daily_swaps ELSE weekly_swaps END,
          CASE WHEN p_period = 'daily' THEN daily_reroll_key ELSE weekly_reroll_key END
     INTO v_swaps, v_key
@@ -928,6 +970,16 @@ BEGIN
   END IF;
   IF pg_catalog.jsonb_array_length(COALESCE(v_swaps, '[]'::jsonb)) >= 8 THEN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'cap');
+  END IF;
+  -- The first swap of the period is free. Each later one needs a quest_reroll
+  -- the account has already charged today.
+  IF pg_catalog.jsonb_array_length(COALESCE(v_swaps, '[]'::jsonb)) >= 1 THEN
+    SELECT COALESCE(used, 0) INTO v_paid
+    FROM public.convenience_uses
+    WHERE user_id = v_uid AND day = public.reward_utc_day() AND sku = 'quest_reroll';
+    IF COALESCE(v_paid, 0) < pg_catalog.jsonb_array_length(v_swaps) THEN
+      RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'unpaid');
+    END IF;
   END IF;
   SELECT pg_catalog.array_agg(p.id) INTO v_pool
   FROM public.challenge_pool_row(NULL) p WHERE p.period = p_period;
@@ -939,10 +991,13 @@ BEGIN
   IF v_options IS NULL OR pg_catalog.array_length(v_options, 1) IS NULL THEN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'missing');
   END IF;
-  v_seed := CASE WHEN p_period = 'daily' THEN 'd|' ELSE 'w|' END || v_stamp;
-  -- The client seeds with the local date string. Signed-in boards use the UTC
-  -- stamp, and the replacement index is taken from that same stamp so the
-  -- server and this client agree.
+  -- Signed-in boards use the UTC stamp. The first swap is the free seed;
+  -- later swaps use the paid seed and how many paid swaps this period already has.
+  IF pg_catalog.jsonb_array_length(COALESCE(v_swaps, '[]'::jsonb)) = 0 THEN
+    v_seed := CASE WHEN p_period = 'daily' THEN 'd|' ELSE 'w|' END || v_stamp;
+  ELSE
+    v_seed := 'paid|' || v_stamp || '|' || (pg_catalog.jsonb_array_length(v_swaps) - 1)::text;
+  END IF;
   v_to := v_options[(public.reward_fnv(v_seed || '|' || p_from) % pg_catalog.array_length(v_options, 1)) + 1];
   v_swap := pg_catalog.jsonb_build_object('from', p_from, 'to', v_to);
   v_swaps := COALESCE(v_swaps, '[]'::jsonb) || pg_catalog.jsonb_build_array(v_swap);
@@ -2011,10 +2066,6 @@ BEGIN
     UNION
     SELECT mark FROM public.retention_marks
     WHERE user_id = v_uid AND mark LIKE 'plaque_%'
-    UNION
-    SELECT jsonb_array_elements_text(COALESCE(v_save->'claimedPlaques', '[]'::jsonb))
-    UNION
-    SELECT jsonb_array_elements_text(COALESCE(v_save->'nailedPlaques', '[]'::jsonb))
   ) owned
   WHERE plaque IN ('plaque_10', 'plaque_25', 'plaque_50');
   RETURN public.reward_take(
@@ -2101,10 +2152,11 @@ $$;
 
 -- Drop the old six-argument fight payer so the new defaults are the only body.
 DROP FUNCTION IF EXISTS public.apply_verified_house_reward(UUID, UUID, TEXT, BOOLEAN, INTEGER, INTEGER);
+DROP FUNCTION IF EXISTS public.apply_verified_house_reward(UUID, UUID, TEXT, BOOLEAN, INTEGER, INTEGER, INTEGER, INTEGER);
 
-ALTER FUNCTION public.apply_verified_house_reward(UUID, UUID, TEXT, BOOLEAN, INTEGER, INTEGER, INTEGER, INTEGER) OWNER TO postgres;
-REVOKE ALL ON FUNCTION public.apply_verified_house_reward(UUID, UUID, TEXT, BOOLEAN, INTEGER, INTEGER, INTEGER, INTEGER) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.apply_verified_house_reward(UUID, UUID, TEXT, BOOLEAN, INTEGER, INTEGER, INTEGER, INTEGER) TO service_role;
+ALTER FUNCTION public.apply_verified_house_reward(UUID, UUID, TEXT, BOOLEAN, INTEGER, INTEGER, INTEGER, INTEGER, INTEGER) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.apply_verified_house_reward(UUID, UUID, TEXT, BOOLEAN, INTEGER, INTEGER, INTEGER, INTEGER, INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.apply_verified_house_reward(UUID, UUID, TEXT, BOOLEAN, INTEGER, INTEGER, INTEGER, INTEGER, INTEGER) TO service_role;
 
 DO $$
 DECLARE

@@ -9550,6 +9550,23 @@ BEGIN
      OR COALESCE((v_again->>'replay')::boolean, false) IS NOT TRUE THEN
     RAISE EXCEPTION 'a legendary pack claim did not pay once: % %', v_claim, v_again;
   END IF;
+  IF COALESCE((SELECT legendary_bank FROM public.economy_wallet WHERE user_id = v_a), 0) < 1 THEN
+    RAISE EXCEPTION 'a legendary pack was not banked';
+  END IF;
+  SELECT d.id INTO v_id
+  FROM public.challenge_visible(v_a, 'daily') d
+  WHERE EXISTS (
+    SELECT 1 FROM public.reward_claims c
+    WHERE c.user_id = v_a
+      AND c.claim_key = 'ch:' || pg_catalog.to_char(public.reward_utc_day(), 'YYYY-MM-DD') || ':' || d.id
+  )
+  LIMIT 1;
+  IF v_id IS NOT NULL THEN
+    v_claim := public.reroll_challenge('daily', v_id);
+    IF COALESCE(v_claim->>'reason', '') <> 'claimed' THEN
+      RAISE EXCEPTION 'a claimed quest rerolled: %', v_claim;
+    END IF;
+  END IF;
 
   DELETE FROM public.reward_claims WHERE user_id = v_a;
   DELETE FROM public.reward_tickets WHERE user_id = v_a;
