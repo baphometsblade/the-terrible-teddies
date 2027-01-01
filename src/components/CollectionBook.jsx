@@ -15,6 +15,11 @@ import { claimRetentionMark } from '@/utils/supabaseClient';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { DOUBLE_PRESS_MS, ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { RARITY, RARITY_METAL } from '@/lib/rarity';
+import { hasAuthSession } from '@/lib/coinGrants';
+import { rehydrateSave } from '@/lib/saveBinding';
+import {
+  claimCollectionSetOnServer, claimStarSetOnServer, serverPaid, serverUnavailable,
+} from '@/lib/rewardClaimClient';
 
 const rewardWords = (reward) => {
   const parts = [];
@@ -182,14 +187,22 @@ const CollectionBook = () => {
     book.current?.querySelector(`[data-tier="${tier}"]`)?.focus({ preventScroll: true });
   });
 
-  const claim = (row) => {
-    const paid = claimCollectionSet(row.id);
-    if (!paid) return;
-    if (typeof window !== 'undefined') {
-      import('@/lib/rewardClaimClient').then(({ claimCollectionSetOnServer }) => {
-        claimCollectionSetOnServer(row.id, useGameStore.getState().ownerUserId);
-      });
+  const claim = async (row) => {
+    let paid = null;
+    if (hasAuthSession()) {
+      const owner = useGameStore.getState().ownerUserId;
+      const receipt = await claimCollectionSetOnServer(row.id, owner);
+      rehydrateSave();
+      if (owner && useGameStore.getState().ownerUserId && useGameStore.getState().ownerUserId !== owner) return;
+      if (serverPaid(receipt)) {
+        useGameStore.getState().applyServerReward(receipt);
+        paid = { coins: receipt.coins || 0, packs: receipt.packs || 0 };
+      } else if (!serverUnavailable(receipt)) {
+        return;
+      }
     }
+    if (!paid) paid = claimCollectionSet(row.id);
+    if (!paid) return;
     pressed.current = row.id;
     setSaid(`${row.name} claimed: ${rewardWords(paid)}.`);
   };
@@ -204,8 +217,21 @@ const CollectionBook = () => {
     setRound({ setId: row.id, card: evergreen.find((card) => card.id === paid.id), stars: paid.stars });
   };
 
-  const starSet = (row) => {
-    const paid = claimStarSet(row.id);
+  const starSet = async (row) => {
+    let paid = null;
+    if (hasAuthSession()) {
+      const owner = useGameStore.getState().ownerUserId;
+      const receipt = await claimStarSetOnServer(row.id, owner);
+      rehydrateSave();
+      if (owner && useGameStore.getState().ownerUserId && useGameStore.getState().ownerUserId !== owner) return;
+      if (serverPaid(receipt)) {
+        useGameStore.getState().applyServerReward(receipt);
+        paid = { coins: receipt.coins || 0, packs: receipt.packs || 0 };
+      } else if (!serverUnavailable(receipt)) {
+        return;
+      }
+    }
+    if (!paid) paid = claimStarSet(row.id);
     if (!paid) return;
     claimRetentionMark(starMark(row.id));
     pressed.current = row.id;

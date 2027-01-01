@@ -7,6 +7,7 @@ import { getCurrentSeason, getSeason, seasonFromKey } from '@/utils/season';
 import { BATTLE_PASS_REWARDS, readyRewards, passOf, describeGrants } from '@/lib/battlePass';
 import analytics from '@/utils/analytics';
 import { nextDailyRecord, nightlyMilestone } from '@/lib/dailyFight';
+import { hasAuthSession } from '@/lib/coinGrants';
 import { AFTER_HOURS_CARDS } from '@/data/afterHoursCards';
 import { QUICKIE_CARDS } from '@/data/quickieCards';
 import { NIGHT_TWO_CARDS } from '@/data/nightTwoCards';
@@ -1076,13 +1077,26 @@ export const useGameStore = create(
         const levelUp = levelsGained > 0
           ? { id: ++levelUpSeq, level: newLevel, levelsGained, bonusCoins }
           : null;
+        const signedIn = Boolean(state.ownerUserId) && hasAuthSession();
         set((s) => ({
           xp: newXP,
           level: newLevel,
           seasonXP: state.seasonXP + amount,
-          coins: state.coins + bonusCoins,
+          coins: state.coins + (signedIn ? 0 : bonusCoins),
           ...(levelUp ? { pendingLevelUps: [...s.pendingLevelUps, levelUp] } : {}),
         }));
+        if (signedIn && bonusCoins > 0) {
+          const owner = state.ownerUserId;
+          import('@/lib/rewardClaimClient').then(async (mod) => {
+            const receipt = await mod.claimLevelBonusOnServer(owner);
+            if (get().ownerUserId !== owner) return;
+            if (mod.serverPaid(receipt) && !receipt.replay && !receipt.grandfathered) {
+              get().addCoins(receipt.coins || 0);
+            } else if (mod.serverUnavailable(receipt)) {
+              get().addCoins(bonusCoins);
+            }
+          });
+        }
         // One event per level reached, so a jump of two still counts both.
         for (let lvl = state.level + 1; lvl <= newLevel; lvl++) analytics.trackLevelUp(lvl);
         get().settleAchievements();
@@ -1124,22 +1138,23 @@ export const useGameStore = create(
 
       addCoins: (amount) => set((state) => ({ coins: state.coins + amount })),
 
-      // A server claim receipt. Replay and grandfathered rows pay nothing
-      // here: the save already holds what an older client granted.
+      // A server claim receipt. Grandfathered rows pay nothing: the save
+      // already holds what an older client granted. A replay pays only when
+      // this save has not already recorded that claim.
       applyServerReward: (receipt) => {
         if (!receipt || receipt.ok !== true || receipt.grandfathered) return receipt;
-        if (receipt.replay) {
-          const key = `terrible-teddies-claim:${receipt.key || ''}`;
-          try {
-            if (localStorage.getItem(key) === '1') return receipt;
-            localStorage.setItem(key, '1');
-          } catch {
-            return receipt;
-          }
-        } else if (receipt.key) {
-          try { localStorage.setItem(`terrible-teddies-claim:${receipt.key}`, '1'); } catch { /* private mode */ }
-        }
         const state = get();
+        const key = String(receipt.key || '');
+        const already = (
+          (key.startsWith('ach:') && state.completedAchievements.includes(key.slice(4)))
+          || (key.startsWith('ch:') && state.claimedChallenges.includes(key.split(':')[2]))
+          || (key.startsWith('set:') && state.claimedSets.includes(key.slice(4)))
+          || (key.startsWith('star:') && state.claimedStarSets.includes(key.slice(5)))
+          || (key.startsWith('story:') && (state.claimedChapters.includes(key.slice(6)) || state.shutChapters?.includes(key.slice(6))))
+          || (key.startsWith('plaque:') && (state.claimedPlaques.includes(key.slice(7)) || state.nailedPlaques?.includes(key.slice(7))))
+          || (key.startsWith('level:') && (state.claimedLevelRewards.includes(Number(key.slice(6))) || state.claimedLevelRewards.includes(key.slice(6))))
+        );
+        if (receipt.replay && already) return receipt;
         const coins = Math.max(0, Number(receipt.coins) || 0);
         const gems = Math.max(0, Number(receipt.gems) || 0);
         const packs = Math.max(0, Number(receipt.packs) || 0);
@@ -1157,10 +1172,54 @@ export const useGameStore = create(
           get().addCard(id);
         }
         if (receipt.cosmetic) get().unlockCosmetic(receipt.cosmetic);
-        if (receipt.key?.startsWith('ach:')) {
-          const id = receipt.key.slice(4);
-          if (!state.completedAchievements.includes(id)) {
+        if (key.startsWith('ach:')) {
+          const id = key.slice(4);
+          if (!get().completedAchievements.includes(id)) {
             set((s) => ({ completedAchievements: [...s.completedAchievements, id] }));
+          }
+        } else if (key.startsWith('ch:')) {
+          const id = key.split(':')[2];
+          if (id && !get().claimedChallenges.includes(id)) {
+            set((s) => ({ claimedChallenges: [...s.claimedChallenges, id] }));
+          }
+        } else if (key.startsWith('set:')) {
+          const id = key.slice(4);
+          if (!get().claimedSets.includes(id)) set((s) => ({ claimedSets: [...s.claimedSets, id] }));
+        } else if (key.startsWith('star:')) {
+          const id = key.slice(5);
+          if (!get().claimedStarSets.includes(id)) set((s) => ({ claimedStarSets: [...s.claimedStarSets, id] }));
+        } else if (key.startsWith('story:')) {
+          const id = key.slice(6);
+          const closed = get().claimedChapters || [];
+          const shut = get().shutChapters || [];
+          if (!closed.includes(id) || !shut.includes(id)) {
+            set({
+              claimedChapters: closed.includes(id) ? closed : [...closed, id],
+              shutChapters: shut.includes(id) ? shut : [...shut, id],
+            });
+          }
+        } else if (key.startsWith('plaque:')) {
+          const id = key.slice(7);
+          const up = [...new Set([...(get().claimedPlaques || []), ...(get().nailedPlaques || []), id])];
+          set({ claimedPlaques: up, nailedPlaques: up });
+        } else if (key.startsWith('level:')) {
+          const mark = Number(key.slice(6));
+          if (Number.isFinite(mark) && !get().claimedLevelRewards.includes(mark)) {
+            set((s) => ({ claimedLevelRewards: [...s.claimedLevelRewards, mark] }));
+          }
+        } else if (key.startsWith('bp:')) {
+          const track = key.split(':')[2];
+          const tier = Number(key.split(':')[3]);
+          const claimed = get().claimedBattlePassRewards || { free: [], premium: [] };
+          const list = claimed[track] || [];
+          if (track && Number.isFinite(tier) && !list.includes(tier)) {
+            set({ claimedBattlePassRewards: { ...claimed, [track]: [...list, tier] } });
+          }
+        } else if (key.startsWith('quest:')) {
+          const id = key.slice(6);
+          const quest = get().seasonQuest || { claimed: [] };
+          if (!quest.claimed?.includes(id)) {
+            set({ seasonQuest: { ...quest, claimed: [...(quest.claimed || []), id] } });
           }
         }
         return receipt;
@@ -1802,11 +1861,25 @@ export const useGameStore = create(
         const fresh = unpaidAchievements(ACHIEVEMENTS, get(), ALL_CARDS);
         if (fresh.length === 0) return fresh;
         const asOne = fresh.length > (together ? 1 : 4);
+        const signedIn = Boolean(get().ownerUserId) && hasAuthSession();
+        const purse = fresh.reduce((sum, a) => sum + a.reward, 0);
         set((s) => ({
           completedAchievements: [...s.completedAchievements, ...fresh.map((a) => a.id)],
-          coins: s.coins + fresh.reduce((sum, a) => sum + a.reward, 0),
+          coins: s.coins + (signedIn ? 0 : purse),
           pendingAchievements: [...s.pendingAchievements, ...(asOne ? [backdatedNotice(fresh)] : fresh)],
         }));
+        if (signedIn) {
+          const owner = get().ownerUserId;
+          import('@/lib/rewardClaimClient').then(async (mod) => {
+            const receipt = await mod.settleAchievementsOnServer(owner);
+            if (get().ownerUserId !== owner) return;
+            if (receipt?.paid) {
+              for (const row of receipt.paid) get().applyServerReward(row);
+            } else if (mod.serverUnavailable(receipt)) {
+              get().addCoins(purse);
+            }
+          });
+        }
         return fresh;
       },
 
@@ -2669,7 +2742,17 @@ export const useGameStore = create(
         const patch = nextDailyRecord(get(), won, key);
         if (!patch) return null;
         const paid = won ? nightlyMilestone(patch.dailyStreak) : null;
-        set(paid ? { ...patch, cardPacks: (get().cardPacks || 0) + paid.packs } : patch);
+        const signedIn = Boolean(get().ownerUserId) && hasAuthSession();
+        set(paid && !signedIn ? { ...patch, cardPacks: (get().cardPacks || 0) + paid.packs } : patch);
+        if (paid && signedIn) {
+          const owner = get().ownerUserId;
+          import('@/lib/rewardClaimClient').then(async (mod) => {
+            const receipt = await mod.claimNightlyOnServer(owner);
+            if (get().ownerUserId !== owner) return;
+            if (mod.serverPaid(receipt)) get().applyServerReward(receipt);
+            else if (mod.serverUnavailable(receipt)) get().addCardPack(paid.packs);
+          });
+        }
         get().settleAchievements();
         return { ...patch, paid };
       },

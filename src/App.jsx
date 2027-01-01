@@ -711,6 +711,7 @@ function AppScreens() {
       settlePastAchievements(uid);
       grandfatherRewardClaims(uid);
       settleAchievementsOnServer(uid).then((receipt) => {
+        if (useGameStore.getState().ownerUserId !== uid) return;
         if (!receipt?.paid) return;
         for (const row of receipt.paid) useGameStore.getState().applyServerReward(row);
       });

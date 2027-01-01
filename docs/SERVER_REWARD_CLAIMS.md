@@ -27,11 +27,22 @@ coin balance rather than adding the two, which is the same rule as before.
 
 ## What this client does
 
-Signed in, Challenges and the Battle Pass ask the server and apply the
-receipt. If the function is missing or the answer is empty, the page keeps
-the local grant so a tab on the previous server still pays. Practice and a
-signed-out hand stay local: there is no account to pay.
+Signed in, every claim on this list asks the server and applies the receipt.
+The page sends an id. A missing function falls back to the local grant so a
+tab on the previous server still pays. A refusal or a failed call does not
+pay locally. Practice and a signed-out hand stay local: there is no account
+to pay.
 
-Achievements, the Back Room and the collection book still write the local
-save, and the sign-in asks the server to settle the same claims. A claim
-already on the save is not paid twice.
+The signed-in challenge board is the UTC deal, the same shuffle the date
+rotation uses. A reroll is recorded on the account before the replacement
+can be claimed.
+
+Older clients never call these functions. They still grant on the device.
+When that player later opens this client, grandfathering sees the claims
+already on the save and does not pay them again. Coins and items already
+held stay.
+
+Form achievements and nightly streaks count verified fights recorded with
+the new ticket facts. A fight from before those facts were stored does not
+fill a clean, hard, last-call or nightly count. An achievement already on
+the save stays claimed.

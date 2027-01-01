@@ -54,8 +54,18 @@ CREATE TABLE IF NOT EXISTS public.reward_progress (
   user_id UUID PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,
   premium_season TEXT,
   level_bonus_through INTEGER NOT NULL DEFAULT 1,
-  nightly_paid INTEGER NOT NULL DEFAULT 0
+  nightly_paid INTEGER NOT NULL DEFAULT 0,
+  daily_reroll_key TEXT,
+  weekly_reroll_key TEXT,
+  daily_swaps JSONB NOT NULL DEFAULT '[]'::jsonb,
+  weekly_swaps JSONB NOT NULL DEFAULT '[]'::jsonb
 );
+
+ALTER TABLE public.reward_progress
+  ADD COLUMN IF NOT EXISTS daily_reroll_key TEXT,
+  ADD COLUMN IF NOT EXISTS weekly_reroll_key TEXT,
+  ADD COLUMN IF NOT EXISTS daily_swaps JSONB NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS weekly_swaps JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 ALTER TABLE public.reward_progress ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.reward_progress FROM PUBLIC, anon, authenticated;
@@ -394,6 +404,8 @@ BEGIN
            + GREATEST(COALESCE(p_premium, 0), 0)
            + GREATEST(COALESCE(p_legendary, 0), 0)
    WHERE user_id = p_uid;
+  -- Premium and legendary packs live on the accepted save. pack_bank explains
+  -- ordinary packs; the claim row is the ledger for the other two shelves.
 END;
 $$;
 
@@ -464,10 +476,26 @@ BEGIN
       @> pg_catalog.to_jsonb(split_part(p_key, ':', 4)::integer);
   END IF;
   IF p_key LIKE 'crawl:%' THEN
-    RETURN COALESCE(v_save->>'crawlClaimedWeek', '') <> '';
+    -- The save keeps last week's stamp after the week turns. Only this
+    -- week's key means the crawl was already paid.
+    RETURN COALESCE(v_save->>'crawlClaimedWeek', '') <> ''
+      AND (
+        v_save->>'crawlClaimedWeek' = substr(p_key, 7)
+        OR v_save->>'crawlClaimedWeek' = pg_catalog.to_char(
+          pg_catalog.to_date(substr(p_key, 7), 'YYYY-MM-DD'),
+          'Dy Mon DD YYYY'
+        )
+      );
   END IF;
   IF p_key LIKE 'catch:%' THEN
-    RETURN COALESCE(v_save->>'catchUpWeek', '') <> '';
+    RETURN COALESCE(v_save->>'catchUpWeek', '') <> ''
+      AND (
+        v_save->>'catchUpWeek' = substr(p_key, 7)
+        OR v_save->>'catchUpWeek' = pg_catalog.to_char(
+          pg_catalog.to_date(substr(p_key, 7), 'YYYY-MM-DD'),
+          'Dy Mon DD YYYY'
+        )
+      );
   END IF;
   IF p_key LIKE 'quest:%' THEN
     RETURN COALESCE(v_save->'seasonQuest'->'claimed', '[]'::jsonb) ? substr(p_key, 7);
@@ -691,18 +719,244 @@ AS $$
   WHERE p_id IS NULL OR pool.id = p_id;
 $$;
 
--- Four ids for the UTC day or week. A claim for any other pool id is refused.
+-- Same mulberry32 shuffle the client uses (challenges.js). Seed is the UTC
+-- day index, or that Monday plus 104729 for the weekly board.
+CREATE OR REPLACE FUNCTION public.reward_imul(p_a BIGINT, p_b BIGINT)
+RETURNS BIGINT
+LANGUAGE sql
+IMMUTABLE
+SET search_path = ''
+AS $$
+  SELECT pg_catalog.mod(
+    ((p_a & 4294967295)::numeric * (p_b & 4294967295)::numeric),
+    4294967296
+  )::bigint;
+$$;
+
+CREATE OR REPLACE FUNCTION public.challenge_shuffle(p_n INTEGER, p_seed BIGINT)
+RETURNS INTEGER[]
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = ''
+AS $$
+DECLARE
+  t BIGINT := p_seed & 4294967295;
+  arr INTEGER[];
+  i INTEGER;
+  j INTEGER;
+  r BIGINT;
+  tmp INTEGER;
+  rnd DOUBLE PRECISION;
+BEGIN
+  arr := ARRAY(SELECT pg_catalog.generate_series(0, p_n - 1));
+  FOR i IN REVERSE p_n - 1 .. 1 LOOP
+    t := (t + 1831565813) & 4294967295;
+    r := public.reward_imul(t # ((t >> 15)), (1 | t));
+    r := ((r + public.reward_imul(r # ((r >> 7)), (61 | r))) & 4294967295) # r;
+    r := (r # (r >> 14)) & 4294967295;
+    rnd := r::double precision / 4294967296.0;
+    j := pg_catalog.floor(rnd * (i + 1))::integer;
+    tmp := arr[i + 1];
+    arr[i + 1] := arr[j + 1];
+    arr[j + 1] := tmp;
+  END LOOP;
+  RETURN arr;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION public.challenge_dealt(p_period TEXT, p_stamp TEXT)
 RETURNS TABLE (id TEXT)
-LANGUAGE sql
+LANGUAGE plpgsql
 STABLE
 SET search_path = ''
 AS $$
-  SELECT p.id
-  FROM public.challenge_pool_row(NULL) p
-  WHERE p.period = p_period
-  ORDER BY pg_catalog.md5(p_stamp || ':' || p.id)
-  LIMIT 4;
+DECLARE
+  v_ids TEXT[];
+  v_seed BIGINT;
+  v_order INTEGER[];
+  v_i INTEGER;
+BEGIN
+  IF p_period = 'daily' THEN
+    v_ids := ARRAY['d1','d2','d3','d4','d5','d6','d7','d8','d9','d10','d11','d12','d13'];
+  ELSIF p_period = 'weekly' THEN
+    v_ids := ARRAY['w1','w2','w3','w4','w5','w6','w11','w8','w9','w10','w12'];
+  ELSE
+    RETURN;
+  END IF;
+  v_seed := (pg_catalog.to_date(p_stamp, 'YYYY-MM-DD') - DATE '1970-01-01');
+  IF p_period = 'weekly' THEN
+    v_seed := v_seed + 104729;
+  END IF;
+  v_order := public.challenge_shuffle(pg_catalog.array_length(v_ids, 1), v_seed);
+  FOR v_i IN 1..LEAST(4, pg_catalog.array_length(v_order, 1)) LOOP
+    id := v_ids[v_order[v_i] + 1];
+    RETURN NEXT;
+  END LOOP;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.reward_fnv(p_text TEXT)
+RETURNS BIGINT
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = ''
+AS $$
+DECLARE
+  v_hash BIGINT := 2166136261;
+  v_i INTEGER;
+BEGIN
+  FOR v_i IN 1..pg_catalog.char_length(p_text) LOOP
+    v_hash := (v_hash # pg_catalog.ascii(pg_catalog.substr(p_text, v_i, 1))) & 4294967295;
+    v_hash := public.reward_imul(v_hash, 16777619);
+  END LOOP;
+  RETURN v_hash;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.challenge_visible(p_uid UUID, p_period TEXT)
+RETURNS TABLE (id TEXT)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_stamp TEXT;
+  v_ids TEXT[];
+  v_swaps JSONB;
+  v_swap JSONB;
+  v_from TEXT;
+  v_to TEXT;
+  v_key TEXT;
+BEGIN
+  IF p_period = 'daily' THEN
+    v_stamp := pg_catalog.to_char(public.reward_utc_day(), 'YYYY-MM-DD');
+  ELSE
+    v_stamp := pg_catalog.to_char(public.reward_week_start(), 'YYYY-MM-DD');
+  END IF;
+  SELECT pg_catalog.array_agg(d.id) INTO v_ids
+  FROM public.challenge_dealt(p_period, v_stamp) d;
+  SELECT CASE WHEN p_period = 'daily' THEN daily_swaps ELSE weekly_swaps END,
+         CASE WHEN p_period = 'daily' THEN daily_reroll_key ELSE weekly_reroll_key END
+    INTO v_swaps, v_key
+  FROM public.reward_progress WHERE user_id = p_uid;
+  IF v_key IS NOT DISTINCT FROM v_stamp AND v_swaps IS NOT NULL THEN
+    FOR v_swap IN SELECT value FROM pg_catalog.jsonb_array_elements(v_swaps)
+    LOOP
+      v_from := v_swap->>'from';
+      v_to := v_swap->>'to';
+      IF v_from IS NOT NULL AND v_to IS NOT NULL AND v_ids @> ARRAY[v_from] AND NOT (v_ids @> ARRAY[v_to]) THEN
+        SELECT pg_catalog.array_agg(CASE WHEN x = v_from THEN v_to ELSE x END)
+          INTO v_ids
+        FROM pg_catalog.unnest(v_ids) AS x;
+      END IF;
+    END LOOP;
+  END IF;
+  RETURN QUERY SELECT pg_catalog.unnest(COALESCE(v_ids, ARRAY[]::text[]));
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.challenge_board()
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'not signed in' USING ERRCODE = 'PT401';
+  END IF;
+  RETURN pg_catalog.jsonb_build_object(
+    'ok', true,
+    'day', pg_catalog.to_char(public.reward_utc_day(), 'YYYY-MM-DD'),
+    'week', pg_catalog.to_char(public.reward_week_start(), 'YYYY-MM-DD'),
+    'daily', COALESCE((SELECT pg_catalog.jsonb_agg(id) FROM public.challenge_visible(v_uid, 'daily')), '[]'::jsonb),
+    'weekly', COALESCE((SELECT pg_catalog.jsonb_agg(id) FROM public.challenge_visible(v_uid, 'weekly')), '[]'::jsonb),
+    'facts', public.reward_day_facts(v_uid, public.reward_utc_day())
+      || public.reward_week_facts(v_uid, public.reward_week_start())
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.reroll_challenge(p_period TEXT, p_from TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_stamp TEXT;
+  v_ids TEXT[];
+  v_pool TEXT[];
+  v_gone TEXT[] := ARRAY[]::text[];
+  v_swaps JSONB;
+  v_key TEXT;
+  v_options TEXT[];
+  v_to TEXT;
+  v_seed TEXT;
+  v_swap JSONB;
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'not signed in' USING ERRCODE = 'PT401';
+  END IF;
+  IF p_period NOT IN ('daily', 'weekly') OR p_from IS NULL THEN
+    RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'missing');
+  END IF;
+  IF NOT public.consume_rate_limit(v_uid, 'reward_claim', 20, 60) THEN
+    RAISE EXCEPTION 'slow down' USING ERRCODE = 'PT429';
+  END IF;
+  INSERT INTO public.reward_progress (user_id) VALUES (v_uid) ON CONFLICT DO NOTHING;
+  PERFORM 1 FROM public.reward_progress WHERE user_id = v_uid FOR UPDATE;
+  v_stamp := CASE WHEN p_period = 'daily'
+    THEN pg_catalog.to_char(public.reward_utc_day(), 'YYYY-MM-DD')
+    ELSE pg_catalog.to_char(public.reward_week_start(), 'YYYY-MM-DD') END;
+  SELECT pg_catalog.array_agg(id) INTO v_ids FROM public.challenge_visible(v_uid, p_period);
+  IF v_ids IS NULL OR NOT (v_ids @> ARRAY[p_from]) THEN
+    RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'missing');
+  END IF;
+  SELECT CASE WHEN p_period = 'daily' THEN daily_swaps ELSE weekly_swaps END,
+         CASE WHEN p_period = 'daily' THEN daily_reroll_key ELSE weekly_reroll_key END
+    INTO v_swaps, v_key
+  FROM public.reward_progress WHERE user_id = v_uid;
+  IF v_key IS DISTINCT FROM v_stamp THEN
+    v_swaps := '[]'::jsonb;
+  END IF;
+  IF pg_catalog.jsonb_array_length(COALESCE(v_swaps, '[]'::jsonb)) >= 8 THEN
+    RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'cap');
+  END IF;
+  SELECT pg_catalog.array_agg(p.id) INTO v_pool
+  FROM public.challenge_pool_row(NULL) p WHERE p.period = p_period;
+  SELECT COALESCE(pg_catalog.array_agg(s->>'from'), ARRAY[]::text[]) INTO v_gone
+  FROM pg_catalog.jsonb_array_elements(COALESCE(v_swaps, '[]'::jsonb)) s;
+  SELECT pg_catalog.array_agg(x) INTO v_options
+  FROM pg_catalog.unnest(v_pool) x
+  WHERE NOT (v_ids @> ARRAY[x]) AND NOT (v_gone @> ARRAY[x]);
+  IF v_options IS NULL OR pg_catalog.array_length(v_options, 1) IS NULL THEN
+    RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'missing');
+  END IF;
+  v_seed := CASE WHEN p_period = 'daily' THEN 'd|' ELSE 'w|' END || v_stamp;
+  -- The client seeds with the local date string. Signed-in boards use the UTC
+  -- stamp, and the replacement index is taken from that same stamp so the
+  -- server and this client agree.
+  v_to := v_options[(public.reward_fnv(v_seed || '|' || p_from) % pg_catalog.array_length(v_options, 1)) + 1];
+  v_swap := pg_catalog.jsonb_build_object('from', p_from, 'to', v_to);
+  v_swaps := COALESCE(v_swaps, '[]'::jsonb) || pg_catalog.jsonb_build_array(v_swap);
+  IF p_period = 'daily' THEN
+    UPDATE public.reward_progress
+       SET daily_reroll_key = v_stamp, daily_swaps = v_swaps
+     WHERE user_id = v_uid;
+  ELSE
+    UPDATE public.reward_progress
+       SET weekly_reroll_key = v_stamp, weekly_swaps = v_swaps
+     WHERE user_id = v_uid;
+  END IF;
+  RETURN pg_catalog.jsonb_build_object('ok', true, 'from', p_from, 'to', v_to, 'period', p_period);
+END;
 $$;
 
 CREATE OR REPLACE FUNCTION public.claim_challenge(p_id TEXT)
@@ -740,7 +994,7 @@ BEGIN
 
   IF p_id = 'd_all_bonus' THEN
     IF (
-      SELECT count(*) FROM public.challenge_dealt('daily', pg_catalog.to_char(v_day, 'YYYY-MM-DD')) d
+      SELECT count(*) FROM public.challenge_visible(v_uid, 'daily') d
       WHERE EXISTS (
         SELECT 1 FROM public.reward_claims c
         WHERE c.user_id = v_uid
@@ -754,7 +1008,7 @@ BEGIN
   END IF;
   IF p_id = 'w_all_bonus' THEN
     IF (
-      SELECT count(*) FROM public.challenge_dealt('weekly', pg_catalog.to_char(v_week, 'YYYY-MM-DD')) d
+      SELECT count(*) FROM public.challenge_visible(v_uid, 'weekly') d
       WHERE EXISTS (
         SELECT 1 FROM public.reward_claims c
         WHERE c.user_id = v_uid
@@ -772,12 +1026,12 @@ BEGIN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'missing');
   END IF;
   IF v_row.period = 'daily' AND NOT EXISTS (
-    SELECT 1 FROM public.challenge_dealt('daily', pg_catalog.to_char(v_day, 'YYYY-MM-DD')) d WHERE d.id = p_id
+    SELECT 1 FROM public.challenge_visible(v_uid, 'daily') d WHERE d.id = p_id
   ) THEN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'missing');
   END IF;
   IF v_row.period = 'weekly' AND NOT EXISTS (
-    SELECT 1 FROM public.challenge_dealt('weekly', pg_catalog.to_char(v_week, 'YYYY-MM-DD')) d WHERE d.id = p_id
+    SELECT 1 FROM public.challenge_visible(v_uid, 'weekly') d WHERE d.id = p_id
   ) THEN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'missing');
   END IF;
@@ -917,15 +1171,31 @@ BEGIN
   END IF;
 
   v_save := public.reward_save(v_uid);
-  v_xp := GREATEST(
-    public.reward_season_xp(v_uid),
-    COALESCE(public.economy_int(v_save, 'seasonXP', 0, 100000000), 0)
-  );
+  -- Season XP is what verified fights and paid challenge claims recorded.
+  -- The save's seasonXP is not an accepted economy field.
+  v_xp := public.reward_season_xp(v_uid) + COALESCE((
+    SELECT sum(xp) FROM public.reward_claims
+    WHERE user_id = v_uid AND grandfathered IS NOT TRUE
+      AND public.reward_season_key(claimed_at) = public.reward_season_key()
+  ), 0);
   IF v_xp < v_row.xp_required THEN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'short', 'progress', v_xp);
   END IF;
-  IF p_track = 'premium' AND COALESCE((v_save->>'hasBattlePassPremium')::boolean, false) IS NOT TRUE THEN
-    RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'needs-premium');
+  IF p_track = 'premium' THEN
+    INSERT INTO public.reward_progress (user_id) VALUES (v_uid) ON CONFLICT DO NOTHING;
+    IF COALESCE((
+      SELECT premium_season FROM public.reward_progress WHERE user_id = v_uid
+    ), '') IS DISTINCT FROM public.reward_season_key()
+       AND NOT (
+         COALESCE((v_save->>'hasBattlePassPremium')::boolean, false)
+         AND EXISTS (
+           SELECT 1 FROM public.economy_wallet w
+           WHERE w.user_id = v_uid
+             AND COALESCE(w.accepted->>'hasBattlePassPremium', 'false') = 'true'
+         )
+       ) THEN
+      RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'needs-premium');
+    END IF;
   END IF;
 
   v_key := 'bp:' || public.reward_season_key() || ':' || p_track || ':' || p_tier::text;
@@ -943,16 +1213,90 @@ BEGIN
       v_coins := CASE (SELECT rarity FROM public.pack_catalog WHERE id = v_row.card_id)
         WHEN 'legendary' THEN 150 WHEN 'epic' THEN 75 WHEN 'rare' THEN 40
         WHEN 'uncommon' THEN 20 ELSE 10 END;
-    ELSIF NOT public.reward_held(v_uid, v_key) THEN
+    ELSIF NOT public.reward_held(v_uid, v_key)
+          AND NOT EXISTS (
+            SELECT 1 FROM public.reward_claims
+            WHERE user_id = v_uid AND claim_key = v_key
+          ) THEN
       v_card := v_row.card_id;
-      INSERT INTO public.pack_owned (user_id, card_id) VALUES (v_uid, v_row.card_id)
-      ON CONFLICT DO NOTHING;
     END IF;
   ELSIF v_row.kind = 'exclusive' THEN
     v_cos := v_row.cosmetic;
   END IF;
 
-  RETURN public.reward_take(v_uid, v_key, v_coins, v_gems, v_packs, 0, 0, 0, v_card, v_cos);
+  v_save := public.reward_take(v_uid, v_key, v_coins, v_gems, v_packs, 0, 0, 0, v_card, v_cos);
+  IF v_card IS NOT NULL
+     AND COALESCE((v_save->>'grandfathered')::boolean, false) IS NOT TRUE
+     AND COALESCE((v_save->>'replay')::boolean, false) IS NOT TRUE THEN
+    INSERT INTO public.pack_owned (user_id, card_id) VALUES (v_uid, v_card)
+    ON CONFLICT DO NOTHING;
+  END IF;
+  RETURN v_save;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.record_premium_pass()
+RETURNS JSONB
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_save JSONB;
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'not signed in' USING ERRCODE = 'PT401';
+  END IF;
+  IF NOT public.consume_rate_limit(v_uid, 'reward_claim', 8, 60) THEN
+    RAISE EXCEPTION 'slow down' USING ERRCODE = 'PT429';
+  END IF;
+  v_save := public.reward_save(v_uid);
+  IF COALESCE((v_save->>'hasBattlePassPremium')::boolean, false) IS NOT TRUE
+     OR NOT EXISTS (
+       SELECT 1 FROM public.economy_wallet w
+       WHERE w.user_id = v_uid
+         AND COALESCE(w.accepted->>'hasBattlePassPremium', 'false') = 'true'
+     ) THEN
+    RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'needs-premium');
+  END IF;
+  INSERT INTO public.reward_progress (user_id, premium_season)
+  VALUES (v_uid, public.reward_season_key())
+  ON CONFLICT (user_id) DO UPDATE SET premium_season = EXCLUDED.premium_season;
+  RETURN pg_catalog.jsonb_build_object('ok', true, 'season', public.reward_season_key());
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.reward_nightly_best(p_uid UUID)
+RETURNS INTEGER
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_day DATE;
+  v_run INTEGER := 0;
+  v_best INTEGER := 0;
+  v_prev DATE;
+BEGIN
+  FOR v_day IN
+    SELECT DISTINCT public.reward_utc_day(redeemed_at)
+    FROM public.reward_tickets
+    WHERE user_id = p_uid AND proof_hash IS NOT NULL AND won IS TRUE
+      AND COALESCE(deal->>'nightly', '') <> ''
+    ORDER BY 1
+  LOOP
+    IF v_prev IS NOT NULL AND v_day = v_prev + 1 THEN
+      v_run := v_run + 1;
+    ELSE
+      v_run := 1;
+    END IF;
+    v_best := GREATEST(v_best, v_run);
+    v_prev := v_day;
+  END LOOP;
+  RETURN v_best;
 END;
 $$;
 
@@ -1045,7 +1389,11 @@ BEGIN
   IF p_id IN ('collect_20', 'collect_40', 'collect_55', 'collect_all') THEN
     SELECT count(*) INTO v_n FROM public.pack_owned WHERE user_id = p_uid;
     IF p_id = 'collect_all' THEN
-      RETURN CASE WHEN v_n >= (SELECT count(*) FROM public.pack_catalog c WHERE public.pack_card_in_pool(c.id) OR TRUE) THEN 1 ELSE 0 END;
+      RETURN CASE WHEN (
+        SELECT count(*) FROM public.pack_owned o
+        JOIN public.pack_catalog c ON c.id = o.card_id
+        WHERE o.user_id = p_uid AND public.pack_card_in_pool(c.id)
+      ) >= (SELECT count(*) FROM public.pack_catalog c WHERE public.pack_card_in_pool(c.id)) THEN 1 ELSE 0 END;
     END IF;
     RETURN v_n;
   END IF;
@@ -1093,15 +1441,15 @@ BEGIN
     RETURN v_n;
   END IF;
   IF p_id IN ('nightly_3', 'nightly_7') THEN
-    SELECT count(*) INTO v_n
-    FROM public.reward_tickets
-    WHERE user_id = p_uid AND proof_hash IS NOT NULL AND won IS TRUE
-      AND COALESCE(deal->>'nightly', '') <> '';
-    RETURN v_n;
+    RETURN public.reward_nightly_best(p_uid);
   END IF;
   IF p_id = 'stars_10' THEN
     SELECT COALESCE(sum(LEAST(3, GREATEST(0, value::integer))), 0) INTO v_n
-    FROM pg_catalog.jsonb_each_text(COALESCE(v_save->'cardStars', '{}'::jsonb));
+    FROM pg_catalog.jsonb_each_text(COALESCE(v_save->'cardStars', '{}'::jsonb)) s
+    WHERE EXISTS (
+      SELECT 1 FROM public.pack_owned o
+      WHERE o.user_id = p_uid AND o.card_id = s.key
+    );
     RETURN COALESCE(v_n, 0);
   END IF;
   RETURN 0;
@@ -1364,15 +1712,14 @@ BEGIN
   IF p_id = 'story_slow_confession'
      AND (COALESCE((SELECT total_wins FROM public.players WHERE user_id = v_uid), 0) < 80
           OR public.reward_level_of(v_uid) < 9
-          OR (SELECT count(*) FROM public.reward_tickets
-              WHERE user_id = v_uid AND proof_hash IS NOT NULL AND won IS TRUE
-                AND COALESCE(deal->>'nightly', '') <> '') < 2)
+          OR public.reward_nightly_best(v_uid) < 2)
      AND NOT public.reward_held(v_uid, 'story:' || p_id) THEN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'short');
   END IF;
   IF p_id = 'story_closing_time'
      AND (COALESCE((SELECT total_wins FROM public.players WHERE user_id = v_uid), 0) < 100
-          OR COALESCE((SELECT total_damage_dealt FROM public.players WHERE user_id = v_uid), 0) < 3000)
+          OR COALESCE((SELECT total_damage_dealt FROM public.players WHERE user_id = v_uid), 0) < 3000
+          OR public.achievement_have(v_uid, 'stars_10') < 3)
      AND NOT public.reward_held(v_uid, 'story:' || p_id) THEN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'short');
   END IF;
@@ -1499,20 +1846,28 @@ BEGIN
   ) AND NOT public.reward_held(v_uid, 'quest:' || p_id) THEN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'short');
   END IF;
-  SELECT COALESCE(count(*) FILTER (WHERE won IS TRUE), 0) INTO v_wins
-  FROM public.reward_tickets
-  WHERE user_id = v_uid AND proof_hash IS NOT NULL;
-  SELECT COALESCE(opens, 0) INTO v_packs FROM public.pack_wallet WHERE user_id = v_uid;
-  IF p_id = 'nl-stay' AND v_wins < 1 THEN
+  SELECT COALESCE(count(*) FILTER (WHERE t.won IS TRUE), 0) INTO v_wins
+  FROM public.reward_tickets t
+  JOIN public.card_seasons s ON s.id = 'naughty-list'
+  WHERE t.user_id = v_uid AND t.proof_hash IS NOT NULL
+    AND t.redeemed_at >= s.starts_at AND t.redeemed_at < s.ends_at;
+  SELECT count(*) INTO v_packs
+  FROM public.pack_receipts r
+  JOIN public.card_seasons s ON s.id = 'naughty-list'
+  WHERE r.user_id = v_uid
+    AND r.opened_at >= s.starts_at AND r.opened_at < s.ends_at;
+  IF p_id = 'nl-stay' AND v_wins < 1 AND NOT public.reward_held(v_uid, 'quest:nl-stay') THEN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'short');
   END IF;
   IF p_id = 'nl-cards' AND COALESCE((
-    SELECT sum(COALESCE(cards_played, 0)) FROM public.reward_tickets
-    WHERE user_id = v_uid AND proof_hash IS NOT NULL
-  ), 0) < 8 THEN
+    SELECT sum(COALESCE(t.cards_played, 0)) FROM public.reward_tickets t
+    JOIN public.card_seasons s ON s.id = 'naughty-list'
+    WHERE t.user_id = v_uid AND t.proof_hash IS NOT NULL
+      AND t.redeemed_at >= s.starts_at AND t.redeemed_at < s.ends_at
+  ), 0) < 8 AND NOT public.reward_held(v_uid, 'quest:nl-cards') THEN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'short');
   END IF;
-  IF p_id = 'nl-pack' AND COALESCE(v_packs, 0) < 1 THEN
+  IF p_id = 'nl-pack' AND COALESCE(v_packs, 0) < 1 AND NOT public.reward_held(v_uid, 'quest:nl-pack') THEN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'short');
   END IF;
   IF p_id = 'nl-stay' THEN
@@ -1648,14 +2003,20 @@ BEGIN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'short');
   END IF;
   v_save := public.reward_save(v_uid);
-  SELECT LEAST(3, count(*)) INTO v_plaques
-  FROM public.reward_claims
-  WHERE user_id = v_uid AND claim_key LIKE 'plaque:%' AND grandfathered IS NOT TRUE;
-  IF v_plaques = 0 THEN
-    SELECT LEAST(3, count(*)) INTO v_plaques
-    FROM public.retention_marks
-    WHERE user_id = v_uid AND mark LIKE 'plaque_%';
-  END IF;
+  SELECT LEAST(3, count(DISTINCT plaque)) INTO v_plaques
+  FROM (
+    SELECT substr(claim_key, 8) AS plaque
+    FROM public.reward_claims
+    WHERE user_id = v_uid AND claim_key LIKE 'plaque:%'
+    UNION
+    SELECT mark FROM public.retention_marks
+    WHERE user_id = v_uid AND mark LIKE 'plaque_%'
+    UNION
+    SELECT jsonb_array_elements_text(COALESCE(v_save->'claimedPlaques', '[]'::jsonb))
+    UNION
+    SELECT jsonb_array_elements_text(COALESCE(v_save->'nailedPlaques', '[]'::jsonb))
+  ) owned
+  WHERE plaque IN ('plaque_10', 'plaque_25', 'plaque_50');
   RETURN public.reward_take(
     v_uid, 'dailyx:' || pg_catalog.to_char(v_day, 'YYYY-MM-DD'),
     v_plaques * 10, 0, 0, 0, 0, 0, NULL, NULL
@@ -1701,11 +2062,29 @@ BEGIN
     INSERT INTO public.reward_claims (user_id, claim_key, grandfathered)
     VALUES (v_uid, 'star:' || v_id, TRUE) ON CONFLICT DO NOTHING;
   END LOOP;
+  -- A chapter already on the save stays paid. A forged list still cannot
+  -- open a later chapter: claim_story checks the previous claim, and a
+  -- grandfathered row does not count toward story_3.
   FOR v_id IN SELECT jsonb_array_elements_text(COALESCE(v_save->'claimedChapters', '[]'::jsonb) || COALESCE(v_save->'shutChapters', '[]'::jsonb))
   LOOP
-    INSERT INTO public.reward_claims (user_id, claim_key, grandfathered)
-    VALUES (v_uid, 'story:' || v_id, TRUE) ON CONFLICT DO NOTHING;
+    IF v_id IN (
+      'story_first_round', 'story_lock_in', 'story_chucks_crew', 'story_missing_belt',
+      'story_velvet_curtain', 'story_slow_confession', 'story_closing_time', 'story_out_of_order'
+    ) THEN
+      INSERT INTO public.reward_claims (user_id, claim_key, grandfathered)
+      VALUES (v_uid, 'story:' || v_id, TRUE) ON CONFLICT DO NOTHING;
+    END IF;
   END LOOP;
+  IF COALESCE((v_save->>'hasBattlePassPremium')::boolean, false)
+     AND EXISTS (
+       SELECT 1 FROM public.economy_wallet w
+       WHERE w.user_id = v_uid
+         AND COALESCE(w.accepted->>'hasBattlePassPremium', 'false') = 'true'
+     ) THEN
+    UPDATE public.reward_progress
+       SET premium_season = public.reward_season_key()
+     WHERE user_id = v_uid;
+  END IF;
   FOR v_id IN SELECT jsonb_array_elements_text(COALESCE(v_save->'claimedPlaques', '[]'::jsonb) || COALESCE(v_save->'nailedPlaques', '[]'::jsonb))
   LOOP
     INSERT INTO public.reward_claims (user_id, claim_key, grandfathered)
@@ -1744,7 +2123,12 @@ BEGIN
     'reward_day_facts(uuid,date)',
     'reward_week_facts(uuid,date)',
     'challenge_pool_row(text)',
+    'reward_imul(bigint,bigint)',
+    'challenge_shuffle(integer,bigint)',
     'challenge_dealt(text,text)',
+    'reward_fnv(text)',
+    'challenge_visible(uuid,text)',
+    'reward_nightly_best(uuid)',
     'battle_pass_row(integer,text)',
     'reward_season_xp(uuid)',
     'achievement_need(text)',
@@ -1772,6 +2156,9 @@ ALTER FUNCTION public.claim_nightly_milestone() OWNER TO postgres;
 ALTER FUNCTION public.claim_level_bonus() OWNER TO postgres;
 ALTER FUNCTION public.claim_daily_extras() OWNER TO postgres;
 ALTER FUNCTION public.grandfather_reward_claims() OWNER TO postgres;
+ALTER FUNCTION public.challenge_board() OWNER TO postgres;
+ALTER FUNCTION public.reroll_challenge(TEXT, TEXT) OWNER TO postgres;
+ALTER FUNCTION public.record_premium_pass() OWNER TO postgres;
 
 REVOKE ALL ON FUNCTION public.claim_challenge(TEXT) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.claim_battle_pass(INTEGER, TEXT) FROM PUBLIC, anon;
@@ -1788,6 +2175,9 @@ REVOKE ALL ON FUNCTION public.claim_nightly_milestone() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.claim_level_bonus() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.claim_daily_extras() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.grandfather_reward_claims() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.challenge_board() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.reroll_challenge(TEXT, TEXT) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.record_premium_pass() FROM PUBLIC, anon;
 
 GRANT EXECUTE ON FUNCTION public.claim_challenge(TEXT) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_battle_pass(INTEGER, TEXT) TO authenticated;
@@ -1804,3 +2194,6 @@ GRANT EXECUTE ON FUNCTION public.claim_nightly_milestone() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_level_bonus() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_daily_extras() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.grandfather_reward_claims() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.challenge_board() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.reroll_challenge(TEXT, TEXT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.record_premium_pass() TO authenticated;

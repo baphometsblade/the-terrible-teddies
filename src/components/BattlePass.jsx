@@ -23,7 +23,9 @@ import {
   premiumTotals, listOf,
 } from '@/lib/battlePass';
 import { hasAuthSession } from '@/lib/coinGrants';
-import { claimBattlePassOnServer, serverPaid } from '@/lib/rewardClaimClient';
+import { claimBattlePassOnServer, recordPremiumPassOnServer, serverPaid, serverUnavailable } from '@/lib/rewardClaimClient';
+import { rehydrateSave } from '@/lib/saveBinding';
+import { saveNow } from '@/lib/cloudSave';
 
 // Plain <button>s throughout, not the shadcn Button: its bg-primary is a
 // utility and would beat the btn-brass / btn-glass materials.
@@ -605,15 +607,20 @@ const BattlePass = ({ onClose, onGetGems }) => {
   const claimReward = async (tier, isPremium) => {
     const track = isPremium ? 'premium' : 'free';
     if (hasAuthSession()) {
-      const receipt = await claimBattlePassOnServer(tier, track, useGameStore.getState().ownerUserId);
+      const owner = useGameStore.getState().ownerUserId;
+      if (isPremium) {
+        await saveNow().catch(() => {});
+        await recordPremiumPassOnServer(owner);
+      }
+      const receipt = await claimBattlePassOnServer(tier, track, owner);
+      rehydrateSave();
+      if (owner && useGameStore.getState().ownerUserId && useGameStore.getState().ownerUserId !== owner) return;
       if (serverPaid(receipt)) {
-        const row = BATTLE_PASS_REWARDS.find((r) => r.tier === tier);
-        if (!useGameStore.getState().claimBattlePassReward(tier, isPremium, row?.xpRequired ?? 0)) return;
         useGameStore.getState().applyServerReward(receipt);
         toast({ title: 'Reward claimed', description: receipt.card ? 'A card from the pass.' : 'The pass paid this tier.' });
         return;
       }
-      if (receipt && receipt.ok === false && receipt.reason !== 'needs-premium') {
+      if (!serverUnavailable(receipt)) {
         toast({ title: 'Not yet', description: 'The house has not counted this tier.', variant: 'destructive' });
         return;
       }

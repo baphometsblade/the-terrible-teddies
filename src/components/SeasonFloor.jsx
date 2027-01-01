@@ -15,6 +15,9 @@ import PartyDoor from './PartyDoor';
 import { CardBack } from './TeddyCard';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { ignoreKeyRepeat } from '@/lib/keyRepeat';
+import { hasAuthSession } from '@/lib/coinGrants';
+import { rehydrateSave } from '@/lib/saveBinding';
+import { claimSeasonQuestOnServer, serverPaid, serverUnavailable } from '@/lib/rewardClaimClient';
 import { Progress } from '@/components/ui/progress';
 import { responsiveThumb } from '@/lib/preloadArt';
 
@@ -51,8 +54,22 @@ const SeasonFloor = ({ season, comingSoon }) => {
   const quests = live ? questsFor(season.id) : [];
   const questProgress = questState(seasonQuest, live ? season : null);
 
-  const claim = (quest) => {
-    const paid = useGameStore.getState().claimSeasonQuest(quest.id);
+  const claim = async (quest) => {
+    let paid = null;
+    if (hasAuthSession()) {
+      const owner = useGameStore.getState().ownerUserId;
+      const receipt = await claimSeasonQuestOnServer(quest.id, owner);
+      rehydrateSave();
+      if (owner && useGameStore.getState().ownerUserId && useGameStore.getState().ownerUserId !== owner) return;
+      if (serverPaid(receipt)) {
+        useGameStore.getState().applyServerReward(receipt);
+        paid = { coins: receipt.coins || 0, packs: receipt.packs || 0 };
+      } else if (!serverUnavailable(receipt)) {
+        setSaid('Not yet.');
+        return;
+      }
+    }
+    if (!paid) paid = useGameStore.getState().claimSeasonQuest(quest.id);
     setSaid(paid ? `${quest.name} paid. ${rewardWords(paid)}.` : 'Not yet.');
   };
 

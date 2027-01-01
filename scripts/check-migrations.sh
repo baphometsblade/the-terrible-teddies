@@ -9471,6 +9471,11 @@ BEGIN
   PERFORM set_config('request.jwt.claims',
     json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
 
+  IF (SELECT array_agg(id) FROM public.challenge_dealt('daily', '2027-01-01'))
+       IS DISTINCT FROM ARRAY['d6','d12','d7','d9'] THEN
+    RAISE EXCEPTION 'the daily deal does not match the client shuffle';
+  END IF;
+
   SELECT d.id INTO v_id
   FROM public.challenge_dealt('daily', pg_catalog.to_char(public.reward_utc_day(), 'YYYY-MM-DD')) d
   JOIN public.challenge_pool_row(d.id) p ON p.id = d.id
@@ -9518,6 +9523,32 @@ BEGIN
      OR NOT has_function_privilege('authenticated', 'public.claim_challenge(text)', 'EXECUTE')
      OR has_function_privilege('authenticated', 'public.reward_pay(uuid,integer,integer,integer,integer,integer)', 'EXECUTE') THEN
     RAISE EXCEPTION 'reward claim grants are wrong';
+  END IF;
+
+  -- A pool id that is not on today's board is refused even after a win.
+  SELECT p.id INTO v_id
+  FROM public.challenge_pool_row(NULL) p
+  WHERE p.period = 'daily'
+    AND NOT EXISTS (
+      SELECT 1 FROM public.challenge_dealt('daily', pg_catalog.to_char(public.reward_utc_day(), 'YYYY-MM-DD')) d
+      WHERE d.id = p.id
+    )
+  LIMIT 1;
+  v_claim := public.claim_challenge(v_id);
+  IF COALESCE(v_claim->>'reason', '') <> 'missing' THEN
+    RAISE EXCEPTION 'an undealt challenge paid: %', v_claim;
+  END IF;
+
+  -- Two claims of one key, the second a replay, and a legendary pack lands
+  -- on the receipt once.
+  INSERT INTO public.reward_claims (user_id, claim_key, legendary)
+  VALUES (v_a, 'ch:test:w3', 1)
+  ON CONFLICT DO NOTHING;
+  v_claim := public.reward_take(v_a, 'ch:once:w9', 0, 0, 0, 0, 1, 0, NULL, NULL);
+  v_again := public.reward_take(v_a, 'ch:once:w9', 0, 0, 0, 0, 1, 0, NULL, NULL);
+  IF COALESCE((v_claim->>'legendary')::integer, 0) <> 1
+     OR COALESCE((v_again->>'replay')::boolean, false) IS NOT TRUE THEN
+    RAISE EXCEPTION 'a legendary pack claim did not pay once: % %', v_claim, v_again;
   END IF;
 
   DELETE FROM public.reward_claims WHERE user_id = v_a;

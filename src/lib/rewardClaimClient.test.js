@@ -25,9 +25,11 @@ describe('reward claim client', () => {
     expect(rpc).toHaveBeenCalledWith('claim_challenge', { p_id: 'd1' });
   });
 
-  it('treats a missing answer as no receipt', async () => {
-    rpc.mockResolvedValue({ data: null, error: null });
-    await expect(claimChallengeOnServer('d1')).resolves.toBeNull();
+  it('treats a missing answer as unavailable and a refusal as final', async () => {
+    rpc.mockResolvedValue({ data: null, error: { code: 'PGRST202', message: 'Could not find the function' } });
+    await expect(claimChallengeOnServer('d1')).resolves.toEqual({ unavailable: true });
+    rpc.mockResolvedValue({ data: { ok: false, reason: 'short' }, error: null });
+    await expect(claimChallengeOnServer('d1')).resolves.toEqual({ ok: false, reason: 'short' });
     expect(serverPaid(null)).toBe(false);
     expect(serverPaid({ ok: true, coins: 0, replay: true })).toBe(true);
   });

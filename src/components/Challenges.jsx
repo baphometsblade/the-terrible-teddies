@@ -24,7 +24,8 @@ import { getTimeUntilReset } from '@/lib/resetTimer';
 import { ONE_MORE_FIGHT } from '@/lib/oneMoreLines';
 import HouseSpecials from './HouseSpecials';
 import { hasAuthSession } from '@/lib/coinGrants';
-import { claimChallengeOnServer, serverPaid } from '@/lib/rewardClaimClient';
+import { claimChallengeOnServer, serverPaid, serverUnavailable } from '@/lib/rewardClaimClient';
+import { rehydrateSave } from '@/lib/saveBinding';
 
 // Plain <button>s throughout, not the shadcn Button: its bg-primary is a
 // utility and would beat the btn-brass / btn-glass materials. Every button
@@ -384,17 +385,18 @@ const Challenges = ({ onClose, onFight }) => {
     if (progress < challenge.target) return;
 
     if (hasAuthSession()) {
-      const receipt = await claimChallengeOnServer(challenge.id, useGameStore.getState().ownerUserId);
+      const owner = useGameStore.getState().ownerUserId;
+      const receipt = await claimChallengeOnServer(challenge.id, owner);
+      rehydrateSave();
+      if (owner && useGameStore.getState().ownerUserId && useGameStore.getState().ownerUserId !== owner) return;
       if (serverPaid(receipt)) {
-        const already = useGameStore.getState().claimedChallenges.includes(challenge.id);
-        if (!already && !claimChallenge(challenge.id)) return;
         useGameStore.getState().applyServerReward(receipt);
         celebrate({ particleCount: 80, spread: 70, origin: { y: 0.7 } });
         showFloat(challenge.id, [challenge.reward]);
         setAnnouncement(`${challenge.name} claimed: ${rewardLabel(challenge.reward.type, challenge.reward.amount)}.`);
         return;
       }
-      if (receipt && receipt.ok === false) return;
+      if (!serverUnavailable(receipt)) return;
     }
 
     // Claim first — claimChallenge is atomic and idempotent in the store, so a
@@ -475,16 +477,18 @@ const Challenges = ({ onClose, onFight }) => {
     const bonus = BONUS[tab];
     if (!bonus.allDone) return;
     if (hasAuthSession()) {
-      const receipt = await claimChallengeOnServer(bonus.key, useGameStore.getState().ownerUserId);
+      const owner = useGameStore.getState().ownerUserId;
+      const receipt = await claimChallengeOnServer(bonus.key, owner);
+      rehydrateSave();
+      if (owner && useGameStore.getState().ownerUserId && useGameStore.getState().ownerUserId !== owner) return;
       if (serverPaid(receipt)) {
-        if (!claimChallenge(bonus.key)) return;
         useGameStore.getState().applyServerReward(receipt);
         celebrate({ particleCount: 120, spread: 80, origin: { y: 0.6 }, colors: ['#fbbf24', '#a855f7', '#34d399'] });
         showFloat(bonus.key, [{ type: 'gems', amount: bonus.gems }, { type: 'coins', amount: bonus.coins }]);
         setAnnouncement(`Bonus claimed: ${rewardLabel('gems', bonus.gems)} and ${rewardLabel('coins', bonus.coins)}.`);
         return;
       }
-      if (receipt && receipt.ok === false) return;
+      if (!serverUnavailable(receipt)) return;
     }
     // Claim first — atomic and idempotent, so a double-click can't double-grant.
     if (!claimChallenge(bonus.key)) return;
