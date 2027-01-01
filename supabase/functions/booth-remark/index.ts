@@ -14,6 +14,7 @@ import {
   readRemarkRequest,
   remarkFromModel,
 } from "./boothGuard.js";
+import { BODY_LIMIT, readJsonBody } from "../_shared/readBody.js";
 
 const url = Deno.env.get("SUPABASE_URL") ?? "";
 const anon = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -57,11 +58,9 @@ serve(async (req) => {
   lastCall.set(user, now);
 
   let payload: unknown = {};
-  try {
-    payload = await req.json();
-  } catch {
-    payload = {};
-  }
+  const parsed = await readJsonBody(req, BODY_LIMIT.booth);
+  if (parsed.ok) payload = parsed.value;
+  else if (parsed.reason === "too_large") return json({ line: null }, 200, headers);
   const asked = readRemarkRequest(payload);
 
   const controller = new AbortController();

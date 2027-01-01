@@ -464,7 +464,7 @@ describe('the webhook function uses this decision layer', () => {
 
   it('refuses an unconfigured deployment before it reads a single byte of the post', () => {
     const ready = code.indexOf('webhookConfigProblem(');
-    const read = code.indexOf('req.text()');
+    const read = code.indexOf('readTextBody(');
     expect(ready).toBeGreaterThan(-1);
     expect(ready).toBeLessThan(read);
     // Production is what DENO_ENV says, and the refusal is the same plain 500.

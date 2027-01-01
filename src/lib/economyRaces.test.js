@@ -121,6 +121,16 @@ describe('pack and gem races', () => {
     expect(spendSql).toMatch(/ADD COLUMN IF NOT EXISTS pity INTEGER/);
   });
 
+  it('counts a rolling day of pack opens under one lock per account', () => {
+    const pack = latestFunction('settle_pack_open').body;
+    const lockAt = pack.indexOf("hashtext('pack-day:' || v_uid::text)");
+    const countAt = pack.indexOf("INTERVAL '24 hours'");
+    const insertAt = pack.indexOf('INSERT INTO public.pack_receipts');
+    expect(lockAt).toBeGreaterThan(-1);
+    expect(countAt).toBeGreaterThan(lockAt);
+    expect(insertAt).toBeGreaterThan(countAt);
+  });
+
   it('gives every pack open its own nonce and does not apply one twice', () => {
     expect(storeSql).toMatch(/pack-\$\{Date\.now\(\)\.toString\(36\)\}-\$\{Math\.random\(\)/);
     expect(storeSql).toMatch(/appliedPackNonces/);

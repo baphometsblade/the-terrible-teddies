@@ -98,6 +98,7 @@ describe('ccbill-checkout wires the same guards as the Stripe checkout', () => {
   const source = readFileSync(INDEX_TS, 'utf8');
 
   it('verifies the JWT, rate-limits on the buyer token, and looks the bundle up itself', () => {
+    expect(source).toMatch(/ccbillCheckoutRefusal\(Deno\.env\.get\("PAYMENT_PROVIDER"\)\)/);
     expect(source).toMatch(/auth\.getUser\(/);
     expect(source).toMatch(/rpc\("check_rate_limit",\s*\{\s*p_action_type:\s*"checkout",?\s*\}/);
     const lookup = source.indexOf('lookupBundle(');

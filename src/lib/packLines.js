@@ -68,6 +68,7 @@ export const opensCapRule = () => `You’ve used today’s ${EARNED_OPENS_PER_DA
 export const opensCapBack = (resetIn) => `More at midnight, in ${resetIn}. Your packs keep.`;
 export const opensCapSkip = (gems) => `Instant open lifts the limit: ${gems} gems, once, in the Shop.`;
 export const opensCapAfter = (resetIn) => `That was today’s last open. More at midnight, in ${resetIn}.`;
+export const opensPaceLine = () => 'The house is rolling packs too fast. Give it a moment.';
 export const OPENS_CAP_TITLE_MAX = 28;
 export const OPENS_CAP_LINE_MAX = 64;
 

@@ -1,6 +1,7 @@
 // Shared fight slip. The preview is a wink. The deck never leaves the game.
 
 import { renderSlipPage } from '../src/lib/social/slipPage.js';
+import { visitorMayLook } from './sharePace.js';
 
 const DEFAULT_URL = 'https://wqdrbywcktxgytkyqcco.supabase.co';
 const DEFAULT_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndxZHJieXdja3R4Z3l0a3lxY2NvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5NDk4ODEsImV4cCI6MjEwOTUyNTg4MX0.lAlqB-vxgoIlC3U2wl3T8f_M7Jf3Y7nAqTmCh2Aw8Zw';
@@ -49,6 +50,7 @@ async function publicReplay(id) {
     });
     if (!response.ok) return '';
     const data = await response.json();
+    if (data && data.error === 'slow') return null;
     return data && data.ok && typeof data.code === 'string' ? data.code : '';
   } catch {
     return '';
@@ -57,13 +59,18 @@ async function publicReplay(id) {
 
 export default async function handler(req, res) {
   const id = String((req.query && req.query.id) || '');
-  const [found, replay] = await Promise.all([
+  const allowed = visitorMayLook(req);
+  const [found, replayAnswer] = await Promise.all([
     // A slip that cannot reach the server still renders a safe page.
-    preview(id).catch(() => null),
-    publicReplay(id),
+    // A visitor past the pace gets that same page, not a missing link.
+    allowed ? preview(id).catch(() => null) : Promise.resolve(null),
+    allowed ? publicReplay(id) : Promise.resolve(null),
   ]);
+  // A paced tape lookup is not a night with no tape. Ask once more.
+  const replay = replayAnswer === null && allowed ? await publicReplay(id) : replayAnswer;
+  const tape = typeof replay === 'string' ? replay : '';
   // A night somebody shared can still be watched when its slip is gone.
-  const gone = Boolean(found?.gone) && !replay;
+  const gone = Boolean(found?.gone) && !tape;
   const html = renderSlipPage({
     id,
     name: found?.username,
@@ -71,12 +78,13 @@ export default async function handler(req, res) {
     won: found?.won,
     tier: found?.tier,
     taunt: found?.taunt,
-    replay,
+    replay: tape,
     gone,
   });
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   // A page with no names on it, because the database did not say, is not kept long.
-  res.setHeader('Cache-Control', `public, max-age=${found ? 60 : 10}`);
+  // A tape lookup that was only paced is the same: the watch link may be there next time.
+  res.setHeader('Cache-Control', `public, max-age=${found && replay !== null ? 60 : 10}`);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.status(gone ? 404 : 200).send(html);
 }

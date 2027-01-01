@@ -122,7 +122,7 @@ describe('requestPackRoll', () => {
     await pass(0);
     asked[0].resolve({ data: null, error: { message: 'slow down', code: 'PT429' }, status: 429 });
     await pass(0);
-    expect(refused.answer).toBeNull();
+    expect(refused.answer).toEqual({ refused: 'slow' });
 
     const dropped = roll();
     await pass(0);

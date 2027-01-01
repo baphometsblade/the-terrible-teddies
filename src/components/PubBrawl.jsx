@@ -603,6 +603,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
         if (!current) return;
         if (found?.ok && found.name) setHost({ name: safeName(found.name, 'A rival'), rule: houseRuleById(found.rules?.id) });
         else if (found?.error === 'missing') say('code', ACCEPT_REFUSED.missing);
+        else if (found?.error === 'slow') say('code', ACCEPT_REFUSED.slow);
       });
     }, 350);
     return () => {

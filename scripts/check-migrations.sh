@@ -9097,6 +9097,343 @@ DELETE FROM auth.users WHERE id IN ('$BR_A', '$BR_B');
 SQL
 echo "    ok   a join sent during an invite's opening waited and found the match"
 
+echo "==> House Specials and throw-downs pay from the server, once"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_a UUID := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+  v_b UUID := 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2';
+  v_board JSONB;
+  v_claim JSONB;
+  v_again JSONB;
+  v_post JSONB;
+  v_sit JSONB;
+  v_sit2 JSONB;
+  v_coins INTEGER;
+  v_id TEXT;
+  v_denied BOOLEAN := false;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_a), (v_b) ON CONFLICT DO NOTHING;
+  INSERT INTO public.players (user_id, coins) VALUES (v_a, 0), (v_b, 0)
+    ON CONFLICT (user_id) DO UPDATE SET coins = 0;
+
+  -- Client roles cannot read the new tables.
+  BEGIN
+    SET LOCAL ROLE authenticated;
+    PERFORM 1 FROM public.house_special_claims;
+    RESET ROLE;
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_denied := true;
+    RESET ROLE;
+  END;
+  IF NOT v_denied THEN
+    RAISE EXCEPTION 'authenticated can read house_special_claims';
+  END IF;
+
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+
+  INSERT INTO public.reward_tickets (user_id, kind, redeemed_at, won, counted, proof_hash, deal)
+  VALUES
+    (v_a, 'house', pg_catalog.now(), true, true, 'aa', '{"modifier":"last-call"}'::jsonb),
+    (v_a, 'house', pg_catalog.now(), true, true, 'bb', '{"modifier":null}'::jsonb),
+    (v_a, 'house', pg_catalog.now(), false, true, 'cc', '{}'::jsonb),
+    (v_a, 'ladder', pg_catalog.now(), true, false, 'dd', '{}'::jsonb),
+    (v_a, 'practice', pg_catalog.now(), true, true, 'ee', '{}'::jsonb);
+
+  v_board := public.house_specials_board();
+  IF COALESCE(v_board->>'ok', '') <> 'true' OR jsonb_array_length(v_board->'rows') <> 3 THEN
+    RAISE EXCEPTION 'board: %', v_board;
+  END IF;
+
+  -- A special that is not on this week's board cannot be claimed.
+  v_claim := public.claim_house_special('not-a-job');
+  IF COALESCE(v_claim->>'ok', '') <> 'false' THEN
+    RAISE EXCEPTION 'unknown special paid: %', v_claim;
+  END IF;
+
+  -- Claim the first ready row, if the week's pick includes one this seed meets.
+  SELECT r->>'id' INTO v_id
+  FROM jsonb_array_elements(v_board->'rows') r
+  WHERE (r->>'progress')::int >= (r->>'target')::int
+  LIMIT 1;
+  IF v_id IS NOT NULL THEN
+    v_claim := public.claim_house_special(v_id);
+    IF COALESCE(v_claim->>'ok', '') <> 'true' OR COALESCE((v_claim->>'replay')::boolean, true) THEN
+      RAISE EXCEPTION 'first claim: %', v_claim;
+    END IF;
+    SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
+    IF v_coins <> (v_claim->>'coins')::int THEN
+      RAISE EXCEPTION 'claim did not credit players.coins (% vs %)', v_coins, v_claim->>'coins';
+    END IF;
+    v_again := public.claim_house_special(v_id);
+    IF COALESCE((v_again->>'replay')::boolean, false) IS NOT TRUE THEN
+      RAISE EXCEPTION 'second claim paid again: %', v_again;
+    END IF;
+    SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
+    IF v_coins <> (v_claim->>'coins')::int THEN
+      RAISE EXCEPTION 'replay changed the purse';
+    END IF;
+  END IF;
+
+  IF public.throw_deck_ok(ARRAY[1,2,3,4,5,6,7,8,9,28]) THEN
+    RAISE EXCEPTION 'a hole in the catalog was accepted';
+  END IF;
+  v_post := public.post_throw_down(ARRAY[1,2,3,4,5,6,7,8,9,10]);
+  IF COALESCE(v_post->>'ok', '') <> 'true' THEN
+    RAISE EXCEPTION 'post: %', v_post;
+  END IF;
+  v_sit := public.sit_throw_down(v_post->>'code');
+  IF COALESCE(v_sit->>'reason', '') <> 'self' THEN
+    RAISE EXCEPTION 'host sat own dare: %', v_sit;
+  END IF;
+
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_b::text, 'role', 'authenticated')::text, true);
+  v_sit := public.sit_throw_down(v_post->>'code');
+  IF COALESCE(v_sit->>'ok', '') <> 'true' OR (v_sit->>'coins')::int <> 40 THEN
+    RAISE EXCEPTION 'sit: %', v_sit;
+  END IF;
+  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_b;
+  IF v_coins <> 40 THEN
+    RAISE EXCEPTION 'sitter purse %', v_coins;
+  END IF;
+  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
+  -- Host may already hold a special's coins; the sit adds 25 once.
+  v_sit2 := public.sit_throw_down(v_post->>'code');
+  IF COALESCE((v_sit2->>'replay')::boolean, false) IS NOT TRUE OR (v_sit2->>'coins')::int <> 0 THEN
+    RAISE EXCEPTION 'sit replay: %', v_sit2;
+  END IF;
+  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_b;
+  IF v_coins <> 40 THEN
+    RAISE EXCEPTION 'sit replay paid again';
+  END IF;
+
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  v_claim := public.collect_throw_host_pay();
+  IF COALESCE(v_claim->>'ok', '') <> 'true' OR (v_claim->>'coins')::int <> 25 THEN
+    RAISE EXCEPTION 'host collect: %', v_claim;
+  END IF;
+  v_again := public.collect_throw_host_pay();
+  IF (v_again->>'coins')::int <> 25 THEN
+    RAISE EXCEPTION 'host collect hid unpaid coins: %', v_again;
+  END IF;
+  v_again := public.ack_throw_host_pay(ARRAY(SELECT jsonb_array_elements_text(v_claim->'sits')));
+  IF COALESCE(v_again->>'ok', '') <> 'true' OR (v_again->>'acked')::int <> 1 THEN
+    RAISE EXCEPTION 'host ack: %', v_again;
+  END IF;
+  v_again := public.collect_throw_host_pay();
+  IF (v_again->>'coins')::int <> 0 THEN
+    RAISE EXCEPTION 'host collect paid again: %', v_again;
+  END IF;
+
+  DELETE FROM public.throw_sits WHERE user_id IN (v_a, v_b);
+  DELETE FROM public.throw_downs WHERE user_id IN (v_a, v_b);
+  DELETE FROM public.house_special_claims WHERE user_id IN (v_a, v_b);
+  DELETE FROM public.reward_tickets WHERE user_id IN (v_a, v_b);
+  DELETE FROM public.players WHERE user_id IN (v_a, v_b);
+  DELETE FROM auth.users WHERE id IN (v_a, v_b);
+END $$;
+SQL
+echo "    ok   specials and throw-downs pay once and stay off the client roles"
+
+echo "==> Asserting the January 2027 security audit hardening"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_uid UUID := 'a7a7a7a7-a7a7-47a7-87a7-a7a7a7a7a7a7';
+  v_row JSONB;
+  v_i INTEGER;
+  v_denied BOOLEAN;
+BEGIN
+  IF has_table_privilege('anon', 'public.players', 'SELECT')
+     OR has_table_privilege('anon', 'public.purchases', 'SELECT')
+     OR has_table_privilege('anon', 'public.user_gems', 'SELECT') THEN
+    RAISE EXCEPTION 'anon still holds SELECT on a money or profile table';
+  END IF;
+  IF NOT has_table_privilege('authenticated', 'public.players', 'SELECT')
+     OR NOT has_table_privilege('authenticated', 'public.purchases', 'SELECT')
+     OR NOT has_table_privilege('authenticated', 'public.user_gems', 'SELECT') THEN
+    RAISE EXCEPTION 'authenticated lost own-row SELECT on a money or profile table';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_policies
+     WHERE schemaname = 'public' AND tablename = 'player_saves'
+       AND policyname IN ('player_saves_insert_own', 'player_saves_update_own', 'player_saves_delete_own')
+  ) THEN
+    RAISE EXCEPTION 'player_saves still has a client write policy';
+  END IF;
+  IF has_table_privilege('authenticated', 'public.player_saves', 'INSERT')
+     OR has_table_privilege('authenticated', 'public.player_saves', 'UPDATE')
+     OR has_table_privilege('anon', 'public.player_saves', 'SELECT') THEN
+    RAISE EXCEPTION 'player_saves grants drifted';
+  END IF;
+  INSERT INTO auth.users (id) VALUES (v_uid) ON CONFLICT DO NOTHING;
+  IF NOT public.pvp_rate(v_uid, 'pvp_invite_read') THEN
+    RAISE EXCEPTION 'pvp_rate does not know invite lookups';
+  END IF;
+  IF public.pvp_rate(v_uid, 'pvp_invite_scan') THEN
+    RAISE EXCEPTION 'pvp_rate accepted an unknown invite action';
+  END IF;
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_uid::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  FOR v_i IN 1..30 LOOP
+    -- The minute pace is 30; clear it so this loop measures the day cap.
+    RESET ROLE;
+    DELETE FROM public.rate_limits WHERE user_id = v_uid AND action_type = 'pack_open';
+    PERFORM set_config('request.jwt.claims',
+      json_build_object('sub', v_uid::text, 'role', 'authenticated')::text, true);
+    EXECUTE 'SET LOCAL ROLE authenticated';
+    v_row := public.settle_pack_open('audit-cap-' || v_i, 'regular');
+    IF jsonb_array_length(v_row->'card_ids') <> 5 THEN
+      RAISE EXCEPTION 'audit pack % rolled %', v_i, v_row;
+    END IF;
+  END LOOP;
+  -- A replay of a nonce already rolled still answers after the window is full.
+  v_row := public.settle_pack_open('audit-cap-1', 'regular');
+  IF (v_row->>'replay')::boolean IS NOT TRUE THEN
+    RAISE EXCEPTION 'a full window refused a replay: %', v_row;
+  END IF;
+  RESET ROLE;
+  DELETE FROM public.rate_limits WHERE user_id = v_uid AND action_type = 'pack_open';
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_uid::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_denied := FALSE;
+  BEGIN
+    PERFORM public.settle_pack_open('audit-cap-31', 'regular');
+  EXCEPTION WHEN SQLSTATE 'PT429' THEN
+    v_denied := TRUE;
+  END;
+  IF NOT v_denied THEN
+    RAISE EXCEPTION 'the 31st pack in a rolling day was rolled';
+  END IF;
+  RESET ROLE;
+
+  INSERT INTO public.convenience_unlocks (user_id, instant_open)
+  VALUES (v_uid, TRUE)
+  ON CONFLICT (user_id) DO UPDATE SET instant_open = TRUE;
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_uid::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_row := public.settle_pack_open('audit-cap-instant', 'regular');
+  RESET ROLE;
+  IF jsonb_array_length(v_row->'card_ids') <> 5 THEN
+    RAISE EXCEPTION 'Instant Open did not lift the rolling pack cap: %', v_row;
+  END IF;
+
+  DELETE FROM auth.users WHERE id = v_uid;
+  RAISE NOTICE 'security audit hardening assertions passed';
+END $$;
+SQL
+
+echo "==> Asserting dare, slip and replay lookups are paced"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_uid UUID := 'b8b8b8b8-b8b8-48b8-88b8-b8b8b8b8b8b8';
+  v_i INTEGER;
+  v_out JSONB;
+BEGIN
+  IF has_function_privilege('anon', 'public.lookup_allowed(text)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.lookup_allowed(text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'lookup_allowed is callable by a client';
+  END IF;
+  IF pg_get_functiondef('public.challenge_preview(text)'::regprocedure) NOT LIKE '%lookup_allowed%'
+     OR pg_get_functiondef('public.slip_preview(uuid)'::regprocedure) NOT LIKE '%lookup_allowed%'
+     OR pg_get_functiondef('public.replay_slip(uuid)'::regprocedure) NOT LIKE '%lookup_allowed%'
+     OR pg_get_functiondef('public.replay_open(uuid,text)'::regprocedure) NOT LIKE '%lookup_allowed%' THEN
+    RAISE EXCEPTION 'a public code lookup is not paced';
+  END IF;
+
+  -- No request headers: the migration check itself, and it must still look up.
+  PERFORM set_config('request.headers', '', true);
+  IF NOT public.lookup_allowed('lookup_dare') THEN
+    RAISE EXCEPTION 'a lookup with no request headers was refused';
+  END IF;
+  IF public.lookup_allowed('lookup_scan') THEN
+    RAISE EXCEPTION 'lookup_allowed accepted an unknown action';
+  END IF;
+
+  DELETE FROM public.rate_limits WHERE action_type LIKE 'lookup_%';
+  PERFORM set_config('request.headers', '{"cf-connecting-ip":"203.0.113.40"}', true);
+  FOR v_i IN 1..600 LOOP
+    IF NOT public.lookup_allowed('lookup_dare') THEN
+      RAISE EXCEPTION 'anon dare lookup % was refused early', v_i;
+    END IF;
+  END LOOP;
+  IF public.lookup_allowed('lookup_dare') THEN
+    RAISE EXCEPTION 'the 601st anon dare lookup was allowed';
+  END IF;
+  BEGIN
+    PERFORM public.challenge_preview('aaaaaaaaaa');
+    RAISE EXCEPTION 'a paced dare preview still answered';
+  EXCEPTION
+    WHEN SQLSTATE 'PT429' THEN NULL;
+  END;
+
+  PERFORM set_config('request.headers', '{"cf-connecting-ip":"203.0.113.41"}', true);
+  IF NOT public.lookup_allowed('lookup_dare') THEN
+    RAISE EXCEPTION 'another address inherited a full lookup bucket';
+  END IF;
+
+  PERFORM set_config('request.headers', '{"cf-connecting-ip":"203.0.113.42"}', true);
+  FOR v_i IN 1..600 LOOP
+    IF NOT public.lookup_allowed('lookup_replay') THEN
+      RAISE EXCEPTION 'anon replay lookup % was refused early', v_i;
+    END IF;
+  END LOOP;
+  v_out := public.replay_open(NULL, 'abcdefghijkl');
+  IF v_out->>'error' IS DISTINCT FROM 'slow' THEN
+    RAISE EXCEPTION 'a paced replay open answered %', v_out;
+  END IF;
+  FOR v_i IN 1..600 LOOP
+    IF NOT public.lookup_allowed('lookup_tape') THEN
+      RAISE EXCEPTION 'anon tape lookup % was refused early', v_i;
+    END IF;
+  END LOOP;
+  v_out := public.replay_slip('cccccccc-cccc-4ccc-8ccc-ccccccccccc1');
+  IF v_out->>'error' IS DISTINCT FROM 'slow' THEN
+    RAISE EXCEPTION 'a paced replay slip answered %', v_out;
+  END IF;
+
+  INSERT INTO auth.users (id) VALUES (v_uid) ON CONFLICT DO NOTHING;
+  PERFORM set_config('request.headers', '{"cf-connecting-ip":"203.0.113.43"}', true);
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_uid::text, 'role', 'authenticated')::text, true);
+  FOR v_i IN 1..30 LOOP
+    IF NOT public.lookup_allowed('lookup_slip') THEN
+      RAISE EXCEPTION 'signed-in slip lookup % was refused early', v_i;
+    END IF;
+  END LOOP;
+  IF public.lookup_allowed('lookup_slip') THEN
+    RAISE EXCEPTION 'the 31st signed-in slip lookup was allowed';
+  END IF;
+  BEGIN
+    PERFORM public.slip_preview('cccccccc-cccc-4ccc-8ccc-ccccccccccc1');
+    RAISE EXCEPTION 'a paced slip preview still answered';
+  EXCEPTION
+    WHEN SQLSTATE 'PT429' THEN NULL;
+  END;
+
+  IF has_function_privilege('anon', 'public.lookup_visitor(text,text)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.lookup_visitor(text,text)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.replay_open_as(uuid,uuid,text)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.replay_open_as(uuid,uuid,text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'a visitor lookup or a service open is callable by a client';
+  END IF;
+  IF NOT public.lookup_visitor('203.0.113.90', 'lookup_dare') THEN
+    RAISE EXCEPTION 'a visitor lookup was refused on the first ask';
+  END IF;
+
+  DELETE FROM public.rate_limits WHERE user_id = v_uid OR action_type LIKE 'lookup_%';
+  DELETE FROM auth.users WHERE id = v_uid;
+  RAISE NOTICE 'lookup pace assertions passed';
+END $$;
+SQL
+
 echo "==> Migrations apply cleanly and the security properties hold"
 
 # Every card the client can roll has a catalog row. A future set that is

@@ -22,6 +22,7 @@ import { SCRIM_PAD } from '@/lib/safeArea';
 import { Medallion, DialogClose } from '@/components/ui/game-chrome';
 import { getTimeUntilReset } from '@/lib/resetTimer';
 import { ONE_MORE_FIGHT } from '@/lib/oneMoreLines';
+import HouseSpecials from './HouseSpecials';
 
 // Plain <button>s throughout, not the shadcn Button: its bg-primary is a
 // utility and would beat the btn-brass / btn-glass materials. Every button
@@ -526,6 +527,8 @@ const Challenges = ({ onClose, onFight }) => {
             />
           </div>
         </div>
+
+        <HouseSpecials />
 
         {/* Reset Timer */}
         <div className="relative flex items-center gap-3 px-4 pt-4 pb-1 sm:px-6">
