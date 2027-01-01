@@ -2424,9 +2424,8 @@ describe('the recording of a fight that was never finished', () => {
     await act(() => new Promise((resolve) => { setTimeout(resolve, 700); }));
     await act(async () => { button('End Turn').click(); });
   };
-  // A recording is sent only when both decks are cards a player can own, as a
-  // brawl's saved deck and a Nightly's crew are. Chuck's goons are not, so he
-  // is given such a crew here.
+  // A locked deal keeps the house engine's log. A fight the board dealt keeps
+  // the tables that were shown, Chuck's regulars included.
   beforeEach(() => {
     fixedCrew.cards = ALL_CARDS.filter((card) => card.type === 'action').slice(0, 8)
       .map((card, idx) => ({ ...card, instanceId: `o-${card.id}-${idx}` }));
@@ -2503,8 +2502,9 @@ describe('the recording of a fight that was never finished', () => {
     await renderBoard({ onBackToMenu: () => {} });
     await concede();
     expect(tapes).toHaveLength(1);
-    // Two hands kept, and none of the turn the first fight ended.
-    expect(tapes[0].intents).toHaveLength(2);
+    expect(tapes[0].walk).toBe('house');
+    expect(tapes[0].board).toBe(1);
+    expect(tapes[0].actions.some((row) => row.t === 'concede' || row.t === 'end')).toBe(true);
   });
 });
 
@@ -2559,6 +2559,22 @@ describe('a house fight the board dealt itself', () => {
     expect(ledger.refused).toHaveLength(1);
     await concede();
     expect(ledger.booked).toHaveLength(1);
+  });
+
+  it('keeps a night whose health and Chuck regulars match the table', async () => {
+    await renderBoard({ onBackToMenu: () => {} });
+    await concede();
+    expect(tapes).toHaveLength(1);
+    expect(tapes[0].walk).toBe('house');
+    expect(tapes[0].board).toBe(1);
+    const { playLog } = await import('@/lib/replay/codec');
+    const played = playLog(tapes[0]);
+    expect(played.ok, played.error).toBe(true);
+    expect(played.winner).toBe('opponent');
+    expect(played.frames[0].seats.b.field.map((card) => card.instanceId))
+      .toEqual(tapes[0].open.foeField.map((row) => row.i));
+    expect(played.frames[0].seats.b.field.every((card) => card.id != null)).toBe(true);
+    expect(played.frames.at(-1).seats.a.health).toBe(0);
   });
 });
 

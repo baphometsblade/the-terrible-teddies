@@ -1716,7 +1716,12 @@ keep it), the seed, the locked deal and `fight.actions`. Playback walks
 walk (whether it plays, its hash, who won), which is all the `replay` function
 asks for, and `filmHouseLog` (`src/lib/replay/houseFilm.js`, the page only) is the
 same walk with one picture for each event, from the table that event carries, so
-Chuck's turn is watched a card and a swing at a time. Its words are `tellBack` in
+Chuck's turn is watched a card and a swing at a time. A house, practice or
+nightly fight the board dealt itself keeps the tables that were shown
+(`boardTape.js`, `board: 1` on the same house walk): Chuck's regulars are not
+cards a player can own, so compiling those notes onto the Pub Brawl engine
+kept nothing. The walk reads the stored tables and does not deal the fight
+again. Its words are `tellBack` in
 `fightStory.js`: both seats by name, since whoever watches may be neither.
 **codec.js must not import either**, because the function bundles it.
 `houseFilm.test.js` walks 300 seeded fights on both house engines and holds the

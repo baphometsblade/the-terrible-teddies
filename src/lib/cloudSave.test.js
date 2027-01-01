@@ -1991,30 +1991,30 @@ describe('two saves that did not match: what the kept one takes over', () => {
   // The season can turn under a tab nobody has brought back to the menu, so
   // either save may still be stamped with the last one.
   it('a save from last season is brought up to today first: the new season\'s Premium Pass is not left behind', async () => {
-    vi.setSystemTime(new Date('2026-11-02T12:00:00Z')); // Season 3
-    useGameStore.setState({ ownerUserId: A, level: 2, seasonKey: 'season-2' });
+    const season = getCurrentSeason().key;
+    const lastSeason = getSeason(getCurrentSeason().number - 1).key;
+    useGameStore.setState({ ownerUserId: A, level: 2, seasonKey: lastSeason });
     await signIn(A);
     stopCloudSync();
     server.write(A, played({ level: 4, totalBattles: 1, hasBattlePassPremium: true, seasonXP: 40 }));
-    useGameStore.setState({ level: 20, totalBattles: 200, seasonKey: 'season-2', hasBattlePassPremium: false });
+    useGameStore.setState({ level: 20, totalBattles: 200, seasonKey: lastSeason, hasBattlePassPremium: false });
     expect((await signIn(A)).out).toBe('pushed');
     for (const save of [get(), server.rows.get(A).save]) {
-      expect(save).toMatchObject({ level: 20, seasonKey: 'season-3', hasBattlePassPremium: true });
+      expect(save).toMatchObject({ level: 20, seasonKey: season, hasBattlePassPremium: true });
     }
   });
 
   it('nor are the cards last season still owed the other save', async () => {
-    vi.setSystemTime(new Date('2026-11-02T12:00:00Z')); // Season 3
     const owedCard = BATTLE_PASS_REWARDS.find((row) => row.premium?.type === 'card');
     const id = owedCard.premium.cardId;
-    const lastSeason = { seasonKey: 'season-2', seasonXP: owedCard.xpRequired, hasBattlePassPremium: true };
+    const lastSeason = { seasonKey: getSeason(getCurrentSeason().number - 1).key, seasonXP: owedCard.xpRequired, hasBattlePassPremium: true };
     useGameStore.setState({ ownerUserId: A, level: 2 });
     await signIn(A);
     stopCloudSync();
     server.write(A, played({ level: 4, totalBattles: 1, ...lastSeason }));
     useGameStore.setState({ level: 20, totalBattles: 200, coins: 640 });
     expect((await signIn(A)).out).toBe('pushed');
-    expect(get()).toMatchObject({ seasonKey: 'season-3', hasBattlePassPremium: false, coins: 640 });
+    expect(get()).toMatchObject({ seasonKey: getCurrentSeason().key, hasBattlePassPremium: false, coins: 640 });
     expect(get().ownedCards).toContain(id);
 
     // And the other way round.

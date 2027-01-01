@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { takeOver } from './saveMerge';
 import { cloudPayload } from './saveBinding';
 import { BATTLE_PASS_REWARDS } from './battlePass';
@@ -17,6 +17,10 @@ const save = (over = {}) => cloudPayload(normalizeSave({ seasonKey: SEASON, seas
 const tile = (track, type) => BATTLE_PASS_REWARDS.find((row) => row[track].type === type);
 const starters = (...more) => [...STARTERS, ...more];
 
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
+});
 afterEach(() => vi.useRealTimers());
 
 describe('what the kept save takes over', () => {

@@ -53,6 +53,12 @@ vi.mock('../_shared/sentry.ts', () => ({ captureEdgeError: () => {} }));
 const { world } = fake;
 const STARTERS = [1, 6, 30, 40, 9, 8, 7, 41, 13, 11];
 const HOUSE = { op: 'issue', kind: 'house', player_ids: STARTERS, difficulty: 'easy', rule: 'standard', nightly: null };
+const tonight = () => {
+  const now = new Date();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${now.getFullYear()}-${m}-${d}`;
+};
 const FIRST = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
 const SECOND = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc2';
 const LADDER = { op: 'issue', kind: 'ladder', player_ids: STARTERS, match_id: FIRST };
@@ -81,7 +87,7 @@ describe('a fight asked for within 15 seconds of another', () => {
   // A Nightly opened straight after a house fight was dealt that fight, with a
   // plain crew and none of the night's rule.
   it.each([
-    ['the Nightly', { nightly: new Date().toISOString().slice(0, 10) }, (deal) => expect(deal).toMatchObject({ nightly: new Date().toISOString().slice(0, 10), modifier: expect.any(String) })],
+    ['the Nightly', { nightly: tonight() }, (deal) => expect(deal).toMatchObject({ nightly: tonight(), modifier: expect.any(String) })],
     ['another difficulty', { difficulty: 'hard' }, (deal) => expect(deal.difficulty).toBe('hard')],
     ['another house rule', { rule: 'openBar' }, (deal) => expect(deal.rule).toBe('openBar')],
     ['another deck', { player_ids: STARTERS.slice(1) }, (deal) => expect(deal.player_ids).toEqual(STARTERS.slice(1))],
