@@ -4,8 +4,9 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.104.1";
 // one-per-account refusal, and the open-checkout hold. See checkoutGuards.js.
 import {
   resolveOrigin, lookupBundle, isOnePerAccount, onePerAccountRefusal,
-  checkoutExpiry, holdDecision, HOLD_ACTION, claimOutcome,
+  checkoutExpiry, holdDecision, HOLD_ACTION, claimOutcome, ccbillCheckoutRefusal,
 } from "../create-checkout-session/checkoutGuards.js";
+import { BODY_LIMIT, readJsonBody } from "../_shared/readBody.js";
 import { flexFormPaymentLink } from "./flexforms.js";
 
 // The account's open one-per-account checkout (checkout_holds) is read and
@@ -60,6 +61,14 @@ serve(async (req) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  // The CCBill till is shut unless the project secret PAYMENT_PROVIDER says
+  // "ccbill". Asked before the sign-in check, the rate limit and every
+  // FlexForm signature, so a shut shop answers everyone the same way.
+  const closed = ccbillCheckoutRefusal(Deno.env.get("PAYMENT_PROVIDER"));
+  if (closed) {
+    return json({ error: closed.error }, closed.status, corsHeaders);
+  }
+
   try {
     const authHeader = req.headers.get("Authorization");
     if (!authHeader?.startsWith("Bearer ")) {
@@ -86,7 +95,11 @@ serve(async (req) => {
       return json({ error: "Too many requests. Please wait a minute." }, 429, corsHeaders);
     }
 
-    const { bundle_id } = await req.json();
+    const parsed = await readJsonBody(req, BODY_LIMIT.checkout);
+    if (!parsed.ok || !parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) {
+      return json({ error: "Invalid bundle ID" }, 400, corsHeaders);
+    }
+    const { bundle_id } = parsed.value as { bundle_id?: unknown };
     const bundle = lookupBundle(GEM_BUNDLES, bundle_id);
     if (!bundle) {
       return json({ error: "Invalid bundle ID" }, 400, corsHeaders);

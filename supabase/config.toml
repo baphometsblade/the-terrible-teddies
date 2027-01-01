@@ -30,6 +30,14 @@ port = 54323
 [functions.stripe-webhook]
 verify_jwt = false
 
+# Checkout is a signed-in player asking for a payment link. The gateway
+# JWT check stays on; the handler checks the session again.
+[functions.create-checkout-session]
+verify_jwt = true
+
+[functions.ccbill-checkout]
+verify_jwt = true
+
 # CCBill posts NewSaleSuccess / Refund / Chargeback / Void with its own digest,
 # not a Supabase JWT. The handler checks that digest (and CCBILL_WEBHOOK_IPS
 # when set). The gateway JWT check would 401 every post before it ran.

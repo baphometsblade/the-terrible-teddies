@@ -284,6 +284,7 @@ describe('ReplayPlayer modal accessibility and resilience', () => {
     ['auth', 'Could not reach the bar for that tape. Try again in a moment.'],
     [undefined, 'Could not reach the bar for that tape. Try again in a moment.'],
     ['missing', 'That night is gone, or it is not shared any more.'],
+    ['slow', 'The bar is busy. Try that tape again in a moment.'],
     ['private', 'That night is not yours to watch.'],
     ['incompatible', 'This night was dealt by an older engine. It will not play back.'],
   ])('says what went wrong with a tape that would not load: %s', async (error, line) => {

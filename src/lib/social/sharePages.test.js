@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import duel from '../../../api/duel.js';
 import slip from '../../../api/slip.js';
+import { resetSharePace } from '../../../api/sharePace.js';
 
 // The two functions behind a shared link, called as the host calls them, with
 // the database's answers stubbed. They live in api/, where a test file would
@@ -36,6 +37,7 @@ describe('the pages a shared link opens', () => {
   let waits;
 
   beforeEach(() => {
+    resetSharePace();
     waits = [];
     vi.stubGlobal('fetch', vi.fn());
     vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
@@ -83,6 +85,7 @@ describe('the pages a shared link opens', () => {
 
     it.each([
       ['refuses', async () => answer({ message: 'no' }, 503)],
+      ['paces the lookup', async () => answer({ message: 'slow down' }, 429)],
       ['cannot be reached', async () => { throw new TypeError('fetch failed'); }],
       ['answers something else', async () => answer({ hello: 'there' })],
     ])('a database that %s is not a link that is gone', async (_name, reply) => {
@@ -114,6 +117,21 @@ describe('the pages a shared link opens', () => {
       expect(page.html.match(/<a\b[^>]*>/g)).toEqual(['<a href="/" rel="noreferrer">']);
       expect(page.html).toMatch(/<h1>No (deck|slip) at this link<\/h1>/);
       expect(page.html).toMatch(/og:title" content="No (deck|slip) at this link"/);
+    });
+
+    it('a paced tape lookup is asked again, and the watch link stays', async () => {
+      let tapes = 0;
+      fetch.mockImplementation(async (url) => {
+        if (String(url).endsWith('/replay_slip')) {
+          tapes += 1;
+          return tapes === 1 ? answer({ ok: false, error: 'slow' }) : answer({ ok: true, code: 'abc123def456' });
+        }
+        return answer([{ username: 'Ada', rival_name: 'Mo', won: true, tier: 'Barfly', taunt: null }]);
+      });
+      const page = await open(slip, { id: ID });
+      expect(tapes).toBe(2);
+      expect(page.status).toBe(200);
+      expect(page.html).toContain('/?replay=abc123def456');
     });
 
     it('a night somebody shared is still offered when its slip is gone', async () => {

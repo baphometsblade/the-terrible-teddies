@@ -235,3 +235,16 @@ export function stripeCheckoutRefusal(provider) {
   if (typeof provider === 'string' && provider.trim().toLowerCase() === 'stripe') return null;
   return { status: 503, error: 'Gem shop opening soon' };
 }
+
+/**
+ * The refusal for a CCBill checkout while the project does not sell through
+ * CCBill, or null when that till is open. Same words as the Stripe gate, so
+ * a shut shop answers everyone the same way.
+ *
+ * @param {string|null|undefined} provider the PAYMENT_PROVIDER project secret
+ * @returns {{ status: 503, error: string } | null}
+ */
+export function ccbillCheckoutRefusal(provider) {
+  if (typeof provider === 'string' && provider.trim().toLowerCase() === 'ccbill') return null;
+  return { status: 503, error: 'Gem shop opening soon' };
+}

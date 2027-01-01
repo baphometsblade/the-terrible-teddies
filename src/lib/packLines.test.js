@@ -3,7 +3,7 @@ import {
   PACK_REVEAL_NEW, PACK_REVEAL_DUPES, PACK_REVEAL_MAX_CHARS,
   pickIndex, pickRevealLines, freshLine, dupesLine, bonusLine, streakLine,
   OPENS_CAP_TITLE, OPENS_CAP_TITLE_MAX, OPENS_CAP_LINE_MAX,
-  opensCapRule, opensCapBack, opensCapSkip, opensCapAfter,
+  opensCapRule, opensCapBack, opensCapSkip, opensCapAfter, opensPaceLine,
   nightlySource, NIGHTLY_SOURCE_TITLE_MAX, NIGHTLY_SOURCE_LINE_MAX,
   DAILY_COMEBACK_LINE,
 } from './packLines';
@@ -70,6 +70,8 @@ describe("the day's open limit, in words", () => {
       house(line, line);
     }
     house(OPENS_CAP_TITLE, 'title');
+    expect(opensPaceLine().length).toBeLessThanOrEqual(OPENS_CAP_LINE_MAX);
+    house(opensPaceLine(), 'pace');
     // The countdown goes through verbatim, as resetTimer prints it.
     const at = new Date(2026, 11, 8, 21, 0);
     expect(getTimeUntilReset(false, at)).toBe('3h 0m');

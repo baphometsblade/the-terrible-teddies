@@ -95,7 +95,12 @@ export const requestPackRoll = async (nonce, source, forUserId = null) => {
       });
       // Lost on the way, or a gateway that gave up: the server may have rolled
       // the pack all the same.
-      if (error) return isRefusal(status) ? null : UNANSWERED;
+      if (error) {
+        // A pace or day-cap refusal rolled nothing back into a local deal:
+        // the pack stays on the shelf.
+        if (status === 429 || error.code === 'PT429') return { refused: 'slow' };
+        return isRefusal(status) ? null : UNANSWERED;
+      }
       return Array.isArray(data?.card_ids) ? data : null;
     } catch {
       return UNANSWERED;

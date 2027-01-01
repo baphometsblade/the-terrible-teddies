@@ -7,6 +7,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.104.1";
 import { ACTION, routeEvent, reversalNotFoundAction, paymentIntentId } from "./eventRouting.js";
 // A second paid Starter Gem Pack is refunded, not credited. See duplicateRefund.js.
 import { isOnePerAccountRefusal, duplicateRefundRequest, refundAlreadyMade } from "./duplicateRefund.js";
+import { readTextBody } from "../_shared/readBody.js";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") ?? "", {
   apiVersion: "2023-10-16",
@@ -81,7 +82,9 @@ serve(async (req) => {
     return new Response("Missing Stripe-Signature header", { status: 400 });
   }
 
-  const body = await req.text();
+  const read = await readTextBody(req, 65536);
+  if (!read.ok) return new Response("Invalid signature", { status: 400 });
+  const body = read.text;
 
   let event: Stripe.Event;
   try {

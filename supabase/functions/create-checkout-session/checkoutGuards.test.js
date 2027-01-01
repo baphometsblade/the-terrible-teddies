@@ -4,7 +4,7 @@ import { resolve } from 'path';
 import {
   resolveOrigin, lookupBundle, redirectUrls, onePerAccountRefusal, ONE_PER_ACCOUNT_BUNDLES,
   checkoutExpiry, ONE_PER_ACCOUNT_CHECKOUT_TTL_SECONDS, holdDecision, HOLD_ACTION,
-  isMissingStripeSession, claimOutcome, stripeCheckoutRefusal,
+  isMissingStripeSession, claimOutcome, stripeCheckoutRefusal, ccbillCheckoutRefusal,
 } from './checkoutGuards.js';
 import { normalizePaymentProvider } from '@/lib/paymentProvider.js';
 
@@ -318,7 +318,7 @@ describe('the Stripe till is shut unless the project says Stripe', () => {
     expect(preflight).toBeGreaterThan(-1);
     expect(gate).toBeGreaterThan(preflight);
     for (const later of [
-      '"Authorization"', '.getUser(', '"check_rate_limit"', 'req.json()', 'serviceClient.', 'stripe.', 'expireUnsent(',
+      '"Authorization"', '.getUser(', '"check_rate_limit"', 'readJsonBody(', 'serviceClient.', 'stripe.', 'expireUnsent(',
     ]) {
       const at = handler.indexOf(later);
       expect(at, later).toBeGreaterThan(gate);
@@ -338,5 +338,41 @@ describe('the Stripe till is shut unless the project says Stripe', () => {
       resolve(process.cwd(), 'supabase/functions/stripe-webhook/index.ts'), 'utf8',
     );
     expect(webhook).not.toMatch(/PAYMENT_PROVIDER|stripeCheckoutRefusal/);
+  });
+});
+
+describe('the CCBill till is shut unless the project says CCBill', () => {
+  const SHUT = { status: 503, error: 'Gem shop opening soon' };
+
+  it('opens for "ccbill" alone, trimmed and in any case', () => {
+    for (const value of ['ccbill', 'CCBill', 'CCBILL', '  ccbill  ']) {
+      expect(ccbillCheckoutRefusal(value), JSON.stringify(value)).toBeNull();
+    }
+  });
+
+  it('is shut for an unset secret, a blank one, another provider and a near miss', () => {
+    for (const value of [
+      undefined, null, '', '   ',
+      'stripe', 'none', 'ccbill2', 'cc bills', 'true', '1',
+    ]) {
+      expect(ccbillCheckoutRefusal(value), String(JSON.stringify(value))).toEqual(SHUT);
+    }
+  });
+
+  it('is asked right after the preflight and before the function does anything else', () => {
+    const source = readFileSync(
+      resolve(process.cwd(), 'supabase/functions/ccbill-checkout/index.ts'), 'utf8',
+    );
+    const handler = source.slice(source.indexOf('serve(async (req)'));
+    const preflight = handler.indexOf('return new Response("ok", { headers: corsHeaders });');
+    const gate = handler.indexOf('ccbillCheckoutRefusal(Deno.env.get("PAYMENT_PROVIDER"))');
+    expect(preflight).toBeGreaterThan(-1);
+    expect(gate).toBeGreaterThan(preflight);
+    for (const later of [
+      '"Authorization"', '.getUser(', '"check_rate_limit"', 'readJsonBody(', 'flexFormPaymentLink(',
+    ]) {
+      const at = handler.indexOf(later);
+      expect(at, later).toBeGreaterThan(gate);
+    }
   });
 });

@@ -16,11 +16,11 @@ import { PUBLIC_SITE_ORIGIN } from './publicCopy.js';
 export const SHARE_SOURCE = 'share';
 
 /** Shares that link to the front door, each named by its utm_medium. */
-export const LINKED_SHARES = Object.freeze(['pull', 'nightly', 'ladder']);
+export const LINKED_SHARES = Object.freeze(['pull', 'nightly', 'ladder', 'recap']);
 
 // Links whose own parameter says where they came from, in the order they are
 // read when an address somehow carries more than one.
-const NAMED_LINKS = Object.freeze(['replay', 'slip', 'pub', 'duel']);
+const NAMED_LINKS = Object.freeze(['replay', 'slip', 'pub', 'duel', 'throw']);
 
 /** Every value `via` can take. 'link' is a share tag with a medium not listed. */
 export const ARRIVALS = Object.freeze([...NAMED_LINKS, ...LINKED_SHARES, 'link']);

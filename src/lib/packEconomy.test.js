@@ -118,4 +118,15 @@ describe('what the database counts as a repeat', () => {
     expect(body).toMatch(new RegExp(`ELSE ${fullSellback('legendary')}\\s+END;`));
     expect(body).toContain(`% ${BONUS_EVERY} = 0 THEN ${BONUS_COINS} ELSE 0`);
   });
+
+  it('refuses a 31st pack in a rolling day unless Instant Open is sold', () => {
+    expect(body).toMatch(/instant_open/);
+    expect(body).toMatch(/INTERVAL '24 hours'/);
+    expect(body).toMatch(/v_recent >= 30/);
+    expect(body).toMatch(/ERRCODE = 'PT429'/);
+    const lockAt = body.indexOf("hashtext('pack-day:' || v_uid::text)");
+    const countAt = body.indexOf("INTERVAL '24 hours'");
+    expect(lockAt).toBeGreaterThan(-1);
+    expect(countAt).toBeGreaterThan(lockAt);
+  });
 });
