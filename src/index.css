@@ -1399,6 +1399,11 @@ html[data-board="last-table"] .felt-table {
 [data-keep-look] {
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
+/* The phone filter row is fitted to the pixel: a wider face pushes "All"
+   under the More control. Those keys keep the face they were measured in. */
+[data-house] [data-collection-filters] {
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
 
 } /* end @layer components */
 

@@ -364,7 +364,7 @@ const PurchaseConfirmDialog = ({
       initial={{ scale: 0.9 }}
       animate={{ scale: 1 }}
       exit={{ scale: 0.9 }}
-      className="relative my-auto w-full max-w-md overflow-hidden rounded-2xl dialog-panel trim-brass px-5 pt-7 pb-6 text-center sm:px-6"
+      className="relative my-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-md overflow-y-auto rounded-2xl dialog-panel trim-brass px-5 pt-7 pb-6 text-center sm:max-h-[calc(100dvh-3rem)] sm:px-6"
       onClick={e => e.stopPropagation()}
     >
       <div
