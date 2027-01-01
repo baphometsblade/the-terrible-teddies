@@ -40,7 +40,7 @@ const EVENT_NAMES = new Set([
 const FLAGS = ['first', 'after_practice', 'nudged', 'practice'];
 // Where a share was made. 'nightly' and 'ladder' are named before their
 // controls ship, so those can count from their first day.
-export const SHARE_SURFACES = Object.freeze(['pull', 'replay', 'nightly', 'ladder']);
+export const SHARE_SURFACES = Object.freeze(['pull', 'replay', 'nightly', 'ladder', 'recap']);
 // Every place `surface` can name: the share surfaces and the two screens that
 // carry the Patreon link (lib/patreon.js). A fixed list either way.
 const SURFACES = Object.freeze([...SHARE_SURFACES, ...PATREON_SURFACES]);

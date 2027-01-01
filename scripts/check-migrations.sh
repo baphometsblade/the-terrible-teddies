@@ -9097,6 +9097,125 @@ DELETE FROM auth.users WHERE id IN ('$BR_A', '$BR_B');
 SQL
 echo "    ok   a join sent during an invite's opening waited and found the match"
 
+echo "==> House Specials and throw-downs pay from the server, once"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_a UUID := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+  v_b UUID := 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2';
+  v_board JSONB;
+  v_claim JSONB;
+  v_again JSONB;
+  v_post JSONB;
+  v_sit JSONB;
+  v_sit2 JSONB;
+  v_coins INTEGER;
+  v_id TEXT;
+  v_denied BOOLEAN := false;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_a), (v_b) ON CONFLICT DO NOTHING;
+  INSERT INTO public.players (user_id, coins) VALUES (v_a, 0), (v_b, 0)
+    ON CONFLICT (user_id) DO UPDATE SET coins = 0;
+
+  -- Client roles cannot read the new tables.
+  BEGIN
+    SET LOCAL ROLE authenticated;
+    PERFORM 1 FROM public.house_special_claims;
+    RESET ROLE;
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_denied := true;
+    RESET ROLE;
+  END;
+  IF NOT v_denied THEN
+    RAISE EXCEPTION 'authenticated can read house_special_claims';
+  END IF;
+
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+
+  INSERT INTO public.reward_tickets (user_id, kind, redeemed_at, won, counted, proof_hash, deal)
+  VALUES
+    (v_a, 'house', pg_catalog.now(), true, true, 'aa', '{"nightly":"2027-01-01"}'::jsonb),
+    (v_a, 'house', pg_catalog.now(), true, true, 'bb', '{"nightly":null}'::jsonb),
+    (v_a, 'house', pg_catalog.now(), false, true, 'cc', '{}'::jsonb),
+    (v_a, 'ladder', pg_catalog.now(), true, false, 'dd', '{}'::jsonb),
+    (v_a, 'practice', pg_catalog.now(), true, true, 'ee', '{}'::jsonb);
+
+  v_board := public.house_specials_board();
+  IF COALESCE(v_board->>'ok', '') <> 'true' OR jsonb_array_length(v_board->'rows') <> 3 THEN
+    RAISE EXCEPTION 'board: %', v_board;
+  END IF;
+
+  -- A special that is not on this week's board cannot be claimed.
+  v_claim := public.claim_house_special('not-a-job');
+  IF COALESCE(v_claim->>'ok', '') <> 'false' THEN
+    RAISE EXCEPTION 'unknown special paid: %', v_claim;
+  END IF;
+
+  -- Claim the first ready row, if the week's pick includes one this seed meets.
+  SELECT r->>'id' INTO v_id
+  FROM jsonb_array_elements(v_board->'rows') r
+  WHERE (r->>'progress')::int >= (r->>'target')::int
+  LIMIT 1;
+  IF v_id IS NOT NULL THEN
+    v_claim := public.claim_house_special(v_id);
+    IF COALESCE(v_claim->>'ok', '') <> 'true' OR COALESCE((v_claim->>'replay')::boolean, true) THEN
+      RAISE EXCEPTION 'first claim: %', v_claim;
+    END IF;
+    SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
+    IF v_coins <> (v_claim->>'coins')::int THEN
+      RAISE EXCEPTION 'claim did not credit players.coins (% vs %)', v_coins, v_claim->>'coins';
+    END IF;
+    v_again := public.claim_house_special(v_id);
+    IF COALESCE((v_again->>'replay')::boolean, false) IS NOT TRUE THEN
+      RAISE EXCEPTION 'second claim paid again: %', v_again;
+    END IF;
+    SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
+    IF v_coins <> (v_claim->>'coins')::int THEN
+      RAISE EXCEPTION 'replay changed the purse';
+    END IF;
+  END IF;
+
+  v_post := public.post_throw_down(ARRAY[1,2,3,4,5,6,7,8,9,10]);
+  IF COALESCE(v_post->>'ok', '') <> 'true' THEN
+    RAISE EXCEPTION 'post: %', v_post;
+  END IF;
+  v_sit := public.sit_throw_down(v_post->>'code');
+  IF COALESCE(v_sit->>'reason', '') <> 'self' THEN
+    RAISE EXCEPTION 'host sat own dare: %', v_sit;
+  END IF;
+
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_b::text, 'role', 'authenticated')::text, true);
+  v_sit := public.sit_throw_down(v_post->>'code');
+  IF COALESCE(v_sit->>'ok', '') <> 'true' OR (v_sit->>'coins')::int <> 40 THEN
+    RAISE EXCEPTION 'sit: %', v_sit;
+  END IF;
+  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_b;
+  IF v_coins <> 40 THEN
+    RAISE EXCEPTION 'sitter purse %', v_coins;
+  END IF;
+  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
+  -- Host may already hold a special's coins; the sit adds 25 once.
+  v_sit2 := public.sit_throw_down(v_post->>'code');
+  IF COALESCE((v_sit2->>'replay')::boolean, false) IS NOT TRUE OR (v_sit2->>'coins')::int <> 0 THEN
+    RAISE EXCEPTION 'sit replay: %', v_sit2;
+  END IF;
+  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_b;
+  IF v_coins <> 40 THEN
+    RAISE EXCEPTION 'sit replay paid again';
+  END IF;
+
+  DELETE FROM public.throw_sits WHERE user_id IN (v_a, v_b);
+  DELETE FROM public.throw_downs WHERE user_id IN (v_a, v_b);
+  DELETE FROM public.house_special_claims WHERE user_id IN (v_a, v_b);
+  DELETE FROM public.reward_tickets WHERE user_id IN (v_a, v_b);
+  DELETE FROM public.players WHERE user_id IN (v_a, v_b);
+  DELETE FROM auth.users WHERE id IN (v_a, v_b);
+END $$;
+SQL
+echo "    ok   specials and throw-downs pay once and stay off the client roles"
+
 echo "==> Migrations apply cleanly and the security properties hold"
 
 # Every card the client can roll has a catalog row. A future set that is

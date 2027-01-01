@@ -92,6 +92,7 @@ const PurchaseSuccess = lazyRetry(() => import('./components/PurchaseSuccess'));
 const Wardrobe = lazyRetry(() => import('./components/Wardrobe'));
 const PubBrawl = lazyRetry(() => import('./components/PubBrawl'));
 const ReplayPlayer = lazyRetry(() => import('./components/ReplayPlayer'));
+const ThrowDownDialog = lazyRetry(() => import('./components/ThrowDownDialog'));
 
 // Shown for the moment a lazy dialog or the board chunk is in flight. A CSS
 // spin (transform only, on the compositor) rather than the Framer Motion
@@ -363,6 +364,7 @@ function AppScreens() {
   const nightlyCrew = seasonCrew(seasonSnap);
   const [showWardrobe, setShowWardrobe] = useState(false);
   const [showBackRoom, setShowBackRoom] = useState(false);
+  const [throwCode, setThrowCode] = useState(null);
   // Whether this visit to the Collection opens at its sets (the menu's
   // Tonight strip) or at the cards (its tile).
   const [albumFirst, setAlbumFirst] = useState(false);
@@ -468,7 +470,7 @@ function AppScreens() {
     setBrawl(null);
     setDailySpec(null);
     navigateTo('menu');
-    if (wasBrawl) openSocial();
+    if (wasBrawl && !brawl?.throwDown) openSocial();
   }, [brawl, navigateTo, openSocial]);
 
   // A route from one dialog to another: close the first, and open the next
@@ -803,7 +805,8 @@ function AppScreens() {
     const social = params.get('social');
     const nightly = params.has(NIGHTLY_PARAM);
     const pub = params.get('pub');
-    if (!action && !duel && social !== 'room' && !nightly && !pub) return;
+    const thrown = params.get('throw');
+    if (!action && !duel && social !== 'room' && !nightly && !pub && !thrown) return;
     if (action === 'battle') fightChuck();
     else if (action === 'shop') openShop();
     else if (action === 'rewards') setShowDailyRewards(true);
@@ -811,6 +814,7 @@ function AppScreens() {
     else if (pub) navigateTo('pub');
     if (duel) openSocial({ code: duel });
     if (social === 'room') openSocial({ tab: 'room' });
+    if (thrown) setThrowCode(thrown);
     window.history.replaceState({}, '', settledAddress(window.location));
   }, [session, fightChuck, openSocial, navigateTo]);
 
@@ -1071,7 +1075,7 @@ function AppScreens() {
             >
               <Suspense fallback={<DialogLoader onLeave={giveUpFight} />}>
                 <GameBoard
-                  key={brawl?.matchId ?? 'house'}
+                  key={brawl?.matchId ?? (brawl?.throwDown ? 'throw' : 'house')}
                   ref={gameBoardRef}
                   daily={dailySpec}
                   brawl={brawl}
@@ -1289,6 +1293,24 @@ function AppScreens() {
                     onFight={() => {
                       setShowChallenges(false);
                       fightChuck();
+                    }}
+                  />
+                )}
+                {throwCode && (
+                  <ThrowDownDialog
+                    key="throw-down"
+                    code={throwCode}
+                    onClose={() => setThrowCode(null)}
+                    onSit={(spec) => {
+                      setThrowCode(null);
+                      setDailySpec(null);
+                      setBrawl({
+                        ...spec,
+                        throwDown: true,
+                        onSettled: () => {},
+                        onOver: () => { setBrawl(null); navigateTo('menu'); },
+                      });
+                      navigateTo('game');
                     }}
                   />
                 )}

@@ -12,6 +12,9 @@ import { RARITY_METAL } from '@/lib/rarity';
 import { copyText } from '@/lib/social/victoryCard';
 import CardStrip from './CardStrip';
 import { CODE_COPY, CODE_REFUSALS } from './deckCopy';
+import { postThrowDown } from '@/lib/throwDownClient';
+import { THROW_COPY, throwDeckOf, throwLink } from '@/lib/throwDown';
+import { useGameStore } from '@/stores/gameStore';
 
 const BUTTON =
   `inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 font-display text-sm font-bold ${FOCUS_OUTLINE}`;
@@ -32,7 +35,9 @@ const DeckCodeDialog = ({ deckIds, ownedIds, catalog, onLoad, onClose }) => {
   const [text, setText] = useState('');
   // The answer to the last code asked about: null until something is.
   const [answer, setAnswer] = useState(null);
+  const [throwNote, setThrowNote] = useState('');
   const pasted = useRef(false);
+  const known = useMemo(() => new Set(catalog.map((card) => card.id)), [catalog]);
 
   const code = useMemo(() => deckCode(deckIds), [deckIds]);
   const byId = useMemo(() => new Map(catalog.map((card) => [card.id, card])), [catalog]);
@@ -44,6 +49,23 @@ const DeckCodeDialog = ({ deckIds, ownedIds, catalog, onLoad, onClose }) => {
   }, [copy]);
 
   const copyCode = async () => setCopy((await copyText(code)) ? 'copied' : 'failed');
+
+  const postThrow = async () => {
+    const filed = throwDeckOf(deckIds, known);
+    if (!filed.ok) {
+      setThrowNote(filed.reason);
+      return;
+    }
+    const owner = useGameStore.getState().ownerUserId;
+    const posted = await postThrowDown(filed.ids, owner);
+    if (!posted || posted.ok === false) {
+      setThrowNote(posted?.reason === 'capped' ? 'Three dares this week is the house limit.' : THROW_COPY.signIn);
+      return;
+    }
+    const url = throwLink(posted.code);
+    if (url && await copyText(url)) setThrowNote(THROW_COPY.posted);
+    else setThrowNote(url || THROW_COPY.posted);
+  };
 
   // A good code is read the moment it is in the box. A bad one is only told
   // off after a paste or a press, never letter by letter while it is typed.
@@ -112,6 +134,10 @@ const DeckCodeDialog = ({ deckIds, ownedIds, catalog, onLoad, onClose }) => {
                 : <Copy aria-hidden="true" className="h-4 w-4" strokeWidth={2.2} />}
               {copy === 'copied' ? CODE_COPY.copied : CODE_COPY.copy}
             </button>
+            <button type="button" data-throw-post="" onClick={postThrow} className={`${BUTTON} btn-glass mt-2 w-full`}>
+              {THROW_COPY.post}
+            </button>
+            <p role="status" className={throwNote ? 'mt-2 text-sm leading-snug text-brass-200' : 'sr-only'}>{throwNote}</p>
           </>
         ) : (
           <p className="mt-1.5 text-sm leading-snug text-plush-200">{CODE_COPY.yoursEmpty}</p>
