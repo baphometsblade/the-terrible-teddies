@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DAY2_SENT_KEY, DOOR_PASS_KEY, EMAIL_CONFIRM_KEY, FIRST_VISIT_KEY, LANDING_ENTER_KEY, VISIT_DAY_KEY,
-  isConfirmLanding, markDoorPass, markEmailConfirm, markLandingEnter, noteVisitDay, rememberVisitDay, takeMark,
+  dropFunnelMarks, isConfirmLanding, markDoorPass, markEmailConfirm, markLandingEnter, noteVisitDay, rememberVisitDay, takeMark,
 } from './funnelMarks';
 
 const mem = (seed = {}) => {
@@ -25,6 +25,20 @@ describe('funnel marks', () => {
     expect(takeMark(LANDING_ENTER_KEY, local)).toBe(false);
     expect(takeMark(DOOR_PASS_KEY, local)).toBe(true);
     expect(takeMark(EMAIL_CONFIRM_KEY, local)).toBe(true);
+  });
+
+  it('does not mark a visit after analytics were refused, and a refusal drops what was kept', () => {
+    const local = mem({ 'terrible-teddies-consent': JSON.stringify({ v: 1, analytics: false, at: 1 }) });
+    expect(markEmailConfirm(local)).toBe(false);
+    expect(local.getItem(EMAIL_CONFIRM_KEY)).toBeNull();
+    const kept = mem();
+    markLandingEnter(kept);
+    markDoorPass(kept);
+    kept.setItem('terrible-teddies-funnel-pending', '[]');
+    dropFunnelMarks(kept);
+    expect(kept.getItem(LANDING_ENTER_KEY)).toBeNull();
+    expect(kept.getItem(DOOR_PASS_KEY)).toBeNull();
+    expect(kept.getItem('terrible-teddies-funnel-pending')).toBeNull();
   });
 
   it('counts a later calendar day as a return, and never sends the day', () => {

@@ -9,6 +9,7 @@ import {
   isExportPayload,
 } from '@/lib/accountData';
 import { readConsent, writeConsent } from '@/lib/consent';
+import { dropFunnelMarks } from '@/lib/funnelMarks';
 import { dropQueuedAnalytics, initializePostHog } from '@/utils/analytics';
 import analytics from '@/utils/analytics';
 import { armWebVitals } from '@/lib/productEvents';
@@ -82,7 +83,7 @@ const AccountData = () => {
     } else {
       dropQueuedAnalytics();
       analytics.reset();
-      import('@/lib/productEvents').then((mod) => mod.dropPendingProduct()).catch(() => {});
+      dropFunnelMarks();
     }
   };
 

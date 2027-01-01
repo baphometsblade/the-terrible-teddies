@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { readConsent, writeConsent } from '@/lib/consent';
+import { dropFunnelMarks } from '@/lib/funnelMarks';
 import { authFitHeight } from '@/lib/authFit';
 import { flagEnabled, loadFeatureFlags } from '@/lib/featureFlags';
 import { dropQueuedAnalytics, initializePostHog } from '@/utils/analytics';
@@ -135,7 +136,7 @@ const ConsentNotice = () => {
     } else {
       dropQueuedAnalytics();
       analytics.reset();
-      import('@/lib/productEvents').then((mod) => mod.dropPendingProduct()).catch(() => {});
+      dropFunnelMarks();
     }
   };
 

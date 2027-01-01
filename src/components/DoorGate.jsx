@@ -12,7 +12,10 @@ import DoorDeclined from './DoorDeclined';
 // funnel helpers. A pass leaves a session flag for later, and records the
 // first visit day on the device so a later cookie choice cannot move day two.
 const markDoorPass = () => {
-  try { localStorage.setItem('terrible-teddies-funnel-door', '1'); } catch { /* blocked storage */ }
+  try {
+    const choice = JSON.parse(localStorage.getItem('terrible-teddies-consent') || 'null');
+    if (!(choice?.v === 1 && choice.analytics === false)) localStorage.setItem('terrible-teddies-funnel-door', '1');
+  } catch { /* blocked storage */ }
   try {
     const key = 'terrible-teddies-first-visit';
     if (!localStorage.getItem(key)) {

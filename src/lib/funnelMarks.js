@@ -47,14 +47,32 @@ const drop = (storage, key) => {
   }
 };
 
+// A refused choice must not leave a mark for a later Allow to send. The
+// consent record is read here so the landing and the door can stay free of
+// the consent module.
+const refused = (storage) => {
+  const store = storeOf(storage, 'local');
+  try {
+    const record = JSON.parse(read(store, 'terrible-teddies-consent') || 'null');
+    return record?.v === 1 && record.analytics === false;
+  } catch {
+    return false;
+  }
+};
+
+const mark = (key, storage) => {
+  if (refused(storage)) return false;
+  return write(storeOf(storage, 'local'), key, '1');
+};
+
 /** The landing's way in was pressed. Kept until the cookie choice. */
-export const markLandingEnter = (storage) => write(storeOf(storage, 'local'), LANDING_ENTER_KEY, '1');
+export const markLandingEnter = (storage) => mark(LANDING_ENTER_KEY, storage);
 
 /** The age door let this device in. Kept until the cookie choice. */
-export const markDoorPass = (storage) => write(storeOf(storage, 'local'), DOOR_PASS_KEY, '1');
+export const markDoorPass = (storage) => mark(DOOR_PASS_KEY, storage);
 
 /** This load arrived from a sign-up confirmation link. The tokens stay out. */
-export const markEmailConfirm = (storage) => write(storeOf(storage, 'local'), EMAIL_CONFIRM_KEY, '1');
+export const markEmailConfirm = (storage) => mark(EMAIL_CONFIRM_KEY, storage);
 
 export const takeMark = (key, storage) => {
   const store = storeOf(storage, 'local');
@@ -63,12 +81,13 @@ export const takeMark = (key, storage) => {
   return true;
 };
 
-/** Drop the unsent funnel flags. A refused cookie choice sends nothing. */
+/** Drop the unsent funnel flags and the held events. A refused choice sends nothing. */
 export function dropFunnelMarks(storage) {
   const store = storeOf(storage, 'local');
   drop(store, LANDING_ENTER_KEY);
   drop(store, DOOR_PASS_KEY);
   drop(store, EMAIL_CONFIRM_KEY);
+  drop(store, 'terrible-teddies-funnel-pending');
 }
 
 const dayOf = (now) => {
