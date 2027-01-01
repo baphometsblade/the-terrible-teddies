@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useGameStore } from '@/stores/gameStore';
 import { motion } from 'framer-motion';
 import {
@@ -22,12 +22,6 @@ const TYPE_STYLES = {
   trap: { bg: 'from-purple-900 to-night-800', border: 'border-purple-500', text: 'text-purple-300' },
   special: { bg: 'from-cyan-900 to-night-800', border: 'border-cyan-500', text: 'text-cyan-300' },
 };
-const TYPE_METAL = {
-  action: RARITY_METAL.legendary,
-  trap: RARITY_METAL.epic,
-  special: RARITY_METAL.rare,
-};
-
 // Battle Pass border cosmetics replace the rarity's metal with their own and
 // add a glow (COSMETIC_FRAMES, in src/lib/cosmetics.js); the rarity stays
 // readable from the type line.
@@ -513,12 +507,23 @@ const TeddyCard = ({
   const typeStyle = TYPE_STYLES[teddy.type] || TYPE_STYLES.action;
   const style = rarityStyle || typeStyle;
   const cosmetic = cosmeticBorder ? COSMETIC_FRAMES[cosmeticBorder] : null;
-  const houseCard = typeof document !== 'undefined'
-    && document.querySelector('[data-house]')
-    && !document.querySelector('[data-keep-look]');
+  const frameRef = useRef(null);
+  const [houseCard, setHouseCard] = useState(false);
+  // Read this card's own ancestors after the commit, before paint. A
+  // document-wide query during render can see the previous tree, and the
+  // tutorial marker must not restyle cards outside it.
+  useLayoutEffect(() => {
+    const node = frameRef.current;
+    setHouseCard(Boolean(node?.closest('[data-house]') && !node.closest('[data-keep-look]')));
+  }, []);
   const metals = houseCard ? HOUSE_RARITY_METAL : RARITY_METAL;
+  const typeMetal = {
+    action: metals.legendary,
+    trap: metals.epic,
+    special: metals.rare,
+  };
   const metal = cosmetic?.metal
-    || (teddy.rarity ? metals[teddy.rarity] : TYPE_METAL[teddy.type] || TYPE_METAL.action);
+    || (teddy.rarity ? metals[teddy.rarity] : typeMetal[teddy.type] || typeMetal.action);
 
   const isAction = teddy.type === 'action';
   const hp = teddy.currentHp ?? teddy.defense;
@@ -553,6 +558,7 @@ const TeddyCard = ({
       transition={{ type: 'spring', stiffness: 400, damping: 26 }}
     >
       <div
+        ref={frameRef}
         data-cosmetic={cosmeticBorder || undefined}
         data-rarity-frame={teddy.rarity || undefined}
         data-variant={board ? 'board' : undefined}

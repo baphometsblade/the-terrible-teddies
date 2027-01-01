@@ -566,7 +566,7 @@ const TeddyCollection = ({ openBook = false }) => {
       <div
         ref={filtersRef}
         data-collection-filters=""
-        className="dialog-panel sticky top-[var(--top-room)] z-20 mb-4 rounded-2xl px-2 py-1.5 sm:mb-6 sm:px-4 sm:py-3"
+        className="dialog-panel sticky top-[env(safe-area-inset-top)] z-20 mb-4 rounded-2xl px-2 py-1.5 sm:mb-6 sm:px-4 sm:py-3"
       >
         <div className="flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-2 xl:flex-nowrap xl:items-end">
         <label data-search="" className="seg-well flex items-center gap-2 p-0 pl-3 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-brass-300 sm:min-w-36 sm:flex-1 sm:p-1 sm:pl-3">
