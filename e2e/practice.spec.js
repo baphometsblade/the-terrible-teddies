@@ -645,16 +645,14 @@ test('a played bear stays clear of the turn controls at 320x568 and larger text'
     await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
   }
   await expect(page.locator('[data-field="player"]')).toHaveCount(1, SLOW);
-  await page.waitForTimeout(400);
-  const gap = await page.evaluate(() => {
+  await expect.poll(async () => page.evaluate(() => {
     const bears = [...document.querySelectorAll('[data-field="player"]')].map((el) => el.getBoundingClientRect().bottom);
     const controls = [...document.querySelectorAll('[aria-label="Battle actions"] button')]
       .map((el) => el.getBoundingClientRect())
       .filter((r) => r.height)
       .map((r) => r.top);
     return Math.min(...controls) - Math.max(...bears);
-  });
-  expect(gap, 'a bear on the table meets the turn controls').toBeGreaterThanOrEqual(8);
+  }), { message: 'a bear on the table meets the turn controls' }).toBeGreaterThanOrEqual(8);
 });
 
 // A wrong password said so at the foot of the card, below the screen on every

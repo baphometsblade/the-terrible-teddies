@@ -66,8 +66,15 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }
       await reseed(page, { textSize: 'larger' });
       await openCollection(page);
       await expect(page.locator('html')).toHaveCSS('font-size', '18px');
-      const first = await page.getByRole('button', { name: /^View / }).first().boundingBox();
-      expect(first.y + first.height, 'first row of cards ends below the fold at larger text').toBeLessThanOrEqual(viewport.height);
+      const row = await page.getByRole('button', { name: /^View / }).evaluateAll((tiles) => {
+        const first = tiles[0].getBoundingClientRect();
+        return tiles
+          .map((el) => el.getBoundingClientRect())
+          .filter((box) => Math.abs(box.top - first.top) < 2)
+          .map((box) => box.bottom);
+      });
+      expect(row.length, 'the first row is a single card').toBeGreaterThan(1);
+      expect(Math.max(...row), 'first row of cards ends below the fold at larger text').toBeLessThanOrEqual(viewport.height);
     });
 
     test('shows every filter chip whole once the row is scrolled, and says that it scrolls', async ({ page }) => {
@@ -1168,6 +1175,19 @@ test.describe('deck tools on a phone', () => {
     await dialog.getByRole('textbox').fill(copied);
     await expect(dialog.locator('[data-code-answer]')).toContainText('the deck you have out now');
   });
+});
+
+test('Deal me a deck and Deck code stay on a 320px phone at a 20px root', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openDeckBuilder(page);
+  await page.addStyleTag({ content: 'html { font-size: 20px !important }' });
+  await page.evaluate(() => document.fonts.ready);
+  for (const name of ['Deal me a deck', 'Deck code']) {
+    const box = await page.getByRole('button', { name, exact: true }).boundingBox();
+    expect(box.x, `${name} starts off the screen`).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width, `${name} runs off the screen`).toBeLessThanOrEqual(320);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
 });
 
 test.describe('deck tools on the narrowest phone', () => {

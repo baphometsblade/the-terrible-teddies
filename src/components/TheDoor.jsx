@@ -67,10 +67,10 @@ const daysIn = (month, year) => {
 const pad = (n) => String(n).padStart(2, '0');
 
 const SELECT =
-  'block w-full h-12 min-w-0 appearance-none rounded-xl pl-2 pr-5 text-left font-display text-sm min-[360px]:text-base font-extrabold tabular-nums text-plush-100 ' +
+  'block w-full h-12 min-w-0 appearance-none rounded-xl pl-1 pr-3.5 min-[360px]:pl-2 min-[360px]:pr-5 text-left font-display text-base font-extrabold tabular-nums text-plush-100 ' +
   'bg-night-950/70 border border-white/10 hover:border-white/20 focus-visible:border-brass-300/60 transition-colors ' +
   'aria-[invalid=true]:border-red-400/70 [color-scheme:dark] ' +
-  'bg-[url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2712%27 height=%278%27 viewBox=%270 0 12 8%27%3E%3Cpath d=%27M1 1l5 5 5-5%27 fill=%27none%27 stroke=%27%23fbbf24%27 stroke-width=%272%27 stroke-linecap=%27round%27/%3E%3C/svg%3E")] bg-[length:12px_8px] bg-[right_6px_center] bg-no-repeat ' +
+  'bg-[url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2712%27 height=%278%27 viewBox=%270 0 12 8%27%3E%3Cpath d=%27M1 1l5 5 5-5%27 fill=%27none%27 stroke=%27%23fbbf24%27 stroke-width=%272%27 stroke-linecap=%27round%27/%3E%3C/svg%3E")] bg-[length:10px_7px] bg-[right_4px_center] min-[360px]:bg-[length:12px_8px] min-[360px]:bg-[right_6px_center] bg-no-repeat ' +
   FOCUS_OUTLINE;
 const SELECT_LABEL = 'block mb-1 text-center text-[11px] font-semibold uppercase tracking-[0.08em] text-plush-200';
 
@@ -138,7 +138,7 @@ const DobForm = ({ onVerdict }) => {
     >
       <div role="group" aria-labelledby="door-dob-label">
         <span id="door-dob-label" className="block label-caps text-plush-200 mb-2 [@media(max-height:620px)]:mb-1">{DOOR_COPY.label}</span>
-        <div className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1.25fr)_minmax(0,1fr)] gap-1.5">
+        <div className="grid grid-cols-[minmax(0,0.7fr)_minmax(0,1.05fr)_minmax(0,1.2fr)] gap-1.5">
           {part('door-dob-day', DOOR_COPY.day, day, setDay,
             Array.from({ length: maxDay }, (_, i) => <option key={i + 1} value={String(i + 1)}>{i + 1}</option>), dayRef)}
           {part('door-dob-month', DOOR_COPY.month, month, (v) => { setMonth(v); keepDay(v, year); },

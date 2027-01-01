@@ -28,8 +28,9 @@
 }
 /* Larger text grows rem rails and portraits, and on a short phone that room
    comes off the felt: the rows then overflow onto the turn controls. Keep the
-   rails at the default 56px so the table keeps its height. */
-@media (max-height: 600px) {
+   rails at the default 56px so the table keeps its height. From sm the rails
+   are 4rem and the portraits 3.25rem, so this stays on the phone layout. */
+@media (max-width: 639px) and (max-height: 600px) {
   html:is([data-text="large"], [data-text="larger"]) .hud-opponent {
     height: calc(56px + env(safe-area-inset-top));
   }

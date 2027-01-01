@@ -676,6 +676,24 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 375, height: 553 }
       await armed(page);
       await fits(page, 'the door at larger text');
     });
+
+    test('keeps the date fields readable and the answer reachable at a 20px root', async ({ page }) => {
+      await meetTheDoor(page);
+      await page.addStyleTag({ content: 'html { font-size: 20px !important }' });
+      await page.evaluate(() => document.fonts.ready);
+      await armed(page);
+      for (const id of ['door-dob-day', 'door-dob-month', 'door-dob-year']) {
+        const field = page.locator(`#${id}`);
+        await expect(field).toHaveCSS('font-size', '20px');
+        const box = await field.boundingBox();
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+      }
+      const submit = page.getByRole('button', { name: 'Check my age' });
+      await submit.scrollIntoViewIfNeeded();
+      await expect(submit).toBeInViewport();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    });
   });
 }
 

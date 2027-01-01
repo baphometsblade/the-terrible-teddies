@@ -1630,7 +1630,7 @@ html[data-text="larger"] { font-size: 18px; }
 /* On a short phone the album's kicker is the line that pushed the first row
    of cards below the fold once the type was set larger. */
 @media (max-width: 639px) and (max-height: 700px) {
-  .collection-kicker { display: none; }
+  html:is([data-text="large"], [data-text="larger"]) .collection-kicker { display: none; }
 }
 
 /* Larger type grows the door past a phone's height. Compact the room so the
