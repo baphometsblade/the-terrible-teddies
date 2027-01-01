@@ -334,6 +334,7 @@ describe('PubBrawl layout', () => {
     await draw({ onLeave, ref: handle });
     await press('Take a stool');
     await act(async () => { handle.current.requestLeave(); });
+    await act(async () => {});
     expect(onLeave).toHaveBeenCalledTimes(1);
     expect(net.sent.at(-1)).toMatchObject({ fn: 'pvp-queue', op: 'leave', giveUp: true });
   });

@@ -9,14 +9,19 @@
 -- to waiting with the wait they already had, and a match that opened first
 -- is returned so the caller can sit at it.
 --
--- An invite used to stay open until it was taken. A host who changed decks,
--- or whose seasonal cards went out of season, could still be seated hours
--- later. Thirty minutes on, pvp_invite_get answers missing, the same as a
--- code that was never left.
+-- Both seats of a claimed pair lock in player-id order, so two cancels at
+-- once cannot deadlock and put a leaver back in the queue. A cancel names
+-- the stool it was for (enqueued_at), so a late one cannot stand up a newer
+-- sitting.
+--
+-- An invite used to stay open until it was taken. Thirty minutes on,
+-- pvp_invite_get answers missing, and pvp_open_direct will not fill it.
+-- A read-only transaction (PostgREST still treating the old STABLE body)
+-- answers missing without writing.
 --
 -- Idempotent. Same grants (service role only). pvp_leave_queue is unchanged.
 
-CREATE OR REPLACE FUNCTION public.pvp_give_up_stool(p_uid UUID)
+CREATE OR REPLACE FUNCTION public.pvp_give_up_stool(p_uid UUID, p_since TIMESTAMPTZ DEFAULT NULL)
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -27,6 +32,8 @@ DECLARE
   v_status TEXT;
   v_token  UUID;
   v_match  UUID;
+  v_since  TIMESTAMPTZ;
+  v_rival  UUID;
 BEGIN
   IF p_uid IS NULL THEN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'error', 'auth');
@@ -39,13 +46,41 @@ BEGIN
     RETURN pg_catalog.jsonb_build_object('ok', true, 'status', 'active', 'match_id', v_busy);
   END IF;
 
-  SELECT status, claim_token, match_id
-    INTO v_status, v_token, v_match
+  SELECT status, claim_token, match_id, enqueued_at
+    INTO v_status, v_token, v_match, v_since
   FROM public.pvp_queue
-  WHERE user_id = p_uid
-  FOR UPDATE;
+  WHERE user_id = p_uid;
   IF NOT FOUND THEN
     RETURN pg_catalog.jsonb_build_object('ok', true, 'status', 'empty');
+  END IF;
+  -- A cancel that timed out on the page must not stand up a stool taken since.
+  IF p_since IS NOT NULL AND v_since IS DISTINCT FROM p_since THEN
+    RETURN pg_catalog.jsonb_build_object('ok', true, 'status', v_status, 'match_id', v_match);
+  END IF;
+
+  IF v_status = 'claimed' AND v_token IS NOT NULL THEN
+    SELECT user_id INTO v_rival
+    FROM public.pvp_queue
+    WHERE claim_token = v_token AND user_id <> p_uid;
+    -- Both cancels of one pair take the two player locks in the same order.
+    PERFORM public.pvp_lock_players(p_uid, COALESCE(v_rival, p_uid));
+    v_busy := public.pvp_busy(p_uid);
+    IF v_busy IS NOT NULL THEN
+      RETURN pg_catalog.jsonb_build_object('ok', true, 'status', 'active', 'match_id', v_busy);
+    END IF;
+    PERFORM 1 FROM public.pvp_queue
+    WHERE user_id IN (p_uid, COALESCE(v_rival, p_uid))
+    ORDER BY user_id
+    FOR UPDATE;
+    SELECT status, claim_token, match_id, enqueued_at
+      INTO v_status, v_token, v_match, v_since
+    FROM public.pvp_queue
+    WHERE user_id = p_uid;
+    IF p_since IS NOT NULL AND v_since IS DISTINCT FROM p_since THEN
+      RETURN pg_catalog.jsonb_build_object('ok', true, 'status', v_status, 'match_id', v_match);
+    END IF;
+  ELSE
+    PERFORM 1 FROM public.pvp_queue WHERE user_id = p_uid FOR UPDATE;
   END IF;
 
   IF v_status = 'waiting' THEN
@@ -60,10 +95,10 @@ BEGIN
     SET status = 'left', claim_token = NULL, claimed_at = NULL
     WHERE user_id = p_uid AND status = 'claimed';
     -- The rival is still looking. Put them back with the wait they already
-    -- had, so the cancel does not send them to the back of the bar.
+    -- had, and stamp them seen so a near-stale stool is not cleared next.
     IF v_token IS NOT NULL THEN
       UPDATE public.pvp_queue
-      SET status = 'waiting', claim_token = NULL, claimed_at = NULL
+      SET status = 'waiting', claim_token = NULL, claimed_at = NULL, seen_at = pg_catalog.now()
       WHERE claim_token = v_token AND status = 'claimed' AND user_id <> p_uid;
     END IF;
     RETURN pg_catalog.jsonb_build_object('ok', true, 'status', 'left');
@@ -77,7 +112,8 @@ BEGIN
 END;
 $$;
 
--- VOLATILE: an expired invite is closed as it is read.
+-- VOLATILE: an expired invite is closed as it is read, except in a
+-- read-only transaction left over from the old STABLE cache.
 CREATE OR REPLACE FUNCTION public.pvp_invite_get(p_code TEXT)
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -93,9 +129,11 @@ BEGIN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'error', 'missing');
   END IF;
   IF v_row.created_at < pg_catalog.now() - INTERVAL '30 minutes' THEN
-    UPDATE public.pvp_invites
-    SET status = 'cancelled'
-    WHERE code = v_row.code AND status = 'open';
+    IF pg_catalog.current_setting('transaction_read_only') = 'off' THEN
+      UPDATE public.pvp_invites
+      SET status = 'cancelled'
+      WHERE code = v_row.code AND status = 'open';
+    END IF;
     RETURN pg_catalog.jsonb_build_object('ok', false, 'error', 'missing');
   END IF;
   RETURN pg_catalog.jsonb_build_object(
@@ -126,10 +164,6 @@ DECLARE
 BEGIN
   v_row := public.pvp_queue_row(p_uid);
   v_match := NULLIF(v_row->>'match_id', '')::uuid;
-  SELECT pg_catalog.count(*)::integer INTO v_waiting
-  FROM public.pvp_queue
-  WHERE status = 'waiting'
-    AND seen_at >= pg_catalog.now() - INTERVAL '5 minutes';
   IF v_match IS NULL THEN
     IF v_row->>'status' = 'waiting' AND pg_catalog.current_setting('transaction_read_only') = 'off' THEN
       UPDATE public.pvp_queue
@@ -137,6 +171,12 @@ BEGIN
       WHERE user_id = p_uid AND status = 'waiting'
         AND seen_at < pg_catalog.now() - INTERVAL '20 seconds';
     END IF;
+  END IF;
+  SELECT pg_catalog.count(*)::integer INTO v_waiting
+  FROM public.pvp_queue
+  WHERE status = 'waiting'
+    AND seen_at >= pg_catalog.now() - INTERVAL '5 minutes';
+  IF v_match IS NULL THEN
     RETURN v_row || pg_catalog.jsonb_build_object('waiting', COALESCE(v_waiting, 0));
   END IF;
   RETURN v_row || pg_catalog.jsonb_build_object(
@@ -146,12 +186,74 @@ BEGIN
 END;
 $$;
 
-ALTER FUNCTION public.pvp_give_up_stool(UUID) OWNER TO postgres;
+-- Same body as 20261228130100, and an invite past its half hour is not filled.
+CREATE OR REPLACE FUNCTION public.pvp_open_direct(p_body JSONB)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_id UUID := COALESCE(NULLIF(p_body->>'id', '')::uuid, pg_catalog.gen_random_uuid());
+  v_a UUID := (p_body->'players'->0->>'user_id')::uuid;
+  v_b UUID := (p_body->'players'->1->>'user_id')::uuid;
+  v_code TEXT := NULLIF(p_body->>'invite_code', '');
+  v_row JSONB;
+  v_views JSONB;
+BEGIN
+  IF v_a IS NULL OR v_b IS NULL OR v_a = v_b THEN
+    RETURN pg_catalog.jsonb_build_object('ok', false, 'error', 'bad');
+  END IF;
+  PERFORM public.pvp_lock_players(v_a, v_b);
+  IF public.pvp_busy(v_a) IS NOT NULL OR public.pvp_busy(v_b) IS NOT NULL THEN
+    RETURN pg_catalog.jsonb_build_object('ok', false, 'error', 'busy');
+  END IF;
+  IF v_code IS NOT NULL THEN
+    UPDATE public.pvp_invites
+    SET status = 'filled', match_id = v_id
+    WHERE code = v_code AND status = 'open' AND host_id IN (v_a, v_b)
+      AND created_at >= pg_catalog.now() - INTERVAL '30 minutes';
+    IF NOT FOUND THEN
+      RETURN pg_catalog.jsonb_build_object('ok', false, 'error', 'taken');
+    END IF;
+  END IF;
+  PERFORM pg_catalog.pg_advisory_xact_lock(4815162342);
+  UPDATE public.pvp_queue
+  SET status = 'left', claim_token = NULL, claimed_at = NULL
+  WHERE user_id IN (v_a, v_b) AND status IN ('waiting', 'claimed');
+  INSERT INTO public.pvp_matches (
+    id, kind, status, version, seed, state, setup, rules, night, state_hash, deadline, gang_id, invite_code
+  ) VALUES (
+    v_id, p_body->>'kind', 'active',
+    (p_body->'state'->>'version')::integer,
+    (p_body->>'seed')::integer,
+    p_body->'state', p_body->'setup', p_body->'rules', p_body->'night',
+    p_body->>'hash',
+    (p_body->>'deadline')::timestamptz,
+    NULLIF(p_body->>'gang_id', '')::uuid,
+    v_code
+  );
+  FOR v_row IN SELECT * FROM pg_catalog.jsonb_array_elements(p_body->'players') LOOP
+    INSERT INTO public.pvp_players (match_id, user_id, seat, rating, display_name)
+    VALUES (v_id, (v_row->>'user_id')::uuid, v_row->>'seat', (v_row->>'rating')::integer, v_row->>'name');
+  END LOOP;
+  FOR v_views IN SELECT * FROM pg_catalog.jsonb_array_elements(p_body->'views') LOOP
+    INSERT INTO public.pvp_views (match_id, user_id, version, payload)
+    VALUES (v_id, (v_views->>'user_id')::uuid, (p_body->'state'->>'version')::integer, v_views->'payload');
+  END LOOP;
+  RETURN pg_catalog.jsonb_build_object('ok', true, 'match_id', v_id, 'spent', v_code IS NOT NULL);
+END;
+$$;
+
+ALTER FUNCTION public.pvp_give_up_stool(UUID, TIMESTAMPTZ) OWNER TO postgres;
 ALTER FUNCTION public.pvp_invite_get(TEXT) OWNER TO postgres;
 ALTER FUNCTION public.pvp_queue_peek(UUID) OWNER TO postgres;
-REVOKE ALL ON FUNCTION public.pvp_give_up_stool(UUID) FROM PUBLIC, anon, authenticated;
+ALTER FUNCTION public.pvp_open_direct(JSONB) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.pvp_give_up_stool(UUID, TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.pvp_invite_get(TEXT) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.pvp_queue_peek(UUID) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.pvp_give_up_stool(UUID) TO service_role;
+REVOKE ALL ON FUNCTION public.pvp_open_direct(JSONB) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.pvp_give_up_stool(UUID, TIMESTAMPTZ) TO service_role;
 GRANT EXECUTE ON FUNCTION public.pvp_invite_get(TEXT) TO service_role;
 GRANT EXECUTE ON FUNCTION public.pvp_queue_peek(UUID) TO service_role;
+GRANT EXECUTE ON FUNCTION public.pvp_open_direct(JSONB) TO service_role;

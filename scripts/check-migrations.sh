@@ -9080,7 +9080,8 @@ BEGIN
   DELETE FROM public.pvp_queue;
 
   FOREACH v_fn IN ARRAY ARRAY[
-    'public.pvp_give_up_stool(uuid)',
+    'public.pvp_give_up_stool(uuid,timestamptz)',
+    'public.pvp_open_direct(jsonb)',
     'public.pvp_invite_get(text)',
     'public.pvp_queue_peek(uuid)'
   ] LOOP

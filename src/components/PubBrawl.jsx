@@ -507,11 +507,14 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   });
 
   const leaveQueue = async () => {
+    const since = queueRef.current?.enqueued_at;
     walkedOff.current += 1;
     setQueue(null);
     queueRef.current = null;
     hear(null);
-    leaveSent.current = patiently(pvpPost('pvp-queue', { op: 'leave', giveUp: true }));
+    leaveSent.current = patiently(pvpPost('pvp-queue', {
+      op: 'leave', giveUp: true, enqueuedAt: since,
+    }));
     const result = await leaveSent.current;
     if (result?.view && keep(result.view)) return;
     if (!lost(result)) return;
@@ -712,11 +715,19 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
         setAsking({ leaving: true });
         return;
       }
-      const leave = () => pvpPost('pvp-queue', { op: 'leave', giveUp: true });
+      const leave = () => pvpPost('pvp-queue', {
+        op: 'leave', giveUp: true, enqueuedAt: queueRef.current?.enqueued_at,
+      }).then((result) => {
+        if (result?.view && keep(result.view)) return;
+        queueRef.current = null;
+        onLeave?.();
+      });
       if (seatAskedFor()) asked.current.then(leave);
       else if (queueRef.current || unsure.current) leave();
-      queueRef.current = null;
-      onLeave?.();
+      else {
+        queueRef.current = null;
+        onLeave?.();
+      }
     },
   }));
 

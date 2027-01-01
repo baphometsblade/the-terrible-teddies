@@ -107,7 +107,7 @@ export const REVEAL = Object.freeze({
 
 export const TABLE = Object.freeze({
   away: 'They stepped out. The stool is held.',
-  selfAway: 'You stepped out. The clock gave you extra time, once.',
+  selfAway: 'You stepped out. The stool is held.',
   offline: 'Connection dropped. Holding your stool. We keep asking.',
   slow: 'Still waiting on the bar. Your move is on its way.',
   asking: 'Still waiting on the bar.',

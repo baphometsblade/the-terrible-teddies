@@ -317,8 +317,10 @@ function queueAnswer(user: string, peek) {
   return { ...row, offerGhost: row.status === "waiting" && waited >= GHOST_OFFER_MS, waitMs: waited };
 }
 
-async function giveUpStool(user: string) {
-  const { data, error, status } = await trip(() => service.rpc("pvp_give_up_stool", { p_uid: user }));
+async function giveUpStool(user: string, since: unknown) {
+  const args: Record<string, unknown> = { p_uid: user };
+  if (typeof since === "string" && since) args.p_since = since;
+  const { data, error, status } = await trip(() => service.rpc("pvp_give_up_stool", args));
   // A database that has not had the migration yet has no such function. The
   // older leave still lets go of a waiting stool. Any other failure is a
   // real one: falling back would hide it and leave a claimed stool held.
@@ -339,7 +341,7 @@ export async function handleQueue(user: string, body: Record<string, unknown>) {
   // a waiting stool. An explicit cancel sends giveUp, which also stands up
   // from a claim a rival has just been paired into.
   if (op === "leave") {
-    if (body.giveUp === true) return giveUpStool(user);
+    if (body.giveUp === true) return giveUpStool(user, body.enqueuedAt);
     return rpc("pvp_leave_queue", { p_uid: user });
   }
   if (op === "status") {
@@ -665,16 +667,22 @@ export async function handleInvite(user: string, body: Record<string, unknown>) 
 async function sweepDue(id: string, now: number): Promise<"finished" | "error" | "skip"> {
   const loaded = await rpc("pvp_load", { p_match: id });
   if (!loaded?.ok || loaded.status !== "active") return "skip";
-  const seat = loaded.state.phase === "mulligan" ? "a" : loaded.state.turn;
-  const player = playersFrom(loaded.players).find((p) => p.seat === seat) || playersFrom(loaded.players)[0];
-  if (!player) return "error";
-  const beat = (row, at: number) => commitAction(row, player.user_id, {
-    id: newId(),
-    turn: row.state.turnNumber,
-    version: row.version,
-    intent: { type: "heartbeat" },
-    server: false,
-  }, at);
+  const actorOf = (row) => {
+    const seat = row.state.phase === "mulligan" ? "a" : row.state.turn;
+    return playersFrom(row.players).find((p) => p.seat === seat) || playersFrom(row.players)[0];
+  };
+  const beat = (row, at: number) => {
+    const player = actorOf(row);
+    if (!player) return Promise.resolve(null);
+    return commitAction(row, player.user_id, {
+      id: newId(),
+      turn: row.state.turnNumber,
+      version: row.version,
+      intent: { type: "heartbeat" },
+      server: false,
+    }, at);
+  };
+  if (!actorOf(loaded)) return "error";
   const result = await beat(loaded, now);
   // A heartbeat runs the same sweep a move does, so a clock that has run out
   // ends here. The old fallback sent a real "end" on the stale snapshot: if

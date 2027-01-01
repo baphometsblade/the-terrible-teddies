@@ -376,6 +376,10 @@ describe('giving a stool up', () => {
     fake.world.answers.pvp_give_up_stool = { ok: true, status: 'left' };
     expect(await pvp.handleQueue(A, { op: 'leave', giveUp: true })).toEqual({ ok: true, status: 'left' });
     expect(callsTo('pvp_give_up_stool')).toEqual([{ name: 'pvp_give_up_stool', args: { p_uid: A } }]);
+    fake.world.calls = [];
+    fake.world.answers.pvp_give_up_stool = { ok: true, status: 'left' };
+    expect(await pvp.handleQueue(A, { op: 'leave', giveUp: true, enqueuedAt: '2027-01-01T00:00:00Z' })).toEqual({ ok: true, status: 'left' });
+    expect(callsTo('pvp_give_up_stool')[0].args).toEqual({ p_uid: A, p_since: '2027-01-01T00:00:00Z' });
     expect(callsTo('pvp_leave_queue')).toEqual([]);
   });
 

@@ -118,6 +118,7 @@ export function watchViews(userId, onPayload, onLive) {
   let authSub = null;
   let retry = null;
   let attempt = 0;
+  let gen = 0;
   const drop = () => {
     try { authSub?.unsubscribe(); } catch { /* already gone */ }
     try { client?.disconnect(); } catch { /* socket already gone */ }
@@ -141,10 +142,11 @@ export function watchViews(userId, onPayload, onLive) {
   };
   const run = async () => {
     if (stopped) return;
+    const mine = ++gen;
     drop();
     const { data } = await supabase.auth.getSession();
     const token = data.session?.access_token;
-    if (stopped) return;
+    if (stopped || mine !== gen) return;
     if (!token) {
       if (onLive) onLive(false);
       later();
@@ -154,8 +156,8 @@ export function watchViews(userId, onPayload, onLive) {
       params: { apikey: supabaseAnonKey },
     });
     await client.setAuth(token);
-    if (stopped) {
-      stop();
+    if (stopped || mine !== gen) {
+      if (stopped) stop();
       return;
     }
     // A long night outlives the hour a session token lasts.
@@ -174,7 +176,7 @@ export function watchViews(userId, onPayload, onLive) {
         if (next) onPayload(next);
       })
       .subscribe((status) => {
-        if (stopped) return;
+        if (stopped || mine !== gen) return;
         const up = status === 'SUBSCRIBED';
         if (onLive) onLive(up);
         if (up) attempt = 0;
