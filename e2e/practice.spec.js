@@ -604,6 +604,57 @@ test.describe('the first thing a new device is offered', () => {
   }
 });
 
+test('the sign-in name stays on a 320px phone at a 20px root', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible(SLOW);
+  await page.addStyleTag({ content: 'html { font-size: 20px !important }' });
+  await page.evaluate(() => document.fonts.ready);
+  const edge = await page.locator('h1').evaluate((h1) => {
+    const range = document.createRange();
+    range.selectNodeContents(h1);
+    return range.getBoundingClientRect().right;
+  });
+  expect(edge).toBeLessThanOrEqual(320);
+});
+
+test('a played bear stays clear of the turn controls at 320x568 and larger text', async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto('/');
+  await page.addInitScript(() => {
+    const raw = localStorage.getItem('terrible-teddies-storage');
+    const stored = raw ? JSON.parse(raw) : { state: {}, version: 3 };
+    stored.state.currentDeck = [4, 4, 4, 4, 4, 4];
+    localStorage.setItem('terrible-teddies-storage', JSON.stringify(stored));
+  });
+  await page.reload();
+  await sitDown(page);
+  await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
+  await page.evaluate(() => { document.documentElement.dataset.text = 'larger'; });
+  // Bar-Fight Barry costs 1. Turn 1 may open with less than that, so the
+  // fight goes on until a bear can sit down.
+  for (let turn = 0; turn < 4 && !(await page.locator('[data-field="player"]').count()); turn += 1) {
+    const barry = page.getByRole('button', { name: 'Play Bar-Fight Barry' }).first();
+    if (await barry.count()) {
+      await barry.focus();
+      await page.keyboard.press('Enter');
+    }
+    if (await page.locator('[data-field="player"]').count()) break;
+    await page.getByRole('button', { name: 'End Turn' }).click();
+    await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
+  }
+  await expect(page.locator('[data-field="player"]')).toHaveCount(1, SLOW);
+  await expect.poll(async () => page.evaluate(() => {
+    const bears = [...document.querySelectorAll('[data-field="player"]')].map((el) => el.getBoundingClientRect().bottom);
+    const controls = [...document.querySelectorAll('[aria-label="Battle actions"] button')]
+      .map((el) => el.getBoundingClientRect())
+      .filter((r) => r.height)
+      .map((r) => r.top);
+    return Math.min(...controls) - Math.max(...bears);
+  }), { message: 'a bear on the table meets the turn controls' }).toBeGreaterThanOrEqual(8);
+});
+
 // A wrong password said so at the foot of the card, below the screen on every
 // phone and on a laptop: the button flickered and no reason appeared.
 test.describe('a sign-in that is refused', () => {

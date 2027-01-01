@@ -638,7 +638,7 @@ const DeckBuilder = forwardRef(function DeckBuilder({ onBackToMenu }, ref) {
         <p className="label-caps mt-3 text-plush-300">Your crew. No witnesses.</p>
         {/* From lg beside the title, so the deck panel keeps its actions
             above the fold of a laptop. */}
-        <div className="mt-4 flex justify-center gap-2 sm:gap-3 lg:absolute lg:bottom-0 lg:right-0 lg:mt-0 lg:gap-2 xl:gap-3">
+        <div className="mt-4 flex flex-wrap justify-center gap-2 sm:gap-3 lg:absolute lg:bottom-0 lg:right-0 lg:mt-0 lg:gap-2 xl:gap-3">
           <button type="button" onClick={() => setTool('deal')} onKeyDown={ignoreKeyRepeat} className={`${TOOL} btn-glass`}>
             <Wand2 aria-hidden="true" className="h-4 w-4 text-brass-300" strokeWidth={2.2} />
             {TOOL_LABELS.deal}

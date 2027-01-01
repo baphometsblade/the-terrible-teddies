@@ -102,6 +102,33 @@ for (const viewport of [
       const cta = await battle.boundingBox();
       expect(cta.y + cta.height, 'Battle is below the fold').toBeLessThanOrEqual(viewport.height);
     });
+
+    test('keeps Battle above the fold and the name on one line at the larger text size', async ({ page }) => {
+      await page.addInitScript(() => {
+        const raw = localStorage.getItem('terrible-teddies-storage');
+        const stored = raw ? JSON.parse(raw) : { state: {}, version: 3 };
+        stored.state.coins = 12345;
+        stored.state.gems = 1400;
+        stored.state.textSize = 'larger';
+        localStorage.setItem('terrible-teddies-storage', JSON.stringify(stored));
+      });
+      await page.reload();
+      await expect(page.locator('html')).toHaveCSS('font-size', '18px');
+      const battle = page.getByRole('button', { name: 'Battle', exact: true });
+      await expect(battle).toBeVisible(SLOW);
+      await page.waitForTimeout(800);
+      const name = await page.locator('h1').evaluate((h1) => {
+        const range = document.createRange();
+        range.selectNodeContents(h1);
+        const ink = range.getBoundingClientRect();
+        return { height: h1.getBoundingClientRect().height, right: ink.right, left: ink.left };
+      });
+      expect(name.height, 'the wordmark wrapped').toBeLessThan(56);
+      expect(name.left, 'the wordmark starts off the screen').toBeGreaterThanOrEqual(0);
+      expect(name.right, 'the wordmark runs off the screen').toBeLessThanOrEqual(viewport.width);
+      const cta = await battle.boundingBox();
+      expect(cta.y + cta.height, 'Battle is below the fold at larger text').toBeLessThanOrEqual(viewport.height);
+    });
   });
 }
 
