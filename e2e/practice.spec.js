@@ -622,11 +622,28 @@ test('a played bear stays clear of the turn controls at 320x568 and larger text'
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto('/');
+  await page.addInitScript(() => {
+    const raw = localStorage.getItem('terrible-teddies-storage');
+    const stored = raw ? JSON.parse(raw) : { state: {}, version: 3 };
+    stored.state.currentDeck = [4, 4, 4, 4, 4, 4];
+    localStorage.setItem('terrible-teddies-storage', JSON.stringify(stored));
+  });
+  await page.reload();
   await sitDown(page);
   await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
   await page.evaluate(() => { document.documentElement.dataset.text = 'larger'; });
-  await page.getByRole('button', { name: /^Play / }).first().focus();
-  await page.keyboard.press('Enter');
+  // Bar-Fight Barry costs 1. Turn 1 may open with less than that, so the
+  // fight goes on until a bear can sit down.
+  for (let turn = 0; turn < 4 && !(await page.locator('[data-field="player"]').count()); turn += 1) {
+    const barry = page.getByRole('button', { name: 'Play Bar-Fight Barry' }).first();
+    if (await barry.count()) {
+      await barry.focus();
+      await page.keyboard.press('Enter');
+    }
+    if (await page.locator('[data-field="player"]').count()) break;
+    await page.getByRole('button', { name: 'End Turn' }).click();
+    await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
+  }
   await expect(page.locator('[data-field="player"]')).toHaveCount(1, SLOW);
   await page.waitForTimeout(400);
   const gap = await page.evaluate(() => {
