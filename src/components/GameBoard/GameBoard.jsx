@@ -4140,14 +4140,22 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                   {oneMore.line}
                 </p>
               )}
-              {brawl && (
+              {brawl && !brawl.throwDown && (
                 <div className="relative mb-4">
                   <p className="mb-3 text-sm text-plush-200">The ladder takes the finish. The till keeps its hands to itself.</p>
                   <LeaveLine onLeave={leaveLine} />
                 </div>
               )}
+              {brawl?.throwDown && (
+                <p className="relative mb-4 text-sm text-plush-200">A throw-down. The sitting was paid when you sat. The finish is yours.</p>
+              )}
               {!neverDealt && (
-                <NightSlip mvp={mvp} recap={recap} onWatch={keptNight && (() => openReplay(keptNight))} />
+                <NightSlip
+                  mvp={mvp}
+                  recap={recap}
+                  onWatch={keptNight && (() => openReplay(keptNight))}
+                  share={gameOver && !practice && !nightlyShareable ? { won, turn: turnCount, health: won ? playerHealth : 0 } : null}
+                />
               )}
               {/* Upsell nudge — only shown when player is low on resources.
                   Out of coin packs gives way to the line above; low on gems
