@@ -10,7 +10,7 @@ import { test, expect, bootToMainMenu, passTheLanding, SLOW, sickChips, slowOpen
 import { getCurrentSeason } from '../src/utils/season.js';
 import { EARNED_OPENS_PER_DAY } from '../src/lib/packEconomy.js';
 
-const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'];
 
 // Waits for entrance animations to finish before axe samples the page.
 //
@@ -70,7 +70,9 @@ test('main menu has no WCAG 2.1 A/AA violations', async ({ page }) => {
 // game's own Larger setting is a separate step; this is the browser zoom a
 // player actually uses.
 test('main screens keep their controls at 200% text', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+  // 320px is the reflow width; 200% root text is WCAG 1.4.4. Together they
+  // catch both a zoomed phone and type that no longer fits its slot.
+  await page.setViewportSize({ width: 320, height: 568 });
   await page.evaluate(() => {
     document.documentElement.style.fontSize = '200%';
   });

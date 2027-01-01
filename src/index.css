@@ -105,7 +105,6 @@
     --elev-2: 0 16px 36px -16px rgba(0, 0, 0, 0.8);
     --elev-3: 0 30px 60px -20px rgba(0, 0, 0, 0.85);
     --font-house: "Fraunces", "Baloo 2", ui-serif, Georgia, serif;
-    --font-ui: "Source Sans 3", ui-sans-serif, system-ui, -apple-system, sans-serif;
   }
   /* What lies across the top of a page: the phone's status bar where the game
      is installed, nothing elsewhere. BackendNotice writes its own height here
@@ -219,14 +218,15 @@
     radial-gradient(ellipse 36% 32% at 100% 88%, rgba(62, 200, 255, 0.08), transparent 72%),
     linear-gradient(180deg, var(--bar-wood) 0%, var(--bar-panel) 45%, var(--bar-ink) 100%);
 }
-/* The signed-in room sits a little deeper: the same lamp, a velvet fall
-   under it. Landing and the door keep the original .bar-backdrop. */
+/* The signed-in room sits deeper: a warmer lamp, a velvet fall under it.
+   Landing, the door, Auth and the tutorial keep the original .bar-backdrop. */
 [data-house] .bar-backdrop {
+  background-color: #120c10;
   background-image:
-    radial-gradient(ellipse 70% 45% at 50% -5%, rgba(245, 158, 11, 0.16), transparent 70%),
-    radial-gradient(ellipse 42% 38% at 0% 100%, rgba(88, 28, 48, 0.26), transparent 70%),
-    radial-gradient(ellipse 36% 32% at 100% 88%, rgba(62, 200, 255, 0.07), transparent 72%),
-    linear-gradient(180deg, var(--bar-wood) 0%, var(--velvet) 46%, var(--bar-ink) 100%);
+    radial-gradient(ellipse 78% 42% at 50% -8%, rgba(232, 168, 74, 0.22), transparent 68%),
+    radial-gradient(ellipse 48% 42% at 0% 100%, rgba(92, 28, 48, 0.4), transparent 70%),
+    radial-gradient(ellipse 34% 30% at 100% 90%, rgba(62, 200, 255, 0.06), transparent 72%),
+    linear-gradient(180deg, #2c1c16 0%, var(--velvet) 48%, #100e0c 100%);
 }
 .grain::after {
   content: "";
@@ -254,15 +254,28 @@
    carry its own copy of an arbitrary-value hover utility to work round that. */
 .panel-glass,
 .tile-glass {
-  background: linear-gradient(180deg, rgba(58, 42, 34, 0.86), rgba(22, 16, 14, 0.94));
-  border: 1px solid rgba(255, 236, 210, 0.1);
+  background: linear-gradient(180deg, rgba(54, 40, 30, 0.82), rgba(26, 20, 16, 0.9));
+  border: 1px solid rgba(255, 255, 255, 0.08);
   box-shadow:
-    inset 0 1px 0 rgba(255, 236, 210, 0.1),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.35),
-    var(--elev-2);
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 12px 32px -14px rgba(0, 0, 0, 0.75);
 }
 .tile-glass:not(:disabled):not([aria-disabled="true"]):hover {
-  background-image: linear-gradient(180deg, rgba(78, 58, 44, 0.9), rgba(36, 26, 22, 0.96));
+  background-image: linear-gradient(180deg, rgba(74, 56, 40, 0.88), rgba(38, 28, 22, 0.94));
+}
+/* Signed-in glass: a warmer rim and a deeper seat. Auth, the landing and
+   the tutorial keep the rules above. */
+[data-house] .panel-glass,
+[data-house] .tile-glass {
+  background: linear-gradient(180deg, rgba(64, 42, 36, 0.92), rgba(16, 11, 13, 0.96));
+  border-color: rgba(245, 208, 138, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 210, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.42),
+    var(--elev-2);
+}
+[data-house] .tile-glass:not(:disabled):not([aria-disabled="true"]):hover {
+  background-image: linear-gradient(180deg, rgba(82, 54, 44, 0.94), rgba(28, 18, 18, 0.97));
 }
 
 /* Brass trim: a metallic gradient edge drawn on ::before and masked to a
@@ -287,18 +300,27 @@
    press. Text is night-950 on brass-300: 11.9:1. */
 .btn-brass {
   color: var(--bar-ink);
-  background: linear-gradient(180deg, #fef3c7 0%, #f5d08a 28%, #e0a325 62%, #b45309 100%);
+  background: linear-gradient(180deg, #fde68a 0%, #fbbf24 42%, #d97706 100%);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.72),
-    inset 0 -2px 0 rgba(92, 38, 12, 0.5),
-    0 10px 22px -10px rgba(146, 64, 14, 0.75);
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    inset 0 -2px 0 rgba(124, 45, 18, 0.45),
+    0 8px 20px -8px rgba(217, 119, 6, 0.7);
   transition: filter 150ms ease, transform 150ms ease, box-shadow 150ms ease;
 }
 /* Hover and press only on a control that can act: disabled keys (an
    unaffordable purchase, a locked tier) lit their brass rim and sank on
    press, promising an action that would not happen. */
-.btn-brass:not(:disabled):not([aria-disabled="true"]):hover { filter: brightness(1.05); }
+.btn-brass:not(:disabled):not([aria-disabled="true"]):hover { filter: brightness(1.06); }
 .btn-brass:not(:disabled):not([aria-disabled="true"]):active { transform: translateY(1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 -1px 0 rgba(124, 45, 18, 0.45); }
+/* House brass keeps the same darkest stop as the shared button (#d97706,
+   6.05:1 against --bar-ink) and adds a brighter lip, so the label stays AA. */
+[data-house] .btn-brass {
+  background: linear-gradient(180deg, #fff7d6 0%, #f6d48a 30%, #e8b03a 64%, #d97706 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    inset 0 -2px 0 rgba(92, 38, 12, 0.48),
+    0 12px 24px -12px rgba(146, 64, 14, 0.72);
+}
 
 /* The secondary button: dark glass with a quiet rim, same press behaviour. */
 .btn-glass {
@@ -338,12 +360,27 @@
 }
 .dialog-panel {
   background:
-    linear-gradient(90deg, transparent, rgba(245, 208, 138, 0.55), rgba(251, 191, 36, 0.75), transparent) top / 100% 1px no-repeat,
-    linear-gradient(180deg, #3a2a22 0%, var(--bar-panel) 100%);
-  border: 1px solid rgba(255, 236, 210, 0.1);
+    linear-gradient(90deg, transparent, rgba(255, 47, 134, 0.45), rgba(251, 191, 36, 0.7), transparent) top / 100% 1px no-repeat,
+    linear-gradient(180deg, var(--bar-rail) 0%, var(--bar-panel) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 30px 60px -20px rgba(0, 0, 0, 0.85);
+}
+[data-house] .dialog-panel {
+  background:
+    linear-gradient(90deg, transparent, rgba(245, 208, 138, 0.55), rgba(251, 191, 36, 0.78), transparent) top / 100% 1px no-repeat,
+    linear-gradient(180deg, #3c2a24 0%, #161014 100%);
+  border-color: rgba(245, 208, 138, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 210, 0.1),
+    var(--elev-3);
+}
+[data-house] .hud-opponent,
+[data-house] .hud-player {
   box-shadow:
     inset 0 1px 0 rgba(255, 236, 210, 0.08),
-    var(--elev-3);
+    0 12px 28px -14px rgba(0, 0, 0, 0.88);
 }
 
 /* The battle board's two rails: Chuck's along the top lit crimson from his
@@ -1342,14 +1379,6 @@ html[data-board="last-table"] .felt-table {
 [data-house] [data-screen-root]:not([data-screen-root="menu"]) h1.font-display {
   font-family: var(--font-house);
   font-optical-sizing: auto;
-}
-
-/* Card frames: a second rim of light inside the metal, so a rare reads as
-   struck rather than outlined. Colour-safe frames keep their own paint. */
-[data-house] [data-rarity-frame] {
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 244, 220, 0.16),
-    0 8px 18px -8px rgba(0, 0, 0, 0.75);
 }
 
 } /* end @layer components */

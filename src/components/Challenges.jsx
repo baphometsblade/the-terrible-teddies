@@ -2,6 +2,7 @@ import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Target, Clock, Check, Gift, Gem, Coins, Package, Star, Crown, CalendarDays, CalendarRange,
+  Swords, Flame, Layers, Trophy, Library, Beer,
 } from 'lucide-react';
 import { Progress } from "@/components/ui/progress";
 import { useGameStore } from '../stores/gameStore';
@@ -28,6 +29,26 @@ import {
   claimChallengeOnServer, fetchChallengeBoard, rerollChallengeOnServer, serverPaid, serverUnavailable,
 } from '@/lib/rewardClaimClient';
 import { rehydrateSave } from '@/lib/saveBinding';
+
+// The pool still stores an emoji so an older bundle can draw the row. This
+// screen draws one lucide mark per tracked stat, so the tiles match the rest
+// of the house chrome.
+const CHALLENGE_MARK = {
+  dailyWins: Swords,
+  dailyGames: Clock,
+  dailyDamage: Flame,
+  dailyCardsPlayed: Layers,
+  weeklyWins: Trophy,
+  weeklyBestStreak: Flame,
+  weeklyNewCards: Library,
+  weeklyCoinsEarned: Coins,
+  weeklyPvpWins: Beer,
+};
+
+const ChallengeMark = ({ challenge, className = 'h-5 w-5' }) => {
+  const Icon = CHALLENGE_MARK[challenge.stat] || Target;
+  return <Icon aria-hidden="true" className={className} strokeWidth={2.2} />;
+};
 
 // Plain <button>s throughout, not the shadcn Button: its bg-primary is a
 // utility and would beat the btn-brass / btn-glass materials. Every button
@@ -189,18 +210,16 @@ const ChallengeCard = ({ challenge, progress, isClaimed, onClaim, onReroll, rero
       )}
 
       <div className="relative flex items-start gap-3 sm:gap-4">
-        {/* The challenge's own emoji is content, so it stays; only the tile
-            behind it is chrome. */}
         <div
-          className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl text-2xl sm:h-12 sm:w-12 ${
+          className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl sm:h-12 sm:w-12 ${
             isClaimed
-              ? 'bg-black/25 ring-1 ring-inset ring-white/5'
+              ? 'bg-black/25 text-plush-400 ring-1 ring-inset ring-white/5'
               : isReady
-                ? 'bg-brass-400/15 ring-1 ring-inset ring-brass-300/40'
-                : 'bg-night-950/50 ring-1 ring-inset ring-white/10'
+                ? 'bg-brass-400/15 text-brass-200 ring-1 ring-inset ring-brass-300/40'
+                : 'bg-night-950/50 text-brass-200 ring-1 ring-inset ring-white/10'
           }`}
         >
-          <span className={isClaimed ? 'opacity-50 grayscale' : ''}>{challenge.icon}</span>
+          <ChallengeMark challenge={challenge} className={`h-5 w-5 ${isClaimed ? 'opacity-50' : ''}`} />
         </div>
 
         <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3">
@@ -462,7 +481,7 @@ const Challenges = ({ onClose, onFight }) => {
         description: convenienceById('quest_reroll').blurb,
         price: REROLL_GEMS,
         verb: 'Reroll',
-        art: <Medallion size="lg"><span className="text-3xl leading-none">{challenge.icon}</span></Medallion>,
+        art: <Medallion size="lg"><ChallengeMark challenge={challenge} className="h-7 w-7 text-brass-100" /></Medallion>,
       },
       perform: enough
         ? () => {

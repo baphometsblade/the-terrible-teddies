@@ -33,7 +33,6 @@ module.exports = {
           "serif",
         ],
         ui: [
-          '"Source Sans 3"',
           "ui-sans-serif",
           "system-ui",
           "-apple-system",
