@@ -524,8 +524,9 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     }
     if (status?.ok && (status.status === 'left' || status.status === 'empty')) return false;
     // The cancel said the stool is still held, and this look did not say otherwise.
+    // A match or a newer sitting that arrived meanwhile stays as it is.
+    if (inPlay(viewRef.current) || queueRef.current) return true;
     if (held) {
-      setSince(Date.now() - (Number(held.waitMs) || 0));
       setQueue(held);
       queueRef.current = held;
     }
