@@ -9595,6 +9595,15 @@ DECLARE
   v_packs INTEGER;
   v_card TEXT;
 BEGIN
+  DELETE FROM public.reward_claims WHERE user_id IN (v_a, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa93');
+  DELETE FROM public.reward_progress WHERE user_id IN (v_a, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa93');
+  DELETE FROM public.reward_tickets WHERE user_id IN (v_a, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa93');
+  DELETE FROM public.pack_owned WHERE user_id IN (v_a, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa93');
+  DELETE FROM public.pack_receipts WHERE user_id IN (v_a, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa93');
+  DELETE FROM public.timed_coin_grants WHERE user_id IN (v_a, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa93');
+  DELETE FROM public.player_saves WHERE user_id IN (v_a, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa93');
+  DELETE FROM public.economy_wallet WHERE user_id IN (v_a, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa93');
+  DELETE FROM public.rate_limits WHERE user_id IN (v_a, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa93');
   INSERT INTO auth.users (id, created_at) VALUES (v_a, pg_catalog.now())
   ON CONFLICT (id) DO UPDATE SET created_at = EXCLUDED.created_at;
   INSERT INTO public.players (user_id, coins, total_wins, total_battles, battle_xp)
@@ -9605,12 +9614,15 @@ BEGIN
 
   -- Battle Pass. Tier 1 free needs no season XP and pays 100. A missing
   -- tier and a premium tier with no pass are refused. A second claim is a replay.
+  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
   v_claim := public.claim_battle_pass(99, 'free');
-  IF COALESCE(v_claim->>'reason', '') <> 'missing' THEN
+  IF COALESCE(v_claim->>'reason', '') <> 'missing'
+     OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins THEN
     RAISE EXCEPTION 'a missing pass tier paid: %', v_claim;
   END IF;
   v_claim := public.claim_battle_pass(1, 'premium');
-  IF COALESCE(v_claim->>'reason', '') <> 'needs-premium' THEN
+  IF COALESCE(v_claim->>'reason', '') <> 'needs-premium'
+     OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins THEN
     RAISE EXCEPTION 'a premium tier paid without the pass: %', v_claim;
   END IF;
   SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
@@ -9629,11 +9641,13 @@ BEGIN
 
   -- Achievements. No win pays nothing. One win pays first_win once.
   DELETE FROM public.rate_limits WHERE user_id = v_a;
+  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
   v_claim := public.settle_achievements();
   IF EXISTS (
     SELECT 1 FROM jsonb_array_elements(COALESCE(v_claim->'paid', '[]'::jsonb)) p
     WHERE p->>'id' = 'first_win' AND COALESCE((p->>'replay')::boolean, false) IS NOT TRUE
-  ) THEN
+  ) OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins
+     OR EXISTS (SELECT 1 FROM public.reward_claims WHERE user_id = v_a AND claim_key = 'ach:first_win') THEN
     RAISE EXCEPTION 'first_win paid with no win: %', v_claim;
   END IF;
   UPDATE public.players SET total_wins = 1, total_battles = 1 WHERE user_id = v_a;
@@ -9657,12 +9671,15 @@ BEGIN
   -- Level reward and plaque. Level 1 is short. Level 2 pays mark 2 once.
   -- Level 7 pays plaque_10 once.
   DELETE FROM public.rate_limits WHERE user_id = v_a;
+  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
   v_claim := public.claim_level_reward(2);
-  IF COALESCE(v_claim->>'reason', '') <> 'short' THEN
+  IF COALESCE(v_claim->>'reason', '') <> 'short'
+     OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins THEN
     RAISE EXCEPTION 'a level reward paid below its level: %', v_claim;
   END IF;
   v_claim := public.claim_plaque('plaque_10');
-  IF COALESCE(v_claim->>'reason', '') <> 'short' THEN
+  IF COALESCE(v_claim->>'reason', '') <> 'short'
+     OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins THEN
     RAISE EXCEPTION 'a plaque paid below its level: %', v_claim;
   END IF;
   v_claim := public.claim_level_reward(99);
@@ -9697,12 +9714,15 @@ BEGIN
   -- Collection and star sets. An incomplete common set is short. Owning
   -- every common in the pool pays each set once.
   DELETE FROM public.rate_limits WHERE user_id = v_a;
+  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
   v_claim := public.claim_collection_set('common');
-  IF COALESCE(v_claim->>'reason', '') <> 'short' THEN
+  IF COALESCE(v_claim->>'reason', '') <> 'short'
+     OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins THEN
     RAISE EXCEPTION 'an incomplete collection set paid: %', v_claim;
   END IF;
   v_claim := public.claim_star_set('common');
-  IF COALESCE(v_claim->>'reason', '') <> 'short' THEN
+  IF COALESCE(v_claim->>'reason', '') <> 'short'
+     OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins THEN
     RAISE EXCEPTION 'an incomplete star set paid: %', v_claim;
   END IF;
   v_claim := public.claim_collection_set('mythic');
@@ -9732,8 +9752,14 @@ BEGIN
   END IF;
   v_again := public.claim_star_set('common');
   IF COALESCE((v_again->>'replay')::boolean, false) IS NOT TRUE
-     OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins + 300 THEN
+     OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins + 300
+     OR COALESCE((SELECT pack_bank FROM public.economy_wallet WHERE user_id = v_a), 0) < 1 THEN
     RAISE EXCEPTION 'a star set replay paid again: %', v_again;
+  END IF;
+  SELECT COALESCE(pack_bank, 0) INTO v_packs FROM public.economy_wallet WHERE user_id = v_a;
+  v_again := public.claim_star_set('common');
+  IF COALESCE((SELECT pack_bank FROM public.economy_wallet WHERE user_id = v_a), 0) <> v_packs THEN
+    RAISE EXCEPTION 'a star set replay banked another pack: %', v_again;
   END IF;
 
   -- Story. The first chapter is short until the account has the fights
@@ -9743,8 +9769,10 @@ BEGIN
   IF COALESCE(v_claim->>'reason', '') <> 'locked' THEN
     RAISE EXCEPTION 'a later chapter paid before the one before it: %', v_claim;
   END IF;
+  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
   v_claim := public.claim_story('story_first_round');
-  IF COALESCE(v_claim->>'reason', '') <> 'short' THEN
+  IF COALESCE(v_claim->>'reason', '') <> 'short'
+     OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins THEN
     RAISE EXCEPTION 'the first chapter paid with no fights: %', v_claim;
   END IF;
   INSERT INTO public.reward_tickets (user_id, kind, redeemed_at, won, counted, proof_hash, deal, damage, cards_played)
@@ -9772,8 +9800,10 @@ BEGIN
 
   -- Bar crawl, catch-up, season quest, nightly milestone, daily extras.
   DELETE FROM public.rate_limits WHERE user_id = v_a;
+  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
   v_claim := public.claim_bar_crawl();
-  IF COALESCE(v_claim->>'reason', '') <> 'short' THEN
+  IF COALESCE(v_claim->>'reason', '') <> 'short'
+     OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins THEN
     RAISE EXCEPTION 'a crawl paid with too little play: %', v_claim;
   END IF;
   INSERT INTO public.reward_tickets (user_id, kind, redeemed_at, won, counted, proof_hash, deal, damage, cards_played)
@@ -9785,15 +9815,19 @@ BEGIN
      OR COALESCE((v_claim->>'coins')::integer, 0) <> 250 THEN
     RAISE EXCEPTION 'an earned crawl did not pay: %', v_claim;
   END IF;
+  SELECT COALESCE(pack_bank, 0) INTO v_packs FROM public.economy_wallet WHERE user_id = v_a;
   v_again := public.claim_bar_crawl();
   IF COALESCE((v_again->>'replay')::boolean, false) IS NOT TRUE
-     OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins + 250 THEN
+     OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins + 250
+     OR COALESCE((SELECT pack_bank FROM public.economy_wallet WHERE user_id = v_a), 0) <> v_packs THEN
     RAISE EXCEPTION 'a crawl replay paid again: %', v_again;
   END IF;
 
   DELETE FROM public.rate_limits WHERE user_id = v_a;
+  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
   v_claim := public.claim_catch_up();
-  IF COALESCE(v_claim->>'reason', '') <> 'short' THEN
+  IF COALESCE(v_claim->>'reason', '') <> 'short'
+     OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins THEN
     RAISE EXCEPTION 'catch-up paid a new account: %', v_claim;
   END IF;
   UPDATE auth.users SET created_at = pg_catalog.now() - INTERVAL '10 days' WHERE id = v_a;
@@ -9805,9 +9839,11 @@ BEGIN
      OR COALESCE((v_claim->>'packs')::integer, 0) <> 1 THEN
     RAISE EXCEPTION 'an earned catch-up did not pay: %', v_claim;
   END IF;
+  SELECT COALESCE(pack_bank, 0) INTO v_packs FROM public.economy_wallet WHERE user_id = v_a;
   v_again := public.claim_catch_up();
   IF COALESCE((v_again->>'replay')::boolean, false) IS NOT TRUE
-     OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins + 150 THEN
+     OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins + 150
+     OR COALESCE((SELECT pack_bank FROM public.economy_wallet WHERE user_id = v_a), 0) <> v_packs THEN
     RAISE EXCEPTION 'a catch-up replay paid again: %', v_again;
   END IF;
 
@@ -9829,10 +9865,12 @@ BEGIN
   END IF;
   PERFORM set_config('request.jwt.claims',
     json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
-  IF EXISTS (
-    SELECT 1 FROM public.card_seasons
-    WHERE id = 'naughty-list' AND pg_catalog.now() >= starts_at AND pg_catalog.now() < ends_at
-  ) THEN
+  -- The payout has to be checked even when the real season is shut.
+  UPDATE public.card_seasons
+     SET starts_at = pg_catalog.now() - INTERVAL '1 day',
+         ends_at = pg_catalog.now() + INTERVAL '1 day'
+   WHERE id = 'naughty-list';
+  IF TRUE THEN
     SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
     v_claim := public.claim_season_quest('nl-stay');
     IF COALESCE((v_claim->>'ok')::boolean, false) IS NOT TRUE
@@ -9851,20 +9889,34 @@ BEGIN
        OR COALESCE((v_claim->>'packs')::integer, 0) <> 1 THEN
       RAISE EXCEPTION 'an earned season pack quest did not pay: %', v_claim;
     END IF;
+    SELECT COALESCE(pack_bank, 0) INTO v_packs FROM public.economy_wallet WHERE user_id = v_a;
     v_again := public.claim_season_quest('nl-pack');
-    IF COALESCE((v_again->>'replay')::boolean, false) IS NOT TRUE THEN
+    IF COALESCE((v_again->>'replay')::boolean, false) IS NOT TRUE
+       OR COALESCE((SELECT pack_bank FROM public.economy_wallet WHERE user_id = v_a), 0) <> v_packs THEN
       RAISE EXCEPTION 'a season pack quest replay paid again: %', v_again;
     END IF;
-  ELSE
-    v_claim := public.claim_season_quest('nl-stay');
-    IF COALESCE(v_claim->>'reason', '') <> 'short' THEN
-      RAISE EXCEPTION 'a season quest paid outside the season: %', v_claim;
+    SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
+    v_claim := public.claim_season_quest('nl-cards');
+    IF COALESCE((v_claim->>'ok')::boolean, false) IS NOT TRUE
+       OR COALESCE((v_claim->>'coins')::integer, 0) <> 120 THEN
+      RAISE EXCEPTION 'an earned season cards quest did not pay: %', v_claim;
+    END IF;
+    v_again := public.claim_season_quest('nl-cards');
+    IF COALESCE((v_again->>'replay')::boolean, false) IS NOT TRUE
+       OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins + 120 THEN
+      RAISE EXCEPTION 'a season cards quest replay paid again: %', v_again;
     END IF;
   END IF;
+  UPDATE public.card_seasons
+     SET starts_at = TIMESTAMPTZ '2026-11-30 14:00:00+00',
+         ends_at = TIMESTAMPTZ '2027-01-06 14:00:00+00'
+   WHERE id = 'naughty-list';
 
   DELETE FROM public.rate_limits WHERE user_id = v_a;
+  SELECT COALESCE(pack_bank, 0) INTO v_packs FROM public.economy_wallet WHERE user_id = v_a;
   v_claim := public.claim_nightly_milestone();
-  IF COALESCE(v_claim->>'reason', '') <> 'short' THEN
+  IF COALESCE(v_claim->>'reason', '') <> 'short'
+     OR COALESCE((SELECT pack_bank FROM public.economy_wallet WHERE user_id = v_a), 0) <> v_packs THEN
     RAISE EXCEPTION 'a nightly milestone paid with no streak: %', v_claim;
   END IF;
   INSERT INTO public.reward_tickets (user_id, kind, redeemed_at, won, counted, proof_hash, deal)
@@ -9877,14 +9929,18 @@ BEGIN
      OR COALESCE((v_claim->>'packs')::integer, 0) <> 1 THEN
     RAISE EXCEPTION 'a three-night streak did not pay: %', v_claim;
   END IF;
+  SELECT COALESCE(pack_bank, 0) INTO v_packs FROM public.economy_wallet WHERE user_id = v_a;
   v_again := public.claim_nightly_milestone();
-  IF COALESCE((v_again->>'replay')::boolean, false) IS NOT TRUE THEN
+  IF COALESCE((v_again->>'replay')::boolean, false) IS NOT TRUE
+     OR COALESCE((SELECT pack_bank FROM public.economy_wallet WHERE user_id = v_a), 0) <> v_packs THEN
     RAISE EXCEPTION 'a nightly milestone replay paid again: %', v_again;
   END IF;
 
   DELETE FROM public.rate_limits WHERE user_id = v_a;
+  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
   v_claim := public.claim_daily_extras();
-  IF COALESCE(v_claim->>'reason', '') <> 'short' THEN
+  IF COALESCE(v_claim->>'reason', '') <> 'short'
+     OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins THEN
     RAISE EXCEPTION 'daily extras paid before the daily grant: %', v_claim;
   END IF;
   INSERT INTO public.timed_coin_grants (user_id, kind, period, coins)
@@ -9909,8 +9965,10 @@ BEGIN
   ON CONFLICT (user_id) DO UPDATE SET save = EXCLUDED.save;
   UPDATE public.players SET battle_xp = 100 WHERE user_id = v_a;
   DELETE FROM public.reward_progress WHERE user_id = v_a;
+  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
   v_claim := public.claim_level_bonus();
-  IF COALESCE(v_claim->>'reason', '') <> 'pending' THEN
+  IF COALESCE(v_claim->>'reason', '') <> 'pending'
+     OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins THEN
     RAISE EXCEPTION 'a level bonus paid before grandfathering: %', v_claim;
   END IF;
   v_claim := public.grandfather_reward_claims();
