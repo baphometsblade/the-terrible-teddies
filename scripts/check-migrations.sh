@@ -9216,6 +9216,14 @@ BEGIN
     RAISE EXCEPTION 'host collect: %', v_claim;
   END IF;
   v_again := public.collect_throw_host_pay();
+  IF (v_again->>'coins')::int <> 25 THEN
+    RAISE EXCEPTION 'host collect hid unpaid coins: %', v_again;
+  END IF;
+  v_again := public.ack_throw_host_pay(ARRAY(SELECT jsonb_array_elements_text(v_claim->'sits')));
+  IF COALESCE(v_again->>'ok', '') <> 'true' OR (v_again->>'acked')::int <> 1 THEN
+    RAISE EXCEPTION 'host ack: %', v_again;
+  END IF;
+  v_again := public.collect_throw_host_pay();
   IF (v_again->>'coins')::int <> 0 THEN
     RAISE EXCEPTION 'host collect paid again: %', v_again;
   END IF;

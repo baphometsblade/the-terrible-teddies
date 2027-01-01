@@ -38,5 +38,12 @@ export const collectThrowHostPay = (forUserId = null) => withSession(async () =>
   const { data, error } = await supabase.rpc('collect_throw_host_pay');
   if (error || !data || data.ok !== true) return null;
   if (!Number.isInteger(data.coins) || data.coins < 0 || data.coins > 100000) return null;
-  return Object.freeze({ coins: data.coins, replay: data.replay === true });
+  const sits = Array.isArray(data.sits) ? data.sits.filter((id) => typeof id === 'string' && id.length > 0 && id.length < 80) : [];
+  return Object.freeze({ coins: data.coins, sits: Object.freeze(sits), replay: data.replay === true });
+}, forUserId);
+
+export const ackThrowHostPay = (sits, forUserId = null) => withSession(async () => {
+  const { data, error } = await supabase.rpc('ack_throw_host_pay', { p_sits: sits });
+  if (error || !data || data.ok !== true) return null;
+  return Object.freeze({ acked: Number.isInteger(data.acked) ? data.acked : 0 });
 }, forUserId);

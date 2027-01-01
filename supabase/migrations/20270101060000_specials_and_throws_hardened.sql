@@ -313,8 +313,9 @@ END;
 $$;
 
 -- The host's device learns of sitting coins here. players.coins already rose
--- when the sitter sat; this only marks the sits collected and names the sum
--- the device may add. A second call pays nothing.
+-- when the sitter sat. This names the sits still waiting; ack_throw_host_pay
+-- marks them only after the device has kept the coins. A sit that lands
+-- during the read stays waiting for the next collect.
 CREATE OR REPLACE FUNCTION public.collect_throw_host_pay()
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -325,6 +326,7 @@ AS $$
 DECLARE
   v_uid   UUID := auth.uid();
   v_coins INTEGER := 0;
+  v_sits  JSONB := '[]'::jsonb;
 BEGIN
   IF v_uid IS NULL THEN
     RAISE EXCEPTION 'not signed in' USING ERRCODE = 'PT401';
@@ -333,26 +335,58 @@ BEGIN
     RAISE EXCEPTION 'slow down' USING ERRCODE = 'PT429';
   END IF;
 
-  PERFORM pg_catalog.pg_advisory_xact_lock(87201401, pg_catalog.hashtext(v_uid::text));
+  PERFORM pg_catalog.pg_advisory_xact_lock(87201402, pg_catalog.hashtext(v_uid::text));
 
-  SELECT COALESCE(pg_catalog.sum(s.host_coins), 0) INTO v_coins
+  SELECT COALESCE(pg_catalog.sum(s.host_coins), 0),
+         COALESCE(pg_catalog.jsonb_agg(s.throw_id::text || ':' || s.user_id::text), '[]'::jsonb)
+    INTO v_coins, v_sits
   FROM public.throw_sits s
   JOIN public.throw_downs d ON d.id = s.throw_id
   WHERE d.user_id = v_uid
     AND s.host_collected IS NOT TRUE;
+
+  RETURN pg_catalog.jsonb_build_object(
+    'ok', true,
+    'coins', COALESCE(v_coins, 0),
+    'sits', COALESCE(v_sits, '[]'::jsonb),
+    'replay', COALESCE(v_coins, 0) = 0
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ack_throw_host_pay(p_sits TEXT[])
+RETURNS JSONB
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_n   INTEGER := 0;
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'not signed in' USING ERRCODE = 'PT401';
+  END IF;
+  IF p_sits IS NULL OR pg_catalog.cardinality(p_sits) IS NULL THEN
+    RETURN pg_catalog.jsonb_build_object('ok', true, 'acked', 0);
+  END IF;
+  IF NOT public.consume_rate_limit(v_uid, 'throw_host', 20, 60) THEN
+    RAISE EXCEPTION 'slow down' USING ERRCODE = 'PT429';
+  END IF;
+
+  PERFORM pg_catalog.pg_advisory_xact_lock(87201402, pg_catalog.hashtext(v_uid::text));
 
   UPDATE public.throw_sits s
      SET host_collected = true
     FROM public.throw_downs d
    WHERE d.id = s.throw_id
      AND d.user_id = v_uid
-     AND s.host_collected IS NOT TRUE;
+     AND s.host_collected IS NOT TRUE
+     AND (s.throw_id::text || ':' || s.user_id::text) = ANY (p_sits);
+  GET DIAGNOSTICS v_n = ROW_COUNT;
 
-  RETURN pg_catalog.jsonb_build_object(
-    'ok', true,
-    'coins', COALESCE(v_coins, 0),
-    'replay', COALESCE(v_coins, 0) = 0
-  );
+  RETURN pg_catalog.jsonb_build_object('ok', true, 'acked', v_n);
 END;
 $$;
 
@@ -362,6 +396,7 @@ ALTER FUNCTION public.throw_deck_ok(INTEGER[]) OWNER TO postgres;
 ALTER FUNCTION public.post_throw_down(INTEGER[]) OWNER TO postgres;
 ALTER FUNCTION public.sit_throw_down(TEXT) OWNER TO postgres;
 ALTER FUNCTION public.collect_throw_host_pay() OWNER TO postgres;
+ALTER FUNCTION public.ack_throw_host_pay(TEXT[]) OWNER TO postgres;
 
 REVOKE ALL ON FUNCTION public.house_special_counts(UUID, TEXT) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.throw_catalog_id(INTEGER) FROM PUBLIC, anon, authenticated;
@@ -370,7 +405,9 @@ REVOKE ALL ON FUNCTION public.throw_deck_ok(INTEGER[]) FROM PUBLIC, anon, authen
 REVOKE ALL ON FUNCTION public.post_throw_down(INTEGER[]) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.sit_throw_down(TEXT) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.collect_throw_host_pay() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.ack_throw_host_pay(TEXT[]) FROM PUBLIC, anon;
 
 GRANT EXECUTE ON FUNCTION public.post_throw_down(INTEGER[]) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.sit_throw_down(TEXT) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.collect_throw_host_pay() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.ack_throw_host_pay(TEXT[]) TO authenticated;

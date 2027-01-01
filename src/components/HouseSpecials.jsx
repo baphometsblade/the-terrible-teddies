@@ -4,7 +4,7 @@ import { Progress } from '@/components/ui/progress';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { claimHouseSpecial, fetchSpecialBoard } from '@/lib/houseSpecialClient';
-import { collectThrowHostPay } from '@/lib/throwDownClient';
+import { ackThrowHostPay, collectThrowHostPay } from '@/lib/throwDownClient';
 import { THROW_COPY } from '@/lib/throwDown';
 import { rehydrateSave } from '@/lib/saveBinding';
 import { useGameStore } from '@/stores/gameStore';
@@ -13,6 +13,25 @@ import { celebrate } from '@/lib/celebrate';
 const credited = new Set();
 
 const stillOwner = (owner) => useGameStore.getState().ownerUserId === owner;
+
+const hostKey = (owner) => `terrible-teddies-throw-host:${owner || 'none'}`;
+
+const readHostSits = (owner) => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(hostKey(owner)) || '[]');
+    return new Set(Array.isArray(raw) ? raw.filter((id) => typeof id === 'string') : []);
+  } catch {
+    return new Set();
+  }
+};
+
+const writeHostSits = (owner, sits) => {
+  try {
+    localStorage.setItem(hostKey(owner), JSON.stringify([...sits].slice(-40)));
+  } catch {
+    // A blocked store still lets this page credit once.
+  }
+};
 
 const creditOnce = (owner, key, coins) => {
   if (!stillOwner(owner) || !(coins > 0) || credited.has(key)) return false;
@@ -43,16 +62,24 @@ const HouseSpecials = () => {
       setFailed(false);
       setBoard(next);
     });
-    collectThrowHostPay(owner).then((pay) => {
-      if (gone || !pay || pay.coins <= 0) return;
+    collectThrowHostPay(owner).then(async (pay) => {
+      if (!pay || pay.coins <= 0 || !pay.sits.length) return;
       rehydrateSave();
-      if (stillOwner(owner)) {
-        rehydrateSave();
-        if (stillOwner(owner)) {
-          useGameStore.getState().addCoins(pay.coins);
-          setNote(THROW_COPY.hostPaid(pay.coins));
-        }
+      if (!stillOwner(owner)) return;
+      const kept = readHostSits(owner);
+      const fresh = pay.sits.filter((id) => !kept.has(id));
+      if (!fresh.length) {
+        await ackThrowHostPay(pay.sits, owner);
+        return;
       }
+      const coins = Math.min(pay.coins, fresh.length * 25);
+      if (coins > 0 && stillOwner(owner)) {
+        useGameStore.getState().addCoins(coins);
+        fresh.forEach((id) => kept.add(id));
+        writeHostSits(owner, kept);
+        if (!gone) setNote(THROW_COPY.hostPaid(coins));
+      }
+      await ackThrowHostPay(pay.sits, owner);
     });
     return () => { gone = true; };
   }, [owner]);
@@ -65,16 +92,6 @@ const HouseSpecials = () => {
     setBusy('');
     if (!stillOwner(owner)) return;
     if (!receipt) {
-      const next = await fetchSpecialBoard(owner);
-      if (!stillOwner(owner)) return;
-      const row = next && !next.failed ? next.rows.find((item) => item.id === id) : null;
-      if (row?.claimed) {
-        rehydrateSave();
-        creditOnce(owner, `${owner}:${next.week}:${id}`, row.coins);
-        setBoard(next);
-        setNote(`Paid ${row.coins} coins.`);
-        return;
-      }
       setNote('The house did not pay that. Try again in a moment.');
       return;
     }
@@ -83,8 +100,6 @@ const HouseSpecials = () => {
       if (creditOnce(owner, `${owner}:${receipt.week}:${receipt.id}`, receipt.coins)) {
         celebrate({ particleCount: 80, spread: 70, origin: { y: 0.55 }, colors: ['#fbbf24', '#f7f1e8'] });
       }
-    } else {
-      creditOnce(owner, `${owner}:${receipt.week}:${receipt.id}`, receipt.coins);
     }
     const next = await fetchSpecialBoard(owner);
     if (next && !next.failed) setBoard(next);

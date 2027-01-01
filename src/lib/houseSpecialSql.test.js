@@ -47,6 +47,7 @@ describe('house specials and throw-downs migration', () => {
     expect(sql).toMatch(/GRANT EXECUTE ON FUNCTION public\.house_specials_board\(\) TO authenticated/);
     expect(sql).toMatch(/GRANT EXECUTE ON FUNCTION public\.claim_house_special\(TEXT\) TO authenticated/);
     expect(sql).toMatch(/GRANT EXECUTE ON FUNCTION public\.collect_throw_host_pay\(\) TO authenticated/);
+    expect(sql).toMatch(/GRANT EXECUTE ON FUNCTION public\.ack_throw_host_pay\(TEXT\[\]\) TO authenticated/);
     expect(sql).toMatch(/deal->>'modifier'/);
     expect(sql).toMatch(/t.kind = 'house'/);
     expect(sql).toMatch(/SET search_path = ''/);
