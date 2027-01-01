@@ -66,9 +66,12 @@ export function parseThrowSit(raw) {
   const read = parseThrowRead(raw);
   if (!read) return null;
   if (!Number.isInteger(raw.coins) || raw.coins < 0 || raw.coins > THROW_SIT_COINS) return null;
+  const sitCoins = Number.isInteger(raw.sit_coins) ? raw.sit_coins : raw.coins;
+  if (sitCoins < 0 || sitCoins > THROW_SIT_COINS) return null;
   return Object.freeze({
     ...read,
     coins: raw.coins,
+    sit_coins: sitCoins,
     replay: raw.replay === true,
   });
 }

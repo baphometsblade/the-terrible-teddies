@@ -97,7 +97,7 @@ const FRESH_PROGRESS = progressOf(normalizeSave({}));
 // gems to land add the slot, once, and the ledger says it has been added. The
 // slot is bonusDeckSlot, which counts for itself; the ledger alone holds
 // nothing a player would miss.
-const LEDGER_FLAGS = ['firstConvenience'];
+const LEDGER_FLAGS = ['firstConvenience', 'rewardKeysRecorded'];
 
 /**
  * Whether a save holds anything a reset keeps beyond what a new save starts
@@ -648,6 +648,28 @@ const droppedByOlderCopy = (server, was) => {
     fightLog: was.fightLog ?? theirs.fightLog,
     // normalizeSave files these under both of the save's lists.
     claimedChapters: [theirs, was].flatMap(wellFormedChapters),
+    appliedRewardKeys: was.appliedRewardKeys ?? theirs.appliedRewardKeys,
+    ...(was.levelBonusThrough != null ? { levelBonusThrough: was.levelBonusThrough } : {}),
+    ...(was.rewardClaimsFrom != null ? { rewardClaimsFrom: was.rewardClaimsFrom } : {}),
+    ...(was.rewardKeysRecorded != null ? { rewardKeysRecorded: was.rewardKeysRecorded } : {}),
+  };
+};
+
+// A copy that knows claim keys can still drop fields this release added.
+// The level cursor is left alone: a missing one is filled from the adopted
+// level, and putting an older cursor back would pay those bonuses again.
+// The settlement day is left alone too: an older copy can still miss a
+// past-period payout, and a restored day would hide it.
+const droppedRewardFields = (server, was) => {
+  if (!was || !server?.save) return {};
+  const missing = (key) => !Object.prototype.hasOwnProperty.call(server.save, key);
+  const keys = [...new Set([...(server.payload?.appliedRewardKeys || []), ...(was.appliedRewardKeys || [])])];
+  const adoptedLevel = Math.max(1, Math.floor(Number(server.payload?.level) || 1));
+  const keptCursor = Math.max(adoptedLevel, Math.floor(Number(was.levelBonusThrough) || 1));
+  return {
+    ...(missing('rewardClaimsFrom') && was.rewardClaimsFrom != null ? { rewardClaimsFrom: was.rewardClaimsFrom } : {}),
+    ...(missing('levelBonusThrough') ? { levelBonusThrough: keptCursor } : {}),
+    ...(missing('appliedRewardKeys') ? {} : { appliedRewardKeys: keys }),
   };
 };
 
@@ -662,6 +684,7 @@ const adopt = (c, server, gemMark) => {
   const next = normalizeSave({
     ...addShortfall(server.payload, owed, { afterReset }),
     ...(afterReset ? {} : droppedByOlderCopy(server, was)),
+    ...(afterReset ? {} : droppedRewardFields(server, was)),
   });
   if (gemMark !== null) {
     next.lastSyncedServerGems = gemMark;
@@ -696,6 +719,7 @@ const describeServer = (res) => {
     updatedAt: res.updatedAt,
     writeId: res.save.writeId ?? null,
     writes: res.writes,
+    save: res.save,
     older: NEWEST_FIELDS.some((key) => !Object.prototype.hasOwnProperty.call(res.save, key)),
   };
 };

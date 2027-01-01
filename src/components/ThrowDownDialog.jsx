@@ -9,14 +9,15 @@ import { cardsFromIds } from '@/lib/social/ghostDeck';
 import { copyText } from '@/lib/social/victoryCard';
 import { readThrowDown, sitThrowDown } from '@/lib/throwDownClient';
 import { THROW_COPY, cleanThrowCode, throwLink } from '@/lib/throwDown';
+import { rememberRewardKey, throwSitCoins } from '@/lib/rewardReplay';
+import { rememberThrowSit, throwSitAlreadyPaid } from '@/lib/throwSitCredit';
+import { withRewardLock } from '@/lib/rewardLock';
 import { rehydrateSave } from '@/lib/saveBinding';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { useGameStore, ALL_CARDS } from '@/stores/gameStore';
 
 const BUTTON =
   `inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 font-display text-sm font-bold ${FOCUS_OUTLINE}`;
-
-const creditedSits = new Set();
 
 const ThrowDownDialog = ({ code, onSit, onClose }) => {
   const ref = useDialog(onClose);
@@ -51,6 +52,7 @@ const ThrowDownDialog = ({ code, onSit, onClose }) => {
       return;
     }
     setBusy(true);
+    rememberThrowSit(owner, `pending:${clean}`);
     const receipt = await sitThrowDown(clean, owner);
     setBusy(false);
     if (useGameStore.getState().ownerUserId !== owner) return;
@@ -63,11 +65,27 @@ const ThrowDownDialog = ({ code, onSit, onClose }) => {
       setNote(THROW_COPY.unknown);
       return;
     }
-    rehydrateSave();
-    if (useGameStore.getState().ownerUserId === owner && receipt.coins > 0 && !creditedSits.has(`${owner}:${clean}`)) {
-      creditedSits.add(`${owner}:${clean}`);
-      useGameStore.getState().addCoins(receipt.coins);
-    }
+    await withRewardLock(`throw:${owner}:${clean}`, () => {
+      rehydrateSave();
+      const sitCoins = throwSitCoins(receipt);
+      const saveKey = `throw:${clean}`;
+      const state = useGameStore.getState();
+      const held = state.appliedRewardKeys || [];
+      const pending = throwSitAlreadyPaid(owner, `pending:${clean}`);
+      if (
+        state.ownerUserId === owner
+        && sitCoins > 0
+        && !throwSitAlreadyPaid(owner, clean)
+        && !held.includes(saveKey)
+        && (!receipt.replay || pending)
+      ) {
+        rememberThrowSit(owner, clean);
+        useGameStore.setState({
+          coins: state.coins + sitCoins,
+          appliedRewardKeys: rememberRewardKey(held, saveKey, state.rewardSettledThrough),
+        });
+      }
+    });
     onSit({
       cards,
       label: `${receipt.host}'s throw-down`,

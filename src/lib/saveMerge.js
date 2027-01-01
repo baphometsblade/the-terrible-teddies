@@ -69,6 +69,10 @@ export const takeOver = (kept, other) => {
   };
   // With the bonus slot, its ledger: the slot is added to a save once.
   for (const flag of [...SOLD_FLAGS, 'firstConvenience']) next[flag] = kept[flag] || other[flag];
+  // The kept save's own claim history stays its own. Taking the other copy's
+  // mark without its keys would treat a missing past claim as a lost answer.
+  next.rewardKeysRecorded = kept.rewardKeysRecorded === true;
+  next.rewardSettledThrough = kept.rewardSettledThrough ?? null;
   // The pass is a season's own, and starts again with it.
   if (kept.seasonKey === other.seasonKey) {
     next.hasBattlePassPremium = kept.hasBattlePassPremium || other.hasBattlePassPremium;

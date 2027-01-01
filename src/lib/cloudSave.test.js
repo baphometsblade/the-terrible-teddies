@@ -389,6 +389,10 @@ describe('progress and the empty save', () => {
       equippedFinish: {},
       equippedAvatar: {},
       equippedLine: {},
+      levelBonusThrough: {},
+      rewardClaimsFrom: {},
+      rewardKeysRecorded: { rewardKeysRecorded: true },
+      rewardSettledThrough: {},
     };
     expect(Object.keys(kept).sort()).toEqual([...Object.keys(HELD), ...Object.keys(RECORDS)].sort());
     expect(holdsPaidItems(base, NOW), 'a new save holds nothing').toBe(false);
@@ -623,6 +627,19 @@ describe('signing in', () => {
       const { coins } = get();
       get().claimPlaque('plaque_10');
       expect(get().coins).toBe(coins);
+    });
+
+    it('does not treat a save that only lacks this release\'s claim fields as an older copy', async () => {
+      const theirs = played({ level: 9, appliedRewardKeys: ['set:common'], claimedSets: ['common'] });
+      delete theirs.levelBonusThrough;
+      delete theirs.rewardClaimsFrom;
+      delete theirs.rewardKeysRecorded;
+      delete theirs.rewardSettledThrough;
+      await syncedThenPlayedThere(theirs);
+      expect(get().level).toBe(9);
+      expect(get().claimedSets).toContain('common');
+      expect(get().appliedRewardKeys).toContain('set:common');
+      expect(get().levelBonusThrough).toBe(9);
     });
 
     it('takes a save from a copy that knows them exactly as it is', async () => {

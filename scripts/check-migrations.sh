@@ -9349,6 +9349,9 @@ BEGIN
   IF COALESCE((v_sit2->>'replay')::boolean, false) IS NOT TRUE OR (v_sit2->>'coins')::int <> 0 THEN
     RAISE EXCEPTION 'sit replay: %', v_sit2;
   END IF;
+  IF COALESCE((v_sit2->>'sit_coins')::int, 0) <> 40 THEN
+    RAISE EXCEPTION 'sit replay hid the original coins: %', v_sit2;
+  END IF;
   SELECT coins INTO v_coins FROM public.players WHERE user_id = v_b;
   IF v_coins <> 40 THEN
     RAISE EXCEPTION 'sit replay paid again';
@@ -9803,6 +9806,16 @@ BEGIN
   IF (SELECT coins FROM public.players WHERE user_id = v_a) <> v_packs THEN
     RAISE EXCEPTION 'a second achievement settle paid again: %', v_again;
   END IF;
+  -- The first answer may never have reached the page. The replay still has
+  -- to name the claim, or the save never takes the coins.
+  IF NOT EXISTS (
+    SELECT 1 FROM jsonb_array_elements(COALESCE(v_again->'paid', '[]'::jsonb)) p
+    WHERE p->>'id' = 'first_win'
+      AND COALESCE((p->>'replay')::boolean, false) IS TRUE
+      AND COALESCE((p->>'coins')::integer, 0) > 0
+  ) THEN
+    RAISE EXCEPTION 'a settled achievement was missing from the replay: %', v_again;
+  END IF;
   IF v_packs <= v_coins THEN
     RAISE EXCEPTION 'the first win achievement did not move coins';
   END IF;
@@ -10126,6 +10139,61 @@ BEGIN
   IF COALESCE((v_again->>'replay')::boolean, false) IS NOT TRUE
      OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins + COALESCE((v_claim->>'coins')::integer, 0) THEN
     RAISE EXCEPTION 'a level bonus replay paid again: % %', v_claim, v_again;
+  END IF;
+  IF COALESCE((v_again->>'coins')::integer, 0) <> COALESCE((v_claim->>'coins')::integer, 0)
+     OR COALESCE((v_again->>'level')::integer, 0) <> COALESCE((v_claim->>'level')::integer, 0) THEN
+    RAISE EXCEPTION 'a level bonus replay hid the payout: % %', v_claim, v_again;
+  END IF;
+  v_again := public.recover_reward_claims();
+  IF COALESCE((v_again->>'ok')::boolean, false) IS NOT TRUE
+     OR NOT EXISTS (
+       SELECT 1 FROM jsonb_array_elements(COALESCE(v_again->'paid', '[]'::jsonb)) p
+       WHERE p->>'key' = 'ach:first_win'
+         AND COALESCE((p->>'replay')::boolean, false) IS TRUE
+         AND COALESCE((p->>'coins')::integer, 0) > 0
+         AND COALESCE(p->>'claimed_at', '') <> ''
+     ) THEN
+    RAISE EXCEPTION 'recover hid a paid achievement: %', v_again;
+  END IF;
+
+  -- A past-period challenge on a save that never recorded claim keys is
+  -- grandfathered, not returned for a second payout. The same row on a save
+  -- that records keys stays recoverable.
+  INSERT INTO public.reward_claims (user_id, claim_key, coins, grandfathered, claimed_at)
+  VALUES (v_a, 'ch:2020-01-06:d1', 60, FALSE, '2020-01-06T12:00:00Z')
+  ON CONFLICT (user_id, claim_key) DO UPDATE
+    SET grandfathered = FALSE, coins = 60;
+  UPDATE public.player_saves
+     SET save = '{"level":2}'::jsonb
+   WHERE user_id = v_a;
+  DELETE FROM public.rate_limits WHERE user_id = v_a;
+  v_again := public.recover_reward_claims();
+  IF COALESCE((v_again->>'keys')::boolean, false) IS TRUE
+     OR EXISTS (
+       SELECT 1 FROM jsonb_array_elements(COALESCE(v_again->'paid', '[]'::jsonb)) p
+       WHERE p->>'key' = 'ch:2020-01-06:d1'
+     )
+     OR NOT EXISTS (
+       SELECT 1 FROM public.reward_claims
+       WHERE user_id = v_a AND claim_key = 'ch:2020-01-06:d1' AND grandfathered
+     ) THEN
+    RAISE EXCEPTION 'recover repaid a past challenge on a save without claim keys: %', v_again;
+  END IF;
+  UPDATE public.reward_claims
+     SET grandfathered = FALSE
+   WHERE user_id = v_a AND claim_key = 'ch:2020-01-06:d1';
+  UPDATE public.player_saves
+     SET save = '{"level":2,"appliedRewardKeys":[]}'::jsonb
+   WHERE user_id = v_a;
+  DELETE FROM public.rate_limits WHERE user_id = v_a;
+  v_again := public.recover_reward_claims();
+  IF COALESCE((v_again->>'keys')::boolean, false) IS NOT TRUE
+     OR NOT EXISTS (
+       SELECT 1 FROM jsonb_array_elements(COALESCE(v_again->'paid', '[]'::jsonb)) p
+       WHERE p->>'key' = 'ch:2020-01-06:d1'
+         AND COALESCE((p->>'coins')::integer, 0) = 60
+     ) THEN
+    RAISE EXCEPTION 'recover hid a lost past challenge on a save that records keys: %', v_again;
   END IF;
 
   -- A claim already on the save is grandfathered and pays nothing.

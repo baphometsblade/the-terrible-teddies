@@ -478,7 +478,10 @@ const DailyRewards = ({ onClose }) => {
         coins: paid.coins + topUp(server, 'daily', owner, { table }),
       }, { keepLine: true });
       claimDailyExtrasOnServer(owner).then((extras) => {
-        if (extras?.ok && !extras.replay && !extras.grandfathered && extras.coins > 0) {
+        if (extras?.failed) {
+          claimDailyExtrasOnServer(owner);
+        }
+        if (extras?.ok && extras.coins > 0) {
           // The local claim already added the plaque coins. The server paid
           // the same figure onto the account, so the save is not raised again.
         }
