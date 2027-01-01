@@ -851,6 +851,8 @@ const POOL_PRICED_SHORTCUTS = new Map([
 // can cover. A request lets go of its entry when it settles, whatever it
 // settles with.
 let inFlightCharges = [];
+// Achievement ids a signed-in settle has asked the server for and not yet heard back.
+const settlingAchievements = new Set();
 
 // What the page is waiting on belongs to the save in hand, so whatever ends or
 // replaces that save forgets it: a reset, a sign-out, another account's
@@ -1099,7 +1101,9 @@ export const useGameStore = create(
             rehydrateSave();
             if (get().ownerUserId !== owner) return;
             if (receipt?.reason === 'pending') {
-              await mod.grandfatherRewardClaims(owner);
+              // Sign-in grandfathering marks levels already reached. Calling it
+              // after this level-up would mark the new bonus paid without coins.
+              await new Promise((resolve) => setTimeout(resolve, 600));
               receipt = await mod.claimLevelBonusOnServer(owner);
               rehydrateSave();
               if (get().ownerUserId !== owner) return;
@@ -1885,7 +1889,8 @@ export const useGameStore = create(
       // when they started to count. A fight that lands more than a handful at
       // once is the same case, met before the sweep.
       settleAchievements: ({ together = false } = {}) => {
-        const fresh = unpaidAchievements(ACHIEVEMENTS, get(), ALL_CARDS);
+        const fresh = unpaidAchievements(ACHIEVEMENTS, get(), ALL_CARDS)
+          .filter((a) => !settlingAchievements.has(a.id));
         if (fresh.length === 0) return fresh;
         const asOne = fresh.length > (together ? 1 : 4);
         const signedIn = Boolean(get().ownerUserId) && hasAuthSession();
@@ -1901,6 +1906,7 @@ export const useGameStore = create(
         }));
         if (signedIn) {
           const owner = get().ownerUserId;
+          for (const row of fresh) settlingAchievements.add(row.id);
           import('@/lib/rewardClaimClient').then(async (mod) => {
             const receipt = await mod.settleAchievementsOnServer(owner);
             const { rehydrateSave } = await import('@/lib/saveBinding');
@@ -1914,6 +1920,7 @@ export const useGameStore = create(
                 coins: s.coins + purse,
               }));
             }
+            for (const row of fresh) settlingAchievements.delete(row.id);
           });
         }
         return fresh;

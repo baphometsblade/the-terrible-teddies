@@ -33,12 +33,14 @@ BEGIN
         AND (
           v_save->>'weeklyStatsDate' = split_part(p_key, ':', 2)
           OR v_save->>'weeklyStatsDate' = pg_catalog.to_char(pg_catalog.to_date(split_part(p_key, ':', 2), 'YYYY-MM-DD'), 'Dy Mon FMDD YYYY')
+          OR v_save->>'weeklyStatsDate' = pg_catalog.to_char(pg_catalog.to_date(split_part(p_key, ':', 2), 'YYYY-MM-DD'), 'Dy Mon DD YYYY')
         );
     END IF;
     RETURN COALESCE(v_save->>'dailyStatsDate', '') <> ''
       AND (
         v_save->>'dailyStatsDate' = split_part(p_key, ':', 2)
         OR v_save->>'dailyStatsDate' = pg_catalog.to_char(pg_catalog.to_date(split_part(p_key, ':', 2), 'YYYY-MM-DD'), 'Dy Mon FMDD YYYY')
+        OR v_save->>'dailyStatsDate' = pg_catalog.to_char(pg_catalog.to_date(split_part(p_key, ':', 2), 'YYYY-MM-DD'), 'Dy Mon DD YYYY')
       );
   END IF;
   IF p_key LIKE 'set:%' THEN
