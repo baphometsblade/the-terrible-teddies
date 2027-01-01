@@ -8,7 +8,7 @@ import { warmTheDoor } from './DoorGate';
 
 const markLandingEnter = () => {
   try {
-    if (!/"analytics":false/.test(localStorage.getItem('terrible-teddies-consent') || '')) {
+    if (!(localStorage.getItem('terrible-teddies-consent') || '').includes('"analytics":false')) {
       localStorage.setItem('terrible-teddies-funnel-landing', '1');
     }
   } catch { /* blocked storage */ }

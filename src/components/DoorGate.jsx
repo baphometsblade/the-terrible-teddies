@@ -6,13 +6,13 @@ import { lazyRetry } from '@/lib/lazyRetry';
 import BootScreen from './BootScreen';
 import DoorDeclined from './DoorDeclined';
 
-const dayStamp = (d = new Date()) => d.toLocaleDateString('en-CA');
+const dayStamp = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const refused = () => {
-  try { return /"analytics":false/.test(localStorage.getItem('terrible-teddies-consent') || ''); } catch { return false; }
+  try { return (localStorage.getItem('terrible-teddies-consent') || '').includes('"analytics":false'); } catch { return false; }
 };
 const noteDayTwo = () => {
   try {
-    if (refused() || localStorage.getItem('terrible-teddies-day2-sent')) return;
+    if (refused()) return;
     const y = new Date();
     y.setDate(y.getDate() - 1);
     if (localStorage.getItem('terrible-teddies-first-visit') === dayStamp(y)) {

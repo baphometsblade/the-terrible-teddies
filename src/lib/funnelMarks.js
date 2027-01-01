@@ -138,7 +138,8 @@ export function takeDayTwoPending(storage) {
   const store = storeOf(storage, 'local');
   if (read(store, DAY2_PENDING_KEY) !== '1') return false;
   drop(store, DAY2_PENDING_KEY);
-  if (!read(store, DAY2_SENT_KEY)) write(store, DAY2_SENT_KEY, dayOf(Date.now()) || '1');
+  if (read(store, DAY2_SENT_KEY)) return false;
+  write(store, DAY2_SENT_KEY, dayOf(Date.now()) || '1');
   return true;
 }
 
