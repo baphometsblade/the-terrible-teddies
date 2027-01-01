@@ -9097,6 +9097,81 @@ DELETE FROM auth.users WHERE id IN ('$BR_A', '$BR_B');
 SQL
 echo "    ok   a join sent during an invite's opening waited and found the match"
 
+echo "==> Asserting the January 2027 security audit hardening"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_uid UUID := 'a7a7a7a7-a7a7-47a7-87a7-a7a7a7a7a7a7';
+  v_row JSONB;
+  v_i INTEGER;
+  v_denied BOOLEAN;
+BEGIN
+  IF has_table_privilege('anon', 'public.players', 'SELECT')
+     OR has_table_privilege('anon', 'public.purchases', 'SELECT')
+     OR has_table_privilege('anon', 'public.user_gems', 'SELECT') THEN
+    RAISE EXCEPTION 'anon still holds SELECT on a money or profile table';
+  END IF;
+  IF NOT has_table_privilege('authenticated', 'public.players', 'SELECT')
+     OR NOT has_table_privilege('authenticated', 'public.purchases', 'SELECT')
+     OR NOT has_table_privilege('authenticated', 'public.user_gems', 'SELECT') THEN
+    RAISE EXCEPTION 'authenticated lost own-row SELECT on a money or profile table';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_policies
+     WHERE schemaname = 'public' AND tablename = 'player_saves'
+       AND policyname IN ('player_saves_insert_own', 'player_saves_update_own', 'player_saves_delete_own')
+  ) THEN
+    RAISE EXCEPTION 'player_saves still has a client write policy';
+  END IF;
+  IF has_table_privilege('authenticated', 'public.player_saves', 'INSERT')
+     OR has_table_privilege('authenticated', 'public.player_saves', 'UPDATE')
+     OR has_table_privilege('anon', 'public.player_saves', 'SELECT') THEN
+    RAISE EXCEPTION 'player_saves grants drifted';
+  END IF;
+
+  INSERT INTO auth.users (id) VALUES (v_uid) ON CONFLICT DO NOTHING;
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_uid::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  FOR v_i IN 1..20 LOOP
+    v_row := public.settle_pack_open('audit-cap-' || v_i, 'regular');
+    IF jsonb_array_length(v_row->'card_ids') <> 5 THEN
+      RAISE EXCEPTION 'audit pack % rolled %', v_i, v_row;
+    END IF;
+  END LOOP;
+  -- A replay of a nonce already rolled still answers after the window is full.
+  v_row := public.settle_pack_open('audit-cap-1', 'regular');
+  IF (v_row->>'replay')::boolean IS NOT TRUE THEN
+    RAISE EXCEPTION 'a full window refused a replay: %', v_row;
+  END IF;
+  v_denied := FALSE;
+  BEGIN
+    PERFORM public.settle_pack_open('audit-cap-21', 'regular');
+  EXCEPTION WHEN SQLSTATE 'PT429' THEN
+    v_denied := TRUE;
+  END;
+  IF NOT v_denied THEN
+    RAISE EXCEPTION 'the 21st pack in a rolling day was rolled';
+  END IF;
+  RESET ROLE;
+
+  INSERT INTO public.convenience_unlocks (user_id, instant_open)
+  VALUES (v_uid, TRUE)
+  ON CONFLICT (user_id) DO UPDATE SET instant_open = TRUE;
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_uid::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_row := public.settle_pack_open('audit-cap-instant', 'regular');
+  RESET ROLE;
+  IF jsonb_array_length(v_row->'card_ids') <> 5 THEN
+    RAISE EXCEPTION 'Instant Open did not lift the rolling pack cap: %', v_row;
+  END IF;
+
+  DELETE FROM auth.users WHERE id = v_uid;
+  RAISE NOTICE 'security audit hardening assertions passed';
+END $$;
+SQL
+
 echo "==> Migrations apply cleanly and the security properties hold"
 
 # Every card the client can roll has a catalog row. A future set that is

@@ -64,7 +64,11 @@ const SECOND = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc2';
 const LADDER = { op: 'issue', kind: 'ladder', player_ids: STARTERS, match_id: FIRST };
 
 async function ask(body) {
-  const res = await world.handler({ method: 'POST', headers: { get: () => null }, json: async () => body });
+  const res = await world.handler(new Request('http://edge/verify-house-reward', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer test' },
+    body: JSON.stringify(body),
+  }));
   return res.json();
 }
 

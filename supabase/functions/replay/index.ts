@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.104.1";
 import { userIdFromAuth } from "../_shared/jwt.ts";
 import { captureEdgeError } from "../_shared/sentry.ts";
 import { answerSave, asError, isMissingFunction, isPlainObject, privacyArg, THROTTLE_MISSING_LINE } from "./guards.js";
+import { BODY_LIMIT, readJsonBody } from "../_shared/readBody.js";
 
 const url = Deno.env.get("SUPABASE_URL") ?? "";
 const anon = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -32,7 +33,8 @@ serve(async (req) => {
   const headers = cors(req.headers.get("Origin"));
   if (req.method === "OPTIONS") return new Response("ok", { headers });
   try {
-    const body = await req.json().catch(() => null);
+    const parsed = await readJsonBody(req, BODY_LIMIT.replay);
+    const body = parsed.ok ? parsed.value : null;
     // `null`, a list or a number is valid JSON and not a request.
     if (!isPlainObject(body)) return json({ ok: false, error: "bad" }, 400, headers);
     const op = String(body.op || "open");

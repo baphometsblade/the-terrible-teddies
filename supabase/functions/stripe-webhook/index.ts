@@ -81,7 +81,15 @@ serve(async (req) => {
     return new Response("Missing Stripe-Signature header", { status: 400 });
   }
 
+  const declared = Number(req.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > 65536) {
+    return new Response("Invalid signature", { status: 400 });
+  }
+
   const body = await req.text();
+  if (body.length > 65536) {
+    return new Response("Invalid signature", { status: 400 });
+  }
 
   let event: Stripe.Event;
   try {

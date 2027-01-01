@@ -74,12 +74,20 @@ serve(async (req) => {
     return new Response("Webhook not configured", { status: 500 });
   }
 
+  const declared = Number(req.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > 65536) {
+    return new Response("Invalid body", { status: 400 });
+  }
+
   let text: string;
   try {
     text = await req.text();
   } catch (err) {
     console.error("Unreadable webhook body:", err);
     return new Response("Unreadable body", { status: 400 });
+  }
+  if (text.length > 65536) {
+    return new Response("Invalid body", { status: 400 });
   }
 
   let body: Record<string, unknown>;

@@ -12,6 +12,7 @@ import { actionProofHash, replayHouseFight } from "../../../src/lib/houseBattle.
 import { engineFromDeal, sharedHouseEngine } from "../../../src/lib/houseEngine.js";
 import { MODIFIERS } from "../../../src/lib/dailyFight.js";
 import { prepareLadderDeal } from "../../../src/lib/ladderDeal.js";
+import { BODY_LIMIT, readJsonBody } from "../_shared/readBody.js";
 
 const url = Deno.env.get("SUPABASE_URL") ?? "";
 const anon = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -128,12 +129,11 @@ async function answer(req: Request, headers: Record<string, string>) {
   const user = await userIdFromAuth(req.headers.get("authorization"), anon, url);
   if (!user) return json({ ok: false, reason: "auth" }, 401, headers);
 
-  let body: Record<string, unknown> = {};
-  try {
-    body = await req.json();
-  } catch {
+  const parsed = await readJsonBody(req, BODY_LIMIT.house);
+  if (!parsed.ok) {
     return json({ ok: false, reason: "body" }, 400, headers);
   }
+  const body = parsed.value as Record<string, unknown>;
   // `null`, a list or a number is valid JSON and not a request.
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return json({ ok: false, reason: "bad" }, 400, headers);

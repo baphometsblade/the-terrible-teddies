@@ -84,12 +84,12 @@ Prices stay the server bundle table (USD cents) in
 > is not yet on `ccbill`, and it then stays set. A post from an address that is
 > not listed is refused before its digest is read.
 >
-> Once the salt is set, any signed-in player who calls `ccbill-checkout`
-> directly gets a signed link, whatever the web build's
-> `VITE_PAYMENT_PROVIDER` says, because that variable only chooses the button;
-> until the form is promoted, the link leads to a form that is not live. The
-> comment at the head of `ccbill-webhook/index.ts` words the rule as "do not
-> set `CCBILL_SALT`" until A or B; read it as this box does, since B cannot be
+> Once the salt is set, `ccbill-checkout` still answers "Gem shop opening soon"
+> unless the project secret `PAYMENT_PROVIDER` is exactly `ccbill`. The web
+> build's `VITE_PAYMENT_PROVIDER` only chooses the button. Until the form is
+> promoted, a signed link would lead to a form that is not live. The comment
+> at the head of `ccbill-webhook/index.ts` words the rule as "do not set
+> `CCBILL_SALT`" until A or B; read it as this box does, since B cannot be
 > met otherwise.
 
 ## The order to do it in

@@ -9,6 +9,7 @@ import {
   checkoutExpiry, holdDecision, HOLD_ACTION, isMissingStripeSession, claimOutcome,
   stripeCheckoutRefusal,
 } from "./checkoutGuards.js";
+import { BODY_LIMIT, readJsonBody } from "../_shared/readBody.js";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") ?? "", {
   apiVersion: "2023-10-16",
@@ -124,7 +125,14 @@ serve(async (req) => {
       );
     }
 
-    const { bundle_id } = await req.json();
+    const parsed = await readJsonBody(req, BODY_LIMIT.checkout);
+    if (!parsed.ok || !parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) {
+      return new Response(
+        JSON.stringify({ error: "Invalid bundle ID" }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+    const { bundle_id } = parsed.value as { bundle_id?: unknown };
 
     // Own-property lookup: a bare index would hand back Object.prototype members
     // for ids like "constructor", which are truthy and slip past this check.

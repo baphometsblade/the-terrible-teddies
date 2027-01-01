@@ -20,6 +20,7 @@ import { eventAt } from "../../../src/lib/houseEvents.js";
 import { HOUSE_RULES } from "../../../src/lib/houseRules.js";
 import { safeName } from "../../../src/lib/social/ladder.js";
 import { captureEdgeError } from "./sentry.ts";
+import { BODY_LIMIT, readJsonBody } from "./readBody.js";
 
 const url = Deno.env.get("SUPABASE_URL") ?? "";
 const anon = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -741,7 +742,8 @@ async function answer(req: Request, kind: "queue" | "action" | "invite" | "timeo
     // Only a JSON object is a request. null, a number, a list and text that
     // is not JSON used to reach the handlers as if they were one, and null
     // threw there, a 500 and an error report for every send.
-    const body = await req.json().catch(() => null);
+    const parsed = await readJsonBody(req, BODY_LIMIT.pvp);
+    const body = parsed.ok ? parsed.value : null;
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return json({ ok: false, error: "bad" }, 400, headers);
     }
