@@ -385,9 +385,14 @@ BEGIN
        SET coins = LEAST(2000000000, COALESCE(coins, 0) + p_coins)
      WHERE user_id = p_uid;
   END IF;
+  -- Ordinary packs sit in pack_bank. Premium and legendary packs are the
+  -- same shelf the save spends: the claim row records the count, and the
+  -- bank covers an ordinary pack so the next upload can explain it.
   UPDATE public.economy_wallet
      SET gem_bank = gem_bank + GREATEST(COALESCE(p_gems, 0), 0),
          pack_bank = pack_bank + GREATEST(COALESCE(p_packs, 0), 0)
+           + GREATEST(COALESCE(p_premium, 0), 0)
+           + GREATEST(COALESCE(p_legendary, 0), 0)
    WHERE user_id = p_uid;
 END;
 $$;
@@ -455,7 +460,17 @@ BEGIN
         OR COALESCE(v_save->'nailedPlaques', '[]'::jsonb) ? v_id;
   END IF;
   IF p_key LIKE 'bp:%' THEN
-    RETURN FALSE;
+    RETURN COALESCE(v_save->'claimedBattlePassRewards'->split_part(p_key, ':', 3), '[]'::jsonb)
+      @> pg_catalog.to_jsonb(split_part(p_key, ':', 4)::integer);
+  END IF;
+  IF p_key LIKE 'crawl:%' THEN
+    RETURN COALESCE(v_save->>'crawlClaimedWeek', '') <> '';
+  END IF;
+  IF p_key LIKE 'catch:%' THEN
+    RETURN COALESCE(v_save->>'catchUpWeek', '') <> '';
+  END IF;
+  IF p_key LIKE 'quest:%' THEN
+    RETURN COALESCE(v_save->'seasonQuest'->'claimed', '[]'::jsonb) ? substr(p_key, 7);
   END IF;
   RETURN FALSE;
 END;
@@ -640,7 +655,7 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.challenge_pool_row(p_id TEXT)
+CREATE OR REPLACE FUNCTION public.challenge_pool_row(p_id TEXT DEFAULT NULL)
 RETURNS TABLE (id TEXT, stat TEXT, target INTEGER, kind TEXT, amount INTEGER, period TEXT)
 LANGUAGE sql
 IMMUTABLE
@@ -672,7 +687,22 @@ AS $$
     ('w9', 'weeklyCoinsEarned', 500, 'legendaryPack', 1, 'weekly'),
     ('w10', 'weeklyCoinsEarned', 1000, 'gems', 75, 'weekly'),
     ('w12', 'weeklyPvpWins', 3, 'coins', 200, 'weekly')
-  ) AS pool(id, stat, target, kind, amount, period);
+  ) AS pool(id, stat, target, kind, amount, period)
+  WHERE p_id IS NULL OR pool.id = p_id;
+$$;
+
+-- Four ids for the UTC day or week. A claim for any other pool id is refused.
+CREATE OR REPLACE FUNCTION public.challenge_dealt(p_period TEXT, p_stamp TEXT)
+RETURNS TABLE (id TEXT)
+LANGUAGE sql
+STABLE
+SET search_path = ''
+AS $$
+  SELECT p.id
+  FROM public.challenge_pool_row(NULL) p
+  WHERE p.period = p_period
+  ORDER BY pg_catalog.md5(p_stamp || ':' || p.id)
+  LIMIT 4;
 $$;
 
 CREATE OR REPLACE FUNCTION public.claim_challenge(p_id TEXT)
@@ -709,20 +739,28 @@ BEGIN
   PERFORM 1 FROM public.players WHERE user_id = v_uid FOR UPDATE;
 
   IF p_id = 'd_all_bonus' THEN
-    v_facts := public.reward_day_facts(v_uid, v_day);
-    IF COALESCE((v_facts->>'dailyWins')::integer, 0) < 1
-       OR COALESCE((v_facts->>'dailyGames')::integer, 0) < 3
-       OR COALESCE((v_facts->>'dailyDamage')::integer, 0) < 25
-       OR COALESCE((v_facts->>'dailyCardsPlayed')::integer, 0) < 5 THEN
+    IF (
+      SELECT count(*) FROM public.challenge_dealt('daily', pg_catalog.to_char(v_day, 'YYYY-MM-DD')) d
+      WHERE EXISTS (
+        SELECT 1 FROM public.reward_claims c
+        WHERE c.user_id = v_uid
+          AND c.claim_key = 'ch:' || pg_catalog.to_char(v_day, 'YYYY-MM-DD') || ':' || d.id
+      )
+    ) < 4 THEN
       RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'short');
     END IF;
     v_key := 'ch:' || pg_catalog.to_char(v_day, 'YYYY-MM-DD') || ':d_all_bonus';
     RETURN public.reward_take(v_uid, v_key, 200, 25, 0, 0, 0, 0, NULL, NULL);
   END IF;
   IF p_id = 'w_all_bonus' THEN
-    v_facts := public.reward_week_facts(v_uid, v_week);
-    IF COALESCE((v_facts->>'weeklyWins')::integer, 0) < 5
-       OR COALESCE((v_facts->>'weeklyBestStreak')::integer, 0) < 3 THEN
+    IF (
+      SELECT count(*) FROM public.challenge_dealt('weekly', pg_catalog.to_char(v_week, 'YYYY-MM-DD')) d
+      WHERE EXISTS (
+        SELECT 1 FROM public.reward_claims c
+        WHERE c.user_id = v_uid
+          AND c.claim_key = 'ch:' || pg_catalog.to_char(v_week, 'YYYY-MM-DD') || ':' || d.id
+      )
+    ) < 4 THEN
       RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'short');
     END IF;
     v_key := 'ch:' || pg_catalog.to_char(v_week, 'YYYY-MM-DD') || ':w_all_bonus';
@@ -731,6 +769,16 @@ BEGIN
 
   SELECT * INTO v_row FROM public.challenge_pool_row(p_id);
   IF NOT FOUND THEN
+    RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'missing');
+  END IF;
+  IF v_row.period = 'daily' AND NOT EXISTS (
+    SELECT 1 FROM public.challenge_dealt('daily', pg_catalog.to_char(v_day, 'YYYY-MM-DD')) d WHERE d.id = p_id
+  ) THEN
+    RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'missing');
+  END IF;
+  IF v_row.period = 'weekly' AND NOT EXISTS (
+    SELECT 1 FROM public.challenge_dealt('weekly', pg_catalog.to_char(v_week, 'YYYY-MM-DD')) d WHERE d.id = p_id
+  ) THEN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'missing');
   END IF;
 
@@ -895,7 +943,7 @@ BEGIN
       v_coins := CASE (SELECT rarity FROM public.pack_catalog WHERE id = v_row.card_id)
         WHEN 'legendary' THEN 150 WHEN 'epic' THEN 75 WHEN 'rare' THEN 40
         WHEN 'uncommon' THEN 20 ELSE 10 END;
-    ELSE
+    ELSIF NOT public.reward_held(v_uid, v_key) THEN
       v_card := v_row.card_id;
       INSERT INTO public.pack_owned (user_id, card_id) VALUES (v_uid, v_row.card_id)
       ON CONFLICT DO NOTHING;
@@ -1038,11 +1086,18 @@ BEGIN
   END IF;
   IF p_id = 'story_3' THEN
     SELECT count(*) INTO v_n FROM public.reward_claims
-    WHERE user_id = p_uid AND claim_key LIKE 'story:%';
+    WHERE user_id = p_uid AND claim_key LIKE 'story:%' AND grandfathered IS NOT TRUE;
+    IF v_n < 3 AND COALESCE(v_save->'completedAchievements', '[]'::jsonb) ? 'story_3' THEN
+      RETURN 3;
+    END IF;
     RETURN v_n;
   END IF;
   IF p_id IN ('nightly_3', 'nightly_7') THEN
-    RETURN COALESCE((v_save->>'dailyBest')::integer, 0);
+    SELECT count(*) INTO v_n
+    FROM public.reward_tickets
+    WHERE user_id = p_uid AND proof_hash IS NOT NULL AND won IS TRUE
+      AND COALESCE(deal->>'nightly', '') <> '';
+    RETURN v_n;
   END IF;
   IF p_id = 'stars_10' THEN
     SELECT COALESCE(sum(LEAST(3, GREATEST(0, value::integer))), 0) INTO v_n
@@ -1308,7 +1363,10 @@ BEGIN
   END IF;
   IF p_id = 'story_slow_confession'
      AND (COALESCE((SELECT total_wins FROM public.players WHERE user_id = v_uid), 0) < 80
-          OR public.reward_level_of(v_uid) < 9)
+          OR public.reward_level_of(v_uid) < 9
+          OR (SELECT count(*) FROM public.reward_tickets
+              WHERE user_id = v_uid AND proof_hash IS NOT NULL AND won IS TRUE
+                AND COALESCE(deal->>'nightly', '') <> '') < 2)
      AND NOT public.reward_held(v_uid, 'story:' || p_id) THEN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'short');
   END IF;
@@ -1435,6 +1493,12 @@ BEGIN
   IF NOT public.consume_rate_limit(v_uid, 'reward_claim', 20, 60) THEN
     RAISE EXCEPTION 'slow down' USING ERRCODE = 'PT429';
   END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.card_seasons
+    WHERE id = 'naughty-list' AND pg_catalog.now() >= starts_at AND pg_catalog.now() < ends_at
+  ) AND NOT public.reward_held(v_uid, 'quest:' || p_id) THEN
+    RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'short');
+  END IF;
   SELECT COALESCE(count(*) FILTER (WHERE won IS TRUE), 0) INTO v_wins
   FROM public.reward_tickets
   WHERE user_id = v_uid AND proof_hash IS NOT NULL;
@@ -1481,7 +1545,21 @@ BEGIN
     RAISE EXCEPTION 'slow down' USING ERRCODE = 'PT429';
   END IF;
   v_save := public.reward_save(v_uid);
-  v_streak := COALESCE((v_save->>'dailyStreak')::integer, 0);
+  SELECT count(*) INTO v_streak
+  FROM public.reward_tickets
+  WHERE user_id = v_uid AND proof_hash IS NOT NULL AND won IS TRUE
+    AND COALESCE(deal->>'nightly', '') <> ''
+    AND public.reward_utc_day(redeemed_at) > public.reward_utc_day() - 28;
+  -- A run is consecutive nights. Count back from today.
+  v_streak := 0;
+  WHILE EXISTS (
+    SELECT 1 FROM public.reward_tickets
+    WHERE user_id = v_uid AND proof_hash IS NOT NULL AND won IS TRUE
+      AND COALESCE(deal->>'nightly', '') <> ''
+      AND public.reward_utc_day(redeemed_at) = public.reward_utc_day() - v_streak
+  ) LOOP
+    v_streak := v_streak + 1;
+  END LOOP;
   IF v_streak = 3 THEN v_packs := 1;
   ELSIF v_streak = 7 OR (v_streak > 7 AND v_streak % 7 = 0) THEN v_packs := 2;
   END IF;
@@ -1570,11 +1648,13 @@ BEGIN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'reason', 'short');
   END IF;
   v_save := public.reward_save(v_uid);
-  SELECT count(*) INTO v_plaques
+  SELECT LEAST(3, count(*)) INTO v_plaques
   FROM public.reward_claims
-  WHERE user_id = v_uid AND claim_key LIKE 'plaque:%';
+  WHERE user_id = v_uid AND claim_key LIKE 'plaque:%' AND grandfathered IS NOT TRUE;
   IF v_plaques = 0 THEN
-    v_plaques := COALESCE(pg_catalog.jsonb_array_length(COALESCE(v_save->'nailedPlaques', '[]'::jsonb)), 0);
+    SELECT LEAST(3, count(*)) INTO v_plaques
+    FROM public.retention_marks
+    WHERE user_id = v_uid AND mark LIKE 'plaque_%';
   END IF;
   RETURN public.reward_take(
     v_uid, 'dailyx:' || pg_catalog.to_char(v_day, 'YYYY-MM-DD'),
@@ -1664,6 +1744,7 @@ BEGIN
     'reward_day_facts(uuid,date)',
     'reward_week_facts(uuid,date)',
     'challenge_pool_row(text)',
+    'challenge_dealt(text,text)',
     'battle_pass_row(integer,text)',
     'reward_season_xp(uuid)',
     'achievement_need(text)',

@@ -9448,6 +9448,7 @@ DECLARE
   v_claim JSONB;
   v_again JSONB;
   v_coins INTEGER;
+  v_id TEXT;
   v_denied BOOLEAN := false;
 BEGIN
   INSERT INTO auth.users (id) VALUES (v_a) ON CONFLICT DO NOTHING;
@@ -9470,40 +9471,47 @@ BEGIN
   PERFORM set_config('request.jwt.claims',
     json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
 
-  v_claim := public.claim_challenge('d1');
+  SELECT d.id INTO v_id
+  FROM public.challenge_dealt('daily', pg_catalog.to_char(public.reward_utc_day(), 'YYYY-MM-DD')) d
+  JOIN public.challenge_pool_row(d.id) p ON p.id = d.id
+  WHERE p.stat = 'dailyWins'
+  LIMIT 1;
+  IF v_id IS NULL THEN
+    SELECT d.id INTO v_id
+    FROM public.challenge_dealt('daily', pg_catalog.to_char(public.reward_utc_day(), 'YYYY-MM-DD')) d
+    LIMIT 1;
+  END IF;
+
+  v_claim := public.claim_challenge(v_id);
   IF COALESCE(v_claim->>'reason', '') <> 'short' THEN
     RAISE EXCEPTION 'a challenge with no fight paid: %', v_claim;
   END IF;
 
   INSERT INTO public.reward_tickets (user_id, kind, redeemed_at, won, counted, proof_hash, deal, damage, cards_played, coins, xp)
-  VALUES (v_a, 'house', pg_catalog.now(), true, true, 'cc', '{"opponent_ids":[1]}'::jsonb, 30, 6, 30, 50);
-  UPDATE public.players SET total_wins = 1, coins = 10 WHERE user_id = v_a;
-
-  v_claim := public.claim_challenge('d1');
-  IF COALESCE((v_claim->>'ok')::boolean, false) IS NOT TRUE OR COALESCE((v_claim->>'coins')::integer, 0) <> 60 THEN
-    RAISE EXCEPTION 'an earned daily win did not pay 60: %', v_claim;
+  SELECT v_a, 'house', pg_catalog.now(), true, true, 'c' || g::text, '{"opponent_ids":[1]}'::jsonb, 40, 8, 30, 50
+  FROM pg_catalog.generate_series(1, 8) AS g;
+  UPDATE public.players SET total_wins = 8, total_battles = 8, coins = 10 WHERE user_id = v_a;
+  v_claim := public.claim_challenge(v_id);
+  IF COALESCE((v_claim->>'ok')::boolean, false) IS NOT TRUE THEN
+    RAISE EXCEPTION 'an earned dealt challenge did not pay: %', v_claim;
   END IF;
   SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
-  IF v_coins <> 70 THEN
-    RAISE EXCEPTION 'the first claim left % coins', v_coins;
-  END IF;
 
-  v_again := public.claim_challenge('d1');
+  v_again := public.claim_challenge(v_id);
   IF COALESCE((v_again->>'replay')::boolean, false) IS NOT TRUE THEN
     RAISE EXCEPTION 'a second claim was not a replay: %', v_again;
   END IF;
-  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
-  IF v_coins <> 70 THEN
-    RAISE EXCEPTION 'a replay paid again, coins %', v_coins;
+  IF (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins THEN
+    RAISE EXCEPTION 'a replay paid again';
   END IF;
 
   INSERT INTO public.player_saves (user_id, save, rev)
   VALUES (v_a, '{"completedAchievements":["first_win"],"claimedSets":["common"]}'::jsonb, 1)
   ON CONFLICT (user_id) DO UPDATE SET save = EXCLUDED.save;
-  v_claim := public.settle_achievements();
   SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
-  IF v_coins <> 70 THEN
-    RAISE EXCEPTION 'a locally claimed achievement paid again, coins % receipt %', v_coins, v_claim;
+  v_claim := public.settle_achievements();
+  IF (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins THEN
+    RAISE EXCEPTION 'a locally claimed achievement paid again, receipt %', v_claim;
   END IF;
 
   IF has_function_privilege('anon', 'public.claim_challenge(text)', 'EXECUTE')

@@ -18,7 +18,7 @@ async function withSession(run, forUserId = null) {
 
 const call = (fn, args, forUserId = null) => withSession(async () => {
   const { data, error } = await supabase.rpc(fn, args);
-  if (error) return { ok: false, reason: error.code || 'error' };
+  if (error) return null;
   return data ?? null;
 }, forUserId);
 

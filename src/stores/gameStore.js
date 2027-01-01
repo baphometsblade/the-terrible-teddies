@@ -1127,7 +1127,18 @@ export const useGameStore = create(
       // A server claim receipt. Replay and grandfathered rows pay nothing
       // here: the save already holds what an older client granted.
       applyServerReward: (receipt) => {
-        if (!receipt || receipt.ok !== true || receipt.replay || receipt.grandfathered) return receipt;
+        if (!receipt || receipt.ok !== true || receipt.grandfathered) return receipt;
+        if (receipt.replay) {
+          const key = `terrible-teddies-claim:${receipt.key || ''}`;
+          try {
+            if (localStorage.getItem(key) === '1') return receipt;
+            localStorage.setItem(key, '1');
+          } catch {
+            return receipt;
+          }
+        } else if (receipt.key) {
+          try { localStorage.setItem(`terrible-teddies-claim:${receipt.key}`, '1'); } catch { /* private mode */ }
+        }
         const state = get();
         const coins = Math.max(0, Number(receipt.coins) || 0);
         const gems = Math.max(0, Number(receipt.gems) || 0);
@@ -1141,7 +1152,10 @@ export const useGameStore = create(
         if (premium) get().addCardPack(premium, 'premium');
         if (legendary) get().addCardPack(legendary, 'legendary');
         if (xp) get().addXP(xp);
-        if (receipt.card) get().addCard(receipt.card);
+        if (receipt.card) {
+          const id = /^\d+$/.test(String(receipt.card)) ? Number(receipt.card) : receipt.card;
+          get().addCard(id);
+        }
         if (receipt.cosmetic) get().unlockCosmetic(receipt.cosmetic);
         if (receipt.key?.startsWith('ach:')) {
           const id = receipt.key.slice(4);

@@ -386,7 +386,8 @@ const Challenges = ({ onClose, onFight }) => {
     if (hasAuthSession()) {
       const receipt = await claimChallengeOnServer(challenge.id, useGameStore.getState().ownerUserId);
       if (serverPaid(receipt)) {
-        if (!claimChallenge(challenge.id)) return;
+        const already = useGameStore.getState().claimedChallenges.includes(challenge.id);
+        if (!already && !claimChallenge(challenge.id)) return;
         useGameStore.getState().applyServerReward(receipt);
         celebrate({ particleCount: 80, spread: 70, origin: { y: 0.7 } });
         showFloat(challenge.id, [challenge.reward]);

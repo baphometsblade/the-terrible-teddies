@@ -613,7 +613,7 @@ const BattlePass = ({ onClose, onGetGems }) => {
         toast({ title: 'Reward claimed', description: receipt.card ? 'A card from the pass.' : 'The pass paid this tier.' });
         return;
       }
-      if (receipt && receipt.ok === false) {
+      if (receipt && receipt.ok === false && receipt.reason !== 'needs-premium') {
         toast({ title: 'Not yet', description: 'The house has not counted this tier.', variant: 'destructive' });
         return;
       }
