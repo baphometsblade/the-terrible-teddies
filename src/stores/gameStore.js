@@ -1100,10 +1100,10 @@ export const useGameStore = create(
             const { rehydrateSave } = await import('@/lib/saveBinding');
             rehydrateSave();
             if (get().ownerUserId !== owner) return;
-            if (receipt?.reason === 'pending') {
+            for (let attempt = 0; receipt?.reason === 'pending' && attempt < 8; attempt += 1) {
               // Sign-in grandfathering marks levels already reached. Calling it
               // after this level-up would mark the new bonus paid without coins.
-              await new Promise((resolve) => setTimeout(resolve, 600));
+              await new Promise((resolve) => setTimeout(resolve, 500));
               receipt = await mod.claimLevelBonusOnServer(owner);
               rehydrateSave();
               if (get().ownerUserId !== owner) return;
@@ -1908,19 +1908,22 @@ export const useGameStore = create(
           const owner = get().ownerUserId;
           for (const row of fresh) settlingAchievements.add(row.id);
           import('@/lib/rewardClaimClient').then(async (mod) => {
-            const receipt = await mod.settleAchievementsOnServer(owner);
-            const { rehydrateSave } = await import('@/lib/saveBinding');
-            rehydrateSave();
-            if (get().ownerUserId !== owner) return;
-            if (receipt?.paid) {
-              for (const row of receipt.paid) get().applyServerReward(row);
-            } else if (mod.serverUnavailable(receipt)) {
-              set((s) => ({
-                completedAchievements: [...s.completedAchievements, ...fresh.map((a) => a.id)],
-                coins: s.coins + purse,
-              }));
+            try {
+              const receipt = await mod.settleAchievementsOnServer(owner);
+              const { rehydrateSave } = await import('@/lib/saveBinding');
+              rehydrateSave();
+              if (get().ownerUserId !== owner) return;
+              if (receipt?.paid) {
+                for (const row of receipt.paid) get().applyServerReward(row);
+              } else if (mod.serverUnavailable(receipt)) {
+                set((s) => ({
+                  completedAchievements: [...s.completedAchievements, ...fresh.map((a) => a.id)],
+                  coins: s.coins + purse,
+                }));
+              }
+            } finally {
+              for (const row of fresh) settlingAchievements.delete(row.id);
             }
-            for (const row of fresh) settlingAchievements.delete(row.id);
           });
         }
         return fresh;
