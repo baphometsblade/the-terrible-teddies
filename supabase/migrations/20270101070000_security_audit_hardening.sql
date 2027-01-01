@@ -45,7 +45,8 @@
 --      caller and 600 a minute for one address. The higher anon ceiling is
 --      because the share pages and the replay function call from one server
 --      address: a 180 ceiling would let one visitor spend everyone else's
---      previews. Those servers pace each visitor themselves. A paced preview
+--      previews. The share pages pace each visitor on the page, and a
+--      signed-out tape open is paced by lookup_visitor. A paced preview
 --      raises PT429 rather than returning the empty row a missing code
 --      returns, so a share page does not cache "gone". A call with no request
 --      headers is the migration check itself, and is left alone. Versioned
@@ -419,8 +420,8 @@ $$;
 ALTER FUNCTION public.lookup_allowed(TEXT) OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.lookup_allowed(TEXT) FROM PUBLIC, anon, authenticated;
 
--- One visitor, named by the server that saw them. The share pages and the
--- replay function call this with the service role, so a crowd behind one
+-- One visitor, named by the server that saw them. The replay function calls
+-- this with the service role for a signed-out open, so a crowd behind one
 -- server address is still counted person by person.
 CREATE OR REPLACE FUNCTION public.lookup_visitor(p_key TEXT, p_action TEXT)
 RETURNS BOOLEAN
