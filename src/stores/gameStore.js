@@ -1123,6 +1123,34 @@ export const useGameStore = create(
       },
 
       addCoins: (amount) => set((state) => ({ coins: state.coins + amount })),
+
+      // A server claim receipt. Replay and grandfathered rows pay nothing
+      // here: the save already holds what an older client granted.
+      applyServerReward: (receipt) => {
+        if (!receipt || receipt.ok !== true || receipt.replay || receipt.grandfathered) return receipt;
+        const state = get();
+        const coins = Math.max(0, Number(receipt.coins) || 0);
+        const gems = Math.max(0, Number(receipt.gems) || 0);
+        const packs = Math.max(0, Number(receipt.packs) || 0);
+        const premium = Math.max(0, Number(receipt.premium) || 0);
+        const legendary = Math.max(0, Number(receipt.legendary) || 0);
+        const xp = Math.max(0, Number(receipt.xp) || 0);
+        if (coins) get().addCoins(coins);
+        if (gems) get().addGems(gems);
+        if (packs) get().addCardPack(packs);
+        if (premium) get().addCardPack(premium, 'premium');
+        if (legendary) get().addCardPack(legendary, 'legendary');
+        if (xp) get().addXP(xp);
+        if (receipt.card) get().addCard(receipt.card);
+        if (receipt.cosmetic) get().unlockCosmetic(receipt.cosmetic);
+        if (receipt.key?.startsWith('ach:')) {
+          const id = receipt.key.slice(4);
+          if (!state.completedAchievements.includes(id)) {
+            set((s) => ({ completedAchievements: [...s.completedAchievements, id] }));
+          }
+        }
+        return receipt;
+      },
       spendCoins: (amount) => {
         const state = get();
         if (state.coins >= amount) {

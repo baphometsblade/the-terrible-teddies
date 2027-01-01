@@ -120,7 +120,7 @@ describe.each(KINDS)('the engine %s is stamped with', (_name, input) => {
     expect(await ask({ op: 'verify', ticket_id: TICKET, actions: fight.actions })).toEqual({ ok: true, won: false });
     expect(world.calls.at(-1)).toMatchObject({
       name: 'apply_verified_house_reward',
-      args: { p_hash: actionProofHash(fight.actions), p_damage: fight.stats.damageDealt, p_healing: fight.stats.healingDone },
+      args: { p_hash: actionProofHash(fight.actions), p_damage: fight.stats.damageDealt, p_healing: fight.stats.healingDone, p_cards: fight.stats.cardsPlayed },
     });
   });
 });

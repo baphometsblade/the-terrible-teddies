@@ -22,6 +22,8 @@ import {
   BATTLE_PASS_REWARDS, PREMIUM_PASS_PRICE, currentTier as tierFor, canClaim, readyRewards, countReadyRewards,
   premiumTotals, listOf,
 } from '@/lib/battlePass';
+import { hasAuthSession } from '@/lib/coinGrants';
+import { claimBattlePassOnServer, serverPaid } from '@/lib/rewardClaimClient';
 
 // Plain <button>s throughout, not the shadcn Button: its bg-primary is a
 // utility and would beat the btn-brass / btn-glass materials.
@@ -600,8 +602,23 @@ const BattlePass = ({ onClose, onGetGems }) => {
 
   // Claimed in the store, which checks eligibility itself and says what it
   // really handed over; the toast is worded from that receipt.
-  const claimReward = (tier, isPremium) => {
-    const out = claimBattlePassTier(tier, isPremium ? 'premium' : 'free');
+  const claimReward = async (tier, isPremium) => {
+    const track = isPremium ? 'premium' : 'free';
+    if (hasAuthSession()) {
+      const receipt = await claimBattlePassOnServer(tier, track, useGameStore.getState().ownerUserId);
+      if (serverPaid(receipt)) {
+        const row = BATTLE_PASS_REWARDS.find((r) => r.tier === tier);
+        if (!useGameStore.getState().claimBattlePassReward(tier, isPremium, row?.xpRequired ?? 0)) return;
+        useGameStore.getState().applyServerReward(receipt);
+        toast({ title: 'Reward claimed', description: receipt.card ? 'A card from the pass.' : 'The pass paid this tier.' });
+        return;
+      }
+      if (receipt && receipt.ok === false) {
+        toast({ title: 'Not yet', description: 'The house has not counted this tier.', variant: 'destructive' });
+        return;
+      }
+    }
+    const out = claimBattlePassTier(tier, track);
     if (!out.ok) {
       const why = {
         'not-reached': ['Tier Not Reached', 'Keep playing to unlock this tier!'],

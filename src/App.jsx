@@ -26,6 +26,7 @@ import { useHouseRewards } from './hooks/useHouseRewards';
 import { bindSaveToUser } from './lib/saveBinding';
 import { fetchAndApplyServerGems, applyPartyDoor } from './lib/applyServerBalances';
 import { settlePastAchievements } from './lib/settleAchievements';
+import { grandfatherRewardClaims, settleAchievementsOnServer } from './lib/rewardClaimClient';
 import { purchaseReturn, createPaymentWatch } from './lib/purchaseReturn';
 import { tapOpensRoom } from './lib/notificationTap';
 // The schedule, not the purchase screen it was written for: that is a lazy
@@ -708,6 +709,11 @@ function AppScreens() {
       // What this player had already done before it counted for anything. Here
       // for the same reason: it pays, so it waits for the save to be settled.
       settlePastAchievements(uid);
+      grandfatherRewardClaims(uid);
+      settleAchievementsOnServer(uid).then((receipt) => {
+        if (!receipt?.paid) return;
+        for (const row of receipt.paid) useGameStore.getState().applyServerReward(row);
+      });
     };
     // A session that has changed again (or ended) before the chunk arrived is
     // left to the effect run that replaced it.

@@ -300,6 +300,8 @@ async function answer(req: Request, headers: Record<string, string>) {
       p_won: played.won === true,
       p_damage: played.state.stats.damageDealt,
       p_healing: played.state.stats.healingDone,
+      p_cards: played.state.stats.cardsPlayed,
+      p_hp: played.state.player.hp,
     });
     if (applied.error) return json({ ok: false, reason: "slow" }, 200, headers);
     return json(applied.data, 200, headers);

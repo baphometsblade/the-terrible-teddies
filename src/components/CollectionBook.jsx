@@ -185,6 +185,11 @@ const CollectionBook = () => {
   const claim = (row) => {
     const paid = claimCollectionSet(row.id);
     if (!paid) return;
+    if (typeof window !== 'undefined') {
+      import('@/lib/rewardClaimClient').then(({ claimCollectionSetOnServer }) => {
+        claimCollectionSetOnServer(row.id, useGameStore.getState().ownerUserId);
+      });
+    }
     pressed.current = row.id;
     setSaid(`${row.name} claimed: ${rewardWords(paid)}.`);
   };

@@ -118,6 +118,14 @@ const BackRoom = ({ onClose }) => {
   const take = (row, from) => {
     const paid = takeClaim(useGameStore.getState(), row);
     if (!paid) { say('Not yet.'); return; }
+    import('@/lib/rewardClaimClient').then((mod) => {
+      const owner = useGameStore.getState().ownerUserId;
+      if (row.kind === 'level') mod.claimLevelRewardOnServer(row.id, owner);
+      if (row.kind === 'plaque') mod.claimPlaqueOnServer(row.id, owner);
+      if (row.kind === 'crawl') mod.claimBarCrawlOnServer(owner);
+      if (row.kind === 'catchup') mod.claimCatchUpOnServer(owner);
+      if (row.kind === 'quest') mod.claimSeasonQuestOnServer(row.id, owner);
+    });
     refocus.current = from === document.activeElement;
     noteClaim(row);
     burst(from, 80);

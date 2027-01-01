@@ -4477,7 +4477,13 @@ DECLARE
   --                  why; a log of what was noticed is a guide to the next
   --                  attempt (the amounts it corrected are exported under
   --                  rewards.server_economy)
-  v_skipped TEXT[] := ARRAY['push_debounce', 'push_hourly', 'pvp_views', 'save_tamper_log'];
+  --   reward_claims  the server's pay-once keys for quests, the pass, sets
+  --                  and the rest; the same claims already sit on the save
+  --                  the export includes, and the coins they paid are on
+  --                  the player row
+  --   reward_progress  the level-up bonus cursor; the level itself is on
+  --                  the player row and the save
+  v_skipped TEXT[] := ARRAY['push_debounce', 'push_hourly', 'pvp_views', 'save_tamper_log', 'reward_claims', 'reward_progress'];
   -- Tables keyed to a user by a plain user_id column and no foreign key, which
   -- nothing cascades and no foreign-key check can see. Also left out on purpose:
   --   pvp_actions    the idempotency log of moves submitted in a match (the
@@ -9431,6 +9437,87 @@ BEGIN
   DELETE FROM public.rate_limits WHERE user_id = v_uid OR action_type LIKE 'lookup_%';
   DELETE FROM auth.users WHERE id = v_uid;
   RAISE NOTICE 'lookup pace assertions passed';
+END $$;
+SQL
+
+echo "==> Reward claims pay once, refuse a forgery, and serialize"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_a UUID := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa91';
+  v_claim JSONB;
+  v_again JSONB;
+  v_coins INTEGER;
+  v_denied BOOLEAN := false;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_a) ON CONFLICT DO NOTHING;
+  INSERT INTO public.players (user_id, coins, total_wins, total_battles)
+  VALUES (v_a, 10, 0, 0)
+  ON CONFLICT (user_id) DO UPDATE SET coins = 10, total_wins = 0;
+
+  BEGIN
+    SET LOCAL ROLE authenticated;
+    PERFORM 1 FROM public.reward_claims;
+    RESET ROLE;
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_denied := true;
+    RESET ROLE;
+  END;
+  IF NOT v_denied THEN
+    RAISE EXCEPTION 'authenticated can read reward_claims';
+  END IF;
+
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+
+  v_claim := public.claim_challenge('d1');
+  IF COALESCE(v_claim->>'reason', '') <> 'short' THEN
+    RAISE EXCEPTION 'a challenge with no fight paid: %', v_claim;
+  END IF;
+
+  INSERT INTO public.reward_tickets (user_id, kind, redeemed_at, won, counted, proof_hash, deal, damage, cards_played, coins, xp)
+  VALUES (v_a, 'house', pg_catalog.now(), true, true, 'cc', '{"opponent_ids":[1]}'::jsonb, 30, 6, 30, 50);
+  UPDATE public.players SET total_wins = 1, coins = 10 WHERE user_id = v_a;
+
+  v_claim := public.claim_challenge('d1');
+  IF COALESCE((v_claim->>'ok')::boolean, false) IS NOT TRUE OR COALESCE((v_claim->>'coins')::integer, 0) <> 60 THEN
+    RAISE EXCEPTION 'an earned daily win did not pay 60: %', v_claim;
+  END IF;
+  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
+  IF v_coins <> 70 THEN
+    RAISE EXCEPTION 'the first claim left % coins', v_coins;
+  END IF;
+
+  v_again := public.claim_challenge('d1');
+  IF COALESCE((v_again->>'replay')::boolean, false) IS NOT TRUE THEN
+    RAISE EXCEPTION 'a second claim was not a replay: %', v_again;
+  END IF;
+  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
+  IF v_coins <> 70 THEN
+    RAISE EXCEPTION 'a replay paid again, coins %', v_coins;
+  END IF;
+
+  INSERT INTO public.player_saves (user_id, save, rev)
+  VALUES (v_a, '{"completedAchievements":["first_win"],"claimedSets":["common"]}'::jsonb, 1)
+  ON CONFLICT (user_id) DO UPDATE SET save = EXCLUDED.save;
+  v_claim := public.settle_achievements();
+  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
+  IF v_coins <> 70 THEN
+    RAISE EXCEPTION 'a locally claimed achievement paid again, coins % receipt %', v_coins, v_claim;
+  END IF;
+
+  IF has_function_privilege('anon', 'public.claim_challenge(text)', 'EXECUTE')
+     OR NOT has_function_privilege('authenticated', 'public.claim_challenge(text)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.reward_pay(uuid,integer,integer,integer,integer,integer)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'reward claim grants are wrong';
+  END IF;
+
+  DELETE FROM public.reward_claims WHERE user_id = v_a;
+  DELETE FROM public.reward_tickets WHERE user_id = v_a;
+  DELETE FROM public.player_saves WHERE user_id = v_a;
+  DELETE FROM public.players WHERE user_id = v_a;
+  DELETE FROM auth.users WHERE id = v_a;
+  RAISE NOTICE 'reward claim assertions passed';
 END $$;
 SQL
 
