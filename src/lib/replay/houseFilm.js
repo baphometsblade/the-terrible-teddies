@@ -19,6 +19,7 @@ const seatName = (name, fallback) => (typeof name === 'string' && name ? name : 
  * the deal, with nothing to say.
  */
 export function filmHouseLog(log) {
+  if (log?.board === 1) return playHouseLog(log);
   const names = { player: seatName(log?.names?.[0], 'You'), opponent: seatName(log?.names?.[1], 'Them') };
   const frames = [];
   const shoot = (table, hand, left, caption) => frames.push({

@@ -11,6 +11,7 @@ import {
 } from '../houseBattle.js';
 import { rewardCatalog } from '../houseCards.js';
 import { engineFromDeal, HOUSE_ENGINES } from '../houseEngine.js';
+import { hashString } from '../combat/rng.js';
 
 export const REPLAY_BYTE_BUDGET = 8192;
 // Longest deck a stored log may carry, per side. A deal is ten cards at the
@@ -156,6 +157,14 @@ export function logProblem(log) {
   // A house night the server dealt walks the house engine, not Pub Brawl.
   // `v` stays ENGINE_VERSION so replay_put (which still checks v = 1) can
   // keep it; `walk` is the discriminant. ENGINE_VERSION itself does not move.
+  if (log.walk === 'house' && log.board === 1) {
+    if (!Number.isInteger(log.v)) return 'bad';
+    if (log.v !== ENGINE_VERSION) return 'incompatible';
+    if (!isPlain(log.deal) || !houseIdList(log.deal.player_ids) || !houseIdList(log.deal.opponent_ids)) return 'bad';
+    if (!nameList(log.names)) return 'bad';
+    if (log.hash != null && typeof log.hash !== 'string') return 'bad';
+    return boardLogProblem(log);
+  }
   if (log.walk === 'house') return houseLogProblem(log);
   if (!Number.isInteger(log.v)) return 'bad';
   if (log.v !== ENGINE_VERSION) return 'incompatible';
@@ -358,6 +367,7 @@ export function packHouseLog({
 export function playHouseLog(log, { onDeal, onStep } = {}) {
   const problem = logProblem(log);
   if (problem) return { ok: false, error: problem };
+  if (log.board === 1) return playBoardLog(log);
   const setup = houseSetupFrom(log);
   if (!setup) return { ok: false, error: 'deck' };
   let state = createHouseFight(setup);
@@ -372,4 +382,145 @@ export function playHouseLog(log, { onDeal, onStep } = {}) {
   const hash = houseHash(state);
   if (log.hash && hash !== log.hash) return { ok: false, error: 'hash', hash };
   return { ok: true, hash, winner: state.winner };
+}
+
+// A fight the board dealt itself is stored as the tables that were shown.
+// The walk reads those tables. It does not deal the fight again.
+const BOARD_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
+const BOARD_STEPS = new Set([
+  'mulligan', 'draw', 'play', 'attack', 'move', 'rally', 'end', 'fatigue', 'concede',
+]);
+const finiteOrAbsent = (value) => value == null || Number.isFinite(value);
+const boardCardOk = (row) => row && (typeof row.id === 'number' || typeof row.id === 'string')
+  && typeof row.i === 'string' && BOARD_ID.test(row.i)
+  && HOUSE_CATALOG.has(String(row.id))
+  && finiteOrAbsent(row.a) && finiteOrAbsent(row.d) && finiteOrAbsent(row.h)
+  && (row.u == null || row.u === 0 || row.u === 1);
+const boardMarkOk = (row) => row && typeof row.i === 'string' && BOARD_ID.test(row.i)
+  && Number.isFinite(row.h) && finiteOrAbsent(row.a)
+  && (row.u == null || row.u === 0 || row.u === 1);
+const boardListOk = (list) => Array.isArray(list) && list.length <= REPLAY_DECK_MAX
+  && list.every((id) => typeof id === 'string' && BOARD_ID.test(id));
+const boardFieldOk = (list) => Array.isArray(list) && list.length <= 8
+  && list.every((row) => boardCardOk(row) || boardMarkOk(row));
+
+export function boardLogProblem(log) {
+  if (log.board !== 1) return 'bad';
+  if (!isPlain(log.open)) return 'bad';
+  const open = log.open;
+  if (!Number.isFinite(open.php) || !Number.isFinite(open.ohp)) return 'bad';
+  if (!boardListOk(open.hand) || !boardListOk(open.deck) || !boardListOk(open.foeDeck)) return 'bad';
+  if (!boardFieldOk(open.foeField)) return 'bad';
+  if (!Array.isArray(open.cards) || open.cards.length < 1 || open.cards.length > REPLAY_DECK_MAX * 2) return 'bad';
+  if (!open.cards.every(boardCardOk)) return 'deck';
+  if (!Array.isArray(log.actions) || log.actions.length > HOUSE_MAX_ACTIONS) return 'bad';
+  for (let i = 0; i < log.actions.length; i += 1) {
+    const row = log.actions[i];
+    if (!isPlain(row) || typeof row.t !== 'string' || !BOARD_STEPS.has(row.t)) return 'bad';
+    if (row.s !== 'a' && row.s !== 'b') return 'bad';
+    if (!Number.isFinite(row.php) || !Number.isFinite(row.ohp)) return 'bad';
+    if (row.hand != null && !boardListOk(row.hand)) return 'bad';
+    if (row.deck != null && !boardListOk(row.deck)) return 'bad';
+    if (row.fd != null && !boardListOk(row.fd)) return 'bad';
+    if (row.n != null && !(Number.isInteger(row.n) && row.n >= 0 && row.n <= 10)) return 'bad';
+    if (row.pf != null && !boardFieldOk(row.pf)) return 'bad';
+    if (row.of != null && !boardFieldOk(row.of)) return 'bad';
+  }
+  return null;
+}
+
+function dressBoard(row, known) {
+  const id = row.id ?? known?.id;
+  const base = HOUSE_CATALOG.get(String(id)) || {};
+  return {
+    ...base,
+    id,
+    instanceId: row.i,
+    attack: row.a ?? known?.attack ?? base.attack,
+    defense: row.d ?? known?.defense ?? base.defense,
+    currentHp: row.h ?? known?.currentHp ?? base.defense,
+    moveUsed: row.u ? true : (known?.moveUsed || false),
+  };
+}
+
+function boardFrame(names, php, ohp, hand, pf, of, caption, deckCount, foeDeckCount) {
+  return {
+    seats: {
+      a: { name: names[0] || 'You', health: Math.max(0, php), field: pf, hand, deckCount, taunt: null },
+      b: { name: names[1] || 'Them', health: Math.max(0, ohp), field: of, hand: [], deckCount: foeDeckCount, taunt: null },
+    },
+    caption,
+    log: caption ? [caption] : [],
+  };
+}
+
+function boardLine(step, names, cards) {
+  const who = step.s === 'b' ? (names[1] || 'Them') : (names[0] || 'You');
+  const named = (id) => cards.get(id)?.name || '';
+  if (step.t === 'play') return `${who} plays ${named(step.i) || 'a card'}`.trim();
+  if (step.t === 'move') return `${named(step.i) || who} makes a move`;
+  if (step.t === 'attack' && step.g === 'face') {
+    return `${named(step.a) || who} hits ${step.s === 'a' ? (names[1] || 'Them') : (names[0] || 'You')}`;
+  }
+  if (step.t === 'attack') return `${named(step.a) || who} hits ${named(step.g) || 'a bear'}`;
+  if (step.t === 'rally') return `${names[0] || 'You'} rallies the table`;
+  if (step.t === 'end') return `${who} ends the turn`;
+  if (step.t === 'draw') return `${who} draws`;
+  if (step.t === 'fatigue') return `${who} is out of cards`;
+  if (step.t === 'mulligan') return step.n ? 'The hand is swapped' : 'The hand is kept';
+  if (step.t === 'concede') return `${names[0] || 'You'} conceded`;
+  return '';
+}
+
+export function playBoardLog(log) {
+  const problem = boardLogProblem(log);
+  if (problem) return { ok: false, error: problem };
+  const names = [
+    typeof log.names?.[0] === 'string' && log.names[0] ? log.names[0] : 'You',
+    typeof log.names?.[1] === 'string' && log.names[1] ? log.names[1] : 'Them',
+  ];
+  const cards = new Map(log.open.cards.map((row) => [row.i, dressBoard(row)]));
+  const handOf = (ids) => ids.map((id) => cards.get(id)).filter(Boolean);
+  const fieldOf = (rows) => rows.map((row) => {
+    const dressed = dressBoard(row, cards.get(row.i));
+    cards.set(row.i, dressed);
+    return dressed;
+  });
+  let hand = log.open.hand;
+  let deck = log.open.deck;
+  let foeDeck = log.open.foeDeck;
+  let pf = [];
+  let of = log.open.foeField;
+  const frames = [boardFrame(
+    names, log.open.php, log.open.ohp, handOf(hand), [], fieldOf(of), '', deck.length, foeDeck.length,
+  )];
+  let php = log.open.php;
+  let ohp = log.open.ohp;
+  let winner = null;
+  for (let i = 0; i < log.actions.length; i += 1) {
+    const step = log.actions[i];
+    if (step.hand) hand = step.hand;
+    if (step.deck) deck = step.deck;
+    if (step.fd) foeDeck = step.fd;
+    if (step.pf) pf = step.pf;
+    if (step.of) of = step.of;
+    php = step.php;
+    ohp = step.ohp;
+    const line = boardLine(step, names, cards);
+    frames.push(boardFrame(names, php, ohp, handOf(hand), fieldOf(pf), fieldOf(of), line, deck.length, foeDeck.length));
+    // The board awards a simultaneous knockout to the player who dealt it.
+    if (step.t === 'concede') winner = 'opponent';
+    else if (ohp <= 0) winner = 'player';
+    else if (php <= 0) winner = 'opponent';
+  }
+  if (!winner && (php <= 0 || ohp <= 0)) winner = ohp <= 0 ? 'player' : 'opponent';
+  const hash = hashString(JSON.stringify({
+    php, ohp, winner, names,
+    open: log.open,
+    actions: log.actions,
+    pf: pf.map((row) => row.i),
+    of: of.map((row) => row.i),
+  }));
+  if (log.hash && hash !== log.hash) return { ok: false, error: 'hash', frames, hash };
+  return { ok: true, frames, hash, winner };
 }

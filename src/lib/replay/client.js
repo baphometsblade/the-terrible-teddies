@@ -1,5 +1,18 @@
 import { supabase, supabaseAnonKey, supabaseUrl } from '../../utils/supabaseClient.js';
+import { captureSentry } from '../sentry.js';
 import { markNight } from './marks.js';
+
+// Known save answers. Anything else is reported as 'server' so a share code,
+// a nickname or a log never leaves the device in a telemetry event.
+const SAVE_FAIL = new Set([
+  'auth', 'bad', 'size', 'incompatible', 'deck', 'hash', 'slow', 'full',
+  'missing', 'private', 'server', 'unreachable',
+]);
+
+function noteSaveFailure(answer) {
+  const reason = SAVE_FAIL.has(answer?.error) ? answer.error : 'server';
+  captureSentry(new Error(`replay-save ${reason}`), 'replay-save');
+}
 
 // How long the bar is given to answer. Past it the player is told it could not
 // be reached rather than left on an empty table.
@@ -55,7 +68,13 @@ async function post(body) {
   }
 }
 
-export const saveReplay = (log) => post({ op: 'save', log });
+export const saveReplay = async (log) => {
+  const saved = await post({ op: 'save', log });
+  // A signed-out practice hand has no account to keep the night on. That is
+  // not a fault, and reporting it would fill the reporter with noise.
+  if (!saved?.id && saved?.error !== 'auth') noteSaveFailure(saved);
+  return saved;
+};
 export const loadReplay = ({ id, code } = {}) => post({ op: 'open', id: id || null, code: code || '' });
 export const listReplays = () => post({ op: 'mine' });
 export const feedReplays = () => post({ op: 'feed' });
