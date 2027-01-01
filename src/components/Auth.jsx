@@ -313,7 +313,7 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
   const handFirst = lead === 'practice';
 
   return (
-    <div className="auth-frame relative flex min-h-screen flex-col items-center justify-center overflow-x-hidden bar-backdrop px-4 py-4 [@media(min-height:720px)]:py-10 sm:[@media(min-height:720px)]:py-14">
+    <div className="auth-frame relative flex min-h-screen flex-col items-center justify-center overflow-x-hidden bar-backdrop px-4 pt-[calc(1rem+var(--top-room))] pb-[calc(1rem+env(safe-area-inset-bottom))] [@media(min-height:720px)]:pt-[calc(2.5rem+var(--top-room))] [@media(min-height:720px)]:pb-10 sm:[@media(min-height:720px)]:pt-[calc(3.5rem+var(--top-room))] sm:[@media(min-height:720px)]:pb-14">
       <div className="fixed inset-0 grain pointer-events-none" aria-hidden="true" />
 
       {/* main, so the title block below is a plain header inside it rather
@@ -345,7 +345,7 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
           </div>
           {/* text-5xl wraps below 375px, and a gradient clipped to text then
               stretches over both lines: one word pale, the other dark. */}
-          <h1 tabIndex={-1} className="font-display font-extrabold text-[2.5rem] min-[375px]:text-5xl sm:text-6xl leading-none tracking-tight whitespace-nowrap text-brass-gradient focus:outline-none">
+          <h1 tabIndex={-1} className="font-display font-extrabold text-[min(2.5rem,11.4vw)] min-[375px]:text-[min(3rem,12.4vw)] sm:text-6xl leading-none tracking-tight whitespace-nowrap text-brass-gradient focus:outline-none">
             Terrible Teddies
           </h1>
           <p className="mt-2 font-display text-base font-semibold leading-snug text-plush-200 [@media(min-height:720px)]:mt-3 [@media(min-height:720px)]:text-lg">

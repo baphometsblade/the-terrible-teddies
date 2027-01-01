@@ -462,9 +462,9 @@ const TeddyCollection = ({ openBook = false }) => {
 
   return (
     <div className="max-w-7xl mx-auto">
-      <div className="mb-4 text-center sm:mb-6">
-        <h1 className="font-display text-4xl font-extrabold leading-none tracking-tight text-brass-gradient md:text-5xl">Card Collection</h1>
-        <p className="label-caps mt-3 text-plush-300">Regulars and one-night stands</p>
+      <div className="mb-4 text-center sm:mb-6 [@media(max-height:700px)]:mb-2">
+        <h1 className="font-display text-4xl font-extrabold leading-none tracking-tight text-brass-gradient md:text-5xl [@media(max-height:700px)]:text-3xl">Card Collection</h1>
+        <p className="label-caps mt-3 text-plush-300 collection-kicker">Regulars and one-night stands</p>
       </div>
 
       {/* The album's cover sheet: how far along the set is, and by tier. On a
@@ -472,12 +472,12 @@ const TeddyCollection = ({ openBook = false }) => {
           row of medallions, and at 320x640 it ran to the bottom of the screen
           so the collection opened on no card at all. Below sm the tiers are
           one line of dots, and the filters wrap under them (below). */}
-      <div className="panel-glass mb-3 rounded-2xl p-4 sm:mb-4 sm:p-5">
+      <div className="panel-glass mb-3 rounded-2xl p-4 sm:mb-4 sm:p-5 [@media(max-height:700px)]:mb-1 [@media(max-height:700px)]:p-3">
         {/* From md the tally and the medallions share a row. Between md and
             lg the tally is narrower and the gaps tighter, or the medallion
             strip got 52px columns at 768: narrower than the 56px medallions,
             with UNCOMMON's caption running into COMMON's. */}
-        <div className="flex flex-col gap-3 sm:gap-5 md:flex-row md:items-center md:gap-6 lg:gap-8">
+        <div className="flex flex-col gap-2 sm:gap-5 md:flex-row md:items-center md:gap-6 lg:gap-8">
           <div className="md:w-56 md:shrink-0 lg:w-72">
             <div className="flex items-end justify-between gap-4">
               <div>
@@ -500,7 +500,7 @@ const TeddyCollection = ({ openBook = false }) => {
               type="button"
               aria-pressed={bookOpen}
               onClick={() => { setSelectedId(null); setBookOpen((open) => !open); }}
-              className={`btn-glass mt-3 h-11 w-full rounded-xl font-display text-sm font-bold ${FOCUS_OUTLINE}`}
+              className={`btn-glass mt-3 h-11 w-full rounded-xl font-display text-sm font-bold [@media(max-height:700px)]:mt-2 ${FOCUS_OUTLINE}`}
             >
               {bookOpen ? 'Back to the cards' : 'The notches'}
             </button>

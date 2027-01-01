@@ -84,6 +84,8 @@ describe('the claims that come with it', () => {
   const premium = (over) => save({ hasBattlePassPremium: true, seasonXP: 20_000, ...over });
 
   it('a Battle Pass tile that was a card or a cosmetic is claimed with it; one that paid an amount is still open, and pays once', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
     const cosmetic = tile('premium', 'exclusive');
     const coins = tile('premium', 'coins');
     const other = premium({
@@ -103,6 +105,8 @@ describe('the claims that come with it', () => {
   });
 
   it('a tile whose card this save had already still owes it the duplicate\'s coins', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
     const owned = starters(cardTile.premium.cardId);
     const next = takeOver(premium({ ownedCards: owned }), premium({
       ownedCards: owned, claimedBattlePassRewards: { free: [], premium: [cardTile.tier] },

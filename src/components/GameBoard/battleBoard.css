@@ -26,6 +26,21 @@
 @media (min-width: 640px) {
   .hero-portrait { width: 3.25rem; height: 3.25rem; }
 }
+/* Larger text grows rem rails and portraits, and on a short phone that room
+   comes off the felt: the rows then overflow onto the turn controls. Keep the
+   rails at the default 56px so the table keeps its height. */
+@media (max-height: 600px) {
+  html:is([data-text="large"], [data-text="larger"]) .hud-opponent {
+    height: calc(56px + env(safe-area-inset-top));
+  }
+  html:is([data-text="large"], [data-text="larger"]) .hud-player {
+    height: calc(56px + env(safe-area-inset-bottom));
+  }
+  html:is([data-text="large"], [data-text="larger"]) .hero-portrait {
+    width: 44px;
+    height: 44px;
+  }
+}
 .hero-face {
   position: relative;
   display: block;

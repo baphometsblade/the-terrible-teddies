@@ -3301,8 +3301,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     const observer = new ResizeObserver(() => fitField());
     if (feltRef.current) observer.observe(feltRef.current);
     if (centreRef.current) observer.observe(centreRef.current);
+    // Settings' text size changes the root font, which resizes rem chrome
+    // without always resizing the felt the observer watches.
+    const text = new MutationObserver(() => fitField());
+    text.observe(document.documentElement, { attributes: true, attributeFilter: ['data-text', 'style'] });
     return () => {
       observer.disconnect();
+      text.disconnect();
       document.documentElement.style.removeProperty('--battle-centre-y');
     };
   }, [fitField]);
@@ -3762,19 +3767,23 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // A dialog over the board owns Escape (useDialog), so the preview leaves
   // it alone then.
   useEffect(() => {
-    if (!previewShown) return undefined;
+    // Always listening, not only while a preview is up. The preview paints
+    // before this effect would otherwise attach, and Escape in that gap left
+    // the card open (the hover-preview spec).
     const onKey = (e) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (!previewShownRef.current && !previewTimerRef.current) return;
       if (document.querySelector('[aria-modal="true"]')) return;
       e.preventDefault();
       clearTimeout(previewTimerRef.current);
       clearTimeout(hideTimerRef.current);
+      previewTimerRef.current = null;
       setPreview(null);
       setRaisedId(null);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [previewShown]);
+  }, []);
 
   // I reads the cards from the keyboard: the focused card first (or the
   // first on the table), then each card in turn — Chuck's row, yours, your

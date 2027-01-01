@@ -663,6 +663,19 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 375, height: 553 }
       await expect(declined(page)).toBeVisible();
       await fits(page, 'the turning away');
     });
+
+    test('fits above the fold at the larger text size', async ({ page }) => {
+      await page.addInitScript(() => {
+        const raw = localStorage.getItem('terrible-teddies-storage');
+        const stored = raw ? JSON.parse(raw) : { state: {}, version: 3 };
+        stored.state.textSize = 'larger';
+        localStorage.setItem('terrible-teddies-storage', JSON.stringify(stored));
+      });
+      await meetTheDoor(page);
+      await expect(page.locator('html')).toHaveCSS('font-size', '18px');
+      await armed(page);
+      await fits(page, 'the door at larger text');
+    });
   });
 }
 

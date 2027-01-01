@@ -1991,6 +1991,7 @@ describe('two saves that did not match: what the kept one takes over', () => {
   // The season can turn under a tab nobody has brought back to the menu, so
   // either save may still be stamped with the last one.
   it('a save from last season is brought up to today first: the new season\'s Premium Pass is not left behind', async () => {
+    vi.setSystemTime(new Date('2026-11-02T12:00:00Z')); // Season 3
     useGameStore.setState({ ownerUserId: A, level: 2, seasonKey: 'season-2' });
     await signIn(A);
     stopCloudSync();
@@ -2003,6 +2004,7 @@ describe('two saves that did not match: what the kept one takes over', () => {
   });
 
   it('nor are the cards last season still owed the other save', async () => {
+    vi.setSystemTime(new Date('2026-11-02T12:00:00Z')); // Season 3
     const owedCard = BATTLE_PASS_REWARDS.find((row) => row.premium?.type === 'card');
     const id = owedCard.premium.cardId;
     const lastSeason = { seasonKey: 'season-2', seasonXP: owedCard.xpRequired, hasBattlePassPremium: true };

@@ -62,6 +62,14 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }
       expect(first.y + first.height, 'first row of cards ends below the fold').toBeLessThanOrEqual(viewport.height);
     });
 
+    test('opens on at least one full row of cards at the larger text size', async ({ page }) => {
+      await reseed(page, { textSize: 'larger' });
+      await openCollection(page);
+      await expect(page.locator('html')).toHaveCSS('font-size', '18px');
+      const first = await page.getByRole('button', { name: /^View / }).first().boundingBox();
+      expect(first.y + first.height, 'first row of cards ends below the fold at larger text').toBeLessThanOrEqual(viewport.height);
+    });
+
     test('shows every filter chip whole once the row is scrolled, and says that it scrolls', async ({ page }) => {
       await openCollection(page);
       const strip = page.locator('[data-collection-filters]');

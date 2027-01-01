@@ -81,7 +81,7 @@ describe('a fight asked for within 15 seconds of another', () => {
   // A Nightly opened straight after a house fight was dealt that fight, with a
   // plain crew and none of the night's rule.
   it.each([
-    ['the Nightly', { nightly: '2026-12-29' }, (deal) => expect(deal).toMatchObject({ nightly: '2026-12-29', modifier: expect.any(String) })],
+    ['the Nightly', { nightly: new Date().toISOString().slice(0, 10) }, (deal) => expect(deal).toMatchObject({ nightly: new Date().toISOString().slice(0, 10), modifier: expect.any(String) })],
     ['another difficulty', { difficulty: 'hard' }, (deal) => expect(deal.difficulty).toBe('hard')],
     ['another house rule', { rule: 'openBar' }, (deal) => expect(deal.rule).toBe('openBar')],
     ['another deck', { player_ids: STARTERS.slice(1) }, (deal) => expect(deal.player_ids).toEqual(STARTERS.slice(1))],
