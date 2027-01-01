@@ -138,16 +138,60 @@ export const entryBudgetPlugin = () => ({
       this.error(`Entry chunk ${entry.fileName} is ${size} bytes gzip; the budget is ${ENTRY_GZIP_BUDGET}.`);
     }
     const names = Object.keys(bundle).map((fileName) => fileName.replace(/^assets\//, ""));
+    const found = {};
+    let anyBudgeted = false;
+    for (const stem of Object.keys(CHUNK_GZIP_BUDGETS)) {
+      const ext = stem === "style" ? "css" : "js";
+      found[stem] = hashedAsset(names, stem, ext);
+      if (found[stem]) anyBudgeted = true;
+    }
+    // The unit test feeds a stub bundle with only the entry. A real build
+    // writes every budgeted chunk; if one of them is here, a missing sibling
+    // is a renamed or dropped file and the budget would otherwise be skipped.
+    if (!anyBudgeted) return;
+    const appFile = hashedAsset(names, "App", "js");
+    const boardFile = hashedAsset(names, "GameBoard", "js");
+    if (appFile && boardFile) {
+      const appCode = readFileSync(resolve(outputOptions.dir, "assets", appFile), "utf8");
+      if (appCode.includes("import.meta.resolve")) {
+        this.error("board prefetch: App still calls import.meta.resolve; Safari 15 cannot, and the address would miss the hashed chunk.");
+      }
+      if (!appCode.includes(boardFile)) {
+        this.error(`board prefetch: App does not name ${boardFile}.`);
+      }
+    }
     for (const [stem, budget] of Object.entries(CHUNK_GZIP_BUDGETS)) {
       const ext = stem === "style" ? "css" : "js";
-      const file = hashedAsset(names, stem, ext);
-      // The unit test feeds a stub bundle with only the entry. A real build
-      // always writes these files; the post-build script fails if one is gone.
-      if (!file) continue;
+      const file = found[stem];
+      if (!file) {
+        this.error(`chunk budget: the build has no ${stem}-*.${ext}`);
+        continue;
+      }
       const gzip = gzipLength(readFileSync(resolve(outputOptions.dir, "assets", file)));
       if (chunkOverBudget(gzip, budget)) {
         this.error(`Chunk ${file} is ${gzip} bytes gzip; the budget is ${budget}.`);
       }
+    }
+  },
+});
+
+// Vite does not rewrite import.meta.resolve, and Safari 15 does not have it.
+// The idle board warm-up writes that call; this puts the hashed chunk address
+// in its place so the fetch hits the file the tap will import, without
+// evaluating it (a failed import() is remembered on Safari).
+export const rewriteBoardPrefetchPlugin = () => ({
+  name: "rewrite-board-prefetch",
+  apply: "build",
+  enforce: "post",
+  generateBundle(_options, bundle) {
+    const board = Object.keys(bundle).find((fileName) => /(?:^|\/)GameBoard-[^/]+\.js$/.test(fileName));
+    if (!board) return;
+    const href = JSON.stringify(`/${board.replace(/^\//, "")}`);
+    const resolveCall = /import\.meta\.resolve\((['"])\.\/(?:components\/)?GameBoard\/GameBoard\1\)/g;
+    for (const file of Object.values(bundle)) {
+      if (file.type !== "chunk" || typeof file.code !== "string") continue;
+      if (!file.code.includes("import.meta.resolve")) continue;
+      file.code = file.code.replace(resolveCall, href);
     }
   },
 });
@@ -302,7 +346,7 @@ export default defineConfig({
   },
   // The Sentry plugin is last on purpose: it stages source maps in
   // generateBundle and uploads them in writeBundle, after hideSourceMaps.
-  plugins: [react(), socialMeta(), preloadDisplayFont(), preconnectSupabase(), hideSourceMaps(), realtimeSplit(), entryBudgetPlugin(), ...loadSentryUploader()],
+  plugins: [react(), socialMeta(), preloadDisplayFont(), preconnectSupabase(), hideSourceMaps(), realtimeSplit(), rewriteBoardPrefetchPlugin(), entryBudgetPlugin(), ...loadSentryUploader()],
   resolve: {
     alias: [
       {

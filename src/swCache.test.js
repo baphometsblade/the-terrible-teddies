@@ -20,6 +20,8 @@ function memoryCaches() {
       put: async (request, response) => {
         store.set(typeof request === 'string' ? request : request.url, response);
       },
+      keys: async () => [...store.keys()].map((url) => ({ url })),
+      delete: async (request) => store.delete(typeof request === 'string' ? request : request.url),
     };
   };
   return {
@@ -32,9 +34,10 @@ function memoryCaches() {
   };
 }
 
-function worker({ fetchImpl } = {}) {
+function worker({ fetchImpl, cachesImpl } = {}) {
   const listeners = {};
   const memory = memoryCaches();
+  const held = [];
   const self = {
     addEventListener: (name, fn) => { listeners[name] = fn; },
     location: { origin: 'https://bar.example' },
@@ -43,7 +46,7 @@ function worker({ fetchImpl } = {}) {
   };
   vm.runInNewContext(source, {
     self,
-    caches: memory.api,
+    caches: cachesImpl || memory.api,
     fetch: fetchImpl,
     Response,
     URL,
@@ -54,8 +57,11 @@ function worker({ fetchImpl } = {}) {
     listeners.fetch({
       request: { method: 'GET', url, mode: init.mode || 'cors', ...init },
       respondWith: (promise) => { answer = promise; },
+      waitUntil: (promise) => { held.push(promise); },
     });
-    return answer;
+    const response = await answer;
+    await Promise.all(held.splice(0));
+    return response;
   };
   return { listeners, memory, request };
 }
@@ -115,12 +121,50 @@ describe('the service worker cache', () => {
     expect(seen).toEqual([]);
   });
 
-  it('drops an older cache when a new worker takes over', async () => {
+  it('drops an older cache of this app and leaves another app\'s cache alone', async () => {
     const { listeners, memory } = worker({ fetchImpl: async () => ok('x') });
     await memory.api.open('tt-static-v0');
+    await memory.api.open('other-app');
     let waited;
     listeners.activate({ waitUntil: (promise) => { waited = promise; } });
     await waited;
-    expect(await memory.api.keys()).toEqual([]);
+    expect(await memory.api.keys()).toEqual(['other-app']);
+  });
+
+  it('still fetches a hashed asset when the cache cannot be opened', async () => {
+    let hits = 0;
+    const { request } = worker({
+      fetchImpl: async () => {
+        hits += 1;
+        return ok('console.log(2)');
+      },
+      cachesImpl: {
+        open: async () => { throw new Error('quota'); },
+        keys: async () => [],
+        delete: async () => true,
+      },
+    });
+    const answer = await request('https://bar.example/assets/index-abc.js');
+    expect(await answer.text()).toBe('console.log(2)');
+    expect(hits).toBe(1);
+  });
+
+  it('asks the network once when two tabs refresh the same picture', async () => {
+    let hits = 0;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const { request } = worker({
+      fetchImpl: async () => {
+        hits += 1;
+        await gate;
+        return ok('art', 'image/jpeg');
+      },
+    });
+    const first = request('https://bar.example/cards/one.jpg');
+    const second = request('https://bar.example/cards/one.jpg');
+    release();
+    expect(await (await first).text()).toBe('art');
+    expect(await (await second).text()).toBe('art');
+    expect(hits).toBe(1);
   });
 });

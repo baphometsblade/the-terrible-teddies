@@ -13,6 +13,7 @@ import { SIGN_UP_SENT } from '@/lib/signUpCopy';
 import { arrivalVia } from '@/lib/arrival';
 import { focusWhenReady } from '@/lib/screenFocus';
 import { lazyRetry } from '@/lib/lazyRetry';
+import { prefetchChunk } from '@/lib/prefetchChunk';
 import { endsWithin } from '@/lib/rewardTicket';
 import CardFan from './CardFan';
 import SeasonLine from './SeasonLine';
@@ -173,15 +174,22 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
   // Back from a hand into an empty Email field, a screen reader hears where
   // the hand went with it, as Sign Up's description says.
   const keptReturn = practiceReturns > 0 && note === 'kept';
-  // The practice fight's chunk is the board. Start it once this screen is
+  // The practice fight's chunk is the board. Fetch it once this screen is
   // up and the browser is idle, so the tap is not the thing that begins the
   // download, and so the download does not compete with the form becoming
-  // usable.
+  // usable. Fetch, never import(): a failed warm-up import is remembered
+  // on Safari and would make the later tap fail after the network recovered.
   useEffect(() => {
     if (!canPractice) return undefined;
     let dead = false;
     const run = () => {
-      if (!dead) import('./GameBoard/GameBoard').catch(() => {});
+      if (dead) return;
+      try {
+        prefetchChunk(import.meta.resolve('./GameBoard/GameBoard'));
+      } catch {
+        /* Safari 15 has no resolve. The production build writes the hashed
+           address in its place; a miss here just leaves the tap to fetch. */
+      }
     };
     let cancel = () => {};
     if (typeof window.requestIdleCallback === 'function') {

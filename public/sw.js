@@ -6,6 +6,11 @@
    in the background. HTML, sw.js and API calls are never stored. A 404 is
    never stored either, or a missing chunk would stay missing. */
 var CACHE = 'tt-static-v1';
+var CACHE_PREFIX = 'tt-';
+// Three builds of hashed files, roughly. One production build already writes
+// more than a hundred names under /assets/; a lower cap would throw away the
+// visit the cache is for. Older names stay reachable on the host for a while.
+var HASHED_KEEP = 384;
 
 self.addEventListener('install', function () {
   self.skipWaiting();
@@ -14,7 +19,9 @@ self.addEventListener('install', function () {
 self.addEventListener('activate', function (event) {
   event.waitUntil((async function () {
     var keys = await caches.keys();
-    await Promise.all(keys.filter(function (key) { return key !== CACHE; }).map(function (key) {
+    await Promise.all(keys.filter(function (key) {
+      return key.indexOf(CACHE_PREFIX) === 0 && key !== CACHE;
+    }).map(function (key) {
       return caches.delete(key);
     }));
     await self.clients.claim();
@@ -70,26 +77,83 @@ function revisitable(pathname) {
     || /\.(?:png|jpe?g|webp|avif|woff2?|ico)$/.test(pathname);
 }
 
-async function cacheFirst(request) {
-  var cache = await caches.open(CACHE);
-  var hit = await cache.match(request);
-  if (hit) return hit;
+function keepAlive(event, work) {
+  if (event && typeof event.waitUntil === 'function') {
+    event.waitUntil(Promise.resolve(work).catch(function () {}));
+  }
+}
+
+async function trimHashed(cache) {
+  var keys = await cache.keys();
+  var hashed = [];
+  var i;
+  for (i = 0; i < keys.length; i += 1) {
+    try {
+      if (new URL(keys[i].url).pathname.indexOf('/assets/') === 0) hashed.push(keys[i]);
+    } catch (_e) { /* a key that is not a URL is left alone */ }
+  }
+  var extra = hashed.length - HASHED_KEEP;
+  for (i = 0; i < extra; i += 1) await cache.delete(hashed[i]);
+}
+
+async function putSafe(request, response, event) {
+  var copy = response.clone();
+  var work = caches.open(CACHE).then(function (cache) {
+    return cache.put(request, copy).then(function () { return trimHashed(cache); });
+  }).catch(function () {});
+  keepAlive(event, work);
+  await work;
+}
+
+async function cacheFirst(request, event) {
+  try {
+    var cache = await caches.open(CACHE);
+    var hit = await cache.match(request);
+    if (hit) return hit;
+  } catch (_e) {
+    return fetch(request);
+  }
   var response = await fetch(request);
-  if (cacheable(response)) cache.put(request, response.clone());
+  if (cacheable(response)) await putSafe(request, response, event);
   return response;
 }
 
-async function staleWhileRevalidate(request) {
-  var cache = await caches.open(CACHE);
-  var hit = await cache.match(request);
-  var fresh = fetch(request).then(function (response) {
-    if (cacheable(response)) cache.put(request, response.clone());
-    return response;
-  }).catch(function () { return null; });
-  if (hit) {
-    fresh.catch(function () {});
-    return hit;
+// One refresh per URL. Two tabs that ask while a deploy is replacing a
+// picture would otherwise race, and the older answer could land last.
+var refreshing = Object.create(null);
+
+function refresh(request, event) {
+  var key = request.url;
+  if (!refreshing[key]) {
+    var work = fetch(request).then(function (response) {
+      if (cacheable(response)) {
+        return putSafe(request, response, event).then(function () { return response; });
+      }
+      return response;
+    }).catch(function () { return null; }).then(function (response) {
+      delete refreshing[key];
+      return response;
+    });
+    refreshing[key] = work;
+    keepAlive(event, work);
   }
+  // Each waiter needs its own body: two tabs sharing one Response would
+  // leave the second with "body already read".
+  return refreshing[key].then(function (response) {
+    return response ? response.clone() : null;
+  });
+}
+
+async function staleWhileRevalidate(request, event) {
+  var hit;
+  try {
+    var cache = await caches.open(CACHE);
+    hit = await cache.match(request);
+  } catch (_e) {
+    return fetch(request);
+  }
+  var fresh = refresh(request, event);
+  if (hit) return hit;
   var response = await fresh;
   if (response) return response;
   throw new TypeError('Failed to fetch');
@@ -156,10 +220,10 @@ self.addEventListener('fetch', function (event) {
   if (url.pathname === '/sw.js' || url.pathname === '/' || url.pathname === '/index.html') return;
 
   if (hashedAsset(url.pathname)) {
-    event.respondWith(cacheFirst(request));
+    event.respondWith(cacheFirst(request, event));
     return;
   }
   if (revisitable(url.pathname) || url.pathname === '/manifest.json') {
-    event.respondWith(staleWhileRevalidate(request));
+    event.respondWith(staleWhileRevalidate(request, event));
   }
 });

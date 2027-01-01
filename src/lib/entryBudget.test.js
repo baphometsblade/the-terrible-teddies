@@ -61,6 +61,18 @@ describe('the build check', () => {
   it('passes one whose written entry fits', () => {
     expect(() => check({ inMemory: 'export {};', onDisk: 'export {};' })).not.toThrow();
   });
+
+  it('fails a real build that lost a budgeted chunk', () => {
+    writeFileSync(join(dir, FILE), 'export {};');
+    writeFileSync(join(dir, 'assets/App-Ab12.js'), 'export {};');
+    const plugin = entryBudgetPlugin();
+    const bundle = {
+      [FILE]: { type: 'chunk', isEntry: true, fileName: FILE, code: 'export {};' },
+      'assets/App-Ab12.js': { type: 'chunk', isEntry: false, fileName: 'assets/App-Ab12.js', code: 'export {};' },
+    };
+    const context = { error: (message) => { throw new Error(message); } };
+    expect(() => plugin.writeBundle.call(context, { dir }, bundle)).toThrow(/chunk budget: the build has no GameBoard-\*\.js/);
+  });
 });
 
 describe('what the first document preloads', () => {

@@ -34,3 +34,15 @@ for (const [stem, budget] of Object.entries(CHUNK_GZIP_BUDGETS)) {
   }
   console.log(row);
 }
+const appFile = hashedAsset(assets, 'App', 'js');
+const boardFile = hashedAsset(assets, 'GameBoard', 'js');
+const appCode = readFileSync(resolve(root, 'dist/assets', appFile), 'utf8');
+if (appCode.includes('import.meta.resolve')) {
+  console.error('board prefetch: App still calls import.meta.resolve');
+  process.exit(1);
+}
+if (!appCode.includes(boardFile)) {
+  console.error(`board prefetch: App does not name ${boardFile}`);
+  process.exit(1);
+}
+console.log(`board prefetch ${boardFile}`);

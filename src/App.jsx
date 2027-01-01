@@ -32,6 +32,7 @@ import { tapOpensRoom } from './lib/notificationTap';
 // chunk, and importing it from there would put the whole screen in the entry.
 import { pendingPollDelay } from './utils/pendingPurchase';
 import { lazyRetry } from './lib/lazyRetry';
+import { prefetchChunk } from './lib/prefetchChunk';
 
 // The cloud save's controller (the decision, the sending, Settings' status)
 // loads with the sign-in it serves rather than on first paint, as the dialogs
@@ -310,20 +311,27 @@ function AppScreens() {
     applyPageTitle({ signedIn, screen: currentScreen, practicing });
   }, [signedIn, currentScreen, practicing]);
 
-  // Battle is the next tap from the menu. Start the board chunk once the
+  // Battle is the next tap from the menu. Fetch the board chunk once the
   // menu is idle, so the tap is not the thing that begins the download.
   // Auth already does this for a practice hand; a signed-in menu did not.
-  // The pictures wait for the tap (navigateTo): asking on the menu fetched
-  // the deck twice once Collection opened. Playwright sets navigator.webdriver,
-  // and those specs abort or delay the chunk to prove a failed load; a warm
-  // start would hide that.
+  // Fetch, never import(): Safari remembers a failed module load, and a
+  // swallowed warm-up would make Battle reuse that failure after the
+  // network recovered. The pictures wait for the tap (navigateTo): asking
+  // on the menu fetched the deck twice once Collection opened. Playwright
+  // sets navigator.webdriver, and those specs abort or delay the chunk to
+  // prove a failed load; a warm start would hide that.
   useEffect(() => {
     if (!saveReady || currentScreen !== 'menu' || practicing) return undefined;
     if (typeof navigator !== 'undefined' && navigator.webdriver) return undefined;
     let dead = false;
     const warm = () => {
       if (dead) return;
-      import('./components/GameBoard/GameBoard').catch(() => {});
+      try {
+        prefetchChunk(import.meta.resolve('./components/GameBoard/GameBoard'));
+      } catch {
+        /* Safari 15 has no resolve. The production build writes the hashed
+           address in its place; a miss here just leaves the tap to fetch. */
+      }
     };
     let cancel = () => {};
     if (typeof window.requestIdleCallback === 'function') {

@@ -77,6 +77,8 @@ describe('the installable shell', () => {
     expect(sw).toContain("addEventListener('notificationclick'");
     expect(sw).not.toMatch(/cache\.addAll|precache|workbox/i);
     expect(sw).toMatch(/response\.ok/);
+    expect(sw).toContain("key.indexOf(CACHE_PREFIX) === 0");
+    expect(sw).toContain('CACHE_PREFIX = \'tt-\'');
     expect(Buffer.byteLength(sw)).toBeLessThan(12 * 1024);
     const manifest = JSON.parse(read('public/manifest.json'));
     expect(manifest.display).toBe('standalone');
