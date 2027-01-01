@@ -6,7 +6,6 @@ import { useGameStore } from '@/stores/gameStore';
 import { effectiveMusicVolume } from '@/lib/audioMix';
 import { getAudioEngine } from '@/lib/audioEngine';
 import { playSound } from '@/utils/sounds';
-import { pulse } from '@/lib/haptics';
 
 let started = false;
 let stopRuntime = null;
@@ -61,6 +60,7 @@ export function startAudioRuntime() {
     const control = closestControl(event.target);
     if (!control || control.disabled) return;
     const role = control.getAttribute('role');
+    if (control.dataset.dest) return;
     if (role === 'tab' || control.dataset.audio === 'tab') playSound('tab', soundOn);
     else playSound('tap', soundOn);
   };
@@ -73,7 +73,14 @@ export function startAudioRuntime() {
   };
 
   const onKey = (event) => {
-    if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') unlock();
+    if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'Spacebar') return;
+    unlock();
+    const control = closestControl(event.target);
+    if (!control || control.disabled || control.dataset.dest) return;
+    const soundOn = useGameStore.getState().soundEnabled;
+    const role = control.getAttribute('role');
+    if (role === 'tab' || control.dataset.audio === 'tab') playSound('tab', soundOn);
+    else playSound('tap', soundOn);
   };
 
   const onVisibility = () => {
@@ -102,41 +109,29 @@ export function startAudioRuntime() {
   });
   screenWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-screen'] });
 
-  let prev = {
-    coins: useGameStore.getState().coins,
-    gems: useGameStore.getState().gems,
-    level: useGameStore.getState().level,
-    claimed: (useGameStore.getState().claimedChallenges || []).length,
-    levelUps: (useGameStore.getState().pendingLevelUps || []).length,
-  };
+  const snapshot = (state) => ({
+    coins: state.coins,
+    gems: state.gems,
+    level: state.level,
+    claimed: (state.claimedChallenges || []).length,
+    levelUps: (state.pendingLevelUps || []).length,
+    owner: state.ownerUserId,
+    rev: state.cloudRev,
+  });
+  let prev = snapshot(useGameStore.getState());
 
   const unsub = useGameStore.subscribe((state) => {
     applyMix(engine, state);
-    const soundOn = state.soundEnabled;
-    if (state.coins > prev.coins) {
-      playSound('coin', soundOn);
-      pulse('reward', state.hapticsEnabled === true);
+    const next = snapshot(state);
+    const replaced = next.owner !== prev.owner || next.rev !== prev.rev;
+    if (!replaced) {
+      const soundOn = state.soundEnabled;
+      if (next.coins > prev.coins) playSound('coin', soundOn);
+      if (next.gems > prev.gems) playSound('gem', soundOn);
+      if (next.levelUps > prev.levelUps) playSound('levelUp', soundOn);
+      if (next.claimed > prev.claimed) playSound('quest', soundOn);
     }
-    if (state.gems > prev.gems) {
-      playSound('gem', soundOn);
-      pulse('reward', state.hapticsEnabled === true);
-    }
-    if ((state.pendingLevelUps || []).length > prev.levelUps || state.level > prev.level) {
-      playSound('levelUp', soundOn);
-      pulse('reward', state.hapticsEnabled === true);
-    }
-    const claimed = (state.claimedChallenges || []).length;
-    if (claimed > prev.claimed) {
-      playSound('quest', soundOn);
-      pulse('reward', state.hapticsEnabled === true);
-    }
-    prev = {
-      coins: state.coins,
-      gems: state.gems,
-      level: state.level,
-      claimed,
-      levelUps: (state.pendingLevelUps || []).length,
-    };
+    prev = next;
   });
 
   window.addEventListener('pointerdown', onPointer, true);

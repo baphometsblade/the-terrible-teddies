@@ -74,6 +74,7 @@ describe('audio engine', () => {
     expect(engine.unlock()).toBe(true);
     expect(engine.play('tap')).toBe(true);
     await vi.waitFor(() => expect(engine.buffers.has('tap')).toBe(true));
+    await vi.waitFor(() => expect(engine.ctx.sources.some((node) => node.started)).toBe(true));
     expect(fetchImpl).toHaveBeenCalled();
     expect(SOUND_SPECS.tap.src[0]).toMatch(/^\/sounds\/.+\.ogg$/);
   });
@@ -128,6 +129,19 @@ describe('audio engine', () => {
     await vi.waitFor(() => expect(engine.buffers.has('tap')).toBe(true));
     for (let i = 0; i < MAX_VOICES + 3; i += 1) engine.play('tap');
     expect(engine.voices.length).toBeLessThanOrEqual(MAX_VOICES);
+  });
+
+  it('retries a clip whose first load failed', async () => {
+    let calls = 0;
+    fetchImpl = vi.fn(async () => {
+      calls += 1;
+      if (calls <= 2) return { ok: false, arrayBuffer: async () => new ArrayBuffer(0) };
+      return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
+    });
+    engine = new AudioEngine({ Ctx: FakeCtx, fetchImpl, rng: () => 0.5 });
+    engine.unlock();
+    expect(await engine.load('tap')).toBeNull();
+    expect(await engine.load('tap')).toBeTruthy();
   });
 
   it('returns false for an unknown name', () => {

@@ -70,6 +70,19 @@ describe('sound effects', () => {
     expect(playSound('attack', false)).toBe(false);
   });
 
+  it('still buzzes a hit when sound effects are off', async () => {
+    const { playSound, unlockAudio } = await freshModule();
+    const { useGameStore } = await import('@/stores/gameStore');
+    const vibrate = vi.fn(() => true);
+    vi.stubGlobal('navigator', { vibrate, userActivation: { isActive: true } });
+    useGameStore.setState({ hapticsEnabled: true, soundEnabled: false });
+    unlockAudio();
+    expect(playSound('hitLight', false)).toBe(false);
+    expect(vibrate).toHaveBeenCalled();
+    vi.unstubAllGlobals();
+    useGameStore.setState({ hapticsEnabled: false, soundEnabled: true });
+  });
+
   it('plays nothing until a gesture has unlocked the mixer', async () => {
     const { playSound } = await freshModule();
     expect(playSound('attack', true)).toBe(false);

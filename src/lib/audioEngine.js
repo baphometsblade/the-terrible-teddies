@@ -39,7 +39,7 @@ export class AudioEngine {
     this.voices = [];
     this.musicVoice = null;
     this.duckUntil = 0;
-    this.failed = new Set();
+    this.musicStarting = null;
   }
 
   /** Create and resume the context. Call from a user gesture. */
@@ -100,7 +100,6 @@ export class AudioEngine {
     const spec = SOUND_SPECS[name];
     if (!spec || !this.ctx || !this.fetchImpl) return null;
     if (this.buffers.has(name)) return this.buffers.get(name);
-    if (this.failed.has(name)) return null;
     if (this.loading.has(name)) return this.loading.get(name);
     const job = (async () => {
       for (const src of pickSource(spec)) {
@@ -115,7 +114,6 @@ export class AudioEngine {
           // Try the fallback format. A miss is silence, never a throw.
         }
       }
-      this.failed.add(name);
       return null;
     })();
     this.loading.set(name, job);
@@ -164,6 +162,7 @@ export class AudioEngine {
     if (!this.unlock()) return false;
     const start = (buffer) => {
       if (!buffer || !this.ctx || this.hidden) return false;
+      if (!(this.masterVolume > 0) || !(this.sfxVolume > 0)) return false;
       this.pruneVoices();
       const node = this.ctx.createBufferSource();
       const gain = this.ctx.createGain();
@@ -196,22 +195,27 @@ export class AudioEngine {
     }
     if (!this.unlock()) return false;
     if (this.musicVoice?.live) return true;
-    const buffer = await this.load(name);
-    if (!buffer || !this.ctx || this.hidden || !(this.musicVolume > 0)) return false;
-    this.stopMusic();
-    const node = this.ctx.createBufferSource();
-    const gain = this.ctx.createGain();
-    node.buffer = buffer;
-    node.loop = true;
-    gain.gain.value = spec.volume;
-    node.connect(gain);
-    gain.connect(this.musicGain);
-    const voice = { node, live: true };
-    node.onended = () => { voice.live = false; };
-    this.musicVoice = voice;
-    try { node.start(); } catch { return false; }
-    this.applyGains();
-    return true;
+    if (this.musicStarting) return this.musicStarting;
+    this.musicStarting = (async () => {
+      const buffer = await this.load(name);
+      if (!buffer || !this.ctx || this.hidden || !(this.masterVolume > 0) || !(this.musicVolume > 0)) return false;
+      if (this.musicVoice?.live) return true;
+      this.stopMusic();
+      const node = this.ctx.createBufferSource();
+      const gain = this.ctx.createGain();
+      node.buffer = buffer;
+      node.loop = true;
+      gain.gain.value = spec.volume;
+      node.connect(gain);
+      gain.connect(this.musicGain);
+      const voice = { node, live: true };
+      node.onended = () => { voice.live = false; };
+      this.musicVoice = voice;
+      try { node.start(); } catch { return false; }
+      this.applyGains();
+      return true;
+    })().finally(() => { this.musicStarting = null; });
+    return this.musicStarting;
   }
 
   stopMusic() {

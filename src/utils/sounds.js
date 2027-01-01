@@ -46,9 +46,11 @@ const maybeHaptic = (name) => {
 export function playSound(name, enabled) {
   const spec = SOUND_SPECS[name];
   if (!spec || spec.bus === 'music') return false;
+  maybeHaptic(name);
   const gain = mixerGain(enabled);
   if (!(gain > 0)) return false;
   const engine = getAudioEngine();
+  if (!engine.unlocked && globalThis.navigator?.userActivation?.isActive) engine.unlock();
   const state = (() => {
     try { return useGameStore.getState(); } catch { return {}; }
   })();
@@ -57,9 +59,7 @@ export function playSound(name, enabled) {
     sfxVolume: enabled === false ? 0 : (state.sfxVolume ?? 1),
     musicVolume: engine.musicVolume,
   });
-  const played = engine.play(name);
-  if (played) maybeHaptic(name);
-  return played;
+  return engine.play(name);
 }
 
 export function unlockAudio() {
