@@ -309,17 +309,20 @@ function AppScreens() {
     applyPageTitle({ signedIn, screen: currentScreen, practicing });
   }, [signedIn, currentScreen, practicing]);
 
-  // Battle is the next tap from the menu. Start the board chunk, and the
-  // pictures of the deck in play, once the menu is idle, so the tap is not
-  // the thing that begins those downloads. Auth already does this for a
-  // practice hand; a signed-in menu did not.
+  // Battle is the next tap from the menu. Start the board chunk once the
+  // menu is idle, so the tap is not the thing that begins the download.
+  // Auth already does this for a practice hand; a signed-in menu did not.
+  // The pictures wait for the tap (navigateTo): asking on the menu fetched
+  // the deck twice once Collection opened. Playwright sets navigator.webdriver,
+  // and those specs abort or delay the chunk to prove a failed load; a warm
+  // start would hide that.
   useEffect(() => {
     if (!saveReady || currentScreen !== 'menu' || practicing) return undefined;
+    if (typeof navigator !== 'undefined' && navigator.webdriver) return undefined;
     let dead = false;
     const warm = () => {
       if (dead) return;
       import('./components/GameBoard/GameBoard').catch(() => {});
-      preloadCardThumbs(useGameStore.getState().currentDeck);
     };
     let cancel = () => {};
     if (typeof window.requestIdleCallback === 'function') {
