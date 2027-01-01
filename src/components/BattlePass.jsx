@@ -22,6 +22,10 @@ import {
   BATTLE_PASS_REWARDS, PREMIUM_PASS_PRICE, currentTier as tierFor, canClaim, readyRewards, countReadyRewards,
   premiumTotals, listOf,
 } from '@/lib/battlePass';
+import { hasAuthSession } from '@/lib/coinGrants';
+import { claimBattlePassOnServer, recordPremiumPassOnServer, serverPaid, serverUnavailable } from '@/lib/rewardClaimClient';
+import { rehydrateSave } from '@/lib/saveBinding';
+import { saveNow } from '@/lib/cloudSave';
 
 // Plain <button>s throughout, not the shadcn Button: its bg-primary is a
 // utility and would beat the btn-brass / btn-glass materials.
@@ -600,8 +604,28 @@ const BattlePass = ({ onClose, onGetGems }) => {
 
   // Claimed in the store, which checks eligibility itself and says what it
   // really handed over; the toast is worded from that receipt.
-  const claimReward = (tier, isPremium) => {
-    const out = claimBattlePassTier(tier, isPremium ? 'premium' : 'free');
+  const claimReward = async (tier, isPremium) => {
+    const track = isPremium ? 'premium' : 'free';
+    if (hasAuthSession()) {
+      const owner = useGameStore.getState().ownerUserId;
+      if (isPremium) {
+        await saveNow().catch(() => {});
+        await recordPremiumPassOnServer(owner);
+      }
+      const receipt = await claimBattlePassOnServer(tier, track, owner);
+      rehydrateSave();
+      if (owner && useGameStore.getState().ownerUserId && useGameStore.getState().ownerUserId !== owner) return;
+      if (serverPaid(receipt)) {
+        useGameStore.getState().applyServerReward(receipt);
+        toast({ title: 'Reward claimed', description: receipt.card ? 'A card from the pass.' : 'The pass paid this tier.' });
+        return;
+      }
+      if (!serverUnavailable(receipt)) {
+        toast({ title: 'Not yet', description: 'The house has not counted this tier.', variant: 'destructive' });
+        return;
+      }
+    }
+    const out = claimBattlePassTier(tier, track);
     if (!out.ok) {
       const why = {
         'not-reached': ['Tier Not Reached', 'Keep playing to unlock this tier!'],

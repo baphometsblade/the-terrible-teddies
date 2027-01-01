@@ -95,8 +95,8 @@ describe('the tables the check reads (claims against reality)', () => {
     const advice = 'Count it in pvpOwnership.js (claimAllowance) or list it in PASS_CARD_IDS, '
       + 'or a player who earned it is refused at the Pub Brawl door.';
 
-    it('has three calls to add a card, all in the store: a pass tier, the forwarder and the daily claim', () => {
-      expect(where(/\baddCards?\(/), advice).toEqual([['src/stores/gameStore.js', 3]]);
+    it('has four calls to add a card, all in the store: a pass tier, the forwarder, the daily claim and a server receipt', () => {
+      expect(where(/\baddCards?\(/), advice).toEqual([['src/stores/gameStore.js', 4]]);
     });
 
     it('has one table that pays a card by id: the Battle Pass', () => {

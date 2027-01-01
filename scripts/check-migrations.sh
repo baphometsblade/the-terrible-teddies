@@ -4477,7 +4477,13 @@ DECLARE
   --                  why; a log of what was noticed is a guide to the next
   --                  attempt (the amounts it corrected are exported under
   --                  rewards.server_economy)
-  v_skipped TEXT[] := ARRAY['push_debounce', 'push_hourly', 'pvp_views', 'save_tamper_log'];
+  --   reward_claims  the server's pay-once keys for quests, the pass, sets
+  --                  and the rest; the same claims already sit on the save
+  --                  the export includes, and the coins they paid are on
+  --                  the player row
+  --   reward_progress  the level-up bonus cursor; the level itself is on
+  --                  the player row and the save
+  v_skipped TEXT[] := ARRAY['push_debounce', 'push_hourly', 'pvp_views', 'save_tamper_log', 'reward_claims', 'reward_progress'];
   -- Tables keyed to a user by a plain user_id column and no foreign key, which
   -- nothing cascades and no foreign-key check can see. Also left out on purpose:
   --   pvp_actions    the idempotency log of moves submitted in a match (the
@@ -9431,6 +9437,143 @@ BEGIN
   DELETE FROM public.rate_limits WHERE user_id = v_uid OR action_type LIKE 'lookup_%';
   DELETE FROM auth.users WHERE id = v_uid;
   RAISE NOTICE 'lookup pace assertions passed';
+END $$;
+SQL
+
+echo "==> Reward claims pay once, refuse a forgery, and serialize"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_a UUID := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa91';
+  v_claim JSONB;
+  v_again JSONB;
+  v_coins INTEGER;
+  v_id TEXT;
+  v_denied BOOLEAN := false;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_a) ON CONFLICT DO NOTHING;
+  INSERT INTO public.players (user_id, coins, total_wins, total_battles)
+  VALUES (v_a, 10, 0, 0)
+  ON CONFLICT (user_id) DO UPDATE SET coins = 10, total_wins = 0;
+
+  BEGIN
+    SET LOCAL ROLE authenticated;
+    PERFORM 1 FROM public.reward_claims;
+    RESET ROLE;
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_denied := true;
+    RESET ROLE;
+  END;
+  IF NOT v_denied THEN
+    RAISE EXCEPTION 'authenticated can read reward_claims';
+  END IF;
+
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+
+  IF (SELECT array_agg(id) FROM public.challenge_dealt('daily', '2027-01-01'))
+       IS DISTINCT FROM ARRAY['d6','d12','d7','d9'] THEN
+    RAISE EXCEPTION 'the daily deal does not match the client shuffle';
+  END IF;
+
+  SELECT d.id INTO v_id
+  FROM public.challenge_dealt('daily', pg_catalog.to_char(public.reward_utc_day(), 'YYYY-MM-DD')) d
+  JOIN public.challenge_pool_row(d.id) p ON p.id = d.id
+  WHERE p.stat = 'dailyWins'
+  LIMIT 1;
+  IF v_id IS NULL THEN
+    SELECT d.id INTO v_id
+    FROM public.challenge_dealt('daily', pg_catalog.to_char(public.reward_utc_day(), 'YYYY-MM-DD')) d
+    LIMIT 1;
+  END IF;
+
+  v_claim := public.claim_challenge(v_id);
+  IF COALESCE(v_claim->>'reason', '') <> 'short' THEN
+    RAISE EXCEPTION 'a challenge with no fight paid: %', v_claim;
+  END IF;
+
+  INSERT INTO public.reward_tickets (user_id, kind, redeemed_at, won, counted, proof_hash, deal, damage, cards_played, coins, xp)
+  SELECT v_a, 'house', pg_catalog.now(), true, true, 'c' || g::text, '{"opponent_ids":[1]}'::jsonb, 40, 8, 30, 50
+  FROM pg_catalog.generate_series(1, 8) AS g;
+  UPDATE public.players SET total_wins = 8, total_battles = 8, coins = 10 WHERE user_id = v_a;
+  v_claim := public.claim_challenge(v_id);
+  IF COALESCE((v_claim->>'ok')::boolean, false) IS NOT TRUE THEN
+    RAISE EXCEPTION 'an earned dealt challenge did not pay: %', v_claim;
+  END IF;
+  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
+
+  v_again := public.claim_challenge(v_id);
+  IF COALESCE((v_again->>'replay')::boolean, false) IS NOT TRUE THEN
+    RAISE EXCEPTION 'a second claim was not a replay: %', v_again;
+  END IF;
+  IF (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins THEN
+    RAISE EXCEPTION 'a replay paid again';
+  END IF;
+
+  INSERT INTO public.player_saves (user_id, save, rev)
+  VALUES (v_a, '{"completedAchievements":["first_win"],"claimedSets":["common"]}'::jsonb, 1)
+  ON CONFLICT (user_id) DO UPDATE SET save = EXCLUDED.save;
+  SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
+  v_claim := public.settle_achievements();
+  IF (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins THEN
+    RAISE EXCEPTION 'a locally claimed achievement paid again, receipt %', v_claim;
+  END IF;
+
+  IF has_function_privilege('anon', 'public.claim_challenge(text)', 'EXECUTE')
+     OR NOT has_function_privilege('authenticated', 'public.claim_challenge(text)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.reward_pay(uuid,integer,integer,integer,integer,integer)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'reward claim grants are wrong';
+  END IF;
+
+  -- A pool id that is not on today's board is refused even after a win.
+  SELECT p.id INTO v_id
+  FROM public.challenge_pool_row(NULL) p
+  WHERE p.period = 'daily'
+    AND NOT EXISTS (
+      SELECT 1 FROM public.challenge_dealt('daily', pg_catalog.to_char(public.reward_utc_day(), 'YYYY-MM-DD')) d
+      WHERE d.id = p.id
+    )
+  LIMIT 1;
+  v_claim := public.claim_challenge(v_id);
+  IF COALESCE(v_claim->>'reason', '') <> 'missing' THEN
+    RAISE EXCEPTION 'an undealt challenge paid: %', v_claim;
+  END IF;
+
+  -- Two claims of one key, the second a replay, and a legendary pack lands
+  -- on the receipt once.
+  INSERT INTO public.reward_claims (user_id, claim_key, legendary)
+  VALUES (v_a, 'ch:test:w3', 1)
+  ON CONFLICT DO NOTHING;
+  v_claim := public.reward_take(v_a, 'ch:once:w9', 0, 0, 0, 0, 1, 0, NULL, NULL);
+  v_again := public.reward_take(v_a, 'ch:once:w9', 0, 0, 0, 0, 1, 0, NULL, NULL);
+  IF COALESCE((v_claim->>'legendary')::integer, 0) <> 1
+     OR COALESCE((v_again->>'replay')::boolean, false) IS NOT TRUE THEN
+    RAISE EXCEPTION 'a legendary pack claim did not pay once: % %', v_claim, v_again;
+  END IF;
+  IF COALESCE((SELECT legendary_bank FROM public.economy_wallet WHERE user_id = v_a), 0) < 1 THEN
+    RAISE EXCEPTION 'a legendary pack was not banked';
+  END IF;
+  SELECT d.id INTO v_id
+  FROM public.challenge_visible(v_a, 'daily') d
+  WHERE EXISTS (
+    SELECT 1 FROM public.reward_claims c
+    WHERE c.user_id = v_a
+      AND c.claim_key = 'ch:' || pg_catalog.to_char(public.reward_utc_day(), 'YYYY-MM-DD') || ':' || d.id
+  )
+  LIMIT 1;
+  IF v_id IS NOT NULL THEN
+    v_claim := public.reroll_challenge('daily', v_id);
+    IF COALESCE(v_claim->>'reason', '') <> 'claimed' THEN
+      RAISE EXCEPTION 'a claimed quest rerolled: %', v_claim;
+    END IF;
+  END IF;
+
+  DELETE FROM public.reward_claims WHERE user_id = v_a;
+  DELETE FROM public.reward_tickets WHERE user_id = v_a;
+  DELETE FROM public.player_saves WHERE user_id = v_a;
+  DELETE FROM public.players WHERE user_id = v_a;
+  DELETE FROM auth.users WHERE id = v_a;
+  RAISE NOTICE 'reward claim assertions passed';
 END $$;
 SQL
 

@@ -15,6 +15,7 @@ import { pickKicker, pickPaidSub, dayReadyTitle, CARD_DAY_LEAD_IN, DAILY_CLAIM_R
 import { DAILY_CARD_SUBSTITUTE, effectiveDailyGrant, tomorrowLine } from '@/lib/nextStool';
 import { comebackFor } from '@/lib/comeback';
 import { hasAuthSession, parseCoinGrant } from '@/lib/coinGrants';
+import { claimDailyExtrasOnServer } from '@/lib/rewardClaimClient';
 import { endsWithin } from '@/lib/rewardTicket';
 import { rehydrateSave } from '@/lib/saveBinding';
 import { collectiblePool } from '@/lib/seasons';
@@ -476,6 +477,12 @@ const DailyRewards = ({ onClose }) => {
         ...paid,
         coins: paid.coins + topUp(server, 'daily', owner, { table }),
       }, { keepLine: true });
+      claimDailyExtrasOnServer(owner).then((extras) => {
+        if (extras?.ok && !extras.replay && !extras.grandfathered && extras.coins > 0) {
+          // The local claim already added the plaque coins. The server paid
+          // the same figure onto the account, so the save is not raised again.
+        }
+      });
     }, (server) => {
       if (paid && heldBy(owner)) topUp(server, 'daily', owner);
     });
