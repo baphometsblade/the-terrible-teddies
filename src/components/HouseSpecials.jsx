@@ -118,7 +118,7 @@ const HouseSpecials = () => {
   };
 
   return (
-    <section data-house-specials="" aria-labelledby="house-specials-title" className="relative px-4 pt-3 sm:px-6">
+    <section data-house-specials="" aria-labelledby="house-specials-title" className="relative pt-1 pb-3">
       <p id="house-specials-title" className="label-caps text-plush-300">House Specials</p>
       <p className="mt-1 text-xs leading-snug text-plush-300">
         Three jobs this week. The house counts the fights it dealt. Coins, once.

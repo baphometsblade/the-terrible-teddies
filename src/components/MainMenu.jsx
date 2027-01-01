@@ -268,7 +268,7 @@ const MainMenu = ({
       <div className="fixed inset-0 grain pointer-events-none" aria-hidden="true" />
 
       {/* Top bar */}
-      <header className="relative z-10 flex flex-wrap justify-between items-center gap-3">
+      <header className="relative z-10 flex flex-wrap justify-between items-center gap-2 sm:gap-3">
         <motion.div
           initial={{ x: -24, opacity: 0 }}
           animate={{ x: 0, opacity: 1 }}
@@ -372,7 +372,11 @@ const MainMenu = ({
         >
           {/* text-5xl wraps below 375px, and a gradient clipped to text then
               stretches over both lines: one word pale, the other dark. */}
-          <h1 className="font-display font-extrabold text-[2.5rem] min-[375px]:text-5xl md:text-7xl leading-none tracking-tight text-brass-gradient">
+          {/* Sized by the screen on a phone. A rem size wraps once the type
+              is set larger, and a gradient clipped to two lines paints one
+              word pale and the other dark. The wrap also pushed Battle
+              below the fold at 320 and 375. */}
+          <h1 className="whitespace-nowrap font-display font-extrabold text-[min(2.5rem,11.4vw)] min-[375px]:text-[min(3rem,12.4vw)] md:text-7xl leading-none tracking-tight text-brass-gradient">
             Terrible Teddies
           </h1>
           <p className="label-caps text-plush-300 mt-3">{heroLine}</p>
@@ -380,13 +384,13 @@ const MainMenu = ({
 
         {/* On short screens (a phone with its browser toolbars, a landscape
             phone) the fan shrinks, so the Battle button stays above the fold. */}
-        <div className="mt-6 md:mt-8 flex flex-col md:flex-row items-center gap-8 md:gap-14 [@media(max-height:700px)]:mt-3 [@media(max-height:700px)]:gap-4">
+        <div className="mt-6 md:mt-8 flex flex-col md:flex-row items-center gap-8 md:gap-14 [@media(max-height:700px)]:mt-2 [@media(max-height:700px)]:gap-3">
           {/* The fan: the player's own three rarest cards, so the hero shows
               what they actually have and improves as their collection does. */}
           <CardFan
             cards={fanned}
             cosmeticBorder={cosmeticBorder}
-            className="w-[230px] h-[200px] md:w-[270px] md:h-[236px] [@media(max-height:700px)]:!h-[156px]"
+            className="w-[230px] h-[200px] md:w-[270px] md:h-[236px] [@media(max-height:700px)]:!h-[148px]"
             cardClassName="scale-[1.3] md:scale-[1.5] [@media(max-height:700px)]:!scale-100"
             artLoading="eager"
           />

@@ -401,6 +401,12 @@
 @media (max-height: 600px) {
   .board-zoom { zoom: 0.6; }
 }
+/* Larger text already draws the hand bigger. On the shortest phones that
+   extra height is taken from the felt, and a played bear then meets the
+   turn controls. */
+@media (max-height: 600px) {
+  html:is([data-text="large"], [data-text="larger"]) .board-zoom { zoom: 0.52; }
+}
 
 /* The Collection and Deck Builder card grids. Below md a grid card is hand
    size, which on a phone is right; on a desktop monitor it was a 96px
@@ -1620,6 +1626,31 @@ html[data-outage="open"] .auth-frame {
    default is the browser's 16px, which is what every measurement was taken at. */
 html[data-text="large"] { font-size: 17px; }
 html[data-text="larger"] { font-size: 18px; }
+
+/* On a short phone the album's kicker is the line that pushed the first row
+   of cards below the fold once the type was set larger. */
+@media (max-width: 639px) and (max-height: 700px) {
+  html:is([data-text="large"], [data-text="larger"]) .collection-kicker { display: none; }
+}
+
+/* Larger type grows the door past a phone's height. Compact the room so the
+   question and both answers stay on the screen. */
+@media (max-height: 700px) {
+  html:is([data-text="large"], [data-text="larger"]) [data-door-room] {
+    padding-top: calc(0.35rem + var(--top-room));
+    padding-bottom: calc(0.35rem + env(safe-area-inset-bottom));
+  }
+  html:is([data-text="large"], [data-text="larger"]) [data-door-stage] .neon { margin-bottom: 0; }
+  html:is([data-text="large"], [data-text="larger"]) .steel-door { padding-top: 0.5rem; padding-bottom: 0.5rem; }
+  html:is([data-text="large"], [data-text="larger"]) .peep-slot { width: 62%; }
+  html:is([data-text="large"], [data-text="larger"]) .steel-door h1 { margin-top: 0.35rem; }
+  html:is([data-text="large"], [data-text="larger"]) .steel-door form { margin-top: 0.25rem; }
+}
+@media (max-height: 560px) {
+  html:is([data-text="large"], [data-text="larger"]) .steel-door p { margin-top: 0.15rem; }
+  html:is([data-text="large"], [data-text="larger"]) #door-error { margin-top: 0.15rem; margin-bottom: 0; min-height: 1rem; }
+  html:is([data-text="large"], [data-text="larger"]) .steel-door nav { margin-top: 0.25rem; }
+}
 
 /* The mixer's faders. The input itself is 44px tall, which is what a finger
    meets; the track and thumb are drawn inside it. The track is brass up to the
