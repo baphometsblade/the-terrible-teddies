@@ -1,5 +1,9 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { contentMode, createDoor, DOOR_KEY } from '@/lib/door';
+
+const markDoorPass = () => {
+  try { sessionStorage.setItem('terrible-teddies-funnel-door', '1'); } catch { /* blocked storage */ }
+};
 import { startPostHogAfterBoot } from '@/utils/analytics';
 import { initializeSentry } from '@/lib/sentry';
 import { lazyRetry } from '@/lib/lazyRetry';
@@ -151,7 +155,11 @@ const DoorGate = ({ children }) => {
     return () => window.removeEventListener('storage', onStorage);
   }, [state]);
 
-  const onPass = useCallback(() => setState(door.pass() === 'pass' ? 'opening' : 'declined'), []);
+  const onPass = useCallback(() => {
+    const next = door.pass() === 'pass' ? 'opening' : 'declined';
+    if (next === 'opening') markDoorPass();
+    setState(next);
+  }, []);
   const onDecline = useCallback(() => setState(door.decline()), []);
   const onOpened = useCallback(() => setState('pass'), []);
 

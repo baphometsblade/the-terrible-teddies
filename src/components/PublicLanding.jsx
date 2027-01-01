@@ -6,6 +6,11 @@ import { SCREEN_PAD } from '@/lib/safeArea';
 import { focusWhenReady } from '@/lib/screenFocus';
 import { warmTheDoor } from './DoorGate';
 
+// Session flag only: analytics cannot run until the door and the cookie choice.
+const markLandingEnter = () => {
+  try { sessionStorage.setItem('terrible-teddies-funnel-landing', '1'); } catch { /* blocked storage */ }
+};
+
 const LINK = `inline-flex min-h-11 items-center underline underline-offset-4 decoration-brass-300/70 hover:decoration-brass-300 ${FOCUS_OUTLINE}`;
 
 const loadTour = () => import('./landing/LandingTour');
@@ -71,7 +76,7 @@ const PublicLanding = ({ onEnter }) => {
               type="button"
               onPointerDown={warmTheDoor}
               onFocus={warmTheDoor}
-              onClick={onEnter}
+              onClick={() => { markLandingEnter(); onEnter(); }}
               className={`btn-brass mt-4 inline-flex h-14 w-full max-w-md items-center justify-center rounded-xl px-3 font-display text-base font-bold min-[360px]:text-lg lg:mt-8 ${FOCUS_OUTLINE}`}
             >
               {LANDING.enter}

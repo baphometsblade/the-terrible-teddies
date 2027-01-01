@@ -72,7 +72,7 @@ export const BOX = Object.freeze([
 
 export const CLOSING = Object.freeze({
   sign: 'Open late',
-  enter: 'Show me the door.',
+  enter: 'Sit a hand. Check the door.',
 });
 
 // What each slot has room for, measured at 320px in e2e/public-meta.spec.js

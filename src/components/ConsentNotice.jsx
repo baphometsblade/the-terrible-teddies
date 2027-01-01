@@ -10,7 +10,10 @@ import analytics from '@/utils/analytics';
 // store, and the card catalog, on the age-gate path. The vitals reporter
 // starts after the choice, which is after the door.
 const startVitals = () => {
-  import('@/lib/productEvents').then((mod) => mod.armWebVitals()).catch(() => {});
+  import('@/lib/productEvents').then((mod) => {
+    mod.armWebVitals();
+    mod.flushFunnelMarks();
+  }).catch(() => {});
 };
 
 const BUTTON = `inline-flex h-11 items-center justify-center rounded-xl px-4 font-display text-base font-bold ${FOCUS_OUTLINE}`;

@@ -8,8 +8,9 @@ import { RECOVERY_RESUME_KEY } from './authLanding';
 import { DOOR_KEY, doorRecord } from './door';
 import { backoffMs, isRetryableError, withRetry } from './retry';
 import {
-  SHARE_OUTCOMES, SHARE_SURFACES, eventsFromScreen, eventsFromStoreChange, productAnalyticsEnabled, sanitizeProps, trackProduct,
+  SHARE_OUTCOMES, SHARE_SURFACES, eventsFromScreen, eventsFromStoreChange, flushFunnelMarks, productAnalyticsEnabled, sanitizeProps, trackProduct,
 } from './productEvents';
+import { markDoorPass, markLandingEnter } from './funnelMarks';
 import { ARRIVALS } from './arrival';
 import { PATREON_SURFACES, PATREON_URL, patreonHref } from './patreon';
 import { flagEnabled, featureFlagRequest, loadFeatureFlags, parseFlagRows, resetFlagsForTests } from './featureFlags';
@@ -121,12 +122,22 @@ describe('product events', () => {
     analytics.trackEvent.mockClear();
     trackProduct('practice_start', { first: true, email: 'a@b.c' });
     trackProduct('signup', { after_practice: false, email: 'a@b.c', password: 'x' });
+    trackProduct('signup_start', { after_practice: true, email: 'a@b.c' });
+    trackProduct('landing_enter', { email: 'a@b.c' });
+    trackProduct('door_pass');
+    trackProduct('email_confirm', { token: 'secret' });
+    trackProduct('day2_return', { day: '2027-01-02' });
     trackProduct('result_shown', { nudged: true, practice: false });
     trackProduct('play_again', { nudged: true, practice: false, line: 'free text' });
     trackProduct('streak_payout', { value: 2 });
     expect(analytics.trackEvent.mock.calls).toEqual([
       ['practice_start', { first: true }],
       ['signup', { after_practice: false }],
+      ['signup_start', { after_practice: true }],
+      ['landing_enter', {}],
+      ['door_pass', {}],
+      ['email_confirm', {}],
+      ['day2_return', {}],
       ['result_shown', { nudged: true, practice: false }],
       ['play_again', { nudged: true, practice: false }],
       ['streak_payout', { value: 2 }],
@@ -230,12 +241,43 @@ describe('product events', () => {
     expect(eventsFromScreen('menu', 'battle', 'hard')).toEqual([
       { name: 'match_start', props: { difficulty: 'hard' } },
     ]);
+    expect(eventsFromScreen('menu', 'battle', 'easy', 0)).toEqual([
+      { name: 'match_start', props: { difficulty: 'easy', first: true } },
+    ]);
+    expect(eventsFromStoreChange(
+      { totalBattles: 0, totalWins: 0, cardPacks: 1, premiumPacks: 0, legendaryPacks: 0, difficulty: 'easy', packOpens: 0 },
+      { totalBattles: 1, totalWins: 1, cardPacks: 1, premiumPacks: 0, legendaryPacks: 0, difficulty: 'easy', packOpens: 0 },
+    )).toEqual([
+      { name: 'match_end', props: { won: true, difficulty: 'easy', first: true } },
+    ]);
+    expect(eventsFromStoreChange(
+      { totalBattles: 1, totalWins: 1, cardPacks: 2, premiumPacks: 0, legendaryPacks: 0, packOpens: 0 },
+      { totalBattles: 1, totalWins: 1, cardPacks: 1, premiumPacks: 0, legendaryPacks: 0, packOpens: 1 },
+    )).toEqual([
+      { name: 'pack_open', props: { tier: 'regular', first: true } },
+    ]);
     expect(eventsFromScreen('battle', 'battle', 'hard')).toEqual([]);
   });
 
   // It runs inside the Shop's effect and the store's subscriber: a throw
   // there crashes the dialog or the action that wrote, so a failed count is
   // dropped instead.
+  it('sends landing and door marks only after consent, and drops personal data', () => {
+    sessionStorage.clear();
+    markLandingEnter();
+    markDoorPass();
+    analytics.trackEvent.mockClear();
+    localStorage.setItem(CONSENT_KEY, consentRecord('denied', 0));
+    expect(flushFunnelMarks()).toBe(false);
+    expect(analytics.trackEvent).not.toHaveBeenCalled();
+    localStorage.setItem(CONSENT_KEY, consentRecord('granted', 0));
+    expect(flushFunnelMarks()).toBe(true);
+    expect(analytics.trackEvent.mock.calls.map(([name]) => name)).toEqual(
+      expect.arrayContaining(['landing_enter', 'door_pass']),
+    );
+    expect(JSON.stringify(analytics.trackEvent.mock.calls)).not.toMatch(/@|password|token/i);
+  });
+
   it('never throws, whatever the analytics pipe does', () => {
     analytics.trackEvent.mockImplementationOnce(() => { throw new TypeError('not a function'); });
     expect(() => trackProduct('shop_view', { tab: 'gems' })).not.toThrow();

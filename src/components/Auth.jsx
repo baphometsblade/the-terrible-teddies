@@ -9,7 +9,7 @@ import { PASSWORD_MIN_LENGTH } from '@/lib/authLanding';
 import { ALL_CARDS, useGameStore } from '../stores/gameStore';
 import { CONTENT_NOTICE } from '@/lib/contentNotice';
 import { PRACTICE, practiceGate, practiceLead } from '@/lib/practice';
-import { SIGN_UP_SENT } from '@/lib/signUpCopy';
+import { SIGN_UP_ELSEWHERE, SIGN_UP_SENT } from '@/lib/signUpCopy';
 import { arrivalVia } from '@/lib/arrival';
 import { focusWhenReady } from '@/lib/screenFocus';
 import { lazyRetry } from '@/lib/lazyRetry';
@@ -50,10 +50,14 @@ const KEY_ART = ['Mama Mauls', 'The Godfluffer', 'Duke of Dumpsterfire']
 const OFFLINE = "Couldn't reach the server. Check your connection and try again.";
 const SERVER_DOWN = "The server isn't answering properly. Try again in a minute.";
 const TAKEN = 'That email already has an account. Sign in, or reset the password.';
+const BAD_LOGIN = 'That email and password do not match. Check them, or reset the password.';
+const BAD_EMAIL = 'That does not look like an email address.';
 const TOO_LONG = 'No answer yet. Check your connection and try again.';
 const TAKEN_CODES = new Set(['user_already_exists', 'email_exists']);
 const requestErrorText = (error) => {
   if (TAKEN_CODES.has(error?.code)) return TAKEN;
+  if (error?.code === 'invalid_credentials' || error?.message === 'Invalid login credentials') return BAD_LOGIN;
+  if (error?.code === 'email_address_invalid') return BAD_EMAIL;
   if (error?.status >= 500 || error?.name === 'AuthUnknownError') return SERVER_DOWN;
   return error?.name === 'AuthRetryableFetchError' || !error?.message ? OFFLINE : error.message;
 };
@@ -277,6 +281,7 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
     e.preventDefault();
     if (!checked(e)) return;
     if (!email || !password) return;
+    import('@/lib/productEvents').then((mod) => mod.trackProduct('signup_start', { after_practice: gate === 'kept', via: arrivalVia() })).catch(() => {});
     request('signup', () => supabase.auth.signUp({ email, password }), (data) => {
       if (madeAccount(data)) {
         // An account this sign-up made, counted (with consent) with whether
@@ -406,6 +411,7 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
                   answers differ (madeAccount), the panel does not. */}
               {SIGN_UP_SENT.lead} <strong className="font-semibold text-white [overflow-wrap:anywhere]">{signedUpAs}</strong>{' '}
               {SIGN_UP_SENT.sent} {SIGN_UP_SENT.taken}
+              {' '}{SIGN_UP_ELSEWHERE}
             </CheckEmailPanel>
           ) : (
           <form onSubmit={submits === 'signup' ? handleSignUp : handleSignIn} className="relative">
@@ -517,7 +523,7 @@ const Auth = ({ onPractice, practiceReturns = 0, pendingSignUp = null, onSignUpP
                 the panel offered. */}
             {!handFirst && hand}
             {note === 'kept' && (
-              <p id="practice-kept" className="mt-3 text-center text-xs leading-relaxed text-plush-200">{PRACTICE.kept}</p>
+              <p id="practice-kept" className="mt-3 text-center text-xs leading-relaxed text-plush-200">{PRACTICE.kept} Enter signs you up.</p>
             )}
             {note === 'pending' && (
               <p id="practice-pending" className="mt-3 text-center text-xs leading-relaxed text-plush-200">{PRACTICE.pending}</p>

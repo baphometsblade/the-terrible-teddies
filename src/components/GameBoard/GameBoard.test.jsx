@@ -1217,6 +1217,7 @@ describe('GameBoard victory', () => {
     await advanceUntil(() => container.querySelector('[role="dialog"][aria-label="Victory"]'));
 
     const panel = container.querySelector('[role="dialog"][aria-label="Victory"]');
+    expect(panel.querySelector('[data-result-outcome]')?.textContent).toBe('You won');
     expect(RESULT_TITLES.win).toContain(panel.querySelector('h2').textContent);
     expect(RESULT_SUBLINES.win).toContain(panel.querySelector('h2 + p').textContent);
     const row = (label) => [...panel.querySelectorAll('dl > div')]

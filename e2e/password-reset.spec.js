@@ -179,12 +179,12 @@ test.describe('signing in and signing up', () => {
     await signIn.click();
 
     const alert = page.getByRole('alert');
-    await expect(alert).toHaveText('Invalid login credentials');
-    await expect(page.locator('form')).toContainText('Invalid login credentials');
+    await expect(alert).toHaveText('That email and password do not match. Check them, or reset the password.');
+    await expect(page.locator('form')).toContainText('That email and password do not match. Check them, or reset the password.');
     await expect(page.locator('.toast-viewport > li')).toHaveCount(0);
     // Ready to type the password again, and tied to the message.
     await expect(password).toBeFocused();
-    await expect(password).toHaveAccessibleDescription(/Invalid login credentials/);
+    await expect(password).toHaveAccessibleDescription(/That email and password do not match/);
     // The buttons did not move under the finger.
     expect(await signIn.boundingBox()).toEqual(before);
     await expectNoAxeViolations(page, 'sign-in refused');

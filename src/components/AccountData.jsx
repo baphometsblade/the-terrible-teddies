@@ -78,6 +78,7 @@ const AccountData = () => {
     if (choice === 'granted') {
       initializePostHog();
       armWebVitals();
+      import('@/lib/productEvents').then((mod) => mod.flushFunnelMarks()).catch(() => {});
     } else {
       dropQueuedAnalytics();
       analytics.reset();

@@ -283,7 +283,7 @@ test.describe('the front page', () => {
     await page.keyboard.press('Tab');
     await expect(page.getByRole('button', { name: ENTER })).toBeFocused();
     await page.keyboard.press('Tab');
-    const second = page.getByRole('button', { name: 'Show me the door.' });
+    const second = page.getByRole('button', { name: 'Sit a hand. Check the door.' });
     await expect(second).toBeFocused();
     expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(500);
     await page.keyboard.press('Enter');

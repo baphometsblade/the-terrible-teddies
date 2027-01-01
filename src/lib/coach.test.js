@@ -120,7 +120,7 @@ describe('coachStep: what is really on the board', () => {
     const press = { instanceId: 'i-Ted', name: 'Ted', move: 'The Thing', cost: 1 };
     const up = table({ field: [ted], foes, moves: 1, press });
     expect(coachStep(up)).toMatchObject({ id: 'move', target: { kind: 'field', id: 'i-Ted' } });
-    expect(say(up)).toBe('Tap Ted to use The Thing.');
+    expect(say(up)).toBe('Tap Ted, then press The Thing.');
     const held = { ...up, heldId: 'i-Ted', attacker: ted };
     expect(coachStep(held)).toMatchObject({ id: 'press', target: { kind: 'button', id: 'move' } });
     expect(say(held)).toBe('Press The Thing. It costs 1, you have 3.');

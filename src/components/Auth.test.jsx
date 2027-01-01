@@ -21,7 +21,7 @@ vi.mock('@/utils/supabaseClient', async (importOriginal) => ({
 
 import Auth from './Auth';
 import { useGameStore } from '@/stores/gameStore';
-import { SIGN_UP_SENT } from '@/lib/signUpCopy';
+import { SIGN_UP_ELSEWHERE, SIGN_UP_SENT } from '@/lib/signUpCopy';
 import { PRACTICE } from '@/lib/practice';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -204,7 +204,7 @@ describe('a sign-up the server wants confirmed', () => {
       expect(host.querySelector('h2')?.textContent).toBe('Check your email');
       words.push(panelText());
     }
-    expect(words).toEqual(Array(3).fill(`${SIGN_UP_SENT.lead} ${ADDRESS} ${SIGN_UP_SENT.sent} ${SIGN_UP_SENT.taken}`));
+    expect(words).toEqual(Array(3).fill(`${SIGN_UP_SENT.lead} ${ADDRESS} ${SIGN_UP_SENT.sent} ${SIGN_UP_SENT.taken} ${SIGN_UP_ELSEWHERE}`));
   });
 
   it('goes back to Sign In for the same address, ready for its password', async () => {
@@ -234,7 +234,7 @@ describe('what a sign-in that did not work says', () => {
     ['the server fell over', { name: 'AuthRetryableFetchError', status: 500, message: 'boom' }, "The server isn't answering properly. Try again in a minute."],
     ['a gateway answered with its own page', { name: 'AuthUnknownError', message: `Unexpected token '<', "<!DOCTYPE "... is not valid JSON` }, "The server isn't answering properly. Try again in a minute."],
     ['there is no network', { name: 'AuthRetryableFetchError', status: 0, message: 'Failed to fetch' }, "Couldn't reach the server. Check your connection and try again."],
-    ['the password is wrong', { name: 'AuthApiError', status: 400, code: 'invalid_credentials', message: 'Invalid login credentials' }, 'Invalid login credentials'],
+    ['the password is wrong', { name: 'AuthApiError', status: 400, code: 'invalid_credentials', message: 'Invalid login credentials' }, 'That email and password do not match. Check them, or reset the password.'],
     ['the address is taken', { name: 'AuthApiError', status: 422, code: 'user_already_exists', message: 'User already registered' }, 'That email already has an account. Sign in, or reset the password.'],
   ])('says so plainly, above the buttons, when %s', async (_, error, line) => {
     auth.signInWithPassword = vi.fn(refused(error));

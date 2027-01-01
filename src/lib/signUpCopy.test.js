@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SIGN_UP_SENT, SIGN_UP_SENT_MAX } from './signUpCopy';
+import { SIGN_UP_ELSEWHERE, SIGN_UP_SENT, SIGN_UP_SENT_MAX } from './signUpCopy';
 
 // The panel as Auth sets it, around the address.
 const panel = (address) => `${SIGN_UP_SENT.lead} ${address} ${SIGN_UP_SENT.sent} ${SIGN_UP_SENT.taken}`;
@@ -38,5 +38,11 @@ describe('the sign-up panel', () => {
   it('runs at most a line longer than the copy it replaced', () => {
     expect(SIGN_UP_SENT_MAX).toBeLessThanOrEqual(213 + 35);
     expect(panel('').length).toBeLessThanOrEqual(SIGN_UP_SENT_MAX);
+  });
+
+  it('says a hand stays on the device that played it when the link opens elsewhere', () => {
+    expect(SIGN_UP_ELSEWHERE).toMatch(/this device/);
+    expect(SIGN_UP_ELSEWHERE).toMatch(/Another browser/);
+    expect(SIGN_UP_ELSEWHERE).not.toMatch(/!/);
   });
 });

@@ -4140,6 +4140,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
               {/* The headline and the line under it come from the tables in
                   resultLines.js, picked once when the game ended (resultCopy).
                   The first of each stands in for the instant before that. */}
+              <p data-result-outcome="" className="relative mb-1 font-display text-sm font-bold uppercase tracking-[0.14em] text-brass-200">
+                {won ? 'You won' : 'You lost'}
+              </p>
               <h2 className={`relative text-balance break-words font-display text-3xl sm:text-4xl font-extrabold leading-tight mb-2 ${won ? 'text-brass-gradient' : 'text-plush-100'}`}>
                 {resultCopy?.title ?? standingCopy.titles[0]}
               </h2>
