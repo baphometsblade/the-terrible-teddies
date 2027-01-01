@@ -6,7 +6,7 @@ import {
   Layers, Bomb, Swords, Sparkles, Wine, Clock, Ban, Receipt,
 } from 'lucide-react';
 import { abilityLabel } from '@/lib/abilities';
-import { RARITY, RARITY_METAL } from '@/lib/rarity';
+import { RARITY, RARITY_METAL, HOUSE_RARITY_METAL } from '@/lib/rarity';
 import { BrassCoin } from '@/components/ui/coin';
 import { COSMETIC_FRAMES } from '@/lib/cosmetics';
 import { cardBackId } from '@/lib/wardrobe';
@@ -513,8 +513,12 @@ const TeddyCard = ({
   const typeStyle = TYPE_STYLES[teddy.type] || TYPE_STYLES.action;
   const style = rarityStyle || typeStyle;
   const cosmetic = cosmeticBorder ? COSMETIC_FRAMES[cosmeticBorder] : null;
+  const houseCard = typeof document !== 'undefined'
+    && document.querySelector('[data-house]')
+    && !document.querySelector('[data-keep-look]');
+  const metals = houseCard ? HOUSE_RARITY_METAL : RARITY_METAL;
   const metal = cosmetic?.metal
-    || (teddy.rarity ? RARITY_METAL[teddy.rarity] : TYPE_METAL[teddy.type] || TYPE_METAL.action);
+    || (teddy.rarity ? metals[teddy.rarity] : TYPE_METAL[teddy.type] || TYPE_METAL.action);
 
   const isAction = teddy.type === 'action';
   const hp = teddy.currentHp ?? teddy.defense;
@@ -662,7 +666,7 @@ const TeddyCard = ({
             own move has the line under it. */}
         {rules && !abilityChip && (
           <div
-            className={`absolute inset-x-[4px] z-10 flex items-center justify-center gap-[3px] font-bold leading-none text-plush-100 ${board ? '' : `${move ? 'bottom-[37px]' : 'bottom-[34px]'} text-[8px]`}`}
+            className={`absolute inset-x-[4px] z-10 flex items-center justify-center gap-[3px] font-bold leading-none text-plush-100 ${board ? '' : `${move ? 'bottom-[37px]' : 'bottom-[34px]'} text-[9px]`}`}
             style={{
               textShadow: '0 1px 2px rgba(0,0,0,0.9)',
               ...(board ? { bottom: Math.max(20, 9 + legible(9)), fontSize: legible(10) } : {}),

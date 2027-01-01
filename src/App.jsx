@@ -4,6 +4,8 @@ import { useState, useEffect, useRef, useCallback, Suspense } from 'react';
 import '@fontsource/fraunces/latin-600.css';
 import '@fontsource/fraunces/latin-700.css';
 import '@fontsource/fraunces/latin-800.css';
+import '@fontsource/source-sans-3/latin-400.css';
+import '@fontsource/source-sans-3/latin-600.css';
 import { useSupabaseAuth } from './hooks/useSupabaseAuth';
 import BearMark from './components/ui/BearMark';
 import Auth from './components/Auth';

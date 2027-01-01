@@ -69,7 +69,7 @@ const press = (el) => act(async () => { el.click(); });
 // are dropped; what Chuck said goes to `quips`.
 let heard = [];
 let quips = [];
-const CHUCK_SAID = /^🧸 Chuck: "(.+)"$/;
+const CHUCK_SAID = /^Chuck: "(.+)"$/;
 const newLines = () => {
   const all = log();
   let from = 0;
