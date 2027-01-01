@@ -1264,8 +1264,8 @@ function AppScreens() {
                   (a route) read as the same child staying. */}
               <AnimatePresence onExitComplete={runPendingRoute}>
                 {showTutorial && (
+                  <div key="tutorial" data-keep-look="">
                   <Tutorial
-                    key="tutorial"
                     onClose={() => {
                       setShowTutorial(false);
                       setTutorialCompleted(true);
@@ -1282,6 +1282,7 @@ function AppScreens() {
                       fightChuck();
                     }}
                   />
+                  </div>
                 )}
 
                 {/* The empty table names where packs come from; these are the
