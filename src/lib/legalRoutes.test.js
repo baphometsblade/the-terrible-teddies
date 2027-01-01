@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { legalKind, legalCanonical, pointCanonicalAt, pointLegalShare } from './legalRoutes';
+import { legalKind, legalCanonical, pointCanonicalAt } from './legalRoutes';
+import { pointLegalShare } from './legalShare';
 import LegalPage from '@/components/LegalPage';
 
 describe('legal routes', () => {
@@ -15,6 +16,11 @@ describe('legal routes', () => {
     expect(legalKind('/')).toBeNull();
     expect(legalKind('/shop')).toBeNull();
     expect(legalKind('')).toBeNull();
+  });
+
+  it('keeps the share helper off the boot module the entry imports', () => {
+    const boot = readFileSync(resolve(process.cwd(), 'src/lib/legalRoutes.js'), 'utf8');
+    expect(boot).not.toMatch(/pointLegalShare|og:title|twitter:title/);
   });
 });
 

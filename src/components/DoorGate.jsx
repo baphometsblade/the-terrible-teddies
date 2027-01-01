@@ -3,10 +3,16 @@ import { contentMode, createDoor, DOOR_KEY } from '@/lib/door';
 import { startPostHogAfterBoot } from '@/utils/analytics';
 import { initializeSentry } from '@/lib/sentry';
 import { lazyRetry } from '@/lib/lazyRetry';
+// Static, as App imports it: BootScreen covers the door's chunk, and a chunk
+// for the thing that covers a round-trip would be a round-trip.
 import BootScreen from './BootScreen';
 import DoorDeclined from './DoorDeclined';
 
-const dayStamp = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const dayStamp = (d = new Date()) => {
+  const m = d.getMonth() + 1;
+  const n = d.getDate();
+  return `${d.getFullYear()}-${m < 10 ? '0' : ''}${m}-${n < 10 ? '0' : ''}${n}`;
+};
 const refused = () => {
   try { return (localStorage.getItem('terrible-teddies-consent') || '').includes('"analytics":false'); } catch { return false; }
 };

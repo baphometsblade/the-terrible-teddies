@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 import { SCREEN_PAD } from '@/lib/safeArea';
 import { FOCUS_OUTLINE } from '@/lib/focus';
-import { legalCanonical, pointCanonicalAt, pointLegalShare } from '@/lib/legalRoutes';
+import { legalCanonical, pointCanonicalAt } from '@/lib/legalRoutes';
+import { pointLegalShare } from '@/lib/legalShare';
 import { paymentProvider, PAYMENT_PROCESSOR_LABEL } from '@/lib/paymentProvider';
 import { sentryEnabled, SENTRY_TRACES_SAMPLE_RATE } from '@/lib/sentry';
 
