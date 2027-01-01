@@ -77,6 +77,16 @@ const dayDiff = (from, to) => {
   return Math.round((b - a) / 86400000);
 };
 
+/** Records the first visit day on the device. Sends nothing. */
+export function rememberVisitDay(now = Date.now(), storage) {
+  const store = storeOf(storage, 'local');
+  const today = dayOf(now);
+  if (!today || !store) return today;
+  if (!read(store, FIRST_VISIT_KEY)) write(store, FIRST_VISIT_KEY, today);
+  write(store, VISIT_DAY_KEY, today);
+  return today;
+}
+
 /**
  * Whether this visit is the calendar day after the first visit this device
  * recorded. The days themselves stay on the device and are never sent.

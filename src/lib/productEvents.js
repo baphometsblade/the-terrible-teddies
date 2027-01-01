@@ -40,7 +40,7 @@ export const FUNNEL = Object.freeze(['shop_view', 'pack_open', 'match_start', 'm
 //   door_pass                     the age door let the device in
 //   signup_start                  Sign Up was pressed (the address may still need confirming)
 //   email_confirm                 this load arrived from a confirmation link
-//   day2_return                   this device came back on a later calendar day
+//   day2_return                   this device came back the calendar day after its first visit
 // match_start / match_end / pack_open carry `first` when it is the save's first.
 const EVENT_NAMES = new Set([
   ...FUNNEL, 'funnel', 'web_vital', 'gem_interest',
@@ -145,8 +145,14 @@ export function dropPendingProduct() {
   }
 }
 
+const HOLD_UNTIL_CONSENT = new Set([
+  'landing_enter', 'door_pass', 'signup_start', 'signup', 'email_confirm',
+  'practice_start', 'match_start', 'match_end', 'pack_open', 'day2_return',
+  'result_shown', 'play_again',
+]);
+
 function holdUntilConsent(name, props) {
-  if (readConsent() !== 'unknown' || !EVENT_NAMES.has(name)) return;
+  if (readConsent() !== 'unknown' || !HOLD_UNTIL_CONSENT.has(name)) return;
   const rows = readPending();
   rows.push({ name, props: sanitizeProps(props) });
   writePending(rows);

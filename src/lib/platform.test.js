@@ -290,6 +290,17 @@ describe('product events', () => {
     expect(JSON.stringify(analytics.trackEvent.mock.calls)).not.toMatch(/@|password|token/i);
   });
 
+  it('does not hold a gem pick that needs its sent callback', () => {
+    sessionStorage.clear();
+    localStorage.removeItem(CONSENT_KEY);
+    const onSent = vi.fn();
+    expect(trackProduct('gem_interest', { bundle: 'none' }, onSent)).toBe(false);
+    expect(onSent).not.toHaveBeenCalled();
+    localStorage.setItem(CONSENT_KEY, consentRecord('granted', 0));
+    flushFunnelMarks();
+    expect(analytics.trackEvent.mock.calls.map(([name]) => name)).not.toContain('gem_interest');
+  });
+
   it('never throws, whatever the analytics pipe does', () => {
     analytics.trackEvent.mockImplementationOnce(() => { throw new TypeError('not a function'); });
     expect(() => trackProduct('shop_view', { tab: 'gems' })).not.toThrow();

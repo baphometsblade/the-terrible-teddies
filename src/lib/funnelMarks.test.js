@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DAY2_SENT_KEY, DOOR_PASS_KEY, EMAIL_CONFIRM_KEY, LANDING_ENTER_KEY, VISIT_DAY_KEY,
-  isConfirmLanding, markDoorPass, markEmailConfirm, markLandingEnter, noteVisitDay, takeMark,
+  DAY2_SENT_KEY, DOOR_PASS_KEY, EMAIL_CONFIRM_KEY, FIRST_VISIT_KEY, LANDING_ENTER_KEY, VISIT_DAY_KEY,
+  isConfirmLanding, markDoorPass, markEmailConfirm, markLandingEnter, noteVisitDay, rememberVisitDay, takeMark,
 } from './funnelMarks';
 
 const mem = (seed = {}) => {
@@ -39,6 +39,12 @@ describe('funnel marks', () => {
     const later = mem();
     noteVisitDay(first, later);
     expect(noteVisitDay(new Date(2027, 0, 3, 9, 0, 0), later).day2).toBe(false);
+    const delayed = mem();
+    rememberVisitDay(first, delayed);
+    expect(delayed.getItem(FIRST_VISIT_KEY)).toBe('2027-01-01');
+    expect(noteVisitDay(next, delayed).day2).toBe(true);
+    rememberVisitDay(new Date(2027, 0, 4, 9, 0, 0), delayed);
+    expect(delayed.getItem(FIRST_VISIT_KEY)).toBe('2027-01-01');
     expect(local.getItem(VISIT_DAY_KEY)).toBe('2027-01-02');
     expect(local.getItem(DAY2_SENT_KEY)).toBe('2027-01-02');
   });

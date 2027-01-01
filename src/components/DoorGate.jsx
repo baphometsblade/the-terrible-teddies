@@ -1,9 +1,5 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { contentMode, createDoor, DOOR_KEY } from '@/lib/door';
-
-const markDoorPass = () => {
-  try { sessionStorage.setItem('terrible-teddies-funnel-door', '1'); } catch { /* blocked storage */ }
-};
 import { startPostHogAfterBoot } from '@/utils/analytics';
 import { initializeSentry } from '@/lib/sentry';
 import { lazyRetry } from '@/lib/lazyRetry';
@@ -11,6 +7,21 @@ import { lazyRetry } from '@/lib/lazyRetry';
 // for the thing that covers a round-trip would be a round-trip.
 import BootScreen from './BootScreen';
 import DoorDeclined from './DoorDeclined';
+
+// The landing and the door sit in the entry chunk, so they cannot import the
+// funnel helpers. A pass leaves a session flag for later, and records the
+// first visit day on the device so a later cookie choice cannot move day two.
+const markDoorPass = () => {
+  try { sessionStorage.setItem('terrible-teddies-funnel-door', '1'); } catch { /* blocked storage */ }
+  try {
+    const key = 'terrible-teddies-first-visit';
+    if (!localStorage.getItem(key)) {
+      const d = new Date();
+      const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      localStorage.setItem(key, day);
+    }
+  } catch { /* blocked storage */ }
+};
 
 // The door in front of the game (main.jsx mounts it between the motion
 // setting and the Supabase provider). It gates everything: the game, the
