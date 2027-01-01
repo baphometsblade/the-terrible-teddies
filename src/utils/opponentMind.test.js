@@ -9,11 +9,16 @@ const card = (id, cost, attack = 1, defense = 1, extra = {}) => ({
 describe('planOpponentPlays', () => {
   const deck = [card(1, 1, 1, 1), card(2, 1, 2, 2), card(3, 4, 5, 5)];
 
-  it('on normal matches the greedy deck-order pass', () => {
-    const mind = planOpponentPlays({ difficulty: 'normal', deck, field: [], energy: 2 });
+  it('on normal matches the greedy deck-order pass on engines 1-4', () => {
+    const mind = planOpponentPlays({ difficulty: 'normal', deck, field: [], energy: 2, engine: 4 });
     const greedy = chooseOpponentPlays(deck, 0, 2);
     expect(mind.plays.map((c) => c.id)).toEqual(greedy.plays.map((c) => c.id));
     expect(mind.remainingDeck.map((c) => c.id)).toEqual(greedy.remainingDeck.map((c) => c.id));
+  });
+
+  it('on normal scores the turn from engine 5, and spends more than the top card', () => {
+    const mind = planOpponentPlays({ difficulty: 'normal', deck, field: [], energy: 2, engine: 5 });
+    expect(mind.plays.map((c) => c.id)).toEqual([2, 1]);
   });
 
   it('on easy spends the turn on one cheap card', () => {
@@ -295,6 +300,7 @@ describe('orderAttackers', () => {
 describe('mindLine', () => {
   it('names the three stools, and falls back to the middle', () => {
     expect(mindLine('easy')).toMatch(/swinging wild/);
+    expect(mindLine('normal')).toMatch(/picking his cards/);
     expect(mindLine('hard')).toMatch(/reading the table/);
     expect(mindLine('nope')).toBe(mindLine('normal'));
   });

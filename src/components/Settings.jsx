@@ -706,7 +706,7 @@ const Settings = ({ onClose }) => {
                 still its own aria-pressed button. */}
             <div className="seg-well grid grid-cols-3 gap-1">
               <DifficultyButton difficulty={difficulty} setDifficulty={setDifficulty} value="easy" label="Easy" description="Loose. Swings wild." icon={Smile} />
-              <DifficultyButton difficulty={difficulty} setDifficulty={setDifficulty} value="normal" label="Normal" description="Two in. Top card." icon={Meh} />
+              <DifficultyButton difficulty={difficulty} setDifficulty={setDifficulty} value="normal" label="Normal" description="Two in. Picks his cards." icon={Meh} />
               <DifficultyButton difficulty={difficulty} setDifficulty={setDifficulty} value="hard" label="Hard" description="Sober. Reads you." icon={Angry} />
             </div>
           </section>

@@ -13,7 +13,7 @@ import { cardWouldDoSomething } from '../components/GameBoard/turn.js';
 
 export const MIND_LINES = {
   easy: `${OPPONENT_NAME} is swinging wild. Aim was never his strong suit.`,
-  normal: `${OPPONENT_NAME} is playing the top card. He does that with people, too.`,
+  normal: `${OPPONENT_NAME} is picking his cards. He still picks the wrong fight.`,
   hard: `${OPPONENT_NAME} is reading the table. And the neckline. Mostly the neckline.`,
 };
 
@@ -44,7 +44,7 @@ const wouldLand = (card, { field, deck, ownHp, maxHp }) => {
   });
 };
 
-const scoreCard = (card, field, enemyField, ownHp, already) => {
+const scoreCard = (card, field, enemyField, ownHp, already, sharp = false) => {
   const board = [...field, ...already];
   const cost = costOf(card, board);
   let score = (card.attack || 0) + (card.defense || 0) - cost;
@@ -68,17 +68,26 @@ const scoreCard = (card, field, enemyField, ownHp, already) => {
   if (card.ability === 'orders') score += ownHp <= 5 ? 5 : 1;
   if (card.ability === 'cutoff') score += 2;
   if (card.ability === 'tab') score += 2;
-  if (card.type === 'trap') score += card.interest ? 3 : 2;
+  if (card.type === 'trap') {
+    score += card.interest ? 3 : 2;
+    if (sharp) {
+      const threat = enemies.reduce((n, c) => n + (c.attack || 0), 0);
+      if (ownHp <= 12 || threat >= ownHp) score += 3;
+    }
+  }
   return score;
 };
 
-const planHard = ({ deck, field, energy, maxField, enemyField, ownHp, maxHp }) => {
+const planHard = ({ deck, field, energy, maxField, enemyField, ownHp, maxHp, engine, sharp = liveMind(engine) }) => {
   const plays = [];
   const left = [...deck];
   let energyLeft = energy;
   while (plays.length + field.length < maxField && energyLeft > 0) {
     let best = -1;
     let bestScore = -Infinity;
+    const bodiesFirst = sharp
+      && !plays.some((card) => card.type === 'action')
+      && !field.some((card) => card.type === 'action');
     for (let i = 0; i < left.length; i += 1) {
       const cost = costOf(left[i], [...field, ...plays]);
       if (cost > energyLeft) continue;
@@ -88,7 +97,10 @@ const planHard = ({ deck, field, energy, maxField, enemyField, ownHp, maxHp }) =
       // cannot fill (a ghost deck's face is not always 30) and a buff into an
       // empty table were planned around, and spent a turn's energy on nothing.
       if (left[i].type === 'special' && !wouldLand(left[i], { field, deck: left, ownHp, maxHp })) continue;
-      const score = scoreCard(left[i], field, enemyField, ownHp, plays);
+      // A buff wants a body already down. Hold it until a creature is chosen
+      // or already standing, so the pump is not spent on an empty table.
+      if (bodiesFirst && left[i].type === 'special' && left[i].effect === 'buff') continue;
+      const score = scoreCard(left[i], field, enemyField, ownHp, plays, sharp);
       if (score > bestScore) {
         bestScore = score;
         best = i;
@@ -133,10 +145,23 @@ const planEasy = ({ deck, field, energy, maxField, ownHp = 30, maxHp = 30 }) => 
   };
 };
 
+// Engine 5 reads the table. Engines 1-4 keep the mind they were dealt with,
+// so a ticket in flight still walks to the same hash. A missing version is
+// the live mind: the board's own fight and the unit tests play that.
+const liveMind = (engine) => engine == null || Number(engine) >= 5;
+
+const planNormal = (args) => {
+  // Scores the turn, without Hard's trap timing. A card that would do nothing
+  // stays in the deck: falling through to the old greedy pass spent a heal
+  // into a full bar.
+  return planHard({ ...args, sharp: false });
+};
+
 /**
  * Which cards Chuck plays this turn.
- * Easy plays a single cheap card. Normal is the old deck-order greedy pass.
- * Hard spends the energy on the cards that answer the table.
+ * Easy plays a single cheap card. Normal is the old deck-order greedy pass
+ * on engines 1-4, and a scored spend from engine 5. Hard spends the energy
+ * on the cards that answer the table.
  */
 export const planOpponentPlays = ({
   difficulty = 'normal',
@@ -147,10 +172,12 @@ export const planOpponentPlays = ({
   enemyField = [],
   ownHp = 30,
   maxHp = 30,
+  engine,
 } = {}) => {
-  const args = { deck, field, energy, maxField, enemyField, ownHp, maxHp };
+  const args = { deck, field, energy, maxField, enemyField, ownHp, maxHp, engine };
   if (difficulty === 'hard') return planHard(args);
   if (difficulty === 'easy') return planEasy(args);
+  if (liveMind(engine)) return planNormal(args);
   return chooseOpponentPlays(deck, field.length, energy, maxField, field);
 };
 
