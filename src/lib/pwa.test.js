@@ -61,11 +61,12 @@ describe('the installable shell', () => {
     expect(listeners).toHaveLength(0);
   });
 
-  it('never caches a bundle: navigations are network-first and nothing else is touched', () => {
+  it('caches hashed assets for the next visit, and never the document the age door runs from', () => {
     const sw = read('public/sw.js');
-    expect(sw).not.toMatch(/caches\b/);
-    expect(sw).toContain("event.request.mode !== 'navigate'");
-    expect(sw).toContain("fetch(event.request, { cache: 'reload' })");
+    expect(sw).toContain("request.mode === 'navigate'");
+    expect(sw).toContain("fetch(request, { cache: 'reload' })");
+    expect(sw).toContain("pathname.indexOf('/assets/') === 0");
+    expect(sw).toContain("url.pathname === '/index.html'");
     expect(sw).toContain('Could not reach the bar');
     expect(sw).toContain('status: 200');
     expect(sw).toContain('no-store');
@@ -75,8 +76,8 @@ describe('the installable shell', () => {
     expect(sw).toContain('showNotification');
     expect(sw).toContain("addEventListener('notificationclick'");
     expect(sw).not.toMatch(/cache\.addAll|precache|workbox/i);
-    expect(sw).not.toMatch(/\/cards\/|\/assets\//);
-    expect(Buffer.byteLength(sw)).toBeLessThan(8 * 1024);
+    expect(sw).toMatch(/response\.ok/);
+    expect(Buffer.byteLength(sw)).toBeLessThan(12 * 1024);
     const manifest = JSON.parse(read('public/manifest.json'));
     expect(manifest.display).toBe('standalone');
     expect(manifest.lang).toBe('en');

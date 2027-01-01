@@ -189,7 +189,7 @@ browsers keep working against it (row 4).
 bundle it loaded: a tab, or an installed home-screen window, that was open
 before the deploy can run the old one for days. A page loaded afresh gets the
 new one, because the document is served `no-cache` (`vercel.json`) and the
-service worker is network-first for pages and keeps no bundle (`public/sw.js`).
+service worker is network-first for pages and never stores the document (`public/sw.js`). Hashed `/assets/` files are kept for the next visit; a new build writes new names, so a deploy is not trapped.
 A tab that asks for a chunk the new deploy no longer has gets a notice that says
 the screen needs a fresh copy of the game, with Reload (`src/lib/lazyRetry.js`):
 the page never reloads by itself, because a reload on the battle, deck or Pub

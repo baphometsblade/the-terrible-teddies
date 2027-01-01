@@ -1260,6 +1260,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // Where the pointer is ({ x, y, type, dragging }): the aiming thread and a
   // dragged card follow it without a render for every move.
   const pointerRef = useRef(null);
+  // Hit-testing a drag (`elementFromPoint`) on every pointermove forced a
+  // layout, and a new aim re-rendered the board. One check a frame is enough.
+  const dragFrameRef = useRef(0);
+  const pendingDragRef = useRef(null);
+  useEffect(() => () => {
+    if (dragFrameRef.current) cancelAnimationFrame(dragFrameRef.current);
+  }, []);
   // Cards on their way from the hand to the table (see useRowMotion).
   const liftsRef = useRef(new Map());
   const foeRowRef = useRef(null);
@@ -3404,14 +3411,27 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   useEffect(() => { fitField(); }, [fitField]);
 
   // Hands and the table are on screen the moment they are dealt. Ask for
-  // every picture in the two decks then, so a slow connection does not leave
-  // the opening hand as a row of teddy-icon backs while the thumbs trickle in.
+  // those pictures then, so a slow connection does not leave the opening
+  // hand as a row of teddy-icon backs. The rest of each deck can wait for
+  // idle: decoding twenty plates on the same frame as the first paint was a
+  // long task on a mid-range phone.
   const ahead = artAhead(fieldZoom);
   useEffect(() => {
     preloadCardThumbs([
-      ...playerHand, ...playerDeck, ...playerField,
-      ...opponentDeck, ...opponentField,
+      ...playerHand, ...playerField, ...opponentField,
     ].map((card) => card.id), undefined, ahead);
+    const rest = () => preloadCardThumbs([
+      ...playerDeck, ...opponentDeck,
+    ].map((card) => card.id), undefined, ahead);
+    let cancel = () => {};
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(rest, { timeout: 1200 });
+      cancel = () => window.cancelIdleCallback(id);
+    } else {
+      const id = setTimeout(rest, 200);
+      cancel = () => clearTimeout(id);
+    }
+    return cancel;
   }, [playerHand, playerDeck, playerField, opponentDeck, opponentField, ahead]);
 
   // Fit the hand to the screen the way the rows are fitted to the felt. At
@@ -3765,10 +3785,26 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     },
     move: ({ kind }, p) => {
       pointerRef.current = { ...p, dragging: true };
-      if (kind === 'attack') setAimId(underPointer(p));
-      else setDragged((d) => (d && d.over !== overTable(p) ? { ...d, over: overTable(p) } : d));
+      pendingDragRef.current = { kind, p };
+      if (dragFrameRef.current) return;
+      dragFrameRef.current = requestAnimationFrame(() => {
+        dragFrameRef.current = 0;
+        const next = pendingDragRef.current;
+        if (!next) return;
+        if (next.kind === 'attack') {
+          const aim = underPointer(next.p);
+          setAimId((was) => (was === aim ? was : aim));
+        } else {
+          setDragged((d) => (d && d.over !== overTable(next.p) ? { ...d, over: overTable(next.p) } : d));
+        }
+      });
     },
     end: ({ kind, id }, p) => {
+      if (dragFrameRef.current) {
+        cancelAnimationFrame(dragFrameRef.current);
+        dragFrameRef.current = 0;
+      }
+      pendingDragRef.current = null;
       pointerRef.current = p ? { ...p, dragging: false } : null;
       longPressRef.current.fired = false;
       if (kind === 'play') {

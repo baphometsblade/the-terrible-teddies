@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "path";
 import { fileURLToPath, URL } from "url";
 import { defineConfig } from "vite";
-import { ENTRY_GZIP_BUDGET, entryOverBudget, gzipLength } from "./src/lib/entryBudget.js";
+import { CHUNK_GZIP_BUDGETS, ENTRY_GZIP_BUDGET, chunkOverBudget, entryOverBudget, gzipLength, hashedAsset } from "./src/lib/entryBudget.js";
 
 const require = createRequire(import.meta.url);
 import react from "@vitejs/plugin-react";
@@ -136,6 +136,18 @@ export const entryBudgetPlugin = () => ({
     const size = gzipLength(readFileSync(resolve(outputOptions.dir, entry.fileName)));
     if (entryOverBudget(size)) {
       this.error(`Entry chunk ${entry.fileName} is ${size} bytes gzip; the budget is ${ENTRY_GZIP_BUDGET}.`);
+    }
+    const names = Object.keys(bundle).map((fileName) => fileName.replace(/^assets\//, ""));
+    for (const [stem, budget] of Object.entries(CHUNK_GZIP_BUDGETS)) {
+      const ext = stem === "style" ? "css" : "js";
+      const file = hashedAsset(names, stem, ext);
+      // The unit test feeds a stub bundle with only the entry. A real build
+      // always writes these files; the post-build script fails if one is gone.
+      if (!file) continue;
+      const gzip = gzipLength(readFileSync(resolve(outputOptions.dir, "assets", file)));
+      if (chunkOverBudget(gzip, budget)) {
+        this.error(`Chunk ${file} is ${gzip} bytes gzip; the budget is ${budget}.`);
+      }
     }
   },
 });

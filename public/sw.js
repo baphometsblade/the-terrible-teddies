@@ -1,14 +1,24 @@
 /* Terrible Teddies shell.
-   Installability wants a fetch handler. This one is network-first for
-   navigations and does not cache scripts, styles or images: a cached bundle
-   after a deploy is a stale game. Nothing else is intercepted, so an image
-   or a chunk loads exactly as it would with no worker. */
+   Navigations stay network-first: a cached document after a deploy is a
+   stale game, and the age door has to run from that fresh document. Hashed
+   /assets/ files are cache-first, because a new build writes new names.
+   Card art, sounds, fonts and icons are served from the cache and refreshed
+   in the background. HTML, sw.js and API calls are never stored. A 404 is
+   never stored either, or a missing chunk would stay missing. */
+var CACHE = 'tt-static-v1';
+
 self.addEventListener('install', function () {
   self.skipWaiting();
 });
 
 self.addEventListener('activate', function (event) {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil((async function () {
+    var keys = await caches.keys();
+    await Promise.all(keys.filter(function (key) { return key !== CACHE; }).map(function (key) {
+      return caches.delete(key);
+    }));
+    await self.clients.claim();
+  })());
 });
 
 // Drawn at the address the player asked for, so it reloads that address: a
@@ -33,6 +43,57 @@ var OFFLINE = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
   + 'function again(){clearInterval(look);location.reload()}'
   + 'document.querySelector("button").addEventListener("click",again);addEventListener("online",again)</script>'
   + '</body></html>';
+
+function offlinePage() {
+  return new Response(OFFLINE, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+function cacheable(response) {
+  // 'basic' is a same-origin browser response. Node's Response is 'default',
+  // which the unit tests use. Opaque and error responses stay out.
+  return response && response.ok && (response.type === 'basic' || response.type === 'default');
+}
+
+function hashedAsset(pathname) {
+  return pathname.indexOf('/assets/') === 0;
+}
+
+function revisitable(pathname) {
+  return pathname.indexOf('/cards/') === 0
+    || pathname.indexOf('/sounds/') === 0
+    || /\.(?:png|jpe?g|webp|avif|woff2?|ico)$/.test(pathname);
+}
+
+async function cacheFirst(request) {
+  var cache = await caches.open(CACHE);
+  var hit = await cache.match(request);
+  if (hit) return hit;
+  var response = await fetch(request);
+  if (cacheable(response)) cache.put(request, response.clone());
+  return response;
+}
+
+async function staleWhileRevalidate(request) {
+  var cache = await caches.open(CACHE);
+  var hit = await cache.match(request);
+  var fresh = fetch(request).then(function (response) {
+    if (cacheable(response)) cache.put(request, response.clone());
+    return response;
+  }).catch(function () { return null; });
+  if (hit) {
+    fresh.catch(function () {});
+    return hit;
+  }
+  var response = await fresh;
+  if (response) return response;
+  throw new TypeError('Failed to fetch');
+}
 
 self.addEventListener('push', function (event) {
   var data = {};
@@ -74,20 +135,31 @@ self.addEventListener('notificationclick', function (event) {
 });
 
 self.addEventListener('fetch', function (event) {
-  if (event.request.mode !== 'navigate') return;
-  // cache: 'reload' so a cached index.html cannot answer a dead network and
-  // leave the loader up. The shell does not keep a bundle; a failed navigation
-  // is the offline page.
-  event.respondWith(fetch(event.request, { cache: 'reload' }).catch(function () {
-    // 200, and never stored: a 503 is an error page some browsers replace
-    // with their own, and a cached copy of this document would be the game
-    // the next time the network is up.
-    return new Response(OFFLINE, {
-      status: 200,
-      headers: {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-store',
-      },
-    });
-  }));
+  var request = event.request;
+  if (request.method !== 'GET') return;
+  var url;
+  try {
+    url = new URL(request.url);
+  } catch (_e) {
+    return;
+  }
+  if (url.origin !== self.location.origin) return;
+
+  if (request.mode === 'navigate') {
+    // cache: 'reload' so a cached index.html cannot answer a dead network and
+    // leave the loader up. The document is never stored: the age door and the
+    // chunk names both live in it, and a stale copy would trap a deploy.
+    event.respondWith(fetch(request, { cache: 'reload' }).catch(offlinePage));
+    return;
+  }
+
+  if (url.pathname === '/sw.js' || url.pathname === '/' || url.pathname === '/index.html') return;
+
+  if (hashedAsset(url.pathname)) {
+    event.respondWith(cacheFirst(request));
+    return;
+  }
+  if (revisitable(url.pathname) || url.pathname === '/manifest.json') {
+    event.respondWith(staleWhileRevalidate(request));
+  }
 });

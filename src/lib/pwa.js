@@ -1,7 +1,7 @@
 // Register the installable shell. Production only: the dev server's refresh
-// must not share a worker with a preview, and the worker itself never caches
-// a bundle (public/sw.js is network-first for navigations and touches
-// nothing else).
+// must not share a worker with a preview. The worker keeps hashed assets and
+// card art for the next visit, and never stores the document: the age door
+// and a deploy's new chunk names both live there (public/sw.js).
 
 export const registerShell = (nav = globalThis.navigator, prod = import.meta.env.PROD, target = globalThis.window) => {
   if (!prod || !nav?.serviceWorker || !target?.addEventListener) return;

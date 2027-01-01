@@ -309,6 +309,32 @@ function AppScreens() {
     applyPageTitle({ signedIn, screen: currentScreen, practicing });
   }, [signedIn, currentScreen, practicing]);
 
+  // Battle is the next tap from the menu. Start the board chunk, and the
+  // pictures of the deck in play, once the menu is idle, so the tap is not
+  // the thing that begins those downloads. Auth already does this for a
+  // practice hand; a signed-in menu did not.
+  useEffect(() => {
+    if (!saveReady || currentScreen !== 'menu' || practicing) return undefined;
+    let dead = false;
+    const warm = () => {
+      if (dead) return;
+      import('./components/GameBoard/GameBoard').catch(() => {});
+      preloadCardThumbs(useGameStore.getState().currentDeck);
+    };
+    let cancel = () => {};
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(warm, { timeout: 1800 });
+      cancel = () => window.cancelIdleCallback(id);
+    } else {
+      const id = setTimeout(warm, 400);
+      cancel = () => clearTimeout(id);
+    }
+    return () => {
+      dead = true;
+      cancel();
+    };
+  }, [saveReady, currentScreen, practicing]);
+
   useEffect(() => {
     if (!practicing) return undefined;
     return focusWhenReady('[data-screen-root="game"] h1');

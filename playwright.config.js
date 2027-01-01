@@ -42,12 +42,12 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testIgnore: '**/house-preview.spec.js',
+      testIgnore: ['**/house-preview.spec.js', '**/load-smoke.spec.js'],
       use: { ...devices['Desktop Chrome'] },
     },
     {
       name: 'desktop',
-      testMatch: '**/house-preview.spec.js',
+      testMatch: ['**/house-preview.spec.js', '**/load-smoke.spec.js'],
       use: {
         ...devices['Desktop Chrome'],
         viewport: { width: 1280, height: 800 },
@@ -56,7 +56,7 @@ export default defineConfig({
     },
     {
       name: 'mobile',
-      testMatch: '**/house-preview.spec.js',
+      testMatch: ['**/house-preview.spec.js', '**/load-smoke.spec.js'],
       use: {
         ...devices['Pixel 5'],
         viewport: { width: 390, height: 844 },
