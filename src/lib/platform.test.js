@@ -8,7 +8,7 @@ import { RECOVERY_RESUME_KEY } from './authLanding';
 import { DOOR_KEY, doorRecord } from './door';
 import { backoffMs, isRetryableError, withRetry } from './retry';
 import {
-  SHARE_OUTCOMES, SHARE_SURFACES, eventsFromScreen, eventsFromStoreChange, flushFunnelMarks, productAnalyticsEnabled, sanitizeProps, trackProduct,
+  SHARE_OUTCOMES, SHARE_SURFACES, dropPendingProduct, eventsFromScreen, eventsFromStoreChange, flushFunnelMarks, productAnalyticsEnabled, sanitizeProps, trackProduct,
 } from './productEvents';
 import { markDoorPass, markLandingEnter } from './funnelMarks';
 import { ARRIVALS } from './arrival';
@@ -263,7 +263,9 @@ describe('product events', () => {
   // there crashes the dialog or the action that wrote, so a failed count is
   // dropped instead.
   it('sends landing and door marks only after consent, and drops personal data', () => {
-    sessionStorage.clear();
+    localStorage.removeItem('terrible-teddies-funnel-landing');
+    localStorage.removeItem('terrible-teddies-funnel-door');
+    localStorage.removeItem('terrible-teddies-funnel-pending');
     markLandingEnter();
     markDoorPass();
     analytics.trackEvent.mockClear();
@@ -278,7 +280,7 @@ describe('product events', () => {
   });
 
   it('holds a product event while consent is unknown and sends it after Allow', () => {
-    sessionStorage.clear();
+    localStorage.removeItem('terrible-teddies-funnel-pending');
     localStorage.removeItem(CONSENT_KEY);
     analytics.trackEvent.mockClear();
     expect(trackProduct('signup_start', { after_practice: true, email: 'a@b.c' })).toBe(false);
@@ -291,7 +293,7 @@ describe('product events', () => {
   });
 
   it('does not hold a gem pick that needs its sent callback', () => {
-    sessionStorage.clear();
+    localStorage.removeItem('terrible-teddies-funnel-pending');
     localStorage.removeItem(CONSENT_KEY);
     const onSent = vi.fn();
     expect(trackProduct('gem_interest', { bundle: 'none' }, onSent)).toBe(false);
@@ -299,6 +301,33 @@ describe('product events', () => {
     localStorage.setItem(CONSENT_KEY, consentRecord('granted', 0));
     flushFunnelMarks();
     expect(analytics.trackEvent.mock.calls.map(([name]) => name)).not.toContain('gem_interest');
+  });
+
+  it('keeps the first held events when the queue is full', () => {
+    localStorage.removeItem('terrible-teddies-funnel-pending');
+    localStorage.removeItem(CONSENT_KEY);
+    analytics.trackEvent.mockClear();
+    expect(trackProduct('practice_start', { first: true })).toBe(false);
+    for (let i = 0; i < 24; i += 1) trackProduct('match_start', { difficulty: 'easy' });
+    localStorage.setItem(CONSENT_KEY, consentRecord('granted', 0));
+    expect(flushFunnelMarks()).toBe(true);
+    const names = analytics.trackEvent.mock.calls.map(([name]) => name);
+    expect(names[0]).toBe('practice_start');
+    expect(names.filter((name) => name === 'match_start')).toHaveLength(19);
+  });
+
+  it('drops held funnel marks when the cookie choice is a no', () => {
+    markLandingEnter();
+    markDoorPass();
+    trackProduct('signup_start');
+    dropPendingProduct();
+    localStorage.setItem(CONSENT_KEY, consentRecord('granted', 0));
+    analytics.trackEvent.mockClear();
+    expect(flushFunnelMarks()).toBe(true);
+    const names = analytics.trackEvent.mock.calls.map(([name]) => name);
+    expect(names).not.toContain('landing_enter');
+    expect(names).not.toContain('door_pass');
+    expect(names).not.toContain('signup_start');
   });
 
   it('never throws, whatever the analytics pipe does', () => {

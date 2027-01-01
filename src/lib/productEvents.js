@@ -9,7 +9,7 @@ import { nightlyMilestone } from './dailyFight.js';
 import { ARRIVALS } from './arrival.js';
 import { PATREON_SURFACES } from './patreon.js';
 import {
-  DOOR_PASS_KEY, EMAIL_CONFIRM_KEY, LANDING_ENTER_KEY, noteVisitDay, takeMark,
+  DOOR_PASS_KEY, EMAIL_CONFIRM_KEY, LANDING_ENTER_KEY, dropFunnelMarks, noteVisitDay, takeMark,
 } from './funnelMarks.js';
 
 // Product analytics. No name, no email, no account id — the allowlist below
@@ -114,7 +114,7 @@ const PENDING_MAX = 20;
 
 const pendingStore = () => {
   try {
-    return typeof sessionStorage === 'undefined' ? null : sessionStorage;
+    return typeof localStorage === 'undefined' ? null : localStorage;
   } catch {
     return null;
   }
@@ -131,7 +131,9 @@ const readPending = () => {
 
 const writePending = (rows) => {
   try {
-    pendingStore()?.setItem(PENDING_KEY, JSON.stringify(rows.slice(-PENDING_MAX)));
+    // Keep the earliest events. The first fight is the one the funnel needs,
+    // and a long sitting before the cookie choice must not push it out.
+    pendingStore()?.setItem(PENDING_KEY, JSON.stringify(rows.slice(0, PENDING_MAX)));
   } catch {
     /* blocked storage drops the hold */
   }
@@ -143,6 +145,7 @@ export function dropPendingProduct() {
   } catch {
     /* as above */
   }
+  dropFunnelMarks();
 }
 
 const HOLD_UNTIL_CONSENT = new Set([

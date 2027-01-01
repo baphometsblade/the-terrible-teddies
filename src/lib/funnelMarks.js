@@ -1,7 +1,9 @@
 // Marks for the new-player funnel that happen before analytics may run.
 // The landing and the age door sit in front of consent, so they only leave a
-// flag. productEvents.flushFunnelMarks sends the flags once the cookie choice
-// is a yes. Nothing here stores a name, an email, a date of birth, or a token.
+// flag. The flags stay on the device until the cookie choice is a yes or a no,
+// so a closed tab does not lose the first visit. productEvents.flushFunnelMarks
+// sends them once the choice is a yes. Nothing here stores a name, an email,
+// a date of birth, or a token.
 
 export const LANDING_ENTER_KEY = 'terrible-teddies-funnel-landing';
 export const DOOR_PASS_KEY = 'terrible-teddies-funnel-door';
@@ -45,21 +47,29 @@ const drop = (storage, key) => {
   }
 };
 
-/** The landing's way in was pressed. Session only: a later visit is a new landing. */
-export const markLandingEnter = (storage) => write(storeOf(storage, 'session'), LANDING_ENTER_KEY, '1');
+/** The landing's way in was pressed. Kept until the cookie choice. */
+export const markLandingEnter = (storage) => write(storeOf(storage, 'local'), LANDING_ENTER_KEY, '1');
 
-/** The age door let this device in. Session only. */
-export const markDoorPass = (storage) => write(storeOf(storage, 'session'), DOOR_PASS_KEY, '1');
+/** The age door let this device in. Kept until the cookie choice. */
+export const markDoorPass = (storage) => write(storeOf(storage, 'local'), DOOR_PASS_KEY, '1');
 
-/** This load arrived from a sign-up confirmation link. Session only; the tokens stay out. */
-export const markEmailConfirm = (storage) => write(storeOf(storage, 'session'), EMAIL_CONFIRM_KEY, '1');
+/** This load arrived from a sign-up confirmation link. The tokens stay out. */
+export const markEmailConfirm = (storage) => write(storeOf(storage, 'local'), EMAIL_CONFIRM_KEY, '1');
 
 export const takeMark = (key, storage) => {
-  const store = storeOf(storage, 'session');
+  const store = storeOf(storage, 'local');
   if (read(store, key) !== '1') return false;
   drop(store, key);
   return true;
 };
+
+/** Drop the unsent funnel flags. A refused cookie choice sends nothing. */
+export function dropFunnelMarks(storage) {
+  const store = storeOf(storage, 'local');
+  drop(store, LANDING_ENTER_KEY);
+  drop(store, DOOR_PASS_KEY);
+  drop(store, EMAIL_CONFIRM_KEY);
+}
 
 const dayOf = (now) => {
   const d = now instanceof Date ? now : new Date(now);
@@ -97,10 +107,13 @@ export function noteVisitDay(now = Date.now(), storage) {
   const store = storeOf(storage, 'local');
   const today = dayOf(now);
   if (!today || !store) return { day2: false, today };
-  const first = read(store, FIRST_VISIT_KEY) || read(store, VISIT_DAY_KEY);
+  const first = read(store, FIRST_VISIT_KEY);
   write(store, VISIT_DAY_KEY, today);
   if (!first) {
+    // A device that never recorded its first day is not a new player. Counting
+    // today as day one would make tomorrow look like a day-two return.
     write(store, FIRST_VISIT_KEY, today);
+    write(store, DAY2_SENT_KEY, today);
     return { day2: false, today };
   }
   if (!read(store, FIRST_VISIT_KEY)) write(store, FIRST_VISIT_KEY, first);

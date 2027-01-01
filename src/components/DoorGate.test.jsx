@@ -275,11 +275,11 @@ describe('a device with no answer', () => {
     });
 
     it('records the first visit day on a pass, before any cookie choice', async () => {
-      sessionStorage.clear();
+      localStorage.removeItem('terrible-teddies-funnel-door');
       const host = render();
       await flush();
       press(host, 'adult');
-      expect(sessionStorage.getItem('terrible-teddies-funnel-door')).toBe('1');
+      expect(localStorage.getItem('terrible-teddies-funnel-door')).toBe('1');
       expect(localStorage.getItem('terrible-teddies-first-visit')).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       expect(localStorage.getItem(CONSENT_KEY)).toBeNull();
     });
