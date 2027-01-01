@@ -510,7 +510,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
 
   // A cancel that lost a race can answer claimed, or a match. Stay on the
   // stool, or sit at the table, rather than walking off a place still held.
-  const heldAfterLeave = async (result) => {
+  const heldAfterLeave = async (result, held) => {
     if (result?.view && keep(result.view)) return true;
     if (!result?.ok || !seated(result)) return false;
     const status = await patiently(pvpPost('pvp-queue', { op: 'status' }));
@@ -522,11 +522,21 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       say('join', QUEUE_STUCK);
       return true;
     }
-    return false;
+    if (status?.ok && (status.status === 'left' || status.status === 'empty')) return false;
+    // The cancel said the stool is still held, and this look did not say otherwise.
+    if (held) {
+      setSince(Date.now() - (Number(held.waitMs) || 0));
+      setQueue(held);
+      queueRef.current = held;
+    }
+    unsure.current = true;
+    say('join', QUEUE_STUCK);
+    return true;
   };
 
   const leaveQueue = async () => {
-    const since = queueRef.current?.enqueued_at;
+    const held = queueRef.current;
+    const since = held?.enqueued_at;
     walkedOff.current += 1;
     setQueue(null);
     queueRef.current = null;
@@ -535,7 +545,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       op: 'leave', giveUp: true, enqueuedAt: since,
     }));
     const result = await leaveSent.current;
-    if (await heldAfterLeave(result)) return;
+    if (await heldAfterLeave(result, held)) return;
     if (!lost(result)) return;
     unsure.current = true;
     say('join', QUEUE_STUCK);
@@ -755,13 +765,16 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
         setAsking({ leaving: true });
         return;
       }
-      const leave = () => pvpPost('pvp-queue', {
-        op: 'leave', giveUp: true, enqueuedAt: queueRef.current?.enqueued_at,
-      }).then(async (result) => {
-        if (await heldAfterLeave(result)) return;
-        queueRef.current = null;
-        onLeave?.();
-      });
+      const leave = () => {
+        const held = queueRef.current;
+        return pvpPost('pvp-queue', {
+          op: 'leave', giveUp: true, enqueuedAt: held?.enqueued_at,
+        }).then(async (result) => {
+          if (await heldAfterLeave(result, held)) return;
+          queueRef.current = null;
+          onLeave?.();
+        });
+      };
       if (seatAskedFor()) asked.current.then(leave);
       else if (queueRef.current || unsure.current) leave();
       else {

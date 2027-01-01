@@ -364,6 +364,23 @@ describe('PubBrawl layout', () => {
     expect(host.textContent).toContain(QUEUE_STUCK);
   });
 
+  it('stays on the stool when the look after a claimed cancel fails', async () => {
+    net.answer = (fn, body) => {
+      if (body.op === 'leave') return { ok: true, status: 'claimed' };
+      if (body.op === 'status' && net.sent.filter((row) => row.op === 'leave').length) {
+        return { ok: false, error: 'unreachable' };
+      }
+      if (body.op === 'join') return { ok: true, status: 'waiting', waitMs: 0, rating: 1000, enqueued_at: '2027-01-01T00:00:00Z' };
+      return null;
+    };
+    await draw();
+    await press('Take a stool');
+    expect(stage()).toBe('queue');
+    await press('Leave the queue');
+    expect(stage()).toBe('queue');
+    expect(host.textContent).toContain(QUEUE_STUCK);
+  });
+
   it('keeps looking for an invite even while the socket is up', async () => {
     vi.useFakeTimers();
     try {
