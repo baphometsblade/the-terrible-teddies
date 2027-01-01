@@ -299,11 +299,6 @@
    press, promising an action that would not happen. */
 .btn-brass:not(:disabled):not([aria-disabled="true"]):hover { filter: brightness(1.05); }
 .btn-brass:not(:disabled):not([aria-disabled="true"]):active { transform: translateY(1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 -1px 0 rgba(124, 45, 18, 0.45); }
-.btn-brass:disabled,
-.btn-brass[aria-disabled="true"] {
-  filter: saturate(0.55) brightness(0.82);
-  cursor: not-allowed;
-}
 
 /* The secondary button: dark glass with a quiet rim, same press behaviour. */
 .btn-glass {
@@ -315,11 +310,6 @@
 }
 .btn-glass:not(:disabled):not([aria-disabled="true"]):hover { border-color: rgba(251, 191, 36, 0.35); }
 .btn-glass:not(:disabled):not([aria-disabled="true"]):active { transform: translateY(1px); }
-.btn-glass:disabled,
-.btn-glass[aria-disabled="true"] {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
 
 /* Pool-table felt: a lit centre falling off to dark edges, under the same grain,
    with a deep inner shadow so the cloth reads as set into the table. Isolated,
