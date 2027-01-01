@@ -11,6 +11,7 @@ export const EMAIL_CONFIRM_KEY = 'terrible-teddies-funnel-confirm';
 export const VISIT_DAY_KEY = 'terrible-teddies-visit-day';
 export const FIRST_VISIT_KEY = 'terrible-teddies-first-visit';
 export const DAY2_SENT_KEY = 'terrible-teddies-day2-sent';
+export const DAY2_PENDING_KEY = 'terrible-teddies-day2-pending';
 
 const storeOf = (storage, kind) => {
   if (storage !== undefined) return storage;
@@ -87,6 +88,7 @@ export function dropFunnelMarks(storage) {
   drop(store, LANDING_ENTER_KEY);
   drop(store, DOOR_PASS_KEY);
   drop(store, EMAIL_CONFIRM_KEY);
+  drop(store, DAY2_PENDING_KEY);
   drop(store, 'terrible-teddies-funnel-pending');
 }
 
@@ -113,7 +115,31 @@ export function rememberVisitDay(now = Date.now(), storage) {
   if (!today || !store) return today;
   if (!read(store, FIRST_VISIT_KEY)) write(store, FIRST_VISIT_KEY, today);
   write(store, VISIT_DAY_KEY, today);
+  noteDayTwoVisit(now, storage);
   return today;
+}
+
+/**
+ * A return on the calendar day after the first visit is noted on the device
+ * even while the cookie choice is still open. The send waits for Allow.
+ */
+export function noteDayTwoVisit(now = Date.now(), storage) {
+  const store = storeOf(storage, 'local');
+  const today = dayOf(now);
+  const first = read(store, FIRST_VISIT_KEY);
+  if (!today || !store || !first || read(store, DAY2_SENT_KEY)) return false;
+  if (dayDiff(first, today) !== 1) return false;
+  write(store, DAY2_PENDING_KEY, '1');
+  return true;
+}
+
+/** Takes a day-two return noted before consent. */
+export function takeDayTwoPending(storage) {
+  const store = storeOf(storage, 'local');
+  if (read(store, DAY2_PENDING_KEY) !== '1') return false;
+  drop(store, DAY2_PENDING_KEY);
+  if (!read(store, DAY2_SENT_KEY)) write(store, DAY2_SENT_KEY, dayOf(Date.now()) || '1');
+  return true;
 }
 
 /**

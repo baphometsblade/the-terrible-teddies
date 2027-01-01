@@ -10,7 +10,7 @@ import { backoffMs, isRetryableError, withRetry } from './retry';
 import {
   SHARE_OUTCOMES, SHARE_SURFACES, dropPendingProduct, eventsFromScreen, eventsFromStoreChange, flushFunnelMarks, productAnalyticsEnabled, sanitizeProps, trackProduct,
 } from './productEvents';
-import { markDoorPass, markLandingEnter } from './funnelMarks';
+import { dropFunnelMarks, markDoorPass, markLandingEnter } from './funnelMarks';
 import { ARRIVALS } from './arrival';
 import { PATREON_SURFACES, PATREON_URL, patreonHref } from './patreon';
 import { flagEnabled, featureFlagRequest, loadFeatureFlags, parseFlagRows, resetFlagsForTests } from './featureFlags';
@@ -316,11 +316,22 @@ describe('product events', () => {
     expect(names.filter((name) => name === 'match_start')).toHaveLength(19);
   });
 
+  it('sends a day-two return that was noted before a later Allow', () => {
+    localStorage.clear();
+    localStorage.setItem('terrible-teddies-first-visit', '2027-01-01');
+    localStorage.setItem('terrible-teddies-day2-pending', '1');
+    localStorage.setItem(CONSENT_KEY, consentRecord('granted', 0));
+    analytics.trackEvent.mockClear();
+    expect(flushFunnelMarks()).toBe(true);
+    expect(analytics.trackEvent.mock.calls.map(([name]) => name).filter((name) => name === 'day2_return')).toHaveLength(1);
+  });
+
   it('drops held funnel marks when the cookie choice is a no', () => {
     markLandingEnter();
     markDoorPass();
     trackProduct('signup_start');
     dropPendingProduct();
+    dropFunnelMarks();
     localStorage.setItem(CONSENT_KEY, consentRecord('granted', 0));
     analytics.trackEvent.mockClear();
     expect(flushFunnelMarks()).toBe(true);

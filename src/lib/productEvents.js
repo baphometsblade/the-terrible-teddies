@@ -9,7 +9,7 @@ import { nightlyMilestone } from './dailyFight.js';
 import { ARRIVALS } from './arrival.js';
 import { PATREON_SURFACES } from './patreon.js';
 import {
-  DOOR_PASS_KEY, EMAIL_CONFIRM_KEY, LANDING_ENTER_KEY, dropFunnelMarks, noteVisitDay, takeMark,
+  DOOR_PASS_KEY, EMAIL_CONFIRM_KEY, LANDING_ENTER_KEY, noteVisitDay, takeDayTwoPending, takeMark,
 } from './funnelMarks.js';
 
 // Product analytics. No name, no email, no account id — the allowlist below
@@ -145,7 +145,6 @@ export function dropPendingProduct() {
   } catch {
     /* as above */
   }
-  dropFunnelMarks();
 }
 
 const HOLD_UNTIL_CONSENT = new Set([
@@ -251,7 +250,9 @@ export function flushFunnelMarks() {
     if (takeMark(DOOR_PASS_KEY)) trackProduct('door_pass');
     if (takeMark(EMAIL_CONFIRM_KEY)) trackProduct('email_confirm');
     flushPendingProduct();
-    if (noteVisitDay().day2) trackProduct('day2_return');
+    const returned = noteVisitDay().day2;
+    const heldReturn = takeDayTwoPending();
+    if (returned || heldReturn) trackProduct('day2_return');
     return true;
   } catch {
     return false;

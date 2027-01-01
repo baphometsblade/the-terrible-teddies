@@ -8,22 +8,25 @@ import { lazyRetry } from '@/lib/lazyRetry';
 import BootScreen from './BootScreen';
 import DoorDeclined from './DoorDeclined';
 
-// The landing and the door sit in the entry chunk, so they cannot import the
-// funnel helpers. A pass leaves a session flag for later, and records the
-// first visit day on the device so a later cookie choice cannot move day two.
-const markDoorPass = () => {
+// Entry-chunk only: no funnel import. A pass leaves a flag, the first visit
+// day, and a note if this is the calendar day after that first visit.
+const dayStamp = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const noteDayTwo = () => {
   try {
-    const choice = JSON.parse(localStorage.getItem('terrible-teddies-consent') || 'null');
-    if (!(choice?.v === 1 && choice.analytics === false)) localStorage.setItem('terrible-teddies-funnel-door', '1');
-  } catch { /* blocked storage */ }
-  try {
-    const key = 'terrible-teddies-first-visit';
-    if (!localStorage.getItem(key)) {
-      const d = new Date();
-      const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      localStorage.setItem(key, day);
+    const first = localStorage.getItem('terrible-teddies-first-visit');
+    const y = new Date();
+    y.setDate(y.getDate() - 1);
+    if (first === dayStamp(y) && !localStorage.getItem('terrible-teddies-day2-sent')) {
+      localStorage.setItem('terrible-teddies-day2-pending', '1');
     }
   } catch { /* blocked storage */ }
+};
+const markDoorPass = () => {
+  try { localStorage.setItem('terrible-teddies-funnel-door', '1'); } catch { /* blocked storage */ }
+  try {
+    if (!localStorage.getItem('terrible-teddies-first-visit')) localStorage.setItem('terrible-teddies-first-visit', dayStamp());
+  } catch { /* blocked storage */ }
+  noteDayTwo();
 };
 
 // The door in front of the game (main.jsx mounts it between the motion
@@ -121,6 +124,7 @@ const DoorGate = ({ children }) => {
   const analyticsStarted = useRef(false);
   const [state, setState] = useState(() => {
     const answer = door.read();
+    if (answer === 'pass') noteDayTwo();
     if (answer === 'pass' && !analyticsStarted.current) {
       analyticsStarted.current = true;
       startPostHogAfterBoot();

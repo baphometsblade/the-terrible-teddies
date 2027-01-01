@@ -8,10 +8,7 @@ import { warmTheDoor } from './DoorGate';
 
 // Flag only: analytics cannot run until the door and the cookie choice.
 const markLandingEnter = () => {
-  try {
-    const choice = JSON.parse(localStorage.getItem('terrible-teddies-consent') || 'null');
-    if (!(choice?.v === 1 && choice.analytics === false)) localStorage.setItem('terrible-teddies-funnel-landing', '1');
-  } catch { /* blocked storage */ }
+  try { localStorage.setItem('terrible-teddies-funnel-landing', '1'); } catch { /* blocked storage */ }
 };
 
 const LINK = `inline-flex min-h-11 items-center underline underline-offset-4 decoration-brass-300/70 hover:decoration-brass-300 ${FOCUS_OUTLINE}`;
