@@ -76,6 +76,8 @@ describe('server reward claims migration', () => {
     const recover = latestFunction('recover_reward_claims');
     expect(recover?.file).toBe('20270101100000_reward_claim_replay.sql');
     expect(recover.body).toMatch(/reward_receipt/);
+    expect(recover.body).toMatch(/appliedRewardKeys/);
+    expect(recover.body).toMatch(/grandfathered = TRUE/);
     const receipt = latestFunction('reward_receipt');
     expect(receipt?.file).toBe('20270101100000_reward_claim_replay.sql');
     expect(receipt.body).toMatch(/claimed_at/);

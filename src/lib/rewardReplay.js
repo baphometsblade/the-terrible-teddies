@@ -31,6 +31,24 @@ export const rewardBeforeReset = (state, receipt) => {
   return String(at) < String(from);
 };
 
+/** A challenge, crawl, catch-up or nightly whose day or week has already turned. */
+export const rewardPeriodRolled = (key, now = new Date()) => {
+  const id = String(key || '');
+  if (id.startsWith('ch:')) {
+    const stamp = id.split(':')[1];
+    return Boolean(stamp) && stamp !== utcDay(now) && stamp !== utcWeekStart(now);
+  }
+  if (id.startsWith('crawl:') || id.startsWith('catch:')) {
+    const stamp = id.slice(id.indexOf(':') + 1);
+    return Boolean(stamp) && stamp !== utcWeekStart(now);
+  }
+  if (id.startsWith('night:')) {
+    const stamp = id.split(':')[2];
+    return Boolean(stamp) && stamp !== utcDay(now);
+  }
+  return false;
+};
+
 /** True when this save has already taken the claim named by `key`. */
 export const rewardAlreadyOnSave = (state, key, now = new Date()) => {
   const id = String(key || '');
@@ -114,14 +132,16 @@ export const rewardReplayDue = (state, receipt, achievements, cards, now = new D
     const id = key.slice(4);
     return unpaidAchievements(achievements, state, cards).some((row) => row.id === id);
   }
-  if (key.startsWith('ch:') || key.startsWith('crawl:') || key.startsWith('catch:')) {
-    // The recorded key and the reset stamp decide. An older save that never
-    // recorded keys is grandfathered from the claims still listed on it.
+  if (key.startsWith('ch:') || key.startsWith('crawl:') || key.startsWith('catch:') || key.startsWith('night:')) {
+    // A save that has never recorded claim keys may already hold a payout
+    // from an earlier period. Paying that replay again would double it.
+    // Once this save records its own keys, a missing key is a lost answer.
+    if (rewardPeriodRolled(key, now) && state?.rewardKeysRecorded !== true) return false;
+    if (key.startsWith('night:')) {
+      const night = Number(key.split(':')[1]);
+      return Number.isFinite(night) && (state?.dailyStreak || 0) >= night;
+    }
     return true;
-  }
-  if (key.startsWith('night:')) {
-    const night = Number(key.split(':')[1]);
-    return Number.isFinite(night) && (state?.dailyStreak || 0) >= night;
   }
   return stillEarned(state, key, cards);
 };

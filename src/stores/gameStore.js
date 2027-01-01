@@ -43,7 +43,7 @@ import { nextStarTarget, starCost, starSetReady, starringUnlocked, normalizeStar
 import { morningAfterDue, MORNING_AFTER } from '@/lib/morningAfter';
 import { LEVEL_GOALS, normalizeLevelClaims, rowClaimed, trackRow } from '@/lib/levelTrack';
 import { NO_FEATS, backdatedNotice, normalizeFeats, raiseFeats, unpaidAchievements } from '@/lib/achievementProgress';
-import { rewardAlreadyOnSave, rewardBeforeReset, rewardReplayDue } from '@/lib/rewardReplay';
+import { rewardAlreadyOnSave, rewardBeforeReset, rewardPeriodRolled, rewardReplayDue } from '@/lib/rewardReplay';
 import { forgetPendingSpecials } from '@/lib/specialCredit';
 import { catchUpFor } from '@/lib/catchUp';
 import { closedChapters, storyChapters, wellFormedChapters } from '@/lib/storyCampaign';
@@ -470,6 +470,9 @@ const initialState = {
   // Claim keys this save has already taken from a server receipt, so a replay
   // after a lost answer does not pay the same coins again.
   appliedRewardKeys: [],
+  // True once this save has recorded its own claim keys. An older save that
+  // never did may already hold a past period's payout.
+  rewardKeysRecorded: false,
   // Highest level whose level-up coin bonus this save has already taken.
   // A save from before the field is filled from its current level, so an
   // older client that paid those bonuses locally is not paid again.
@@ -644,6 +647,7 @@ export const keptThroughReset = (state, now = new Date()) => {
     // level stops a replay from paying those level-up coins again.
     levelBonusThrough: Math.max(1, Math.floor(Number(state.levelBonusThrough) || 1)),
     rewardClaimsFrom: new Date(now).toISOString(),
+    rewardKeysRecorded: state.rewardKeysRecorded === true,
     claimedChallenges: [...state.claimedChallenges],
     dailyStatsDate: state.dailyStatsDate,
     weeklyStatsDate: state.weeklyStatsDate,
@@ -721,6 +725,13 @@ export const normalizeSave = (persisted) => {
   s.appliedRewardKeys = Array.isArray(persisted?.appliedRewardKeys)
     ? persisted.appliedRewardKeys.filter((key) => typeof key === 'string' && key.length <= 80).slice(-400)
     : [];
+  // A save that already listed its keys has recorded them. One that never
+  // did stays unmarked. An explicit false survives a later write of an empty list.
+  if (persisted?.rewardKeysRecorded === true || persisted?.rewardKeysRecorded === false) {
+    s.rewardKeysRecorded = persisted.rewardKeysRecorded;
+  } else {
+    s.rewardKeysRecorded = Array.isArray(persisted?.appliedRewardKeys);
+  }
   {
     const level = Math.max(1, Math.floor(Number(s.level) || 1));
     const through = Number(persisted?.levelBonusThrough);
@@ -1325,6 +1336,16 @@ export const useGameStore = create(
           if (recovered?.paid) {
             rehydrateSave();
             if (get().ownerUserId !== owner) return recovered;
+            // An older save may already hold a past period's payout. Record
+            // those keys without paying, once the account copy lists keys.
+            if (get().rewardKeysRecorded !== true && recovered.keys === true) {
+              const keys = [...(get().appliedRewardKeys || [])];
+              for (const row of recovered.paid) {
+                const key = String(row?.key || '');
+                if (rewardPeriodRolled(key) && key && !keys.includes(key)) keys.push(key);
+              }
+              set({ appliedRewardKeys: keys.slice(-400), rewardKeysRecorded: true });
+            }
             for (const row of recovered.paid) get().applyServerReward(row);
           }
           const settled = await mod.settleAchievementsOnServer(owner);
@@ -2988,7 +3009,9 @@ export const useGameStore = create(
       // that already paid those bonuses locally is not paid again.
       // 12 keeps a stored level-bonus cursor across a reset and records
       // when that reset happened, so a later recover cannot repay it.
-      version: 12,
+      // 13 marks a save that has recorded its own claim keys, so a past
+      // period already paid on an older save is not paid again.
+      version: 13,
       // Don't persist in-flight UI state
       partialize: (state) => {
         const {

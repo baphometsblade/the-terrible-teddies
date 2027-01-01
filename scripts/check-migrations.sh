@@ -10017,6 +10017,46 @@ BEGIN
     RAISE EXCEPTION 'recover hid a paid achievement: %', v_again;
   END IF;
 
+  -- A past-period challenge on a save that never recorded claim keys is
+  -- grandfathered, not returned for a second payout. The same row on a save
+  -- that records keys stays recoverable.
+  INSERT INTO public.reward_claims (user_id, claim_key, coins, grandfathered, claimed_at)
+  VALUES (v_a, 'ch:2020-01-06:d1', 60, FALSE, '2020-01-06T12:00:00Z')
+  ON CONFLICT (user_id, claim_key) DO UPDATE
+    SET grandfathered = FALSE, coins = 60;
+  UPDATE public.player_saves
+     SET save = '{"level":2}'::jsonb
+   WHERE user_id = v_a;
+  DELETE FROM public.rate_limits WHERE user_id = v_a;
+  v_again := public.recover_reward_claims();
+  IF COALESCE((v_again->>'keys')::boolean, false) IS TRUE
+     OR EXISTS (
+       SELECT 1 FROM jsonb_array_elements(COALESCE(v_again->'paid', '[]'::jsonb)) p
+       WHERE p->>'key' = 'ch:2020-01-06:d1'
+     )
+     OR NOT EXISTS (
+       SELECT 1 FROM public.reward_claims
+       WHERE user_id = v_a AND claim_key = 'ch:2020-01-06:d1' AND grandfathered
+     ) THEN
+    RAISE EXCEPTION 'recover repaid a past challenge on a save without claim keys: %', v_again;
+  END IF;
+  UPDATE public.reward_claims
+     SET grandfathered = FALSE
+   WHERE user_id = v_a AND claim_key = 'ch:2020-01-06:d1';
+  UPDATE public.player_saves
+     SET save = '{"level":2,"appliedRewardKeys":[]}'::jsonb
+   WHERE user_id = v_a;
+  DELETE FROM public.rate_limits WHERE user_id = v_a;
+  v_again := public.recover_reward_claims();
+  IF COALESCE((v_again->>'keys')::boolean, false) IS NOT TRUE
+     OR NOT EXISTS (
+       SELECT 1 FROM jsonb_array_elements(COALESCE(v_again->'paid', '[]'::jsonb)) p
+       WHERE p->>'key' = 'ch:2020-01-06:d1'
+         AND COALESCE((p->>'coins')::integer, 0) = 60
+     ) THEN
+    RAISE EXCEPTION 'recover hid a lost past challenge on a save that records keys: %', v_again;
+  END IF;
+
   -- A claim already on the save is grandfathered and pays nothing.
   -- The durable row is what still refuses the pay after the save no longer
   -- lists the set. Checking coins alone would pass from the save field.

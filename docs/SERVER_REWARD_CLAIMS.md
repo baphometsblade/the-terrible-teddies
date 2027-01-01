@@ -50,7 +50,10 @@ held stay.
 A lost or timed-out answer is recovered by asking again. Every replay
 returns the original receipt, including `claimed_at`. The save applies that
 receipt only when the claim is not already recorded. A challenge, crawl or
-catch-up whose answer was lost still lands the next day. A reset stamps
+catch-up whose answer was lost still lands the next day, once the save has
+recorded its own claim keys. A save that never listed those keys may already
+hold that period's payout, so recover grandfathers the past-period row
+instead of paying it again. A reset stamps
 `rewardClaimsFrom` and keeps `levelBonusThrough`, so recover cannot put the
 wiped payout back and a later level-up cannot replay the old bonus.
 Sign-in runs `recover_reward_claims`, then settles achievements, level-up

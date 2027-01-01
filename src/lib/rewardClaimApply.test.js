@@ -152,7 +152,10 @@ describe('a server reward whose first answer never arrived', () => {
   });
 
   it('lands a challenge whose answer was lost and recovered the next day', () => {
-    useGameStore.setState({ coins: 10, claimedChallenges: [], appliedRewardKeys: [], rewardClaimsFrom: null });
+    useGameStore.setState({
+      coins: 10, claimedChallenges: [], appliedRewardKeys: [],
+      rewardKeysRecorded: true, rewardClaimsFrom: null,
+    });
     get().applyServerReward({
       ok: true, replay: true, key: 'ch:2026-12-31:d1', coins: 60, claimed_at: '2026-12-31T12:00:00.000Z',
     });
@@ -162,6 +165,21 @@ describe('a server reward whose first answer never arrived', () => {
       ok: true, replay: true, key: 'ch:2026-12-31:d1', coins: 60, claimed_at: '2026-12-31T12:00:00.000Z',
     });
     expect(get().coins).toBe(70);
+  });
+
+  it('does not repay a past challenge on a save that never recorded claim keys', () => {
+    useGameStore.setState({
+      coins: 10, claimedChallenges: [], appliedRewardKeys: [],
+      rewardKeysRecorded: false, rewardClaimsFrom: null,
+    });
+    get().applyServerReward({
+      ok: true, replay: true, key: 'ch:2026-12-31:d1', coins: 60, claimed_at: '2026-12-31T12:00:00.000Z',
+    });
+    expect(get().coins).toBe(10);
+    expect(normalizeSave({ coins: 10, level: 2 }).rewardKeysRecorded).toBe(false);
+    expect(normalizeSave({ coins: 10, appliedRewardKeys: [] }).rewardKeysRecorded).toBe(true);
+    expect(normalizeSave({ appliedRewardKeys: [], rewardKeysRecorded: false }).rewardKeysRecorded).toBe(false);
+    expect(useGameStore.getInitialState().rewardKeysRecorded).toBe(false);
   });
 
   it('does not restore a claim paid before the reset', () => {
@@ -210,6 +228,7 @@ describe('a server reward whose first answer never arrived', () => {
     grandfatherRewardClaims.mockResolvedValue({ ok: true });
     recoverRewardClaims.mockResolvedValue({
       ok: true,
+      keys: true,
       paid: [{ ok: true, replay: true, key: 'ach:first_win', coins: firstWin.reward }],
     });
     settleAchievementsOnServer.mockResolvedValue({ ok: true, paid: [] });

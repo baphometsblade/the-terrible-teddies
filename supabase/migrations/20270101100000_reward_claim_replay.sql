@@ -255,6 +255,27 @@ BEGIN
   IF NOT public.consume_rate_limit(v_uid, 'reward_claim', 20, 60) THEN
     RAISE EXCEPTION 'slow down' USING ERRCODE = 'PT429';
   END IF;
+  -- A save that has never recorded claim keys may already hold a past
+  -- period's challenge, crawl, catch-up or nightly. Grandfather those rows
+  -- once. A save that records keys keeps them recoverable: a missing key is
+  -- a lost answer, including the next day.
+  IF NOT (public.reward_save(v_uid) ? 'appliedRewardKeys') THEN
+    UPDATE public.reward_claims
+       SET grandfathered = TRUE
+     WHERE user_id = v_uid
+       AND grandfathered IS NOT TRUE
+       AND (
+         (claim_key LIKE 'ch:%'
+           AND split_part(claim_key, ':', 2) < pg_catalog.to_char(pg_catalog.timezone('utc', pg_catalog.now()), 'YYYY-MM-DD')
+           AND split_part(claim_key, ':', 2) IS DISTINCT FROM pg_catalog.to_char(public.reward_week_start(pg_catalog.now()), 'YYYY-MM-DD'))
+         OR (claim_key LIKE 'crawl:%'
+           AND substr(claim_key, 7) < pg_catalog.to_char(public.reward_week_start(pg_catalog.now()), 'YYYY-MM-DD'))
+         OR (claim_key LIKE 'catch:%'
+           AND substr(claim_key, 7) < pg_catalog.to_char(public.reward_week_start(pg_catalog.now()), 'YYYY-MM-DD'))
+         OR (claim_key LIKE 'night:%'
+           AND split_part(claim_key, ':', 3) < pg_catalog.to_char(pg_catalog.timezone('utc', pg_catalog.now()), 'YYYY-MM-DD'))
+       );
+  END IF;
   FOR v_row IN
     SELECT * FROM public.reward_claims
     WHERE user_id = v_uid AND grandfathered IS NOT TRUE
@@ -266,7 +287,12 @@ BEGIN
     END IF;
     v_out := v_out || pg_catalog.jsonb_build_array(public.reward_receipt(v_row));
   END LOOP;
-  RETURN pg_catalog.jsonb_build_object('ok', true, 'paid', v_out, 'now', pg_catalog.now());
+  RETURN pg_catalog.jsonb_build_object(
+    'ok', true,
+    'paid', v_out,
+    'now', pg_catalog.now(),
+    'keys', public.reward_save(v_uid) ? 'appliedRewardKeys'
+  );
 END;
 $$;
 
