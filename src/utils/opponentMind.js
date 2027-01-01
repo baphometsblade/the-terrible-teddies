@@ -13,7 +13,7 @@ import { cardWouldDoSomething } from '../components/GameBoard/turn.js';
 
 export const MIND_LINES = {
   easy: `${OPPONENT_NAME} is swinging wild. Aim was never his strong suit.`,
-  normal: `${OPPONENT_NAME} is playing the top card. He does that with people, too.`,
+  normal: `${OPPONENT_NAME} is picking his cards. He still picks the wrong fight.`,
   hard: `${OPPONENT_NAME} is reading the table. And the neckline. Mostly the neckline.`,
 };
 
@@ -78,8 +78,7 @@ const scoreCard = (card, field, enemyField, ownHp, already, sharp = false) => {
   return score;
 };
 
-const planHard = ({ deck, field, energy, maxField, enemyField, ownHp, maxHp, engine }) => {
-  const sharp = liveMind(engine);
+const planHard = ({ deck, field, energy, maxField, enemyField, ownHp, maxHp, engine, sharp = liveMind(engine) }) => {
   const plays = [];
   const left = [...deck];
   let energyLeft = energy;
@@ -152,11 +151,10 @@ const planEasy = ({ deck, field, energy, maxField, ownHp = 30, maxHp = 30 }) => 
 const liveMind = (engine) => engine == null || Number(engine) >= 5;
 
 const planNormal = (args) => {
-  // A step up from deck order: spend the turn, but still take the first
-  // affordable body when two cards score the same, so Normal stays readable.
-  const hard = planHard(args);
-  if (hard.plays.length) return hard;
-  return chooseOpponentPlays(args.deck, args.field.length, args.energy, args.maxField, args.field);
+  // Scores the turn, without Hard's trap timing. A card that would do nothing
+  // stays in the deck: falling through to the old greedy pass spent a heal
+  // into a full bar.
+  return planHard({ ...args, sharp: false });
 };
 
 /**

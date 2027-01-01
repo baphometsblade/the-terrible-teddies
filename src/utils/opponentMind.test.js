@@ -300,6 +300,7 @@ describe('orderAttackers', () => {
 describe('mindLine', () => {
   it('names the three stools, and falls back to the middle', () => {
     expect(mindLine('easy')).toMatch(/swinging wild/);
+    expect(mindLine('normal')).toMatch(/picking his cards/);
     expect(mindLine('hard')).toMatch(/reading the table/);
     expect(mindLine('nope')).toBe(mindLine('normal'));
   });
