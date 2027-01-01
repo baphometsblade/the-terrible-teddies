@@ -3,7 +3,12 @@
 // after a reset does not put wiped rewards back.
 
 import { unpaidAchievements } from './achievementProgress';
+import { bookOf } from './collectionBook';
+import { starSetReady } from './cardStars';
+import { LEVEL_TRACK } from './levelTrack';
+import { plaqueById } from './plaques';
 import { weekKeyOf } from './questReroll';
+import { storyChapters } from './storyCampaign';
 
 const utcDay = (now = new Date()) => now.toISOString().slice(0, 10);
 
@@ -50,9 +55,37 @@ export const rewardAlreadyOnSave = (state, key, now = new Date()) => {
   if (id.startsWith('quest:')) return list(state?.seasonQuest?.claimed).includes(id.slice(6));
   if (id.startsWith('crawl:')) return state?.crawlClaimedWeek === weekKeyOf(now);
   if (id.startsWith('catch:')) return state?.catchUpWeek === weekKeyOf(now);
-  if (id.startsWith('night:')) return list(state?.appliedRewardKeys).includes(id);
-  if (id.startsWith('dailyx:')) return list(state?.appliedRewardKeys).includes(id);
+  if (id.startsWith('night:') || id.startsWith('dailyx:') || id.startsWith('throw:') || id.startsWith('special:')) {
+    return list(state?.appliedRewardKeys).includes(id);
+  }
   return false;
+};
+
+const stillEarned = (state, key, cards) => {
+  if (key.startsWith('set:')) {
+    return bookOf(cards, state?.ownedCards).some((row) => row.id === key.slice(4) && row.complete);
+  }
+  if (key.startsWith('star:')) {
+    return starSetReady(cards, state?.ownedCards, state?.cardStars, key.slice(5));
+  }
+  if (key.startsWith('story:')) {
+    return storyChapters(state).some((row) => row.id === key.slice(6) && (row.ready || row.claimed));
+  }
+  if (key.startsWith('plaque:')) {
+    const plaque = plaqueById(key.slice(7));
+    return Boolean(plaque && (state?.level || 1) >= plaque.level);
+  }
+  if (key.startsWith('level:')) {
+    const mark = Number(key.slice(6));
+    const row = LEVEL_TRACK.find((item) => item.mark === mark || item.level === mark);
+    return Boolean(row && (state?.level || 1) >= row.level);
+  }
+  if (key.startsWith('bp:')) {
+    const tier = Number(key.split(':')[3]);
+    return Number.isFinite(tier) && tier >= 1;
+  }
+  if (key.startsWith('quest:')) return Boolean(state?.seasonQuest);
+  return true;
 };
 
 /**
@@ -74,10 +107,14 @@ export const rewardReplayDue = (state, receipt, achievements, cards, now = new D
     const stamp = key.split(':')[1];
     return stamp === utcDay(now) || stamp === utcWeekStart(now);
   }
-  if (key.startsWith('crawl:')) return key.slice(6) === utcWeekStart(now) || state?.crawlClaimedWeek == null;
-  if (key.startsWith('catch:')) return key.slice(6) === utcWeekStart(now) || state?.catchUpWeek == null;
-  if (key.startsWith('night:')) return key.endsWith(`:${utcDay(now)}`);
-  return true;
+  if (key.startsWith('crawl:') || key.startsWith('catch:')) {
+    return key.slice(key.indexOf(':') + 1) === utcWeekStart(now);
+  }
+  if (key.startsWith('night:')) {
+    const night = Number(key.split(':')[1]);
+    return Number.isFinite(night) && (state?.dailyStreak || 0) >= night;
+  }
+  return stillEarned(state, key, cards);
 };
 
 /** Coins a throw-down sit still owes this save. */

@@ -1309,8 +1309,11 @@ export const useGameStore = create(
             for (const row of settled.paid) get().applyServerReward(row);
           }
           await get().claimPendingLevelBonus({ localFallback: false });
+          // A nightly an older client already granted is not in appliedRewardKeys.
+          // Recover those packs from recover_reward_claims only when this save
+          // has already taken a server claim; a first-pay receipt still lands.
           const nightly = await mod.claimNightlyOnServer(owner);
-          if (mod.serverPaid(nightly)) {
+          if (mod.serverPaid(nightly) && (!nightly.replay || (get().appliedRewardKeys || []).length > 0)) {
             rehydrateSave();
             if (get().ownerUserId === owner) get().applyServerReward(nightly);
           }
@@ -2949,7 +2952,9 @@ export const useGameStore = create(
       // 8 records the party-door purse mark.
       // 9 records the server daily/morning coin purse.
       // 10 is the level track's new levels, and the counts achievements read.
-      version: 10,
+      // 11 fills levelBonusThrough from the save's level, so an older save
+      // that already paid those bonuses locally is not paid again.
+      version: 11,
       // Don't persist in-flight UI state
       partialize: (state) => {
         const {

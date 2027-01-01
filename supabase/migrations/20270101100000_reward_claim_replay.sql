@@ -10,6 +10,16 @@ ALTER TABLE public.reward_progress
   ADD COLUMN IF NOT EXISTS level_bonus_from INTEGER NOT NULL DEFAULT 1,
   ADD COLUMN IF NOT EXISTS level_bonus_paid INTEGER NOT NULL DEFAULT 0;
 
+-- An older claim_level_bonus advanced the cursor without storing the payout.
+-- Replay can name that amount from the levels the cursor already covers.
+UPDATE public.reward_progress
+   SET level_bonus_paid = (
+     SELECT COALESCE(sum(100 * g), 0)
+     FROM pg_catalog.generate_series(level_bonus_from + 1, level_bonus_through) AS g
+   )
+ WHERE level_bonus_paid = 0
+   AND level_bonus_through > level_bonus_from;
+
 CREATE OR REPLACE FUNCTION public.settle_achievements()
 RETURNS JSONB
 LANGUAGE plpgsql

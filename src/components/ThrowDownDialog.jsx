@@ -51,6 +51,7 @@ const ThrowDownDialog = ({ code, onSit, onClose }) => {
       return;
     }
     setBusy(true);
+    rememberThrowSit(owner, `pending:${clean}`);
     const receipt = await sitThrowDown(clean, owner);
     setBusy(false);
     if (useGameStore.getState().ownerUserId !== owner) return;
@@ -65,9 +66,21 @@ const ThrowDownDialog = ({ code, onSit, onClose }) => {
     }
     rehydrateSave();
     const sitCoins = throwSitCoins(receipt);
-    if (useGameStore.getState().ownerUserId === owner && sitCoins > 0 && !throwSitAlreadyPaid(owner, clean)) {
+    const saveKey = `throw:${clean}`;
+    const held = useGameStore.getState().appliedRewardKeys || [];
+    const pending = throwSitAlreadyPaid(owner, `pending:${clean}`);
+    if (
+      useGameStore.getState().ownerUserId === owner
+      && sitCoins > 0
+      && !throwSitAlreadyPaid(owner, clean)
+      && !held.includes(saveKey)
+      && (!receipt.replay || pending)
+    ) {
       rememberThrowSit(owner, clean);
       useGameStore.getState().addCoins(sitCoins);
+      useGameStore.setState((state) => ({
+        appliedRewardKeys: [...(state.appliedRewardKeys || []), saveKey].slice(-400),
+      }));
     }
     onSit({
       cards,

@@ -129,24 +129,37 @@ describe('a server reward whose first answer never arrived', () => {
       crawlClaimedWeek: null, catchUpWeek: null,
     });
     const rows = [
-      { ok: true, replay: true, key: `ch:${day}:d1`, coins: 60 },
-      { ok: true, replay: true, key: 'bp:1:free:1', coins: 100 },
-      { ok: true, replay: true, key: 'set:common', coins: 250 },
-      { ok: true, replay: true, key: 'star:common', coins: 300, packs: 1 },
-      { ok: true, replay: true, key: 'plaque:plaque_10', coins: 200 },
-      { ok: true, replay: true, key: 'story:story_first_round', coins: 150 },
-      { ok: true, replay: true, key: `crawl:${day}`, coins: 250, packs: 1 },
-      { ok: true, replay: true, key: `catch:${day}`, coins: 150, packs: 1 },
-      { ok: true, replay: true, key: `night:3:${day}`, packs: 1 },
+      { ok: true, replay: false, key: `ch:${day}:d1`, coins: 60 },
+      { ok: true, replay: false, key: 'bp:1:free:1', coins: 100 },
+      { ok: true, replay: false, key: 'set:common', coins: 250 },
+      { ok: true, replay: false, key: 'star:common', coins: 300, packs: 1 },
+      { ok: true, replay: false, key: 'plaque:plaque_10', coins: 200 },
+      { ok: true, replay: false, key: 'story:story_first_round', coins: 150 },
+      { ok: true, replay: false, key: `crawl:${day}`, coins: 250, packs: 1 },
+      { ok: true, replay: false, key: `catch:${day}`, coins: 150, packs: 1 },
+      { ok: true, replay: false, key: `night:3:${day}`, packs: 1 },
     ];
     for (const row of rows) get().applyServerReward(row);
+    expect(get().coins).toBe(60 + 100 + 250 + 300 + 200 + 150 + 250 + 150);
+    expect(get().cardPacks).toBe(4);
     const coins = get().coins;
     const packs = get().cardPacks;
-    for (const row of rows) get().applyServerReward(row);
+    for (const row of rows) get().applyServerReward({ ...row, replay: true });
     expect(get().coins).toBe(coins);
     expect(get().cardPacks).toBe(packs);
     expect(get().claimedChallenges).toContain('d1');
     expect(get().claimedSets).toContain('common');
+  });
+
+  it('does not restore a set or an old crawl after a reset', () => {
+    useGameStore.setState({
+      coins: 10, claimedSets: [], crawlClaimedWeek: null, catchUpWeek: null,
+      ownedCards: [], appliedRewardKeys: [], resetCount: 1, level: 1,
+    });
+    get().applyServerReward({ ok: true, replay: true, key: 'set:common', coins: 250 });
+    get().applyServerReward({ ok: true, replay: true, key: 'crawl:2020-01-06', coins: 250, packs: 1 });
+    expect(get().coins).toBe(10);
+    expect(get().claimedSets).not.toContain('common');
   });
 
   it('recovers paid claims on sign-in and ignores a later replay', async () => {
@@ -154,17 +167,17 @@ describe('a server reward whose first answer never arrived', () => {
     grandfatherRewardClaims.mockResolvedValue({ ok: true });
     recoverRewardClaims.mockResolvedValue({
       ok: true,
-      paid: [{ ok: true, replay: true, key: 'set:common', coins: 250 }],
+      paid: [{ ok: true, replay: true, key: 'ach:first_win', coins: firstWin.reward }],
     });
     settleAchievementsOnServer.mockResolvedValue({ ok: true, paid: [] });
     claimLevelBonusOnServer.mockResolvedValue({ ok: true, replay: true, coins: 0, level: 1 });
     claimNightlyOnServer.mockResolvedValue({ ok: false, reason: 'short' });
-    useGameStore.setState({ coins: 10, claimedSets: [], appliedRewardKeys: [] });
+    useGameStore.setState({ coins: 10, totalWins: 1, completedAchievements: [], appliedRewardKeys: [] });
     await get().recoverServerRewards();
-    expect(get().coins).toBe(260);
-    expect(get().claimedSets).toContain('common');
+    expect(get().coins).toBe(10 + firstWin.reward);
+    expect(get().completedAchievements).toContain('first_win');
     await get().recoverServerRewards();
-    expect(get().coins).toBe(260);
+    expect(get().coins).toBe(10 + firstWin.reward);
   });
 });
 

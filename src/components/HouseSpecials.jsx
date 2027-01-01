@@ -68,12 +68,6 @@ const HouseSpecials = () => {
       }
       setFailed(false);
       setBoard(next);
-      if (!next?.rows) return;
-      rehydrateSave();
-      if (!stillOwner(owner)) return;
-      next.rows.forEach((row) => {
-        if (row.claimed) creditOnce(owner, `${next.week}:${row.id}`, row.coins);
-      });
     });
     hostTurn = hostTurn.then(async () => {
       const pay = await collectThrowHostPay(owner);
