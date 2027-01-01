@@ -463,6 +463,10 @@ const initialState = {
   // Claim keys this save has already taken from a server receipt, so a replay
   // after a lost answer does not pay the same coins again.
   appliedRewardKeys: [],
+  // Highest level whose level-up coin bonus this save has already taken.
+  // A save from before the field is filled from its current level, so an
+  // older client that paid those bonuses locally is not paid again.
+  levelBonusThrough: 1,
   claimedLevelRewards: [],
   claimedPlaques: [],
   // The same claims again, under a name the account keeps as it was sent
@@ -704,6 +708,13 @@ export const normalizeSave = (persisted) => {
   s.appliedRewardKeys = Array.isArray(persisted?.appliedRewardKeys)
     ? persisted.appliedRewardKeys.filter((key) => typeof key === 'string' && key.length <= 80).slice(-80)
     : [];
+  {
+    const level = Math.max(1, Math.floor(Number(s.level) || 1));
+    const through = Number(persisted?.levelBonusThrough);
+    s.levelBonusThrough = Number.isFinite(through)
+      ? Math.min(level, Math.max(1, Math.floor(through)))
+      : level;
+  }
   s.claimedLevelRewards = normalizeLevelClaims(persisted?.claimedLevelRewards);
   s.claimedPlaques = nailedUp(persisted?.claimedPlaques, persisted?.nailedPlaques);
   s.nailedPlaques = [...s.claimedPlaques];
@@ -1091,29 +1102,11 @@ export const useGameStore = create(
           level: newLevel,
           seasonXP: state.seasonXP + amount,
           coins: state.coins + (signedIn ? 0 : bonusCoins),
+          ...(!signedIn && levelsGained > 0 ? { levelBonusThrough: newLevel } : {}),
           ...(levelUp ? { pendingLevelUps: [...s.pendingLevelUps, levelUp] } : {}),
         }));
         if (signedIn && bonusCoins > 0) {
-          const owner = state.ownerUserId;
-          import('@/lib/rewardClaimClient').then(async (mod) => {
-            let receipt = await mod.claimLevelBonusOnServer(owner);
-            const { rehydrateSave } = await import('@/lib/saveBinding');
-            rehydrateSave();
-            if (get().ownerUserId !== owner) return;
-            for (let attempt = 0; receipt?.reason === 'pending' && attempt < 8; attempt += 1) {
-              // Sign-in grandfathering marks levels already reached. Calling it
-              // after this level-up would mark the new bonus paid without coins.
-              await new Promise((resolve) => setTimeout(resolve, 500));
-              receipt = await mod.claimLevelBonusOnServer(owner);
-              rehydrateSave();
-              if (get().ownerUserId !== owner) return;
-            }
-            if (mod.serverPaid(receipt) && !receipt.replay && !receipt.grandfathered) {
-              get().addCoins(receipt.coins || 0);
-            } else if (mod.serverUnavailable(receipt)) {
-              get().addCoins(bonusCoins);
-            }
-          });
+          get().claimPendingLevelBonus();
         }
         // One event per level reached, so a jump of two still counts both.
         for (let lvl = state.level + 1; lvl <= newLevel; lvl++) analytics.trackLevelUp(lvl);
@@ -1164,6 +1157,12 @@ export const useGameStore = create(
         const state = get();
         const key = String(receipt.key || '');
         const week = weekKeyOf(new Date());
+        // An achievement stays on the save for good. appliedRewardKeys is
+        // capped, so a later settle that returns the replay must not pay it
+        // again once the id is already on completedAchievements.
+        if (key.startsWith('ach:') && state.completedAchievements.includes(key.slice(4))) {
+          return receipt;
+        }
         const already = (
           (key.startsWith('ach:') && (state.appliedRewardKeys || []).includes(key))
           || (key.startsWith('ch:') && state.claimedChallenges.includes(key.split(':')[2]))
@@ -1254,6 +1253,57 @@ export const useGameStore = create(
           set((s) => ({ appliedRewardKeys: [...(s.appliedRewardKeys || []), key].slice(-80) }));
         }
         return receipt;
+      },
+
+      // Credit every level-up bonus this save has not taken yet. A replay
+      // after a lost answer still names the level the server paid through,
+      // so the coins land once and a later claim pays nothing more.
+      applyLevelBonusReceipt: (receipt) => {
+        if (!receipt || receipt.ok !== true) return receipt;
+        const state = get();
+        const through = Math.max(1, Math.floor(Number(state.levelBonusThrough) || 1));
+        const reached = Math.min(
+          Math.max(1, Math.floor(Number(state.level) || 1)),
+          Math.max(through, Math.floor(Number(receipt.level) || state.level || 1)),
+        );
+        if (receipt.grandfathered) {
+          set({ levelBonusThrough: Math.max(through, reached) });
+          return receipt;
+        }
+        let coins = 0;
+        for (let level = through + 1; level <= reached; level += 1) coins += 100 * level;
+        if (coins) get().addCoins(coins);
+        set({ levelBonusThrough: Math.max(through, reached) });
+        return receipt;
+      },
+
+      claimPendingLevelBonus: () => {
+        const owner = get().ownerUserId;
+        if (!owner || !hasAuthSession()) return Promise.resolve(null);
+        return import('@/lib/rewardClaimClient').then(async (mod) => {
+          let receipt = await mod.claimLevelBonusOnServer(owner);
+          const { rehydrateSave } = await import('@/lib/saveBinding');
+          rehydrateSave();
+          if (get().ownerUserId !== owner) return receipt;
+          for (let attempt = 0; (receipt?.reason === 'pending' || receipt?.failed) && attempt < 8; attempt += 1) {
+            // Sign-in grandfathering marks levels already reached. Calling it
+            // after this level-up would mark the new bonus paid without coins.
+            await new Promise((resolve) => setTimeout(resolve, 500));
+            receipt = await mod.claimLevelBonusOnServer(owner);
+            rehydrateSave();
+            if (get().ownerUserId !== owner) return receipt;
+          }
+          if (mod.serverPaid(receipt)) return get().applyLevelBonusReceipt(receipt);
+          if (mod.serverUnavailable(receipt)) {
+            const state = get();
+            const through = Math.max(1, Math.floor(Number(state.levelBonusThrough) || 1));
+            let coins = 0;
+            for (let level = through + 1; level <= state.level; level += 1) coins += 100 * level;
+            if (coins) get().addCoins(coins);
+            set({ levelBonusThrough: Math.max(through, state.level) });
+          }
+          return receipt;
+        });
       },
       spendCoins: (amount) => {
         const state = get();

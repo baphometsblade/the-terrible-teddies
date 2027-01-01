@@ -9664,6 +9664,16 @@ BEGIN
   IF (SELECT coins FROM public.players WHERE user_id = v_a) <> v_packs THEN
     RAISE EXCEPTION 'a second achievement settle paid again: %', v_again;
   END IF;
+  -- The first answer may never have reached the page. The replay still has
+  -- to name the claim, or the save never takes the coins.
+  IF NOT EXISTS (
+    SELECT 1 FROM jsonb_array_elements(COALESCE(v_again->'paid', '[]'::jsonb)) p
+    WHERE p->>'id' = 'first_win'
+      AND COALESCE((p->>'replay')::boolean, false) IS TRUE
+      AND COALESCE((p->>'coins')::integer, 0) > 0
+  ) THEN
+    RAISE EXCEPTION 'a settled achievement was missing from the replay: %', v_again;
+  END IF;
   IF v_packs <= v_coins THEN
     RAISE EXCEPTION 'the first win achievement did not move coins';
   END IF;

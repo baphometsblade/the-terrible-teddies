@@ -752,6 +752,7 @@ function AppScreens() {
         if (!receipt?.paid) return;
         for (const row of receipt.paid) useGameStore.getState().applyServerReward(row);
       });
+      useGameStore.getState().claimPendingLevelBonus();
     };
     // A session that has changed again (or ended) before the chunk arrived is
     // left to the effect run that replaced it.
