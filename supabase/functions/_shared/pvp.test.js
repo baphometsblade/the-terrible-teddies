@@ -342,6 +342,16 @@ describe('the clock\'s sweep', () => {
     expect(ended[0].intent).toEqual({ type: 'timeout' });
   });
 
+  it('does not spend a live turn when the due list is ahead of this clock', async () => {
+    const live = loaded({ deadline: new Date(NOW + 30_000).toISOString() }, NOW);
+    script({ ids: [MATCH], matches: { [MATCH]: live } });
+    fake.world.answers.pvp_presence = { ok: true, extended: false };
+    const swept = await pvp.handleTimeout(NOW);
+    expect(swept).toMatchObject({ ok: true, due: 1, finished: 0, errors: 0 });
+    expect(callsTo('pvp_commit').map((call) => call.args.p_body.intent)).toEqual([]);
+    expect(callsTo('pvp_commit').some((call) => call.args.p_body.intent?.type === 'end')).toBe(false);
+  });
+
   it('ends a match whose second seat has gone without throwing', async () => {
     const one = due('one');
     one.players = [one.players[1]];
@@ -351,6 +361,41 @@ describe('the clock\'s sweep', () => {
     const [commit] = callsTo('pvp_commit');
     expect(commit.args.p_body.views.map((row) => row.user_id)).toEqual([B]);
     expect(fake.world.reported).toEqual([]);
+  });
+});
+
+describe('giving a stool up', () => {
+  it('lets a closing page leave a waiting stool only', async () => {
+    fake.world.answers.pvp_leave_queue = { ok: true };
+    expect(await pvp.handleQueue(A, { op: 'leave' })).toEqual({ ok: true });
+    expect(callsTo('pvp_leave_queue')).toHaveLength(1);
+    expect(callsTo('pvp_give_up_stool')).toEqual([]);
+  });
+
+  it('stands up from a claimed stool when the player asked to cancel', async () => {
+    fake.world.answers.pvp_give_up_stool = { ok: true, status: 'left' };
+    expect(await pvp.handleQueue(A, { op: 'leave', giveUp: true })).toEqual({ ok: true, status: 'left' });
+    expect(callsTo('pvp_give_up_stool')).toEqual([{ name: 'pvp_give_up_stool', args: { p_uid: A } }]);
+    fake.world.calls = [];
+    fake.world.answers.pvp_give_up_stool = { ok: true, status: 'left' };
+    expect(await pvp.handleQueue(A, { op: 'leave', giveUp: true, enqueuedAt: '2027-01-01T00:00:00Z' })).toEqual({ ok: true, status: 'left' });
+    expect(callsTo('pvp_give_up_stool')[0].args).toEqual({ p_uid: A, p_since: '2027-01-01T00:00:00Z' });
+    expect(callsTo('pvp_leave_queue')).toEqual([]);
+  });
+
+  it('shows the match when the cancel arrived after it opened', async () => {
+    fake.world.answers.pvp_give_up_stool = { ok: true, status: 'active', match_id: MATCH };
+    fake.world.answers.pvp_load = () => loaded();
+    const answer = await pvp.handleQueue(A, { op: 'leave', giveUp: true });
+    expect(answer.ok).toBe(true);
+    expect(answer.view?.matchId).toBe(MATCH);
+  });
+
+  it('falls back to the older leave where the new function is not migrated in yet', async () => {
+    fake.world.answers.pvp_give_up_stool = failure('Could not find the function public.pvp_give_up_stool', 'PGRST202', 404);
+    fake.world.answers.pvp_leave_queue = { ok: true };
+    expect(await pvp.handleQueue(A, { op: 'leave', giveUp: true })).toEqual({ ok: true });
+    expect(callsTo('pvp_leave_queue')).toHaveLength(1);
   });
 });
 
@@ -394,6 +439,15 @@ describe('accepting an invite', () => {
     fake.world.answers.pvp_invite_fill = { ok: true };
     fake.world.answers.pvp_load = () => loaded();
   };
+
+  it('refuses a host deck that is no longer legal, and opens nothing', async () => {
+    script({ ok: true, match_id: MATCH, spent: true });
+    fake.world.answers.pvp_invite_get = { ...invite, deck: [1, 2, 3, 4, 5, 6, 7, 8, 9, 999] };
+    const answer = await pvp.handleInvite(A, accept);
+    expect(answer).toMatchObject({ ok: false, error: 'deck' });
+    expect(answer.message).toMatch(/no longer legal/);
+    expect(callsTo('pvp_open_direct')).toEqual([]);
+  });
 
   it('seats the host first and names the invite, so the opening can spend it', async () => {
     script({ ok: true, match_id: MATCH, spent: true });

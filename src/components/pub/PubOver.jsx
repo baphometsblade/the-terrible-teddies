@@ -26,7 +26,7 @@ const Tally = ({ label, value, tone = 'text-white' }) => (
  * and is left out when the match was not settled. The rating under it is asked
  * for again afterwards, never added up here.
  */
-export default function PubOver({ view, paid, rating, notice, onAgain, onLeave, onReplay }) {
+export default function PubOver({ view, paid, rating, notice, onAgain, onLeave, onReplay, againLabel }) {
   const won = !!view.youWon;
   const card = bestBear(view.mvp);
   const settled = view.yourDelta !== null && view.yourDelta !== undefined;
@@ -86,7 +86,7 @@ export default function PubOver({ view, paid, rating, notice, onAgain, onLeave, 
           <button type="button" onClick={onLeave} className={`${BTN} btn-brass px-2 min-[360px]:col-span-2 sm:col-span-1`}>{OVER.back}</button>
           <button type="button" onKeyDown={ignoreKeyRepeat} onClick={onAgain} className={`${BTN} btn-glass px-2 min-[360px]:col-span-2 sm:col-span-1`}>
             <Armchair aria-hidden="true" className="h-5 w-5" strokeWidth={2.2} />
-            {OVER.again}
+            {againLabel || OVER.again}
           </button>
           {view.matchId && (
             <button type="button" onClick={onReplay} className={`${BTN} btn-glass text-sm`}>

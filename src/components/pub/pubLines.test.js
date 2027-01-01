@@ -47,7 +47,7 @@ describe('every line fits its slot', () => {
 
   // Two lines of 13px between the clock and the button on a 320px phone.
   it('on the strip across the felt', () => {
-    fits([TABLE.away, TABLE.offline, TABLE.slow, TABLE.asking, TABLE.unsent, TABLE.signedOut, TABLE.stale, TABLE.outOfTurn, TABLE.waiting], 72);
+    fits([TABLE.away, TABLE.selfAway, TABLE.offline, TABLE.slow, TABLE.asking, TABLE.unsent, TABLE.signedOut, TABLE.stale, TABLE.outOfTurn, TABLE.waiting], 72);
     fits(THEIR_TURN, 56);
     for (const canPlay of [true, false]) {
       for (const canSwing of [true, false]) fits([promptFor({ canPlay, canSwing })], 44);
@@ -69,7 +69,7 @@ describe('every line fits its slot', () => {
   });
 
   it('on a button', () => {
-    fits([LOBBY.join, INVITE.friend, INVITE.gang, OVER.back, OVER.again, OVER.slip, OVER.replay, FORFEIT.stay, swapLabel(5)], 18);
+    fits([LOBBY.join, INVITE.friend, INVITE.gang, OVER.back, OVER.again, OVER.challenge, OVER.slip, OVER.replay, FORFEIT.stay, swapLabel(5)], 18);
     fits([FORFEIT.go, MULLIGAN.costly], 24);
   });
 
