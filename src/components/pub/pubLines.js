@@ -52,6 +52,7 @@ export const INVITE = Object.freeze({
   gang: 'Gang challenge',
   ready: 'Send this to one person. It seats one.',
   stay: 'Wait here. The table opens the moment they sit, and the clock starts with or without you. The invite lasts half an hour.',
+  expired: 'That invite has run out. Make another if you still want a table.',
   aside: 'One stool, one backside.',
   share: 'There is a stool next to mine in Terrible Teddies. Bring a deck.',
   shareTitle: 'Pub Brawl',

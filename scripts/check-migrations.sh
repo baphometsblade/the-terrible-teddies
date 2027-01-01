@@ -9206,6 +9206,42 @@ DELETE FROM auth.users WHERE id IN ('$BR_A', '$BR_B');
 SQL
 echo "    ok   a join sent during an invite's opening waited and found the match"
 
+# A cancel that looked while the stool was waiting, and locked it after a claim.
+# It has to stand the claimed stool up, not answer left and leave the claim.
+"${PSQL[@]}" <<SQL
+INSERT INTO auth.users (id) VALUES ('$BR_A'), ('$BR_B') ON CONFLICT DO NOTHING;
+DELETE FROM public.pvp_queue;
+INSERT INTO public.pvp_queue (user_id, deck, rating, display_name, status, seen_at)
+VALUES
+  ('$BR_A', ARRAY[1,2,3,4,5,6,7,8,9,10], 1000, 'Host A', 'waiting', now()),
+  ('$BR_B', ARRAY[1,2,3,4,5,6,7,8,9,10], 1000, 'Host B', 'waiting', now());
+SQL
+"${PSQL[@]}" >/dev/null <<SQL &
+SET application_name = 'stool-claim-holder';
+BEGIN;
+SELECT 1 FROM public.pvp_queue WHERE user_id = '$BR_A' FOR UPDATE;
+SELECT pg_sleep(4);
+UPDATE public.pvp_queue
+SET status = 'claimed', claim_token = 'b7b70000-0000-4000-8000-0000000000c1', claimed_at = now()
+WHERE user_id IN ('$BR_A', '$BR_B');
+COMMIT;
+SQL
+CLAIM_HOLDER=$!
+wait_for_holder stool-claim-holder || { wait "$CLAIM_HOLDER" || true; exit 1; }
+CLAIM_RACE=$(timed_psql "SELECT public.pvp_give_up_stool('$BR_A')->>'status';")
+wait "$CLAIM_HOLDER"
+CLAIM_A=$("${PSQL[@]}" -tA -c "SELECT status FROM public.pvp_queue WHERE user_id = '$BR_A';")
+CLAIM_B=$("${PSQL[@]}" -tA -c "SELECT status FROM public.pvp_queue WHERE user_id = '$BR_B';")
+if [ "${CLAIM_RACE#*|}" != "left" ] || [ "$CLAIM_A" != "left" ] || [ "$CLAIM_B" != "waiting" ]; then
+  echo "    FAIL a cancel that met a claim answered ${CLAIM_RACE#*|} and left stools $CLAIM_A / $CLAIM_B" >&2
+  exit 1
+fi
+"${PSQL[@]}" <<SQL
+DELETE FROM public.pvp_queue WHERE user_id IN ('$BR_A', '$BR_B');
+DELETE FROM auth.users WHERE id IN ('$BR_A', '$BR_B');
+SQL
+echo "    ok   a cancel that locked a newly claimed stool stood it up"
+
 echo "==> House Specials and throw-downs pay from the server, once"
 "${PSQL[@]}" <<'SQL'
 DO $$

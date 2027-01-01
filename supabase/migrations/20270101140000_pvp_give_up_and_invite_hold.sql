@@ -72,6 +72,55 @@ BEGIN
     WHERE user_id IN (p_uid, COALESCE(v_rival, p_uid))
     ORDER BY user_id
     FOR UPDATE;
+  ELSE
+    PERFORM 1 FROM public.pvp_queue WHERE user_id = p_uid FOR UPDATE;
+  END IF;
+
+  -- Read again under the lock. A claim can land between the first look and
+  -- this lock; answering from the first look would say left and leave the
+  -- stool claimed, and the match could still open.
+  SELECT status, claim_token, match_id, enqueued_at
+    INTO v_status, v_token, v_match, v_since
+  FROM public.pvp_queue
+  WHERE user_id = p_uid;
+  IF NOT FOUND THEN
+    RETURN pg_catalog.jsonb_build_object('ok', true, 'status', 'empty');
+  END IF;
+  IF p_since IS NOT NULL AND v_since IS DISTINCT FROM p_since THEN
+    RETURN pg_catalog.jsonb_build_object('ok', true, 'status', v_status, 'match_id', v_match);
+  END IF;
+  v_busy := public.pvp_busy(p_uid);
+  IF v_busy IS NOT NULL THEN
+    RETURN pg_catalog.jsonb_build_object('ok', true, 'status', 'active', 'match_id', v_busy);
+  END IF;
+
+  -- The first look saw a waiting stool, and the lock found it claimed. Take
+  -- the pair in player-id order. If this seat already holds the higher row
+  -- and the rival's row is busy, answer claimed rather than wait into a
+  -- deadlock: the caller looks again, and this cancel has not stood up.
+  IF v_status = 'claimed' AND v_token IS NOT NULL AND v_rival IS NULL THEN
+    SELECT user_id INTO v_rival
+    FROM public.pvp_queue
+    WHERE claim_token = v_token AND user_id <> p_uid;
+    IF v_rival IS NOT NULL AND p_uid < v_rival THEN
+      PERFORM public.pvp_lock_players(p_uid, v_rival);
+      v_busy := public.pvp_busy(p_uid);
+      IF v_busy IS NOT NULL THEN
+        RETURN pg_catalog.jsonb_build_object('ok', true, 'status', 'active', 'match_id', v_busy);
+      END IF;
+      PERFORM 1 FROM public.pvp_queue WHERE user_id = v_rival FOR UPDATE;
+    ELSIF v_rival IS NOT NULL THEN
+      BEGIN
+        PERFORM 1 FROM public.pvp_queue WHERE user_id = v_rival FOR UPDATE NOWAIT;
+      EXCEPTION WHEN lock_not_available THEN
+        RETURN pg_catalog.jsonb_build_object('ok', true, 'status', 'claimed', 'match_id', v_match);
+      END;
+      PERFORM public.pvp_lock_players(p_uid, v_rival);
+      v_busy := public.pvp_busy(p_uid);
+      IF v_busy IS NOT NULL THEN
+        RETURN pg_catalog.jsonb_build_object('ok', true, 'status', 'active', 'match_id', v_busy);
+      END IF;
+    END IF;
     SELECT status, claim_token, match_id, enqueued_at
       INTO v_status, v_token, v_match, v_since
     FROM public.pvp_queue
@@ -79,14 +128,19 @@ BEGIN
     IF p_since IS NOT NULL AND v_since IS DISTINCT FROM p_since THEN
       RETURN pg_catalog.jsonb_build_object('ok', true, 'status', v_status, 'match_id', v_match);
     END IF;
-  ELSE
-    PERFORM 1 FROM public.pvp_queue WHERE user_id = p_uid FOR UPDATE;
   END IF;
 
   IF v_status = 'waiting' THEN
     UPDATE public.pvp_queue
     SET status = 'left', claim_token = NULL, claimed_at = NULL
     WHERE user_id = p_uid AND status = 'waiting';
+    IF NOT FOUND THEN
+      SELECT status, match_id INTO v_status, v_match
+      FROM public.pvp_queue WHERE user_id = p_uid;
+      RETURN pg_catalog.jsonb_build_object(
+        'ok', true, 'status', COALESCE(v_status, 'empty'), 'match_id', v_match
+      );
+    END IF;
     RETURN pg_catalog.jsonb_build_object('ok', true, 'status', 'left');
   END IF;
 

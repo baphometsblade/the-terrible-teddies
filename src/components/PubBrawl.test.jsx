@@ -62,6 +62,7 @@ import { cardsFor } from '@/lib/pvp/decks';
 import { GIVE_UP_MS } from '@/lib/pvp/client';
 import { applyIntent, createMatch, matchRules, projectFor } from '@/lib/combat/engine';
 import PubBrawl from './PubBrawl';
+import { INVITE_TTL_MS } from '@/lib/pvp/timing';
 import { INVITE, QUEUE_LOST, QUEUE_STUCK, TABLE } from './pub/pubLines';
 
 const DECK = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -348,6 +349,21 @@ describe('PubBrawl layout', () => {
     expect(stage()).toBe('lobby');
   });
 
+  it('stays on the stool when a cancel finds it claimed', async () => {
+    net.answer = (fn, body) => {
+      if (body.op === 'leave') return { ok: true, status: 'claimed' };
+      if (body.op === 'status') return { ok: true, status: 'claimed', waitMs: 0, rating: 1000 };
+      if (body.op === 'join') return { ok: true, status: 'waiting', waitMs: 0, rating: 1000, enqueued_at: '2027-01-01T00:00:00Z' };
+      return null;
+    };
+    await draw();
+    await press('Take a stool');
+    expect(stage()).toBe('queue');
+    await press('Leave the queue');
+    expect(stage()).toBe('queue');
+    expect(host.textContent).toContain(QUEUE_STUCK);
+  });
+
   it('keeps looking for an invite even while the socket is up', async () => {
     vi.useFakeTimers();
     try {
@@ -456,6 +472,21 @@ describe('PubBrawl layout', () => {
     net.copied = false;
     await press('Copy link');
     expect(host.textContent).toContain(INVITE.shown);
+  });
+
+  it('takes an invite down when its half hour is up', async () => {
+    vi.useFakeTimers();
+    try {
+      net.answer = (fn, { op }) => (op === 'create' ? { ok: true, code: CODE, kind: 'friend' } : { ok: true, status: 'empty' });
+      await draw();
+      await press('Friend challenge');
+      expect(host.querySelector('[data-pub-invite]')).not.toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(INVITE_TTL_MS); });
+      expect(host.querySelector('[data-pub-invite]')).toBeNull();
+      expect(host.textContent).toContain(INVITE.expired);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('takes a whole link in the code box, says whose table it is and sits down', async () => {

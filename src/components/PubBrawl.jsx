@@ -6,7 +6,7 @@ import {
   GIVE_UP_MS, LIVE_POLL_MS, leaveOnTheWayOut, newActionId, pollDelay, pvpPost, watchViews,
 } from '@/lib/pvp/client';
 import { cardsFor, knownDeck } from '@/lib/pvp/decks';
-import { QUEUE_POLL_MS } from '@/lib/pvp/timing';
+import { INVITE_TTL_MS, QUEUE_POLL_MS } from '@/lib/pvp/timing';
 import { dropPubSeat, hasPubSeat, holdPubSeat } from '@/lib/pubSeat';
 import { collectiblePool, isCardAvailable, refreshPackSeasons } from '@/lib/seasons';
 import { cardsFromIds, toGhostId } from '@/lib/social/ghostDeck';
@@ -72,6 +72,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   const [arrived, setArrived] = useState(!!initialCode);
   const [host, setHost] = useState(null);
   const [invite, setInvite] = useState('');
+  const [inviteBorn, setInviteBorn] = useState(0);
   const [terms, setTerms] = useState({ rule: '', deck: '' });
   const [linkNote, setLinkNote] = useState('');
   // One line at a time, beside the control it answers.
@@ -172,6 +173,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       setNote({ where: '', text: '' });
       setPaid(null);
       setInvite('');
+      setInviteBorn(0);
       setLinkNote('');
       // An invite's match did not come from the queue, and a stool still held
       // there would be dealt a stranger as this one ends. The bar stands both
@@ -506,6 +508,23 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     else say('join', result?.message || QUEUE_FALLBACK);
   });
 
+  // A cancel that lost a race can answer claimed, or a match. Stay on the
+  // stool, or sit at the table, rather than walking off a place still held.
+  const heldAfterLeave = async (result) => {
+    if (result?.view && keep(result.view)) return true;
+    if (!result?.ok || !seated(result)) return false;
+    const status = await patiently(pvpPost('pvp-queue', { op: 'status' }));
+    if (status?.view && keep(status.view)) return true;
+    if (status?.ok && seated(status)) {
+      setSince(Date.now() - (Number(status.waitMs) || 0));
+      setQueue(status);
+      queueRef.current = status;
+      say('join', QUEUE_STUCK);
+      return true;
+    }
+    return false;
+  };
+
   const leaveQueue = async () => {
     const since = queueRef.current?.enqueued_at;
     walkedOff.current += 1;
@@ -516,7 +535,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       op: 'leave', giveUp: true, enqueuedAt: since,
     }));
     const result = await leaveSent.current;
-    if (result?.view && keep(result.view)) return;
+    if (await heldAfterLeave(result)) return;
     if (!lost(result)) return;
     unsure.current = true;
     say('join', QUEUE_STUCK);
@@ -577,6 +596,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     if (result?.code) {
       deckRef.current.invite = deck?.cards || null;
       setInvite(result.code);
+      setInviteBorn(Date.now());
       setTerms({ rule: houseRuleById(rule).label, deck: deck.name });
       setLinkNote('');
     } else say('invite', createNotice(result));
@@ -684,6 +704,26 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     };
   }, []);
 
+  // The link stops seating anyone at half an hour. The host should not keep
+  // offering it after that.
+  useEffect(() => {
+    if (!invite || !inviteBorn) return undefined;
+    const left = INVITE_TTL_MS - (Date.now() - inviteBorn);
+    const expire = () => {
+      setInvite('');
+      setInviteBorn(0);
+      deckRef.current.invite = null;
+      setLinkNote('');
+      setNote({ where: 'invite', text: INVITE.expired });
+    };
+    if (left <= 0) {
+      expire();
+      return undefined;
+    }
+    const timer = setTimeout(expire, left);
+    return () => clearTimeout(timer);
+  }, [invite, inviteBorn]);
+
   // Somebody sat down. The ladder may be open over the queue (a ping's tap), and
   // a fight started there would walk out on this one.
   useEffect(() => {
@@ -717,8 +757,8 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       }
       const leave = () => pvpPost('pvp-queue', {
         op: 'leave', giveUp: true, enqueuedAt: queueRef.current?.enqueued_at,
-      }).then((result) => {
-        if (result?.view && keep(result.view)) return;
+      }).then(async (result) => {
+        if (await heldAfterLeave(result)) return;
         queueRef.current = null;
         onLeave?.();
       });
@@ -815,7 +855,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
           waiting={queue.waiting}
           face={face}
           busy={busy}
-          notice={offline ? TABLE.offline : lag('ghost')}
+          notice={offline ? TABLE.offline : (lag('ghost') || lag('join'))}
           onGhost={ghost}
           onLeave={leaveQueue}
         />

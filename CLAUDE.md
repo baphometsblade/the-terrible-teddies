@@ -2283,8 +2283,9 @@ migration (`cors` in `pvp.ts` lets the browser remember its preflight for ten
 minutes, because one that is quitting sends the leave only if it need not ask); nothing is sent about a match, which a reload comes back to, and a late
 leave touches only a `waiting` stool. An explicit cancel (`giveUp`, from
 "Leave the queue" or walking out of the pub) calls `pvp_give_up_stool`
-(`20270101140000`): a claimed pair is released and the rival keeps their wait,
-and a match that opened first is returned. Sitting down to an invite gives up both
+(`20270101140000`): the stool is read again under its lock, a claimed pair is
+released and the rival keeps their wait, and a match that opened first is
+returned. Sitting down to an invite gives up both
 players' stools (`20261228130100`, and the client asks for its own on a database
 without it), or the friend's match would end in a stranger's.
 
