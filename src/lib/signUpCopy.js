@@ -22,3 +22,8 @@ export const SIGN_UP_SENT = Object.freeze({
 // and the hand on a 320px phone. signUpCopy.test.js holds it to a line
 // (about 35 characters there) past the 213 of the copy it replaced.
 export const SIGN_UP_SENT_MAX = 248;
+
+// A confirmation link signs in the browser that opened it. A hand played on
+// another device stays on that device until the player signs in there.
+export const SIGN_UP_ELSEWHERE =
+  'A hand played here stays on this device if the link opens elsewhere.';

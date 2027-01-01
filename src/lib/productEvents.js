@@ -1,5 +1,5 @@
 import { supabase } from '@/utils/supabaseClient';
-import { hasAnalyticsConsent } from './consent.js';
+import { hasAnalyticsConsent, readConsent } from './consent.js';
 import { useGameStore } from '@/stores/gameStore';
 import analytics from '@/utils/analytics';
 import { noteFailure, noteSuccess } from './supabaseHealth.js';
@@ -8,6 +8,9 @@ import { startWebVitals } from './webVitals.js';
 import { nightlyMilestone } from './dailyFight.js';
 import { ARRIVALS } from './arrival.js';
 import { PATREON_SURFACES } from './patreon.js';
+import {
+  DOOR_PASS_KEY, EMAIL_CONFIRM_KEY, LANDING_ENTER_KEY, noteVisitDay, takeDayTwoPending, takeMark,
+} from './funnelMarks.js';
 
 // Product analytics. No name, no email, no account id — the allowlist below
 // is the entire payload. Nothing is sent unless VITE_PRODUCT_ANALYTICS is on
@@ -32,10 +35,18 @@ export const FUNNEL = Object.freeze(['shop_view', 'pack_open', 'match_start', 'm
 //   patreon_open {surface}        the link was followed, from the closed gem
 //                                 shop ('shop') or Settings ('settings');
 //                                 whether anyone backs it is Patreon's to know
+// The new-player funnel, each counted so a drop can be found:
+//   landing_enter                 the front page's way in was pressed
+//   door_pass                     the age door let the device in
+//   signup_start                  Sign Up was pressed (the address may still need confirming)
+//   email_confirm                 this load arrived from a confirmation link
+//   day2_return                   this device came back the calendar day after its first visit
+// match_start / match_end / pack_open carry `first` when it is the save's first.
 const EVENT_NAMES = new Set([
   ...FUNNEL, 'funnel', 'web_vital', 'gem_interest',
   'practice_start', 'signup', 'result_shown', 'play_again', 'streak_payout',
   'share', 'patreon_open',
+  'landing_enter', 'door_pass', 'signup_start', 'email_confirm', 'day2_return',
 ]);
 const FLAGS = ['first', 'after_practice', 'nudged', 'practice'];
 // Where a share was made. 'nightly' and 'ladder' are named before their
@@ -98,9 +109,64 @@ export function sanitizeProps(props) {
  * PostHog has this event (analytics.trackEvent), and never if it is refused
  * or dropped. A funnel step sent beside it does not carry it.
  */
+const PENDING_KEY = 'terrible-teddies-funnel-pending';
+const PENDING_MAX = 20;
+
+const pendingStore = () => {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+};
+
+const readPending = () => {
+  try {
+    const raw = JSON.parse(pendingStore()?.getItem(PENDING_KEY) || '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch {
+    return [];
+  }
+};
+
+const writePending = (rows) => {
+  try {
+    // Keep the earliest events. The first fight is the one the funnel needs,
+    // and a long sitting before the cookie choice must not push it out.
+    pendingStore()?.setItem(PENDING_KEY, JSON.stringify(rows.slice(0, PENDING_MAX)));
+  } catch {
+    /* blocked storage drops the hold */
+  }
+};
+
+export function dropPendingProduct() {
+  try {
+    pendingStore()?.removeItem(PENDING_KEY);
+  } catch {
+    /* as above */
+  }
+}
+
+const HOLD_UNTIL_CONSENT = new Set([
+  'landing_enter', 'door_pass', 'signup_start', 'signup', 'email_confirm',
+  'practice_start', 'match_start', 'match_end', 'pack_open', 'day2_return',
+  'result_shown', 'play_again',
+]);
+
+function holdUntilConsent(name, props) {
+  if (readConsent() !== 'unknown' || !HOLD_UNTIL_CONSENT.has(name)) return;
+  const rows = readPending();
+  rows.push({ name, props: sanitizeProps(props) });
+  writePending(rows);
+}
+
 export function trackProduct(name, props, onSent) {
   try {
-    if (!productAnalyticsEnabled() || !EVENT_NAMES.has(name)) return false;
+    if (!EVENT_NAMES.has(name)) return false;
+    if (!productAnalyticsEnabled()) {
+      holdUntilConsent(name, props);
+      return false;
+    }
     if (onSent) analytics.trackEvent(name, sanitizeProps(props), onSent);
     else analytics.trackEvent(name, sanitizeProps(props));
     const index = FUNNEL.indexOf(name);
@@ -111,6 +177,14 @@ export function trackProduct(name, props, onSent) {
   } catch {
     // Dropped, never rethrown.
     return false;
+  }
+}
+
+function flushPendingProduct() {
+  const rows = readPending();
+  dropPendingProduct();
+  for (const row of rows) {
+    if (row?.name) trackProduct(row.name, row.props);
   }
 }
 
@@ -135,7 +209,13 @@ export function eventsFromStoreChange(prev, next) {
   const dropped = tiers.filter(([key]) => Number(prev[key]) - Number(next[key]) === 1);
   const held = tiers.filter(([key]) => Number(next[key]) === Number(prev[key]));
   if (battles === 0 && dropped.length === 1 && held.length === 2) {
-    events.push({ name: 'pack_open', props: { tier: dropped[0][1] } });
+    const props = { tier: dropped[0][1] };
+    if (Number(prev.packOpens) === 0) props.first = true;
+    events.push({ name: 'pack_open', props });
+  }
+  if (battles === 1) {
+    const end = events.find((event) => event.name === 'match_end');
+    if (end && Number(next.totalBattles) === 1) end.props.first = true;
   }
   // The nightly streak's payout lands in one write with the streak's step
   // (recordDailyResult): the streak up by one, no battle booked in the same
@@ -150,11 +230,33 @@ export function eventsFromStoreChange(prev, next) {
   return events;
 }
 
-export function eventsFromScreen(prev, next, difficulty) {
+export function eventsFromScreen(prev, next, difficulty, battles) {
   if (next === 'battle' && prev !== 'battle') {
-    return [{ name: 'match_start', props: { difficulty } }];
+    const props = { difficulty };
+    if (Number(battles) === 0) props.first = true;
+    return [{ name: 'match_start', props }];
   }
   return [];
+}
+
+/**
+ * Sends the funnel marks left before consent, then the day-2 return.
+ * Called once analytics may run. A refused or missing choice sends nothing.
+ */
+export function flushFunnelMarks() {
+  try {
+    if (!productAnalyticsEnabled()) return false;
+    if (takeMark(LANDING_ENTER_KEY)) trackProduct('landing_enter');
+    if (takeMark(DOOR_PASS_KEY)) trackProduct('door_pass');
+    if (takeMark(EMAIL_CONFIRM_KEY)) trackProduct('email_confirm');
+    flushPendingProduct();
+    const returned = noteVisitDay().day2;
+    const heldReturn = takeDayTwoPending();
+    if (returned || heldReturn) trackProduct('day2_return');
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** A played match, counted for the staff desk. Not an analytics event: it carries no payload but a boolean, and only for a signed-in player. */
@@ -182,6 +284,7 @@ let installed = false;
 export function installProductObservers() {
   if (installed || typeof document === 'undefined') return;
   installed = true;
+  flushFunnelMarks();
 
   if (typeof analytics.trackShopView === 'function' && !analytics.trackShopView.__product) {
     const orig = analytics.trackShopView.bind(analytics);
@@ -206,7 +309,8 @@ export function installProductObservers() {
   let screen = document.documentElement.dataset.screen || '';
   const watch = () => {
     const next = document.documentElement.dataset.screen || '';
-    const events = eventsFromScreen(screen, next, useGameStore.getState().difficulty);
+    const state = useGameStore.getState();
+    const events = eventsFromScreen(screen, next, state.difficulty, state.totalBattles);
     screen = next;
     for (const event of events) trackProduct(event.name, event.props);
   };

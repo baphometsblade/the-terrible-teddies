@@ -111,6 +111,27 @@ const withSentry = async () => {
 describe('a device that has been let in', () => {
   beforeEach(() => localStorage.setItem(DOOR_KEY, doorRecord('pass', 0)));
 
+  it('notes a day-two return for a device that already passed the door', async () => {
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const day = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
+    localStorage.setItem('terrible-teddies-first-visit', day);
+    render();
+    await flush();
+    expect(localStorage.getItem('terrible-teddies-day2-pending')).toBe('1');
+  });
+
+  it('does not note a day-two return after analytics were refused', async () => {
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const day = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
+    localStorage.setItem('terrible-teddies-first-visit', day);
+    localStorage.setItem(CONSENT_KEY, consentRecord('denied', 0));
+    render();
+    await flush();
+    expect(localStorage.getItem('terrible-teddies-day2-pending')).toBeNull();
+  });
+
   it('goes straight to the game, and never fetches the door', async () => {
     const host = render();
     await flush();
@@ -274,6 +295,24 @@ describe('a device with no answer', () => {
       expect(theDoor(host)).toBeNull();
     });
 
+    it('records the first visit day on a pass, before any cookie choice', async () => {
+      localStorage.removeItem('terrible-teddies-funnel-door');
+      const host = render();
+      await flush();
+      press(host, 'adult');
+      expect(localStorage.getItem('terrible-teddies-funnel-door')).toBe('1');
+      expect(localStorage.getItem('terrible-teddies-first-visit')).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(localStorage.getItem(CONSENT_KEY)).toBeNull();
+    });
+
+    it('keeps an earlier first visit day when the door is passed again', async () => {
+      localStorage.setItem('terrible-teddies-first-visit', '2026-12-30');
+      const host = render();
+      await flush();
+      press(host, 'adult');
+      expect(localStorage.getItem('terrible-teddies-first-visit')).toBe('2026-12-30');
+    });
+
     it('asks for the analytics once the pass is in, and not before', async () => {
       const start = await withAnalytics();
       const host = render();
@@ -318,6 +357,7 @@ describe('a device with no answer', () => {
       expect(turnedAway(host)).toBe(true);
       expect(game(host)).toBeNull();
       expect(JSON.parse(localStorage.getItem(DOOR_KEY))).toMatchObject({ v: 1, state: 'declined' });
+      expect(localStorage.getItem('terrible-teddies-first-visit')).toBeNull();
     });
 
     it('never starts the analytics', async () => {

@@ -6,6 +6,7 @@ import {
   landingRecord, withoutAuthError, recoveryLinkFailure, signInIntent,
   RECOVERY_RESUME_KEY, readRecoveryResume,
 } from '@/lib/authLanding';
+import { isConfirmLanding, markEmailConfirm } from '@/lib/funnelMarks';
 
 // Only a reset email's landing draws it, so it is a chunk of its own (about
 // 4 kB gzip with the helpers it shares with the forgot-password form, off
@@ -30,6 +31,7 @@ const LOGOUT_RELEASE_MS = 4000;
 // Consumed when the reset flow ends, so a remount of the provider (the crash
 // screen's Try Again) does not start it over.
 const LANDING = landingRecord(typeof window !== 'undefined' ? window.location.href : '');
+if (typeof window !== 'undefined' && isConfirmLanding(window.location.href)) markEmailConfirm();
 
 // The set-password panel, across a reload of its tab. supabase-js takes the
 // recovery tokens out of the address as soon as it has used them, so a

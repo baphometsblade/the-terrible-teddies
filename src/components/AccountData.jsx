@@ -9,6 +9,7 @@ import {
   isExportPayload,
 } from '@/lib/accountData';
 import { readConsent, writeConsent } from '@/lib/consent';
+import { dropFunnelMarks } from '@/lib/funnelMarks';
 import { dropQueuedAnalytics, initializePostHog } from '@/utils/analytics';
 import analytics from '@/utils/analytics';
 import { armWebVitals } from '@/lib/productEvents';
@@ -78,9 +79,11 @@ const AccountData = () => {
     if (choice === 'granted') {
       initializePostHog();
       armWebVitals();
+      import('@/lib/productEvents').then((mod) => mod.flushFunnelMarks()).catch(() => {});
     } else {
       dropQueuedAnalytics();
       analytics.reset();
+      dropFunnelMarks();
     }
   };
 

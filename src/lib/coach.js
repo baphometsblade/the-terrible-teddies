@@ -130,7 +130,7 @@ export const COACH_LINES = {
 
   // A bear's own move: which bear, then the button.
   move: {
-    say: 'Tap {n} to use {m}.',
+    say: 'Tap {n}, then press {m}.',
     aside: [
       house('Everyone here has one trick. Some take tips.'),
       chuck('NOT THAT. ANYTHING BUT THAT.'),
@@ -141,7 +141,7 @@ export const COACH_LINES = {
     aside: [house('It has been waiting for somebody to ask.'), chuck('PRESS IT AGAIN. PRESS IT HARDER.')],
   },
   rally: {
-    say: 'Rally is ready. Press it: your bears heal and hit harder.',
+    say: 'Momentum is full. Press Rally to heal and hit harder.',
     aside: [house('All of them up at once. Loudly.'), chuck('WHY ARE THEY ALL STANDING UP?')],
   },
 

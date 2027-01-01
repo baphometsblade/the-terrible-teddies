@@ -6,6 +6,7 @@ import { FOCUS_OUTLINE } from '@/lib/focus';
 import { LANDING } from '@/lib/publicCopy';
 import { BearPortrait, DrawnBack, DrawnCard } from './bears';
 import { BOX, BOX_TITLE, CAST, CLOSING, STEPS, STEPS_TITLE } from './copy';
+import { markLandingEnter } from '@/lib/funnelMarks';
 
 const H2 = 'font-display text-[1.75rem] font-extrabold leading-tight text-white sm:text-4xl';
 
@@ -80,7 +81,7 @@ const HouseTour = ({ onEnter }) => (
       <p className="mt-3 max-w-md text-balance text-base leading-relaxed text-plush-200">{LANDING.body}</p>
       <button
         type="button"
-        onClick={onEnter}
+        onClick={() => { markLandingEnter(); onEnter(); }}
         className={`btn-brass mt-6 inline-flex h-14 w-full max-w-sm items-center justify-center rounded-xl px-6 font-display text-lg font-bold ${FOCUS_OUTLINE}`}
       >
         {CLOSING.enter}

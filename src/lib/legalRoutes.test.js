@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { legalKind, legalCanonical, pointCanonicalAt } from './legalRoutes';
+import { pointLegalShare } from './legalShare';
 import LegalPage from '@/components/LegalPage';
 
 describe('legal routes', () => {
@@ -15,6 +16,11 @@ describe('legal routes', () => {
     expect(legalKind('/')).toBeNull();
     expect(legalKind('/shop')).toBeNull();
     expect(legalKind('')).toBeNull();
+  });
+
+  it('keeps the share helper off the boot module the entry imports', () => {
+    const boot = readFileSync(resolve(process.cwd(), 'src/lib/legalRoutes.js'), 'utf8');
+    expect(boot).not.toMatch(/pointLegalShare|og:title|twitter:title/);
   });
 });
 
@@ -73,7 +79,12 @@ describe('the legal pages are their own canonical pages', () => {
 
   const seedHead = () => {
     document.head.innerHTML = '<link rel="canonical" href="https://terribleteddies.vercel.app/">'
-      + '<meta property="og:url" content="https://terribleteddies.vercel.app/">';
+      + '<meta property="og:url" content="https://terribleteddies.vercel.app/">'
+      + '<meta name="description" content="A cheeky 18+ card battler.">'
+      + '<meta property="og:title" content="Terrible Teddies — 18+ Card Battler">'
+      + '<meta property="og:description" content="Late nights. 18+ only.">'
+      + '<meta name="twitter:title" content="Terrible Teddies — 18+ Card Battler">'
+      + '<meta name="twitter:description" content="Late nights. 18+ only.">';
     return {
       canonical: () => document.querySelector('link[rel="canonical"]').getAttribute('href'),
       og: () => document.querySelector('meta[property="og:url"]').getAttribute('content'),
@@ -108,9 +119,31 @@ describe('the legal pages are their own canonical pages', () => {
       act(() => root.render(createElement(LegalPage, { kind })));
       expect(head.canonical()).toBe(`https://terribleteddies.vercel.app/${kind}`);
       expect(head.og()).toBe(`https://terribleteddies.vercel.app/${kind}`);
+      expect(document.title).toBe(kind === 'terms' ? 'Terms of use · Terrible Teddies' : 'Privacy · Terrible Teddies');
+      expect(document.querySelector('meta[name="description"]')?.content || '').toMatch(/18\+/);
       act(() => root.unmount());
       host.remove();
       expect(head.canonical()).toBe('https://terribleteddies.vercel.app/');
     }
+  });
+
+  it('gives each legal page its own 18+ share tags, and puts them back', () => {
+    document.head.innerHTML = [
+      '<meta name="description" content="home desc 18+">',
+      '<meta property="og:title" content="home title 18+">',
+      '<meta property="og:description" content="home og 18+">',
+      '<meta name="twitter:title" content="home title 18+">',
+      '<meta name="twitter:description" content="home tw 18+">',
+    ].join('');
+    const undo = pointLegalShare({
+      title: 'Terms of use · Terrible Teddies',
+      description: 'Terms of use for Terrible Teddies, an 18+ card battler.',
+    });
+    expect(document.querySelector('meta[name="description"]').content).toMatch(/18\+/);
+    expect(document.querySelector('meta[property="og:title"]').content).toBe('Terms of use · Terrible Teddies');
+    expect(document.querySelector('meta[name="twitter:description"]').content).toMatch(/18\+/);
+    undo();
+    expect(document.querySelector('meta[name="description"]').content).toBe('home desc 18+');
+    expect(document.querySelector('meta[property="og:title"]').content).toBe('home title 18+');
   });
 });

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { SCREEN_PAD } from '@/lib/safeArea';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { legalCanonical, pointCanonicalAt } from '@/lib/legalRoutes';
+import { pointLegalShare } from '@/lib/legalShare';
 import { paymentProvider, PAYMENT_PROCESSOR_LABEL } from '@/lib/paymentProvider';
 import { sentryEnabled, SENTRY_TRACES_SAMPLE_RATE } from '@/lib/sentry';
 
@@ -14,11 +15,13 @@ const COPY = {
     title: 'Terms of use · Terrible Teddies',
     heading: 'Terms of use',
     lede: 'Terrible Teddies is an adults-only game. You must be 18 or older to play.',
+    description: 'Terms of use for Terrible Teddies, an 18+ card battler. Adults only. The date at the door is checked on this device and thrown away.',
   },
   privacy: {
     title: 'Privacy · Terrible Teddies',
     heading: 'Privacy',
     lede: 'Terrible Teddies is for adults 18 and over. The date you type at the door is not kept.',
+    description: 'Privacy for Terrible Teddies, an 18+ card battler. The date of birth is not kept. Analytics start only after the age door and a yes.',
   },
 };
 
@@ -139,8 +142,13 @@ const LegalPage = ({ kind }) => {
   // Each legal page is its own page to a search engine, not a copy of /.
   useEffect(() => {
     const current = document.querySelector('link[rel="canonical"]')?.getAttribute('href');
-    return pointCanonicalAt(legalCanonical(COPY[kind] ? kind : 'terms', current));
-  }, [kind]);
+    const undoCanonical = pointCanonicalAt(legalCanonical(COPY[kind] ? kind : 'terms', current));
+    const undoShare = pointLegalShare({ title: page.title, description: page.description });
+    return () => {
+      undoShare();
+      undoCanonical();
+    };
+  }, [kind, page.title, page.description]);
 
   return (
     <div className={`relative min-h-screen supports-[height:100dvh]:min-h-dvh bar-backdrop text-plush-100 ${SCREEN_PAD}`}>

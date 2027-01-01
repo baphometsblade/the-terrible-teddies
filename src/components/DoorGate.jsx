@@ -8,6 +8,32 @@ import { lazyRetry } from '@/lib/lazyRetry';
 import BootScreen from './BootScreen';
 import DoorDeclined from './DoorDeclined';
 
+const dayStamp = (d = new Date()) => {
+  const m = d.getMonth() + 1;
+  const n = d.getDate();
+  return `${d.getFullYear()}-${m < 10 ? '0' : ''}${m}-${n < 10 ? '0' : ''}${n}`;
+};
+const refused = () => {
+  try { return (localStorage.getItem('terrible-teddies-consent') || '').includes('"analytics":false'); } catch { return false; }
+};
+const noteDayTwo = () => {
+  try {
+    if (refused()) return;
+    const y = new Date();
+    y.setDate(y.getDate() - 1);
+    if (localStorage.getItem('terrible-teddies-first-visit') === dayStamp(y)) {
+      localStorage.setItem('terrible-teddies-day2-pending', '1');
+    }
+  } catch { /* blocked storage */ }
+};
+const markDoorPass = () => {
+  try {
+    if (!refused()) localStorage.setItem('terrible-teddies-funnel-door', '1');
+    if (!localStorage.getItem('terrible-teddies-first-visit')) localStorage.setItem('terrible-teddies-first-visit', dayStamp());
+  } catch { /* blocked storage */ }
+  noteDayTwo();
+};
+
 // The door in front of the game (main.jsx mounts it between the motion
 // setting and the Supabase provider). It gates everything: the game, the
 // sign-in screen and the password-reset landing alike, so a device that has
@@ -103,6 +129,7 @@ const DoorGate = ({ children }) => {
   const analyticsStarted = useRef(false);
   const [state, setState] = useState(() => {
     const answer = door.read();
+    if (answer === 'pass') noteDayTwo();
     if (answer === 'pass' && !analyticsStarted.current) {
       analyticsStarted.current = true;
       startPostHogAfterBoot();
@@ -151,7 +178,11 @@ const DoorGate = ({ children }) => {
     return () => window.removeEventListener('storage', onStorage);
   }, [state]);
 
-  const onPass = useCallback(() => setState(door.pass() === 'pass' ? 'opening' : 'declined'), []);
+  const onPass = useCallback(() => {
+    const next = door.pass() === 'pass' ? 'opening' : 'declined';
+    if (next === 'opening') markDoorPass();
+    setState(next);
+  }, []);
   const onDecline = useCallback(() => setState(door.decline()), []);
   const onOpened = useCallback(() => setState('pass'), []);
 

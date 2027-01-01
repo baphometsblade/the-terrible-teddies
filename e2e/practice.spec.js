@@ -259,7 +259,7 @@ test('a fresh device can sit one hand, then is asked to keep the tab', async ({ 
   await expect(page.getByRole('button', { name: 'Sign In' })).toHaveAttribute('type', 'button');
   await expect(page.getByLabel('Email')).toBeFocused();
   // The empty field says where the hand went, for a screen reader landing in it.
-  await expect(page.getByLabel('Email')).toHaveAccessibleDescription(PRACTICE.kept);
+  await expect(page.getByLabel('Email')).toHaveAccessibleDescription(new RegExp(`${PRACTICE.kept} Enter signs you up\\.`));
   await expect(page.getByRole('button', { name: PRACTICE.offer })).toHaveCount(0);
   await axe(page);
 
@@ -676,7 +676,7 @@ test.describe('a sign-in that is refused', () => {
         await signIn.scrollIntoViewIfNeeded();
         await signIn.click();
         const why = page.getByRole('alert');
-        await expect(why).toHaveText('Invalid login credentials', SLOW);
+        await expect(why).toHaveText('Wrong email or password. Reset it.', SLOW);
         await expect(why).toBeInViewport({ ratio: 1 });
         await expect(page.getByLabel('Password', { exact: true })).toBeFocused();
       });
