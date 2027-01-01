@@ -67,10 +67,10 @@ const daysIn = (month, year) => {
 const pad = (n) => String(n).padStart(2, '0');
 
 const SELECT =
-  'block w-full h-12 min-w-0 appearance-none rounded-xl pl-2 pr-5 text-left font-display text-base font-extrabold tabular-nums text-plush-100 ' +
+  'block w-full h-12 min-w-0 appearance-none rounded-xl pl-1 pr-3.5 min-[360px]:pl-2 min-[360px]:pr-5 text-left font-display text-base font-extrabold tabular-nums text-plush-100 ' +
   'bg-night-950/70 border border-white/10 hover:border-white/20 focus-visible:border-brass-300/60 transition-colors ' +
   'aria-[invalid=true]:border-red-400/70 [color-scheme:dark] ' +
-  'bg-[url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2712%27 height=%278%27 viewBox=%270 0 12 8%27%3E%3Cpath d=%27M1 1l5 5 5-5%27 fill=%27none%27 stroke=%27%23fbbf24%27 stroke-width=%272%27 stroke-linecap=%27round%27/%3E%3C/svg%3E")] bg-[length:12px_8px] bg-[right_6px_center] bg-no-repeat ' +
+  'bg-[url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2712%27 height=%278%27 viewBox=%270 0 12 8%27%3E%3Cpath d=%27M1 1l5 5 5-5%27 fill=%27none%27 stroke=%27%23fbbf24%27 stroke-width=%272%27 stroke-linecap=%27round%27/%3E%3C/svg%3E")] bg-[length:10px_7px] bg-[right_4px_center] min-[360px]:bg-[length:12px_8px] min-[360px]:bg-[right_6px_center] bg-no-repeat ' +
   FOCUS_OUTLINE;
 const SELECT_LABEL = 'block mb-1 text-center text-[11px] font-semibold uppercase tracking-[0.08em] text-plush-200';
 
@@ -138,7 +138,7 @@ const DobForm = ({ onVerdict }) => {
     >
       <div role="group" aria-labelledby="door-dob-label">
         <span id="door-dob-label" className="block label-caps text-plush-200 mb-2 [@media(max-height:620px)]:mb-1">{DOOR_COPY.label}</span>
-        <div className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1.25fr)_minmax(0,1fr)] gap-1.5">
+        <div className="grid grid-cols-[minmax(0,0.7fr)_minmax(0,1.05fr)_minmax(0,1.2fr)] gap-1.5">
           {part('door-dob-day', DOOR_COPY.day, day, setDay,
             Array.from({ length: maxDay }, (_, i) => <option key={i + 1} value={String(i + 1)}>{i + 1}</option>), dayRef)}
           {part('door-dob-month', DOOR_COPY.month, month, (v) => { setMonth(v); keepDay(v, year); },
@@ -151,7 +151,7 @@ const DobForm = ({ onVerdict }) => {
       {/* Always in the page, so the line is there to be filled and a screen
           reader announces it as it is, and always as tall as one line, so
           the button never moves under a finger when it appears. */}
-      <p id="door-error" role="alert" className="mt-2 mb-1 flex min-h-[1.25rem] items-start gap-1.5 text-[13px] font-medium leading-5 text-red-200">
+      <p id="door-error" role="alert" className="mt-2 mb-1 flex min-h-[1.25rem] items-start gap-1.5 text-[13px] font-medium leading-5 text-red-200 [@media(max-height:620px)]:mt-1 [@media(max-height:620px)]:mb-0">
         {invalid && <CircleAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-red-300" strokeWidth={2.4} />}
         {invalid ? <span>{DOOR_COPY.error}</span> : null}
       </p>
@@ -163,7 +163,7 @@ const DobForm = ({ onVerdict }) => {
       >
         {DOOR_COPY.submit}
       </button>
-      <nav className="mt-2 grid grid-cols-2 gap-2" aria-label="Policies">
+      <nav className="mt-2 grid grid-cols-2 gap-2 [@media(max-height:620px)]:mt-1" aria-label="Policies">
         <a href="/terms" className={`btn-glass ${AUTH_ACTION}`}>{DOOR_COPY.terms}</a>
         <a href="/privacy" className={`btn-glass ${AUTH_ACTION}`}>{DOOR_COPY.privacy}</a>
       </nav>
@@ -216,7 +216,7 @@ const Scene = ({ phase, onVerdict, onOpened }) => {
         aria-hidden={phase === 'opening' ? 'true' : undefined}
         className="relative z-10 w-full max-w-sm flex flex-col items-center"
       >
-        <NeonSign text={DOOR_COPY.sign} tone="amber" className="mb-2 text-xl min-[375px]:text-2xl [@media(max-height:620px)]:mb-1" />
+        <NeonSign text={DOOR_COPY.sign} tone="amber" className="mb-2 text-xl min-[375px]:text-2xl [@media(max-height:620px)]:mb-0.5" />
         <div className="relative w-full [perspective:1200px]">
           {/* The light behind the door, which only shows once it swings: a
               doorway-shaped glow, fading up (index.css). */}
@@ -236,11 +236,11 @@ const Scene = ({ phase, onVerdict, onOpened }) => {
               <span data-rim aria-hidden="true" />
               <span data-shutter aria-hidden="true" />
             </div>
-            <h1 tabIndex={-1} className="mt-4 text-center font-display text-4xl font-extrabold leading-none text-white">
+            <h1 tabIndex={-1} className="mt-4 text-center font-display text-[min(2.25rem,12vw)] font-extrabold leading-none text-white [@media(max-height:620px)]:mt-1.5">
               {DOOR_COPY.heading}
             </h1>
-            <p className="mt-2 text-center font-display text-base min-[400px]:text-lg font-semibold leading-snug text-balance text-plush-100">{DOOR_COPY.intro}</p>
-            <p className="mt-2 text-center text-xs leading-relaxed text-balance text-plush-200">{DOOR_COPY.notice}</p>
+            <p className="mt-2 text-center font-display text-base min-[400px]:text-lg font-semibold leading-snug text-balance text-plush-100 [@media(max-height:620px)]:mt-1">{DOOR_COPY.intro}</p>
+            <p className="mt-2 text-center text-xs leading-relaxed text-balance text-plush-200 [@media(max-height:620px)]:mt-1">{DOOR_COPY.notice}</p>
             <DobForm onVerdict={onVerdict} />
           </div>
         </div>

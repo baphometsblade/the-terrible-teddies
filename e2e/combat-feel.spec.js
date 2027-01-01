@@ -128,7 +128,7 @@ test('a Quickie can be sent the turn it sits down', async ({ page }) => {
   const swing = page.getByRole('button', { name: 'Select Quickie Quinn to attack' });
   await expect(swing).toBeVisible();
   await swing.click();
-  await expect(page.locator('[data-strike-preview]')).toContainText(/dmg|creatures/);
+  await expect(page.locator('[data-strike-preview]')).toContainText('Pick a victim for Quickie Quinn');
 });
 
 test('a killing shake does not run when the player asks for less motion', async ({ page }) => {

@@ -943,6 +943,8 @@ test('the empty Card Packs table opens Daily Rewards on a pack day', async ({ pa
   // Unclaimed today, so Daily Rewards opens by itself on launch; put it away.
   const daily = page.getByRole('dialog', { name: 'Daily Rewards' });
   await expect(daily).toBeVisible(SLOW);
+  // Escape is handled once the dialog has taken the keyboard (useDialog).
+  await expect.poll(() => daily.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Escape');
   await expect(daily).toHaveCount(0, SLOW);
 
@@ -956,6 +958,7 @@ test('the empty Card Packs table opens Daily Rewards on a pack day', async ({ pa
   await expect(packs).toHaveCount(0);
   // The reward is there to claim, and closing the panel lands back on the tile.
   await expect(daily.getByRole('button', { name: 'Claim', exact: true })).toBeVisible();
+  await expect.poll(() => daily.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Escape');
   await expect(daily).toHaveCount(0, SLOW);
   await expect(tile).toBeFocused();

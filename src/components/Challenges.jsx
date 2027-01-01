@@ -560,8 +560,6 @@ const Challenges = ({ onClose, onFight }) => {
           </div>
         </div>
 
-        <HouseSpecials />
-
         {/* Reset Timer */}
         <div className="relative flex items-center gap-3 px-4 pt-4 pb-1 sm:px-6">
           <span className="label-caps shrink-0 text-plush-300">
@@ -603,6 +601,7 @@ const Challenges = ({ onClose, onFight }) => {
           className="relative flex-1 overflow-y-auto px-4 pt-2 pb-4 sm:px-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brass-300
             [@media(max-height:500px)]:flex-none [@media(max-height:500px)]:overflow-visible"
         >
+          <HouseSpecials />
           <AnimatePresence mode="wait">
             {activeTab === 'daily' && (
               <motion.div key="daily" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-3">

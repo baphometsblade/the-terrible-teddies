@@ -3396,8 +3396,15 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     const observer = new ResizeObserver(() => fitField());
     if (feltRef.current) observer.observe(feltRef.current);
     if (centreRef.current) observer.observe(centreRef.current);
+    // Settings' text size changes the root font, which resizes rem chrome
+    // without always resizing the felt the observer watches. Text size is
+    // data-text; watching style would retrigger this fit, which writes
+    // --battle-centre-y onto the same attribute.
+    const text = new MutationObserver(() => fitField());
+    text.observe(document.documentElement, { attributes: true, attributeFilter: ['data-text'] });
     return () => {
       observer.disconnect();
+      text.disconnect();
       document.documentElement.style.removeProperty('--battle-centre-y');
     };
   }, [fitField]);
@@ -3539,11 +3546,16 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   }, []);
   const showPreview = useCallback((p, delay = 0) => {
     clearTimeout(previewTimerRef.current);
+    previewTimerRef.current = null;
     clearTimeout(hideTimerRef.current);
     // A card is being pulled across the others: none of them is being read.
     if (pointerRef.current?.dragging) return;
-    if (delay) previewTimerRef.current = setTimeout(() => setPreview(p), delay);
-    else setPreview(p);
+    if (delay) {
+      previewTimerRef.current = setTimeout(() => {
+        previewTimerRef.current = null;
+        setPreview(p);
+      }, delay);
+    } else setPreview(p);
   }, []);
   // Take the preview down if it is showing card `id` (any card, without one)
   // and `keep` does not claim it.
@@ -3553,6 +3565,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // whatever Chuck did next.
   const hidePreview = useCallback((id, keep = () => false) => {
     clearTimeout(previewTimerRef.current);
+    previewTimerRef.current = null;
     setPreview((cur) => (cur && (id == null || cur.id === id) && !keep(cur) ? null : cur));
   }, []);
   // A mouse leaving a card gets a moment to reach the preview, which then
@@ -3561,6 +3574,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // read it). Only a hover preview goes this way; the keyboard's stays.
   const hideAfterHover = useCallback((id) => {
     clearTimeout(previewTimerRef.current);
+    previewTimerRef.current = null;
     clearTimeout(hideTimerRef.current);
     hideTimerRef.current = setTimeout(() => {
       setPreview((cur) => (cur && cur.id === id && cur.via === 'hover' ? null : cur));
@@ -3588,6 +3602,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   useEffect(() => {
     if (gameOver || leaveMode) {
       clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
       setRaisedId(null);
       setPreview(null);
     }
@@ -3860,19 +3875,23 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   // A dialog over the board owns Escape (useDialog), so the preview leaves
   // it alone then.
   useEffect(() => {
-    if (!previewShown) return undefined;
+    // Always listening, not only while a preview is up. The preview paints
+    // before this effect would otherwise attach, and Escape in that gap left
+    // the card open (the hover-preview spec).
     const onKey = (e) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (!previewShownRef.current && !previewTimerRef.current) return;
       if (document.querySelector('[aria-modal="true"]')) return;
       e.preventDefault();
       clearTimeout(previewTimerRef.current);
       clearTimeout(hideTimerRef.current);
+      previewTimerRef.current = null;
       setPreview(null);
       setRaisedId(null);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [previewShown]);
+  }, []);
 
   // I reads the cards from the keyboard: the focused card first (or the
   // first on the table), then each card in turn — Chuck's row, yours, your

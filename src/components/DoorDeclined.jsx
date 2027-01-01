@@ -18,7 +18,7 @@ export const DECLINED_COPY = {
 // indicator like the other full screens (SCREEN_PAD). dvh where it is
 // supported, because a phone's browser toolbars take their share of 100vh.
 export const DOOR_ROOM =
-  `relative min-h-screen supports-[height:100dvh]:min-h-dvh bar-backdrop flex items-center justify-center overflow-x-clip ${SCREEN_PAD}`;
+  `relative min-h-screen supports-[height:100dvh]:min-h-dvh bar-backdrop flex items-center justify-center overflow-x-clip overflow-y-auto ${SCREEN_PAD} [@media(max-height:620px)]:pt-[calc(0.5rem+var(--top-room))] [@media(max-height:620px)]:pb-[calc(0.5rem+env(safe-area-inset-bottom))]`;
 
 // The loader painted before the app's JS (index.html) fades out over whatever
 // React draws first. BootScreen, which the door's chunk waits behind, matches
