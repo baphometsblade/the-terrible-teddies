@@ -64,7 +64,7 @@ pending.
 The save allowance still accepts amounts an older client granted on the
 device. A read-only check on 1 January 2027 found 8 live saves, 7 of them
 without `appliedRewardKeys`. `reward_client_strict` stays false, and
-`20270101110000_old_client_reward_hold.sql` stays held, until those saves
+`20270101151000_old_client_reward_hold.sql` stays held, until those saves
 have gone idle.
 
 Form achievements and nightly streaks count verified fights recorded with

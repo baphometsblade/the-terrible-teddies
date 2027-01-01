@@ -66,23 +66,23 @@ describe('server reward claims migration', () => {
 
   it('returns a paid replay so a lost answer can still land', () => {
     const settle = latestFunction('settle_achievements');
-    expect(settle?.file).toBe('20270101100000_reward_claim_replay.sql');
+    expect(settle?.file).toBe('20270101150000_reward_claim_replay.sql');
     expect(settle.body).toMatch(/v_out := v_out \|\| pg_catalog\.jsonb_build_array/);
     expect(settle.body).not.toMatch(/replay.*IS NOT TRUE/);
     const bonus = latestFunction('claim_level_bonus');
-    expect(bonus?.file).toBe('20270101100000_reward_claim_replay.sql');
+    expect(bonus?.file).toBe('20270101150000_reward_claim_replay.sql');
     expect(bonus.body).toMatch(/'replay', true/);
     expect(bonus.body).toMatch(/'level', v_from/);
     const recover = latestFunction('recover_reward_claims');
-    expect(recover?.file).toBe('20270101100000_reward_claim_replay.sql');
+    expect(recover?.file).toBe('20270101150000_reward_claim_replay.sql');
     expect(recover.body).toMatch(/reward_receipt/);
     expect(recover.body).toMatch(/appliedRewardKeys/);
     expect(recover.body).toMatch(/grandfathered = TRUE/);
     const receipt = latestFunction('reward_receipt');
-    expect(receipt?.file).toBe('20270101100000_reward_claim_replay.sql');
+    expect(receipt?.file).toBe('20270101150000_reward_claim_replay.sql');
     expect(receipt.body).toMatch(/claimed_at/);
     const sit = latestFunction('sit_throw_down');
-    expect(sit?.file).toBe('20270101100000_reward_claim_replay.sql');
+    expect(sit?.file).toBe('20270101150000_reward_claim_replay.sql');
     expect(sit.body).toMatch(/'sit_coins'/);
   });
 });
