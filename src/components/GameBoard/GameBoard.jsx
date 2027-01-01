@@ -3024,9 +3024,13 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       speak('oppPlays');
     }
     played.filter(wasPressed).forEach((event) => noteHouse('b', { t: 'move', c: cardIdOf(event) }));
-    if (played.length > 0) {
-      const lastPlay = [...played].reverse().find((event) => event.card?.instanceId);
-      markBoard({ t: lastPlay && wasPressed(lastPlay) ? 'move' : 'play', s: 'b', i: lastPlay?.card?.instanceId }, seated);
+    for (const event of played) {
+      const table = event.table || seated;
+      if (wasPressed(event)) {
+        markBoard({ t: 'move', s: 'b', i: event.card?.instanceId }, table);
+      } else if (event.card?.instanceId && (event.kind === 'play' || event.kind === 'special' || event.kind === 'spent' || event.kind === 'trap')) {
+        markBoard({ t: 'play', s: 'b', i: event.card.instanceId }, table);
+      }
     }
     if (foe.hp <= 0 || player.hp <= 0) return;
 
@@ -3043,11 +3047,15 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       for (const event of swung) {
         if (event.kind === 'hit') noteHouse('b', { t: 'hit', c: event.attacker.id, g: event.target.id });
         if (event.kind === 'face' || event.kind === 'trap') noteHouse('b', { t: 'face', c: event.attacker.id });
+        const table = event.table || seated;
         if (event.kind === 'hit') {
-          markBoard({ t: 'attack', s: 'b', a: event.attacker.instanceId, g: event.target.instanceId }, seated);
+          markBoard({ t: 'attack', s: 'b', a: event.attacker.instanceId, g: event.target.instanceId }, table);
         }
         if (event.kind === 'face' || event.kind === 'trap') {
-          markBoard({ t: 'attack', s: 'b', a: event.attacker.instanceId, g: 'face' }, seated);
+          markBoard({ t: 'attack', s: 'b', a: event.attacker.instanceId, g: 'face' }, table);
+        }
+        if (wasPressed(event)) {
+          markBoard({ t: 'move', s: 'b', i: event.card?.instanceId }, table);
         }
       }
       const gloat = waveQuip(swung);

@@ -6,7 +6,7 @@
 // driven from this record.
 
 import { ENGINE_VERSION } from '../combat/engine.js';
-import { playBoardLog } from './codec.js';
+import { logBytes, playBoardLog, REPLAY_BYTE_BUDGET } from './codec.js';
 
 let tape = null;
 
@@ -156,8 +156,58 @@ export function packBoardTape(raw, { names = ['You', 'Them'], kind = 'house', de
     hash: '',
   };
   if (!log.deal.player_ids?.length || !log.deal.opponent_ids?.length) return null;
-  const played = playBoardLog({ ...log, hash: null });
-  if (!played.ok) return null;
-  log.hash = played.hash;
-  return JSON.stringify(log).length <= 8192 ? log : null;
+  return fitBoardLog(log);
+}
+
+// replay_put measures Postgres jsonb text, which prints a space after every
+// colon and comma. Compact JSON can fit the client budget and still be refused.
+function storedBytes(log) {
+  const text = JSON.stringify(log || {});
+  let extra = 0;
+  let inStr = false;
+  let esc = false;
+  for (const ch of text) {
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === ':' || ch === ',') extra += 1;
+  }
+  return text.length + extra;
+}
+
+function fitsSave(log) {
+  return logBytes(log) <= REPLAY_BYTE_BUDGET && storedBytes(log) <= REPLAY_BYTE_BUDGET;
+}
+
+// A long night can outgrow the save. Drop middle beats and fold their tables
+// into the next kept beat, so the opening, the last table and the outcome stay.
+function fitBoardLog(log) {
+  const actions = log.actions.map((row) => ({ ...row }));
+  const packed = () => {
+    const next = { ...log, actions: actions.map((row) => ({ ...row })), hash: '' };
+    const played = playBoardLog({ ...next, hash: null });
+    if (!played.ok) return null;
+    next.hash = played.hash;
+    return next;
+  };
+  let kept = packed();
+  if (!kept) return null;
+  while (!fitsSave(kept) && actions.length > 1) {
+    const drop = Math.min(actions.length - 2, Math.max(0, Math.floor(actions.length / 2)));
+    const gone = actions[drop];
+    const next = actions[drop + 1];
+    if (next) {
+      for (const key of ['hand', 'deck', 'pf', 'of']) {
+        if (next[key] == null && gone[key] != null) next[key] = gone[key];
+      }
+    }
+    actions.splice(drop, 1);
+    kept = packed();
+    if (!kept) return null;
+  }
+  return fitsSave(kept) ? kept : null;
 }

@@ -497,10 +497,12 @@ export function playBoardLog(log) {
     ohp = step.ohp;
     const line = boardLine(step, names, cards);
     frames.push(boardFrame(names, php, ohp, handOf(hand), fieldOf(pf), fieldOf(of), line));
-    if (step.t === 'concede' || php <= 0) winner = 'opponent';
+    // The board awards a simultaneous knockout to the player who dealt it.
+    if (step.t === 'concede') winner = 'opponent';
     else if (ohp <= 0) winner = 'player';
+    else if (php <= 0) winner = 'opponent';
   }
-  if (!winner && (php <= 0 || ohp <= 0)) winner = php <= 0 ? 'opponent' : 'player';
+  if (!winner && (php <= 0 || ohp <= 0)) winner = ohp <= 0 ? 'player' : 'opponent';
   const hash = hashString(JSON.stringify({
     php, ohp, winner, names,
     pf: pf.map((row) => row.i),

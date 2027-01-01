@@ -7,7 +7,7 @@ import { NAUGHTY_CREW } from '../../data/naughtyList.js';
 import { rewardCatalog } from '../houseCards.js';
 import { HOUSE_ENGINE_VERSION } from '../houseEngine.js';
 import { prepareHouseDeal } from '../houseDeal.js';
-import { logProblem, playLog } from './codec.js';
+import { logBytes, logProblem, playLog, REPLAY_BYTE_BUDGET } from './codec.js';
 import { filmHouseLog } from './houseFilm.js';
 import { beginBoardTape, noteBoard, packBoardTape, seeBoard, takeBoardTape } from './boardTape.js';
 
@@ -112,5 +112,92 @@ describe('a fight the board dealt itself', () => {
     expect(played.ok).toBe(true);
     expect(played.frames.at(-1).caption).toMatch(/move/i);
     expect(played.frames.at(-1).seats.b.health).toBe(22);
+  });
+
+  it('awards a simultaneous knockout to the player', () => {
+    const foe = OPPONENT_GOONS.slice(0, 2).map(goon);
+    beginBoardTape({
+      hand: player.slice(0, 5), deck: player.slice(5), foeField: foe.slice(0, 1), foeDeck: foe.slice(1),
+      php: 30, ohp: 25, energy: 3,
+    });
+    seeBoard({
+      php: 0, ohp: 0, hand: player.slice(0, 5), deck: player.slice(5), pf: [], of: [],
+    });
+    noteBoard({ t: 'attack', s: 'a', a: player[0].instanceId, g: 'face' });
+    const log = packBoardTape(takeBoardTape(), { names: ['Ada', 'Chuck'] });
+    const played = playLog(log);
+    expect(played.ok, played.error).toBe(true);
+    expect(played.winner).toBe('player');
+    expect(played.frames.at(-1).seats.a.health).toBe(0);
+    expect(played.frames.at(-1).seats.b.health).toBe(0);
+  });
+
+  it('keeps a long night inside the save budget, with the last table intact', () => {
+    const foe = OPPONENT_GOONS.slice(0, 4).map(goon);
+    beginBoardTape({
+      hand: player.slice(0, 5), deck: player.slice(5), foeField: foe.slice(0, 1), foeDeck: foe.slice(1),
+      php: 30, ohp: 30, energy: 3,
+    });
+    let php = 30;
+    let ohp = 30;
+    const field = [{ ...player[0] }];
+    for (let i = 0; i < 180; i += 1) {
+      php = Math.max(1, 30 - (i % 7));
+      ohp = Math.max(1, 30 - (i % 5));
+      seeBoard({
+        php, ohp, hand: player.slice(0, 5), deck: player.slice(5),
+        pf: field, of: foe.slice(0, 1),
+      });
+      noteBoard({ t: 'attack', s: i % 2 ? 'b' : 'a', a: player[0].instanceId, g: 'face' });
+    }
+    seeBoard({
+      php: 4, ohp: 0, hand: player.slice(1, 5), deck: player.slice(5),
+      pf: field, of: [],
+    });
+    noteBoard({ t: 'end', s: 'a' });
+    const log = packBoardTape(takeBoardTape(), { names: ['Ada', 'Chuck'] });
+    expect(log).toBeTruthy();
+    expect(logBytes(log)).toBeLessThanOrEqual(REPLAY_BYTE_BUDGET);
+    const text = JSON.stringify(log);
+    let extra = 0;
+    let inStr = false;
+    let esc = false;
+    for (const ch of text) {
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') inStr = true;
+      else if (ch === ':' || ch === ',') extra += 1;
+    }
+    expect(text.length + extra).toBeLessThanOrEqual(REPLAY_BYTE_BUDGET);
+    const played = playLog(log);
+    expect(played.ok, played.error).toBe(true);
+    expect(played.winner).toBe('player');
+    expect(played.frames.at(-1).seats.a.health).toBe(4);
+    expect(played.frames.at(-1).seats.b.health).toBe(0);
+  });
+
+  it('keeps each opponent swing on the table that swing left', () => {
+    const foe = OPPONENT_GOONS.slice(0, 2).map(goon);
+    beginBoardTape({
+      hand: player.slice(0, 5), deck: player.slice(5), foeField: foe, foeDeck: [],
+      php: 30, ohp: 25, energy: 3,
+    });
+    seeBoard({
+      php: 24, ohp: 25, hand: player.slice(0, 5), deck: player.slice(5), pf: [], of: foe,
+    });
+    noteBoard({ t: 'attack', s: 'b', a: foe[0].instanceId, g: 'face' });
+    seeBoard({
+      php: 17, ohp: 25, hand: player.slice(0, 5), deck: player.slice(5), pf: [], of: foe,
+    });
+    noteBoard({ t: 'attack', s: 'b', a: foe[1].instanceId, g: 'face' });
+    const log = packBoardTape(takeBoardTape(), { names: ['Ada', 'Chuck'] });
+    const played = playLog(log);
+    expect(played.ok, played.error).toBe(true);
+    expect(played.frames[1].seats.a.health).toBe(24);
+    expect(played.frames[2].seats.a.health).toBe(17);
   });
 });
