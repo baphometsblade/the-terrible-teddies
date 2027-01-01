@@ -67,7 +67,7 @@ export const compactRewardKeys = (keys, through) => {
   const held = list(keys).filter((key) => typeof key === 'string' && key.length <= 80);
   const at = settledNow(through);
   if (!at) return held;
-  return held.filter((key) => !rewardPeriodRolled(key, at));
+  return held.filter((key) => key.startsWith('bp:') || !rewardPeriodRolled(key, at));
 };
 
 export const rememberRewardKey = (keys, key, through) => {
@@ -97,7 +97,10 @@ const stillEarned = (state, key, cards) => {
   }
   if (key.startsWith('bp:')) {
     const tier = Number(key.split(':')[3]);
-    return Number.isFinite(tier) && tier >= 1;
+    if (!Number.isFinite(tier) || tier < 1) return false;
+    // A save that never recorded keys may already have taken last season.
+    if (key.split(':')[1] !== getCurrentSeason().key && state?.rewardKeysRecorded !== true) return false;
+    return true;
   }
   if (key.startsWith('quest:')) return Boolean(state?.seasonQuest);
   return true;
@@ -147,8 +150,9 @@ export const rewardAlreadyOnSave = (state, key, now = new Date()) => {
     const season = id.split(':')[1];
     const track = id.split(':')[2];
     const tier = Number(id.split(':')[3]);
-    // A past season's tier is not this season's claim list.
-    if (season !== getCurrentSeason(now).key) return false;
+    // A past season's tier is not this season's claim list. Its key is the
+    // record, and that key is never compacted away.
+    if (season !== getCurrentSeason(now).key) return list(state?.appliedRewardKeys).includes(id);
     return list(state?.claimedBattlePassRewards?.[track]).includes(tier);
   }
   if (id.startsWith('quest:')) return list(state?.seasonQuest?.claimed).includes(id.slice(6));

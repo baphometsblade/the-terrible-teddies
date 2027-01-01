@@ -639,6 +639,7 @@ describe('signing in', () => {
       expect(get().level).toBe(9);
       expect(get().claimedSets).toContain('common');
       expect(get().appliedRewardKeys).toContain('set:common');
+      expect(get().levelBonusThrough).toBe(9);
     });
 
     it('takes a save from a copy that knows them exactly as it is', async () => {

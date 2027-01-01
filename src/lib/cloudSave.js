@@ -652,21 +652,23 @@ const droppedByOlderCopy = (server, was) => {
     ...(was.levelBonusThrough != null ? { levelBonusThrough: was.levelBonusThrough } : {}),
     ...(was.rewardClaimsFrom != null ? { rewardClaimsFrom: was.rewardClaimsFrom } : {}),
     ...(was.rewardKeysRecorded != null ? { rewardKeysRecorded: was.rewardKeysRecorded } : {}),
-    ...(was.rewardSettledThrough != null ? { rewardSettledThrough: was.rewardSettledThrough } : {}),
   };
 };
 
 // A copy that knows claim keys can still drop fields this release added.
-// Those are filled from the last save the two agreed on, without treating
-// the whole save as an older copy.
+// The level cursor is left alone: a missing one is filled from the adopted
+// level, and putting an older cursor back would pay those bonuses again.
+// The settlement day is left alone too: an older copy can still miss a
+// past-period payout, and a restored day would hide it.
 const droppedRewardFields = (server, was) => {
   if (!was || !server?.save) return {};
   const missing = (key) => !Object.prototype.hasOwnProperty.call(server.save, key);
+  const keys = missing('rewardSettledThrough')
+    ? [...new Set([...(server.payload?.appliedRewardKeys || []), ...(was.appliedRewardKeys || [])])]
+    : null;
   return {
-    ...(missing('levelBonusThrough') && was.levelBonusThrough != null ? { levelBonusThrough: was.levelBonusThrough } : {}),
     ...(missing('rewardClaimsFrom') && was.rewardClaimsFrom != null ? { rewardClaimsFrom: was.rewardClaimsFrom } : {}),
-    ...(missing('rewardKeysRecorded') && was.rewardKeysRecorded != null ? { rewardKeysRecorded: was.rewardKeysRecorded } : {}),
-    ...(missing('rewardSettledThrough') && was.rewardSettledThrough != null ? { rewardSettledThrough: was.rewardSettledThrough } : {}),
+    ...(keys ? { appliedRewardKeys: keys } : {}),
   };
 };
 

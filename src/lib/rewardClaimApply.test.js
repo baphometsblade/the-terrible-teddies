@@ -246,6 +246,10 @@ describe('a server reward whose first answer never arrived', () => {
     });
     expect(get().coins).toBe(110);
     expect(get().claimedBattlePassRewards.free).not.toContain(1);
+    get().applyServerReward({
+      ok: true, replay: true, key: 'bp:season-1:free:1', coins: 100,
+    });
+    expect(get().coins).toBe(110);
   });
 
   it('does not mark today\'s challenge claimed when yesterday\'s receipt lands', () => {
