@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Swords, Gift, CircleHelp, Settings, Coins, Gem, Flame, ChevronRight } from 'lucide-react';
+import BearMark from './ui/BearMark';
 import { Progress } from "@/components/ui/progress";
 import SeasonBanner from './SeasonBanner';
 import { titleById } from '@/lib/titles';
@@ -257,10 +258,10 @@ const MainMenu = ({
           {DRIFTERS.map((d) => (
             <div
               key={d.id}
-              className="teddy-drift absolute text-4xl opacity-[0.06]"
+              className="teddy-drift absolute text-brass-200 opacity-[0.07]"
               style={{ left: d.left, animationDuration: d.duration, animationDelay: d.delay }}
             >
-              🧸
+              <BearMark className="h-10 w-10" />
             </div>
           ))}
         </div>
@@ -281,7 +282,9 @@ const MainMenu = ({
           className={`panel-glass sheen relative flex min-w-0 max-w-max grow basis-[14.25rem] items-center gap-3 rounded-2xl pl-2 pr-4 py-2 cursor-pointer ${FOCUS_OUTLINE}`}
         >
           <div className="avatar-ring relative w-12 h-12 shrink-0 rounded-full p-[2px]" data-avatar={equippedAvatar}>
-            <div className="w-full h-full rounded-full bg-night-800 grid place-items-center text-2xl">🧸</div>
+            <div className="w-full h-full rounded-full bg-night-800 grid place-items-center text-brass-200">
+              <BearMark className="h-7 w-7" />
+            </div>
           </div>
           <div className="min-w-0" id="menu-player-summary">
             <div className="text-white font-display font-extrabold leading-tight truncate" title={playerName}>{playerName}</div>

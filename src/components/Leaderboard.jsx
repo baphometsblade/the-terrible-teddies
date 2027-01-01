@@ -9,6 +9,7 @@ import { FOCUS_OUTLINE } from '@/lib/focus';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { LEADERBOARD_COPY, leaderboardError, youLine } from '@/lib/leaderboardLines';
 import { Medallion, DialogClose } from '@/components/ui/game-chrome';
+import BearMark from '@/components/ui/BearMark';
 
 // Trophies from a player's stats. The server computes the same thing
 // (public.player_trophies in 20261023000000_cloud_saves_and_rank.sql) to
@@ -556,7 +557,9 @@ const Leaderboard = ({ onClose, onOpenLadder }) => {
                           Animations switch and with reduced motion. */}
                       <div className="relative mb-4 h-14 w-14" aria-hidden="true">
                         <div className="absolute inset-0 rounded-full border-2 border-white/10 border-t-brass-300 motion-safe:animate-spin" />
-                        <div className="absolute inset-0 grid place-items-center text-2xl">🧸</div>
+                        <div className="absolute inset-0 grid place-items-center text-brass-200">
+                          <BearMark className="h-7 w-7" />
+                        </div>
                       </div>
                       <p className="text-plush-200">{LEADERBOARD_COPY.loading}</p>
                     </StatePanel>

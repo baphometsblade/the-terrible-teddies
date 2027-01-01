@@ -29,7 +29,7 @@ Neon cores and glows live in `tailwind.config.js`. `--bar-amber`, `--bar-magenta
 
 Light comes from above and slightly in front: an amber pool, then magenta at one edge and cyan at the other. Shadows are soft and deep. Nothing is flat vector illustration.
 
-Typography stays Baloo 2 for display and neon tubing, and the system face for body. Neon signs are uppercase, tracked out, core colour with a glow. Do not put type inside a generated photograph. The negative prompt forbids letters.
+The landing, the door and the tutorial keep Baloo 2 for display and neon tubing, and the system face for body. Inside the signed-in game, screen titles use Fraunces, a self-hosted latin subset with `font-display: swap`. Buttons, card names, the Tab and the menu wordmark stay Baloo 2, whose slots are measured at 320px. Neon signs stay Baloo 2, uppercase, tracked out, core colour with a glow. Do not put type inside a generated photograph. The negative prompt forbids letters.
 
 | Asset | Fooocus aspect | Written size | Performance |
 | --- | --- | --- | --- |

@@ -242,13 +242,14 @@
 /* Whose turn it is. Dark, so the one brass thing on the board is the thing to
    press. */
 .turn-plaque {
-  border-radius: 0.625rem;
-  background: linear-gradient(180deg, #2b2118, #14100d);
+  border-radius: 0.75rem;
+  background: linear-gradient(180deg, #3a2c20, #16110e);
   color: #fde68a;
+  letter-spacing: 0.02em;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    0 0 0 1.5px rgba(251, 191, 36, 0.7),
-    0 0 18px -2px rgba(251, 191, 36, 0.28),
+    inset 0 1px 0 rgba(255, 244, 220, 0.16),
+    0 0 0 1.5px rgba(240, 208, 138, 0.78),
+    0 0 18px -2px rgba(251, 191, 36, 0.22),
     0 8px 18px -8px rgba(0, 0, 0, 0.9);
 }
 .turn-plaque[data-side="opponent"] {

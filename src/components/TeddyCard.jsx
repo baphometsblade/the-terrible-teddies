@@ -354,7 +354,7 @@ const StatBadge = ({ value, title, tone, className, board = false, raisedBy = 0,
     title={raisedBy > 0 ? `${title} (includes +${raisedBy} from ${raisedFrom || 'a Royal ally'})` : title}
     className={`absolute bottom-[3px] z-10 rounded-full grid place-items-center
       text-white font-display font-extrabold leading-none tabular-nums
-      ring-[1.5px] ring-night-950 shadow-[0_2px_4px_rgba(0,0,0,0.6)]
+      ring-[1.5px] ring-night-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_2px_4px_rgba(0,0,0,0.6)]
       ${board ? 'w-[28px] h-[28px] text-[14px]' : 'w-[22px] h-[22px] text-[11px]'} ${className}`}
     style={{
       background: `radial-gradient(ellipse 70% 32% at 50% 0%, rgba(255,255,255,0.4), transparent 100%), ${raisedBy > 0 ? BUFFED_TONE : tone}`,
@@ -520,7 +520,7 @@ const TeddyCard = ({
   const hp = teddy.currentHp ?? teddy.defense;
   const wounded = teddy.currentHp !== undefined && teddy.currentHp < teddy.defense;
   const rules = rulesFor(teddy);
-  const foil = teddy.rarity === 'legendary' ? 'foil' : teddy.rarity === 'epic' ? 'foil foil-epic' : '';
+  const foil = teddy.rarity === 'legendary' ? 'foil' : teddy.rarity === 'epic' ? 'foil foil-epic' : teddy.rarity === 'rare' ? 'foil foil-rare' : '';
   const finish = useGameStore((s) => s.equippedFinish);
   const avatar = useGameStore((s) => s.equippedAvatar);
   const holo = wearsHolo(finish);
@@ -571,7 +571,7 @@ const TeddyCard = ({
           background: `linear-gradient(#100e0c, #100e0c) padding-box, ${metal} border-box`,
           // The selection ring lives in this same value: a Tailwind ring-2 is
           // a box-shadow too, and an inline boxShadow silently replaced it.
-          boxShadow: `${isSelected ? '0 0 0 2px #1a1410, 0 0 0 4px #fcd34d, ' : ''}0 6px 14px -4px rgba(0,0,0,0.7)${cosmetic ? `, ${cosmetic.glow}` : ''}`,
+          boxShadow: `${isSelected ? '0 0 0 2px #1a1410, 0 0 0 4px #fcd34d, ' : ''}inset 0 0 0 1px rgba(255,244,220,0.18), 0 8px 18px -6px rgba(0,0,0,0.75)${cosmetic ? `, ${cosmetic.glow}` : ''}`,
         }}
         onClick={!isDisabled ? onClick : undefined}
       >
