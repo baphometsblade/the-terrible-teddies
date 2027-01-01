@@ -21,16 +21,6 @@ export const RARITY_METAL = {
   legendary: 'linear-gradient(145deg, #fef3c7 0%, #b45309 30%, #fde68a 55%, #78350f 80%, #fbbf24 100%)',
 };
 
-// Signed-in cards catch a brighter lip and a deeper seat. The share canvas
-// keeps RARITY_METAL: its gradient parser expects the four-stop form.
-export const HOUSE_RARITY_METAL = {
-  common: 'linear-gradient(160deg, #f5f5f4 0%, #a8a29e 22%, #57534e 48%, #d6d3d1 72%, #44403c 100%)',
-  uncommon: 'linear-gradient(160deg, #d1fae5 0%, #34d399 22%, #047857 48%, #6ee7b7 72%, #064e3b 100%)',
-  rare: 'linear-gradient(160deg, #e0f2fe 0%, #38bdf8 22%, #0369a1 48%, #7dd3fc 72%, #0c4a6e 100%)',
-  epic: 'linear-gradient(160deg, #fae8ff 0%, #e879f9 22%, #7e22ce 48%, #f0abfc 72%, #4c1d95 100%)',
-  legendary: 'linear-gradient(160deg, #fff7d6 0%, #fde68a 18%, #b45309 42%, #fef3c7 64%, #78350f 82%, #fbbf24 100%)',
-};
-
 export const RARITY = {
   common: {
     // dark card-face gradient (TeddyCard frame)

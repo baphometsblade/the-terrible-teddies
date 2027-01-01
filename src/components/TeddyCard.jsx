@@ -6,7 +6,17 @@ import {
   Layers, Bomb, Swords, Sparkles, Wine, Clock, Ban, Receipt,
 } from 'lucide-react';
 import { abilityLabel } from '@/lib/abilities';
-import { RARITY, RARITY_METAL, HOUSE_RARITY_METAL } from '@/lib/rarity';
+import { RARITY, RARITY_METAL } from '@/lib/rarity';
+
+// Signed-in cards catch a brighter lip. Kept off rarity.js: that table is on
+// the boot path, and the entry chunk has almost no gzip room left.
+const HOUSE_RARITY_METAL = {
+  common: 'linear-gradient(160deg, #f5f5f4 0%, #a8a29e 22%, #57534e 48%, #d6d3d1 72%, #44403c 100%)',
+  uncommon: 'linear-gradient(160deg, #d1fae5 0%, #34d399 22%, #047857 48%, #6ee7b7 72%, #064e3b 100%)',
+  rare: 'linear-gradient(160deg, #e0f2fe 0%, #38bdf8 22%, #0369a1 48%, #7dd3fc 72%, #0c4a6e 100%)',
+  epic: 'linear-gradient(160deg, #fae8ff 0%, #e879f9 22%, #7e22ce 48%, #f0abfc 72%, #4c1d95 100%)',
+  legendary: 'linear-gradient(160deg, #fff7d6 0%, #fde68a 18%, #b45309 42%, #fef3c7 64%, #78350f 82%, #fbbf24 100%)',
+};
 import { BrassCoin } from '@/components/ui/coin';
 import { COSMETIC_FRAMES } from '@/lib/cosmetics';
 import { cardBackId } from '@/lib/wardrobe';
