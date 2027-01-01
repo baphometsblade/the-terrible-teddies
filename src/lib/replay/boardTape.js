@@ -23,7 +23,7 @@ const mark = (card) => ({
   i: card.instanceId,
   h: card.currentHp ?? card.defense ?? 0,
   a: card.attack ?? 0,
-  ...(card.moveUsed ? { u: 1 } : {}),
+  u: card.moveUsed ? 1 : 0,
 });
 
 const sameIds = (a, b) => a.length === b.length && a.every((id, i) => id === b[i]);

@@ -1239,6 +1239,12 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     pf: table.pf ?? table.playerField ?? table.player?.field,
     of: table.of ?? table.opponentField ?? table.opponent?.field,
   }), []);
+  const boardTable = (seated) => ({
+    ...tableOf(seated),
+    hand: seated.player.hand,
+    deck: seated.player.deck,
+    foeDeck: seated.opponent.deck,
+  });
   const markBoard = useCallback((step, table) => {
     if (fightRef.current) return;
     if (table) seeBoard(boardSnap(table));
@@ -1865,7 +1871,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         const shown = shownRef.current;
         seeBoard({
           php: playerHealth, ohp: opponentHealth,
-          hand: shown.playerHand, deck: shown.playerDeck, pf: shown.playerField, of: shown.opponentField,
+          hand: shown.playerHand, deck: shown.playerDeck, foeDeck: shown.opponentDeck, pf: shown.playerField, of: shown.opponentField,
         });
         noteBoard({ t: 'end', s: 'a' });
       }
@@ -1929,7 +1935,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         const shown = shownRef.current;
         seeBoard({
           php: playerHealth, ohp: opponentHealth,
-          hand: shown.playerHand, deck: shown.playerDeck, pf: shown.playerField, of: shown.opponentField,
+          hand: shown.playerHand, deck: shown.playerDeck, foeDeck: shown.opponentDeck, pf: shown.playerField, of: shown.opponentField,
         });
         noteBoard({ t: slateRef.current.gaveUpAt !== null ? 'concede' : 'end', s: 'a' });
       }
@@ -2970,7 +2976,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       foe.deck = committed.deck;
       if (committed.energyCut) player.cut += committed.energyCut;
       if (committed.due) barRef.current.opponentTab += committed.due;
-      played.push({ kind: 'special', side: 'opponent', card: c, result: committed, table: tableOf(seated) });
+      played.push({ kind: 'special', side: 'opponent', card: c, result: committed, table: boardTable(seated) });
     }
     for (const raw of bodies) {
       if (seated.phase === 'over') break;
@@ -2984,7 +2990,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         // resolves is spent here instead: it must never sit among the
         // creatures, where it would be a target nobody can kill.
         if (card.type === 'trap') foe.field = [...foe.field, card];
-        played.push({ kind: card.type === 'trap' ? 'play' : 'spent', side: 'opponent', card, table: tableOf(seated) });
+        played.push({ kind: card.type === 'trap' ? 'play' : 'spent', side: 'opponent', card, table: boardTable(seated) });
         continue;
       }
       const arrival = resolveArrival({
@@ -3008,7 +3014,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
         side: 'opponent',
         card,
         arrival: { logs: arrival.logs, healing: arrival.healing, damage: arrival.damageToEnemy },
-        table: tableOf(seated),
+        table: boardTable(seated),
       });
       if (player.hp > 0) moveMoment(seated, 'opponent', played, (table) => onArrive(table, card.instanceId));
     }
