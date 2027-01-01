@@ -14,10 +14,17 @@ describe('readBody', () => {
   });
 
   it('refuses a Content-Length over the limit without reading', async () => {
-    const answer = await readTextBody(
-      req('{}', { 'content-length': String(BODY_LIMIT.checkout + 1) }),
-      BODY_LIMIT.checkout,
-    );
+    const request = {
+      headers: {
+        get: (name) => (name === 'content-length' ? String(BODY_LIMIT.checkout + 1) : null),
+      },
+      body: {
+        getReader() {
+          throw new Error('body should not be read');
+        },
+      },
+    };
+    const answer = await readTextBody(request, BODY_LIMIT.checkout);
     expect(answer).toEqual({ ok: false, reason: 'too_large' });
   });
 

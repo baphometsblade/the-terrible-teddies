@@ -376,6 +376,16 @@ describe('a pack roll for a save that has changed hands', () => {
     expect((await opening).cards).toHaveLength(5);
     expect(get().cardPacks).toBe(0);
   });
+
+  it('leaves the pack on the shelf when the server says the day is full', async () => {
+    set({ ownerUserId: 'account-a', cardPacks: 1, coins: 10 });
+    const owned = get().ownedCards.length;
+    const opening = get().openCardPackFromServer('regular');
+    await answerPack(0, { refused: 'slow' });
+    expect(await opening).toEqual({ blocked: 'cap', cards: [], dupeCoins: 0 });
+    expect([get().cardPacks, get().coins, get().ownedCards.length]).toEqual([1, 10, owned]);
+    expect(localStorage.getItem('terrible-teddies-pack-rolls')).toBeNull();
+  });
 });
 
 describe('a pack roll nobody answered', () => {

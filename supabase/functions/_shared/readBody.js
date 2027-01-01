@@ -1,7 +1,7 @@
 // A request body larger than the handler will ever use is refused before it
 // is parsed. Content-Length is checked first when the caller sent one; the
-// bytes that actually arrive are checked again, because that header can lie
-// or be missing.
+// stream is then read only up to the limit, so a missing or lying header
+// cannot make the isolate buffer an unbounded body.
 
 export const BODY_LIMIT = {
   checkout: 4096,
@@ -23,14 +23,31 @@ export async function readTextBody(req, limit) {
   if (Number.isFinite(declared) && declared > limit) {
     return { ok: false, reason: 'too_large' };
   }
-  let buf;
+  if (!req.body) return { ok: true, text: '' };
+  const reader = req.body.getReader();
+  const chunks = [];
+  let size = 0;
   try {
-    buf = await req.arrayBuffer();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) {
+        try { await reader.cancel(); } catch { /* the refusal is what matters */ }
+        return { ok: false, reason: 'too_large' };
+      }
+      chunks.push(value);
+    }
   } catch {
     return { ok: false, reason: 'unreadable' };
   }
-  if (buf.byteLength > limit) return { ok: false, reason: 'too_large' };
-  return { ok: true, text: new TextDecoder().decode(buf) };
+  const out = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, text: new TextDecoder().decode(out) };
 }
 
 /**

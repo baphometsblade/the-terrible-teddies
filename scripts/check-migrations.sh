@@ -9128,8 +9128,13 @@ BEGIN
      OR has_table_privilege('anon', 'public.player_saves', 'SELECT') THEN
     RAISE EXCEPTION 'player_saves grants drifted';
   END IF;
-
   INSERT INTO auth.users (id) VALUES (v_uid) ON CONFLICT DO NOTHING;
+  IF NOT public.pvp_rate(v_uid, 'pvp_invite_read') THEN
+    RAISE EXCEPTION 'pvp_rate does not know invite lookups';
+  END IF;
+  IF public.pvp_rate(v_uid, 'pvp_invite_scan') THEN
+    RAISE EXCEPTION 'pvp_rate accepted an unknown invite action';
+  END IF;
   PERFORM set_config('request.jwt.claims',
     json_build_object('sub', v_uid::text, 'role', 'authenticated')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';

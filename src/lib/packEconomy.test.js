@@ -124,5 +124,9 @@ describe('what the database counts as a repeat', () => {
     expect(body).toMatch(/INTERVAL '24 hours'/);
     expect(body).toMatch(/v_recent >= 30/);
     expect(body).toMatch(/ERRCODE = 'PT429'/);
+    const lockAt = body.indexOf("hashtext('pack-day:' || v_uid::text)");
+    const countAt = body.indexOf("INTERVAL '24 hours'");
+    expect(lockAt).toBeGreaterThan(-1);
+    expect(countAt).toBeGreaterThan(lockAt);
   });
 });

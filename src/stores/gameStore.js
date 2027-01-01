@@ -2301,6 +2301,10 @@ export const useGameStore = create(
         try {
           const receipt = await requestPackRoll(nonce, requestedType, owner);
           unanswered = receipt?.unanswered === true;
+          if (receipt?.refused) {
+            owed = false;
+            return { blocked: 'cap', cards: [], dupeCoins: 0 };
+          }
           if (!receipt && !kept) owed = false;
           if (receipt && !unanswered && answerIsFor(get, owner)) {
             if (receipt.replay && appliedPackNonces.has(nonce)) {

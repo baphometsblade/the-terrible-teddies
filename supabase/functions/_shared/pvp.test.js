@@ -110,6 +110,7 @@ beforeEach(() => {
     pvp_save_of: { ownedCards: DECK },
     open_card_pack: { seasons: [] },
     pvp_rating_of: 1000,
+    pvp_rate: true,
   };
   fake.world.calls = [];
   fake.world.reported = [];
@@ -355,19 +356,29 @@ describe('the clock\'s sweep', () => {
 
 describe('looking an invite up', () => {
   it('says whose table it is and on what rule, and not what the host is playing', async () => {
+    fake.world.answers.pvp_rate = true;
     fake.world.answers.pvp_invite_get = {
       ok: true, code: 'abc123', host_id: B, deck: DECK, rating: 1234, name: 'Bravo', kind: 'gang', rules: { id: 'rough', hp: 20 }, gang_id: MATCH,
     };
     expect(await pvp.handleInvite(A, { op: 'preview', code: 'abc123' })).toEqual({
       ok: true, code: 'abc123', name: 'Bravo', kind: 'gang', rules: { id: 'rough' },
     });
+    expect(callsTo('pvp_rate').map((call) => call.args)).toEqual([{ p_uid: A, p_action: 'pvp_invite_read' }]);
   });
 
   it('answers a code nobody left, and a database that did not answer, as before', async () => {
+    fake.world.answers.pvp_rate = true;
     fake.world.answers.pvp_invite_get = { ok: false, error: 'missing' };
     expect(await pvp.handleInvite(A, { op: 'preview', code: 'abc123' })).toEqual({ ok: false, error: 'missing' });
     fake.world.answers.pvp_invite_get = failure('connection reset', '08006', 503);
     expect(await pvp.handleInvite(A, { op: 'preview', code: 'abc123' })).toMatchObject({ ok: false, error: 'server' });
+  });
+
+  it('does not look a code up once the minute is full', async () => {
+    fake.world.answers.pvp_rate = false;
+    fake.world.answers.pvp_invite_get = { ok: true, code: 'abc123', name: 'Bravo' };
+    expect(await pvp.handleInvite(A, { op: 'preview', code: 'abc123' })).toEqual({ ok: false, error: 'slow' });
+    expect(callsTo('pvp_invite_get')).toEqual([]);
   });
 });
 
@@ -377,6 +388,7 @@ describe('accepting an invite', () => {
   };
   const accept = { op: 'accept', code: 'abc123', deck: DECK, name: 'Alpha' };
   const script = (opened) => {
+    fake.world.answers.pvp_rate = true;
     fake.world.answers.pvp_invite_get = invite;
     fake.world.answers.pvp_open_direct = opened;
     fake.world.answers.pvp_invite_fill = { ok: true };

@@ -38,6 +38,7 @@ import {
   parseWebhookIps, clientIpFromHeaders, mergeWebhookPayload, parseWebhookBody,
   eventCreatedSeconds, webhookConfigProblem,
 } from "./webhook.js";
+import { readTextBody } from "../_shared/readBody.js";
 
 const supabase = createClient(
   Deno.env.get("SUPABASE_URL") ?? "",
@@ -74,21 +75,11 @@ serve(async (req) => {
     return new Response("Webhook not configured", { status: 500 });
   }
 
-  const declared = Number(req.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > 65536) {
-    return new Response("Invalid body", { status: 400 });
+  const read = await readTextBody(req, 65536);
+  if (!read.ok) {
+    return new Response(read.reason === "too_large" ? "Invalid body" : "Unreadable body", { status: 400 });
   }
-
-  let text: string;
-  try {
-    text = await req.text();
-  } catch (err) {
-    console.error("Unreadable webhook body:", err);
-    return new Response("Unreadable body", { status: 400 });
-  }
-  if (new TextEncoder().encode(text).length > 65536) {
-    return new Response("Invalid body", { status: 400 });
-  }
+  const text = read.text;
 
   let body: Record<string, unknown>;
   try {

@@ -161,6 +161,12 @@ describe.each([
     ['a backend without the function', 404, { code: 'PGRST202', message: 'no function' }],
   ])('is a plain no when it was turned away: %s', async (_why, status, body) => {
     answers(status, body);
+    // A pack the server refused for pace stays on the shelf. The daily and
+    // morning claims still treat that refusal as a plain no.
+    if (_name === 'a pack roll' && status === 429) {
+      expect(await ask()).toEqual({ refused: 'slow' });
+      return;
+    }
     expect(await ask()).toBeNull();
   });
 

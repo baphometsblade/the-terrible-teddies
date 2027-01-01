@@ -545,15 +545,28 @@ export async function handleAction(user: string, body: Record<string, unknown>) 
   return commitAction(loaded, user, action, Date.now());
 }
 
+async function inviteReadAllowed(user: string) {
+  const allowed = await rpc("pvp_rate", { p_uid: user, p_action: "pvp_invite_read" });
+  if (allowed === false) return { ok: false, error: "slow" };
+  if (allowed !== true) return allowed;
+  return null;
+}
+
 export async function handleInvite(user: string, body: Record<string, unknown>) {
   const op = String(body.op || "preview");
   if (op === "preview") {
+    const paced = await inviteReadAllowed(user);
+    if (paced) return paced;
     const invite = await rpc("pvp_invite_get", { p_code: String(body.code || "") });
     if (!invite?.ok) return invite;
     // Named field by field: the row also holds the host's deck and account.
     return {
       ok: true, code: invite.code, name: invite.name, kind: invite.kind, rules: { id: invite.rules?.id ?? null },
     };
+  }
+  if (op === "accept") {
+    const paced = await inviteReadAllowed(user);
+    if (paced) return paced;
   }
   const deck = Array.isArray(body.deck) ? body.deck.map((id) => Number(id)) : [];
   const [problem, rating] = await Promise.all([

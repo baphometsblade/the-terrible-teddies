@@ -32,6 +32,13 @@
 -- never meet the new refusal. A caller that asks past the window is refused
 -- with the same PT429 'slow down' the minute pace already uses.
 --
+--   5. Invite preview and accept looked a 10-hex code up with no pace of
+--      their own. Create was already 20 in 10 minutes; a signed-in caller
+--      could still scan codes. pvp_invite_read is 30 lookups a minute.
+--      Apply this before the pvp-invite function that spends it: an action
+--      pvp_rate does not know answers FALSE, so until then every preview
+--      would read as "slow".
+--
 -- Does not change Pub Brawl ENGINE_VERSION, house hashes, or
 -- sync_battle_result.
 
@@ -127,6 +134,12 @@ BEGIN
   IF NOT public.check_rate_limit('pack_open') THEN
     RAISE EXCEPTION 'slow down' USING ERRCODE = 'PT429';
   END IF;
+
+  -- Distinct nonces take different receipt locks. This account lock is what
+  -- makes the rolling count and the receipt insert one step.
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtext('pack-day:' || v_uid::text)
+  );
 
   -- Thirty pack receipts in a rolling day: three local days of the page's
   -- ten, so a timezone jump cannot refuse an honest open. Instant Open
@@ -288,3 +301,33 @@ DROP POLICY IF EXISTS "player_saves_delete_own" ON public.player_saves;
 REVOKE SELECT ON public.players FROM anon;
 REVOKE SELECT ON public.purchases FROM anon;
 REVOKE SELECT ON public.user_gems FROM anon;
+
+CREATE OR REPLACE FUNCTION public.pvp_rate(p_uid UUID, p_action TEXT)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_max    INTEGER;
+  v_window INTEGER;
+BEGIN
+  IF p_uid IS NULL THEN
+    RETURN FALSE;
+  END IF;
+  CASE p_action
+    WHEN 'pvp_queue' THEN v_max := 30; v_window := 600;
+    WHEN 'pvp_action' THEN v_max := 600; v_window := 60;
+    WHEN 'pvp_invite' THEN v_max := 20; v_window := 600;
+    WHEN 'pvp_emote' THEN v_max := 6; v_window := 30;
+    WHEN 'pvp_invite_read' THEN v_max := 30; v_window := 60;
+    ELSE RETURN FALSE;
+  END CASE;
+
+  RETURN public.consume_rate_limit(p_uid, p_action, v_max, v_window);
+END;
+$$;
+
+ALTER FUNCTION public.pvp_rate(UUID, TEXT) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.pvp_rate(UUID, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.pvp_rate(UUID, TEXT) TO service_role;
