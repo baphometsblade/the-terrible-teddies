@@ -86,7 +86,7 @@ serve(async (req) => {
     console.error("Unreadable webhook body:", err);
     return new Response("Unreadable body", { status: 400 });
   }
-  if (text.length > 65536) {
+  if (new TextEncoder().encode(text).length > 65536) {
     return new Response("Invalid body", { status: 400 });
   }
 

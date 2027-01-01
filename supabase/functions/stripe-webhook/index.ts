@@ -87,7 +87,7 @@ serve(async (req) => {
   }
 
   const body = await req.text();
-  if (body.length > 65536) {
+  if (new TextEncoder().encode(body).length > 65536) {
     return new Response("Invalid signature", { status: 400 });
   }
 

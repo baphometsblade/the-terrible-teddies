@@ -119,10 +119,10 @@ describe('what the database counts as a repeat', () => {
     expect(body).toContain(`% ${BONUS_EVERY} = 0 THEN ${BONUS_COINS} ELSE 0`);
   });
 
-  it('refuses a 21st pack in a rolling day unless Instant Open is sold', () => {
+  it('refuses a 31st pack in a rolling day unless Instant Open is sold', () => {
     expect(body).toMatch(/instant_open/);
     expect(body).toMatch(/INTERVAL '24 hours'/);
-    expect(body).toMatch(/v_recent >= 20/);
+    expect(body).toMatch(/v_recent >= 30/);
     expect(body).toMatch(/ERRCODE = 'PT429'/);
   });
 });

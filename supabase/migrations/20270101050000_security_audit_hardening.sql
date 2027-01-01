@@ -8,9 +8,9 @@
 --      could fill pack_owned (Pub Brawl's ownership ledger) and bank the
 --      sell-back the save economy then treats as explained. The page already
 --      stops a free player at 10 opens a local day, and Instant Open is the
---      gem unlock that lifts that. A local day can sit twice inside one
---      rolling 24 hours, so the server allows 20 pack receipts in 24 hours
---      unless convenience_unlocks.instant_open is set. Instant Open stays
+--      gem unlock that lifts that. Travel can put three local dates inside
+--      one rolling 24 hours, so the server allows 30 pack receipts in 24
+--      hours unless convenience_unlocks.instant_open is set. Instant Open stays
 --      convenience-only: it still cannot buy a better card. A replay of a
 --      nonce already rolled is answered before this count, as before.
 --
@@ -128,8 +128,8 @@ BEGIN
     RAISE EXCEPTION 'slow down' USING ERRCODE = 'PT429';
   END IF;
 
-  -- Twenty pack receipts in a rolling day: two local days of the page's
-  -- ten, so a timezone boundary cannot refuse an honest open. Instant Open
+  -- Thirty pack receipts in a rolling day: three local days of the page's
+  -- ten, so a timezone jump cannot refuse an honest open. Instant Open
   -- is the sold unlock that lifts the page's cap, and it lifts this one.
   IF NOT EXISTS (
     SELECT 1 FROM public.convenience_unlocks
@@ -140,7 +140,7 @@ BEGIN
      WHERE user_id = v_uid
        AND opened_at > v_now - INTERVAL '24 hours'
        AND (receipt_kind = 'pack' OR (receipt_kind IS NULL AND card_ids IS NOT NULL));
-    IF v_recent >= 20 THEN
+    IF v_recent >= 30 THEN
       RAISE EXCEPTION 'slow down' USING ERRCODE = 'PT429';
     END IF;
   END IF;

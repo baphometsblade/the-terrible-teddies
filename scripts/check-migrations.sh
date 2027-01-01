@@ -9133,7 +9133,13 @@ BEGIN
   PERFORM set_config('request.jwt.claims',
     json_build_object('sub', v_uid::text, 'role', 'authenticated')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  FOR v_i IN 1..20 LOOP
+  FOR v_i IN 1..30 LOOP
+    -- The minute pace is 30; clear it so this loop measures the day cap.
+    RESET ROLE;
+    DELETE FROM public.rate_limits WHERE user_id = v_uid AND action_type = 'pack_open';
+    PERFORM set_config('request.jwt.claims',
+      json_build_object('sub', v_uid::text, 'role', 'authenticated')::text, true);
+    EXECUTE 'SET LOCAL ROLE authenticated';
     v_row := public.settle_pack_open('audit-cap-' || v_i, 'regular');
     IF jsonb_array_length(v_row->'card_ids') <> 5 THEN
       RAISE EXCEPTION 'audit pack % rolled %', v_i, v_row;
@@ -9144,14 +9150,19 @@ BEGIN
   IF (v_row->>'replay')::boolean IS NOT TRUE THEN
     RAISE EXCEPTION 'a full window refused a replay: %', v_row;
   END IF;
+  RESET ROLE;
+  DELETE FROM public.rate_limits WHERE user_id = v_uid AND action_type = 'pack_open';
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_uid::text, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
   v_denied := FALSE;
   BEGIN
-    PERFORM public.settle_pack_open('audit-cap-21', 'regular');
+    PERFORM public.settle_pack_open('audit-cap-31', 'regular');
   EXCEPTION WHEN SQLSTATE 'PT429' THEN
     v_denied := TRUE;
   END;
   IF NOT v_denied THEN
-    RAISE EXCEPTION 'the 21st pack in a rolling day was rolled';
+    RAISE EXCEPTION 'the 31st pack in a rolling day was rolled';
   END IF;
   RESET ROLE;
 
