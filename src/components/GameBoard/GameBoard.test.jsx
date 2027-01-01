@@ -1623,6 +1623,12 @@ describe('GameBoard practice hand', () => {
 // never healed, and the card sat in one of his three seats with its rules text
 // on it, a target nothing could clear. Specials are spent when they are played;
 // only creatures and traps ever sit on his side.
+//
+// Engine 5 Normal scores the turn and leaves a special that cannot land in the
+// deck: a heal into a full bar, a draw, On the Tab. These fights are dealt at
+// Normal, so a card he holds is never announced and never takes a seat. The
+// resolver itself is still on the board when the play does land: a hurt Chuck
+// drinks the heal, and a special whose effect nothing recognises is spent.
 describe("GameBoard Chuck's plain specials", { timeout: 60_000 }, () => {
   const advance = (ms) => act(async () => { vi.advanceTimersByTime(ms); });
   const advanceUntil = async (done, limitMs = 12000) => {
@@ -1687,7 +1693,7 @@ describe("GameBoard Chuck's plain specials", { timeout: 60_000 }, () => {
     fixedCrew.cards = null;
   });
 
-  it('spends a heal played into a full bar, and leaves his table as it was', async () => {
+  it('holds a heal into a full bar, and leaves his table as it was', async () => {
     await dealt({
       daily: night([wall(0, { name: 'Opener Wall' }), card(40), wall(1), wall(2), wall(3)]),
     });
@@ -1697,7 +1703,7 @@ describe("GameBoard Chuck's plain specials", { timeout: 60_000 }, () => {
     expect(opponentSlots()).toHaveLength(1);
     expect(opponentSlots()[0].textContent).toContain('Opener Wall');
     expect(opponentSlots().map((slot) => slot.textContent).join(' ')).not.toContain('Emergency Fluff Job');
-    expect(said).toContain('Emergency Fluff Job did nothing. Already full.');
+    expect(said.join(' ')).not.toContain('Emergency Fluff Job');
   });
 
   it('puts back what a hurt Chuck is missing, and no more', async () => {
@@ -1729,7 +1735,7 @@ describe("GameBoard Chuck's plain specials", { timeout: 60_000 }, () => {
     expect(opponentSlots()[0].textContent).not.toContain('Emergency Fluff Job');
   });
 
-  it('opens on an empty table for a deck of nothing but specials, and plays them out without a seat', async () => {
+  it('opens on an empty table for a deck of nothing but specials, and holds them rather than seating one', async () => {
     await dealt({
       brawl: {
         matchId: 'match-1', rivalName: 'Ada', label: 'Saved deck', cards: [card(40), card(41), card(44)], faceHp: 30, onSettled: () => {},
@@ -1739,10 +1745,12 @@ describe("GameBoard Chuck's plain specials", { timeout: 60_000 }, () => {
     await advanceUntil(() => button('End Turn'));
     await throughChucksTurn();
     expect(opponentSlots()).toHaveLength(0);
-    expect(said).toContain('Emergency Fluff Job did nothing. Already full.');
+    expect(said.join(' ')).not.toContain('Emergency Fluff Job');
+    expect(said.join(' ')).not.toContain('Honey on the Rocks');
+    expect(said.join(' ')).not.toContain('Profanity Pep Talk');
   });
 
-  it('runs up no bill for On the Tab, which dealt a handless Chuck no cards', async () => {
+  it('holds On the Tab, which would deal a handless Chuck no cards and run up no bill', async () => {
     await dealt({
       brawl: {
         matchId: 'match-1',
@@ -1755,8 +1763,9 @@ describe("GameBoard Chuck's plain specials", { timeout: 60_000 }, () => {
     });
     await advanceUntil(() => button('End Turn'));
     await throughChucksTurn();
-    expect(said).toContain('On the Tab. Ada plays off the top of the deck, so no cards and no bill.');
+    expect(said.join(' ')).not.toContain('On the Tab');
     expect(opponentSlots()).toHaveLength(1);
+    expect(opponentSlots()[0].textContent).toContain('Opener Wall');
     // The bill used to come due at the start of his next turn: 2 HP for nothing.
     await throughChucksTurn();
     expect(chuckHealth()).toEqual({ now: 30, max: 30 });
