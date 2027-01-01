@@ -44,6 +44,7 @@ import { morningAfterDue, MORNING_AFTER } from '@/lib/morningAfter';
 import { LEVEL_GOALS, normalizeLevelClaims, rowClaimed, trackRow } from '@/lib/levelTrack';
 import { NO_FEATS, backdatedNotice, normalizeFeats, raiseFeats, unpaidAchievements } from '@/lib/achievementProgress';
 import { rewardAlreadyOnSave, rewardBeforeReset, rewardReplayDue } from '@/lib/rewardReplay';
+import { forgetPendingSpecials } from '@/lib/specialCredit';
 import { catchUpFor } from '@/lib/catchUp';
 import { closedChapters, storyChapters, wellFormedChapters } from '@/lib/storyCampaign';
 import { nailedUp, plaqueById, plaqueBonus } from '@/lib/plaques';
@@ -1321,11 +1322,6 @@ export const useGameStore = create(
           const grandfather = await mod.grandfatherRewardClaims(owner);
           if (get().ownerUserId !== owner) return grandfather;
           const recovered = await mod.recoverRewardClaims(owner);
-          if (recovered?.now && get().rewardClaimsFrom && String(recovered.now) < String(get().rewardClaimsFrom)) {
-            // The device clock was ahead of the server when the reset stamped
-            // itself. Claims paid after the reset are still at or before now.
-            set({ rewardClaimsFrom: String(recovered.now) });
-          }
           if (recovered?.paid) {
             rehydrateSave();
             if (get().ownerUserId !== owner) return recovered;
@@ -2939,16 +2935,7 @@ export const useGameStore = create(
         // The money is not: the gems, the mark and the pending charges are kept
         // below, so an answer that still arrives is read as it would have been.
         forgetInFlightCharges();
-        const resetOwner = get().ownerUserId;
-        try {
-          const prefix = `terrible-teddies-paid:${resetOwner || 'none'}:pending:`;
-          for (let i = localStorage.length - 1; i >= 0; i -= 1) {
-            const name = localStorage.key(i);
-            if (name && name.startsWith(prefix)) localStorage.removeItem(name);
-          }
-        } catch {
-          // A blocked store cannot keep a pending special across the reset either.
-        }
+        forgetPendingSpecials(get().ownerUserId);
         set({
           ...initialState,
           ...keptThroughReset(get()),

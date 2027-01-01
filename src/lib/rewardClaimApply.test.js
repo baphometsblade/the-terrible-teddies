@@ -152,7 +152,7 @@ describe('a server reward whose first answer never arrived', () => {
   });
 
   it('lands a challenge whose answer was lost and recovered the next day', () => {
-    useGameStore.setState({ coins: 10, claimedChallenges: [], appliedRewardKeys: ['ach:first_win'], rewardClaimsFrom: null });
+    useGameStore.setState({ coins: 10, claimedChallenges: [], appliedRewardKeys: [], rewardClaimsFrom: null });
     get().applyServerReward({
       ok: true, replay: true, key: 'ch:2026-12-31:d1', coins: 60, claimed_at: '2026-12-31T12:00:00.000Z',
     });

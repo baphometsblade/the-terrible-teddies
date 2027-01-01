@@ -115,11 +115,8 @@ export const rewardReplayDue = (state, receipt, achievements, cards, now = new D
     return unpaidAchievements(achievements, state, cards).some((row) => row.id === id);
   }
   if (key.startsWith('ch:') || key.startsWith('crawl:') || key.startsWith('catch:')) {
-    const stamp = key.startsWith('ch:') ? key.split(':')[1] : key.slice(key.indexOf(':') + 1);
-    const current = stamp === utcDay(now) || stamp === utcWeekStart(now);
-    // After the period turns, only a save that already records server claims
-    // can tell a lost answer from a payout an older client already took.
-    if (!current && list(state?.appliedRewardKeys).length === 0) return false;
+    // The key and the reset stamp decide. An empty key list is a lost first
+    // claim, not proof an older client already paid it.
     return true;
   }
   if (key.startsWith('night:')) {
