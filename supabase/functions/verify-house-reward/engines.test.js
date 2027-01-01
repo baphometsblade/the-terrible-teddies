@@ -93,8 +93,8 @@ const KINDS = [
 
 describe.each(KINDS)('the engine %s is stamped with', (_name, input) => {
   it('is the highest one the page and the function both know', async () => {
-    expect((await issue({ ...input, engines: [...HOUSE_ENGINES] })).deal.engine).toBe(4);
-    expect((await issue({ ...input, engines: [...HOUSE_ENGINES, 5] })).deal.engine).toBe(4);
+    expect((await issue({ ...input, engines: [...HOUSE_ENGINES] })).deal.engine).toBe(5);
+    expect((await issue({ ...input, engines: [...HOUSE_ENGINES, 6] })).deal.engine).toBe(5);
     expect((await issue({ ...input, engines: [1, 2, 3] })).deal.engine).toBe(3);
     expect((await issue({ ...input, engines: [1, 2] })).deal.engine).toBe(2);
   });
@@ -112,7 +112,7 @@ describe.each(KINDS)('the engine %s is stamped with', (_name, input) => {
     expect(await issue({ ...input, engines: [...HOUSE_ENGINES] })).toEqual(newer);
   });
 
-  it.each([2, 3, 4])('is the one its ticket is replayed on, version %i', async (engine) => {
+  it.each([2, 3, 4, 5])('is the one its ticket is replayed on, version %i', async (engine) => {
     const { deal } = await issue({ ...input, engines: HOUSE_ENGINES.filter((known) => known <= engine) });
     expect(deal.engine).toBe(engine);
     const fight = played(deal);

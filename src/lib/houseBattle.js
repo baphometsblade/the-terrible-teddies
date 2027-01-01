@@ -398,6 +398,7 @@ function runOpponent(state, events) {
     enemyField: playerAsFound(state),
     ownHp: foe.hp,
     maxHp: foe.maxHp,
+    engine: state.engine,
   });
   foe.deck = remainingDeck;
 

@@ -30,6 +30,7 @@
     "art:og": "node scripts/make-og-image.mjs",
     "art:icons": "node scripts/make-icons.mjs",
     "sounds:battle": "python3 scripts/make-battle-sounds.py",
+    "balance:sim": "vite-node scripts/balance-sim.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

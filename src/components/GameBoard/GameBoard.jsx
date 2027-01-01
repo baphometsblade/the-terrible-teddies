@@ -2960,6 +2960,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       enemyField: player.field,
       ownHp: foe.hp,
       maxHp: foe.maxHp,
+      engine: HOUSE_ENGINE_VERSION,
     });
     foe.deck = remainingDeck;
     // Bar specials settle first, then each creature sits down and its arrival,

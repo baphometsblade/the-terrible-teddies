@@ -1,12 +1,12 @@
 // Difficulty, energy and fatigue for a house fight, keyed by the version
 // locked onto the deal. A ticket issued before this field existed replays
 // as version 1: the table that was live when those fights were dealt.
-// Version 4 is what a new deal is stamped with, once the page asking for it
-// says it knows version 4 (sharedHouseEngine). They must not be edited into
+// Version 5 is what a new deal is stamped with, once the page asking for it
+// says it knows version 5 (sharedHouseEngine). They must not be edited into
 // each other — an in-flight log only replays on the version that produced it.
 
 export const LEGACY_HOUSE_ENGINE = 1;
-export const HOUSE_ENGINE_VERSION = 4;
+export const HOUSE_ENGINE_VERSION = 5;
 
 // What a page that names no engines is dealt: the live version when a page
 // first had to name them.
@@ -79,7 +79,13 @@ const V3 = Object.freeze({
 // Chuck's crew leaves its own buttons alone on Easy: see pressMoves.
 const V4 = Object.freeze({ ...V3, easy: row({ ...V3.easy, healthMod: -5 }) });
 
-const TABLES = Object.freeze({ 1: V1, 2: V2, 3: V3, 4: V4 });
+// Version 5 keeps version 4's table. What changes is Chuck's judgement:
+// Normal scores the turn instead of playing the top card, and Hard holds a
+// buff until a body is down and sets a trap when the face is already low.
+// opponentMind.js reads the version off the fight.
+const V5 = Object.freeze({ ...V4 });
+
+const TABLES = Object.freeze({ 1: V1, 2: V2, 3: V3, 4: V4, 5: V5 });
 
 /** Whether bears do their own moves on this version. */
 export const hasMoves = (engine) => engineVersion(engine) >= 4;

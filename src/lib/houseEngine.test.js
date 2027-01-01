@@ -26,7 +26,7 @@ describe('house engine versions', () => {
     expect(engineFromDeal(null)).toBe(LEGACY_HOUSE_ENGINE);
     expect(engineFromDeal(99)).toBe(LEGACY_HOUSE_ENGINE);
     for (const engine of HOUSE_ENGINES) expect(engineFromDeal(engine)).toBe(engine);
-    expect(HOUSE_ENGINES).toEqual([LEGACY_HOUSE_ENGINE, UNNAMED_HOUSE_ENGINE, 3, HOUSE_ENGINE_VERSION]);
+    expect(HOUSE_ENGINES).toEqual([LEGACY_HOUSE_ENGINE, UNNAMED_HOUSE_ENGINE, 3, 4, HOUSE_ENGINE_VERSION]);
   });
 
   // A locked deal is replayed on these for as long as its ticket or its replay
@@ -58,6 +58,13 @@ describe('house engine versions', () => {
     expect(difficultyProfile(4, 'easy')).toEqual({ ...difficultyProfile(3, 'easy'), healthMod: -5 });
     for (const name of ['normal', 'hard']) expect(difficultyProfile(4, name)).toEqual(difficultyProfile(3, name));
     expect(difficultyProfile(4, 'ladder')).toEqual(difficultyProfile(3, 'ladder'));
+  });
+
+  it('keeps version 4\'s table on version 5, where only Chuck\'s judgement moves', () => {
+    expect(hasMoves(5)).toBe(true);
+    for (const name of ['easy', 'normal', 'hard', 'ladder']) {
+      expect(difficultyProfile(5, name)).toEqual(difficultyProfile(4, name));
+    }
   });
 
   it('changes nothing on Normal and Hard between versions 2 and 3', () => {
@@ -144,7 +151,7 @@ describe('a page and a function of different ages', () => {
   const newerPage = { engines: [...HOUSE_ENGINES] };
 
   it.each([
-    ['both new', newerPage, newerFunction, 4],
+    ['both new', newerPage, newerFunction, 5],
     ['a tab from before moves', { engines: [1, 2, 3] }, newerFunction, 3],
     ['an older open tab', olderPage, newerFunction, 2],
     ['an older deployed function', newerPage, olderFunction, 2],
@@ -161,7 +168,8 @@ describe('a page and a function of different ages', () => {
     for (const list of [undefined, null, [], 'three', [99], [null], ['x']]) expect(sharedHouseEngine(list)).toBe(2);
     expect(sharedHouseEngine([1])).toBe(1);
     expect(sharedHouseEngine([1, 2, 3])).toBe(3);
-    expect(sharedHouseEngine([1, 2, 3, 4, 5])).toBe(4);
+    expect(sharedHouseEngine([1, 2, 3, 4, 5])).toBe(5);
+    expect(sharedHouseEngine([1, 2, 3, 4])).toBe(4);
   });
 
   it('plays the stamped version from the deal to the replay, for a house fight and for a ghost', () => {
