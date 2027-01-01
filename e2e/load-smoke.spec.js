@@ -36,7 +36,10 @@ test.describe('performance smoke', () => {
     }, null, { timeout: 20_000 });
 
     // The first load raced the worker. A reload is the visit the cache is for.
+    // The landing stands in front of the door again, because this device has
+    // not answered the age check: a cached script is not a pass.
     await page.reload();
+    await passTheLanding(page);
     await expect(page.getByRole('heading', { name: 'ID.', level: 1 })).toBeVisible(SLOW);
     await expect(page.getByRole('button', { name: 'Battle', exact: true })).toHaveCount(0);
 
