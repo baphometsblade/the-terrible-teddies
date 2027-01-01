@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useContext, forwardRef, useImperativeHandle } from 'react';
 import { flushSync } from 'react-dom';
 import {
-  Crosshair, FastForward, Flag, Ghost, Hand, HeartCrack, Layers, ScrollText, Smartphone, Trophy, Volume2, VolumeX, X, Zap,
+  Crosshair, FastForward, Flag, Ghost, Hand, HeartCrack, Layers, MessageCircle, PartyPopper, ScrollText, Smartphone, Trophy, Volume2, VolumeX, X, Zap,
 } from 'lucide-react';
 import TeddyCard, { CardBack, legibleSize } from '../TeddyCard';
 import BearMark from '../ui/BearMark';
@@ -1158,7 +1158,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     if (!text) return;
     const id = ++playerQuipIdRef.current;
     setPlayerQuip({ id, text, seq: ++speechSeqRef.current });
-    addToBattleLog(`🎭 You: "${text}"`);
+    addToBattleLog(`You: "${text}"`);
     safeTimeout(() => {
       setPlayerQuip((q) => (q && q.id === id ? null : q));
     }, 3500);
@@ -1177,7 +1177,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     // and, on a phone, clipped to two lines, so the log is where the whole
     // line stays readable (from md up), and the only place a screen reader
     // hears it: every bubble is aria-hidden.
-    addToBattleLog(`🧸 ${OPPONENT_NAME}: "${text}"`);
+    addToBattleLog(`${OPPONENT_NAME}: "${text}"`);
     // Dismiss via the tracked-timeout system so restart/concede/unmount cancel
     // it; only clear if a newer quip hasn't already replaced this one.
     safeTimeout(() => {
@@ -4829,9 +4829,11 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                     // Named as the pass sells it ("Trash Talk emote"), not by its save key.
                     aria-label={cosmeticLong(emote.name)}
                     title={cosmeticLong(emote.name)}
-                    className={`btn-glass flex-none grid place-items-center h-11 w-11 rounded-xl text-lg ${FOCUS_OUTLINE}`}
+                    className={`btn-glass flex-none grid place-items-center h-11 w-11 rounded-xl text-brass-200 ${FOCUS_OUTLINE}`}
                   >
-                    {emote.icon}
+                    {emote.effect === 'confetti'
+                      ? <PartyPopper aria-hidden="true" className="h-5 w-5" strokeWidth={2.2} />
+                      : <MessageCircle aria-hidden="true" className="h-5 w-5" strokeWidth={2.2} />}
                   </button>
                 ))}
               </div>

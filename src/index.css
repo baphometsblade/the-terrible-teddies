@@ -105,6 +105,7 @@
     --elev-2: 0 16px 36px -16px rgba(0, 0, 0, 0.8);
     --elev-3: 0 30px 60px -20px rgba(0, 0, 0, 0.85);
     --font-house: "Fraunces", "Baloo 2", ui-serif, Georgia, serif;
+    --font-ui: "Source Sans 3", ui-sans-serif, system-ui, -apple-system, sans-serif;
   }
   /* What lies across the top of a page: the phone's status bar where the game
      is installed, nothing elsewhere. BackendNotice writes its own height here
@@ -891,8 +892,8 @@ html[data-screen="battle"] body { overscroll-behavior: none; }
 
 /* The card that took a hit shakes, under a red flash over the card. Two names
    for one shake, so a second hit inside the effect's life replays it. */
-.fx-hit { animation: fx-shake 380ms ease-out; }
-.fx-hit-alt { animation: fx-shake-alt 380ms ease-out; }
+.fx-hit { animation: fx-shake 420ms cubic-bezier(0.22, 1.15, 0.36, 1); }
+.fx-hit-alt { animation: fx-shake-alt 420ms cubic-bezier(0.22, 1.15, 0.36, 1); }
 .fx-flash {
   position: absolute;
   top: 0;
@@ -1388,6 +1389,20 @@ html[data-board="casino-felt"] .felt-table {
 html[data-board="last-table"] .felt-table {
   background-color: #3f2a4a;
   background-image: radial-gradient(ellipse 65% 70% at 50% 45%, rgba(214, 178, 94, 0.28), transparent 74%);
+}
+
+/* Signed-in body copy. Buttons, card names and the wordmark keep Baloo 2
+   through .font-display. The tutorial keeps the system face. */
+[data-house] {
+  font-family: var(--font-ui);
+}
+[data-keep-look] {
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+/* The phone filter row is fitted to the pixel: a wider face pushes "All"
+   under the More control. Those keys keep the face they were measured in. */
+[data-house] [data-collection-filters] {
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 } /* end @layer components */

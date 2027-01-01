@@ -351,7 +351,7 @@ describe('who a ladder fight is against', () => {
       await press(talk);
       await advance(3600);
     }
-    expect(heard.filter((line) => line.startsWith('🎭 You: ')).length).toBe(words);
+    expect(heard.filter((line) => line.startsWith('You: ')).length).toBe(words);
     expect([...sightings]).toEqual([]);
   });
 });

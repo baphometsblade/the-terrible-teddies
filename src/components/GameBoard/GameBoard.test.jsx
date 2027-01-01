@@ -1045,7 +1045,7 @@ describe('GameBoard last call', { timeout: 60_000 }, () => {
     // after the banner has gone (it sits where his bubble does).
     await advance(1400);
     const lines = logLines();
-    const said = lines.find((line) => QUIPS.lastCall.some((q) => line === `🧸 Chuck: "${q}"`));
+    const said = lines.find((line) => QUIPS.lastCall.some((q) => line === `Chuck: "${q}"`));
     expect(said, `Chuck's line is from the lastCall pool: ${lines.join(' | ')}`).toBeTruthy();
     expect(lines.indexOf(said)).toBeGreaterThan(lines.indexOf(lastCallLog('player', LAST_CALL_HP)));
     // Everything drawn is for the eye alone: the log is the record.
@@ -1155,10 +1155,10 @@ describe('GameBoard last call', { timeout: 60_000 }, () => {
     await advance(1400);
     expect(bannerKind(), 'last call follows it').toBe('last-call');
     await advance(1400); // he waits for the last-call banner to clear
-    const said = logLines().find((line) => QUIPS.lastCallChuckDown.some((q) => line === `🧸 Chuck: "${q}"`));
+    const said = logLines().find((line) => QUIPS.lastCallChuckDown.some((q) => line === `Chuck: "${q}"`));
     expect(said, 'Chuck bluffs from his own pool').toBeTruthy();
     // A bluff is never one of the gloats (see teddyTalk.test.js).
-    for (const q of QUIPS.lastCall) expect(said, q).not.toBe(`🧸 Chuck: "${q}"`);
+    for (const q of QUIPS.lastCall) expect(said, q).not.toBe(`Chuck: "${q}"`);
     fixedCrew.opponentHp = null;
   });
 
@@ -1293,8 +1293,8 @@ describe('GameBoard victory', () => {
 describe('GameBoard opening line', () => {
   const opener = () => {
     const line = [...container.querySelectorAll('[role="log"] > div')]
-      .map((e) => e.textContent).find((text) => text.startsWith('🧸 Chuck: "'));
-    return line?.slice('🧸 Chuck: "'.length, -1) ?? null;
+      .map((e) => e.textContent).find((text) => text.startsWith('Chuck: "'));
+    return line?.slice('Chuck: "'.length, -1) ?? null;
   };
 
   beforeEach(() => {

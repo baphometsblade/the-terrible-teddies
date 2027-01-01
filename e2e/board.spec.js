@@ -1504,7 +1504,7 @@ test.describe('last call', () => {
     expect(await banner.evaluate((el) => Boolean(el.closest('[aria-hidden="true"]')))).toBe(true);
     // Chuck waits for the banner to clear (it sits where his bubble does), so his
     // line follows the log's by about 1.3 s: poll for it instead of reading once.
-    const lastCallSpoken = async () => (await entries.allTextContents()).filter((text) => QUIPS.lastCall.some((line) => text === `\u{1F9F8} Chuck: "${line}"`));
+    const lastCallSpoken = async () => (await entries.allTextContents()).filter((text) => QUIPS.lastCall.some((line) => text === `Chuck: "${line}"`));
     await expect.poll(lastCallSpoken, { message: 'Chuck says a lastCall line', timeout: 5000 }).toHaveLength(1);
 
     // The room and the lamp over the felt are lit, under the content, and the
@@ -1620,9 +1620,9 @@ test.describe('last call', () => {
       await page.clock.setFixedTime(new Date(at));
       await bootToMainMenu(page);
       await toBattle(page);
-      const opener = page.locator('[role="log"] > div').filter({ hasText: /^\u{1F9F8} Chuck: /u }).first();
+      const opener = page.locator('[role="log"] > div').filter({ hasText: /^Chuck: /u }).first();
       await expect(opener).toBeAttached();
-      const said = (await opener.textContent()).replace(/^\u{1F9F8} Chuck: "/u, '').slice(0, -1);
+      const said = (await opener.textContent()).replace(/^Chuck: "/u, '').slice(0, -1);
       expect(QUIPS[pool], `"${said}"`).toContain(said);
     });
   }

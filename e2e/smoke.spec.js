@@ -317,7 +317,7 @@ test('owned Battle Pass cosmetics render in battle: gold frames and working emot
   await expect(emoteBtn).toBeVisible();
   await emoteBtn.click();
   await expect(
-    page.getByRole('region', { name: 'Battle log' }).getByText(/🎭 You:/)
+    page.getByRole('region', { name: 'Battle log' }).getByText(/You:/)
   ).toBeVisible(SLOW);
 
   // The bubble must not strand across game over + Play Again: ending the game
@@ -904,7 +904,7 @@ test("at 320px a quip shows whole on the centre line, and Chuck's are logged", a
   // opens from the late pool, so the suite passes at any hour.
   expect([...QUIPS.gameStart, ...QUIPS.gameStartLate]).toContain(said);
   await expect(page.locator('[role="log"][aria-live="polite"] > *')
-    .filter({ hasText: `🧸 Chuck: "${said}"` })).toHaveCount(1);
+    .filter({ hasText: `Chuck: "${said}"` })).toHaveCount(1);
   expect(clipped).toEqual([]);
 });
 

@@ -364,13 +364,14 @@ const PurchaseConfirmDialog = ({
       initial={{ scale: 0.9 }}
       animate={{ scale: 1 }}
       exit={{ scale: 0.9 }}
-      className="relative my-auto w-full max-w-md overflow-hidden rounded-2xl dialog-panel trim-brass px-5 pt-7 pb-6 text-center sm:px-6"
+      className="relative my-auto w-full max-w-md overflow-hidden rounded-2xl dialog-panel trim-brass text-center"
       onClick={e => e.stopPropagation()}
     >
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-[radial-gradient(ellipse_60%_80%_at_50%_0%,rgba(251,191,36,0.24),transparent_70%)]"
       />
+      <div className="max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] overflow-y-auto px-5 pt-7 pb-6 sm:max-h-[calc(100dvh-3rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:px-6">
       {/* flex: block-level, so mx-auto centres it on a line of its own
           (Medallion is inline-block). The icon is passed as children only to
           keep its lighter 1.75 stroke. Shed on a short screen, where the
@@ -478,6 +479,7 @@ const PurchaseConfirmDialog = ({
         >
           Cancel
         </button>
+      </div>
       </div>
     </motion.div>
   );

@@ -625,7 +625,7 @@ const Shop = ({ onClose, initialTab = 'packs', onChallenges, onDailyRewards, onB
                     ))}
                   </div>
                   <Shortcuts onBuy={requestShortcut} />
-                  <button type="button" onClick={() => setShowTab(true)} className="mt-3 min-h-11 text-sm font-semibold text-brass-200">
+                  <button type="button" onClick={() => setShowTab(true)} className="mt-3 inline-flex min-h-11 min-w-11 items-center px-1 text-sm font-semibold text-brass-200">
                     Bar tab
                   </button>
                 </div>

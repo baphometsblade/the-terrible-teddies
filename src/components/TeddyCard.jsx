@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useGameStore } from '@/stores/gameStore';
 import { motion } from 'framer-motion';
 import {
@@ -7,6 +7,16 @@ import {
 } from 'lucide-react';
 import { abilityLabel } from '@/lib/abilities';
 import { RARITY, RARITY_METAL } from '@/lib/rarity';
+
+// Signed-in cards catch a brighter lip. Kept off rarity.js: that table is on
+// the boot path, and the entry chunk has almost no gzip room left.
+const HOUSE_RARITY_METAL = {
+  common: 'linear-gradient(160deg, #f5f5f4 0%, #a8a29e 22%, #57534e 48%, #d6d3d1 72%, #44403c 100%)',
+  uncommon: 'linear-gradient(160deg, #d1fae5 0%, #34d399 22%, #047857 48%, #6ee7b7 72%, #064e3b 100%)',
+  rare: 'linear-gradient(160deg, #e0f2fe 0%, #38bdf8 22%, #0369a1 48%, #7dd3fc 72%, #0c4a6e 100%)',
+  epic: 'linear-gradient(160deg, #fae8ff 0%, #e879f9 22%, #7e22ce 48%, #f0abfc 72%, #4c1d95 100%)',
+  legendary: 'linear-gradient(160deg, #fff7d6 0%, #fde68a 18%, #b45309 42%, #fef3c7 64%, #78350f 82%, #fbbf24 100%)',
+};
 import { BrassCoin } from '@/components/ui/coin';
 import { COSMETIC_FRAMES } from '@/lib/cosmetics';
 import { cardBackId } from '@/lib/wardrobe';
@@ -22,12 +32,6 @@ const TYPE_STYLES = {
   trap: { bg: 'from-purple-900 to-night-800', border: 'border-purple-500', text: 'text-purple-300' },
   special: { bg: 'from-cyan-900 to-night-800', border: 'border-cyan-500', text: 'text-cyan-300' },
 };
-const TYPE_METAL = {
-  action: RARITY_METAL.legendary,
-  trap: RARITY_METAL.epic,
-  special: RARITY_METAL.rare,
-};
-
 // Battle Pass border cosmetics replace the rarity's metal with their own and
 // add a glow (COSMETIC_FRAMES, in src/lib/cosmetics.js); the rarity stays
 // readable from the type line.
@@ -513,8 +517,23 @@ const TeddyCard = ({
   const typeStyle = TYPE_STYLES[teddy.type] || TYPE_STYLES.action;
   const style = rarityStyle || typeStyle;
   const cosmetic = cosmeticBorder ? COSMETIC_FRAMES[cosmeticBorder] : null;
+  const frameRef = useRef(null);
+  const [houseCard, setHouseCard] = useState(false);
+  // Read this card's own ancestors after the commit, before paint. A
+  // document-wide query during render can see the previous tree, and the
+  // tutorial marker must not restyle cards outside it.
+  useLayoutEffect(() => {
+    const node = frameRef.current;
+    setHouseCard(Boolean(node?.closest('[data-house]') && !node.closest('[data-keep-look]')));
+  }, []);
+  const metals = houseCard ? HOUSE_RARITY_METAL : RARITY_METAL;
+  const typeMetal = {
+    action: metals.legendary,
+    trap: metals.epic,
+    special: metals.rare,
+  };
   const metal = cosmetic?.metal
-    || (teddy.rarity ? RARITY_METAL[teddy.rarity] : TYPE_METAL[teddy.type] || TYPE_METAL.action);
+    || (teddy.rarity ? metals[teddy.rarity] : typeMetal[teddy.type] || typeMetal.action);
 
   const isAction = teddy.type === 'action';
   const hp = teddy.currentHp ?? teddy.defense;
@@ -549,6 +568,7 @@ const TeddyCard = ({
       transition={{ type: 'spring', stiffness: 400, damping: 26 }}
     >
       <div
+        ref={frameRef}
         data-cosmetic={cosmeticBorder || undefined}
         data-rarity-frame={teddy.rarity || undefined}
         data-variant={board ? 'board' : undefined}
@@ -662,7 +682,7 @@ const TeddyCard = ({
             own move has the line under it. */}
         {rules && !abilityChip && (
           <div
-            className={`absolute inset-x-[4px] z-10 flex items-center justify-center gap-[3px] font-bold leading-none text-plush-100 ${board ? '' : `${move ? 'bottom-[37px]' : 'bottom-[34px]'} text-[8px]`}`}
+            className={`absolute inset-x-[4px] z-10 flex items-center justify-center gap-[3px] font-bold leading-none text-plush-100 ${board ? '' : `${move ? 'bottom-[37px]' : 'bottom-[34px]'} text-[9px]`}`}
             style={{
               textShadow: '0 1px 2px rgba(0,0,0,0.9)',
               ...(board ? { bottom: Math.max(20, 9 + legible(9)), fontSize: legible(10) } : {}),
