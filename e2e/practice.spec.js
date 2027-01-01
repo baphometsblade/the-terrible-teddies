@@ -676,7 +676,7 @@ test.describe('a sign-in that is refused', () => {
         await signIn.scrollIntoViewIfNeeded();
         await signIn.click();
         const why = page.getByRole('alert');
-        await expect(why).toHaveText('That email and password do not match. Check them, or reset the password.', SLOW);
+        await expect(why).toHaveText('Wrong email or password. Reset it.', SLOW);
         await expect(why).toBeInViewport({ ratio: 1 });
         await expect(page.getByLabel('Password', { exact: true })).toBeFocused();
       });

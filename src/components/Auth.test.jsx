@@ -234,7 +234,7 @@ describe('what a sign-in that did not work says', () => {
     ['the server fell over', { name: 'AuthRetryableFetchError', status: 500, message: 'boom' }, "The server isn't answering properly. Try again in a minute."],
     ['a gateway answered with its own page', { name: 'AuthUnknownError', message: `Unexpected token '<', "<!DOCTYPE "... is not valid JSON` }, "The server isn't answering properly. Try again in a minute."],
     ['there is no network', { name: 'AuthRetryableFetchError', status: 0, message: 'Failed to fetch' }, "Couldn't reach the server. Check your connection and try again."],
-    ['the password is wrong', { name: 'AuthApiError', status: 400, code: 'invalid_credentials', message: 'Invalid login credentials' }, 'That email and password do not match. Check them, or reset the password.'],
+    ['the password is wrong', { name: 'AuthApiError', status: 400, code: 'invalid_credentials', message: 'Invalid login credentials' }, 'Wrong email or password. Reset it.'],
     ['the address is taken', { name: 'AuthApiError', status: 422, code: 'user_already_exists', message: 'User already registered' }, 'That email already has an account. Sign in, or reset the password.'],
   ])('says so plainly, above the buttons, when %s', async (_, error, line) => {
     auth.signInWithPassword = vi.fn(refused(error));
