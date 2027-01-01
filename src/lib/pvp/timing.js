@@ -32,6 +32,10 @@ export const GIVE_UP_MS = 10_000;
 // minute, on the minute: 60 seconds would fall just past every other one.
 export const STOOL_STALE_MS = 5 * 60_000;
 export const QUEUE_HIDDEN_POLL_MS = 50_000;
+// An invite left open used to sit until somebody took it. Half an hour is
+// long enough to send a link and short enough that a deck that has gone out
+// of season is not seated hours later. Held to the SQL by timing.test.js.
+export const INVITE_TTL_MS = 30 * 60_000;
 
 /**
  * How long the brawl screen waits before its next look at the server, or

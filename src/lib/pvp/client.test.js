@@ -1,14 +1,44 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const auth = vi.hoisted(() => ({ session: null }));
-vi.mock('@supabase/realtime-js', () => ({ RealtimeClient: class {} }));
+const sockets = vi.hoisted(() => ({ made: [], last: null }));
+vi.mock('@supabase/realtime-js', () => ({
+  RealtimeClient: class {
+    constructor() {
+      this.handlers = [];
+      sockets.made.push(this);
+      sockets.last = this;
+    }
+    setAuth() { return Promise.resolve(); }
+    disconnect() { this.closed = true; }
+    channel() {
+      const channel = {
+        on: (_event, _filter, handler) => {
+          this.handlers.push(handler);
+          return channel;
+        },
+        subscribe: (cb) => {
+          this.status = cb;
+          cb('SUBSCRIBED');
+          return channel;
+        },
+      };
+      return channel;
+    }
+  },
+}));
 vi.mock('../../utils/supabaseClient.js', () => ({
   supabaseUrl: 'https://bar.test',
   supabaseAnonKey: 'anon-key',
-  supabase: { auth: { getSession: () => auth.session() } },
+  supabase: {
+    auth: {
+      getSession: () => auth.session(),
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+    },
+  },
 }));
 
-import { GIVE_UP_MS, leaveOnTheWayOut, pvpPost } from './client.js';
+import { GIVE_UP_MS, leaveOnTheWayOut, pvpPost, watchViews } from './client.js';
 
 const signedIn = async () => ({ data: { session: { access_token: 'token-1' } } });
 const json = (status, body) => new Response(JSON.stringify(body), { status });
@@ -18,6 +48,8 @@ let answer;
 beforeEach(() => {
   auth.session = signedIn;
   sent = [];
+  sockets.made = [];
+  sockets.last = null;
   answer = async () => json(200, { ok: true });
   vi.stubGlobal('fetch', vi.fn((url, init) => {
     sent.push({ url, ...init, body: JSON.parse(init.body) });
@@ -138,5 +170,22 @@ describe('the leave a closing page sends', () => {
     const before = sent.length;
     leaveOnTheWayOut();
     expect(sent).toHaveLength(before);
+  });
+});
+
+describe('the live socket', () => {
+  it('comes back after the channel drops, and tells the poll meanwhile', async () => {
+    vi.useFakeTimers();
+    const live = [];
+    const stop = watchViews('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', () => {}, (up) => live.push(up));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(live).toEqual([true]);
+    sockets.last.status('CHANNEL_ERROR');
+    expect(live).toEqual([true, false]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sockets.made.length).toBeGreaterThan(1);
+    expect(live.at(-1)).toBe(true);
+    stop();
+    vi.useRealTimers();
   });
 });

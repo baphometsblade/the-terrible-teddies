@@ -116,22 +116,48 @@ export function watchViews(userId, onPayload, onLive) {
   let stopped = false;
   let client = null;
   let authSub = null;
-  const stop = () => {
-    stopped = true;
+  let retry = null;
+  let attempt = 0;
+  let gen = 0;
+  const drop = () => {
     try { authSub?.unsubscribe(); } catch { /* already gone */ }
     try { client?.disconnect(); } catch { /* socket already gone */ }
     client = null;
+    authSub = null;
+  };
+  const stop = () => {
+    stopped = true;
+    clearTimeout(retry);
+    retry = null;
+    drop();
+  };
+  const later = () => {
+    if (stopped || retry) return;
+    const wait = Math.min(8_000, 500 * (2 ** attempt));
+    attempt += 1;
+    retry = setTimeout(() => {
+      retry = null;
+      run().catch(() => later());
+    }, wait);
   };
   const run = async () => {
+    if (stopped) return;
+    const mine = ++gen;
+    drop();
     const { data } = await supabase.auth.getSession();
     const token = data.session?.access_token;
-    if (stopped || !token) return;
+    if (stopped || mine !== gen) return;
+    if (!token) {
+      if (onLive) onLive(false);
+      later();
+      return;
+    }
     client = new RealtimeClient(realtimeUrl(supabaseUrl), {
       params: { apikey: supabaseAnonKey },
     });
     await client.setAuth(token);
-    if (stopped) {
-      stop();
+    if (stopped || mine !== gen) {
+      if (stopped) stop();
       return;
     }
     // A long night outlives the hour a session token lasts.
@@ -150,9 +176,13 @@ export function watchViews(userId, onPayload, onLive) {
         if (next) onPayload(next);
       })
       .subscribe((status) => {
-        if (!stopped && onLive) onLive(status === 'SUBSCRIBED');
+        if (stopped || mine !== gen) return;
+        const up = status === 'SUBSCRIBED';
+        if (onLive) onLive(up);
+        if (up) attempt = 0;
+        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') later();
       });
   };
-  run().catch(stop);
+  run().catch(() => later());
   return stop;
 }

@@ -6,7 +6,7 @@ import {
   GIVE_UP_MS, LIVE_POLL_MS, leaveOnTheWayOut, newActionId, pollDelay, pvpPost, watchViews,
 } from '@/lib/pvp/client';
 import { cardsFor, knownDeck } from '@/lib/pvp/decks';
-import { QUEUE_POLL_MS } from '@/lib/pvp/timing';
+import { INVITE_TTL_MS, QUEUE_POLL_MS } from '@/lib/pvp/timing';
 import { dropPubSeat, hasPubSeat, holdPubSeat } from '@/lib/pubSeat';
 import { collectiblePool, isCardAvailable, refreshPackSeasons } from '@/lib/seasons';
 import { cardsFromIds, toGhostId } from '@/lib/social/ghostDeck';
@@ -72,6 +72,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   const [arrived, setArrived] = useState(!!initialCode);
   const [host, setHost] = useState(null);
   const [invite, setInvite] = useState('');
+  const [inviteBorn, setInviteBorn] = useState(0);
   const [terms, setTerms] = useState({ rule: '', deck: '' });
   const [linkNote, setLinkNote] = useState('');
   // One line at a time, beside the control it answers.
@@ -158,7 +159,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   const keep = useCallback((next) => {
     if (!next?.matchId || done.current.has(next.matchId)) return false;
     const now = viewRef.current;
-    if (inPlay(now) && now.matchId !== next.matchId) return false;
+    if (now?.matchId && now.matchId !== next.matchId && (inPlay(now) || now.phase === 'over')) return false;
     skewRef.current = clockSkew(next.servedAt, Date.now(), skewRef.current);
     if (now?.matchId === next.matchId) {
       if (Number(next.version) < Number(now.version)) return true;
@@ -172,6 +173,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       setNote({ where: '', text: '' });
       setPaid(null);
       setInvite('');
+      setInviteBorn(0);
       setLinkNote('');
       // An invite's match did not come from the queue, and a stool still held
       // there would be dealt a stranger as this one ends. The bar stands both
@@ -264,9 +266,11 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
 
   useEffect(() => {
     let stop = false;
-    // An invite somebody may take at any moment is heard of on the socket. With
-    // the socket down this is the only way the host learns the table is open.
-    const hosting = () => !!inviteRef.current && !liveRef.current;
+    // An invite somebody may take at any moment used to be heard of only on
+    // the socket. A subscribed channel that misses a push left the host on
+    // "Wait here" while the guest's clock ran, so the host looks as the queue
+    // does: slowly with the socket, faster without it.
+    const hosting = () => !!inviteRef.current;
     const looking = () => unsure.current || hosting();
     const tick = async () => {
       const current = viewRef.current;
@@ -286,7 +290,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       // Left while the answer was out: whatever it says is about a place that
       // has been given up. Except a match, which leaving the queue does not end.
       if (waiting && !queueRef.current && !inPlay(status?.view)) return;
-      hear(waiting ? status : null);
+      hear((waiting || looking()) ? status : null);
       if (!status?.ok) return;
       const wondered = unsure.current && !busyRef.current;
       if (wondered) unsure.current = false;
@@ -392,7 +396,25 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
         keep(result.view);
       });
     }, BEAT_MS);
-    return () => clearInterval(beat);
+    const onShow = () => {
+      if (document.visibilityState !== 'visible' || !inPlay(viewRef.current)) return;
+      act({ type: 'heartbeat' }).then((result) => {
+        if (!result?.view) return;
+        hear(result);
+        keep(result.view);
+      });
+      pvpPost('pvp-action', { op: 'sync', matchId: viewRef.current.matchId }).then((sync) => {
+        if (sync?.view) {
+          hear(sync);
+          keep(sync.view);
+        }
+      });
+    };
+    document.addEventListener('visibilitychange', onShow);
+    return () => {
+      clearInterval(beat);
+      document.removeEventListener('visibilitychange', onShow);
+    };
   }, [live, matchId, act, keep, hear]);
 
   const book = useCallback((over) => {
@@ -486,13 +508,45 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     else say('join', result?.message || QUEUE_FALLBACK);
   });
 
+  // A cancel that lost a race can answer claimed, or a match. Stay on the
+  // stool, or sit at the table, rather than walking off a place still held.
+  const heldAfterLeave = async (result, held) => {
+    if (result?.view && keep(result.view)) return true;
+    if (!result?.ok || !seated(result)) return false;
+    const status = await patiently(pvpPost('pvp-queue', { op: 'status' }));
+    if (status?.view && keep(status.view)) return true;
+    if (status?.ok && seated(status)) {
+      setSince(Date.now() - (Number(status.waitMs) || 0));
+      setQueue(status);
+      queueRef.current = status;
+      say('join', QUEUE_STUCK);
+      return true;
+    }
+    if (status?.ok && (status.status === 'left' || status.status === 'empty')) return false;
+    // The cancel said the stool is still held, and this look did not say otherwise.
+    // A match or a newer sitting that arrived meanwhile stays as it is.
+    if (inPlay(viewRef.current) || (queueRef.current && queueRef.current !== held)) return true;
+    if (held) {
+      setQueue(held);
+      queueRef.current = held;
+    }
+    unsure.current = true;
+    say('join', QUEUE_STUCK);
+    return true;
+  };
+
   const leaveQueue = async () => {
+    const held = queueRef.current;
+    const since = held?.enqueued_at;
     walkedOff.current += 1;
     setQueue(null);
     queueRef.current = null;
     hear(null);
-    leaveSent.current = patiently(pvpPost('pvp-queue', { op: 'leave' }));
+    leaveSent.current = patiently(pvpPost('pvp-queue', {
+      op: 'leave', giveUp: true, enqueuedAt: since,
+    }));
     const result = await leaveSent.current;
+    if (await heldAfterLeave(result, held)) return;
     if (!lost(result)) return;
     unsure.current = true;
     say('join', QUEUE_STUCK);
@@ -553,6 +607,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     if (result?.code) {
       deckRef.current.invite = deck?.cards || null;
       setInvite(result.code);
+      setInviteBorn(Date.now());
       setTerms({ rule: houseRuleById(rule).label, deck: deck.name });
       setLinkNote('');
     } else say('invite', createNotice(result));
@@ -613,11 +668,15 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   }, [wanted, userId, say]);
 
   const again = () => {
-    if (view?.matchId) done.current.add(view.matchId);
+    const last = viewRef.current;
+    if (last?.matchId) done.current.add(last.matchId);
     viewRef.current = null;
     setView(null);
     setPaid(null);
     say('', '');
+    // A rated queue match sits again at once. An invite goes back to the
+    // lobby, where a new challenge can be sent.
+    if (last?.kind === 'ladder') join();
   };
 
   const watch = () => patiently(replayForMatch(view.matchId)).then((found) => {
@@ -656,6 +715,26 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     };
   }, []);
 
+  // The link stops seating anyone at half an hour. The host should not keep
+  // offering it after that.
+  useEffect(() => {
+    if (!invite || !inviteBorn) return undefined;
+    const left = INVITE_TTL_MS - (Date.now() - inviteBorn);
+    const expire = () => {
+      setInvite('');
+      setInviteBorn(0);
+      deckRef.current.invite = null;
+      setLinkNote('');
+      setNote({ where: 'invite', text: INVITE.expired });
+    };
+    if (left <= 0) {
+      expire();
+      return undefined;
+    }
+    const timer = setTimeout(expire, left);
+    return () => clearTimeout(timer);
+  }, [invite, inviteBorn]);
+
   // Somebody sat down. The ladder may be open over the queue (a ping's tap), and
   // a fight started there would walk out on this one.
   useEffect(() => {
@@ -687,11 +766,22 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
         setAsking({ leaving: true });
         return;
       }
-      const leave = () => pvpPost('pvp-queue', { op: 'leave' });
+      const leave = () => {
+        const held = queueRef.current;
+        return pvpPost('pvp-queue', {
+          op: 'leave', giveUp: true, enqueuedAt: held?.enqueued_at,
+        }).then(async (result) => {
+          if (await heldAfterLeave(result, held)) return;
+          queueRef.current = null;
+          onLeave?.();
+        });
+      };
       if (seatAskedFor()) asked.current.then(leave);
       else if (queueRef.current || unsure.current) leave();
-      queueRef.current = null;
-      onLeave?.();
+      else {
+        queueRef.current = null;
+        onLeave?.();
+      }
     },
   }));
 
@@ -761,6 +851,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
           onCopy={copy}
           onShare={share}
           inviteNote={lag('invite')}
+          offline={offline}
           code={code}
           onCode={(value) => { setCode(value); say('', ''); }}
           host={host}
@@ -775,9 +866,10 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
           rating={queue.rating || rating}
           since={since}
           offerGhost={!!queue.offerGhost}
+          waiting={queue.waiting}
           face={face}
           busy={busy}
-          notice={offline ? TABLE.offline : lag('ghost')}
+          notice={offline ? TABLE.offline : (lag('ghost') || lag('join'))}
           onGhost={ghost}
           onLeave={leaveQueue}
         />
@@ -807,6 +899,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
           rating={rating}
           notice={said('over')}
           onAgain={again}
+          againLabel={view.kind === 'ladder' ? OVER.again : OVER.challenge}
           onLeave={onLeave}
           onReplay={watch}
         />

@@ -6,7 +6,7 @@ import { ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { SectionHeading } from '@/components/ui/game-chrome';
 import PubFan from './PubFan';
 import { BTN } from './pubKit';
-import { HOW, INVITE, LOBBY, termsLine } from './pubLines';
+import { HOW, INVITE, LOBBY, TABLE, termsLine } from './pubLines';
 import { deckCards, deckSummary, deckWords } from './pubTable';
 
 const RULES = HOUSE_RULES.filter((row) => row.id !== 'boss');
@@ -71,7 +71,7 @@ const Refusal = ({ id, children }) => (
 export default function PubLobby({
   decks, deckIndex, onDeck, cards, deckError, standing, busy, onJoin, joinNote,
   rule, onRule, invite, terms, link, linkNote, canShare, onInvite, onCopy, onShare, inviteNote,
-  code, onCode, host, onAccept, codeNote, invited,
+  code, onCode, host, onAccept, codeNote, invited, offline,
 }) {
   const summary = deckSummary(cards);
   const picked = houseRuleById(rule);
@@ -260,6 +260,9 @@ export default function PubLobby({
   // them, in the tab order as well as to the eye.
   return (
     <div className="mt-5 flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] lg:items-start lg:gap-5">
+      {offline && (
+        <p role="status" className="order-0 text-sm font-semibold text-orange-200 lg:col-span-2">{TABLE.offline}</p>
+      )}
       {invited ? [theirs, mine] : [mine, theirs]}
     </div>
   );

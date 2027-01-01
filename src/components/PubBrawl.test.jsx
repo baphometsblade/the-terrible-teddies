@@ -62,6 +62,7 @@ import { cardsFor } from '@/lib/pvp/decks';
 import { GIVE_UP_MS } from '@/lib/pvp/client';
 import { applyIntent, createMatch, matchRules, projectFor } from '@/lib/combat/engine';
 import PubBrawl from './PubBrawl';
+import { INVITE_TTL_MS } from '@/lib/pvp/timing';
 import { INVITE, QUEUE_LOST, QUEUE_STUCK, TABLE } from './pub/pubLines';
 
 const DECK = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -334,8 +335,86 @@ describe('PubBrawl layout', () => {
     await draw({ onLeave, ref: handle });
     await press('Take a stool');
     await act(async () => { handle.current.requestLeave(); });
+    await act(async () => {});
     expect(onLeave).toHaveBeenCalledTimes(1);
-    expect(net.sent.at(-1)).toMatchObject({ fn: 'pvp-queue', op: 'leave' });
+    expect(net.sent.at(-1)).toMatchObject({ fn: 'pvp-queue', op: 'leave', giveUp: true });
+  });
+
+  it('stays in the pub when Back cannot confirm the stool was given up', async () => {
+    net.answer = (fn, body) => {
+      if (body.op === 'leave') return { ok: true, status: 'claimed' };
+      if (body.op === 'status' && net.sent.some((row) => row.op === 'leave')) {
+        return { ok: false, error: 'unreachable' };
+      }
+      if (body.op === 'join') return { ok: true, status: 'waiting', waitMs: 0, rating: 1000, enqueued_at: '2027-01-01T00:00:00Z' };
+      return null;
+    };
+    const onLeave = vi.fn();
+    const handle = { current: null };
+    await draw({ onLeave, ref: handle });
+    await press('Take a stool');
+    await act(async () => { handle.current.requestLeave(); });
+    await act(async () => {});
+    expect(onLeave).not.toHaveBeenCalled();
+    expect(stage()).toBe('queue');
+    expect(host.textContent).toContain(QUEUE_STUCK);
+  });
+
+  it('cancels a claimed stool when the player leaves the queue', async () => {
+    await draw();
+    await press('Take a stool');
+    expect(stage()).toBe('queue');
+    await press('Leave the queue');
+    expect(net.sent.at(-1)).toMatchObject({ fn: 'pvp-queue', op: 'leave', giveUp: true });
+    expect(stage()).toBe('lobby');
+  });
+
+  it('stays on the stool when a cancel finds it claimed', async () => {
+    net.answer = (fn, body) => {
+      if (body.op === 'leave') return { ok: true, status: 'claimed' };
+      if (body.op === 'status') return { ok: true, status: 'claimed', waitMs: 0, rating: 1000 };
+      if (body.op === 'join') return { ok: true, status: 'waiting', waitMs: 0, rating: 1000, enqueued_at: '2027-01-01T00:00:00Z' };
+      return null;
+    };
+    await draw();
+    await press('Take a stool');
+    expect(stage()).toBe('queue');
+    await press('Leave the queue');
+    expect(stage()).toBe('queue');
+    expect(host.textContent).toContain(QUEUE_STUCK);
+  });
+
+  it('stays on the stool when the look after a claimed cancel fails', async () => {
+    net.answer = (fn, body) => {
+      if (body.op === 'leave') return { ok: true, status: 'claimed' };
+      if (body.op === 'status' && net.sent.filter((row) => row.op === 'leave').length) {
+        return { ok: false, error: 'unreachable' };
+      }
+      if (body.op === 'join') return { ok: true, status: 'waiting', waitMs: 0, rating: 1000, enqueued_at: '2027-01-01T00:00:00Z' };
+      return null;
+    };
+    await draw();
+    await press('Take a stool');
+    expect(stage()).toBe('queue');
+    await press('Leave the queue');
+    expect(stage()).toBe('queue');
+    expect(host.textContent).toContain(QUEUE_STUCK);
+  });
+
+  it('keeps looking for an invite even while the socket is up', async () => {
+    vi.useFakeTimers();
+    try {
+      net.signedIn = true;
+      net.answer = (fn, { op }) => (op === 'create' ? { ok: true, code: CODE, kind: 'friend' } : { ok: true, status: 'empty' });
+      await draw();
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      await press('Friend challenge');
+      const before = net.sent.filter((row) => row.op === 'status').length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      expect(net.sent.filter((row) => row.op === 'status').length).toBeGreaterThan(before);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says why a move was refused and looks at the table again', async () => {
@@ -430,6 +509,21 @@ describe('PubBrawl layout', () => {
     net.copied = false;
     await press('Copy link');
     expect(host.textContent).toContain(INVITE.shown);
+  });
+
+  it('takes an invite down when its half hour is up', async () => {
+    vi.useFakeTimers();
+    try {
+      net.answer = (fn, { op }) => (op === 'create' ? { ok: true, code: CODE, kind: 'friend' } : { ok: true, status: 'empty' });
+      await draw();
+      await press('Friend challenge');
+      expect(host.querySelector('[data-pub-invite]')).not.toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(INVITE_TTL_MS); });
+      expect(host.querySelector('[data-pub-invite]')).toBeNull();
+      expect(host.textContent).toContain(INVITE.expired);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('takes a whole link in the code box, says whose table it is and sits down', async () => {
@@ -915,5 +1009,17 @@ describe('PubBrawl layout', () => {
     watcher.disconnect();
     expect(log.textContent).not.toBe(old);
     expect(heard).not.toContain(old);
+  });
+
+  it('holds the result until the player asks for another stool', async () => {
+    const game = table();
+    await seated(game);
+    game.move('a', { type: 'forfeit' });
+    await act(async () => { net.push(game.view()); });
+    expect(stage()).toBe('over');
+    const other = table({ id: 'm-2' });
+    await act(async () => { net.push(other.view()); });
+    expect(stage()).toBe('over');
+    expect(host.querySelector('[data-pub-over]')).toBeTruthy();
   });
 });
