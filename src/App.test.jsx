@@ -41,7 +41,7 @@ vi.mock('./hooks/usePartyDoor', () => ({ refreshPartyDoor: async () => null }));
 vi.mock('./lib/social/presence.js', () => ({ watchPresence: () => () => {} }));
 vi.mock('./lib/push/runtime.js', () => ({ startPushRuntime: () => () => {} }));
 vi.mock('./lib/productEvents', () => ({ installProductObservers: () => {}, trackProduct: () => {} }));
-vi.mock('./components/BarMusic', () => ({ default: () => null }));
+vi.mock('./lib/audioBoot', () => ({ scheduleAudioRuntime: () => {} }));
 vi.mock('./components/StarterOffer', () => ({ StarterOffer: () => null }));
 
 vi.mock('./components/MainMenu', () => ({

@@ -30,6 +30,7 @@
     "art:og": "node scripts/make-og-image.mjs",
     "art:icons": "node scripts/make-icons.mjs",
     "sounds:battle": "python3 scripts/make-battle-sounds.py",
+    "sounds:game": "python3 scripts/make-game-sounds.py",
     "balance:sim": "vite-node scripts/balance-sim.mjs",
     "preview": "vite preview"
   },
@@ -44,7 +45,6 @@
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.0",
     "framer-motion": "^11.11.8",
-    "howler": "^2.2.4",
     "lucide-react": "^0.417.0",
     "posthog-js": "^1.166.0",
     "react": "^18.2.0",

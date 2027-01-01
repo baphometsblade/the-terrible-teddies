@@ -1384,6 +1384,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       turnBannerEndsRef.current = Date.now() + BANNER_MS;
       timers.push(setTimeout(() => setBanner((b) => (b?.id === id ? null : b)), BANNER_MS));
     };
+    playSoundEffect('turnStart', storeSoundEnabled);
     const wait = lastCallBannerEndsRef.current - Date.now();
     if (wait > 0) timers.push(setTimeout(show, wait));
     else show();
@@ -1395,7 +1396,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       turnBannerEndsRef.current = 0;
       setBanner((b) => (b?.id === id ? null : b));
     };
-  }, [currentTurn, deckReady, gameOver, dismissToasts, boardLine]);
+  }, [currentTurn, deckReady, gameOver, dismissToasts, boardLine, storeSoundEnabled]);
 
   // Last call. The first time either side is down to LAST_CALL_HP or fewer
   // (lastCall.js), once a game: the room lights up (data-last-call on the

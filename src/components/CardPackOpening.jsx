@@ -6,6 +6,8 @@ import FlavorLine from './FlavorLine';
 import { useGameStore } from '../stores/gameStore';
 import { useDialog } from '@/hooks/useDialog';
 import { celebrate } from '@/lib/celebrate';
+import { playSound } from '@/utils/sounds';
+import { raritySound } from '@/lib/audioCatalog';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { SCRIM_PAD, SCRIM_PAD_NARROW } from '@/lib/safeArea';
 import { Medallion, SectionHeading, WalletChips, BrassCoin, DialogClose } from '@/components/ui/game-chrome';
@@ -289,6 +291,7 @@ const CardPackOpening = ({ onClose, onGetGems, onBattlePass, onDailyRewards, onN
     setSpotlight(i);
     announcedRef.current.add(i);
     setAnnouncement(`${card.name}, ${card.rarity}${card.isNew ? ', new' : ''}. Card ${i + 1} of ${cards.length}.`);
+    playSound(raritySound(card.rarity), useGameStore.getState().soundEnabled);
     celebrateFor(card);
     // A backstop: the layout keeps every card on screen, but if the player
     // has scrolled the dialog, bring the turning card back into view.

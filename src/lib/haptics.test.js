@@ -16,4 +16,11 @@ describe('haptics', () => {
     expect(pulse('buy', true, undefined)).toBe(false);
     expect(pulse('buy', true, () => { throw new Error('no'); })).toBe(false);
   });
+
+  it('stays quiet when the phone asks for less motion', () => {
+    const vibrate = () => true;
+    document.documentElement.dataset.motion = 'off';
+    expect(pulse('hit', true, vibrate)).toBe(false);
+    delete document.documentElement.dataset.motion;
+  });
 });

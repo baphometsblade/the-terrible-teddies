@@ -62,7 +62,7 @@ import { tutorialDue } from './lib/firstNight';
 import { practiceGate } from './lib/practice';
 import { addressBackTo, arrivalVia, settledAddress } from './lib/arrival';
 import { hasPubSeat } from './lib/pubSeat';
-import BarMusic from './components/BarMusic';
+import { scheduleAudioRuntime } from './lib/audioBoot';
 import { presenceForScreen } from './lib/social/friends';
 
 // lazyRetry is React.lazy that can be asked again: a chunk that did not arrive
@@ -70,7 +70,7 @@ import { presenceForScreen } from './lib/social/friends';
 //
 // GameBoard is lazy for the same reason the dialogs are: it is only reachable
 // after tapping Battle, but a static import put it — and its dependency tail,
-// including Howler and canvas-confetti — on the boot path for every visitor.
+// including canvas-confetti — on the boot path for every visitor.
 // Measured: this moves 83 kB (25 kB gzip) off first paint, because it also
 // drops the whole `effects` chunk out of index.html's modulepreload list.
 const GameBoard = lazyRetry(() => import('./components/GameBoard/GameBoard'));
@@ -311,6 +311,12 @@ function AppScreens() {
   useEffect(() => {
     applyPageTitle({ signedIn, screen: currentScreen, practicing });
   }, [signedIn, currentScreen, practicing]);
+
+  // The mixer is a lazy chunk, fetched after first paint. Nothing of it, and
+  // no clip, is on the entry or on App's first render.
+  useEffect(() => {
+    scheduleAudioRuntime();
+  }, []);
 
   // Battle is the next tap from the menu. Fetch the board chunk once the
   // menu is idle, so the tap is not the thing that begins the download.
@@ -1222,7 +1228,6 @@ function AppScreens() {
       <div className="App min-h-screen">
         {session ? (
           <>
-            <BarMusic />
             <AnimatePresence mode="wait">
               <motion.div
                 key={currentScreen}

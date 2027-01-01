@@ -124,11 +124,17 @@ const quiet = () => ({
 
 // What a move sounds like, by the first of these it did.
 const MOVE_SOUNDS = [
-  [['dmg', 'face'], 'attack'],
+  [['dmg', 'face'], 'hitLight'],
   [['heal', 'mend', 'pad'], 'heal'],
   [['draw'], 'draw'],
   [['pump', 'surge', 'sap', 'sit', 'hide', 'again', 'rouse', 'cut'], 'cardPlay'],
 ];
+
+const hitSounds = (dmg, killed) => {
+  const sounds = [killed || dmg >= 5 ? 'hitHeavy' : 'hitLight'];
+  if (killed) sounds.push('ko');
+  return sounds;
+};
 
 const TELL = {
   mulligan: ({ tossed }, { rival }) => (tossed > 0 ? { lines: [mulliganOpponentLine(rival, tossed)] } : {}),
@@ -194,14 +200,14 @@ const TELL = {
       return {
         lines: [fillLine(say('chuckPlays'), { card: card.name }), ...did.lines],
         fx,
-        sounds: ['cardPlay', ...(healed > 0 ? ['heal'] : [])],
+        sounds: ['special', 'cardPlay', ...(healed > 0 ? ['heal'] : [])],
         note,
       };
     }
     return {
       lines: [...did.lines, ...(slip.played + 1 === 2 ? [COMBO_PLAY] : [])],
       fx,
-      sounds: [...did.sounds, 'cardPlay'],
+      sounds: ['special', ...did.sounds, 'cardPlay'],
       note,
       recap: [`Played ${card.name}`],
       toast: did.toast,
@@ -254,7 +260,7 @@ const TELL = {
         ...(taken > 0 ? [mark({ card: target.instanceId, hit: true, tone: 'damage', text: minus(taken) })] : []),
         ...(killed ? faceHit(other(side), overkill).map(mark) : []),
       ],
-      sounds: ['attack'],
+      sounds: hitSounds(dmg, killed),
       note: (s) => noteHit(s, { damage: dmg, killed, face: killed ? overkill : 0 }),
       ...(mine ? credit(attacker, target.name, dmg) : {}),
       speak: mine && killed ? 'oppLosesCreature' : null,
@@ -278,7 +284,7 @@ const TELL = {
         { card: attacker.instanceId, strike: true },
         ...faceHit(other(side), dmg).map((event) => withImpact(flavor ? { ...event, flavor } : event, impact)),
       ],
-      sounds: ['attack'],
+      sounds: hitSounds(dmg, killed),
       note: (s) => noteHit(s, { damage: dmg, face: dmg }),
       ...(mine ? credit(attacker, rival, dmg) : {}),
       speak: mine && dmg >= 4 ? 'oppTakesFaceHit' : null,
@@ -329,7 +335,7 @@ const TELL = {
     };
   },
 
-  hold: ({ card }) => ({ lines: [holdLine(card.name)], note: noteHold }),
+  hold: ({ card }) => ({ lines: [holdLine(card.name)], sounds: ['block'], note: noteHold }),
 
   rally: ({ table }) => ({
     lines: ['RALLY! Your teddies scream something unprintable — +1 attack, fully restuffed!'],

@@ -33,7 +33,7 @@ describe('one blow, told', () => {
       { card: 'i-1', strike: true },
       { card: 'i-2', hit: true, tone: 'damage', text: '−2' },
     ]);
-    expect(told.sounds).toEqual(['attack']);
+    expect(told.sounds).toEqual(['hitLight']);
     expect(told.mvp).toEqual([{ id: 'i-1', name: 'Bear 1', damage: 2 }]);
     expect(told.recap).toEqual(['Bear 1 hit Bear 2 for 2']);
     expect(told.note(emptySlip())).toMatchObject({ damage: 2, kills: 0, swings: 1 });

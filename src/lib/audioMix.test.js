@@ -15,6 +15,8 @@ describe('audio mix', () => {
     expect(effectiveSfxVolume({ soundEnabled: false, sfxVolume: 1 })).toBe(0);
     expect(effectiveSfxVolume({ soundEnabled: true, audioMuted: true, sfxVolume: 1 })).toBe(0);
     expect(effectiveSfxVolume({ soundEnabled: true, sfxVolume: 0 })).toBe(0);
+    expect(effectiveSfxVolume({ soundEnabled: true, sfxVolume: 1, masterVolume: 0.5 })).toBe(0.5);
+    expect(effectiveMusicVolume({ musicOn: true, musicVolume: 0.8, masterVolume: 0.5 })).toBe(0.4);
   });
 
   it('plays music only when it is on, unmuted, and the fader is up', () => {

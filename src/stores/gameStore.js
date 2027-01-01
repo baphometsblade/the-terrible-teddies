@@ -504,6 +504,7 @@ const initialState = {
   musicOn: false,
   musicVolume: 0.7,
   sfxVolume: 1,
+  masterVolume: 1,
   audioMuted: false,
   // A short buzz on a sit-down, a buy, or putting a look on. Off until asked.
   // Many phones, including iOS, have no vibration API and stay quiet.
@@ -696,6 +697,7 @@ export const normalizeSave = (persisted) => {
   s.colorblindSafe = persisted?.colorblindSafe === true;
   s.musicVolume = clampVolume(persisted?.musicVolume, initialState.musicVolume);
   s.sfxVolume = clampVolume(persisted?.sfxVolume, initialState.sfxVolume);
+  s.masterVolume = clampVolume(persisted?.masterVolume, initialState.masterVolume);
   s.textSize = persisted?.textSize === 'large' || persisted?.textSize === 'larger'
     ? persisted.textSize
     : 'default';
@@ -2904,6 +2906,7 @@ export const useGameStore = create(
       setMusicOn: (on) => set({ musicOn: on === true }),
       setMusicVolume: (volume) => set({ musicVolume: clampVolume(volume, 0) }),
       setSfxVolume: (volume) => set({ sfxVolume: clampVolume(volume, 0) }),
+      setMasterVolume: (volume) => set({ masterVolume: clampVolume(volume, 0) }),
       setAudioMuted: (muted) => set({ audioMuted: muted === true }),
       setHapticsEnabled: (on) => set({ hapticsEnabled: on === true }),
       setTextSize: (size) => set({ textSize: size === 'large' || size === 'larger' ? size : 'default' }),
