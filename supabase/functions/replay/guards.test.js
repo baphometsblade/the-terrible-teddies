@@ -6,6 +6,7 @@ import { COMBAT_CATALOG } from '../../../src/lib/combat/catalog.js';
 import { OPPONENT_GOONS } from '../../../src/data/opponentRoster.js';
 import { HOUSE_ENGINE_VERSION } from '../../../src/lib/houseEngine.js';
 import { REPLAY_BYTE_BUDGET, logBytes, logProblem, packHouseLog, packLog, playLog } from '../../../src/lib/replay/codec.js';
+import { beginBoardTape, noteBoard, packBoardTape, seeBoard, takeBoardTape } from '../../../src/lib/replay/boardTape.js';
 import { safeName } from '../../../src/lib/social/ladder.js';
 import {
   THROTTLE_MISSING_LINE, answerSave, asError, isMissingFunction, isPlainObject, privacyArg,
@@ -304,6 +305,27 @@ describe('answerSave', () => {
       actions: [{ t: 'mulligan', toss: [] }, { t: 'concede' }],
     });
     expect(log?.walk).toBe('house');
+    const h = harness();
+    delete h.walk;
+    expect(await answerSave(log, h)).toEqual({ ok: true, id: 'row-1' });
+    expect(h.put).toHaveBeenCalled();
+  });
+
+  it('saves a house night the board dealt, walked from the tables that were shown', async () => {
+    const player = COMBAT_CATALOG.slice(0, 6).map((card, idx) => ({
+      ...card, instanceId: `p-${card.id}-${idx}`, currentHp: card.defense,
+    }));
+    const foe = OPPONENT_GOONS.slice(0, 3).map((card, idx) => ({
+      ...card, instanceId: `o-${card.id}-${idx}`, currentHp: card.defense,
+    }));
+    beginBoardTape({
+      hand: player.slice(0, 5), deck: player.slice(5), foeField: foe.slice(0, 1), foeDeck: foe.slice(1),
+      php: 30, ohp: 25, energy: 3,
+    });
+    seeBoard({ php: 0, ohp: 25, hand: player.slice(0, 5), deck: player.slice(5), pf: [], of: foe.slice(0, 1) });
+    noteBoard({ t: 'concede', s: 'a' });
+    const log = packBoardTape(takeBoardTape(), { names: ['Ada', 'Chuck'] });
+    expect(log?.board).toBe(1);
     const h = harness();
     delete h.walk;
     expect(await answerSave(log, h)).toEqual({ ok: true, id: 'row-1' });
