@@ -15,7 +15,7 @@ import {
   PROMPT_SIMILARITY_LIMIT, PLUSH_ONLY_FIELDS,
 } from '../scripts/bear-signatures.mjs';
 import {
-  composePrompt, composeNegative, stylesFor, BEAR_GUARD, PLUSH_GUARD, bodyOf, guardOf, promptFrom, negativeFrom, MEDIUM_WEIGHT, GAG_WEIGHT,
+  composePrompt, composeNegative, stylesFor, BEAR_GUARD, PLUSH_GUARD, headOf, bodyOf, guardOf, promptFrom, negativeFrom, MEDIUM_WEIGHT, GAG_WEIGHT,
 } from '../scripts/bear-bibles.mjs';
 import { COMBAT_CATALOG } from './lib/combat/catalog.js';
 import { PICTURES_OUT } from './data/picturesOut.js';
@@ -218,6 +218,34 @@ describe('pictures that have to be drawn again', () => {
       expect(promptFrom(id, bear), id).toMatch(PLUSH_GUARD);
       expect(negativeFrom(bear), id).toMatch(/baby proportions/);
       expect(negativeFrom(bear), id).toMatch(/\(nude, lingerie, pin-up pose:/);
+    }
+  });
+
+  it('ask for a bear first, and never push one away', () => {
+    // The first redraws came back as women in ball gowns: the bear's head was
+    // nowhere in the first window of the prompt, "small head" stood for it
+    // further down, and the negative said "bear" seven times over.
+    for (const id of REDRAWS) {
+      const bear = SIGNATURES[id];
+      const prompt = promptFrom(id, bear);
+      expect(prompt.startsWith(`(${bear.medium}`), id).toBe(true);
+      expect(prompt.indexOf(`:${MEDIUM_WEIGHT}), ${headOf(bear)}, (`), id).toBe(prompt.indexOf(`:${MEDIUM_WEIGHT})`));
+      expect(headOf(bear), id).toMatch(/furry (bear )?heads?/);
+      expect(headOf(bear), id).toMatch(/round bear ears/);
+      expect(prompt, id).not.toMatch(/small heads?\b/);
+      // "Her gown" draws a woman; the clothes say who the bear is.
+      expect(prompt, id).not.toMatch(/\b(he|she|him|his|her|hers)\b/i);
+      const negative = negativeFrom(bear);
+      expect(negative, id).not.toMatch(/\bbears?\b|wildlife|wild animal|realistic animal/i);
+      expect(negative.startsWith('(woman, lady, girl, man, human face'), id).toBe(true);
+      expect(negative, id).toMatch(/child, children, kid, kids, baby, toddler, teen, minor, underage/);
+    }
+  });
+
+  it('leave every card that was not redrawn with the prompt it was drawn from', () => {
+    for (const id of Object.keys(BEARS).filter((key) => !BEARS[key].guard)) {
+      expect(headOf(BEARS[id]), id).toBe('');
+      expect(composeNegative(id), id).toMatch(isPlush(BEARS[id]) ? /real bear, wild animal/ : /teddy bear, plush toy/);
     }
   });
 

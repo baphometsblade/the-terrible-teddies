@@ -4,7 +4,7 @@
  * art/bear-bibles.json holds one signature per bear card: the medium, 2-3
  * named palette colours, fur, outfit, signature prop, setting, lighting,
  * camera, pose and the name gag. The only thing every bear shares is the
- * plush guard: `shared`, or `shared_grown` for a picture drawn a second time.
+ * plush guard: `shared`, or the `shared_grown` lines for a picture drawn again.
  * scripts/bear-signatures.mjs checks that no two signatures overlap. See
  * docs/ART_DIRECTION.md.
  *
@@ -31,6 +31,13 @@ const isGrown = (b) => {
   // A typo here would fall back to the toy guard without a word.
   if (!GROWN_GUARDS.includes(b.guard)) throw new Error(`unknown guard "${b.guard}": ${GROWN_GUARDS.join(' or ')}`);
   return true;
+};
+// The head goes between the medium and the gag, inside the first 75 tokens the
+// encoder reads together. Without it a ball gown, pearls and "middle-aged" are
+// all a picture has to go on, and Fooocus draws the woman who wears them.
+export const headOf = (b) => {
+  if (!isGrown(b)) return '';
+  return b.guard === 'pair' ? BIBLES.shared_pair_head : BIBLES.shared_grown_head;
 };
 // The half that makes the bear a grown-up, sent right behind the gag: at the
 // end of a long prompt CLIP hears it last and least.
@@ -69,12 +76,17 @@ export const GAG_WEIGHT = 1.25;
 // Commas inside a weighted group are fine; parentheses would close it early.
 const clean = (text) => String(text || '').replace(/[()]/g, '').trim();
 
+// "Her gown" asks for a woman as surely as the word does.
+const PRONOUNS = { he: 'it', she: 'it', him: 'it', his: 'its', her: 'its', hers: 'its own', himself: 'itself', herself: 'itself' };
+const asBear = (text) => text.replace(/\b(?:he|she|him|his|her|hers|himself|herself)\b/gi, (word) => PRONOUNS[word.toLowerCase()]);
+
 export const promptFrom = (id, b) => {
   const tail = TAIL[String(id).split('-')[0]] || '';
   const medium = [b.medium, b.medium_detail].filter(Boolean).map(clean).join(', ');
   const plush = b.plush !== false;
   const parts = [
     `(${medium}:${MEDIUM_WEIGHT})`,
+    ...(plush && b.guard ? [headOf(b)] : []),
     `(${clean(b.gag)}:${GAG_WEIGHT})`,
     ...(plush && b.guard ? [bodyOf(b)] : []),
     // The pose leads the gag in most bibles; it is only repeated when new.
@@ -87,7 +99,8 @@ export const promptFrom = (id, b) => {
     `camera: ${clean(b.camera)}`,
   ];
   if (!plush) return `${parts.join(', ')}. ${guardOf(b)}. Cheeky adult humour, no text.${tail}`;
-  return `${parts.join(', ')}. ${guardOf(b)}, fur: ${clean(b.fur)}. Cheeky adult humour, no text.${tail}`;
+  const whole = `${parts.join(', ')}. ${guardOf(b)}, fur: ${clean(b.fur)}. Cheeky adult humour, no text.${tail}`;
+  return b.guard ? asBear(whole) : whole;
 };
 export const composePrompt = (id) => (bibleFor(id) ? promptFrom(id, bibleFor(id)) : null);
 
@@ -99,6 +112,10 @@ const BROWNISH = /brown|tan\b|chocolate|espresso|caramel|amber|auburn|khaki|russ
 // person when a costume is described. Both are pushed down hard.
 const NO_TEXT = '(text, lettering, letters, words, typography, title, caption:1.3)';
 const NO_PEOPLE = '(human, man, woman, person, human face, human hands:1.3)';
+// What the shared negative says to keep a toy from turning into wildlife. A
+// grown bear has lost the toy guard that pulled the other way, so for that
+// guard these words push the bear itself out of the picture.
+const WILD = /\bbear\b|wildlife|wild animal|realistic animal/;
 const PAINTERLY_NEG = 'photo, photograph, photorealistic, depth of field, bokeh';
 
 export const negativeFrom = (b) => {
@@ -108,10 +125,12 @@ export const negativeFrom = (b) => {
   const plush = b.plush !== false;
   // `negative_drop` takes a word out of the shared list for the one bear that
   // needs it (a vampire's fangs against "sharp teeth").
-  const shared = BIBLES.negative.split(', ').filter((word) => !(b.negative_drop || []).includes(word)).join(', ');
+  const grown = plush && isGrown(b);
+  const shared = BIBLES.negative.split(', ')
+    .filter((word) => !(b.negative_drop || []).includes(word) && !(grown && WILD.test(word))).join(', ');
   const parts = [
+    ...(grown ? [BIBLES.negative_grown] : []),
     ...(b.negative_extra ? [b.negative_extra] : []),
-    ...(plush && b.guard ? [BIBLES.negative_grown] : []),
     ...(plush ? [] : [OBJECT_NEGATIVE]),
     NO_TEXT, NO_PEOPLE, shared,
   ];
