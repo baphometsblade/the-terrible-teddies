@@ -103,12 +103,17 @@ describe('a fight the board dealt itself', () => {
     });
     seeBoard({ php: 22, ohp: 25, pf: [], of: foe.slice(0, 1) });
     noteBoard({ t: 'attack', s: 'b', a: foe[0].instanceId, g: 'face' });
+    seeBoard({
+      php: 22, ohp: 25, foeDeck: [], pf: foe.slice(1), of: foe.slice(0, 1),
+    });
+    noteBoard({ t: 'play', s: 'b', i: foe[1].instanceId });
     const log = packBoardTape(takeBoardTape(), { names: ['Ada', 'Chuck'] });
     const played = playLog(log);
     expect(played.ok, played.error).toBe(true);
-    expect(played.frames.at(-1).seats.a.hand).toHaveLength(5);
+    expect(played.frames[1].seats.a.hand).toHaveLength(5);
     expect(played.frames[0].seats.a.deckCount).toBe(3);
     expect(played.frames[0].seats.b.deckCount).toBe(1);
+    expect(played.frames.at(-1).seats.b.deckCount).toBe(0);
   });
 
   it('records a bear\'s own move as its own beat', () => {
@@ -127,14 +132,19 @@ describe('a fight the board dealt itself', () => {
       pf: [{ ...player[0], moveUsed: true }], of: [{ ...foe[0], moveUsed: true }],
     });
     noteBoard({ t: 'move', s: 'b', i: foe[0].instanceId });
+    seeBoard({
+      php: 30, ohp: 18, hand: player.slice(0, 5), deck: player.slice(5),
+      pf: [{ ...player[0] }], of: [{ ...foe[0] }],
+    });
+    noteBoard({ t: 'end', s: 'b' });
     const log = packBoardTape(takeBoardTape(), { names: ['Ada', 'Chuck'] });
     expect(log.actions.some((row) => row.t === 'move' && row.s === 'a')).toBe(true);
     expect(log.actions.some((row) => row.t === 'move' && row.s === 'b')).toBe(true);
     const played = playLog(log);
     expect(played.ok).toBe(true);
-    expect(played.frames.at(-1).caption).toMatch(/move/i);
+    expect(played.frames.at(-2).seats.b.field[0].moveUsed).toBe(true);
+    expect(played.frames.at(-1).seats.b.field[0].moveUsed).toBe(false);
     expect(played.frames.at(-1).seats.b.health).toBe(18);
-    expect(played.frames.at(-1).seats.b.field[0].moveUsed).toBe(true);
   });
 
   it('refuses a board card whose attack is not a number', () => {

@@ -439,7 +439,7 @@ function dressBoard(row, known) {
     attack: row.a ?? known?.attack ?? base.attack,
     defense: row.d ?? known?.defense ?? base.defense,
     currentHp: row.h ?? known?.currentHp ?? base.defense,
-    moveUsed: row.u ? true : (known?.moveUsed || false),
+    moveUsed: row.u == null ? Boolean(known?.moveUsed) : row.u === 1,
   };
 }
 
