@@ -90,6 +90,21 @@
     --bar-amber: theme("colors.neon.amber.glow");
     --bar-magenta: theme("colors.neon.pink.glow");
     --bar-cyan: theme("colors.neon.teal.glow");
+    --velvet: #1c1016;
+    --space-1: 0.25rem;
+    --space-2: 0.5rem;
+    --space-3: 0.75rem;
+    --space-4: 1rem;
+    --space-5: 1.5rem;
+    --space-6: 2rem;
+    --radius-sm: 0.5rem;
+    --radius-md: 0.75rem;
+    --radius-lg: 1rem;
+    --radius-xl: 1.25rem;
+    --elev-1: 0 8px 20px -12px rgba(0, 0, 0, 0.7);
+    --elev-2: 0 16px 36px -16px rgba(0, 0, 0, 0.8);
+    --elev-3: 0 30px 60px -20px rgba(0, 0, 0, 0.85);
+    --font-house: "Fraunces", "Baloo 2", ui-serif, Georgia, serif;
   }
   /* What lies across the top of a page: the phone's status bar where the game
      is installed, nothing elsewhere. BackendNotice writes its own height here
@@ -203,6 +218,16 @@
     radial-gradient(ellipse 36% 32% at 100% 88%, rgba(62, 200, 255, 0.08), transparent 72%),
     linear-gradient(180deg, var(--bar-wood) 0%, var(--bar-panel) 45%, var(--bar-ink) 100%);
 }
+/* The signed-in room sits deeper: a warmer lamp, a velvet fall under it.
+   Landing, the door, Auth and the tutorial keep the original .bar-backdrop. */
+[data-house] .bar-backdrop {
+  background-color: #120c10;
+  background-image:
+    radial-gradient(ellipse 78% 42% at 50% -8%, rgba(232, 168, 74, 0.22), transparent 68%),
+    radial-gradient(ellipse 48% 42% at 0% 100%, rgba(92, 28, 48, 0.4), transparent 70%),
+    radial-gradient(ellipse 34% 30% at 100% 90%, rgba(62, 200, 255, 0.06), transparent 72%),
+    linear-gradient(180deg, #2c1c16 0%, var(--velvet) 48%, #100e0c 100%);
+}
 .grain::after {
   content: "";
   position: absolute;
@@ -237,6 +262,21 @@
 }
 .tile-glass:not(:disabled):not([aria-disabled="true"]):hover {
   background-image: linear-gradient(180deg, rgba(74, 56, 40, 0.88), rgba(38, 28, 22, 0.94));
+}
+/* Signed-in glass: a warmer rim and a deeper seat. Auth and the landing
+   keep the rules above. The tutorial sits inside the signed-in tree, so
+   [data-keep-look] puts the shared materials back on that dialog. */
+[data-house] .panel-glass,
+[data-house] .tile-glass {
+  background: linear-gradient(180deg, rgba(64, 42, 36, 0.92), rgba(16, 11, 13, 0.96));
+  border-color: rgba(245, 208, 138, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 210, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.42),
+    var(--elev-2);
+}
+[data-house] .tile-glass:not(:disabled):not([aria-disabled="true"]):hover {
+  background-image: linear-gradient(180deg, rgba(82, 54, 44, 0.94), rgba(28, 18, 18, 0.97));
 }
 
 /* Brass trim: a metallic gradient edge drawn on ::before and masked to a
@@ -273,6 +313,15 @@
    press, promising an action that would not happen. */
 .btn-brass:not(:disabled):not([aria-disabled="true"]):hover { filter: brightness(1.06); }
 .btn-brass:not(:disabled):not([aria-disabled="true"]):active { transform: translateY(1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 -1px 0 rgba(124, 45, 18, 0.45); }
+/* House brass keeps the same darkest stop as the shared button (#d97706,
+   6.05:1 against --bar-ink) and adds a brighter lip, so the label stays AA. */
+[data-house] .btn-brass {
+  background: linear-gradient(180deg, #fff7d6 0%, #f6d48a 30%, #e8b03a 64%, #d97706 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    inset 0 -2px 0 rgba(92, 38, 12, 0.48),
+    0 12px 24px -12px rgba(146, 64, 14, 0.72);
+}
 
 /* The secondary button: dark glass with a quiet rim, same press behaviour. */
 .btn-glass {
@@ -318,6 +367,39 @@
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.06),
     0 30px 60px -20px rgba(0, 0, 0, 0.85);
+}
+[data-house] .dialog-panel {
+  background:
+    linear-gradient(90deg, transparent, rgba(245, 208, 138, 0.55), rgba(251, 191, 36, 0.78), transparent) top / 100% 1px no-repeat,
+    linear-gradient(180deg, #3c2a24 0%, #161014 100%);
+  border-color: rgba(245, 208, 138, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 210, 0.1),
+    var(--elev-3);
+}
+[data-house] .hud-opponent,
+[data-house] .hud-player {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 210, 0.08),
+    0 12px 28px -14px rgba(0, 0, 0, 0.88);
+}
+/* The coach opens over the signed-in game. Its panel and keys keep the
+   shared materials, so the tutorial look does not move with the house. */
+[data-keep-look] .dialog-panel {
+  background:
+    linear-gradient(90deg, transparent, rgba(255, 47, 134, 0.45), rgba(251, 191, 36, 0.7), transparent) top / 100% 1px no-repeat,
+    linear-gradient(180deg, var(--bar-rail) 0%, var(--bar-panel) 100%);
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 30px 60px -20px rgba(0, 0, 0, 0.85);
+}
+[data-keep-look] .btn-brass {
+  background: linear-gradient(180deg, #fde68a 0%, #fbbf24 42%, #d97706 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    inset 0 -2px 0 rgba(124, 45, 18, 0.45),
+    0 8px 20px -8px rgba(217, 119, 6, 0.7);
 }
 
 /* The battle board's two rails: Chuck's along the top lit crimson from his
@@ -985,6 +1067,11 @@ html[data-screen="battle"] body { overscroll-behavior: none; }
   --foil-b: rgba(255, 154, 44, 0.45);
   animation-duration: 7s;
 }
+.foil-rare::after {
+  --foil-a: rgba(125, 211, 252, 0.28);
+  --foil-b: rgba(255, 255, 255, 0.32);
+  animation-duration: 8s;
+}
 
 /* Hover sheen for tiles: the same band, but only on hover/focus. */
 .sheen { overflow: hidden; }
@@ -1304,6 +1391,17 @@ html[data-board="last-table"] .felt-table {
 }
 
 } /* end @layer components */
+
+@layer utilities {
+  /* Signed-in screen titles. This has to live in the utilities layer:
+     .font-display is a utility, and a components-layer rule loses to it
+     even when the selector is more specific. The menu wordmark, buttons,
+     card names and the Tab stay Baloo 2. */
+  [data-house] [data-screen-root]:not([data-screen-root="menu"]) h1.font-display {
+    font-family: var(--font-house);
+    font-optical-sizing: auto;
+  }
+}
 
 @keyframes fx-float {
   0% { opacity: 0; transform: translate(-50%, calc(-50% - var(--fx-i, 0) * 26px + 10px)) scale(0.6); }

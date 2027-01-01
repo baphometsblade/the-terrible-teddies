@@ -25,6 +25,19 @@ module.exports = {
           "-apple-system",
           "sans-serif",
         ],
+        house: [
+          '"Fraunces"',
+          '"Baloo 2"',
+          "ui-serif",
+          "Georgia",
+          "serif",
+        ],
+        ui: [
+          "ui-sans-serif",
+          "system-ui",
+          "-apple-system",
+          "sans-serif",
+        ],
       },
       colors: {
         // Dive-bar night. Wood-black, not nursery purple: the same ink as the
@@ -57,6 +70,12 @@ module.exports = {
           800: "#163423",
           700: "#1d442e",
           600: "#275a3d",
+        },
+        velvet: {
+          950: "#140c12",
+          900: "#1c1016",
+          800: "#2a1820",
+          700: "#3d2430",
         },
         // The bar's neon (the .neon material in index.css reads these through
         // theme(), so this is the one place a tone is defined). Each tone is a

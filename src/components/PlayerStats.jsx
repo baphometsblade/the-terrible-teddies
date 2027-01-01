@@ -15,6 +15,7 @@ import { rehydrateSave } from '@/lib/saveBinding';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { BalanceChip, DialogClose } from '@/components/ui/game-chrome';
+import BearMark from '@/components/ui/BearMark';
 import { houseRank, rankLevels } from '@/lib/houseRank';
 import { liveLoginStreak } from '@/lib/achievementProgress';
 import { openReplay } from '@/lib/replay/client';
@@ -290,7 +291,9 @@ const PlayerStats = ({ onClose, onFight = null, session = null }) => {
                 className="avatar-ring relative h-16 w-16 shrink-0 rounded-full p-[3px] shadow-[0_8px_20px_-8px_rgba(0,0,0,0.8)] md:h-[72px] md:w-[72px] lg:absolute lg:bottom-[calc(1rem+(100%-5.75rem)*var(--rung))] lg:left-3 lg:h-[88px] lg:w-[88px]"
                 data-avatar={equippedAvatar}
               >
-                <div className="grid h-full w-full place-items-center rounded-full bg-night-800 text-3xl md:text-4xl lg:text-5xl">🧸</div>
+                <div className="grid h-full w-full place-items-center rounded-full bg-night-800 text-brass-200">
+                  <BearMark className="h-8 w-8 md:h-10 md:w-10 lg:h-12 lg:w-12" />
+                </div>
               </div>
             </div>
 

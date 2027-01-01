@@ -4,6 +4,7 @@ import {
   Crosshair, FastForward, Flag, Ghost, Hand, HeartCrack, Layers, ScrollText, Smartphone, Trophy, Volume2, VolumeX, X, Zap,
 } from 'lucide-react';
 import TeddyCard, { CardBack, legibleSize } from '../TeddyCard';
+import BearMark from '../ui/BearMark';
 import { RARITY_METAL } from '@/lib/rarity';
 import { useToast } from "@/components/ui/use-toast";
 import { motion, AnimatePresence, useIsPresent, useReducedMotionConfig } from 'framer-motion';
@@ -4150,8 +4151,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                 {resultCopy?.subline ?? standingCopy.sublines[0]}
               </p>
               {endQuip && (
-                <p className="relative mb-5 text-sm italic text-plush-300">
-                  🧸 {OPPONENT_NAME}: “{endQuip}”
+                <p className="relative mb-5 flex items-center justify-center gap-1.5 text-sm italic text-plush-300">
+                  <BearMark className="h-4 w-4 shrink-0 text-brass-200" />
+                  <span>{OPPONENT_NAME}: “{endQuip}”</span>
                 </p>
               )}
 
@@ -4553,7 +4555,9 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
                         ? 'bg-plush-100 ring-1 ring-red-300/70'
                         : 'bg-brass-200 ring-1 ring-brass-400/70'}`}
                     >
-                      <span className="mr-1">{speech.who === 'opponent' ? '🧸' : '🎭'}</span>
+                      {speech.who === 'opponent' && (
+                        <BearMark className="mr-1 inline-block h-3.5 w-3.5 align-[-2px] text-night-900" />
+                      )}
                       {speech.text}
                     </motion.div>
                   ) : latestLog && (

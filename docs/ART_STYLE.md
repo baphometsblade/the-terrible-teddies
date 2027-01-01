@@ -21,6 +21,7 @@ Code paints the chrome from the tokens below. Photographs (cards, the app icon, 
 | Magenta neon | `#FF2F86` | Neon Pit, premium pack, dialog hairline. Core `#FFE3F1` |
 | Cyan neon | `#3EC8FF` | The second tube, the blue sign. Core `#DBFFFB` |
 | Felt | `#163423` | The house cloth, with an amber lamp at the top |
+| Velvet (`--velvet`) | `#1c1016` | The signed-in room under the lamp. Landing and the door keep the wood backdrop |
 | Steel | `#3b4049` | The age door only. It stays a plate, not a neon sign |
 
 Neon cores and glows live in `tailwind.config.js`. `--bar-amber`, `--bar-magenta` and `--bar-cyan` read them through `theme()` so the stylesheet does not keep a second copy. The other tokens are `:root` variables in `src/index.css` and the matching Tailwind shades.
@@ -29,7 +30,7 @@ Neon cores and glows live in `tailwind.config.js`. `--bar-amber`, `--bar-magenta
 
 Light comes from above and slightly in front: an amber pool, then magenta at one edge and cyan at the other. Shadows are soft and deep. Nothing is flat vector illustration.
 
-Typography stays Baloo 2 for display and neon tubing, and the system face for body. Neon signs are uppercase, tracked out, core colour with a glow. Do not put type inside a generated photograph. The negative prompt forbids letters.
+The landing, the door and the tutorial keep Baloo 2 for display and neon tubing, and the system face for body. Inside the signed-in game, screen titles use Fraunces, a self-hosted latin subset with `font-display: swap`. Buttons, card names, the Tab and the menu wordmark stay Baloo 2, whose slots are measured at 320px. Neon signs stay Baloo 2, uppercase, tracked out, core colour with a glow. Do not put type inside a generated photograph. The negative prompt forbids letters.
 
 | Asset | Fooocus aspect | Written size | Performance |
 | --- | --- | --- | --- |

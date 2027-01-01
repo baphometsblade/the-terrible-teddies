@@ -1,6 +1,6 @@
 // Accessibility regression guard for Terrible Teddies.
 //
-// Runs @axe-core/playwright (WCAG 2.1 A/AA) against every screen and dialog
+// Runs @axe-core/playwright (WCAG 2.2 A/AA) against every screen and dialog
 // in the app — main menu, collection, deck builder, battle board, and the six
 // dialogs — asserting zero violations on each. Reuses the same hermetic
 // session/stubbing boot as e2e/smoke.spec.js (see e2e/helpers/session.js) so
@@ -10,7 +10,7 @@ import { test, expect, bootToMainMenu, passTheLanding, SLOW, sickChips, slowOpen
 import { getCurrentSeason } from '../src/utils/season.js';
 import { EARNED_OPENS_PER_DAY } from '../src/lib/packEconomy.js';
 
-const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
+const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'];
 
 // Waits for entrance animations to finish before axe samples the page.
 //
@@ -64,6 +64,32 @@ test.beforeEach(async ({ page, doorPassed }) => {
 
 test('main menu has no WCAG 2.1 A/AA violations', async ({ page }) => {
   await expectNoViolations(page, 'main menu');
+});
+
+// WCAG 1.4.4: text resized to 200% must not lose content or controls. The
+// game's own Larger setting is a separate step; this is the browser zoom a
+// player actually uses.
+test('main screens keep their controls at 200% text', async ({ page }) => {
+  // 320px is the reflow width; 200% root text is WCAG 1.4.4. Together they
+  // catch both a zoomed phone and type that no longer fits its slot.
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%';
+  });
+  await expect(page.getByRole('button', { name: 'Battle', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Collection', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Settings' })).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow, `menu scrolls ${overflow}px sideways at 200% text`).toBeLessThanOrEqual(1);
+
+  await page.getByRole('button', { name: 'Collection', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Card Collection' })).toBeVisible(SLOW);
+  await expect(page.getByRole('button', { name: '← Menu' })).toBeVisible();
+
+  await page.getByRole('button', { name: '← Menu' }).click();
+  await page.getByRole('button', { name: 'Battle', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'End Turn' })).toBeVisible(SLOW);
+  await expect(page.getByRole('button', { name: '← Menu' })).toBeVisible();
 });
 
 // Past the first night: the Tonight strip at its fullest, and every badge a

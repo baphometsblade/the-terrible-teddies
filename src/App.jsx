@@ -1,5 +1,11 @@
 import { useState, useEffect, useRef, useCallback, Suspense } from 'react';
+// House faces for the signed-in game and a practice hand. Loaded with App, not
+// the age-gate entry, so the landing and the door keep Baloo 2.
+import '@fontsource/fraunces/latin-600.css';
+import '@fontsource/fraunces/latin-700.css';
+import '@fontsource/fraunces/latin-800.css';
 import { useSupabaseAuth } from './hooks/useSupabaseAuth';
+import BearMark from './components/ui/BearMark';
 import Auth from './components/Auth';
 import MainMenu from './components/MainMenu';
 import { StarterOffer } from './components/StarterOffer';
@@ -142,7 +148,9 @@ const DialogLoader = ({ onCancel, onLeave = onCancel }) => {
       <div className="relative flex flex-col items-center gap-3">
         <div className="relative h-16 w-16">
           <div className="absolute inset-0 rounded-full border-2 border-white/10 border-t-brass-300 motion-safe:animate-spin" aria-hidden="true" />
-          <div className="absolute inset-0 flex items-center justify-center text-2xl" aria-hidden="true">🧸</div>
+          <div className="absolute inset-0 flex items-center justify-center text-brass-300" aria-hidden="true">
+            <BearMark className="h-7 w-7" />
+          </div>
         </div>
         <span className="label-caps text-plush-300">Loading</span>
         <p className="max-w-[18rem] px-4 text-center text-sm leading-snug text-plush-200">{tip}</p>
@@ -1068,7 +1076,9 @@ function AppScreens() {
       <div className="relative min-h-screen bar-backdrop flex items-center justify-center p-6">
         <div className="fixed inset-0 grain pointer-events-none" aria-hidden="true" />
         <div className="relative max-w-md text-center dialog-panel rounded-2xl p-8">
-          <div className="mx-auto mb-4 grid h-16 w-16 place-items-center rounded-full bg-night-950/60 ring-1 ring-brass-300/40 text-3xl" aria-hidden="true">🧸</div>
+          <div className="mx-auto mb-4 grid h-16 w-16 place-items-center rounded-full bg-night-950/60 text-brass-300 ring-1 ring-brass-300/40" aria-hidden="true">
+            <BearMark className="h-9 w-9" />
+          </div>
           <h1 className="font-display text-2xl font-extrabold text-white mb-2">Setup needed</h1>
           <p className="text-plush-200">
             The game isn&apos;t connected to its backend yet. Set
@@ -1225,7 +1235,7 @@ function AppScreens() {
 
   return (
     <ErrorBoundary>
-      <div className="App min-h-screen">
+      <div className="App min-h-screen" data-house={session || practicing ? '' : undefined}>
         {session ? (
           <>
             <AnimatePresence mode="wait">
@@ -1254,8 +1264,8 @@ function AppScreens() {
                   (a route) read as the same child staying. */}
               <AnimatePresence onExitComplete={runPendingRoute}>
                 {showTutorial && (
+                  <div key="tutorial" data-keep-look="">
                   <Tutorial
-                    key="tutorial"
                     onClose={() => {
                       setShowTutorial(false);
                       setTutorialCompleted(true);
@@ -1272,6 +1282,7 @@ function AppScreens() {
                       fightChuck();
                     }}
                   />
+                  </div>
                 )}
 
                 {/* The empty table names where packs come from; these are the

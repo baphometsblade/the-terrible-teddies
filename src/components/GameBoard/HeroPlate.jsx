@@ -1,6 +1,7 @@
 import { useContext, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Heart } from 'lucide-react';
+import BearMark from '@/components/ui/BearMark';
 import { Progress, fillPercent } from '@/components/ui/progress';
 import { cardArtSources, ART_WIDTHS } from '@/lib/preloadArt';
 import { canPose } from '@/lib/heroPortrait';
@@ -17,7 +18,9 @@ export const HeroFace = ({ id }) => {
   const set = (format) => `${art.thumb[format]} ${ART_WIDTHS.thumb}w, ${art.mid[format]} ${ART_WIDTHS.mid}w`;
   return (
     <span className="hero-face">
-      <span className="absolute inset-0 grid place-items-center text-xl" aria-hidden="true">🧸</span>
+      <span className="absolute inset-0 grid place-items-center text-brass-200/80" aria-hidden="true">
+        <BearMark className="h-6 w-6" />
+      </span>
       {art && (
         <picture>
           <source type="image/avif" srcSet={set('avif')} sizes={SIZES} />

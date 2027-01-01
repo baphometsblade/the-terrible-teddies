@@ -34,7 +34,7 @@ const Progress = React.forwardRef(({ className, value, ...props }, ref) => (
     // "indeterminate" — callers still just pass `value` as before. No value
     // at all stays indeterminate, as Radix means it.
     value={value == null ? null : fillPercent(value)}
-    className={cn("relative h-4 w-full overflow-hidden rounded-full bg-secondary", className)}
+    className={cn("relative h-4 w-full overflow-hidden rounded-full bg-night-950/80 ring-1 ring-inset ring-white/10", className)}
     {...props}>
     <ProgressPrimitive.Indicator
       className="h-full w-full flex-1 bg-primary bg-right bg-no-repeat transition-all"
