@@ -63,11 +63,10 @@ export const rewardPeriodSettled = (state, key) => {
 };
 
 /** Drop period keys a later recover no longer needs, once that period is settled. */
-export const compactRewardKeys = (keys, through) => {
+export const compactRewardKeys = (keys, _through) => {
   const held = list(keys).filter((key) => typeof key === 'string' && key.length <= 80);
-  const at = settledNow(through);
-  if (!at) return held;
-  return held.filter((key) => key.startsWith('bp:') || !rewardPeriodRolled(key, at));
+  // Period keys stay. A copy that drops the settlement day must still see them.
+  return held;
 };
 
 export const rememberRewardKey = (keys, key, through) => {

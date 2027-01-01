@@ -663,12 +663,16 @@ const droppedByOlderCopy = (server, was) => {
 const droppedRewardFields = (server, was) => {
   if (!was || !server?.save) return {};
   const missing = (key) => !Object.prototype.hasOwnProperty.call(server.save, key);
-  const keys = missing('rewardSettledThrough')
-    ? [...new Set([...(server.payload?.appliedRewardKeys || []), ...(was.appliedRewardKeys || [])])]
-    : null;
+  const keys = [...new Set([...(server.payload?.appliedRewardKeys || []), ...(was.appliedRewardKeys || [])])];
+  const adoptedLevel = Math.max(1, Math.floor(Number(server.payload?.level) || 1));
+  const keptCursor = Math.max(adoptedLevel, Math.floor(Number(was.levelBonusThrough) || 1));
   return {
     ...(missing('rewardClaimsFrom') && was.rewardClaimsFrom != null ? { rewardClaimsFrom: was.rewardClaimsFrom } : {}),
-    ...(keys ? { appliedRewardKeys: keys } : {}),
+    ...(missing('rewardKeysRecorded') && (was.rewardKeysRecorded === true || was.rewardKeysRecorded === false)
+      ? { rewardKeysRecorded: was.rewardKeysRecorded }
+      : {}),
+    ...(missing('levelBonusThrough') ? { levelBonusThrough: keptCursor } : {}),
+    ...(missing('appliedRewardKeys') ? {} : { appliedRewardKeys: keys }),
   };
 };
 

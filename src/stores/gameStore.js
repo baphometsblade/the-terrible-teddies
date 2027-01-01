@@ -45,7 +45,7 @@ import { LEVEL_GOALS, normalizeLevelClaims, rowClaimed, trackRow } from '@/lib/l
 import { NO_FEATS, backdatedNotice, normalizeFeats, raiseFeats, unpaidAchievements } from '@/lib/achievementProgress';
 import {
   compactRewardKeys, rememberRewardKey, rewardAlreadyOnSave, rewardBeforeReset,
-  rewardClaimIsCurrentPeriod, rewardPeriodRolled, rewardReearned, rewardReplayDue, rewardUtcDay,
+  rewardClaimIsCurrentPeriod, rewardPeriodRolled, rewardReearned, rewardReplayDue,
 } from '@/lib/rewardReplay';
 import { forgetPendingSpecials } from '@/lib/specialCredit';
 import { catchUpFor } from '@/lib/catchUp';
@@ -1360,11 +1360,6 @@ export const useGameStore = create(
               set({ appliedRewardKeys: compactRewardKeys(keys, get().rewardSettledThrough), rewardKeysRecorded: true });
             }
             for (const row of recovered.paid) get().applyServerReward(row);
-            const through = rewardUtcDay();
-            set({
-              rewardSettledThrough: through,
-              appliedRewardKeys: compactRewardKeys(get().appliedRewardKeys, through),
-            });
           }
           const settled = await mod.settleAchievementsOnServer(owner);
           if (settled?.paid) {

@@ -269,10 +269,10 @@ describe('a server reward whose first answer never arrived', () => {
     expect(get().claimedChallenges).toContain('d1');
   });
 
-  it('does not repay a settled past challenge after its key is compacted', () => {
+  it('does not repay a past challenge whose key is still recorded', () => {
     useGameStore.setState({
-      coins: 10, claimedChallenges: [], appliedRewardKeys: [],
-      rewardKeysRecorded: true, rewardSettledThrough: '2027-01-01',
+      coins: 10, claimedChallenges: [], appliedRewardKeys: ['ch:2026-12-31:d1'],
+      rewardKeysRecorded: true,
     });
     get().applyServerReward({
       ok: true, replay: true, key: 'ch:2026-12-31:d1', coins: 60,
