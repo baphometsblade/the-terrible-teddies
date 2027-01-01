@@ -3,27 +3,26 @@ import { contentMode, createDoor, DOOR_KEY } from '@/lib/door';
 import { startPostHogAfterBoot } from '@/utils/analytics';
 import { initializeSentry } from '@/lib/sentry';
 import { lazyRetry } from '@/lib/lazyRetry';
-// Static, as App imports it: BootScreen covers the door's chunk, and a chunk
-// for the thing that covers a round-trip would be a round-trip.
 import BootScreen from './BootScreen';
 import DoorDeclined from './DoorDeclined';
 
-// Entry-chunk only: no funnel import. A pass leaves a flag, the first visit
-// day, and a note if this is the calendar day after that first visit.
-const dayStamp = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const dayStamp = (d = new Date()) => d.toLocaleDateString('en-CA');
+const refused = () => {
+  try { return /"analytics":false/.test(localStorage.getItem('terrible-teddies-consent') || ''); } catch { return false; }
+};
 const noteDayTwo = () => {
   try {
-    const first = localStorage.getItem('terrible-teddies-first-visit');
+    if (refused() || localStorage.getItem('terrible-teddies-day2-sent')) return;
     const y = new Date();
     y.setDate(y.getDate() - 1);
-    if (first === dayStamp(y) && !localStorage.getItem('terrible-teddies-day2-sent')) {
+    if (localStorage.getItem('terrible-teddies-first-visit') === dayStamp(y)) {
       localStorage.setItem('terrible-teddies-day2-pending', '1');
     }
   } catch { /* blocked storage */ }
 };
 const markDoorPass = () => {
-  try { localStorage.setItem('terrible-teddies-funnel-door', '1'); } catch { /* blocked storage */ }
   try {
+    if (!refused()) localStorage.setItem('terrible-teddies-funnel-door', '1');
     if (!localStorage.getItem('terrible-teddies-first-visit')) localStorage.setItem('terrible-teddies-first-visit', dayStamp());
   } catch { /* blocked storage */ }
   noteDayTwo();

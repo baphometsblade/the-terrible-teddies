@@ -121,6 +121,17 @@ describe('a device that has been let in', () => {
     expect(localStorage.getItem('terrible-teddies-day2-pending')).toBe('1');
   });
 
+  it('does not note a day-two return after analytics were refused', async () => {
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const day = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
+    localStorage.setItem('terrible-teddies-first-visit', day);
+    localStorage.setItem(CONSENT_KEY, consentRecord('denied', 0));
+    render();
+    await flush();
+    expect(localStorage.getItem('terrible-teddies-day2-pending')).toBeNull();
+  });
+
   it('goes straight to the game, and never fetches the door', async () => {
     const host = render();
     await flush();

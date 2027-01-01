@@ -66,6 +66,12 @@ describe('funnel marks', () => {
     const held = mem();
     rememberVisitDay(first, held);
     expect(noteDayTwoVisit(next, held)).toBe(true);
+    const denied = mem({
+      [FIRST_VISIT_KEY]: '2027-01-01',
+      'terrible-teddies-consent': JSON.stringify({ v: 1, analytics: false, at: 1 }),
+    });
+    expect(noteDayTwoVisit(next, denied)).toBe(false);
+    expect(denied.getItem(DAY2_PENDING_KEY)).toBeNull();
     expect(held.getItem(DAY2_PENDING_KEY)).toBe('1');
     expect(noteVisitDay(new Date(2027, 0, 3, 9, 0, 0), held).day2).toBe(false);
     expect(takeDayTwoPending(held)).toBe(true);

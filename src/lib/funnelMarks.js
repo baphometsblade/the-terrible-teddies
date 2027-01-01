@@ -127,7 +127,7 @@ export function noteDayTwoVisit(now = Date.now(), storage) {
   const store = storeOf(storage, 'local');
   const today = dayOf(now);
   const first = read(store, FIRST_VISIT_KEY);
-  if (!today || !store || !first || read(store, DAY2_SENT_KEY)) return false;
+  if (!today || !store || !first || read(store, DAY2_SENT_KEY) || refused(storage)) return false;
   if (dayDiff(first, today) !== 1) return false;
   write(store, DAY2_PENDING_KEY, '1');
   return true;
