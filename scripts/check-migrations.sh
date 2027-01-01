@@ -9932,14 +9932,28 @@ BEGIN
   END IF;
 
   -- A claim already on the save is grandfathered and pays nothing.
+  -- The durable row is what still refuses the pay after the save no longer
+  -- lists the set. Checking coins alone would pass from the save field.
   INSERT INTO public.player_saves (user_id, save, rev)
   VALUES (v_a, '{"level":2,"claimedSets":["uncommon"]}'::jsonb, 2)
   ON CONFLICT (user_id) DO UPDATE SET save = EXCLUDED.save;
   SELECT coins INTO v_coins FROM public.players WHERE user_id = v_a;
   PERFORM public.grandfather_reward_claims();
+  IF NOT EXISTS (
+    SELECT 1 FROM public.reward_claims
+    WHERE user_id = v_a AND claim_key = 'set:uncommon' AND grandfathered
+  ) THEN
+    RAISE EXCEPTION 'grandfathering did not record the saved set';
+  END IF;
+  UPDATE public.player_saves SET save = '{"level":2}'::jsonb WHERE user_id = v_a;
+  INSERT INTO public.pack_owned (user_id, card_id)
+  SELECT v_a, c.id FROM public.pack_catalog c
+  WHERE c.rarity = 'uncommon' AND public.pack_card_in_pool(c.id)
+  ON CONFLICT DO NOTHING;
   v_claim := public.claim_collection_set('uncommon');
-  IF (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins THEN
-    RAISE EXCEPTION 'a grandfathered set paid again: %', v_claim;
+  IF (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins
+     OR COALESCE((v_claim->>'replay')::boolean, false) IS NOT TRUE THEN
+    RAISE EXCEPTION 'a grandfathered set paid again after the save dropped it: %', v_claim;
   END IF;
 
   -- Leave the scratch account. timed_coin_grants credits coins from a
@@ -9965,7 +9979,7 @@ SELECT pg_sleep(3);
 COMMIT;
 SQL
 RC_HOLD=$!
-sleep 0.4
+wait_for_holder reward-claim-holder || { wait "$RC_HOLD" || true; exit 1; }
 RC_SECOND=$("${PSQL[@]}" -tA <<SQL
 SELECT set_config('request.jwt.claims', json_build_object('sub', '$RC_USER', 'role', 'authenticated')::text, false);
 SELECT public.claim_battle_pass(1, 'free');
@@ -9974,7 +9988,7 @@ SQL
 wait "$RC_HOLD"
 RC_COINS=$("${PSQL[@]}" -tA -c "SELECT coins FROM public.players WHERE user_id = '$RC_USER'")
 RC_ROWS=$("${PSQL[@]}" -tA -c "SELECT count(*) FROM public.reward_claims WHERE user_id = '$RC_USER' AND claim_key LIKE 'bp:%:free:1'")
-if [ "$RC_COINS" != "110" ] || [ "$RC_ROWS" != "1" ]; then
+if [ "$RC_COINS" != "110" ] || [ "$RC_ROWS" != "1" ] || ! printf '%s' "$RC_SECOND" | grep -q '"replay": true'; then
   echo "overlapping pass claims paid $RC_COINS coins across $RC_ROWS rows (second said $RC_SECOND)" >&2
   exit 1
 fi
