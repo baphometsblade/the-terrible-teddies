@@ -9062,6 +9062,108 @@ END $$;
 SQL
 } | "${PSQL[@]}"
 
+echo "==> An explicit cancel stands up from a claimed stool, and an invite expires (20270101140000)"
+{
+  printf '%s\n' "$BRAWL_BODY_FN"
+  cat <<'SQL'
+DO $$
+DECLARE
+  v_a    UUID := pg_catalog.gen_random_uuid();
+  v_b    UUID := pg_catalog.gen_random_uuid();
+  v_out  JSONB;
+  v_tok  UUID;
+  v_role TEXT;
+  v_fn   TEXT;
+  v_deck CONSTANT INTEGER[] := ARRAY[1,2,3,4,5,6,7,8,9,10];
+BEGIN
+  INSERT INTO auth.users (id) VALUES (v_a), (v_b);
+  DELETE FROM public.pvp_queue;
+
+  FOREACH v_fn IN ARRAY ARRAY[
+    'public.pvp_give_up_stool(uuid)',
+    'public.pvp_invite_get(text)',
+    'public.pvp_queue_peek(uuid)'
+  ] LOOP
+    IF NOT (SELECT prosecdef AND proconfig @> ARRAY['search_path=""'] FROM pg_proc WHERE oid = v_fn::regprocedure) THEN
+      RAISE EXCEPTION '% must be SECURITY DEFINER with an empty search_path', v_fn;
+    END IF;
+    IF NOT has_function_privilege('service_role', v_fn, 'EXECUTE') THEN
+      RAISE EXCEPTION 'service_role cannot EXECUTE %', v_fn;
+    END IF;
+    FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+      IF has_function_privilege(v_role, v_fn, 'EXECUTE') THEN
+        RAISE EXCEPTION '% can EXECUTE %', v_role, v_fn;
+      END IF;
+    END LOOP;
+  END LOOP;
+  IF (SELECT provolatile FROM pg_proc WHERE oid = 'public.pvp_invite_get(text)'::regprocedure) <> 'v' THEN
+    RAISE EXCEPTION 'pvp_invite_get closes an expired invite, so it must be VOLATILE';
+  END IF;
+
+  -- A closing page still cannot break a claim: pvp_leave_queue is unchanged.
+  PERFORM public.pvp_enqueue(v_a, v_deck, 1000, 'Alpha');
+  PERFORM public.pvp_enqueue(v_b, v_deck, 1000, 'Bravo');
+  v_out := public.pvp_claim_pairs(20);
+  IF pg_catalog.jsonb_array_length(v_out) <> 1 THEN
+    RAISE EXCEPTION 'the pair was not claimed: %', v_out;
+  END IF;
+  PERFORM public.pvp_leave_queue(v_a);
+  IF (SELECT status FROM public.pvp_queue WHERE user_id = v_a) <> 'claimed' THEN
+    RAISE EXCEPTION 'a late leave broke a claim';
+  END IF;
+
+  -- The player who asked to cancel is stood up, and the rival keeps their wait.
+  v_out := public.pvp_give_up_stool(v_a);
+  IF v_out->>'status' <> 'left'
+     OR (SELECT status FROM public.pvp_queue WHERE user_id = v_a) <> 'left'
+     OR (SELECT status FROM public.pvp_queue WHERE user_id = v_b) <> 'waiting'
+     OR (SELECT claim_token FROM public.pvp_queue WHERE user_id = v_b) IS NOT NULL THEN
+    RAISE EXCEPTION 'an explicit cancel did not free the claimed pair: % / % / %',
+      v_out, public.pvp_queue_peek(v_a), public.pvp_queue_peek(v_b);
+  END IF;
+  IF (public.pvp_queue_peek(v_b)->>'waiting')::int < 1 THEN
+    RAISE EXCEPTION 'the peek did not count the waiting stool: %', public.pvp_queue_peek(v_b);
+  END IF;
+
+  -- Once the match is open, cancel returns it and does not finish it.
+  DELETE FROM public.pvp_queue;
+  PERFORM public.pvp_enqueue(v_a, v_deck, 1000, 'Alpha');
+  PERFORM public.pvp_enqueue(v_b, v_deck, 1000, 'Bravo');
+  v_out := public.pvp_claim_pairs(20);
+  v_tok := (v_out->0->>'token')::uuid;
+  v_out := public.pvp_open_match(pg_temp.brawl_body(pg_catalog.gen_random_uuid(), v_a, v_b, NULL, v_tok));
+  IF (v_out->>'ok')::boolean IS NOT TRUE THEN
+    RAISE EXCEPTION 'the claimed pair did not open: %', v_out;
+  END IF;
+  v_out := public.pvp_give_up_stool(v_a);
+  IF v_out->>'status' <> 'active' OR public.pvp_busy(v_a) IS NULL THEN
+    RAISE EXCEPTION 'cancel after the match opened did not return the seat: %', v_out;
+  END IF;
+  UPDATE public.pvp_matches SET status = 'finished' WHERE id = (v_out->>'match_id')::uuid;
+
+  -- An invite older than half an hour is gone.
+  INSERT INTO public.pvp_invites (code, host_id, deck, rating, display_name, kind, rules, status, created_at)
+  VALUES ('oldinvite1', v_a, v_deck, 1000, 'Host A', 'friend', '{}'::jsonb, 'open', pg_catalog.now() - INTERVAL '31 minutes');
+  v_out := public.pvp_invite_get('oldinvite1');
+  IF v_out->>'error' <> 'missing'
+     OR (SELECT status FROM public.pvp_invites WHERE code = 'oldinvite1') <> 'cancelled' THEN
+    RAISE EXCEPTION 'an expired invite was still open: %', v_out;
+  END IF;
+  INSERT INTO public.pvp_invites (code, host_id, deck, rating, display_name, kind, rules, status)
+  VALUES ('newinvite1', v_a, v_deck, 1000, 'Host A', 'friend', '{}'::jsonb, 'open');
+  v_out := public.pvp_invite_get('newinvite1');
+  IF (v_out->>'ok')::boolean IS NOT TRUE THEN
+    RAISE EXCEPTION 'a fresh invite was refused: %', v_out;
+  END IF;
+
+  DELETE FROM public.pvp_invites WHERE host_id IN (v_a, v_b);
+  DELETE FROM public.pvp_queue WHERE user_id IN (v_a, v_b);
+  DELETE FROM auth.users WHERE id IN (v_a, v_b);
+  RAISE NOTICE 'give-up and invite assertions passed';
+END $$;
+SQL
+} | "${PSQL[@]}"
+
 # PostgREST with yesterday's schema cache still calls the peek as STABLE, in a
 # read-only transaction. It has to answer as before and leave the stamp alone.
 "${PSQL[@]}" <<SQL

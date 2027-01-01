@@ -305,7 +305,7 @@ export default function PubTable({
       aiming: attacker?.name, faceOpen, move: moveAlone ? moveRules(ownMove) : '', canPlay, canSwing, canPress, narrow,
     })
     : waitingOnThem(view) ? TABLE.waiting : THEIR_TURN[(view.turnNumber || 0) % THEIR_TURN.length];
-  const line = notice || (offline && TABLE.offline) || (slow && TABLE.slow) || (view.opponentAway && TABLE.away) || '';
+  const line = notice || (offline && TABLE.offline) || (slow && TABLE.slow) || (view.selfAway && TABLE.selfAway) || (view.opponentAway && TABLE.away) || '';
   const done = yours && main && !canPlay && !canSwing && !canPress && !moves.rally;
 
   // The opening hand is dealt on the felt, so the foot of the table waits.

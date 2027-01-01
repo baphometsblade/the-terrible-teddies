@@ -158,7 +158,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   const keep = useCallback((next) => {
     if (!next?.matchId || done.current.has(next.matchId)) return false;
     const now = viewRef.current;
-    if (inPlay(now) && now.matchId !== next.matchId) return false;
+    if (now?.matchId && now.matchId !== next.matchId && (inPlay(now) || now.phase === 'over')) return false;
     skewRef.current = clockSkew(next.servedAt, Date.now(), skewRef.current);
     if (now?.matchId === next.matchId) {
       if (Number(next.version) < Number(now.version)) return true;
@@ -264,9 +264,11 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
 
   useEffect(() => {
     let stop = false;
-    // An invite somebody may take at any moment is heard of on the socket. With
-    // the socket down this is the only way the host learns the table is open.
-    const hosting = () => !!inviteRef.current && !liveRef.current;
+    // An invite somebody may take at any moment used to be heard of only on
+    // the socket. A subscribed channel that misses a push left the host on
+    // "Wait here" while the guest's clock ran, so the host looks as the queue
+    // does: slowly with the socket, faster without it.
+    const hosting = () => !!inviteRef.current;
     const looking = () => unsure.current || hosting();
     const tick = async () => {
       const current = viewRef.current;
@@ -286,7 +288,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
       // Left while the answer was out: whatever it says is about a place that
       // has been given up. Except a match, which leaving the queue does not end.
       if (waiting && !queueRef.current && !inPlay(status?.view)) return;
-      hear(waiting ? status : null);
+      hear((waiting || looking()) ? status : null);
       if (!status?.ok) return;
       const wondered = unsure.current && !busyRef.current;
       if (wondered) unsure.current = false;
@@ -392,7 +394,25 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
         keep(result.view);
       });
     }, BEAT_MS);
-    return () => clearInterval(beat);
+    const onShow = () => {
+      if (document.visibilityState !== 'visible' || !inPlay(viewRef.current)) return;
+      act({ type: 'heartbeat' }).then((result) => {
+        if (!result?.view) return;
+        hear(result);
+        keep(result.view);
+      });
+      pvpPost('pvp-action', { op: 'sync', matchId: viewRef.current.matchId }).then((sync) => {
+        if (sync?.view) {
+          hear(sync);
+          keep(sync.view);
+        }
+      });
+    };
+    document.addEventListener('visibilitychange', onShow);
+    return () => {
+      clearInterval(beat);
+      document.removeEventListener('visibilitychange', onShow);
+    };
   }, [live, matchId, act, keep, hear]);
 
   const book = useCallback((over) => {
@@ -491,8 +511,9 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
     setQueue(null);
     queueRef.current = null;
     hear(null);
-    leaveSent.current = patiently(pvpPost('pvp-queue', { op: 'leave' }));
+    leaveSent.current = patiently(pvpPost('pvp-queue', { op: 'leave', giveUp: true }));
     const result = await leaveSent.current;
+    if (result?.view && keep(result.view)) return;
     if (!lost(result)) return;
     unsure.current = true;
     say('join', QUEUE_STUCK);
@@ -613,11 +634,15 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   }, [wanted, userId, say]);
 
   const again = () => {
-    if (view?.matchId) done.current.add(view.matchId);
+    const last = viewRef.current;
+    if (last?.matchId) done.current.add(last.matchId);
     viewRef.current = null;
     setView(null);
     setPaid(null);
     say('', '');
+    // A rated queue match sits again at once. An invite goes back to the
+    // lobby, where a new challenge can be sent.
+    if (last?.kind === 'ladder') join();
   };
 
   const watch = () => patiently(replayForMatch(view.matchId)).then((found) => {
@@ -687,7 +712,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
         setAsking({ leaving: true });
         return;
       }
-      const leave = () => pvpPost('pvp-queue', { op: 'leave' });
+      const leave = () => pvpPost('pvp-queue', { op: 'leave', giveUp: true });
       if (seatAskedFor()) asked.current.then(leave);
       else if (queueRef.current || unsure.current) leave();
       queueRef.current = null;
@@ -761,6 +786,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
           onCopy={copy}
           onShare={share}
           inviteNote={lag('invite')}
+          offline={offline}
           code={code}
           onCode={(value) => { setCode(value); say('', ''); }}
           host={host}
@@ -775,6 +801,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
           rating={queue.rating || rating}
           since={since}
           offerGhost={!!queue.offerGhost}
+          waiting={queue.waiting}
           face={face}
           busy={busy}
           notice={offline ? TABLE.offline : lag('ghost')}
@@ -807,6 +834,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
           rating={rating}
           notice={said('over')}
           onAgain={again}
+          againLabel={view.kind === 'ladder' ? OVER.again : OVER.challenge}
           onLeave={onLeave}
           onReplay={watch}
         />

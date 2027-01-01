@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { latestFunction, migrations, sourceOf } from '../migrationSql.js';
 import {
-  LIVE_POLL_MS, POLL_MS, QUEUE_HIDDEN_POLL_MS, QUEUE_LIVE_POLL_MS, QUEUE_POLL_MS, STOOL_STALE_MS, WINDOW_EVERY_MS, pollDelay,
+  INVITE_TTL_MS, LIVE_POLL_MS, POLL_MS, QUEUE_HIDDEN_POLL_MS, QUEUE_LIVE_POLL_MS, QUEUE_POLL_MS, STOOL_STALE_MS, WINDOW_EVERY_MS, pollDelay,
 } from './timing.js';
 
 describe('pollDelay', () => {
@@ -31,6 +31,12 @@ describe('pollDelay', () => {
     expect(minutes(due.slice(due.indexOf('FUNCTION private.pvp_timeout_due()')))).toEqual([STOOL_STALE_MS]);
     expect(minutes(sourceOf('supabase/ops/pub_brawl_schedule.sql'))).toEqual([STOOL_STALE_MS]);
     expect(STOOL_STALE_MS).toBeGreaterThanOrEqual(4 * 60_000);
+  });
+
+  it('lets an invite sit for half an hour, the same as the SQL', () => {
+    const ttl = /created_at\s*<\s*pg_catalog\.now\(\)\s*-\s*INTERVAL '(\d+) minutes'/;
+    expect(Number(ttl.exec(latestFunction('pvp_invite_get').body)[1]) * 60_000).toBe(INVITE_TTL_MS);
+    expect(INVITE_TTL_MS).toBe(30 * 60_000);
   });
 
   it('polls the queue slowly with the socket up, faster without it, and never at the old 750 ms', () => {

@@ -51,7 +51,7 @@ export const INVITE = Object.freeze({
   friend: 'Friend challenge',
   gang: 'Gang challenge',
   ready: 'Send this to one person. It seats one.',
-  stay: 'Wait here. The table opens the moment they sit, and the clock starts with or without you.',
+  stay: 'Wait here. The table opens the moment they sit, and the clock starts with or without you. The invite lasts half an hour.',
   aside: 'One stool, one backside.',
   share: 'There is a stool next to mine in Terrible Teddies. Bring a deck.',
   shareTitle: 'Pub Brawl',
@@ -86,6 +86,13 @@ export const QUEUE_WAIT = Object.freeze({
   ghost: 'Nobody yet. A ghost is somebody\'s saved deck, and it is rated too.',
 });
 
+/** How many stools the bar can see, including this one. */
+export const waitingWords = (n) => {
+  const count = Math.max(0, Math.floor(Number(n) || 0));
+  if (count <= 1) return 'Nobody else is looking.';
+  return `${count} looking, you included.`;
+};
+
 export const waitWords = (ms) => {
   const total = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
@@ -100,6 +107,7 @@ export const REVEAL = Object.freeze({
 
 export const TABLE = Object.freeze({
   away: 'They stepped out. The stool is held.',
+  selfAway: 'You stepped out. The clock gave you extra time, once.',
   offline: 'Connection dropped. Holding your stool. We keep asking.',
   slow: 'Still waiting on the bar. Your move is on its way.',
   asking: 'Still waiting on the bar.',
@@ -171,7 +179,8 @@ export const OVER = Object.freeze({
   won: 'You drank them under the table.',
   lost: 'You are under it.',
   back: 'Back to the bar',
-  again: 'Another stool',
+  again: 'Sit again',
+  challenge: 'Challenge again',
   slip: 'The slip',
   replay: 'Watch it back',
   winding: 'The tape is still being wound.',
@@ -204,6 +213,7 @@ export const ACCEPT_REFUSED = Object.freeze({
   taken: 'Somebody else got to that stool first.',
   busy: 'One of you is already in a brawl.',
   slow: 'Too many tries. Give the bar a while.',
+  deck: 'That stool\'s deck is no longer legal. Ask them for a new invite.',
 });
 export const ACCEPT_FALLBACK = 'That invite is not open.';
 

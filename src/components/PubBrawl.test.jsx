@@ -335,7 +335,32 @@ describe('PubBrawl layout', () => {
     await press('Take a stool');
     await act(async () => { handle.current.requestLeave(); });
     expect(onLeave).toHaveBeenCalledTimes(1);
-    expect(net.sent.at(-1)).toMatchObject({ fn: 'pvp-queue', op: 'leave' });
+    expect(net.sent.at(-1)).toMatchObject({ fn: 'pvp-queue', op: 'leave', giveUp: true });
+  });
+
+  it('cancels a claimed stool when the player leaves the queue', async () => {
+    await draw();
+    await press('Take a stool');
+    expect(stage()).toBe('queue');
+    await press('Leave the queue');
+    expect(net.sent.at(-1)).toMatchObject({ fn: 'pvp-queue', op: 'leave', giveUp: true });
+    expect(stage()).toBe('lobby');
+  });
+
+  it('keeps looking for an invite even while the socket is up', async () => {
+    vi.useFakeTimers();
+    try {
+      net.signedIn = true;
+      net.answer = (fn, { op }) => (op === 'create' ? { ok: true, code: CODE, kind: 'friend' } : { ok: true, status: 'empty' });
+      await draw();
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      await press('Friend challenge');
+      const before = net.sent.filter((row) => row.op === 'status').length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      expect(net.sent.filter((row) => row.op === 'status').length).toBeGreaterThan(before);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says why a move was refused and looks at the table again', async () => {
@@ -915,5 +940,17 @@ describe('PubBrawl layout', () => {
     watcher.disconnect();
     expect(log.textContent).not.toBe(old);
     expect(heard).not.toContain(old);
+  });
+
+  it('holds the result until the player asks for another stool', async () => {
+    const game = table();
+    await seated(game);
+    game.move('a', { type: 'forfeit' });
+    await act(async () => { net.push(game.view()); });
+    expect(stage()).toBe('over');
+    const other = table({ id: 'm-2' });
+    await act(async () => { net.push(other.view()); });
+    expect(stage()).toBe('over');
+    expect(host.querySelector('[data-pub-over]')).toBeTruthy();
   });
 });

@@ -127,14 +127,17 @@ export function room({ turnMs = 60_000, seed = 9, moves: ownMoves = false } = {}
         return { ok: true };
       }
       if (name === 'pvp-queue' && body.op === 'join') {
+        if (match?.live?.state?.phase === 'over') match = null;
         if (!queue.find((row) => row.user === user)) queue.push({ user, deck: body.deck });
         if (!match && queue.length >= 2) open(queue[0], queue[1]);
         if (match) return { ok: true, view: views[user], matchId: match.id };
-        return { ok: true, status: 'waiting', offerGhost: false, rating: 1000, enqueued_at: new Date().toISOString() };
+        return { ok: true, status: 'waiting', offerGhost: false, rating: 1000, waiting: queue.length, enqueued_at: new Date().toISOString() };
       }
       if (name === 'pvp-queue') {
-        if (match && seatOf(user)) return { ok: true, view: views[user], matchId: match.id, status: 'active' };
-        return { ok: true, status: queue.find((row) => row.user === user) ? 'waiting' : 'empty', offerGhost: false };
+        if (match && match.live?.state?.phase !== 'over' && seatOf(user)) {
+          return { ok: true, view: views[user], matchId: match.id, status: 'active' };
+        }
+        return { ok: true, status: queue.find((row) => row.user === user) ? 'waiting' : 'empty', offerGhost: false, waiting: queue.length };
       }
       if (name === 'pvp-invite') {
         if (body.op === 'create') {

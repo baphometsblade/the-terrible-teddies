@@ -317,9 +317,31 @@ function queueAnswer(user: string, peek) {
   return { ...row, offerGhost: row.status === "waiting" && waited >= GHOST_OFFER_MS, waitMs: waited };
 }
 
+async function giveUpStool(user: string) {
+  const { data, error, status } = await trip(() => service.rpc("pvp_give_up_stool", { p_uid: user }));
+  // A database that has not had the migration yet has no such function. The
+  // older leave still lets go of a waiting stool. Any other failure is a
+  // real one: falling back would hide it and leave a claimed stool held.
+  if (error) {
+    if (status === 404 || MISSING_FUNCTION.has(error.code)) {
+      return rpc("pvp_leave_queue", { p_uid: user });
+    }
+    captureEdgeError(new Error(error.message), "pvp-rpc:pvp_give_up_stool");
+    return { ok: false, error: "server", message: SERVER_LINE };
+  }
+  if (data?.match_id) return { ...data, ...(await callerView(user, data.match_id)) };
+  return data;
+}
+
 export async function handleQueue(user: string, body: Record<string, unknown>) {
   const op = String(body.op || "status");
-  if (op === "leave") return rpc("pvp_leave_queue", { p_uid: user });
+  // A closing page sends leave with nothing else: that still only lets go of
+  // a waiting stool. An explicit cancel sends giveUp, which also stands up
+  // from a claim a rival has just been paired into.
+  if (op === "leave") {
+    if (body.giveUp === true) return giveUpStool(user);
+    return rpc("pvp_leave_queue", { p_uid: user });
+  }
   if (op === "status") {
     // Look first: a stool already matched (by a rival's join, or the clock's
     // sweep) costs one trip. Only a waiting one runs the matchmaker, and only
@@ -589,6 +611,14 @@ export async function handleInvite(user: string, body: Record<string, unknown>) 
     const gang = await rpc("pvp_gang_of", { p_uid: user });
     if (!gang || gang !== invite.gang_id) return { ok: false, error: "gang" };
   }
+  // Invites are rated, and an open one used to keep the host's deck as it
+  // was when they sat down. A seasonal card that has gone out, or a card the
+  // host can no longer field, is refused here the same way a join is.
+  const hostDeck = Array.isArray(invite.deck) ? invite.deck.map((id) => Number(id)) : [];
+  const hostProblem = await fieldable(invite.host_id, hostDeck);
+  if (hostProblem) {
+    return { ok: false, error: "deck", message: "That stool's deck is no longer legal. Ask them for a new invite." };
+  }
   const deckA = cardsFor(invite.deck);
   const deckB = cardsFor(deck);
   if (!deckA || !deckB) return { ok: false, error: "deck" };
@@ -638,25 +668,28 @@ async function sweepDue(id: string, now: number): Promise<"finished" | "error" |
   const seat = loaded.state.phase === "mulligan" ? "a" : loaded.state.turn;
   const player = playersFrom(loaded.players).find((p) => p.seat === seat) || playersFrom(loaded.players)[0];
   if (!player) return "error";
-  const result = await commitAction(loaded, player.user_id, {
+  const beat = (row, at: number) => commitAction(row, player.user_id, {
     id: newId(),
-    turn: loaded.state.turnNumber,
-    version: loaded.version,
+    turn: row.state.turnNumber,
+    version: row.version,
     intent: { type: "heartbeat" },
     server: false,
-  }, now);
-  // Heartbeats do not time a match out by themselves when the actor is the
-  // one calling. Force the server timeout through acceptAction's sweep by
-  // sending the move after the deadline, which sweep converts.
+  }, at);
+  const result = await beat(loaded, now);
+  // A heartbeat runs the same sweep a move does, so a clock that has run out
+  // ends here. The old fallback sent a real "end" on the stale snapshot: if
+  // this isolate's clock was behind the database that listed the match as
+  // due, that "end" spent the rest of a live turn.
   if (result?.view?.phase === "over" || result?.timedOut) return "finished";
-  const forced = await commitAction(loaded, player.user_id, {
-    id: newId(),
-    turn: loaded.state.turnNumber,
-    version: loaded.version,
-    intent: { type: "end" },
-    server: false,
-  }, now);
-  return forced?.view?.reason === "timeout" || forced?.timedOut ? "finished" : "error";
+  const again = await rpc("pvp_load", { p_match: id });
+  if (!again?.ok || again.status !== "active") return again?.status === "finished" ? "finished" : "skip";
+  const retry = await beat(again, now);
+  if (retry?.view?.phase === "over" || retry?.timedOut) return "finished";
+  const deadline = again.deadline ? new Date(again.deadline).getTime() : 0;
+  // Still inside the deadline: the due list was ahead of this clock, or grace
+  // just moved it. The next minute tries again. Never spend the turn.
+  if (deadline && now < deadline) return "skip";
+  return "error";
 }
 
 // What PostgREST (and Postgres behind it) answer for a function that is not

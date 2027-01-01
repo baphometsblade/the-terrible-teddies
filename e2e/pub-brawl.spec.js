@@ -118,6 +118,8 @@ test('two players finish a pub brawl', async ({ browser }) => {
   }
   await expect(ada.getByRole('heading', { name: OVER })).toBeVisible({ timeout: 15_000 });
   await expect(bea.getByRole('heading', { name: OVER })).toBeVisible({ timeout: 15_000 });
+  await button(ada, 'Sit again').click();
+  await stage(ada, 'queue');
   const finishedMatch = bar.snapshot();
   const played = replay(finishedMatch.setup, finishedMatch.actions);
   expect(played.ok, played.error).toBe(true);
