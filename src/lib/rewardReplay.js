@@ -56,18 +56,33 @@ export const rewardPeriodRolled = (key, now = new Date()) => {
   return false;
 };
 
+const PERIOD_KEEP_DAYS = 120;
+
+const periodStamp = (key) => {
+  const id = String(key || '');
+  if (id.startsWith('ch:') || id.startsWith('night:')) return id.split(':')[id.startsWith('night:') ? 2 : 1];
+  if (id.startsWith('crawl:') || id.startsWith('catch:')) return id.slice(id.indexOf(':') + 1);
+  return '';
+};
+
+/** A period claim old enough that its key is no longer kept. */
+export const rewardPeriodExpired = (key, now = new Date()) => {
+  const stamp = periodStamp(key);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(stamp)) return false;
+  const age = (Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - Date.parse(`${stamp}T00:00:00.000Z`)) / 86400000;
+  return age > PERIOD_KEEP_DAYS;
+};
+
 /** A past period this save already recovered through. */
 export const rewardPeriodSettled = (state, key) => {
   const at = settledNow(state?.rewardSettledThrough);
   return Boolean(at) && rewardPeriodRolled(key, at);
 };
 
-/** Drop period keys a later recover no longer needs, once that period is settled. */
-export const compactRewardKeys = (keys, _through) => {
-  const held = list(keys).filter((key) => typeof key === 'string' && key.length <= 80);
-  // Period keys stay. A copy that drops the settlement day must still see them.
-  return held;
-};
+/** Drop period keys older than the recovery window. */
+export const compactRewardKeys = (keys, _through, now = new Date()) => (
+  list(keys).filter((key) => typeof key === 'string' && key.length <= 80 && !rewardPeriodExpired(key, now))
+);
 
 export const rememberRewardKey = (keys, key, through) => {
   const held = list(keys);
@@ -124,6 +139,7 @@ export const rewardAlreadyOnSave = (state, key, now = new Date()) => {
   if (!id) return false;
   if (list(state?.appliedRewardKeys).includes(id)) return true;
   if (rewardPeriodSettled(state, id)) return true;
+  if (state?.rewardKeysRecorded === true && rewardPeriodExpired(id, now)) return true;
   if (id.startsWith('ach:')) return list(state?.completedAchievements).includes(id.slice(4));
   if (id.startsWith('ch:')) {
     const stamp = id.split(':')[1];

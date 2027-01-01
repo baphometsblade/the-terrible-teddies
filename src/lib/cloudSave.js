@@ -668,9 +668,6 @@ const droppedRewardFields = (server, was) => {
   const keptCursor = Math.max(adoptedLevel, Math.floor(Number(was.levelBonusThrough) || 1));
   return {
     ...(missing('rewardClaimsFrom') && was.rewardClaimsFrom != null ? { rewardClaimsFrom: was.rewardClaimsFrom } : {}),
-    ...(missing('rewardKeysRecorded') && (was.rewardKeysRecorded === true || was.rewardKeysRecorded === false)
-      ? { rewardKeysRecorded: was.rewardKeysRecorded }
-      : {}),
     ...(missing('levelBonusThrough') ? { levelBonusThrough: keptCursor } : {}),
     ...(missing('appliedRewardKeys') ? {} : { appliedRewardKeys: keys }),
   };

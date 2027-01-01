@@ -229,7 +229,7 @@ describe('a server reward whose first answer never arrived', () => {
       rewardKeysRecorded: true, rewardClaimsFrom: null,
     });
     get().applyServerReward({
-      ok: true, replay: true, key: 'crawl:2020-01-06', coins: 250, packs: 1,
+      ok: true, replay: true, key: 'crawl:2026-12-21', coins: 250, packs: 1,
     });
     expect(get().coins).toBe(260);
     expect(get().cardPacks).toBe(1);
@@ -267,6 +267,17 @@ describe('a server reward whose first answer never arrived', () => {
       ok: true, replay: false, key: `ch:${today}:d1`, coins: 60,
     });
     expect(get().claimedChallenges).toContain('d1');
+  });
+
+  it('does not repay a period claim older than the recovery window', () => {
+    useGameStore.setState({
+      coins: 10, claimedChallenges: [], appliedRewardKeys: [],
+      rewardKeysRecorded: true,
+    });
+    get().applyServerReward({
+      ok: true, replay: true, key: 'ch:2020-01-06:d1', coins: 60,
+    });
+    expect(get().coins).toBe(10);
   });
 
   it('does not repay a past challenge whose key is still recorded', () => {
