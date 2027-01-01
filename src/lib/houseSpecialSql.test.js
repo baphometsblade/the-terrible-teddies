@@ -1,18 +1,23 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { ALL_CARDS } from '@/stores/gameStore';
+import { toGhostId } from '@/lib/social/ghostDeck';
 import { SPECIAL_POOL } from './houseSpecials';
 import { THROW_HOST_COINS, THROW_POSTS_PER_WEEK, THROW_SIT_COINS, THROW_SITS_PER_WEEK } from './throwDown';
 
 const dir = resolve(process.cwd(), 'supabase/migrations');
 const files = readdirSync(dir).filter((name) => name.endsWith('.sql')).sort();
 const file = '20270101010000_house_specials_and_throw_downs.sql';
-const sql = readFileSync(resolve(dir, file), 'utf8');
+const hardened = '20270101060000_specials_and_throws_hardened.sql';
+const sql = `${readFileSync(resolve(dir, file), 'utf8')}\n${readFileSync(resolve(dir, hardened), 'utf8')}`;
 
 describe('house specials and throw-downs migration', () => {
   it('lands after the latest replay migration', () => {
     expect(files).toContain(file);
+    expect(files).toContain(hardened);
     expect(file > '20261228160000_replay_open_says_whose.sql').toBe(true);
+    expect(hardened > file).toBe(true);
   });
 
   it('counts only replayed tickets and pays the pool, never a client amount', () => {
@@ -41,7 +46,24 @@ describe('house specials and throw-downs migration', () => {
     expect(sql).toMatch(/REVOKE ALL ON TABLE public\.throw_sits FROM PUBLIC, anon, authenticated/);
     expect(sql).toMatch(/GRANT EXECUTE ON FUNCTION public\.house_specials_board\(\) TO authenticated/);
     expect(sql).toMatch(/GRANT EXECUTE ON FUNCTION public\.claim_house_special\(TEXT\) TO authenticated/);
+    expect(sql).toMatch(/GRANT EXECUTE ON FUNCTION public\.collect_throw_host_pay\(\) TO authenticated/);
+    expect(sql).toMatch(/deal->>'modifier'/);
+    expect(sql).toMatch(/t.kind = 'house'/);
     expect(sql).toMatch(/SET search_path = ''/);
     expect(sql).not.toMatch(/GRANT EXECUTE ON FUNCTION public\.house_special_counts/);
+  });
+
+  it('maps every catalog card the client can file', () => {
+    for (const card of ALL_CARDS) {
+      const filed = toGhostId(card.id);
+      expect(Number.isInteger(filed), card.id).toBe(true);
+      if (String(card.id) === String(filed)) {
+        expect(sql).toContain(`WHEN p_id BETWEEN 1 AND 99 THEN p_id::text`);
+      } else if (String(card.id).startsWith('ma-')) {
+        expect(sql).toContain(`WHEN p_id BETWEEN 151 AND 160 THEN 'ma-'`);
+      } else {
+        expect(sql).toContain(`WHEN p_id = ${filed} THEN '${card.id}'`);
+      }
+    }
   });
 });

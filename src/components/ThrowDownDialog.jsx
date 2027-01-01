@@ -4,6 +4,7 @@ import { DialogClose, Medallion } from '@/components/ui/game-chrome';
 import { useDialog } from '@/hooks/useDialog';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { ignoreKeyRepeat } from '@/lib/keyRepeat';
+import { hasAuthSession } from '@/lib/coinGrants';
 import { cardsFromIds } from '@/lib/social/ghostDeck';
 import { copyText } from '@/lib/social/victoryCard';
 import { readThrowDown, sitThrowDown } from '@/lib/throwDownClient';
@@ -15,6 +16,8 @@ import { useGameStore, ALL_CARDS } from '@/stores/gameStore';
 const BUTTON =
   `inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 font-display text-sm font-bold ${FOCUS_OUTLINE}`;
 
+const creditedSits = new Set();
+
 const ThrowDownDialog = ({ code, onSit, onClose }) => {
   const ref = useDialog(onClose);
   const titleId = useId();
@@ -23,33 +26,47 @@ const ThrowDownDialog = ({ code, onSit, onClose }) => {
   const [dare, setDare] = useState(null);
   const [note, setNote] = useState(clean ? '' : THROW_COPY.missing);
   const [busy, setBusy] = useState(false);
+  const signedIn = Boolean(owner) || hasAuthSession();
 
   useEffect(() => {
     if (!clean) return undefined;
+    if (!signedIn) {
+      setNote(THROW_COPY.signIn);
+      return undefined;
+    }
     let gone = false;
+    setNote('');
     readThrowDown(clean, owner).then((row) => {
       if (gone) return;
-      if (!row) setNote(THROW_COPY.missing);
+      if (!row) setNote(hasAuthSession() ? THROW_COPY.unread : THROW_COPY.signIn);
       else setDare(row);
     });
     return () => { gone = true; };
-  }, [clean, owner]);
+  }, [clean, owner, signedIn]);
 
   const sit = async () => {
     if (!dare || dare.mine || busy) return;
+    if (cardsFromIds(dare.deck, ALL_CARDS).length !== 10) {
+      setNote(THROW_COPY.unknown);
+      return;
+    }
     setBusy(true);
     const receipt = await sitThrowDown(clean, owner);
     setBusy(false);
+    if (useGameStore.getState().ownerUserId !== owner) return;
     if (!receipt || receipt.ok === false) {
       setNote(receipt?.reason === 'self' ? THROW_COPY.own : 'The house would not seat that.');
       return;
     }
-    rehydrateSave();
-    if (receipt.coins > 0) useGameStore.getState().addCoins(receipt.coins);
     const cards = cardsFromIds(receipt.deck, ALL_CARDS);
     if (cards.length !== 10) {
-      setNote('That deck has a card this copy of the game has not got.');
+      setNote(THROW_COPY.unknown);
       return;
+    }
+    rehydrateSave();
+    if (useGameStore.getState().ownerUserId === owner && receipt.coins > 0 && !creditedSits.has(`${owner}:${clean}`)) {
+      creditedSits.add(`${owner}:${clean}`);
+      useGameStore.getState().addCoins(receipt.coins);
     }
     onSit({
       cards,
@@ -100,7 +117,7 @@ const ThrowDownDialog = ({ code, onSit, onClose }) => {
           </div>
         </div>
       )}
-      {!dare && !note && <p className="mt-4 text-sm text-plush-200">{THROW_COPY.signIn}</p>}
+      {!dare && !note && <p className="mt-4 text-sm text-plush-200">{signedIn ? THROW_COPY.loading : THROW_COPY.signIn}</p>}
       <p role="status" className={note ? 'mt-3 text-sm leading-snug text-brass-200' : 'sr-only'}>{note}</p>
       <DialogClose label="Close throw-down" onClick={onClose} className="absolute right-4 top-4 sm:right-6 sm:top-6" />
     </div>

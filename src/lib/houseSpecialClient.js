@@ -17,7 +17,7 @@ async function withSession(run, forUserId = null) {
 
 export const fetchSpecialBoard = (forUserId = null) => withSession(async () => {
   const { data, error } = await supabase.rpc('house_specials_board');
-  if (error) return null;
+  if (error) return { failed: true };
   return parseSpecialBoard(data);
 }, forUserId);
 

@@ -83,4 +83,8 @@ export const THROW_COPY = Object.freeze({
   own: 'You cannot sit your own dare.',
   signIn: 'Sign in and the house will keep the dare.',
   fight: 'The house does not pay this sitting. It pays for sitting down.',
+  loading: 'Reading the dare.',
+  unread: 'The house could not read that dare. Try again.',
+  unknown: 'That deck has a card this copy of the game has not got.',
+  hostPaid: (n) => `Someone sat your dare. ${n} coins.`,
 });

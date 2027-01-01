@@ -9135,8 +9135,8 @@ BEGIN
 
   INSERT INTO public.reward_tickets (user_id, kind, redeemed_at, won, counted, proof_hash, deal)
   VALUES
-    (v_a, 'house', pg_catalog.now(), true, true, 'aa', '{"nightly":"2027-01-01"}'::jsonb),
-    (v_a, 'house', pg_catalog.now(), true, true, 'bb', '{"nightly":null}'::jsonb),
+    (v_a, 'house', pg_catalog.now(), true, true, 'aa', '{"modifier":"last-call"}'::jsonb),
+    (v_a, 'house', pg_catalog.now(), true, true, 'bb', '{"modifier":null}'::jsonb),
     (v_a, 'house', pg_catalog.now(), false, true, 'cc', '{}'::jsonb),
     (v_a, 'ladder', pg_catalog.now(), true, false, 'dd', '{}'::jsonb),
     (v_a, 'practice', pg_catalog.now(), true, true, 'ee', '{}'::jsonb);
@@ -9176,6 +9176,9 @@ BEGIN
     END IF;
   END IF;
 
+  IF public.throw_deck_ok(ARRAY[1,2,3,4,5,6,7,8,9,28]) THEN
+    RAISE EXCEPTION 'a hole in the catalog was accepted';
+  END IF;
   v_post := public.post_throw_down(ARRAY[1,2,3,4,5,6,7,8,9,10]);
   IF COALESCE(v_post->>'ok', '') <> 'true' THEN
     RAISE EXCEPTION 'post: %', v_post;
@@ -9204,6 +9207,17 @@ BEGIN
   SELECT coins INTO v_coins FROM public.players WHERE user_id = v_b;
   IF v_coins <> 40 THEN
     RAISE EXCEPTION 'sit replay paid again';
+  END IF;
+
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_a::text, 'role', 'authenticated')::text, true);
+  v_claim := public.collect_throw_host_pay();
+  IF COALESCE(v_claim->>'ok', '') <> 'true' OR (v_claim->>'coins')::int <> 25 THEN
+    RAISE EXCEPTION 'host collect: %', v_claim;
+  END IF;
+  v_again := public.collect_throw_host_pay();
+  IF (v_again->>'coins')::int <> 0 THEN
+    RAISE EXCEPTION 'host collect paid again: %', v_again;
   END IF;
 
   DELETE FROM public.throw_sits WHERE user_id IN (v_a, v_b);

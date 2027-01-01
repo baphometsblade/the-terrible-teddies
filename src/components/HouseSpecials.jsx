@@ -4,9 +4,22 @@ import { Progress } from '@/components/ui/progress';
 import { FOCUS_OUTLINE } from '@/lib/focus';
 import { ignoreKeyRepeat } from '@/lib/keyRepeat';
 import { claimHouseSpecial, fetchSpecialBoard } from '@/lib/houseSpecialClient';
+import { collectThrowHostPay } from '@/lib/throwDownClient';
+import { THROW_COPY } from '@/lib/throwDown';
 import { rehydrateSave } from '@/lib/saveBinding';
 import { useGameStore } from '@/stores/gameStore';
 import { celebrate } from '@/lib/celebrate';
+
+const credited = new Set();
+
+const stillOwner = (owner) => useGameStore.getState().ownerUserId === owner;
+
+const creditOnce = (owner, key, coins) => {
+  if (!stillOwner(owner) || !(coins > 0) || credited.has(key)) return false;
+  credited.add(key);
+  useGameStore.getState().addCoins(coins);
+  return true;
+};
 
 // The week's House Specials, counted from fights the server replayed.
 // Unsigned, or a server that does not have the board yet, says so and
@@ -14,13 +27,32 @@ import { celebrate } from '@/lib/celebrate';
 const HouseSpecials = () => {
   const owner = useGameStore((s) => s.ownerUserId);
   const [board, setBoard] = useState(null);
+  const [failed, setFailed] = useState(false);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState('');
 
   useEffect(() => {
     let gone = false;
     fetchSpecialBoard(owner).then((next) => {
-      if (!gone) setBoard(next);
+      if (gone) return;
+      if (next?.failed) {
+        setFailed(true);
+        setBoard(null);
+        return;
+      }
+      setFailed(false);
+      setBoard(next);
+    });
+    collectThrowHostPay(owner).then((pay) => {
+      if (gone || !pay || pay.coins <= 0) return;
+      rehydrateSave();
+      if (stillOwner(owner)) {
+        rehydrateSave();
+        if (stillOwner(owner)) {
+          useGameStore.getState().addCoins(pay.coins);
+          setNote(THROW_COPY.hostPaid(pay.coins));
+        }
+      }
     });
     return () => { gone = true; };
   }, [owner]);
@@ -31,17 +63,31 @@ const HouseSpecials = () => {
     setNote('');
     const receipt = await claimHouseSpecial(id, owner);
     setBusy('');
+    if (!stillOwner(owner)) return;
     if (!receipt) {
+      const next = await fetchSpecialBoard(owner);
+      if (!stillOwner(owner)) return;
+      const row = next && !next.failed ? next.rows.find((item) => item.id === id) : null;
+      if (row?.claimed) {
+        rehydrateSave();
+        creditOnce(owner, `${owner}:${next.week}:${id}`, row.coins);
+        setBoard(next);
+        setNote(`Paid ${row.coins} coins.`);
+        return;
+      }
       setNote('The house did not pay that. Try again in a moment.');
       return;
     }
     rehydrateSave();
-    if (receipt.coins > 0 && !receipt.replay) {
-      useGameStore.getState().addCoins(receipt.coins);
-      celebrate({ particleCount: 80, spread: 70, origin: { y: 0.55 }, colors: ['#fbbf24', '#f7f1e8'] });
+    if (!receipt.replay) {
+      if (creditOnce(owner, `${owner}:${receipt.week}:${receipt.id}`, receipt.coins)) {
+        celebrate({ particleCount: 80, spread: 70, origin: { y: 0.55 }, colors: ['#fbbf24', '#f7f1e8'] });
+      }
+    } else {
+      creditOnce(owner, `${owner}:${receipt.week}:${receipt.id}`, receipt.coins);
     }
     const next = await fetchSpecialBoard(owner);
-    if (next) setBoard(next);
+    if (next && !next.failed) setBoard(next);
     setNote(receipt.replay ? 'Already paid this week.' : `Paid ${receipt.coins} coins.`);
   };
 
@@ -51,8 +97,11 @@ const HouseSpecials = () => {
       <p className="mt-1 text-xs leading-snug text-plush-300">
         Three jobs this week. The house counts the fights it dealt. Coins, once.
       </p>
-      {!board && (
+      {!board && !failed && (
         <p className="mt-2 text-sm text-plush-200">The house puts this week’s board up once it can count the fights it dealt.</p>
+      )}
+      {failed && (
+        <p className="mt-2 text-sm text-plush-200">The house could not read this week’s board. Try again in a moment.</p>
       )}
       {board && (
         <ul className="mt-2 space-y-2">

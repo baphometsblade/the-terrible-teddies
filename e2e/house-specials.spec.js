@@ -15,5 +15,5 @@ test('a throw-down link opens the dare dialog', async ({ page }) => {
   await bootToMainMenu(page);
   await page.goto('/?throw=abcdef1234');
   await expect(page.getByRole('dialog', { name: 'Throw-down' })).toBeVisible(SLOW);
-  await expect(page.getByText('That dare has left the bar.')).toBeVisible();
+  await expect(page.getByText('The house could not read that dare. Try again.')).toBeVisible();
 });

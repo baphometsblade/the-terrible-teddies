@@ -36,6 +36,7 @@ const DeckCodeDialog = ({ deckIds, ownedIds, catalog, onLoad, onClose }) => {
   // The answer to the last code asked about: null until something is.
   const [answer, setAnswer] = useState(null);
   const [throwNote, setThrowNote] = useState('');
+  const [postingThrow, setPostingThrow] = useState(false);
   const pasted = useRef(false);
   const known = useMemo(() => new Set(catalog.map((card) => card.id)), [catalog]);
 
@@ -51,13 +52,16 @@ const DeckCodeDialog = ({ deckIds, ownedIds, catalog, onLoad, onClose }) => {
   const copyCode = async () => setCopy((await copyText(code)) ? 'copied' : 'failed');
 
   const postThrow = async () => {
+    if (postingThrow) return;
     const filed = throwDeckOf(deckIds, known);
     if (!filed.ok) {
       setThrowNote(filed.reason);
       return;
     }
     const owner = useGameStore.getState().ownerUserId;
+    setPostingThrow(true);
     const posted = await postThrowDown(filed.ids, owner);
+    setPostingThrow(false);
     if (!posted || posted.ok === false) {
       setThrowNote(posted?.reason === 'capped' ? 'Three dares this week is the house limit.' : THROW_COPY.signIn);
       return;
@@ -134,7 +138,7 @@ const DeckCodeDialog = ({ deckIds, ownedIds, catalog, onLoad, onClose }) => {
                 : <Copy aria-hidden="true" className="h-4 w-4" strokeWidth={2.2} />}
               {copy === 'copied' ? CODE_COPY.copied : CODE_COPY.copy}
             </button>
-            <button type="button" data-throw-post="" onClick={postThrow} className={`${BUTTON} btn-glass mt-2 w-full`}>
+            <button type="button" data-throw-post="" onClick={postThrow} disabled={postingThrow} className={`${BUTTON} btn-glass mt-2 w-full`}>
               {THROW_COPY.post}
             </button>
             <p role="status" className={throwNote ? 'mt-2 text-sm leading-snug text-brass-200' : 'sr-only'}>{throwNote}</p>

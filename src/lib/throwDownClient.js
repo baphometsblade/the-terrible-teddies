@@ -33,3 +33,10 @@ export const sitThrowDown = (code, forUserId = null) => withSession(async () => 
   if (error) return data && typeof data === 'object' ? data : null;
   return parseThrowSit(data) || data;
 }, forUserId);
+
+export const collectThrowHostPay = (forUserId = null) => withSession(async () => {
+  const { data, error } = await supabase.rpc('collect_throw_host_pay');
+  if (error || !data || data.ok !== true) return null;
+  if (!Number.isInteger(data.coins) || data.coins < 0 || data.coins > 100000) return null;
+  return Object.freeze({ coins: data.coins, replay: data.replay === true });
+}, forUserId);
