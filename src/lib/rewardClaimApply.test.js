@@ -152,7 +152,7 @@ describe('a server reward whose first answer never arrived', () => {
   });
 
   it('lands a challenge whose answer was lost and recovered the next day', () => {
-    useGameStore.setState({ coins: 10, claimedChallenges: [], appliedRewardKeys: [], rewardClaimsFrom: null });
+    useGameStore.setState({ coins: 10, claimedChallenges: [], appliedRewardKeys: ['ach:first_win'], rewardClaimsFrom: null });
     get().applyServerReward({
       ok: true, replay: true, key: 'ch:2026-12-31:d1', coins: 60, claimed_at: '2026-12-31T12:00:00.000Z',
     });
@@ -181,9 +181,12 @@ describe('a server reward whose first answer never arrived', () => {
     expect(get().level).toBe(1);
     expect(get().levelBonusThrough).toBe(4);
     expect(get().rewardClaimsFrom).toEqual(expect.any(String));
-    useGameStore.setState({ coins: 10, level: 2 });
+    useGameStore.setState({ coins: 10, level: 2, ownerUserId: null });
+    get().addXP(100000);
+    expect(get().levelBonusThrough).toBeGreaterThanOrEqual(4);
+    const coins = get().coins;
     get().applyLevelBonusReceipt({ ok: true, replay: true, coins: 900, from: 1, level: 4 });
-    expect(get().coins).toBe(10);
+    expect(get().coins).toBe(coins);
     expect(normalizeSave({ level: 1, levelBonusThrough: 4, coins: 10 }).levelBonusThrough).toBe(4);
   });
 

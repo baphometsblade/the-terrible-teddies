@@ -1119,7 +1119,7 @@ export const useGameStore = create(
           level: newLevel,
           seasonXP: state.seasonXP + amount,
           coins: state.coins + (signedIn ? 0 : bonusCoins),
-          ...(!signedIn && levelsGained > 0 ? { levelBonusThrough: newLevel } : {}),
+          ...(!signedIn && levelsGained > 0 ? { levelBonusThrough: Math.max(state.levelBonusThrough || 1, newLevel) } : {}),
           ...(levelUp ? { pendingLevelUps: [...s.pendingLevelUps, levelUp] } : {}),
         }));
         if (signedIn && bonusCoins > 0) {
@@ -1183,6 +1183,14 @@ export const useGameStore = create(
         const premium = Math.max(0, Number(receipt.premium) || 0);
         const legendary = Math.max(0, Number(receipt.legendary) || 0);
         const xp = Math.max(0, Number(receipt.xp) || 0);
+        // Cards, cosmetics and XP land before the mark. A reload after the
+        // mark and before those grants would refuse the replay and lose them.
+        if (xp) get().addXP(xp);
+        if (receipt.card) {
+          const id = /^\d+$/.test(String(receipt.card)) ? Number(receipt.card) : receipt.card;
+          if (!get().ownedCards.includes(id)) get().addCard(id);
+        }
+        if (receipt.cosmetic) get().unlockCosmetic(receipt.cosmetic);
         // Coins, packs, gems and the claim mark land in one write, so a
         // reload cannot keep the payout and lose the mark, or the reverse.
         set((s) => {
@@ -1244,12 +1252,6 @@ export const useGameStore = create(
           }
           return patch;
         });
-        if (xp) get().addXP(xp);
-        if (receipt.card) {
-          const id = /^\d+$/.test(String(receipt.card)) ? Number(receipt.card) : receipt.card;
-          get().addCard(id);
-        }
-        if (receipt.cosmetic) get().unlockCosmetic(receipt.cosmetic);
         return receipt;
       },
 
@@ -1319,6 +1321,11 @@ export const useGameStore = create(
           const grandfather = await mod.grandfatherRewardClaims(owner);
           if (get().ownerUserId !== owner) return grandfather;
           const recovered = await mod.recoverRewardClaims(owner);
+          if (recovered?.now && get().rewardClaimsFrom && String(recovered.now) < String(get().rewardClaimsFrom)) {
+            // The device clock was ahead of the server when the reset stamped
+            // itself. Claims paid after the reset are still at or before now.
+            set({ rewardClaimsFrom: String(recovered.now) });
+          }
           if (recovered?.paid) {
             rehydrateSave();
             if (get().ownerUserId !== owner) return recovered;
@@ -2932,6 +2939,16 @@ export const useGameStore = create(
         // The money is not: the gems, the mark and the pending charges are kept
         // below, so an answer that still arrives is read as it would have been.
         forgetInFlightCharges();
+        const resetOwner = get().ownerUserId;
+        try {
+          const prefix = `terrible-teddies-paid:${resetOwner || 'none'}:pending:`;
+          for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+            const name = localStorage.key(i);
+            if (name && name.startsWith(prefix)) localStorage.removeItem(name);
+          }
+        } catch {
+          // A blocked store cannot keep a pending special across the reset either.
+        }
         set({
           ...initialState,
           ...keptThroughReset(get()),

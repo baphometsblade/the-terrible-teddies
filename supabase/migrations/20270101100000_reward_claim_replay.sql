@@ -266,7 +266,7 @@ BEGIN
     END IF;
     v_out := v_out || pg_catalog.jsonb_build_array(public.reward_receipt(v_row));
   END LOOP;
-  RETURN pg_catalog.jsonb_build_object('ok', true, 'paid', v_out);
+  RETURN pg_catalog.jsonb_build_object('ok', true, 'paid', v_out, 'now', pg_catalog.now());
 END;
 $$;
 
