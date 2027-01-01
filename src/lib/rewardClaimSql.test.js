@@ -75,6 +75,10 @@ describe('server reward claims migration', () => {
     expect(bonus.body).toMatch(/'level', v_from/);
     const recover = latestFunction('recover_reward_claims');
     expect(recover?.file).toBe('20270101100000_reward_claim_replay.sql');
+    expect(recover.body).toMatch(/reward_receipt/);
+    const receipt = latestFunction('reward_receipt');
+    expect(receipt?.file).toBe('20270101100000_reward_claim_replay.sql');
+    expect(receipt.body).toMatch(/claimed_at/);
     const sit = latestFunction('sit_throw_down');
     expect(sit?.file).toBe('20270101100000_reward_claim_replay.sql');
     expect(sit.body).toMatch(/'sit_coins'/);

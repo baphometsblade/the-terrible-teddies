@@ -11,6 +11,7 @@ import { readThrowDown, sitThrowDown } from '@/lib/throwDownClient';
 import { THROW_COPY, cleanThrowCode, throwLink } from '@/lib/throwDown';
 import { throwSitCoins } from '@/lib/rewardReplay';
 import { rememberThrowSit, throwSitAlreadyPaid } from '@/lib/throwSitCredit';
+import { withRewardLock } from '@/lib/rewardLock';
 import { rehydrateSave } from '@/lib/saveBinding';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { useGameStore, ALL_CARDS } from '@/stores/gameStore';
@@ -64,24 +65,27 @@ const ThrowDownDialog = ({ code, onSit, onClose }) => {
       setNote(THROW_COPY.unknown);
       return;
     }
-    rehydrateSave();
-    const sitCoins = throwSitCoins(receipt);
-    const saveKey = `throw:${clean}`;
-    const held = useGameStore.getState().appliedRewardKeys || [];
-    const pending = throwSitAlreadyPaid(owner, `pending:${clean}`);
-    if (
-      useGameStore.getState().ownerUserId === owner
-      && sitCoins > 0
-      && !throwSitAlreadyPaid(owner, clean)
-      && !held.includes(saveKey)
-      && (!receipt.replay || pending)
-    ) {
-      rememberThrowSit(owner, clean);
-      useGameStore.getState().addCoins(sitCoins);
-      useGameStore.setState((state) => ({
-        appliedRewardKeys: [...(state.appliedRewardKeys || []), saveKey].slice(-400),
-      }));
-    }
+    await withRewardLock(`throw:${owner}:${clean}`, () => {
+      rehydrateSave();
+      const sitCoins = throwSitCoins(receipt);
+      const saveKey = `throw:${clean}`;
+      const state = useGameStore.getState();
+      const held = state.appliedRewardKeys || [];
+      const pending = throwSitAlreadyPaid(owner, `pending:${clean}`);
+      if (
+        state.ownerUserId === owner
+        && sitCoins > 0
+        && !throwSitAlreadyPaid(owner, clean)
+        && !held.includes(saveKey)
+        && (!receipt.replay || pending)
+      ) {
+        rememberThrowSit(owner, clean);
+        useGameStore.setState({
+          coins: state.coins + sitCoins,
+          appliedRewardKeys: [...held, saveKey].slice(-400),
+        });
+      }
+    });
     onSit({
       cards,
       label: `${receipt.host}'s throw-down`,

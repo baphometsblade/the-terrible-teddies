@@ -389,6 +389,8 @@ describe('progress and the empty save', () => {
       equippedFinish: {},
       equippedAvatar: {},
       equippedLine: {},
+      levelBonusThrough: {},
+      rewardClaimsFrom: {},
     };
     expect(Object.keys(kept).sort()).toEqual([...Object.keys(HELD), ...Object.keys(RECORDS)].sort());
     expect(holdsPaidItems(base, NOW), 'a new save holds nothing').toBe(false);

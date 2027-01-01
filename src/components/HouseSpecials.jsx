@@ -9,6 +9,7 @@ import { THROW_COPY } from '@/lib/throwDown';
 import { rehydrateSave } from '@/lib/saveBinding';
 import { useGameStore } from '@/stores/gameStore';
 import { celebrate } from '@/lib/celebrate';
+import { withRewardLock } from '@/lib/rewardLock';
 
 const credited = new Set();
 let hostTurn = Promise.resolve();
@@ -36,14 +37,16 @@ const rememberPaid = (owner, key) => {
 };
 
 const creditOnce = (owner, key, coins) => {
+  rehydrateSave();
   const saveKey = `special:${key}`;
-  const held = useGameStore.getState().appliedRewardKeys || [];
+  const state = useGameStore.getState();
+  const held = state.appliedRewardKeys || [];
   if (!stillOwner(owner) || !(coins > 0) || alreadyPaid(owner, key) || held.includes(saveKey)) return false;
-  useGameStore.getState().addCoins(coins);
+  useGameStore.setState({
+    coins: state.coins + coins,
+    appliedRewardKeys: [...held, saveKey].slice(-400),
+  });
   rememberPaid(owner, key);
-  useGameStore.setState((state) => ({
-    appliedRewardKeys: [...(state.appliedRewardKeys || []), saveKey].slice(-400),
-  }));
   return true;
 };
 
@@ -68,6 +71,15 @@ const HouseSpecials = () => {
       }
       setFailed(false);
       setBoard(next);
+      // A claim whose answer never arrived leaves the row marked claimed and
+      // the coins off the save. The pending mark is this device's lost answer.
+      if (next?.week && Array.isArray(next.rows)) {
+        next.rows.forEach((row) => {
+          if (row.claimed && alreadyPaid(owner, `pending:${next.week}:${row.id}`)) {
+            creditOnce(owner, `${next.week}:${row.id}`, row.coins);
+          }
+        });
+      }
     });
     hostTurn = hostTurn.then(async () => {
       const pay = await collectThrowHostPay(owner);
@@ -95,6 +107,8 @@ const HouseSpecials = () => {
     setBusy(id);
     setNote('');
     const wasClaimed = board?.rows.find((item) => item.id === id)?.claimed === true;
+    const week = board?.week;
+    if (week) rememberPaid(owner, `pending:${week}:${id}`);
     const receipt = await claimHouseSpecial(id, owner);
     setBusy('');
     if (!stillOwner(owner)) return;
@@ -103,8 +117,9 @@ const HouseSpecials = () => {
       if (!stillOwner(owner)) return;
       const row = next && !next.failed ? next.rows.find((item) => item.id === id) : null;
       if (!wasClaimed && row?.claimed && next) {
-        rehydrateSave();
-        creditOnce(owner, `${next.week}:${id}`, row.coins);
+        await withRewardLock(`special:${owner}:${next.week}:${id}`, () => {
+          creditOnce(owner, `${next.week}:${id}`, row.coins);
+        });
         setBoard(next);
         setNote(`Paid ${row.coins} coins.`);
         return;
@@ -113,9 +128,13 @@ const HouseSpecials = () => {
       setNote('The house did not pay that. Try again in a moment.');
       return;
     }
-    rehydrateSave();
-    if (creditOnce(owner, `${receipt.week}:${receipt.id}`, receipt.coins) && !receipt.replay) {
-      celebrate({ particleCount: 80, spread: 70, origin: { y: 0.55 }, colors: ['#fbbf24', '#f7f1e8'] });
+    const pending = alreadyPaid(owner, `pending:${receipt.week}:${receipt.id}`);
+    if (!receipt.replay || pending) {
+      await withRewardLock(`special:${owner}:${receipt.week}:${receipt.id}`, () => {
+        if (creditOnce(owner, `${receipt.week}:${receipt.id}`, receipt.coins) && !receipt.replay) {
+          celebrate({ particleCount: 80, spread: 70, origin: { y: 0.55 }, colors: ['#fbbf24', '#f7f1e8'] });
+        }
+      });
     }
     const next = await fetchSpecialBoard(owner);
     if (next && !next.failed) setBoard(next);

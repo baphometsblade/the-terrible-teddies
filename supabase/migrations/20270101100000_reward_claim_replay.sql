@@ -1,4 +1,6 @@
 -- A claim whose answer never reached the page has to be recoverable.
+-- Receipts name claimed_at so a save that reset afterwards can ignore a
+-- payout the reset already wiped.
 -- settle_achievements used to drop a paid replay from `paid`, so a lost
 -- first answer left the achievement unpaid on the save. A level-bonus
 -- replay returned coins 0 and named no level, and the page ignored it.
@@ -19,6 +21,108 @@ UPDATE public.reward_progress
    )
  WHERE level_bonus_paid = 0
    AND level_bonus_through > level_bonus_from;
+
+CREATE OR REPLACE FUNCTION public.reward_receipt(p_row public.reward_claims)
+RETURNS JSONB
+LANGUAGE sql
+IMMUTABLE
+SET search_path = ''
+AS $$
+  SELECT pg_catalog.jsonb_build_object(
+    'ok', true,
+    'replay', true,
+    'key', p_row.claim_key,
+    'coins', p_row.coins,
+    'gems', p_row.gems,
+    'packs', p_row.packs,
+    'premium', p_row.premium,
+    'legendary', p_row.legendary,
+    'xp', p_row.xp,
+    'card', p_row.card_id,
+    'cosmetic', p_row.cosmetic,
+    'grandfathered', p_row.grandfathered,
+    'claimed_at', p_row.claimed_at
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.reward_take(
+  p_uid UUID,
+  p_key TEXT,
+  p_coins INTEGER,
+  p_gems INTEGER,
+  p_packs INTEGER,
+  p_premium INTEGER,
+  p_legendary INTEGER,
+  p_xp INTEGER,
+  p_card TEXT,
+  p_cosmetic TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_row public.reward_claims%ROWTYPE;
+  v_held BOOLEAN;
+BEGIN
+  SELECT * INTO v_row FROM public.reward_claims
+  WHERE user_id = p_uid AND claim_key = p_key
+  FOR UPDATE;
+  IF FOUND THEN
+    RETURN public.reward_receipt(v_row);
+  END IF;
+
+  v_held := public.reward_held(p_uid, p_key);
+  INSERT INTO public.reward_claims (
+    user_id, claim_key, coins, gems, packs, premium, legendary, xp, card_id, cosmetic, grandfathered
+  ) VALUES (
+    p_uid, p_key,
+    CASE WHEN v_held THEN 0 ELSE GREATEST(COALESCE(p_coins, 0), 0) END,
+    CASE WHEN v_held THEN 0 ELSE GREATEST(COALESCE(p_gems, 0), 0) END,
+    CASE WHEN v_held THEN 0 ELSE GREATEST(COALESCE(p_packs, 0), 0) END,
+    CASE WHEN v_held THEN 0 ELSE GREATEST(COALESCE(p_premium, 0), 0) END,
+    CASE WHEN v_held THEN 0 ELSE GREATEST(COALESCE(p_legendary, 0), 0) END,
+    CASE WHEN v_held THEN 0 ELSE GREATEST(COALESCE(p_xp, 0), 0) END,
+    CASE WHEN v_held THEN NULL ELSE p_card END,
+    CASE WHEN v_held THEN NULL ELSE p_cosmetic END,
+    v_held
+  )
+  ON CONFLICT (user_id, claim_key) DO NOTHING
+  RETURNING * INTO v_row;
+
+  IF NOT FOUND THEN
+    SELECT * INTO v_row FROM public.reward_claims
+    WHERE user_id = p_uid AND claim_key = p_key;
+    RETURN public.reward_receipt(v_row);
+  END IF;
+
+  IF NOT v_row.grandfathered THEN
+    PERFORM public.reward_pay(p_uid, v_row.coins, v_row.gems, v_row.packs, v_row.premium, v_row.legendary);
+    IF v_row.xp > 0 THEN
+      UPDATE public.players
+         SET battle_xp = LEAST(2000000000, COALESCE(battle_xp, 0) + v_row.xp)
+       WHERE user_id = p_uid;
+    END IF;
+  END IF;
+  RETURN pg_catalog.jsonb_build_object(
+    'ok', true,
+    'replay', v_row.grandfathered,
+    'key', v_row.claim_key,
+    'coins', CASE WHEN v_row.grandfathered THEN 0 ELSE v_row.coins END,
+    'gems', CASE WHEN v_row.grandfathered THEN 0 ELSE v_row.gems END,
+    'packs', CASE WHEN v_row.grandfathered THEN 0 ELSE v_row.packs END,
+    'premium', CASE WHEN v_row.grandfathered THEN 0 ELSE v_row.premium END,
+    'legendary', CASE WHEN v_row.grandfathered THEN 0 ELSE v_row.legendary END,
+    'xp', CASE WHEN v_row.grandfathered THEN 0 ELSE v_row.xp END,
+    'card', v_row.card_id,
+    'cosmetic', v_row.cosmetic,
+    'grandfathered', v_row.grandfathered,
+    'claimed_at', v_row.claimed_at
+  );
+END;
+$$;
 
 CREATE OR REPLACE FUNCTION public.settle_achievements()
 RETURNS JSONB
@@ -274,10 +378,14 @@ BEGIN
 END;
 $$;
 
+ALTER FUNCTION public.reward_receipt(public.reward_claims) OWNER TO postgres;
+ALTER FUNCTION public.reward_take(UUID, TEXT, INTEGER, INTEGER, INTEGER, INTEGER, INTEGER, INTEGER, TEXT, TEXT) OWNER TO postgres;
 ALTER FUNCTION public.settle_achievements() OWNER TO postgres;
 ALTER FUNCTION public.claim_level_bonus() OWNER TO postgres;
 ALTER FUNCTION public.recover_reward_claims() OWNER TO postgres;
 ALTER FUNCTION public.sit_throw_down(TEXT) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.reward_receipt(public.reward_claims) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.reward_take(UUID, TEXT, INTEGER, INTEGER, INTEGER, INTEGER, INTEGER, INTEGER, TEXT, TEXT) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.settle_achievements() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.claim_level_bonus() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.recover_reward_claims() FROM PUBLIC, anon;

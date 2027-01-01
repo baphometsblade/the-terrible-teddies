@@ -48,14 +48,21 @@ already on the save and does not pay them again. Coins and items already
 held stay.
 
 A lost or timed-out answer is recovered by asking again. Every replay
-returns the original receipt. The save applies that receipt only when the
-claim is not already recorded. Sign-in runs `recover_reward_claims`, then
-settles achievements, level-up coins and a nightly milestone that is due.
+returns the original receipt, including `claimed_at`. The save applies that
+receipt only when the claim is not already recorded. A challenge, crawl or
+catch-up whose answer was lost still lands the next day. A reset stamps
+`rewardClaimsFrom` and keeps `levelBonusThrough`, so recover cannot put the
+wiped payout back and a later level-up cannot replay the old bonus.
+Sign-in runs `recover_reward_claims`, then settles achievements, level-up
+coins and a nightly milestone that is due. House Specials and throw-down
+sits credit a replay only on the device that still has the lost answer
+pending.
 
 The save allowance still accepts amounts an older client granted on the
-device. `reward_client_strict` stays false, and
-`20270101110000_old_client_reward_hold.sql` stays held, until live saves
-that lack `appliedRewardKeys` have gone idle.
+device. A read-only check on 1 January 2027 found 8 live saves, 7 of them
+without `appliedRewardKeys`. `reward_client_strict` stays false, and
+`20270101110000_old_client_reward_hold.sql` stays held, until those saves
+have gone idle.
 
 Form achievements and nightly streaks count verified fights recorded with
 the new ticket facts. A fight from before those facts were stored does not

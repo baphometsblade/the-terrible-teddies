@@ -631,7 +631,7 @@ const countedGems = async (uid, res) => {
 
 // Fields the copies of the game before 23 December 2026 have never heard of. One
 // of those still open on another device sends the account a save without them.
-const NEWEST_FIELDS = ['feats', 'nailedPlaques', 'shutChapters', 'fightLog', 'appliedRewardKeys', 'levelBonusThrough'];
+const NEWEST_FIELDS = ['feats', 'nailedPlaques', 'shutChapters', 'fightLog', 'appliedRewardKeys', 'levelBonusThrough', 'rewardClaimsFrom'];
 
 // What such a copy dropped from the account's save (`theirs`), put back from the
 // last save the two agreed on (`was`): the counts would start again, and a plaque
@@ -650,6 +650,7 @@ const droppedByOlderCopy = (server, was) => {
     claimedChapters: [theirs, was].flatMap(wellFormedChapters),
     appliedRewardKeys: was.appliedRewardKeys ?? theirs.appliedRewardKeys,
     ...(was.levelBonusThrough != null ? { levelBonusThrough: was.levelBonusThrough } : {}),
+    ...(was.rewardClaimsFrom != null ? { rewardClaimsFrom: was.rewardClaimsFrom } : {}),
   };
 };
 

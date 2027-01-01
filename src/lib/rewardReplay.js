@@ -21,6 +21,15 @@ const utcWeekStart = (now = new Date()) => {
 
 const list = (value) => (Array.isArray(value) ? value : []);
 
+/** A receipt paid before this save's last reset stays wiped. */
+export const rewardBeforeReset = (state, receipt) => {
+  const from = state?.rewardClaimsFrom;
+  if (!from) return false;
+  const at = receipt?.claimed_at;
+  if (!at) return true;
+  return String(at) < String(from);
+};
+
 /** True when this save has already taken the claim named by `key`. */
 export const rewardAlreadyOnSave = (state, key, now = new Date()) => {
   const id = String(key || '');
@@ -91,24 +100,23 @@ const stillEarned = (state, key, cards) => {
 /**
  * A recover or replay receipt the save should still take. After a reset the
  * earn conditions fail, so wiped rewards stay wiped until they are earned
- * again; a lost answer during play still lands.
+ * again; a lost answer during play still lands, including the next day.
  */
 export const rewardReplayDue = (state, receipt, achievements, cards, now = new Date()) => {
   if (!receipt || receipt.ok !== true || receipt.grandfathered) return false;
   const key = String(receipt.key || '');
   if (!key || key.startsWith('dailyx:')) return false;
+  if (rewardBeforeReset(state, receipt)) return false;
   if (rewardAlreadyOnSave(state, key, now)) return false;
   if (!receipt.replay) return true;
   if (key.startsWith('ach:')) {
     const id = key.slice(4);
     return unpaidAchievements(achievements, state, cards).some((row) => row.id === id);
   }
-  if (key.startsWith('ch:')) {
-    const stamp = key.split(':')[1];
-    return stamp === utcDay(now) || stamp === utcWeekStart(now);
-  }
-  if (key.startsWith('crawl:') || key.startsWith('catch:')) {
-    return key.slice(key.indexOf(':') + 1) === utcWeekStart(now);
+  if (key.startsWith('ch:') || key.startsWith('crawl:') || key.startsWith('catch:')) {
+    // The period may have turned since the answer was lost. The key, and the
+    // reset stamp, are what stop a second credit.
+    return true;
   }
   if (key.startsWith('night:')) {
     const night = Number(key.split(':')[1]);

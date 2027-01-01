@@ -151,13 +151,53 @@ describe('a server reward whose first answer never arrived', () => {
     expect(get().claimedSets).toContain('common');
   });
 
+  it('lands a challenge whose answer was lost and recovered the next day', () => {
+    useGameStore.setState({ coins: 10, claimedChallenges: [], appliedRewardKeys: [], rewardClaimsFrom: null });
+    get().applyServerReward({
+      ok: true, replay: true, key: 'ch:2026-12-31:d1', coins: 60, claimed_at: '2026-12-31T12:00:00.000Z',
+    });
+    expect(get().coins).toBe(70);
+    expect(get().appliedRewardKeys).toContain('ch:2026-12-31:d1');
+    get().applyServerReward({
+      ok: true, replay: true, key: 'ch:2026-12-31:d1', coins: 60, claimed_at: '2026-12-31T12:00:00.000Z',
+    });
+    expect(get().coins).toBe(70);
+  });
+
+  it('does not restore a claim paid before the reset', () => {
+    useGameStore.setState({
+      coins: 10, claimedChallenges: [], appliedRewardKeys: [],
+      rewardClaimsFrom: '2027-01-01T00:00:00.000Z',
+    });
+    get().applyServerReward({
+      ok: true, replay: true, key: 'ch:2026-12-31:d1', coins: 60, claimed_at: '2026-12-31T12:00:00.000Z',
+    });
+    expect(get().coins).toBe(10);
+  });
+
+  it('keeps the level-bonus cursor through a reset so the old bonus is not paid again', () => {
+    useGameStore.setState({ coins: 40, level: 4, levelBonusThrough: 4 });
+    get().resetProgress();
+    expect(get().level).toBe(1);
+    expect(get().levelBonusThrough).toBe(4);
+    expect(get().rewardClaimsFrom).toEqual(expect.any(String));
+    useGameStore.setState({ coins: 10, level: 2 });
+    get().applyLevelBonusReceipt({ ok: true, replay: true, coins: 900, from: 1, level: 4 });
+    expect(get().coins).toBe(10);
+    expect(normalizeSave({ level: 1, levelBonusThrough: 4, coins: 10 }).levelBonusThrough).toBe(4);
+  });
+
   it('does not restore a set or an old crawl after a reset', () => {
     useGameStore.setState({
       coins: 10, claimedSets: [], crawlClaimedWeek: null, catchUpWeek: null,
       ownedCards: [], appliedRewardKeys: [], resetCount: 1, level: 1,
+      rewardClaimsFrom: '2027-01-01T00:00:00.000Z',
     });
     get().applyServerReward({ ok: true, replay: true, key: 'set:common', coins: 250 });
-    get().applyServerReward({ ok: true, replay: true, key: 'crawl:2020-01-06', coins: 250, packs: 1 });
+    get().applyServerReward({
+      ok: true, replay: true, key: 'crawl:2020-01-06', coins: 250, packs: 1,
+      claimed_at: '2020-01-06T00:00:00.000Z',
+    });
     expect(get().coins).toBe(10);
     expect(get().claimedSets).not.toContain('common');
   });

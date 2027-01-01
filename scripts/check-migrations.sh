@@ -10012,6 +10012,7 @@ BEGIN
        WHERE p->>'key' = 'ach:first_win'
          AND COALESCE((p->>'replay')::boolean, false) IS TRUE
          AND COALESCE((p->>'coins')::integer, 0) > 0
+         AND COALESCE(p->>'claimed_at', '') <> ''
      ) THEN
     RAISE EXCEPTION 'recover hid a paid achievement: %', v_again;
   END IF;
