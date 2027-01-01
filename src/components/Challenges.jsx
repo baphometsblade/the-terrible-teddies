@@ -481,7 +481,7 @@ const Challenges = ({ onClose, onFight }) => {
         description: convenienceById('quest_reroll').blurb,
         price: REROLL_GEMS,
         verb: 'Reroll',
-        art: <Medallion size="lg"><ChallengeMark challenge={challenge} className="h-7 w-7 text-brass-100" /></Medallion>,
+        art: <Medallion size="lg"><ChallengeMark challenge={challenge} className="h-7 w-7 text-brass-200" /></Medallion>,
       },
       perform: enough
         ? () => {
