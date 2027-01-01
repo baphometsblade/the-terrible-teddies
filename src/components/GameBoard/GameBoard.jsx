@@ -3411,27 +3411,14 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
   useEffect(() => { fitField(); }, [fitField]);
 
   // Hands and the table are on screen the moment they are dealt. Ask for
-  // those pictures then, so a slow connection does not leave the opening
-  // hand as a row of teddy-icon backs. The rest of each deck can wait for
-  // idle: decoding twenty plates on the same frame as the first paint was a
-  // long task on a mid-range phone.
+  // every picture in the two decks then, so a slow connection does not leave
+  // the opening hand as a row of teddy-icon backs while the thumbs trickle in.
   const ahead = artAhead(fieldZoom);
   useEffect(() => {
     preloadCardThumbs([
-      ...playerHand, ...playerField, ...opponentField,
+      ...playerHand, ...playerDeck, ...playerField,
+      ...opponentDeck, ...opponentField,
     ].map((card) => card.id), undefined, ahead);
-    const rest = () => preloadCardThumbs([
-      ...playerDeck, ...opponentDeck,
-    ].map((card) => card.id), undefined, ahead);
-    let cancel = () => {};
-    if (typeof window.requestIdleCallback === 'function') {
-      const id = window.requestIdleCallback(rest, { timeout: 1200 });
-      cancel = () => window.cancelIdleCallback(id);
-    } else {
-      const id = setTimeout(rest, 200);
-      cancel = () => clearTimeout(id);
-    }
-    return cancel;
   }, [playerHand, playerDeck, playerField, opponentDeck, opponentField, ahead]);
 
   // Fit the hand to the screen the way the rows are fitted to the felt. At
