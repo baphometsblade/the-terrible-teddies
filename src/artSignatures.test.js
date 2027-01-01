@@ -244,6 +244,25 @@ describe('pictures that have to be drawn again', () => {
     }
   });
 
+  it('leave bare fur alone where the costume shows it', () => {
+    // A bear in trunks has its arms, chest and legs out. Pushed away, they come
+    // back as sleeves or a shirt, and the wrestler is no longer a wrestler.
+    const bare = /\bbare (?:arms|shoulders|chest|legs)\b/;
+    const open = REDRAWS.filter((id) => /trunks|shorts/.test(SIGNATURES[id].outfit));
+    expect(open).toEqual(expect.arrayContaining(['8', '27', 'lg-veteran']));
+    for (const id of REDRAWS) {
+      const negative = negativeFrom(SIGNATURES[id]);
+      if (open.includes(id)) expect(negative, id).not.toMatch(/\bbare (?:chest|legs)\b/);
+      else expect(negative, id).toMatch(bare);
+      // A person stays pushed away on every one of them.
+      expect(negative, id).toMatch(/human face, human skin, human hair, human hands/);
+    }
+  });
+
+  it('refuse to drop a word the negative does not have', () => {
+    expect(() => negativeFrom({ ...BEARS['hd-lap'], negative_drop: ['bare chests'] })).toThrow(/"bare chests"/);
+  });
+
   it('turn a pronoun into the right one', () => {
     const lit = { ...BEARS['hd-lap'], lighting: 'warm light behind her, a lamp on her face' };
     expect(promptFrom('hd-lap', lit)).toContain('warm light behind it, a lamp on its face');

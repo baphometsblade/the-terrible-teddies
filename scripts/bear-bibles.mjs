@@ -124,13 +124,19 @@ export const negativeFrom = (b) => {
   // medium or scene tends to turn into (a pin-up for a jazz sleeve, a cat for
   // origami, a car for a lowrider mural).
   const plush = b.plush !== false;
-  // `negative_drop` takes a word out of the shared list for the one bear that
-  // needs it (a vampire's fangs against "sharp teeth").
+  // `negative_drop` takes a word out of the lists every bear shares, for the
+  // one that needs it (a vampire's fangs against "sharp teeth", a wrestler in
+  // trunks against "bare chest"). It never reaches the first or last word of a
+  // weighted group, which carry the brackets.
   const grown = plush && isGrown(b);
-  const shared = BIBLES.negative.split(', ')
-    .filter((word) => !(b.negative_drop || []).includes(word) && !(grown && WILD.test(word))).join(', ');
+  const drop = b.negative_drop || [];
+  const known = [BIBLES.negative, ...(grown ? [BIBLES.negative_grown] : [])].join(', ').split(', ');
+  const unknown = drop.find((word) => !known.includes(word));
+  if (unknown) throw new Error(`negative_drop "${unknown}" is in no shared negative`);
+  const keep = (list) => list.split(', ').filter((word) => !drop.includes(word));
+  const shared = keep(BIBLES.negative).filter((word) => !(grown && WILD.test(word))).join(', ');
   const parts = [
-    ...(grown ? [BIBLES.negative_grown] : []),
+    ...(grown ? [keep(BIBLES.negative_grown).join(', ')] : []),
     ...(b.negative_extra ? [b.negative_extra] : []),
     ...(plush ? [] : [OBJECT_NEGATIVE]),
     NO_TEXT, NO_PEOPLE, shared,

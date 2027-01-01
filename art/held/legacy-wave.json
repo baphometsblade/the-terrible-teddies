@@ -373,7 +373,11 @@
         "painterly": false,
         "negative_extra": "(child, second figure, duplicate, twins, small figure, toy held in arms, group:1.4), (three arms, third arm, extra paws, extra legs, duplicate face:1.5), (glasses, clerk, office, two eyes:1.4), (stencilled writing, crate markings:1.4)",
         "guard_eyes": "one small dark eye, the other under a black leather eyepatch",
-        "guard": "grown"
+        "guard": "grown",
+        "negative_drop": [
+          "bare chest",
+          "bare legs"
+        ]
       },
       "manifest": {
         "id": "lg-veteran",
@@ -381,7 +385,7 @@
         "target": "public/cards/lg-veteran.webp",
         "aspect": "896*1152",
         "prompt": "(war-studio tintype, scratched plate, dull medals, painted studio backdrop:1.35), (anthropomorphic bear made of plush fabric, a grown bear's furry head with a long snout, broad dark nose and round bear ears:1.35), (one grizzled old dust-grey plush teddy bear with a big black leather eyepatch and a stitched scar across its muzzle, in an open military greatcoat with a row of bronze medals and heart-print boxer shorts, sitting bolt upright on an upturned plain bare-wood box, entirely serious:1.25), (grown adult bear character made of plush fabric:1.2), (adult body proportions, long heavy muzzle, thick plush fur on the face, arms and paws, one small dark eye, the other under a black leather eyepatch:1.2), wearing open military greatcoat, bronze medals, heart-print boxer shorts, army boots, black leather eyepatch, signature prop: an upturned plain bare-wood box, setting: a travelling photographer's tent with a painted battlefield backdrop, colour palette of dust grey fur, medal bronze, raw pine, lighting: flat studio plate, camera: full figure, seated, facing us. adult plush teddy bear with a plush bear head, round plush ears, stitched seams, plush paws and plush fur all over, not a human, fur: dust grey grizzled fur. Cheeky adult humour, no text.",
-        "negative_prompt": "(woman, lady, girl, man, human face, human skin, human hair, human hands, bare arms, bare shoulders, bare chest, bare legs, cleavage:1.5), (baby proportions, chibi, bobblehead, short stubby limbs, big shiny round eyes, button eyes, toy on a shelf, sewn label, ear tag:1.4), (nude, lingerie, pin-up pose:1.3), (child, second figure, duplicate, twins, small figure, toy held in arms, group:1.4), (three arms, third arm, extra paws, extra legs, duplicate face:1.5), (glasses, clerk, office, two eyes:1.4), (stencilled writing, crate markings:1.4), (text, lettering, letters, words, typography, title, caption:1.3), (human, man, woman, person, human face, human hands:1.3), human, woman, man, human face, human body, human skin, human hands, real person, animal claws, sharp teeth, child, children, kid, kids, baby, toddler, teen, minor, underage, cub, loli, shota, watermark, text, letters, logo, signature, extra limbs, deformed, blurry, lowres, frame, border, costume, mascot suit, onesie, kigurumi, human wearing ears, raccoon, cat, dog, fox, skeleton, skull, bones, anime, 3d render, cgi, plastic, brown fur, tan fur, honey fur",
+        "negative_prompt": "(woman, lady, girl, man, human face, human skin, human hair, human hands, bare arms, bare shoulders, cleavage:1.5), (baby proportions, chibi, bobblehead, short stubby limbs, big shiny round eyes, button eyes, toy on a shelf, sewn label, ear tag:1.4), (nude, lingerie, pin-up pose:1.3), (child, second figure, duplicate, twins, small figure, toy held in arms, group:1.4), (three arms, third arm, extra paws, extra legs, duplicate face:1.5), (glasses, clerk, office, two eyes:1.4), (stencilled writing, crate markings:1.4), (text, lettering, letters, words, typography, title, caption:1.3), (human, man, woman, person, human face, human hands:1.3), human, woman, man, human face, human body, human skin, human hands, real person, animal claws, sharp teeth, child, children, kid, kids, baby, toddler, teen, minor, underage, cub, loli, shota, watermark, text, letters, logo, signature, extra limbs, deformed, blurry, lowres, frame, border, costume, mascot suit, onesie, kigurumi, human wearing ears, raccoon, cat, dog, fox, skeleton, skull, bones, anime, 3d render, cgi, plastic, brown fur, tan fur, honey fur",
         "styles": [],
         "performance": "Quality",
         "guidance_scale": 6

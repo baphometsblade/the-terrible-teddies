@@ -185,7 +185,13 @@
       "painterly": true,
       "negative_extra": "(child, second figure, duplicate, twins, small figure, toy held in arms, group:1.4), (opponent, victim, hugging, embrace, headlock:1.4)",
       "guard": "grown",
-      "guard_eyes": "small dark eyes glaring through the mask holes"
+      "guard_eyes": "small dark eyes glaring through the mask holes",
+      "negative_drop": [
+        "bare arms",
+        "bare shoulders",
+        "bare chest",
+        "bare legs"
+      ]
     },
     "9": {
       "name": "Shiv-in-a-Pillow",
@@ -598,7 +604,13 @@
       "gag": "one single hulking middle-aged ex-boxer plush teddy bear with a broken nose and a thick neck, in boxing trunks and an open robe, alone in a pitch-dark corridor, one paw flicking off the light switch while the other is cocked back for a huge haymaker aimed at the viewer, his body glowing white-hot in the thermal image, cold purple walls",
       "painterly": false,
       "negative_extra": "(child, second figure, duplicate, twins, small figure, toy held in arms, group:1.4), (opponent, victim, frightened figure:1.4)",
-      "guard": "grown"
+      "guard": "grown",
+      "negative_drop": [
+        "bare arms",
+        "bare shoulders",
+        "bare chest",
+        "bare legs"
+      ]
     },
     "50": {
       "name": "Dumpster Dave",
