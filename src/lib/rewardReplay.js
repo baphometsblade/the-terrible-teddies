@@ -115,8 +115,8 @@ export const rewardReplayDue = (state, receipt, achievements, cards, now = new D
     return unpaidAchievements(achievements, state, cards).some((row) => row.id === id);
   }
   if (key.startsWith('ch:') || key.startsWith('crawl:') || key.startsWith('catch:')) {
-    // The key and the reset stamp decide. An empty key list is a lost first
-    // claim, not proof an older client already paid it.
+    // The recorded key and the reset stamp decide. An older save that never
+    // recorded keys is grandfathered from the claims still listed on it.
     return true;
   }
   if (key.startsWith('night:')) {
