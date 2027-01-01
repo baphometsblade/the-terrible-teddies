@@ -390,11 +390,15 @@ const BOARD_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 const BOARD_STEPS = new Set([
   'mulligan', 'draw', 'play', 'attack', 'move', 'rally', 'end', 'fatigue', 'concede',
 ]);
+const finiteOrAbsent = (value) => value == null || Number.isFinite(value);
 const boardCardOk = (row) => row && (typeof row.id === 'number' || typeof row.id === 'string')
   && typeof row.i === 'string' && BOARD_ID.test(row.i)
-  && HOUSE_CATALOG.has(String(row.id));
+  && HOUSE_CATALOG.has(String(row.id))
+  && finiteOrAbsent(row.a) && finiteOrAbsent(row.d) && finiteOrAbsent(row.h)
+  && (row.u == null || row.u === 0 || row.u === 1);
 const boardMarkOk = (row) => row && typeof row.i === 'string' && BOARD_ID.test(row.i)
-  && Number.isFinite(row.h);
+  && Number.isFinite(row.h) && finiteOrAbsent(row.a)
+  && (row.u == null || row.u === 0 || row.u === 1);
 const boardListOk = (list) => Array.isArray(list) && list.length <= REPLAY_DECK_MAX
   && list.every((id) => typeof id === 'string' && BOARD_ID.test(id));
 const boardFieldOk = (list) => Array.isArray(list) && list.length <= 8
@@ -417,6 +421,8 @@ export function boardLogProblem(log) {
     if (!Number.isFinite(row.php) || !Number.isFinite(row.ohp)) return 'bad';
     if (row.hand != null && !boardListOk(row.hand)) return 'bad';
     if (row.deck != null && !boardListOk(row.deck)) return 'bad';
+    if (row.fd != null && !boardListOk(row.fd)) return 'bad';
+    if (row.n != null && !(Number.isInteger(row.n) && row.n >= 0 && row.n <= 10)) return 'bad';
     if (row.pf != null && !boardFieldOk(row.pf)) return 'bad';
     if (row.of != null && !boardFieldOk(row.of)) return 'bad';
   }
@@ -433,14 +439,15 @@ function dressBoard(row, known) {
     attack: row.a ?? known?.attack ?? base.attack,
     defense: row.d ?? known?.defense ?? base.defense,
     currentHp: row.h ?? known?.currentHp ?? base.defense,
+    moveUsed: row.u ? true : (known?.moveUsed || false),
   };
 }
 
-function boardFrame(names, php, ohp, hand, pf, of, caption) {
+function boardFrame(names, php, ohp, hand, pf, of, caption, deckCount, foeDeckCount) {
   return {
     seats: {
-      a: { name: names[0] || 'You', health: Math.max(0, php), field: pf, hand, taunt: null },
-      b: { name: names[1] || 'Them', health: Math.max(0, ohp), field: of, hand: [], deckCount: 0, taunt: null },
+      a: { name: names[0] || 'You', health: Math.max(0, php), field: pf, hand, deckCount, taunt: null },
+      b: { name: names[1] || 'Them', health: Math.max(0, ohp), field: of, hand: [], deckCount: foeDeckCount, taunt: null },
     },
     caption,
     log: caption ? [caption] : [],
@@ -460,7 +467,7 @@ function boardLine(step, names, cards) {
   if (step.t === 'end') return `${who} ends the turn`;
   if (step.t === 'draw') return `${who} draws`;
   if (step.t === 'fatigue') return `${who} is out of cards`;
-  if (step.t === 'mulligan') return 'The hand is kept';
+  if (step.t === 'mulligan') return step.n ? 'The hand is swapped' : 'The hand is kept';
   if (step.t === 'concede') return `${names[0] || 'You'} conceded`;
   return '';
 }
@@ -480,10 +487,12 @@ export function playBoardLog(log) {
     return dressed;
   });
   let hand = log.open.hand;
+  let deck = log.open.deck;
+  let foeDeck = log.open.foeDeck;
   let pf = [];
   let of = log.open.foeField;
   const frames = [boardFrame(
-    names, log.open.php, log.open.ohp, handOf(hand), [], fieldOf(of), '',
+    names, log.open.php, log.open.ohp, handOf(hand), [], fieldOf(of), '', deck.length, foeDeck.length,
   )];
   let php = log.open.php;
   let ohp = log.open.ohp;
@@ -491,12 +500,14 @@ export function playBoardLog(log) {
   for (let i = 0; i < log.actions.length; i += 1) {
     const step = log.actions[i];
     if (step.hand) hand = step.hand;
+    if (step.deck) deck = step.deck;
+    if (step.fd) foeDeck = step.fd;
     if (step.pf) pf = step.pf;
     if (step.of) of = step.of;
     php = step.php;
     ohp = step.ohp;
     const line = boardLine(step, names, cards);
-    frames.push(boardFrame(names, php, ohp, handOf(hand), fieldOf(pf), fieldOf(of), line));
+    frames.push(boardFrame(names, php, ohp, handOf(hand), fieldOf(pf), fieldOf(of), line, deck.length, foeDeck.length));
     // The board awards a simultaneous knockout to the player who dealt it.
     if (step.t === 'concede') winner = 'opponent';
     else if (ohp <= 0) winner = 'player';
@@ -505,6 +516,8 @@ export function playBoardLog(log) {
   if (!winner && (php <= 0 || ohp <= 0)) winner = ohp <= 0 ? 'player' : 'opponent';
   const hash = hashString(JSON.stringify({
     php, ohp, winner, names,
+    open: log.open,
+    actions: log.actions,
     pf: pf.map((row) => row.i),
     of: of.map((row) => row.i),
   }));

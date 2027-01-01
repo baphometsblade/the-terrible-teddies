@@ -95,6 +95,22 @@ describe('a fight the board dealt itself', () => {
     }
   });
 
+  it('keeps the hand when a later snapshot has no hand of its own', () => {
+    const foe = OPPONENT_GOONS.slice(0, 2).map(goon);
+    beginBoardTape({
+      hand: player.slice(0, 5), deck: player.slice(5), foeField: foe.slice(0, 1), foeDeck: foe.slice(1),
+      php: 30, ohp: 25, energy: 3,
+    });
+    seeBoard({ php: 22, ohp: 25, pf: [], of: foe.slice(0, 1) });
+    noteBoard({ t: 'attack', s: 'b', a: foe[0].instanceId, g: 'face' });
+    const log = packBoardTape(takeBoardTape(), { names: ['Ada', 'Chuck'] });
+    const played = playLog(log);
+    expect(played.ok, played.error).toBe(true);
+    expect(played.frames.at(-1).seats.a.hand).toHaveLength(5);
+    expect(played.frames[0].seats.a.deckCount).toBe(3);
+    expect(played.frames[0].seats.b.deckCount).toBe(1);
+  });
+
   it('records a bear\'s own move as its own beat', () => {
     const foe = OPPONENT_GOONS.slice(0, 3).map(goon);
     beginBoardTape({
@@ -106,12 +122,26 @@ describe('a fight the board dealt itself', () => {
       pf: [{ ...player[0] }], of: foe.slice(0, 1),
     });
     noteBoard({ t: 'move', s: 'a', i: player[0].instanceId });
+    seeBoard({
+      php: 30, ohp: 18, hand: player.slice(0, 5), deck: player.slice(5),
+      pf: [{ ...player[0], moveUsed: true }], of: [{ ...foe[0], moveUsed: true }],
+    });
+    noteBoard({ t: 'move', s: 'b', i: foe[0].instanceId });
     const log = packBoardTape(takeBoardTape(), { names: ['Ada', 'Chuck'] });
-    expect(log.actions.some((row) => row.t === 'move')).toBe(true);
+    expect(log.actions.some((row) => row.t === 'move' && row.s === 'a')).toBe(true);
+    expect(log.actions.some((row) => row.t === 'move' && row.s === 'b')).toBe(true);
     const played = playLog(log);
     expect(played.ok).toBe(true);
     expect(played.frames.at(-1).caption).toMatch(/move/i);
-    expect(played.frames.at(-1).seats.b.health).toBe(22);
+    expect(played.frames.at(-1).seats.b.health).toBe(18);
+    expect(played.frames.at(-1).seats.b.field[0].moveUsed).toBe(true);
+  });
+
+  it('refuses a board card whose attack is not a number', () => {
+    const log = nightOf(OPPONENT_GOONS.slice(0, 2));
+    log.open.cards[0].a = { n: 1 };
+    log.hash = null;
+    expect(logProblem(log)).toBe('deck');
   });
 
   it('awards a simultaneous knockout to the player', () => {

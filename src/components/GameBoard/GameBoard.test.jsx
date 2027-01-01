@@ -2571,7 +2571,9 @@ describe('a house fight the board dealt itself', () => {
     const played = playLog(tapes[0]);
     expect(played.ok, played.error).toBe(true);
     expect(played.winner).toBe('opponent');
-    expect(played.frames[0].seats.b.field.length).toBeGreaterThan(0);
+    expect(played.frames[0].seats.b.field.map((card) => card.instanceId))
+      .toEqual(tapes[0].open.foeField.map((row) => row.i));
+    expect(played.frames[0].seats.b.field.every((card) => card.id != null)).toBe(true);
     expect(played.frames.at(-1).seats.a.health).toBe(0);
   });
 });

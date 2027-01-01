@@ -6,6 +6,7 @@
 // driven from this record.
 
 import { ENGINE_VERSION } from '../combat/engine.js';
+import { HOUSE_MAX_ACTIONS } from '../houseBattle.js';
 import { logBytes, playBoardLog, REPLAY_BYTE_BUDGET } from './codec.js';
 
 let tape = null;
@@ -22,10 +23,13 @@ const mark = (card) => ({
   i: card.instanceId,
   h: card.currentHp ?? card.defense ?? 0,
   a: card.attack ?? 0,
+  ...(card.moveUsed ? { u: 1 } : {}),
 });
 
 const sameIds = (a, b) => a.length === b.length && a.every((id, i) => id === b[i]);
-const sameMarks = (a, b) => a.length === b.length && a.every((row, i) => row.i === b[i].i && row.h === b[i].h && row.a === b[i].a);
+const sameMarks = (a, b) => a.length === b.length && a.every((row, i) => (
+  row.i === b[i].i && row.h === b[i].h && row.a === b[i].a && (row.u || 0) === (b[i].u || 0)
+));
 
 const idsOf = (cards) => (cards || []).map((card) => card.instanceId);
 
@@ -65,6 +69,7 @@ export function beginBoardTape(opening) {
       ohp: opening.ohp,
       hand: opening.hand || [],
       deck: opening.deck || [],
+      foeDeck: opening.foeDeck || [],
       pf: [],
       of: opening.foeField || [],
     },
@@ -74,11 +79,16 @@ export function beginBoardTape(opening) {
 /** The table as it stands, so the next note can snapshot what the player saw. */
 export function seeBoard(table) {
   if (!tape || !table) return;
-  tape.table = { ...tape.table, ...table };
-  rememberCards(tape.cards, table.hand);
-  rememberCards(tape.cards, table.deck);
-  rememberCards(tape.cards, table.pf);
-  rememberCards(tape.cards, table.of);
+  const next = { ...tape.table };
+  for (const [key, value] of Object.entries(table)) {
+    if (value !== undefined) next[key] = value;
+  }
+  tape.table = next;
+  rememberCards(tape.cards, next.hand);
+  rememberCards(tape.cards, next.deck);
+  rememberCards(tape.cards, next.pf);
+  rememberCards(tape.cards, next.of);
+  rememberCards(tape.cards, next.foeDeck);
 }
 
 export function noteBoard(step) {
@@ -86,10 +96,11 @@ export function noteBoard(step) {
   const table = tape.table;
   const hand = idsOf(table.hand);
   const deck = idsOf(table.deck);
+  const foeDeck = idsOf(table.foeDeck);
   const pf = (table.pf || []).map(mark);
   const of = (table.of || []).map(mark);
   const prev = tape.seen || {
-    hand: tape.open.hand, deck: tape.open.deck, pf: [], of: tape.open.foeField.map(mark),
+    hand: tape.open.hand, deck: tape.open.deck, foeDeck: tape.open.foeDeck, pf: [], of: tape.open.foeField.map(mark),
   };
   const row = {
     t: step.t,
@@ -97,6 +108,7 @@ export function noteBoard(step) {
     ...(step.i ? { i: step.i } : {}),
     ...(step.a ? { a: step.a } : {}),
     ...(step.g ? { g: step.g } : {}),
+    ...(step.n ? { n: step.n } : {}),
     php: table.php,
     ohp: table.ohp,
   };
@@ -104,10 +116,11 @@ export function noteBoard(step) {
   // the save budget of an ordinary fight.
   if (!sameIds(prev.hand, hand)) row.hand = hand;
   if (!sameIds(prev.deck, deck)) row.deck = deck;
+  if (!sameIds(prev.foeDeck, foeDeck)) row.fd = foeDeck;
   if (!sameMarks(prev.pf, pf)) row.pf = pf;
   if (!sameMarks(prev.of, of)) row.of = of;
   tape.steps.push(row);
-  tape.seen = { hand, deck, pf, of };
+  tape.seen = { hand, deck, foeDeck, pf, of };
 }
 
 export function takeBoardTape() {
@@ -194,18 +207,23 @@ function fitBoardLog(log) {
     next.hash = played.hash;
     return next;
   };
-  let kept = packed();
-  if (!kept) return null;
-  while (!fitsSave(kept) && actions.length > 1) {
+  const dropMiddle = () => {
     const drop = Math.min(actions.length - 2, Math.max(0, Math.floor(actions.length / 2)));
     const gone = actions[drop];
     const next = actions[drop + 1];
     if (next) {
-      for (const key of ['hand', 'deck', 'pf', 'of']) {
+      for (const key of ['hand', 'deck', 'fd', 'pf', 'of']) {
         if (next[key] == null && gone[key] != null) next[key] = gone[key];
       }
     }
     actions.splice(drop, 1);
+  };
+  // The walk refuses more than HOUSE_MAX_ACTIONS, so thin before the first walk.
+  while (actions.length > HOUSE_MAX_ACTIONS) dropMiddle();
+  let kept = packed();
+  if (!kept) return null;
+  while (!fitsSave(kept) && actions.length > 1) {
+    dropMiddle();
     kept = packed();
     if (!kept) return null;
   }

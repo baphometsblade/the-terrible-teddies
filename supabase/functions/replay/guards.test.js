@@ -329,7 +329,7 @@ describe('answerSave', () => {
     const h = harness();
     delete h.walk;
     expect(await answerSave(log, h)).toEqual({ ok: true, id: 'row-1' });
-    expect(h.put).toHaveBeenCalled();
+    expect(h.put).toHaveBeenCalledWith(expect.objectContaining({ board: 1, hash: log.hash, walk: 'house' }));
   });
 });
 

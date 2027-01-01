@@ -1235,6 +1235,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     ohp: table.ohp ?? table.opponentHp ?? table.opponent?.hp,
     hand: table.hand ?? table.playerHand ?? table.player?.hand,
     deck: table.deck ?? table.playerDeck ?? table.player?.deck,
+    foeDeck: table.foeDeck ?? table.opponentDeck ?? table.opponent?.deck,
     pf: table.pf ?? table.playerField ?? table.player?.field,
     of: table.of ?? table.opponentField ?? table.opponent?.field,
   }), []);
@@ -3705,7 +3706,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
     setRaisedId(null);
     setPreview(null);
     addToBattleLog(next.drawn ? mulliganSwapLine(next.drawn) : mulliganKeptLine());
-    markBoard({ t: 'mulligan', s: 'a' }, {
+    markBoard({ t: 'mulligan', s: 'a', n: next.drawn || 0 }, {
       php: playerHealth, ohp: opponentHealth, hand: next.hand, deck: next.deck, pf: playerField, of: opponentField,
     });
     setDeckReady(true);
