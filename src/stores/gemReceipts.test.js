@@ -382,9 +382,32 @@ describe('a pack roll for a save that has changed hands', () => {
     const owned = get().ownedCards.length;
     const opening = get().openCardPackFromServer('regular');
     await answerPack(0, { refused: 'slow' });
-    expect(await opening).toEqual({ blocked: 'cap', cards: [], dupeCoins: 0 });
+    expect(await opening).toEqual({ blocked: 'slow', cards: [], dupeCoins: 0 });
     expect([get().cardPacks, get().coins, get().ownedCards.length]).toEqual([1, 10, owned]);
     expect(localStorage.getItem('terrible-teddies-pack-rolls')).toBeNull();
+  });
+
+  it('does not tell a new account that the last account hit a pack pace', async () => {
+    set({ ownerUserId: 'account-a', cardPacks: 1 });
+    const opening = get().openCardPackFromServer('regular');
+    get().bindToUser('account-b');
+    set({ cardPacks: 3, coins: 70 });
+    await answerPack(0, { refused: 'slow' });
+    expect(await opening).toBeNull();
+    expect([get().cardPacks, get().coins]).toEqual([3, 70]);
+  });
+
+  it('keeps an unanswered roll owed when a later try is refused for pace', async () => {
+    set({ ownerUserId: 'account-a', cardPacks: 2 });
+    const first = get().openCardPackFromServer('regular');
+    await answerPack(0, { unanswered: true });
+    await first;
+    const kept = vi.mocked(requestPackRoll).mock.calls[0][0];
+    const second = get().openCardPackFromServer('regular');
+    expect(vi.mocked(requestPackRoll).mock.calls[1][0]).toBe(kept);
+    await answerPack(1, { refused: 'slow' });
+    expect(await second).toEqual({ blocked: 'slow', cards: [], dupeCoins: 0 });
+    expect(JSON.parse(localStorage.getItem('terrible-teddies-pack-rolls'))[kept]).toBeTruthy();
   });
 });
 

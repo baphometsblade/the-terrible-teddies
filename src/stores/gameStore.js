@@ -2302,8 +2302,11 @@ export const useGameStore = create(
           const receipt = await requestPackRoll(nonce, requestedType, owner);
           unanswered = receipt?.unanswered === true;
           if (receipt?.refused) {
-            owed = false;
-            return { blocked: 'cap', cards: [], dupeCoins: 0 };
+            // A kept nonce from an unanswered open stays owed: a 429 means
+            // this nonce was not replayed, and the earlier call may still land.
+            if (!kept) owed = false;
+            if (!answerIsFor(get, owner)) return null;
+            return { blocked: 'slow', cards: [], dupeCoins: 0 };
           }
           if (!receipt && !kept) owed = false;
           if (receipt && !unanswered && answerIsFor(get, owner)) {

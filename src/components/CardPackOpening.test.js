@@ -11,7 +11,7 @@ import { EARNED_OPENS_PER_DAY } from '@/lib/packEconomy';
 import { INSTANT_OPEN_GEMS } from '@/lib/convenience';
 import { getTimeUntilReset } from '@/lib/resetTimer';
 import {
-  OPENS_CAP_TITLE, bonusLine, streakLine, opensCapRule, opensCapBack, opensCapSkip, opensCapAfter, nightlySource, DAILY_COMEBACK_LINE,
+  OPENS_CAP_TITLE, bonusLine, streakLine, opensCapRule, opensCapBack, opensCapSkip, opensCapAfter, opensPaceLine, nightlySource, DAILY_COMEBACK_LINE,
 } from '@/lib/packLines';
 import { nextNightlyPack } from '@/lib/packSources';
 import { moveFor } from '@/lib/moves';
@@ -353,6 +353,21 @@ describe("the day's open limit", () => {
     expect(panel()).toBeTruthy();
     expect(status().textContent).toBe(`${opensCapRule()} ${opensCapBack(resetIn)} ${opensCapSkip(INSTANT_OPEN_GEMS)}`);
     expect(document.activeElement).toBe(panel());
+    expect(useGameStore.getState().cardPacks).toBe(1);
+  });
+
+  it('says the house is busy, and does not sell Instant Open, when the server asks for a slower pace', async () => {
+    useGameStore.setState({
+      cardPacks: 1,
+      earnedOpensToday: 0,
+      earnedOpensDay: NIGHT.toDateString(),
+      openCardPackFromServer: async () => ({ blocked: 'slow', cards: [], dupeCoins: 0 }),
+    });
+    render();
+    act(() => openButton().click());
+    await act(async () => { await new Promise((resolve) => realSetTimeout(resolve, 5)); });
+    expect(panel()).toBeNull();
+    expect(status().textContent).toBe(opensPaceLine());
     expect(useGameStore.getState().cardPacks).toBe(1);
   });
 });
