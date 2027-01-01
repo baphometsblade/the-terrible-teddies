@@ -43,7 +43,10 @@ import { nextStarTarget, starCost, starSetReady, starringUnlocked, normalizeStar
 import { morningAfterDue, MORNING_AFTER } from '@/lib/morningAfter';
 import { LEVEL_GOALS, normalizeLevelClaims, rowClaimed, trackRow } from '@/lib/levelTrack';
 import { NO_FEATS, backdatedNotice, normalizeFeats, raiseFeats, unpaidAchievements } from '@/lib/achievementProgress';
-import { rewardAlreadyOnSave, rewardBeforeReset, rewardPeriodRolled, rewardReplayDue } from '@/lib/rewardReplay';
+import {
+  compactRewardKeys, rememberRewardKey, rewardAlreadyOnSave, rewardBeforeReset,
+  rewardClaimIsCurrentPeriod, rewardPeriodRolled, rewardReearned, rewardReplayDue, rewardUtcDay,
+} from '@/lib/rewardReplay';
 import { forgetPendingSpecials } from '@/lib/specialCredit';
 import { catchUpFor } from '@/lib/catchUp';
 import { closedChapters, storyChapters, wellFormedChapters } from '@/lib/storyCampaign';
@@ -479,6 +482,8 @@ const initialState = {
   levelBonusThrough: 1,
   // Set on reset. A claim paid before this instant stays wiped.
   rewardClaimsFrom: null,
+  // UTC day through which a successful recover has already applied past periods.
+  rewardSettledThrough: null,
   claimedLevelRewards: [],
   claimedPlaques: [],
   // The same claims again, under a name the account keeps as it was sent
@@ -648,6 +653,7 @@ export const keptThroughReset = (state, now = new Date()) => {
     levelBonusThrough: Math.max(1, Math.floor(Number(state.levelBonusThrough) || 1)),
     rewardClaimsFrom: new Date(now).toISOString(),
     rewardKeysRecorded: state.rewardKeysRecorded === true,
+    rewardSettledThrough: typeof state.rewardSettledThrough === 'string' ? state.rewardSettledThrough : null,
     claimedChallenges: [...state.claimedChallenges],
     dailyStatsDate: state.dailyStatsDate,
     weeklyStatsDate: state.weeklyStatsDate,
@@ -722,9 +728,11 @@ export const normalizeSave = (persisted) => {
   s.morningAfterDate = typeof persisted?.morningAfterDate === 'string' ? persisted.morningAfterDate : null;
   s.firstSeenDate = typeof persisted?.firstSeenDate === 'string' ? persisted.firstSeenDate : null;
   s.catchUpWeek = typeof persisted?.catchUpWeek === 'string' ? persisted.catchUpWeek : null;
-  s.appliedRewardKeys = Array.isArray(persisted?.appliedRewardKeys)
-    ? persisted.appliedRewardKeys.filter((key) => typeof key === 'string' && key.length <= 80).slice(-400)
-    : [];
+  s.rewardSettledThrough = typeof persisted?.rewardSettledThrough === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(persisted.rewardSettledThrough)
+    ? persisted.rewardSettledThrough
+    : null;
+  s.appliedRewardKeys = compactRewardKeys(persisted?.appliedRewardKeys, s.rewardSettledThrough);
   // A save that already listed its keys has recorded them. One that never
   // did stays unmarked. An explicit false survives a later write of an empty list.
   if (persisted?.rewardKeysRecorded === true || persisted?.rewardKeysRecorded === false) {
@@ -1185,7 +1193,7 @@ export const useGameStore = create(
         if (!receipt || receipt.ok !== true || receipt.grandfathered) return receipt;
         const state = get();
         const key = String(receipt.key || '');
-        if (rewardBeforeReset(state, receipt)) return receipt;
+        if (rewardBeforeReset(state, receipt) && !rewardReearned(state, key, ACHIEVEMENTS, ALL_CARDS)) return receipt;
         if (rewardAlreadyOnSave(state, key) || (receipt.replay && !rewardReplayDue(state, receipt, ACHIEVEMENTS, ALL_CARDS))) {
           return receipt;
         }
@@ -1218,7 +1226,11 @@ export const useGameStore = create(
             if (!s.completedAchievements.includes(id)) patch.completedAchievements = [...s.completedAchievements, id];
           } else if (key.startsWith('ch:')) {
             const id = key.split(':')[2];
-            if (id && !s.claimedChallenges.includes(id)) patch.claimedChallenges = [...s.claimedChallenges, id];
+            // claimedChallenges is this period's ledger. A recovered earlier
+            // day must not make today's same id look already claimed.
+            if (id && rewardClaimIsCurrentPeriod(key) && !s.claimedChallenges.includes(id)) {
+              patch.claimedChallenges = [...s.claimedChallenges, id];
+            }
           } else if (key.startsWith('set:')) {
             const id = key.slice(4);
             if (!s.claimedSets.includes(id)) patch.claimedSets = [...s.claimedSets, id];
@@ -1246,7 +1258,8 @@ export const useGameStore = create(
             const tier = Number(key.split(':')[3]);
             const claimed = s.claimedBattlePassRewards || { free: [], premium: [] };
             const held = claimed[track] || [];
-            if (track && Number.isFinite(tier) && !held.includes(tier)) {
+            // Last season's receipt still pays, and must not mark this season's tier.
+            if (rewardClaimIsCurrentPeriod(key) && track && Number.isFinite(tier) && !held.includes(tier)) {
               patch.claimedBattlePassRewards = { ...claimed, [track]: [...held, tier] };
             }
           } else if (key.startsWith('quest:')) {
@@ -1254,13 +1267,13 @@ export const useGameStore = create(
             const quest = s.seasonQuest || { claimed: [] };
             if (!quest.claimed?.includes(id)) patch.seasonQuest = { ...quest, claimed: [...(quest.claimed || []), id] };
           } else if (key.startsWith('crawl:')) {
-            patch.crawlClaimedWeek = weekKeyOf(new Date());
+            if (rewardClaimIsCurrentPeriod(key)) patch.crawlClaimedWeek = weekKeyOf(new Date());
             patch.feats = raiseFeats(s.feats, 'crawls');
           } else if (key.startsWith('catch:')) {
-            patch.catchUpWeek = weekKeyOf(new Date());
+            if (rewardClaimIsCurrentPeriod(key)) patch.catchUpWeek = weekKeyOf(new Date());
           }
-          if (key && !(s.appliedRewardKeys || []).includes(key)) {
-            patch.appliedRewardKeys = [...(s.appliedRewardKeys || []), key].slice(-400);
+          if (key) {
+            patch.appliedRewardKeys = rememberRewardKey(s.appliedRewardKeys, key, s.rewardSettledThrough);
           }
           return patch;
         });
@@ -1344,9 +1357,14 @@ export const useGameStore = create(
                 const key = String(row?.key || '');
                 if (rewardPeriodRolled(key) && key && !keys.includes(key)) keys.push(key);
               }
-              set({ appliedRewardKeys: keys.slice(-400), rewardKeysRecorded: true });
+              set({ appliedRewardKeys: compactRewardKeys(keys, get().rewardSettledThrough), rewardKeysRecorded: true });
             }
             for (const row of recovered.paid) get().applyServerReward(row);
+            const through = rewardUtcDay();
+            set({
+              rewardSettledThrough: through,
+              appliedRewardKeys: compactRewardKeys(get().appliedRewardKeys, through),
+            });
           }
           const settled = await mod.settleAchievementsOnServer(owner);
           if (settled?.paid) {

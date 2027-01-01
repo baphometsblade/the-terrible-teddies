@@ -11,6 +11,7 @@ import { useGameStore } from '@/stores/gameStore';
 import { celebrate } from '@/lib/celebrate';
 import { withRewardLock } from '@/lib/rewardLock';
 import { rememberSpecialPaid, specialAlreadyPaid } from '@/lib/specialCredit';
+import { rememberRewardKey } from '@/lib/rewardReplay';
 
 let hostTurn = Promise.resolve();
 
@@ -24,7 +25,7 @@ const creditOnce = (owner, key, coins) => {
   if (!stillOwner(owner) || !(coins > 0) || specialAlreadyPaid(owner, key) || held.includes(saveKey)) return false;
   useGameStore.setState({
     coins: state.coins + coins,
-    appliedRewardKeys: [...held, saveKey].slice(-400),
+    appliedRewardKeys: rememberRewardKey(held, saveKey, state.rewardSettledThrough),
   });
   rememberSpecialPaid(owner, key);
   return true;

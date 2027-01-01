@@ -40,10 +40,13 @@ describe('what the kept save takes over', () => {
     expect(flags).toContain('storageUnlocked');
     expect(flags).toContain('hasBattlePassPremium');
     for (const flag of flags) {
+      if (flag === 'rewardKeysRecorded') continue;
       expect(takeOver(save(), save({ [flag]: true }))[flag], flag).toBe(true);
       expect(takeOver(save({ [flag]: true }), save())[flag], flag).toBe(true);
       expect(takeOver(save(), save())[flag], flag).toBe(false);
     }
+    expect(takeOver(save(), save({ rewardKeysRecorded: true })).rewardKeysRecorded).toBe(false);
+    expect(takeOver(save({ rewardKeysRecorded: true }), save()).rewardKeysRecorded).toBe(true);
   });
 
   it('the Coin Doubler that runs longer', () => {

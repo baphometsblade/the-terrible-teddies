@@ -631,7 +631,7 @@ const countedGems = async (uid, res) => {
 
 // Fields the copies of the game before 23 December 2026 have never heard of. One
 // of those still open on another device sends the account a save without them.
-const NEWEST_FIELDS = ['feats', 'nailedPlaques', 'shutChapters', 'fightLog', 'appliedRewardKeys', 'levelBonusThrough', 'rewardClaimsFrom', 'rewardKeysRecorded'];
+const NEWEST_FIELDS = ['feats', 'nailedPlaques', 'shutChapters', 'fightLog', 'appliedRewardKeys'];
 
 // What such a copy dropped from the account's save (`theirs`), put back from the
 // last save the two agreed on (`was`): the counts would start again, and a plaque
@@ -652,6 +652,21 @@ const droppedByOlderCopy = (server, was) => {
     ...(was.levelBonusThrough != null ? { levelBonusThrough: was.levelBonusThrough } : {}),
     ...(was.rewardClaimsFrom != null ? { rewardClaimsFrom: was.rewardClaimsFrom } : {}),
     ...(was.rewardKeysRecorded != null ? { rewardKeysRecorded: was.rewardKeysRecorded } : {}),
+    ...(was.rewardSettledThrough != null ? { rewardSettledThrough: was.rewardSettledThrough } : {}),
+  };
+};
+
+// A copy that knows claim keys can still drop fields this release added.
+// Those are filled from the last save the two agreed on, without treating
+// the whole save as an older copy.
+const droppedRewardFields = (server, was) => {
+  if (!was || !server?.save) return {};
+  const missing = (key) => !Object.prototype.hasOwnProperty.call(server.save, key);
+  return {
+    ...(missing('levelBonusThrough') && was.levelBonusThrough != null ? { levelBonusThrough: was.levelBonusThrough } : {}),
+    ...(missing('rewardClaimsFrom') && was.rewardClaimsFrom != null ? { rewardClaimsFrom: was.rewardClaimsFrom } : {}),
+    ...(missing('rewardKeysRecorded') && was.rewardKeysRecorded != null ? { rewardKeysRecorded: was.rewardKeysRecorded } : {}),
+    ...(missing('rewardSettledThrough') && was.rewardSettledThrough != null ? { rewardSettledThrough: was.rewardSettledThrough } : {}),
   };
 };
 
@@ -666,6 +681,7 @@ const adopt = (c, server, gemMark) => {
   const next = normalizeSave({
     ...addShortfall(server.payload, owed, { afterReset }),
     ...(afterReset ? {} : droppedByOlderCopy(server, was)),
+    ...(afterReset ? {} : droppedRewardFields(server, was)),
   });
   if (gemMark !== null) {
     next.lastSyncedServerGems = gemMark;
@@ -700,6 +716,7 @@ const describeServer = (res) => {
     updatedAt: res.updatedAt,
     writeId: res.save.writeId ?? null,
     writes: res.writes,
+    save: res.save,
     older: NEWEST_FIELDS.some((key) => !Object.prototype.hasOwnProperty.call(res.save, key)),
   };
 };

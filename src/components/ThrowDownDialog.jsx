@@ -9,7 +9,7 @@ import { cardsFromIds } from '@/lib/social/ghostDeck';
 import { copyText } from '@/lib/social/victoryCard';
 import { readThrowDown, sitThrowDown } from '@/lib/throwDownClient';
 import { THROW_COPY, cleanThrowCode, throwLink } from '@/lib/throwDown';
-import { throwSitCoins } from '@/lib/rewardReplay';
+import { rememberRewardKey, throwSitCoins } from '@/lib/rewardReplay';
 import { rememberThrowSit, throwSitAlreadyPaid } from '@/lib/throwSitCredit';
 import { withRewardLock } from '@/lib/rewardLock';
 import { rehydrateSave } from '@/lib/saveBinding';
@@ -82,7 +82,7 @@ const ThrowDownDialog = ({ code, onSit, onClose }) => {
         rememberThrowSit(owner, clean);
         useGameStore.setState({
           coins: state.coins + sitCoins,
-          appliedRewardKeys: [...held, saveKey].slice(-400),
+          appliedRewardKeys: rememberRewardKey(held, saveKey, state.rewardSettledThrough),
         });
       }
     });

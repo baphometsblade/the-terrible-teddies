@@ -208,6 +208,74 @@ describe('a server reward whose first answer never arrived', () => {
     expect(normalizeSave({ level: 1, levelBonusThrough: 4, coins: 10 }).levelBonusThrough).toBe(4);
   });
 
+  it('pays a wiped achievement again once the reset save has earned it', () => {
+    useGameStore.setState({
+      coins: 10, totalWins: 1, completedAchievements: [], appliedRewardKeys: [],
+      rewardClaimsFrom: '2027-01-01T00:00:00.000Z', rewardKeysRecorded: true,
+    });
+    get().applyServerReward({
+      ok: true, replay: true, key: 'ach:first_win', coins: firstWin.reward,
+      claimed_at: '2026-12-31T12:00:00.000Z',
+    });
+    expect(get().coins).toBe(10 + firstWin.reward);
+    expect(get().completedAchievements).toContain('first_win');
+  });
+
+  it('does not let a later crawl hide an earlier lost crawl', async () => {
+    const { weekKeyOf } = await import('@/lib/questReroll');
+    const held = weekKeyOf(new Date());
+    useGameStore.setState({
+      coins: 10, cardPacks: 0, crawlClaimedWeek: held, appliedRewardKeys: [],
+      rewardKeysRecorded: true, rewardClaimsFrom: null,
+    });
+    get().applyServerReward({
+      ok: true, replay: true, key: 'crawl:2020-01-06', coins: 250, packs: 1,
+    });
+    expect(get().coins).toBe(260);
+    expect(get().cardPacks).toBe(1);
+    expect(get().crawlClaimedWeek).toBe(held);
+  });
+
+  it('pays last season\'s pass without claiming this season\'s tier', () => {
+    useGameStore.setState({
+      coins: 10, claimedBattlePassRewards: { free: [], premium: [] },
+      appliedRewardKeys: [], rewardKeysRecorded: true,
+    });
+    get().applyServerReward({
+      ok: true, replay: true, key: 'bp:season-1:free:1', coins: 100,
+    });
+    expect(get().coins).toBe(110);
+    expect(get().claimedBattlePassRewards.free).not.toContain(1);
+  });
+
+  it('does not mark today\'s challenge claimed when yesterday\'s receipt lands', () => {
+    const today = new Date().toISOString().slice(0, 10);
+    useGameStore.setState({
+      coins: 10, claimedChallenges: [], appliedRewardKeys: [],
+      rewardKeysRecorded: true, rewardClaimsFrom: null,
+    });
+    get().applyServerReward({
+      ok: true, replay: true, key: 'ch:2026-12-31:d1', coins: 60,
+    });
+    expect(get().coins).toBe(70);
+    expect(get().claimedChallenges).not.toContain('d1');
+    get().applyServerReward({
+      ok: true, replay: false, key: `ch:${today}:d1`, coins: 60,
+    });
+    expect(get().claimedChallenges).toContain('d1');
+  });
+
+  it('does not repay a settled past challenge after its key is compacted', () => {
+    useGameStore.setState({
+      coins: 10, claimedChallenges: [], appliedRewardKeys: [],
+      rewardKeysRecorded: true, rewardSettledThrough: '2027-01-01',
+    });
+    get().applyServerReward({
+      ok: true, replay: true, key: 'ch:2026-12-31:d1', coins: 60,
+    });
+    expect(get().coins).toBe(10);
+  });
+
   it('does not restore a set or an old crawl after a reset', () => {
     useGameStore.setState({
       coins: 10, claimedSets: [], crawlClaimedWeek: null, catchUpWeek: null,
