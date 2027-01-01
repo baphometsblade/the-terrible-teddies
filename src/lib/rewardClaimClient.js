@@ -12,7 +12,7 @@ async function withSession(run, forUserId = null) {
       return { unavailable: true };
     }
     const { data } = await supabase.auth.getSession();
-    if (!sessionIsFor(data?.session, forUserId)) return { unavailable: true };
+    if (!sessionIsFor(data?.session, forUserId)) return { failed: true };
     return await run();
   } catch {
     return { failed: true };

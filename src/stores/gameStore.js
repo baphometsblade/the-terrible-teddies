@@ -1094,10 +1094,16 @@ export const useGameStore = create(
         if (signedIn && bonusCoins > 0) {
           const owner = state.ownerUserId;
           import('@/lib/rewardClaimClient').then(async (mod) => {
-            const receipt = await mod.claimLevelBonusOnServer(owner);
+            let receipt = await mod.claimLevelBonusOnServer(owner);
             const { rehydrateSave } = await import('@/lib/saveBinding');
             rehydrateSave();
             if (get().ownerUserId !== owner) return;
+            if (receipt?.reason === 'pending') {
+              await mod.grandfatherRewardClaims(owner);
+              receipt = await mod.claimLevelBonusOnServer(owner);
+              rehydrateSave();
+              if (get().ownerUserId !== owner) return;
+            }
             if (mod.serverPaid(receipt) && !receipt.replay && !receipt.grandfathered) {
               get().addCoins(receipt.coins || 0);
             } else if (mod.serverUnavailable(receipt)) {
@@ -1155,7 +1161,7 @@ export const useGameStore = create(
         const key = String(receipt.key || '');
         const week = weekKeyOf(new Date());
         const already = (
-          (key.startsWith('ach:') && state.completedAchievements.includes(key.slice(4)))
+          (key.startsWith('ach:') && (state.appliedRewardKeys || []).includes(key))
           || (key.startsWith('ch:') && state.claimedChallenges.includes(key.split(':')[2]))
           || (key.startsWith('set:') && state.claimedSets.includes(key.slice(4)))
           || (key.startsWith('star:') && state.claimedStarSets.includes(key.slice(5)))
@@ -1884,9 +1890,13 @@ export const useGameStore = create(
         const asOne = fresh.length > (together ? 1 : 4);
         const signedIn = Boolean(get().ownerUserId) && hasAuthSession();
         const purse = fresh.reduce((sum, a) => sum + a.reward, 0);
+        // Signed in, the server pays and the receipt marks the achievement.
+        // Marking it here first made a failed claim look already paid.
         set((s) => ({
-          completedAchievements: [...s.completedAchievements, ...fresh.map((a) => a.id)],
-          coins: s.coins + (signedIn ? 0 : purse),
+          ...(signedIn ? {} : {
+            completedAchievements: [...s.completedAchievements, ...fresh.map((a) => a.id)],
+            coins: s.coins + purse,
+          }),
           pendingAchievements: [...s.pendingAchievements, ...(asOne ? [backdatedNotice(fresh)] : fresh)],
         }));
         if (signedIn) {
@@ -1899,7 +1909,10 @@ export const useGameStore = create(
             if (receipt?.paid) {
               for (const row of receipt.paid) get().applyServerReward(row);
             } else if (mod.serverUnavailable(receipt)) {
-              get().addCoins(purse);
+              set((s) => ({
+                completedAchievements: [...s.completedAchievements, ...fresh.map((a) => a.id)],
+                coins: s.coins + purse,
+              }));
             }
           });
         }
@@ -2779,7 +2792,9 @@ export const useGameStore = create(
           });
         }
         get().settleAchievements();
-        return { ...patch, paid };
+        // The result names packs only once they are on the save. A signed-in
+        // streak the server has not counted yet is not announced as paid.
+        return { ...patch, paid: signedIn ? null : paid };
       },
 
       // Wiping progress must NOT wipe the server-gem high-water mark. That mark
