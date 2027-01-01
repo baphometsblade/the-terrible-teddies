@@ -47,6 +47,16 @@ When that player later opens this client, grandfathering sees the claims
 already on the save and does not pay them again. Coins and items already
 held stay.
 
+A lost or timed-out answer is recovered by asking again. Every replay
+returns the original receipt. The save applies that receipt only when the
+claim is not already recorded. Sign-in runs `recover_reward_claims`, then
+settles achievements, level-up coins and a nightly milestone that is due.
+
+The save allowance still accepts amounts an older client granted on the
+device. `reward_client_strict` stays false, and
+`20270101110000_old_client_reward_hold.sql` stays held, until live saves
+that lack `appliedRewardKeys` have gone idle.
+
 Form achievements and nightly streaks count verified fights recorded with
 the new ticket facts. A fight from before those facts were stored does not
 fill a clean, hard, last-call or nightly count. An achievement already on

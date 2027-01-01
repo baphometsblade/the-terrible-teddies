@@ -58,6 +58,7 @@ export const claimSeasonQuestOnServer = (id, forUserId = null) => call('claim_se
 export const claimNightlyOnServer = (forUserId = null) => call('claim_nightly_milestone', {}, forUserId);
 export const claimLevelBonusOnServer = (forUserId = null) => call('claim_level_bonus', {}, forUserId);
 export const claimDailyExtrasOnServer = (forUserId = null) => call('claim_daily_extras', {}, forUserId);
+export const recoverRewardClaims = (forUserId = null) => call('recover_reward_claims', {}, forUserId);
 
 /** True when the receipt is a real server answer the page should apply. */
 export const serverPaid = (receipt) => Boolean(receipt && receipt.ok === true);

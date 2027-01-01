@@ -9210,6 +9210,9 @@ BEGIN
   IF COALESCE((v_sit2->>'replay')::boolean, false) IS NOT TRUE OR (v_sit2->>'coins')::int <> 0 THEN
     RAISE EXCEPTION 'sit replay: %', v_sit2;
   END IF;
+  IF COALESCE((v_sit2->>'sit_coins')::int, 0) <> 40 THEN
+    RAISE EXCEPTION 'sit replay hid the original coins: %', v_sit2;
+  END IF;
   SELECT coins INTO v_coins FROM public.players WHERE user_id = v_b;
   IF v_coins <> 40 THEN
     RAISE EXCEPTION 'sit replay paid again';
@@ -9664,6 +9667,16 @@ BEGIN
   IF (SELECT coins FROM public.players WHERE user_id = v_a) <> v_packs THEN
     RAISE EXCEPTION 'a second achievement settle paid again: %', v_again;
   END IF;
+  -- The first answer may never have reached the page. The replay still has
+  -- to name the claim, or the save never takes the coins.
+  IF NOT EXISTS (
+    SELECT 1 FROM jsonb_array_elements(COALESCE(v_again->'paid', '[]'::jsonb)) p
+    WHERE p->>'id' = 'first_win'
+      AND COALESCE((p->>'replay')::boolean, false) IS TRUE
+      AND COALESCE((p->>'coins')::integer, 0) > 0
+  ) THEN
+    RAISE EXCEPTION 'a settled achievement was missing from the replay: %', v_again;
+  END IF;
   IF v_packs <= v_coins THEN
     RAISE EXCEPTION 'the first win achievement did not move coins';
   END IF;
@@ -9987,6 +10000,20 @@ BEGIN
   IF COALESCE((v_again->>'replay')::boolean, false) IS NOT TRUE
      OR (SELECT coins FROM public.players WHERE user_id = v_a) <> v_coins + COALESCE((v_claim->>'coins')::integer, 0) THEN
     RAISE EXCEPTION 'a level bonus replay paid again: % %', v_claim, v_again;
+  END IF;
+  IF COALESCE((v_again->>'coins')::integer, 0) <> COALESCE((v_claim->>'coins')::integer, 0)
+     OR COALESCE((v_again->>'level')::integer, 0) <> COALESCE((v_claim->>'level')::integer, 0) THEN
+    RAISE EXCEPTION 'a level bonus replay hid the payout: % %', v_claim, v_again;
+  END IF;
+  v_again := public.recover_reward_claims();
+  IF COALESCE((v_again->>'ok')::boolean, false) IS NOT TRUE
+     OR NOT EXISTS (
+       SELECT 1 FROM jsonb_array_elements(COALESCE(v_again->'paid', '[]'::jsonb)) p
+       WHERE p->>'key' = 'ach:first_win'
+         AND COALESCE((p->>'replay')::boolean, false) IS TRUE
+         AND COALESCE((p->>'coins')::integer, 0) > 0
+     ) THEN
+    RAISE EXCEPTION 'recover hid a paid achievement: %', v_again;
   END IF;
 
   -- A claim already on the save is grandfathered and pays nothing.

@@ -1,0 +1,89 @@
+// Whether a server claim receipt still belongs on this save. A replay pays
+// only when the save has not already recorded that claim, and a recover
+// after a reset does not put wiped rewards back.
+
+import { unpaidAchievements } from './achievementProgress';
+import { weekKeyOf } from './questReroll';
+
+const utcDay = (now = new Date()) => now.toISOString().slice(0, 10);
+
+const utcWeekStart = (now = new Date()) => {
+  const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const weekday = day.getUTCDay() || 7;
+  day.setUTCDate(day.getUTCDate() - (weekday - 1));
+  return day.toISOString().slice(0, 10);
+};
+
+const list = (value) => (Array.isArray(value) ? value : []);
+
+/** True when this save has already taken the claim named by `key`. */
+export const rewardAlreadyOnSave = (state, key, now = new Date()) => {
+  const id = String(key || '');
+  if (!id) return false;
+  if (list(state?.appliedRewardKeys).includes(id)) return true;
+  if (id.startsWith('ach:')) return list(state?.completedAchievements).includes(id.slice(4));
+  if (id.startsWith('ch:')) {
+    const stamp = id.split(':')[1];
+    const challenge = id.split(':')[2];
+    const current = stamp === utcDay(now) || stamp === utcWeekStart(now);
+    return current && list(state?.claimedChallenges).includes(challenge);
+  }
+  if (id.startsWith('set:')) return list(state?.claimedSets).includes(id.slice(4));
+  if (id.startsWith('star:')) return list(state?.claimedStarSets).includes(id.slice(5));
+  if (id.startsWith('story:')) {
+    const chapter = id.slice(6);
+    return list(state?.claimedChapters).includes(chapter) || list(state?.shutChapters).includes(chapter);
+  }
+  if (id.startsWith('plaque:')) {
+    const plaque = id.slice(7);
+    return list(state?.claimedPlaques).includes(plaque) || list(state?.nailedPlaques).includes(plaque);
+  }
+  if (id.startsWith('level:')) {
+    const mark = id.slice(6);
+    return list(state?.claimedLevelRewards).includes(Number(mark)) || list(state?.claimedLevelRewards).includes(mark);
+  }
+  if (id.startsWith('bp:')) {
+    const track = id.split(':')[2];
+    const tier = Number(id.split(':')[3]);
+    return list(state?.claimedBattlePassRewards?.[track]).includes(tier);
+  }
+  if (id.startsWith('quest:')) return list(state?.seasonQuest?.claimed).includes(id.slice(6));
+  if (id.startsWith('crawl:')) return state?.crawlClaimedWeek === weekKeyOf(now);
+  if (id.startsWith('catch:')) return state?.catchUpWeek === weekKeyOf(now);
+  if (id.startsWith('night:')) return list(state?.appliedRewardKeys).includes(id);
+  if (id.startsWith('dailyx:')) return list(state?.appliedRewardKeys).includes(id);
+  return false;
+};
+
+/**
+ * A recover or replay receipt the save should still take. After a reset the
+ * earn conditions fail, so wiped rewards stay wiped until they are earned
+ * again; a lost answer during play still lands.
+ */
+export const rewardReplayDue = (state, receipt, achievements, cards, now = new Date()) => {
+  if (!receipt || receipt.ok !== true || receipt.grandfathered) return false;
+  const key = String(receipt.key || '');
+  if (!key || key.startsWith('dailyx:')) return false;
+  if (rewardAlreadyOnSave(state, key, now)) return false;
+  if (!receipt.replay) return true;
+  if (key.startsWith('ach:')) {
+    const id = key.slice(4);
+    return unpaidAchievements(achievements, state, cards).some((row) => row.id === id);
+  }
+  if (key.startsWith('ch:')) {
+    const stamp = key.split(':')[1];
+    return stamp === utcDay(now) || stamp === utcWeekStart(now);
+  }
+  if (key.startsWith('crawl:')) return key.slice(6) === utcWeekStart(now) || state?.crawlClaimedWeek == null;
+  if (key.startsWith('catch:')) return key.slice(6) === utcWeekStart(now) || state?.catchUpWeek == null;
+  if (key.startsWith('night:')) return key.endsWith(`:${utcDay(now)}`);
+  return true;
+};
+
+/** Coins a throw-down sit still owes this save. */
+export const throwSitCoins = (receipt) => {
+  const named = Number(receipt?.sit_coins);
+  if (Number.isInteger(named) && named > 0) return named;
+  const coins = Number(receipt?.coins);
+  return Number.isInteger(coins) && coins > 0 ? coins : 0;
+};

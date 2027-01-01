@@ -18,6 +18,7 @@ const has = (cmd) => spawnSync(cmd, ['--version']).status === 0;
 describe('migrations that wait', () => {
   it('holds the pack rows of the legacy wave', () => {
     expect(held).toContain('20261222140100_legacy_wave_pack_catalog.sql');
+    expect(held).toContain('20270101110000_old_client_reward_hold.sql');
   });
 });
 

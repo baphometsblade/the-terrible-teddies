@@ -36,9 +36,14 @@ const rememberPaid = (owner, key) => {
 };
 
 const creditOnce = (owner, key, coins) => {
-  if (!stillOwner(owner) || !(coins > 0) || alreadyPaid(owner, key)) return false;
+  const saveKey = `special:${key}`;
+  const held = useGameStore.getState().appliedRewardKeys || [];
+  if (!stillOwner(owner) || !(coins > 0) || alreadyPaid(owner, key) || held.includes(saveKey)) return false;
   useGameStore.getState().addCoins(coins);
   rememberPaid(owner, key);
+  useGameStore.setState((state) => ({
+    appliedRewardKeys: [...(state.appliedRewardKeys || []), saveKey].slice(-400),
+  }));
   return true;
 };
 
@@ -63,6 +68,12 @@ const HouseSpecials = () => {
       }
       setFailed(false);
       setBoard(next);
+      if (!next?.rows) return;
+      rehydrateSave();
+      if (!stillOwner(owner)) return;
+      next.rows.forEach((row) => {
+        if (row.claimed) creditOnce(owner, `${next.week}:${row.id}`, row.coins);
+      });
     });
     hostTurn = hostTurn.then(async () => {
       const pay = await collectThrowHostPay(owner);

@@ -9,14 +9,14 @@ import { cardsFromIds } from '@/lib/social/ghostDeck';
 import { copyText } from '@/lib/social/victoryCard';
 import { readThrowDown, sitThrowDown } from '@/lib/throwDownClient';
 import { THROW_COPY, cleanThrowCode, throwLink } from '@/lib/throwDown';
+import { throwSitCoins } from '@/lib/rewardReplay';
+import { rememberThrowSit, throwSitAlreadyPaid } from '@/lib/throwSitCredit';
 import { rehydrateSave } from '@/lib/saveBinding';
 import { SCRIM_PAD } from '@/lib/safeArea';
 import { useGameStore, ALL_CARDS } from '@/stores/gameStore';
 
 const BUTTON =
   `inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 font-display text-sm font-bold ${FOCUS_OUTLINE}`;
-
-const creditedSits = new Set();
 
 const ThrowDownDialog = ({ code, onSit, onClose }) => {
   const ref = useDialog(onClose);
@@ -64,9 +64,10 @@ const ThrowDownDialog = ({ code, onSit, onClose }) => {
       return;
     }
     rehydrateSave();
-    if (useGameStore.getState().ownerUserId === owner && receipt.coins > 0 && !creditedSits.has(`${owner}:${clean}`)) {
-      creditedSits.add(`${owner}:${clean}`);
-      useGameStore.getState().addCoins(receipt.coins);
+    const sitCoins = throwSitCoins(receipt);
+    if (useGameStore.getState().ownerUserId === owner && sitCoins > 0 && !throwSitAlreadyPaid(owner, clean)) {
+      rememberThrowSit(owner, clean);
+      useGameStore.getState().addCoins(sitCoins);
     }
     onSit({
       cards,

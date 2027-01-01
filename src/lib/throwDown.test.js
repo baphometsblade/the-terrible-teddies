@@ -24,6 +24,7 @@ describe('deck throw-downs', () => {
     expect(parseThrowPost({ ok: true, code: 'abcdef1234', deck })?.code).toBe('abcdef1234');
     expect(parseThrowRead({ ok: true, code: 'abcdef1234', deck, mine: false, host: 'Ada' })?.host).toBe('Ada');
     expect(parseThrowSit({ ok: true, code: 'abcdef1234', deck, coins: THROW_SIT_COINS })?.coins).toBe(40);
+    expect(parseThrowSit({ ok: true, code: 'abcdef1234', deck, coins: 0, sit_coins: 40, replay: true })?.sit_coins).toBe(40);
     expect(parseThrowSit({ ok: true, code: 'abcdef1234', deck, coins: 400 })).toBeNull();
   });
 });

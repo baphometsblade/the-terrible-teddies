@@ -8,6 +8,7 @@ import { LEVEL_TRACK } from './levelTrack';
 import { PLAQUES } from './plaques';
 import { COLLECTION_SETS } from './collectionBook';
 import { STORY_CHAPTERS } from './storyCampaign';
+import { latestFunction } from './migrationSql';
 
 const dir = resolve(process.cwd(), 'supabase/migrations');
 const file = '20270101080000_server_reward_claims.sql';
@@ -61,5 +62,21 @@ describe('server reward claims migration', () => {
     expect(sql).toMatch(/GRANT EXECUTE ON FUNCTION public\.claim_challenge\(TEXT\) TO authenticated/);
     expect(sql).toMatch(/GRANT EXECUTE ON FUNCTION public\.settle_achievements\(\) TO authenticated/);
     expect(sql).toMatch(/REVOKE ALL ON FUNCTION public\.apply_verified_house_reward\(UUID, UUID, TEXT, BOOLEAN, INTEGER, INTEGER, INTEGER, INTEGER, INTEGER\) FROM PUBLIC, anon, authenticated/);
+  });
+
+  it('returns a paid replay so a lost answer can still land', () => {
+    const settle = latestFunction('settle_achievements');
+    expect(settle?.file).toBe('20270101100000_reward_claim_replay.sql');
+    expect(settle.body).toMatch(/v_out := v_out \|\| pg_catalog\.jsonb_build_array/);
+    expect(settle.body).not.toMatch(/replay.*IS NOT TRUE/);
+    const bonus = latestFunction('claim_level_bonus');
+    expect(bonus?.file).toBe('20270101100000_reward_claim_replay.sql');
+    expect(bonus.body).toMatch(/'replay', true/);
+    expect(bonus.body).toMatch(/'level', v_from/);
+    const recover = latestFunction('recover_reward_claims');
+    expect(recover?.file).toBe('20270101100000_reward_claim_replay.sql');
+    const sit = latestFunction('sit_throw_down');
+    expect(sit?.file).toBe('20270101100000_reward_claim_replay.sql');
+    expect(sit.body).toMatch(/'sit_coins'/);
   });
 });
