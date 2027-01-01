@@ -135,6 +135,7 @@ const ConsentNotice = () => {
     } else {
       dropQueuedAnalytics();
       analytics.reset();
+      import('@/lib/productEvents').then((mod) => mod.dropPendingProduct()).catch(() => {});
     }
   };
 

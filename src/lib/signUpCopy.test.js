@@ -42,7 +42,7 @@ describe('the sign-up panel', () => {
 
   it('says a hand stays on the device that played it when the link opens elsewhere', () => {
     expect(SIGN_UP_ELSEWHERE).toMatch(/this device/);
-    expect(SIGN_UP_ELSEWHERE).toMatch(/Another browser/);
+    expect(SIGN_UP_ELSEWHERE).toMatch(/elsewhere/);
     expect(SIGN_UP_ELSEWHERE).not.toMatch(/!/);
   });
 });

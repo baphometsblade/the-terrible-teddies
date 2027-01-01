@@ -26,4 +26,4 @@ export const SIGN_UP_SENT_MAX = 248;
 // A confirmation link signs in the browser that opened it. A hand played on
 // another device stays on that device until the player signs in there.
 export const SIGN_UP_ELSEWHERE =
-  'Open the link on this device if you played a hand here. Another browser signs the account in; the hand stays where it was played.';
+  'A hand played here stays on this device if the link opens elsewhere.';

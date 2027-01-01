@@ -252,7 +252,7 @@ describe('product events', () => {
     ]);
     expect(eventsFromStoreChange(
       { totalBattles: 1, totalWins: 1, cardPacks: 2, premiumPacks: 0, legendaryPacks: 0, packOpens: 0 },
-      { totalBattles: 1, totalWins: 1, cardPacks: 1, premiumPacks: 0, legendaryPacks: 0, packOpens: 1 },
+      { totalBattles: 1, totalWins: 1, cardPacks: 1, premiumPacks: 0, legendaryPacks: 0, packOpens: 0 },
     )).toEqual([
       { name: 'pack_open', props: { tier: 'regular', first: true } },
     ]);
@@ -272,9 +272,21 @@ describe('product events', () => {
     expect(analytics.trackEvent).not.toHaveBeenCalled();
     localStorage.setItem(CONSENT_KEY, consentRecord('granted', 0));
     expect(flushFunnelMarks()).toBe(true);
-    expect(analytics.trackEvent.mock.calls.map(([name]) => name)).toEqual(
-      expect.arrayContaining(['landing_enter', 'door_pass']),
-    );
+    const names = analytics.trackEvent.mock.calls.map(([name]) => name);
+    expect(names.filter((name) => name === 'landing_enter')).toHaveLength(1);
+    expect(names.filter((name) => name === 'door_pass')).toHaveLength(1);
+  });
+
+  it('holds a product event while consent is unknown and sends it after Allow', () => {
+    sessionStorage.clear();
+    localStorage.removeItem(CONSENT_KEY);
+    analytics.trackEvent.mockClear();
+    expect(trackProduct('signup_start', { after_practice: true, email: 'a@b.c' })).toBe(false);
+    expect(analytics.trackEvent).not.toHaveBeenCalled();
+    localStorage.setItem(CONSENT_KEY, consentRecord('granted', 0));
+    expect(flushFunnelMarks()).toBe(true);
+    expect(analytics.trackEvent.mock.calls.map(([name]) => name)).toContain('signup_start');
+    expect(JSON.stringify(analytics.trackEvent.mock.calls)).not.toMatch(/a@b\.c/);
     expect(JSON.stringify(analytics.trackEvent.mock.calls)).not.toMatch(/@|password|token/i);
   });
 

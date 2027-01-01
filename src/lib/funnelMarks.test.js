@@ -36,6 +36,9 @@ describe('funnel marks', () => {
     expect(noteVisitDay(same, local).day2).toBe(false);
     expect(noteVisitDay(next, local)).toEqual({ day2: true, today: '2027-01-02' });
     expect(noteVisitDay(next, local).day2).toBe(false);
+    const later = mem();
+    noteVisitDay(first, later);
+    expect(noteVisitDay(new Date(2027, 0, 3, 9, 0, 0), later).day2).toBe(false);
     expect(local.getItem(VISIT_DAY_KEY)).toBe('2027-01-02');
     expect(local.getItem(DAY2_SENT_KEY)).toBe('2027-01-02');
   });
@@ -43,6 +46,8 @@ describe('funnel marks', () => {
   it('knows a confirmation landing without keeping the tokens', () => {
     expect(isConfirmLanding('https://terribleteddies.vercel.app/#access_token=tok&type=signup')).toBe(true);
     expect(isConfirmLanding('https://terribleteddies.vercel.app/?code=abc&type=signup')).toBe(true);
+    expect(isConfirmLanding('https://terribleteddies.vercel.app/#access_token=tok&type=magiclink')).toBe(false);
+    expect(isConfirmLanding('https://terribleteddies.vercel.app/#access_token=tok&type=email')).toBe(false);
     expect(isConfirmLanding('https://terribleteddies.vercel.app/#access_token=tok&type=recovery')).toBe(false);
     expect(isConfirmLanding('https://terribleteddies.vercel.app/')).toBe(false);
     expect(isConfirmLanding('not a url')).toBe(false);

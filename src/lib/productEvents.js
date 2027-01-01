@@ -1,5 +1,5 @@
 import { supabase } from '@/utils/supabaseClient';
-import { hasAnalyticsConsent } from './consent.js';
+import { hasAnalyticsConsent, readConsent } from './consent.js';
 import { useGameStore } from '@/stores/gameStore';
 import analytics from '@/utils/analytics';
 import { noteFailure, noteSuccess } from './supabaseHealth.js';
@@ -109,9 +109,56 @@ export function sanitizeProps(props) {
  * PostHog has this event (analytics.trackEvent), and never if it is refused
  * or dropped. A funnel step sent beside it does not carry it.
  */
+const PENDING_KEY = 'terrible-teddies-funnel-pending';
+const PENDING_MAX = 20;
+
+const pendingStore = () => {
+  try {
+    return typeof sessionStorage === 'undefined' ? null : sessionStorage;
+  } catch {
+    return null;
+  }
+};
+
+const readPending = () => {
+  try {
+    const raw = JSON.parse(pendingStore()?.getItem(PENDING_KEY) || '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch {
+    return [];
+  }
+};
+
+const writePending = (rows) => {
+  try {
+    pendingStore()?.setItem(PENDING_KEY, JSON.stringify(rows.slice(-PENDING_MAX)));
+  } catch {
+    /* blocked storage drops the hold */
+  }
+};
+
+export function dropPendingProduct() {
+  try {
+    pendingStore()?.removeItem(PENDING_KEY);
+  } catch {
+    /* as above */
+  }
+}
+
+function holdUntilConsent(name, props) {
+  if (readConsent() !== 'unknown' || !EVENT_NAMES.has(name)) return;
+  const rows = readPending();
+  rows.push({ name, props: sanitizeProps(props) });
+  writePending(rows);
+}
+
 export function trackProduct(name, props, onSent) {
   try {
-    if (!productAnalyticsEnabled() || !EVENT_NAMES.has(name)) return false;
+    if (!EVENT_NAMES.has(name)) return false;
+    if (!productAnalyticsEnabled()) {
+      holdUntilConsent(name, props);
+      return false;
+    }
     if (onSent) analytics.trackEvent(name, sanitizeProps(props), onSent);
     else analytics.trackEvent(name, sanitizeProps(props));
     const index = FUNNEL.indexOf(name);
@@ -122,6 +169,14 @@ export function trackProduct(name, props, onSent) {
   } catch {
     // Dropped, never rethrown.
     return false;
+  }
+}
+
+function flushPendingProduct() {
+  const rows = readPending();
+  dropPendingProduct();
+  for (const row of rows) {
+    if (row?.name) trackProduct(row.name, row.props);
   }
 }
 
@@ -147,7 +202,7 @@ export function eventsFromStoreChange(prev, next) {
   const held = tiers.filter(([key]) => Number(next[key]) === Number(prev[key]));
   if (battles === 0 && dropped.length === 1 && held.length === 2) {
     const props = { tier: dropped[0][1] };
-    if (Number(next.packOpens) === 1) props.first = true;
+    if (Number(prev.packOpens) === 0) props.first = true;
     events.push({ name: 'pack_open', props });
   }
   if (battles === 1) {
@@ -186,6 +241,7 @@ export function flushFunnelMarks() {
     if (takeMark(LANDING_ENTER_KEY)) trackProduct('landing_enter');
     if (takeMark(DOOR_PASS_KEY)) trackProduct('door_pass');
     if (takeMark(EMAIL_CONFIRM_KEY)) trackProduct('email_confirm');
+    flushPendingProduct();
     if (noteVisitDay().day2) trackProduct('day2_return');
     return true;
   } catch {

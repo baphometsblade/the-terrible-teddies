@@ -7,6 +7,7 @@ export const LANDING_ENTER_KEY = 'terrible-teddies-funnel-landing';
 export const DOOR_PASS_KEY = 'terrible-teddies-funnel-door';
 export const EMAIL_CONFIRM_KEY = 'terrible-teddies-funnel-confirm';
 export const VISIT_DAY_KEY = 'terrible-teddies-visit-day';
+export const FIRST_VISIT_KEY = 'terrible-teddies-first-visit';
 export const DAY2_SENT_KEY = 'terrible-teddies-day2-sent';
 
 const storeOf = (storage, kind) => {
@@ -69,20 +70,32 @@ const dayOf = (now) => {
   return `${y}-${m}-${day}`;
 };
 
+const dayDiff = (from, to) => {
+  const a = Date.parse(`${from}T00:00:00`);
+  const b = Date.parse(`${to}T00:00:00`);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  return Math.round((b - a) / 86400000);
+};
+
 /**
- * Whether this visit is a return on a later calendar day than the last one
- * this device recorded. The day itself is kept only on the device, never sent.
- * A first visit records today and is not a return. The same day is not a return.
+ * Whether this visit is the calendar day after the first visit this device
+ * recorded. The days themselves stay on the device and are never sent.
+ * A first visit records today and is not a return. Day three and later are not
+ * a day-two return.
  */
 export function noteVisitDay(now = Date.now(), storage) {
   const store = storeOf(storage, 'local');
   const today = dayOf(now);
   if (!today || !store) return { day2: false, today };
-  const last = read(store, VISIT_DAY_KEY);
+  const first = read(store, FIRST_VISIT_KEY) || read(store, VISIT_DAY_KEY);
   write(store, VISIT_DAY_KEY, today);
-  if (!last || last === today) return { day2: false, today };
-  const sent = read(store, DAY2_SENT_KEY);
-  if (sent === today) return { day2: false, today };
+  if (!first) {
+    write(store, FIRST_VISIT_KEY, today);
+    return { day2: false, today };
+  }
+  if (!read(store, FIRST_VISIT_KEY)) write(store, FIRST_VISIT_KEY, first);
+  if (read(store, DAY2_SENT_KEY)) return { day2: false, today };
+  if (dayDiff(first, today) !== 1) return { day2: false, today };
   write(store, DAY2_SENT_KEY, today);
   return { day2: true, today };
 }
@@ -93,7 +106,7 @@ export function isConfirmLanding(href) {
     const url = new URL(String(href ?? ''), 'https://terribleteddies.vercel.app');
     const hash = new URLSearchParams(url.hash.replace(/^#/, ''));
     const type = hash.get('type') || url.searchParams.get('type');
-    if (type !== 'signup' && type !== 'email' && type !== 'magiclink') return false;
+    if (type !== 'signup') return false;
     return hash.has('access_token') || url.searchParams.has('code') || hash.has('code');
   } catch {
     return false;

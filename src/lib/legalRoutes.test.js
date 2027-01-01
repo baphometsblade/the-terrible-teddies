@@ -113,7 +113,7 @@ describe('the legal pages are their own canonical pages', () => {
       act(() => root.render(createElement(LegalPage, { kind })));
       expect(head.canonical()).toBe(`https://terribleteddies.vercel.app/${kind}`);
       expect(head.og()).toBe(`https://terribleteddies.vercel.app/${kind}`);
-      expect(document.title).toMatch(/18\+|Terms|Privacy/);
+      expect(document.title).toBe(kind === 'terms' ? 'Terms of use · Terrible Teddies' : 'Privacy · Terrible Teddies');
       expect(document.querySelector('meta[name="description"]')?.content || '').toMatch(/18\+/);
       act(() => root.unmount());
       host.remove();
