@@ -37,8 +37,8 @@ const rememberPaid = (owner, key) => {
 
 const creditOnce = (owner, key, coins) => {
   if (!stillOwner(owner) || !(coins > 0) || alreadyPaid(owner, key)) return false;
-  rememberPaid(owner, key);
   useGameStore.getState().addCoins(coins);
+  rememberPaid(owner, key);
   return true;
 };
 
@@ -89,6 +89,7 @@ const HouseSpecials = () => {
     if (busy) return;
     setBusy(id);
     setNote('');
+    const wasClaimed = board?.rows.find((item) => item.id === id)?.claimed === true;
     const receipt = await claimHouseSpecial(id, owner);
     setBusy('');
     if (!stillOwner(owner)) return;
@@ -96,21 +97,20 @@ const HouseSpecials = () => {
       const next = await fetchSpecialBoard(owner);
       if (!stillOwner(owner)) return;
       const row = next && !next.failed ? next.rows.find((item) => item.id === id) : null;
-      if (row?.claimed && next) {
+      if (!wasClaimed && row?.claimed && next) {
         rehydrateSave();
         creditOnce(owner, `${next.week}:${id}`, row.coins);
         setBoard(next);
         setNote(`Paid ${row.coins} coins.`);
         return;
       }
+      if (next && !next.failed) setBoard(next);
       setNote('The house did not pay that. Try again in a moment.');
       return;
     }
     rehydrateSave();
-    if (!receipt.replay) {
-      if (creditOnce(owner, `${receipt.week}:${receipt.id}`, receipt.coins)) {
-        celebrate({ particleCount: 80, spread: 70, origin: { y: 0.55 }, colors: ['#fbbf24', '#f7f1e8'] });
-      }
+    if (creditOnce(owner, `${receipt.week}:${receipt.id}`, receipt.coins) && !receipt.replay) {
+      celebrate({ particleCount: 80, spread: 70, origin: { y: 0.55 }, colors: ['#fbbf24', '#f7f1e8'] });
     }
     const next = await fetchSpecialBoard(owner);
     if (next && !next.failed) setBoard(next);
