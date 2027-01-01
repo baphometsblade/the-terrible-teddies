@@ -1384,6 +1384,7 @@ const GameBoard = forwardRef(function GameBoard({ onBackToMenu, onOpenShop, dail
       turnBannerEndsRef.current = Date.now() + BANNER_MS;
       timers.push(setTimeout(() => setBanner((b) => (b?.id === id ? null : b)), BANNER_MS));
     };
+    playSoundEffect('turnStart', useGameStore.getState().soundEnabled);
     const wait = lastCallBannerEndsRef.current - Date.now();
     if (wait > 0) timers.push(setTimeout(show, wait));
     else show();

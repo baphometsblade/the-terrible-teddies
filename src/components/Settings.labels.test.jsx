@@ -40,7 +40,7 @@ let root;
 beforeEach(async () => {
   localStorage.clear();
   MotionGlobalConfig.skipAnimations = true;
-  useGameStore.setState({ sfxVolume: 0.55, musicVolume: 0.3 });
+  useGameStore.setState({ sfxVolume: 0.55, musicVolume: 0.3, masterVolume: 0.8 });
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -66,6 +66,7 @@ describe('a setting is named for what it does', () => {
   it('the music switch, the two volumes and the text size answer to those words', async () => {
     await open();
     expect(named('[role="switch"]', /^music$/i)).toHaveLength(1);
+    expect(named('input[type="range"]', /^master volume$/i)).toHaveLength(1);
     expect(named('input[type="range"]', /^effects volume$/i)).toHaveLength(1);
     expect(named('input[type="range"]', /^music volume$/i)).toHaveLength(1);
     const size = named('[role="group"]', /^text size$/i);

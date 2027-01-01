@@ -438,6 +438,7 @@ const Settings = ({ onClose }) => {
     musicOn, setMusicOn,
     musicVolume, setMusicVolume,
     sfxVolume, setSfxVolume,
+    masterVolume, setMasterVolume,
     audioMuted, setAudioMuted,
     hapticsEnabled, setHapticsEnabled,
     textSize, setTextSize,
@@ -618,7 +619,7 @@ const Settings = ({ onClose }) => {
                 </SettingRow>
               </div>
               <div className="border-t border-white/[0.06]">
-                <SettingRow icon={Vibrate} label="Haptics" description="A short buzz when you sit, buy, or put a look on. Some phones stay quiet." htmlFor="setting-haptics">
+                <SettingRow icon={Vibrate} label="Haptics" description="A short buzz on a hit, a KO, or a reward. Quiet when the phone asks for less motion. Some phones stay quiet." htmlFor="setting-haptics">
                   <Switch
                     checked={hapticsEnabled}
                     onCheckedChange={setHapticsEnabled}
@@ -628,6 +629,9 @@ const Settings = ({ onClose }) => {
                     className={SWITCH}
                   />
                 </SettingRow>
+              </div>
+              <div className="border-t border-white/[0.06]">
+                <Fader id="setting-master-volume" icon={Volume2} label="Master volume" description="The whole bar, band and slaps together. Mute still wins." value={masterVolume} onChange={setMasterVolume} />
               </div>
               <div className="border-t border-white/[0.06]">
                 <Fader id="setting-sfx-volume" icon={Volume2} label="Effects volume" description="How hard the slaps land, from a tap to a smack. The other noises follow." value={sfxVolume} onChange={setSfxVolume} />

@@ -196,8 +196,6 @@ export const rewriteBoardPrefetchPlugin = () => ({
   },
 });
 
-// Howler is deliberately not grouped: its only importer is sounds.js, which
-// only GameBoard imports, so it stays in that chunk.
 export const manualChunks = (id) => {
   if (!id.includes("node_modules")) return undefined;
   // React stays its own chunk. Left to chance, Rollup parked it inside the

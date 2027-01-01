@@ -243,7 +243,7 @@ describe("the player's own moves, in a fight the server dealt", () => {
           // the board's own rules.
           const numbers = state.phase === 'over' ? [] : told.fx.filter((fx) => fx.text).map((fx) => fx.text);
           expect(floating().sort()).toEqual(numbers.sort());
-          expect(sounds.splice(0)).toEqual([...told.sounds, ...(state.phase === 'over' ? ['victory'] : [])]);
+          expect(sounds.splice(0).filter((name) => name !== 'turnStart')).toEqual([...told.sounds, ...(state.phase === 'over' ? ['victory'] : [])]);
           expectTable(tableOf(state));
           await advance(1600);
           newLines();

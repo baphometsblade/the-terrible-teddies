@@ -16,6 +16,8 @@ import { copyText } from '@/lib/social/victoryCard';
 import { openReplay, replayForMatch } from '@/lib/replay/client';
 import { supabase } from '@/utils/supabaseClient';
 import { ALL_CARDS, useGameStore } from '@/stores/gameStore';
+import { playSound } from '@/utils/sounds';
+import { isYours } from './pub/pubTable';
 import PubForfeit from './pub/PubForfeit';
 import PubLobby from './pub/PubLobby';
 import PubOver from './pub/PubOver';
@@ -89,6 +91,7 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   const [paid, setPaid] = useState(null);
   // Whose save this is. Another tab can sign somebody else in during a match.
   const owner = useGameStore((s) => s.ownerUserId);
+  const soundEnabled = useGameStore((s) => s.soundEnabled);
   const [playedBy] = useState(owner ?? null);
   const [userId, setUserId] = useState('');
 
@@ -378,6 +381,21 @@ const PubBrawl = forwardRef(function PubBrawl({ initialCode = '', onGhost, onLea
   // A reload in the middle of a match comes straight back here (App reads it).
   // Leaving the pub is the player's own answer, so it ends with the screen.
   const version = view?.version;
+  const heardMatch = useRef('');
+  const heardVersion = useRef(null);
+  useEffect(() => {
+    if (!matchId) return;
+    if (heardMatch.current !== matchId) {
+      heardMatch.current = matchId;
+      heardVersion.current = version;
+      playSound('matchFound', soundEnabled);
+      return;
+    }
+    if (heardVersion.current !== version) {
+      heardVersion.current = version;
+      if (view && !isYours(view) && view.phase !== 'over') playSound('opponentMove', soundEnabled);
+    }
+  }, [matchId, version, view, soundEnabled]);
   useEffect(() => {
     if (live) holdPubSeat(userId);
     else if (matchId) dropPubSeat();

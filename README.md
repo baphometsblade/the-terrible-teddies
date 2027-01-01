@@ -49,7 +49,7 @@ not age verification.
 
 ## Tech stack
 
-- **React 18 + Vite** SPA, Tailwind CSS, Framer Motion, Howler
+- **React 18 + Vite** SPA, Tailwind CSS, Framer Motion, Web Audio
 - **A small entry, a lazy game**: `src/main.jsx` carries the public landing,
   the gate that holds the age door, and the crash screen. The door's scene, the
   legal pages, the shell (the account provider, with supabase-js, and the

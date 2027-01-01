@@ -22,7 +22,7 @@ export const isSaveObject = (v) => v !== null && typeof v === 'object' && !Array
 // the phone's. They neither go to the server nor come back from it.
 export const DEVICE_FIELDS = [
   'soundEnabled', 'animationsEnabled',
-  'musicOn', 'musicVolume', 'sfxVolume', 'audioMuted',
+  'musicOn', 'musicVolume', 'sfxVolume', 'masterVolume', 'audioMuted',
   'textSize', 'colorblindSafe', 'hapticsEnabled',
 ];
 // Which account, and the sync bookkeeping: about this copy, not the save.

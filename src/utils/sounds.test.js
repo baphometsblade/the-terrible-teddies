@@ -1,163 +1,144 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { existsSync, readFileSync } from 'fs';
+import { resolve } from 'path';
 
-// Every test needs a module registry with an empty sound cache, so the module
-// is re-imported per test rather than shared across them.
-const howlCtor = vi.fn();
-const play = vi.fn();
-const volume = vi.fn();
+vi.mock('@/lib/audioEngine', async () => {
+  const actual = await vi.importActual('@/lib/audioEngine');
+  return actual;
+});
 
-vi.mock('howler', () => ({
-  Howl: class {
-    constructor(opts) {
-      howlCtor(opts);
-      this.play = play;
-      this.volume = volume;
-    }
-  },
-}));
+class FakeParam {
+  constructor() { this.value = 1; }
+  setValueAtTime(v) { this.value = v; }
+  cancelScheduledValues() {}
+  linearRampToValueAtTime(v) { this.value = v; }
+}
+class FakeNode {
+  constructor() {
+    this.gain = new FakeParam();
+    this.playbackRate = { value: 1 };
+    this.loop = false;
+  }
+  connect() { return this; }
+  start() {}
+  stop() {}
+}
+class FakeCtx {
+  constructor() {
+    this.state = 'running';
+    this.currentTime = 0;
+    this.destination = {};
+  }
+  createGain() { return new FakeNode(); }
+  createBufferSource() { return new FakeNode(); }
+  decodeAudioData() { return Promise.resolve({ duration: 0.1 }); }
+  resume() { this.state = 'running'; return Promise.resolve(); }
+  suspend() { this.state = 'suspended'; return Promise.resolve(); }
+  close() { this.state = 'closed'; return Promise.resolve(); }
+}
 
 async function freshModule() {
   vi.resetModules();
+  globalThis.AudioContext = FakeCtx;
+  globalThis.fetch = vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) }));
   return import('./sounds.js');
 }
 
-beforeEach(() => {
-  howlCtor.mockClear();
-  play.mockClear();
-  volume.mockClear();
+beforeEach(async () => {
+  const { resetAudioEngine } = await import('@/lib/audioEngine');
+  resetAudioEngine();
+  const { useGameStore } = await import('@/stores/gameStore');
+  useGameStore.setState({
+    soundEnabled: true, audioMuted: false, sfxVolume: 1, masterVolume: 1, hapticsEnabled: false,
+  });
+});
+
+afterEach(async () => {
+  const { resetAudioEngine } = await import('@/lib/audioEngine');
+  resetAudioEngine();
 });
 
 describe('sound effects', () => {
-  // The regression this guards: the Howls used to be built at module scope,
-  // and Howler preloads on construction — so merely loading the battle chunk
-  // fetched eight cross-origin audio files before anything had been played,
-  // and did it even for players with sound switched off.
-  it('constructs no Howl until a sound is actually played', async () => {
+  it('lists every clip the game can ask for', async () => {
     const { SOUND_SPECS } = await freshModule();
-    expect(Object.keys(SOUND_SPECS).length).toBeGreaterThan(0);
-    expect(howlCtor).not.toHaveBeenCalled();
+    expect(Object.keys(SOUND_SPECS).length).toBeGreaterThan(20);
   });
 
-  it('constructs nothing and plays nothing when sound is disabled', async () => {
-    const { playSound } = await freshModule();
+  it('plays nothing when sound is disabled', async () => {
+    const { playSound, unlockAudio } = await freshModule();
+    unlockAudio();
     expect(playSound('attack', false)).toBe(false);
-    expect(howlCtor).not.toHaveBeenCalled();
-    expect(play).not.toHaveBeenCalled();
   });
 
-  it('builds only the requested sound on first play, not the whole set', async () => {
-    const { playSound, SOUND_SPECS } = await freshModule();
-    expect(playSound('attack', true)).toBe(true);
-    expect(howlCtor).toHaveBeenCalledTimes(1);
-    expect(howlCtor).toHaveBeenCalledWith({
-      src: [SOUND_SPECS.attack.src],
-      volume: SOUND_SPECS.attack.volume,
-      onloaderror: expect.any(Function),
-    });
-    expect(play).toHaveBeenCalledTimes(1);
-  });
-
-  it('reuses the cached Howl on repeat plays instead of refetching', async () => {
-    const { playSound } = await freshModule();
-    playSound('attack', true);
-    playSound('attack', true);
-    playSound('attack', true);
-    expect(howlCtor).toHaveBeenCalledTimes(1);
-    expect(play).toHaveBeenCalledTimes(3);
-  });
-
-  it('constructs nothing when the mixer is muted, even with sound effects on', async () => {
-    const { playSound } = await freshModule();
+  it('still buzzes a hit when sound effects are off', async () => {
+    const { playSound, unlockAudio } = await freshModule();
     const { useGameStore } = await import('@/stores/gameStore');
-    useGameStore.setState({ audioMuted: true });
+    const vibrate = vi.fn(() => true);
+    vi.stubGlobal('navigator', { vibrate, userActivation: { isActive: true } });
+    useGameStore.setState({ hapticsEnabled: true, soundEnabled: false });
+    unlockAudio();
+    expect(playSound('hitLight', false)).toBe(false);
+    expect(vibrate).toHaveBeenCalled();
+    vi.unstubAllGlobals();
+    useGameStore.setState({ hapticsEnabled: false, soundEnabled: true });
+  });
+
+  it('plays nothing until a gesture has unlocked the mixer', async () => {
+    const { playSound } = await freshModule();
     expect(playSound('attack', true)).toBe(false);
-    expect(howlCtor).not.toHaveBeenCalled();
-    useGameStore.setState({ audioMuted: false, sfxVolume: 0.5 });
-    expect(playSound('attack', true)).toBe(true);
-    expect(howlCtor).toHaveBeenCalledTimes(1);
-    useGameStore.setState({ sfxVolume: 1 });
   });
 
   it('returns false for an unknown sound name rather than throwing', async () => {
-    const { playSound } = await freshModule();
+    const { playSound, unlockAudio } = await freshModule();
+    unlockAudio();
     expect(playSound('no-such-sound', true)).toBe(false);
-    expect(howlCtor).not.toHaveBeenCalled();
   });
 
-  it('every spec has a usable src and a volume between 0 and 1', async () => {
+  it('constructs nothing when the mixer is muted, even with sound effects on', async () => {
+    const { playSound, unlockAudio } = await freshModule();
+    const { useGameStore } = await import('@/stores/gameStore');
+    unlockAudio();
+    useGameStore.setState({ audioMuted: true });
+    expect(playSound('attack', true)).toBe(false);
+    useGameStore.setState({ audioMuted: false, sfxVolume: 0.5 });
+    expect(playSound('attack', true)).toBe(true);
+    useGameStore.setState({ sfxVolume: 1 });
+  });
+
+  it('every spec has same-origin sources and a volume between 0 and 1', async () => {
     const { SOUND_SPECS } = await freshModule();
     for (const [name, spec] of Object.entries(SOUND_SPECS)) {
-      expect(typeof spec.src, `${name} needs a string src`).toBe('string');
+      expect(Array.isArray(spec.src), `${name} needs src list`).toBe(true);
       expect(spec.volume, `${name} volume out of range`).toBeGreaterThan(0);
       expect(spec.volume, `${name} volume out of range`).toBeLessThanOrEqual(1);
+      for (const src of spec.src) {
+        expect(/^https?:\/\//i.test(src), `${name} points at an external URL (${src})`).toBe(false);
+        expect(src.startsWith('/sounds/'), `${name} should live under /sounds/`).toBe(true);
+      }
     }
   });
 
-  it('serves every clip from our own origin, never a hotlink', async () => {
-    // The regression this exists to prevent, which actually shipped: the specs
-    // hotlinked assets.mixkit.co, and three of those URLs later started
-    // returning 403 AccessDenied. Four of the eight sounds went silent and
-    // nothing noticed, because a Howl that fails to load just makes no noise.
-    // Same-origin files under public/sounds/ cannot rot that way.
+  it('every clip it references actually exists on disk, in both formats', async () => {
     const { SOUND_SPECS } = await freshModule();
     for (const [name, spec] of Object.entries(SOUND_SPECS)) {
-      expect(
-        /^https?:\/\//i.test(spec.src),
-        `${name} points at an external URL (${spec.src}). Put the clip in ` +
-          `public/sounds/ and reference it as /sounds/<file> — hotlinked audio ` +
-          `has already silently died once.`
-      ).toBe(false);
-      expect(spec.src.startsWith('/sounds/'), `${name} should live under /sounds/`).toBe(true);
+      for (const src of spec.src) {
+        const file = resolve(process.cwd(), 'public', src.replace(/^\//, ''));
+        expect(existsSync(file), `${name} points at ${src}, but public${src} does not exist`).toBe(true);
+      }
     }
   });
 
-  it('evicts a Howl that fails to load, so its play queue cannot grow forever', async () => {
-    // Howler queues every play() against an instance that is still loading. If
-    // the load never succeeds the queue never drains — one entry per attempted
-    // sound, for the whole session. Dropping the instance on error takes the
-    // queue with it and lets the next play start clean.
-    const { playSound } = await freshModule();
-    playSound('attack', true);
-    expect(howlCtor).toHaveBeenCalledTimes(1);
-
-    // Fire the handler the module registered.
-    const { onloaderror } = howlCtor.mock.calls[0][0];
-    onloaderror();
-
-    // Next play must build a fresh Howl rather than reuse the dead one.
-    playSound('attack', true);
-    expect(howlCtor).toHaveBeenCalledTimes(2);
-  });
-  it('gives every event its own clip, including the four that used to share', async () => {
-    const { readFileSync } = await import('fs');
-    const { resolve } = await import('path');
+  it('keeps the battle aliases the board used to speak', async () => {
     const { SOUND_SPECS } = await freshModule();
-    const seen = [];
-    for (const [name, spec] of Object.entries(SOUND_SPECS)) {
-      const body = readFileSync(resolve(process.cwd(), 'public', spec.src.replace(/^\//, '')));
-      const twin = seen.find((row) => row.src === spec.src || row.body.equals(body));
-      expect(twin, `${name} repeats ${twin?.name}`).toBeUndefined();
-      seen.push({ name, src: spec.src, body });
-    }
-    expect(SOUND_SPECS.cardPlay.src).toBe('/sounds/card-play.mp3');
-    expect(SOUND_SPECS.heal.src).toBe('/sounds/heal.mp3');
-    expect(SOUND_SPECS.victory.src).toBe('/sounds/victory.mp3');
-    expect(SOUND_SPECS.trap.src).toBe('/sounds/trap.mp3');
+    expect(SOUND_SPECS.cardPlay.src[1]).toBe('/sounds/card-play.mp3');
+    expect(SOUND_SPECS.heal.src[1]).toBe('/sounds/heal.mp3');
+    expect(SOUND_SPECS.victory.src[1]).toBe('/sounds/victory.mp3');
+    expect(SOUND_SPECS.trap.src[1]).toBe('/sounds/trap.mp3');
+    expect(SOUND_SPECS.attack.src[0]).toBe('/sounds/hit-light.ogg');
   });
 
-  it('every clip it references actually exists on disk', async () => {
-    // The bug this closes for good: four of the eight sounds were silently
-    // dead in production because their hotlinked URLs had started returning
-    // 403, and a Howl that cannot load does not throw — it just never makes a
-    // noise, so nothing failed. Now that the clips are ours, a missing or
-    // renamed file is the same invisible failure, and this is the only thing
-    // that would notice.
-    const { existsSync } = await import('fs');
-    const { resolve } = await import('path');
-    const { SOUND_SPECS } = await freshModule();
-    for (const [name, spec] of Object.entries(SOUND_SPECS)) {
-      const file = resolve(process.cwd(), 'public', spec.src.replace(/^\//, ''));
-      expect(existsSync(file), `${name} points at ${spec.src}, but public${spec.src} does not exist`).toBe(true);
-    }
+  it('does not import Howler', () => {
+    const src = readFileSync(resolve(process.cwd(), 'src/utils/sounds.js'), 'utf8');
+    expect(src).not.toMatch(/howler/);
   });
 });

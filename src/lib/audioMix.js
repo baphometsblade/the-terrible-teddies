@@ -12,16 +12,20 @@ export const clampVolume = (n, fallback = 1) => clamp01(n, fallback);
 
 /**
  * The gain battle sound effects actually play at.
- * `soundEnabled` is the existing Sound Effects switch. Mute and a fader at
- * zero are silence, and silence does not construct a sound.
+ * `soundEnabled` is the existing Sound Effects switch. Mute, a master at
+ * zero, and a fader at zero are silence, and silence does not construct a sound.
  */
-export const effectiveSfxVolume = ({ soundEnabled = true, audioMuted = false, sfxVolume = 1 } = {}) => {
+export const effectiveSfxVolume = ({
+  soundEnabled = true, audioMuted = false, sfxVolume = 1, masterVolume = 1,
+} = {}) => {
   if (!soundEnabled || audioMuted) return 0;
-  return clamp01(sfxVolume, 1);
+  return clamp01(sfxVolume, 1) * clamp01(masterVolume, 1);
 };
 
 /** The gain the music loop plays at. Off, muted, or a fader at zero is silence. */
-export const effectiveMusicVolume = ({ musicOn = false, audioMuted = false, musicVolume = 0 } = {}) => {
+export const effectiveMusicVolume = ({
+  musicOn = false, audioMuted = false, musicVolume = 0, masterVolume = 1,
+} = {}) => {
   if (!musicOn || audioMuted) return 0;
-  return clamp01(musicVolume, 0);
+  return clamp01(musicVolume, 0) * clamp01(masterVolume, 1);
 };

@@ -256,7 +256,7 @@ that.
   account keeps a copy of the save (see Cloud save), but the game always plays
   from the local store
 - **Supabase** for auth + edge functions + database
-- **Framer Motion** for animations, **Howler.js** for sounds, **canvas-confetti** for effects
+- **Framer Motion** for animations, **Web Audio** for sounds, **canvas-confetti** for effects
 - **Sentry** (`@sentry/react`) for crash reports and **PostHog** for analytics,
   both lazy chunks behind the age door, and PostHog behind the cookie choice
   too (see Code Splitting)
@@ -266,24 +266,20 @@ that.
   the shell renders and the door fetches beside it (see Authentication Flow and
   Code Splitting)
 
-Battle sound effects live in `src/utils/sounds.js`, served from
-`public/sounds/` — **never hotlinked**. They used to point at a third-party
-CDN, and three of those URLs silently started returning 403, killing four of
-the eight sounds with no error anyone could see: a `Howl` that fails to load
-does not throw, it just never makes a noise. `sounds.test.js` now fails if a
-spec points at an external URL or at a file that does not exist on disk.
+Battle and UI sound effects live in `src/utils/sounds.js` and
+`src/lib/audioEngine.js`, served from `public/sounds/` — **never hotlinked**.
+They used to point at a third-party CDN, and three of those URLs silently
+started returning 403, killing four of the eight sounds with no error anyone
+could see. `sounds.test.js` now fails if a spec points at an external URL or
+at a file that does not exist on disk. Each clip ships as Ogg/Opus with an
+MP3 fallback (`docs/AUDIO.md`). `scripts/make-game-sounds.py`
+(`npm run sounds:game`) synthesizes every file.
 
-The four events that used to share a sibling (`cardPlay`, `heal`, `victory`,
-`trap`) have their own clips, made by `scripts/make-battle-sounds.py`
-(`npm run sounds:battle`) in the same short, dry pocket as the four originals.
-
-The `Howl` objects are built on first play, never at module scope — Howler
-preloads on construction, so an eager table fetched every clip as soon as the
-battle chunk loaded, including for players with sound switched off. Each Howl
-also carries an `onloaderror` that evicts it from the cache, because Howler
-queues every `play()` against a still-loading instance and a clip that never
-loads would grow that queue for the whole session. `playSound(name, enabled)`
-is the only entry point.
+The mixer is unlocked on the first user gesture, clips are fetched on first
+play, pitch and gain wander a little, music ducks under a sound effect, and
+the context suspends while the tab is hidden. `src/lib/audioRuntime.js` loads
+after first paint (`src/lib/audioBoot.js`); the entry chunk never imports it.
+`playSound(name, enabled)` is the only entry point for a one-shot.
 
 ### State Management
 
@@ -2730,10 +2726,8 @@ Vite config uses `manualChunks` for `react` (react, react-dom and scheduler),
 with the exemption below); there is no `vendor`: it never matched, and emitted
 a 1-byte file. React is its own chunk because, left to chance, Rollup parked it
 inside the Sentry and Framer chunks and the age-gate entry then imported those
-whole libraries to call `useState`. **Howler is deliberately in no group**: its
-only importer is `src/utils/sounds.js`, which only GameBoard imports, so Rollup
-keeps it in the GameBoard chunk; grouped with confetti it downloaded with every
-dialog that celebrates, Daily Rewards' once-a-day auto-open included. Source
+whole libraries to call `useState`. The audio engine is a lazy chunk fetched
+after first paint, never grouped into the entry. Source
 maps are built hidden and moved to `sourcemaps/` beside `dist/` (gitignored,
 never served; `hideSourceMaps()` in `vite.config.js`).
 
