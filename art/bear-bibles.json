@@ -1,9 +1,9 @@
 {
   "version": 2,
   "shared": "(stuffed plush teddy bear toy:1.2), adult plush teddy bear with a plush bear head, round plush ears, button eyes, stitched seams and plush paws, not a human",
-  "shared_grown_head": "(anthropomorphic bear made of plush fabric, a grown bear's furry head with a long snout, black bear nose and round bear ears:1.35)",
+  "shared_grown_head": "(anthropomorphic bear made of plush fabric, a grown bear's furry head with a long snout, broad dark nose and round bear ears:1.35)",
   "shared_grown": "(grown adult bear character made of plush fabric:1.2), (adult body proportions, long heavy muzzle, thick plush fur on the face, arms and paws, {eyes}:1.2)",
-  "shared_grown_tail": "adult plush teddy bear with a plush bear head, round plush ears, stitched seams and plush paws, not a human",
+  "shared_grown_tail": "adult plush teddy bear with a plush bear head, round plush ears, stitched seams, plush paws and plush fur all over, not a human",
   "shared_pair_head": "(two anthropomorphic bears made of plush fabric, furry bear heads with round bear ears:1.35)",
   "shared_pair": "(two grown adult bears made of plush fabric:1.2), (adult body proportions, thick plush fur on the heads, arms and paws:1.2)",
   "shared_pair_tail": "both adult plush teddy bears with plush bear heads, round plush ears, stitched seams and plush paws, not a human in sight",
@@ -11,7 +11,7 @@
   "negative_object": "(teddy bear, plush toy, stuffed animal, bear, animal, mascot, character, doll, figurine:1.5), (hands, fingers, body parts:1.4)",
   "negative": "human, woman, man, human face, human body, human skin, human hands, real person, real bear, wild animal, grizzly bear, brown bear, wildlife, realistic animal, animal claws, sharp teeth, child, children, kid, kids, baby, toddler, teen, minor, underage, cub, loli, shota, watermark, text, letters, logo, signature, extra limbs, deformed, blurry, lowres, frame, border, costume, mascot suit, person in a bear costume, onesie, kigurumi, human wearing ears, raccoon, cat, dog, fox, skeleton, skull, bones",
   "negative_photo_extra": "anime, 3d render, cgi, plastic",
-  "negative_grown": "(woman, lady, girl, man, human face, human skin, human hair, human hands, bare arms:1.5), (baby proportions, big shiny round eyes, toy on a shelf, sewn label, ear tag:1.3), (nude, lingerie, pin-up pose:1.3)",
+  "negative_grown": "(woman, lady, girl, man, human face, human skin, human hair, human hands, bare arms, bare shoulders, bare chest, bare legs, cleavage:1.5), (baby proportions, chibi, bobblehead, short stubby limbs, big shiny round eyes, button eyes, toy on a shelf, sewn label, ear tag:1.4), (nude, lingerie, pin-up pose:1.3)",
   "bears": {
     "1": {
       "name": "Shitstarter Ted",
@@ -923,18 +923,18 @@
       "medium_detail": "white lines scratched out of black, hard diagonal shadow, two flat spot colours",
       "styles": [],
       "palette": [
-        "ledger green",
-        "IOU-slip white",
-        "red-pen red"
+        "bottle green",
+        "chalk white",
+        "signal red"
       ],
       "fur": "gaunt gunmetal-grey fur, grey muzzle, deep lines under the eyes",
-      "outfit": "bowler hat, pinstripe waistcoat, sleeve garters, tie pulled tight",
+      "outfit": "bowler hat, pinstripe waistcoat, white shirt with rolled sleeves, black pinstripe trousers, tie pulled tight",
       "prop": "a big red rubber mallet",
       "setting": "your own front door at six in the morning, chain hanging broken, a brass balance scale on the hall table",
       "lighting": "one bare hall bulb, his shadow long across the wall",
       "camera": "from the hall floor looking up, his shoulders filling the doorway",
       "pose": "filling your front doorway, tapping a big red rubber mallet against his paw with a thin patient smile",
-      "gag": "one single tall gaunt middle-aged gunmetal-grey plush teddy bear debt collector in a bowler hat, pinstripe waistcoat and sleeve garters, filling your front doorway, tapping a big red rubber mallet against his paw with a thin patient smile, two padded kneecap cushions already weighed out on a brass balance scale beside him",
+      "gag": "one single tall gaunt middle-aged gunmetal-grey plush teddy bear debt collector in a bowler hat, pinstripe waistcoat, white shirt and black pinstripe trousers, filling your front doorway, tapping a big red rubber mallet against his paw with a thin patient smile, two padded kneecap cushions already weighed out on a brass balance scale beside him",
       "painterly": true,
       "negative_extra": "(child, second figure, duplicate, twins, small figure, toy held in arms, group:1.4), (victim, frightened figure, toy theatre, puppet, building blocks:1.5), (three arms, third arm, extra paws, extra legs, duplicate face:1.5)",
       "guard": "grown"
@@ -1218,16 +1218,16 @@
         "last-orders amber",
         "neon cyan"
       ],
-      "fur": "amber thickset plush fur, grey muzzle, smudged mascara",
+      "fur": "amber thickset plush fur, grey muzzle, dark smudges under the eyes",
       "outfit": "a floor-length silver sequin evening gown with a black dinner jacket round her shoulders",
       "prop": "a row of empty shot glasses turned upside down on the bar",
       "setting": "an emptied dive bar at last call, stools stacked on the tables, harsh house lights just switched on",
       "lighting": "harsh house lights against neon",
       "camera": "across the bar at eye level, her head and shoulders filling the frame",
       "pose": "both elbows on the counter, a brimming shot glass of whisky in each paw, one eyebrow up at us",
-      "gag": "one single big broad-shouldered middle-aged amber plush teddy bear with a grey muzzle and smudged mascara, in a floor-length silver sequin evening gown with a black dinner jacket round her shoulders, planted at an emptied dive bar as the harsh house lights slam on, both elbows on the counter, a brimming shot glass of whisky in each paw, one eyebrow up at us, going nowhere",
+      "gag": "one single big broad-shouldered middle-aged amber plush teddy bear with a grey muzzle and dark smudges in the fur under her eyes, in a floor-length silver sequin evening gown with a black dinner jacket round her shoulders, planted at an emptied dive bar as the harsh house lights slam on, both elbows on the counter, a brimming shot glass of whisky in each paw, one eyebrow up at us, going nowhere",
       "painterly": true,
-      "negative_extra": "(woman, girl, human, female face, lips, gun, weapon, police, logo:1.6), (child, toddler, baby, little girl, schoolgirl, doll, party frock, puff sleeves, frills, ankle socks, hair bow, tutu, pinafore, big round baby eyes:1.5), (short skirt, milkshake, drinking straw, baking tray:1.5), (child, second figure, duplicate, twins, small figure, toy held in arms, group:1.4)",
+      "negative_extra": "(woman, girl, human, female face, lips, gun, weapon, police, logo:1.6), (child, toddler, baby, little girl, schoolgirl, doll, party frock, puff sleeves, frills, ankle socks, hair bow, tutu, pinafore, big round baby eyes:1.5), (short skirt, milkshake, drinking straw, baking tray:1.5), (child, second figure, duplicate, twins, small figure, toy held in arms, group:1.4), (strapless dress, bikini, model:1.5)",
       "guard": "grown"
     },
     "90": {
@@ -1265,15 +1265,15 @@
         "camel"
       ],
       "fur": "dishevelled beige stitched fur, grey muzzle",
-      "outfit": "a long camel trench coat hanging open over a black cocktail dress, big dark sunglasses, smudged red lipstick",
+      "outfit": "a long camel trench coat belted shut over a plain black dress, big dark sunglasses",
       "prop": "a pair of black stiletto heels dangling from one paw and a half-eaten kebab in the other",
       "setting": "an empty pedestrian crossing at sunrise, bare concrete walls, shuttered blank shopfronts",
       "lighting": "hard low sunrise, long blue shadows",
       "camera": "street-level walking toward camera",
-      "pose": "trudging over an empty pedestrian crossing at sunrise",
-      "gag": "one single tall broad middle-aged beige plush teddy bear with a grey muzzle, in a long camel trench coat over a black cocktail dress and big dark sunglasses, trudging over an empty pedestrian crossing at sunrise, black stiletto heels dangling from one paw, a half-eaten kebab in the other",
+      "pose": "trudging on big furry feet over an empty pedestrian crossing at sunrise",
+      "gag": "one single tall broad middle-aged beige plush teddy bear with a grey muzzle, in a long camel trench coat belted shut over a plain black dress and big dark sunglasses, trudging on big furry feet over an empty pedestrian crossing at sunrise, black stiletto heels dangling from one paw, a half-eaten kebab in the other",
       "painterly": true,
-      "negative_extra": "(child, toddler, baby, little girl, schoolgirl, doll, party frock, puff sleeves, frills, ankle socks, hair bow, tutu, pinafore, big round baby eyes:1.5), (anime girl, kawaii, chibi, moe, big head, slim child body:1.4), (shop sign, billboard, neon sign, taxi, number plate, pedestrians:1.5), (party hat, traffic cone, cone hat, birthday:1.5), (child, second figure, duplicate, twins, small figure, toy held in arms, group:1.4)",
+      "negative_extra": "(child, toddler, baby, little girl, schoolgirl, doll, party frock, puff sleeves, frills, ankle socks, hair bow, tutu, pinafore, big round baby eyes:1.5), (anime girl, kawaii, chibi, moe, big head, slim child body:1.4), (shop sign, billboard, neon sign, taxi, number plate, passers-by:1.5), (party hat, traffic cone, cone hat, birthday:1.5), (child, second figure, duplicate, twins, small figure, toy held in arms, group:1.4), (model, female face, lips, human legs, human feet, pin-up:1.6)",
       "guard": "grown",
       "guard_eyes": "eyes hidden behind big dark sunglasses, a heavy brow above them"
     },
@@ -1692,24 +1692,24 @@
     "ck-rita": {
       "name": "Regular Rita",
       "name_gag": "Regular Rita is such a regular that the pub had her embroidered and hung behind the bar",
-      "medium": "dense thread-painted embroidery portrait on dark linen",
-      "medium_detail": "satin-stitch fur, knotted thread for the perm, thread direction catching the light",
+      "medium": "dense thread-painted embroidery on dark linen",
+      "medium_detail": "satin-stitch fur, thread direction catching the light",
       "styles": [],
       "palette": [
         "thread teal",
         "deep red",
         "linen black"
       ],
-      "fur": "stout russet fur stitched in russet thread, grey muzzle, tight silver perm",
-      "outfit": "deep red cardigan over a white blouse buttoned to the neck, long dark tweed skirt, glasses on a chain, a string of pearls",
+      "fur": "stout russet fur stitched in russet thread, grey muzzle, tight silver curls between the ears",
+      "outfit": "deep red cardigan over a white blouse buttoned to the neck, long dark tweed skirt, glasses on a chain",
       "prop": "a pint of black stout with a thick cream head",
       "setting": "a snug pub corner in dark thread, a brass bar rail, one worn leather-topped stool that is hers",
       "lighting": "low warm bar light worked in gold thread",
       "camera": "waist up, her head and shoulders filling the picture edge to edge",
       "pose": "sat square at the bar, elbow on the counter, lifting a pint of black stout with a raised eyebrow",
-      "gag": "one stout seventy-year-old russet plush teddy bear with a grey muzzle, a tight silver perm and glasses on a chain, in a deep red cardigan and pearls, sat square at the bar, elbow on the counter, lifting a pint of black stout with a raised eyebrow",
+      "gag": "one stout elderly russet plush teddy bear with a grey muzzle, tight silver curls of plush between its round ears and glasses on a chain, in a deep red cardigan, sat square at the bar, elbow on the counter, lifting a pint of black stout with a raised eyebrow",
       "painterly": true,
-      "negative_extra": "(child, toddler, baby, little girl, schoolgirl, doll, party frock, puff sleeves, frills, ankle socks, hair bow, tutu, pinafore, big round baby eyes:1.5), (short skirt, white socks, mary jane shoes, nursery, sampler, alphabet, hearts, cherries, embroidery hoop:1.5), (child, second figure, duplicate, twins, small figure, toy held in arms, group:1.4)",
+      "negative_extra": "(child, toddler, baby, little girl, schoolgirl, doll, party frock, puff sleeves, frills, ankle socks, hair bow, tutu, pinafore, big round baby eyes:1.5), (short skirt, white socks, mary jane shoes, nursery, sampler, alphabet, hearts, cherries, round wooden hoop:1.5), (child, second figure, duplicate, twins, small figure, toy held in arms, group:1.4)",
       "guard": "grown"
     },
     "ck-tabitha": {
@@ -1822,8 +1822,8 @@
     "hd-lap": {
       "name": "Lap-Line Lola",
       "name_gag": "Lap-Line Lola: planted on the garden swing like it is her bar stool, large gin in paw, and nobody else is getting a turn",
-      "medium": "candlelit 18th-century garden oil painting",
-      "medium_detail": "loose feathery brushwork, gilded scrollwork, lantern-lit dusk, deep greens and old rose",
+      "medium": "candlelit garden oil painting",
+      "medium_detail": "loose feathery brushwork, lantern-lit dusk, deep greens and old rose",
       "styles": [],
       "palette": [
         "Rose gold",
@@ -1831,15 +1831,15 @@
         "moss green"
       ],
       "fur": "rose-gold fur gone silver-grey round the muzzle and brows, stout and thickset",
-      "outfit": "a long claret velvet evening gown with a high neck, reading glasses low on her nose, pearl earrings",
+      "outfit": "a long claret velvet evening gown with a high neck, reading glasses low on her nose",
       "prop": "a large stemmed goblet of gin with a lemon slice",
       "setting": "a walled rose garden at dusk with paper lanterns, a gilded swing on thick ropes, a row of empty gin glasses on the wall",
       "lighting": "warm lantern light against blue dusk",
       "camera": "eye level, three-quarter length, the bear large and square to the viewer",
       "pose": "sitting four-square on a gilded garden swing that hangs dead still",
-      "gag": "one stout middle-aged rose-gold plush teddy bear with a silver-grey muzzle and reading glasses low on her nose, in a long claret velvet evening gown, sitting four-square on a gilded garden swing that hangs dead still, the heavy velvet skirt falling straight down over her legs, one arm hooked round the rope, glaring over her reading glasses, a large stemmed goblet of gin in her paw",
+      "gag": "one stout middle-aged rose-gold plush teddy bear with a silver-grey muzzle and reading glasses low on her nose, in a long high-necked claret velvet evening gown, sitting four-square on a gilded garden swing that hangs dead still, the heavy velvet skirt falling straight down over her legs, one arm hooked round the rope, glaring over her reading glasses, a large stemmed goblet of gin in her paw",
       "painterly": true,
-      "negative_extra": "(child, toddler, baby, little girl, schoolgirl, doll, party frock, puff sleeves, frills, ankle socks, hair bow, tutu, pinafore, big round baby eyes:1.5), (child, second figure, duplicate, twins, small figure, toy held in arms, group:1.4), (pastel pink, baby blue, cherub, putto, garden statue, onlookers, party balloons:1.5), (swinging high, legs kicked out, bare legs, flying slipper, ruffled rococo dress, petticoat, bar stool:1.5)",
+      "negative_extra": "(child, toddler, baby, little girl, schoolgirl, doll, party frock, puff sleeves, frills, ankle socks, hair bow, tutu, pinafore, big round baby eyes:1.5), (child, second figure, duplicate, twins, small figure, toy held in arms, group:1.4), (pastel pink, baby blue, cherub, putto, garden statue, onlookers, party balloons:1.5), (swinging high, legs kicked out, bare legs, flying slipper, powdered wig, corset, petticoat, bar stool:1.5)",
       "guard": "grown"
     },
     "hd-bree": {
@@ -1875,15 +1875,15 @@
         "pale yellow"
       ],
       "fur": "pale-yellow rumpled fur, grey round the muzzle, heavy-set",
-      "outfit": "a long plain cobalt satin bridesmaid gown, reading glasses pushed up on her brow",
+      "outfit": "a long plain cobalt satin gown, reading glasses pushed up on her brow",
       "prop": "an empty champagne bottle on its side",
       "setting": "a wedding banquet hall, a long top table with toppled glasses and a cold dinner",
       "lighting": "glazed ceramic shine",
       "camera": "eye level across the table, her head and shoulders large",
       "pose": "asleep in a banquet chair, slumped forward over the top table with her cheek on the tablecloth, one arm flung out across it",
-      "gag": "one heavy-set middle-aged pale-yellow plush teddy bear with a grey muzzle and reading glasses pushed up on her brow, in a long plain satin bridesmaid gown, eyes shut, mouth open, asleep in a banquet chair, slumped forward over the top table with her cheek on the tablecloth, one arm flung out across it, one high-heeled shoe standing among the plates, an empty champagne bottle on its side",
+      "gag": "one heavy-set middle-aged pale-yellow plush teddy bear with a grey muzzle and reading glasses pushed up on her brow, in a long plain cobalt satin gown, eyes shut, mouth open, asleep in a banquet chair, slumped forward over the top table with her cheek on the tablecloth, one arm flung out across it, one high-heeled shoe standing among the plates, an empty champagne bottle on its side",
       "painterly": true,
-      "negative_extra": "(child, toddler, baby, little girl, schoolgirl, doll, party frock, puff sleeves, frills, ankle socks, hair bow, tutu, pinafore, big round baby eyes:1.5), (tiara, princess, apron, sitting on the floor, chin in paws:1.5), (child, second figure, duplicate, twins, small figure, toy held in arms, group:1.4), (awake, open eyes:1.5), (separate little picture on each tile, corner motifs, many small figures:1.5)",
+      "negative_extra": "(child, toddler, baby, little girl, schoolgirl, doll, party frock, puff sleeves, frills, ankle socks, hair bow, tutu, pinafore, big round baby eyes:1.5), (tiara, princess, apron, sitting on the floor, chin in paws:1.5), (child, second figure, duplicate, twins, small figure, toy held in arms, group:1.4), (awake, open eyes:1.5), (separate little picture on each tile, corner motifs, many small figures:1.5), (strapless dress:1.5)",
       "guard": "grown",
       "guard_eyes": "eyes shut under heavy stitched lids"
     },
@@ -2715,13 +2715,13 @@
         "lime green"
       ],
       "fur": "soaked lime-green fur gone grey at the muzzle, broad shoulders, heavy belly",
-      "outfit": "a soaked white work shirt, wide braces and a tie pulled loose, old sticking plasters peeling off",
+      "outfit": "a soaked white work shirt, black work trousers, wide black suspenders and a tie pulled loose, old adhesive bandages peeling off",
       "prop": "a tall chrome beer tap running over",
       "setting": "gleaming stainless-steel bar top against a dark tiled wall",
       "lighting": "hot pink and white neon tubes",
       "camera": "50mm at bar height",
       "pose": "arms flung wide in triumph while a tall chrome beer tap pours over his head",
-      "gag": "one single big broad middle-aged lime-green plush teddy bear in a soaked white work shirt, braces and a loosened tie, sat on a steel bar top, arms flung wide in triumph while a tall chrome beer tap pours over his head, the foam standing up round it like a halo, old sticking plasters washing off him",
+      "gag": "one single big broad middle-aged lime-green plush teddy bear in a soaked white work shirt, black work trousers, wide black suspenders and a loosened tie, sat on a steel bar top, arms flung wide in triumph while a tall chrome beer tap pours over his head, the foam standing up round it like a halo, old adhesive bandages washing off him",
       "painterly": false,
       "negative_extra": "(child, second figure, duplicate, twins, small figure, toy held in arms, group:1.4), (priest, clerical collar, bath tub, figure inside a glass, figure inside a jug:1.5), (three arms, third arm, extra paws, extra legs, duplicate face:1.5), wooden bar, bottle shelves, amber light, human face",
       "guard": "grown"
@@ -3427,8 +3427,8 @@
       "name": "A Stiff Drink",
       "kind": "special",
       "name_gag": "A Stiff Drink: one swallow, every hair on end, and a paw that will not let go of the rail",
-      "medium": "dark bar-rail product photograph",
-      "medium_detail": "single ice cube, no label, wet rail",
+      "medium": "dark bar-rail photograph",
+      "medium_detail": "single ice cube, wet rail",
       "styles": [],
       "palette": [
         "amber liquor",
@@ -3445,7 +3445,8 @@
       "gag": "one single big broad middle-aged charcoal plush teddy bear alone at a dark bar in a rumpled dinner jacket with his bow tie hanging undone, one paw clamped on the brass bar rail and the other lifting a crystal tumbler of amber liquor, the fur on his head standing straight up from the first swallow, one eye squeezed shut",
       "painterly": false,
       "negative_extra": "(child, second figure, duplicate, twins, small figure, toy held in arms, group:1.4), (figure behind the glass, figure inside a glass, giant glass:1.4), (three arms, third arm, extra paws, extra legs, duplicate face:1.5), bottle label, human face",
-      "guard": "grown"
+      "guard": "grown",
+      "guard_eyes": "one small dark eye open and the other squeezed shut under a heavy brow"
     },
     "lg-remark": {
       "name": "A Pointed Remark",

@@ -78,7 +78,8 @@ const clean = (text) => String(text || '').replace(/[()]/g, '').trim();
 
 // "Her gown" asks for a woman as surely as the word does.
 const PRONOUNS = { he: 'it', she: 'it', him: 'it', his: 'its', her: 'its', hers: 'its own', himself: 'itself', herself: 'itself' };
-const asBear = (text) => text.replace(/\b(?:he|she|him|his|her|hers|himself|herself)\b/gi, (word) => PRONOUNS[word.toLowerCase()]);
+// "Light behind her, a lamp" is an object, not a possessive: it, not its.
+const asBear = (text) => text.replace(/\bher\b(?=\s*(?:[,.;:)]|$))/gi, 'it').replace(/\b(?:he|she|him|his|her|hers|himself|herself)\b/gi, (word) => PRONOUNS[word.toLowerCase()]);
 
 export const promptFrom = (id, b) => {
   const tail = TAIL[String(id).split('-')[0]] || '';

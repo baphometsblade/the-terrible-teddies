@@ -232,20 +232,32 @@ describe('pictures that have to be drawn again', () => {
       expect(prompt.indexOf(`:${MEDIUM_WEIGHT}), ${headOf(bear)}, (`), id).toBe(prompt.indexOf(`:${MEDIUM_WEIGHT})`));
       expect(headOf(bear), id).toMatch(/furry (bear )?heads?/);
       expect(headOf(bear), id).toMatch(/round bear ears/);
+      expect(headOf(bear).endsWith(`:${MEDIUM_WEIGHT})`), id).toBe(true);
       expect(prompt, id).not.toMatch(/small heads?\b/);
       // "Her gown" draws a woman; the clothes say who the bear is.
       expect(prompt, id).not.toMatch(/\b(he|she|him|his|her|hers)\b/i);
+      expect(prompt, `${id}: "behind its," is a pronoun turned the wrong way`).not.toMatch(/\bits\s*(?:[,.;:)]|$)/);
       const negative = negativeFrom(bear);
-      expect(negative, id).not.toMatch(/\bbears?\b|wildlife|wild animal|realistic animal/i);
+      expect(negative, id).not.toMatch(/\b(bears?|teddy|teddies|grizzly|pooh)\b|wildlife|wild animal|realistic animal/i);
       expect(negative.startsWith('(woman, lady, girl, man, human face'), id).toBe(true);
       expect(negative, id).toMatch(/child, children, kid, kids, baby, toddler, teen, minor, underage/);
     }
   });
 
+  it('turn a pronoun into the right one', () => {
+    const lit = { ...BEARS['hd-lap'], lighting: 'warm light behind her, a lamp on her face' };
+    expect(promptFrom('hd-lap', lit)).toContain('warm light behind it, a lamp on its face');
+  });
+
   it('leave every card that was not redrawn with the prompt it was drawn from', () => {
+    const bare = (text) => text.replace(/[()]/g, '').trim();
     for (const id of Object.keys(BEARS).filter((key) => !BEARS[key].guard)) {
-      expect(headOf(BEARS[id]), id).toBe('');
-      expect(composeNegative(id), id).toMatch(isPlush(BEARS[id]) ? /real bear, wild animal/ : /teddy bear, plush toy/);
+      const bear = BEARS[id];
+      const words = BIBLES.negative.split(', ').filter((word) => !(bear.negative_drop || []).includes(word));
+      // Word for word: no head in between, and no "her" turned into "its".
+      expect(composePrompt(id), id).toContain(`:${MEDIUM_WEIGHT}), (${bare(bear.gag)}:${GAG_WEIGHT}), `);
+      expect(composeNegative(id), id).toContain(words.join(', '));
+      if (!isPlush(bear)) expect(composeNegative(id), id).toMatch(/teddy bear, plush toy/);
     }
   });
 
