@@ -53,6 +53,7 @@ const LOAD_REFUSALS = {
   incompatible: TOO_OLD,
   private: 'That night is not yours to watch.',
   missing: 'That night is gone, or it is not shared any more.',
+  slow: 'The bar is busy. Try that tape again in a moment.',
 };
 const OUT_OF_REACH = 'Could not reach the bar for that tape. Try again in a moment.';
 

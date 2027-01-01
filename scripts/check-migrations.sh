@@ -9188,6 +9188,94 @@ BEGIN
 END $$;
 SQL
 
+echo "==> Asserting dare, slip and replay lookups are paced"
+"${PSQL[@]}" <<'SQL'
+DO $$
+DECLARE
+  v_uid UUID := 'b8b8b8b8-b8b8-48b8-88b8-b8b8b8b8b8b8';
+  v_i INTEGER;
+  v_out JSONB;
+BEGIN
+  IF has_function_privilege('anon', 'public.lookup_allowed(text)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.lookup_allowed(text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'lookup_allowed is callable by a client';
+  END IF;
+  IF pg_get_functiondef('public.challenge_preview(text)'::regprocedure) NOT LIKE '%lookup_allowed%'
+     OR pg_get_functiondef('public.slip_preview(uuid)'::regprocedure) NOT LIKE '%lookup_allowed%'
+     OR pg_get_functiondef('public.replay_slip(uuid)'::regprocedure) NOT LIKE '%lookup_allowed%'
+     OR pg_get_functiondef('public.replay_open(uuid,text)'::regprocedure) NOT LIKE '%lookup_allowed%' THEN
+    RAISE EXCEPTION 'a public code lookup is not paced';
+  END IF;
+
+  -- No request headers: the migration check itself, and it must still look up.
+  PERFORM set_config('request.headers', '', true);
+  IF NOT public.lookup_allowed('lookup_dare') THEN
+    RAISE EXCEPTION 'a lookup with no request headers was refused';
+  END IF;
+  IF public.lookup_allowed('lookup_scan') THEN
+    RAISE EXCEPTION 'lookup_allowed accepted an unknown action';
+  END IF;
+
+  PERFORM set_config('request.headers', '{"cf-connecting-ip":"203.0.113.40"}', true);
+  FOR v_i IN 1..180 LOOP
+    IF NOT public.lookup_allowed('lookup_dare') THEN
+      RAISE EXCEPTION 'anon dare lookup % was refused early', v_i;
+    END IF;
+  END LOOP;
+  IF public.lookup_allowed('lookup_dare') THEN
+    RAISE EXCEPTION 'the 181st anon dare lookup was allowed';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.challenge_preview('aaaaaaaaaa')) THEN
+    RAISE EXCEPTION 'a paced dare preview still answered';
+  END IF;
+
+  PERFORM set_config('request.headers', '{"cf-connecting-ip":"203.0.113.41"}', true);
+  IF NOT public.lookup_allowed('lookup_dare') THEN
+    RAISE EXCEPTION 'another address inherited a full lookup bucket';
+  END IF;
+
+  PERFORM set_config('request.headers', '{"cf-connecting-ip":"203.0.113.42"}', true);
+  FOR v_i IN 1..180 LOOP
+    IF NOT public.lookup_allowed('lookup_replay') THEN
+      RAISE EXCEPTION 'anon replay lookup % was refused early', v_i;
+    END IF;
+  END LOOP;
+  v_out := public.replay_open(NULL, 'abcdefghijkl');
+  IF v_out->>'error' IS DISTINCT FROM 'slow' THEN
+    RAISE EXCEPTION 'a paced replay open answered %', v_out;
+  END IF;
+  FOR v_i IN 1..180 LOOP
+    IF NOT public.lookup_allowed('lookup_tape') THEN
+      RAISE EXCEPTION 'anon tape lookup % was refused early', v_i;
+    END IF;
+  END LOOP;
+  v_out := public.replay_slip('cccccccc-cccc-4ccc-8ccc-ccccccccccc1');
+  IF v_out->>'error' IS DISTINCT FROM 'slow' THEN
+    RAISE EXCEPTION 'a paced replay slip answered %', v_out;
+  END IF;
+
+  INSERT INTO auth.users (id) VALUES (v_uid) ON CONFLICT DO NOTHING;
+  PERFORM set_config('request.headers', '{"cf-connecting-ip":"203.0.113.43"}', true);
+  PERFORM set_config('request.jwt.claims',
+    json_build_object('sub', v_uid::text, 'role', 'authenticated')::text, true);
+  FOR v_i IN 1..30 LOOP
+    IF NOT public.lookup_allowed('lookup_slip') THEN
+      RAISE EXCEPTION 'signed-in slip lookup % was refused early', v_i;
+    END IF;
+  END LOOP;
+  IF public.lookup_allowed('lookup_slip') THEN
+    RAISE EXCEPTION 'the 31st signed-in slip lookup was allowed';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.slip_preview('cccccccc-cccc-4ccc-8ccc-ccccccccccc1')) THEN
+    RAISE EXCEPTION 'a paced slip preview still answered';
+  END IF;
+
+  DELETE FROM public.rate_limits WHERE user_id = v_uid;
+  DELETE FROM auth.users WHERE id = v_uid;
+  RAISE NOTICE 'lookup pace assertions passed';
+END $$;
+SQL
+
 echo "==> Migrations apply cleanly and the security properties hold"
 
 # Every card the client can roll has a catalog row. A future set that is

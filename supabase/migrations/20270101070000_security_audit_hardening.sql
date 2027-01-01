@@ -39,6 +39,13 @@
 --      pvp_rate does not know answers FALSE, so until then every preview
 --      would read as "slow".
 --
+--   6. Dare, slip and replay-share lookups are open to anon, because a shared
+--      link is opened before anyone signs in. The codes are short hex, and
+--      nothing paced a scan. lookup_allowed spends 30 a minute for a signed-in
+--      caller and 180 a minute for one address. A call with no request
+--      headers is the migration check itself, and is left alone. Versioned
+--      after the migrations already recorded on the live project.
+--
 -- Does not change Pub Brawl ENGINE_VERSION, house hashes, or
 -- sync_battle_result.
 
@@ -331,3 +338,229 @@ $$;
 ALTER FUNCTION public.pvp_rate(UUID, TEXT) OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.pvp_rate(UUID, TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.pvp_rate(UUID, TEXT) TO service_role;
+
+-- Pace a code lookup. Signed-in callers are counted on the account. Anyone
+-- else is counted on the address PostgREST saw. No request headers means
+-- this is not a client call.
+CREATE OR REPLACE FUNCTION public.lookup_allowed(p_action TEXT)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_uid     UUID := auth.uid();
+  v_max     INTEGER;
+  v_window  INTEGER := 60;
+  v_raw     TEXT;
+  v_headers JSON;
+  v_ip      TEXT;
+  v_bucket  UUID;
+  v_hex     TEXT;
+BEGIN
+  CASE p_action
+    WHEN 'lookup_dare' THEN NULL;
+    WHEN 'lookup_slip' THEN NULL;
+    WHEN 'lookup_replay' THEN NULL;
+    WHEN 'lookup_tape' THEN NULL;
+    ELSE RETURN FALSE;
+  END CASE;
+
+  IF v_uid IS NOT NULL THEN
+    v_max := 30;
+    RETURN public.consume_rate_limit(v_uid, p_action, v_max, v_window);
+  END IF;
+
+  v_raw := pg_catalog.current_setting('request.headers', true);
+  IF v_raw IS NULL OR v_raw = '' THEN
+    RETURN TRUE;
+  END IF;
+
+  BEGIN
+    v_headers := v_raw::json;
+  EXCEPTION WHEN others THEN
+    v_headers := NULL;
+  END;
+
+  v_ip := NULLIF(pg_catalog.btrim(COALESCE(v_headers->>'cf-connecting-ip', '')), '');
+  IF v_ip IS NULL THEN
+    -- The right-most hop is the one the proxy wrote. The left end is the caller's.
+    v_ip := NULLIF(pg_catalog.btrim(pg_catalog.regexp_replace(
+      COALESCE(v_headers->>'x-forwarded-for', ''),
+      '^.*,',
+      ''
+    )), '');
+  END IF;
+  IF v_ip IS NULL OR pg_catalog.char_length(v_ip) > 64 THEN
+    v_ip := 'anon';
+    v_max := 240;
+  ELSE
+    v_max := 180;
+  END IF;
+
+  v_hex := pg_catalog.md5('lookup:' || v_ip);
+  v_bucket := (
+    pg_catalog.substr(v_hex, 1, 8) || '-' ||
+    pg_catalog.substr(v_hex, 9, 4) || '-4' ||
+    pg_catalog.substr(v_hex, 14, 3) || '-8' ||
+    pg_catalog.substr(v_hex, 18, 3) || '-' ||
+    pg_catalog.substr(v_hex, 21, 12)
+  )::uuid;
+
+  RETURN public.consume_rate_limit(v_bucket, p_action, v_max, v_window);
+END;
+$$;
+
+ALTER FUNCTION public.lookup_allowed(TEXT) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.lookup_allowed(TEXT) FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.challenge_preview(p_code TEXT)
+RETURNS TABLE (
+  username TEXT,
+  tier TEXT,
+  rating INTEGER
+)
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_code TEXT := pg_catalog.lower(pg_catalog.btrim(COALESCE(p_code, ''::text)));
+  v_uid  UUID;
+BEGIN
+  IF NOT public.lookup_allowed('lookup_dare') THEN
+    RETURN;
+  END IF;
+  IF v_code !~ '^[0-9a-f]{10}$' THEN
+    RETURN;
+  END IF;
+  SELECT user_id INTO v_uid FROM public.ghost_decks WHERE code = v_code;
+  IF v_uid IS NULL THEN
+    RETURN;
+  END IF;
+  RETURN QUERY
+  SELECT
+    public.ladder_display_name(v_uid),
+    public.ladder_tier(CASE WHEN l.season_id = public.ladder_season_id(pg_catalog.now()) THEN l.rating ELSE public.ladder_soft(l.rating) END),
+    CASE WHEN l.season_id = public.ladder_season_id(pg_catalog.now()) THEN l.rating ELSE public.ladder_soft(l.rating) END
+  FROM public.ladder_players l
+  WHERE l.user_id = v_uid;
+END;
+$$;
+
+ALTER FUNCTION public.challenge_preview(TEXT) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.challenge_preview(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.challenge_preview(TEXT) TO anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.slip_preview(p_id UUID)
+RETURNS TABLE (
+  username TEXT,
+  rival_name TEXT,
+  won BOOLEAN,
+  tier TEXT,
+  taunt SMALLINT
+)
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  IF NOT public.lookup_allowed('lookup_slip') THEN
+    RETURN;
+  END IF;
+  IF p_id IS NULL THEN RETURN; END IF;
+  RETURN QUERY
+  SELECT
+    public.ladder_display_name(m.challenger_id),
+    m.rival_name,
+    m.won,
+    public.ladder_tier(m.challenger_rating),
+    m.taunt
+  FROM public.ladder_matches m
+  WHERE m.id = p_id AND m.status = 'reported';
+  IF FOUND THEN RETURN; END IF;
+  RETURN QUERY
+  SELECT s.username, s.rival_name, s.won, s.tier, s.taunt
+  FROM public.pvp_slips s
+  WHERE s.match_id = p_id;
+END;
+$$;
+
+ALTER FUNCTION public.slip_preview(UUID) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.slip_preview(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.slip_preview(UUID) TO anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.replay_slip(p_match UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_code TEXT;
+BEGIN
+  IF NOT public.lookup_allowed('lookup_tape') THEN
+    RETURN pg_catalog.jsonb_build_object('ok', false, 'error', 'slow');
+  END IF;
+  SELECT share_code INTO v_code
+  FROM public.match_replays
+  WHERE match_id = p_match
+    AND privacy = 'public'
+    AND share_code IS NOT NULL
+  ORDER BY created_at DESC
+  LIMIT 1;
+  IF NOT FOUND THEN
+    RETURN pg_catalog.jsonb_build_object('ok', false);
+  END IF;
+  RETURN pg_catalog.jsonb_build_object('ok', true, 'code', v_code);
+END;
+$$;
+
+ALTER FUNCTION public.replay_slip(UUID) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.replay_slip(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.replay_slip(UUID) TO anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.replay_open(p_id UUID, p_code TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_row public.match_replays%ROWTYPE;
+  v_uid UUID := auth.uid();
+BEGIN
+  IF NOT public.lookup_allowed('lookup_replay') THEN
+    RETURN pg_catalog.jsonb_build_object('ok', false, 'error', 'slow');
+  END IF;
+  IF p_code IS NOT NULL AND p_code <> '' THEN
+    SELECT * INTO v_row FROM public.match_replays WHERE share_code = p_code;
+  ELSE
+    SELECT * INTO v_row FROM public.match_replays WHERE id = p_id;
+  END IF;
+  IF NOT FOUND THEN
+    RETURN pg_catalog.jsonb_build_object('ok', false, 'error', 'missing');
+  END IF;
+  IF NOT public.replay_allowed(v_row, v_uid, NULLIF(p_code, '')) THEN
+    RETURN pg_catalog.jsonb_build_object('ok', false, 'error', 'private');
+  END IF;
+  RETURN pg_catalog.jsonb_build_object(
+    'ok', true,
+    'id', v_row.id,
+    'kind', v_row.kind,
+    'privacy', v_row.privacy,
+    'starred', v_row.starred,
+    'mine', COALESCE(v_uid = v_row.owner_id, false),
+    'share_code', CASE WHEN v_uid = v_row.owner_id THEN v_row.share_code ELSE NULL END,
+    'log', v_row.log
+  );
+END;
+$$;
+
+ALTER FUNCTION public.replay_open(UUID, TEXT) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.replay_open(UUID, TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.replay_open(UUID, TEXT) TO anon, authenticated;
